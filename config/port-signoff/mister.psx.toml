@@ -18,7 +18,7 @@ version = 1
 rule = "CDC-50001"
 name = "light-gun-aim"
 count = 40
-match = { 0 = '<emu>(?:hps_io\|(?:joystick_l_analog_[01]\[\d+\](?:~DUPLICATE)?|joystick_[01]\[\d+\]|paddle_[01]\[\d+\])|psx\|ipsx_top\|igpu\|GPUSTAT_VerRes|paddleMode(?:~DUPLICATE)?)(?:\s+soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|(?:hps_io\|(?:joystick_l_analog_[01]\[\d+\](?:~DUPLICATE)?|joystick_[01]\[\d+\]|paddle_[01]\[\d+\])|psx\|ipsx_top\|igpu\|GPUSTAT_VerRes|paddleMode(?:~DUPLICATE)?))*(?:\s+\[\+ \d+ more\])?', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|(?:Gun[12][XY]_screen\[\d+\]|justifier_sensor[12]\|state\.check(?:line|pos))', 2 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk0', 3 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0' }
+match = { 0 = '<emu>(?:hps_io\|(?:joystick_l_analog_[01]|joystick_[01]|paddle_[01])\[\d+\]|psx\|ipsx_top\|igpu\|GPUSTAT_VerRes|paddleMode)(?:~DUPLICATE)?(?:\s+soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|(?:hps_io\|(?:joystick_l_analog_[01]|joystick_[01]|paddle_[01])\[\d+\]|psx\|ipsx_top\|igpu\|GPUSTAT_VerRes|paddleMode)(?:~DUPLICATE)?)*(?:\s+\[\+ \d+ more\])?', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|(?:Gun[12][XY]_screen\[\d+\]|justifier_sensor[12]\|state\.check(?:line|pos))', 2 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk0', 3 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0' }
 qualifier = """The Justifier light-gun sensors compare the beam position on clk_vid with \
 the aim point: the analogue stick, paddle and button state from hps_io, the GPU's \
 vertical resolution flag (it scales the aim's Y) and the paddle-mode menu bit, all \
@@ -53,7 +53,7 @@ last write, so they are still from then until the video-out leaves reset."""
 rule = "CDC-50001"
 name = "savestate-save"
 count = 26
-match = { 0 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:nextHCount_pause\[\d+\]|vdisp_pause\[\d+\]|vpos_pause\[\d+\](?:~DUPLICATE)?|inVsync_pause|field_pause|activeLSBpause|GPUSTAT_InterlaceField_pause|GPUSTAT_DrawingOddline_pause)(?:\s+soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:nextHCount_pause\[\d+\]|vdisp_pause\[\d+\]|vpos_pause\[\d+\](?:~DUPLICATE)?|inVsync_pause|field_pause|activeLSBpause|GPUSTAT_InterlaceField_pause|GPUSTAT_DrawingOddline_pause))*(?:\s+\[\+ \d+ more\])?', 1 = '<emu>psx\|ipsx_top\|igpu\|SS_DataRead_Timing\[\d+\]', 2 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0', 3 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk0' }
+match = { 0 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:nextHCount_pause\[\d+\]|vdisp_pause\[\d+\]|vpos_pause\[\d+\]|inVsync_pause|field_pause|activeLSBpause|GPUSTAT_InterlaceField_pause|GPUSTAT_DrawingOddline_pause)(?:~DUPLICATE)?(?:\s+soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:nextHCount_pause\[\d+\]|vdisp_pause\[\d+\]|vpos_pause\[\d+\]|inVsync_pause|field_pause|activeLSBpause|GPUSTAT_InterlaceField_pause|GPUSTAT_DrawingOddline_pause)(?:~DUPLICATE)?)*(?:\s+\[\+ \d+ more\])?', 1 = '<emu>psx\|ipsx_top\|igpu\|SS_DataRead_Timing\[\d+\]', 2 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0', 3 = 'soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk0' }
 qualifier = """The video-out's *_pause registers capture its raster position on clk_vid \
 when the synchronised savestate_pause rises, and stop there while the core is paused. \
 The savestate writer reads them into SS_DataRead_Timing on clk_1x only during that \
@@ -122,7 +122,8 @@ meet timing; the fitter already duplicates them."""
 [[basis]]
 rule = "CDC-50008"
 name = "video-out-bundles"
-count = 3
+count = 5
+minimum = 3
 match = { 0 = '<emu>(?:hps_io\|status\[\*\]|psx\|ipsx_top\|igpu\|[hv]DisplayRange\[\*\]|psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_request\.lineInNext\[\*\]|xmax\[\*\](?:~DUPLICATE)?))', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_settings_s2\.(?:vCrop|hDisplayRange|vDisplayRange)|videoout_request_s1\.(?:lineInNext|fetchsize))\[\*\]', 2 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)', 3 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)' }
 qualifier = """gpu_videoout_async's multi-bit settings and line requests (vertical \
 crop, display ranges, next line, fetch size) cross between clk_1x/clk_2x and clk_vid \
@@ -130,4 +131,5 @@ through upstream's three-stage per-bit synchronisers, bounded in config/port-sdc
 mister.psx.sdc to 10 ns net and data delay and 5 ns skew, under clk_2x's 14.76 ns, so \
 the bits reach the first stage within one capture edge of each other. The values change \
 on a GPU display-mode write or once per line and are read again before they are used. \
-Five bundles are bounded; the fit reports those Quartus forms into buses."""
+Five bundles are bounded; a fit reports those Quartus forms into buses, three to five \
+of them so far."""
