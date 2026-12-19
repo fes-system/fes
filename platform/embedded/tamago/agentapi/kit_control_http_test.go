@@ -107,6 +107,7 @@ func TestKitControlLeaseTakeoverMaintenanceRebootAndDiag(t *testing.T) {
 	defer leaseMgr.Close()
 
 	var reboots atomic.Int32
+	rebooted := make(chan struct{}, 2)
 	inner, err := targethttp.New(targethttp.Config{
 		Controller: ctrl,
 		Token:      bearer,
@@ -115,7 +116,10 @@ func TestKitControlLeaseTakeoverMaintenanceRebootAndDiag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newKitControlMux(inner, ctrl, leaseMgr, diag, func() { reboots.Add(1) }, false, bearer, false)
+	handler := newKitControlMux(inner, ctrl, leaseMgr, diag, func() {
+		reboots.Add(1)
+		rebooted <- struct{}{}
+	}, false, bearer, false)
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 
@@ -284,6 +288,11 @@ func TestKitControlLeaseTakeoverMaintenanceRebootAndDiag(t *testing.T) {
 			t.Fatalf("idle reboot body = %+v err=%v", body, err)
 		}
 		_ = resp.Body.Close()
+	}
+	select {
+	case <-rebooted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for reboot callback")
 	}
 	if reboots.Load() != 1 {
 		t.Fatalf("reboot callback count = %d, want 1", reboots.Load())
