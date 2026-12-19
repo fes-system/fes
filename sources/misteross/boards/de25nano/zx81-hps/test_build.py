@@ -172,13 +172,13 @@ class HpsZX81BuildTests(unittest.TestCase):
         project = directory / "project"
         (project / "fes_mailbox").mkdir(parents=True)
         raw = self.root / "functional-source" / B.BOARD
-        for name in ("scanout/build.py", "scanout/clocks.sdc", "zx81-hps/clocks.sdc"):
+        for name in ("scanout/build.py", "scanout/clocks_min.sdc", "zx81-hps/clocks.sdc"):
             path = raw / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((B.HERE.parent / name).read_bytes())
-        scanout_sdc = (raw / "scanout/clocks.sdc").read_text()
-        start = scanout_sdc.index("# The two external inputs terminate")
-        stop = scanout_sdc.index("# Configuration release,", start)
+        scanout_sdc = (raw / "scanout/clocks_min.sdc").read_text()
+        start = scanout_sdc.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
+        stop = scanout_sdc.index("# Retained pixel/config reset-bridge clear pins", start)
         (project / "fes_mailbox/clocks.sdc").write_text(B.timed_computer_sdc(
             (raw / "zx81-hps/clocks.sdc").read_text()) + "\n" + scanout_sdc[start:stop])
         (directory / "inputs.json").write_text(json.dumps({"f2sdram_master_profile": "bram-computer",

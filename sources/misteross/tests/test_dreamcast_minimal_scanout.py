@@ -112,7 +112,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
             self.assertNotIn("read_reset_sync", parent_text)
 
     def test_needs_shared_fifo_resets_helper(self):
-        self.assertTrue(B.needs_shared_fifo_resets({"scanout": {}, "dreamcast": {}}))
+        self.assertFalse(B.needs_shared_fifo_resets({"scanout": {}, "dreamcast": {}}))
         self.assertFalse(B.needs_shared_fifo_resets({"scanout": {"minimal_scanout": True}, "dreamcast": {}}))
         self.assertTrue(B.needs_shared_fifo_resets({
             "scanout": {"minimal_scanout": True},
@@ -120,10 +120,10 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         }))
 
     def test_build_record_always_captures_minimal_scanout_and_omits_response_fifo(self):
-        std_sources = B.capture(None, minimal_scanout=False)
-        min_sources = B.capture(None, minimal_scanout=True)
+        with self.assertRaisesRegex(ValueError, "retired"):
+            B.capture(None, minimal_scanout=False)
+        min_sources = B.capture(None)
         for name in B.MINIMAL_LOCAL:
-            self.assertNotIn(B.BOARD + "scanout/" + name, std_sources)
             self.assertIn(B.BOARD + "scanout/" + name, min_sources)
 
         fake_tools = {"quartus": "26.3 sha256:" + "1" * 64, "qsys": "26.3 sha256:" + "2" * 64,

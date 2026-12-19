@@ -380,7 +380,7 @@ class AffectedTests(unittest.TestCase):
                             ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
                             ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('scanout/fes_de25_min_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
                             ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('producers/__init__.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
                             ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),

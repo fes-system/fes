@@ -440,7 +440,7 @@ def verify_probe_handoff(project, *, maintenance=True):
 
 
 
-def verify_scanout_memory_handoff(project, window_master=None, scanout_master="subsys_periph_fes_mem_cdc.m0"):
+def verify_scanout_memory_handoff(project, window_master=None, scanout_master="subsys_periph_fes_scanout.avm"):
     """Require the actual fabric memory masters, not merely a selected SID.
 
     The scanout's bridge is always one. A machine with a window in HPS DDR
@@ -516,7 +516,7 @@ def verify_memory_handoff(project, inputs):
             raise ValueError("Linux DMA requires the scanout-only master profile")
         return "ddr_probe", verify_probe_handoff(project)
     dma = inputs.get("scanout", {}).get("linux_dma", {})
-    scanout_master = "subsys_periph_fes_scanout.avm" if inputs.get("scanout", {}).get("minimal_scanout") else "subsys_periph_fes_mem_cdc.m0"
+    scanout_master = "subsys_periph_fes_scanout.avm"
     if profile == "scanout+window" and dma.get("master_ownership") == "scanout+window":
         return "scanout_memory", verify_scanout_memory_handoff(project, dma.get("window_master"), scanout_master=scanout_master)
     if profile != "scanout-only" or dma.get("master_ownership") != "scanout-only":

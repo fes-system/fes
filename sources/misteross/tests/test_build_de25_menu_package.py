@@ -533,7 +533,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             revision, identities, execution, captured)
         capture_calls = []
 
-        def fake_capture(selected, *, minimal_scanout=False):
+        def fake_capture(selected, *, minimal_scanout=True):
             capture_calls.append(minimal_scanout)
             return captured if selected == revision else None
 

@@ -396,7 +396,8 @@ Both models' board builds select `response-fifo-memory-blocks-v1`
 machine boards do not). Platform Designer generates two FIFOs on the memory
 path with register storage: the F2SDRAM adapter's AXI agent holds each pending
 write's command packet (16 entries, with a 16-entry read FIFO beside it), and
-the agent in front of `fes_mem_cdc` holds one entry per pending read (193).
+the agent in front of `fes_mem_cdc` (on older non-minimal builds) or the
+scanout read path holds one entry per pending read (193).
 After generation and the shared FIFO reset derivation, `machine/board.py` sets
 `USE_MEMORY_BLOCKS` on those two instances' parameter lists and changes nothing
 else, so the compiled project differs from Platform Designer's output in those
@@ -591,10 +592,10 @@ recipe keeps its original reset constraints.
 Canonical MENU selects `minimal_scanout = true` (`fes_de25_min_scanout`): direct
 100 MHz `clk_sys` Avalon-MM control and 128-bit F2SDRAM read-master ports with
 an internal dual-clock 3-M20K pixel FIFO bridging `clk_sys` to the 74.25 MHz
-pixel clock. This removes the external `fes_ctrl_cdc` and `fes_mem_cdc`
-clock-crossing bridges and drops `fifo_reset_sharing` (`shared-fifo-reset-release-v2`
-remains only for non-minimal scanout builds and diagnostics that still
-instantiate those bridges). Canonical MENU also selects
+pixel clock. The legacy non-minimal `fes_de25_scanout.v` /
+`fes_de25_session_display.v` path and external `fes_ctrl_cdc` / `fes_mem_cdc`
+bridges have been retired (`shared-fifo-reset-release-v2` remains only for
+Dreamcast GD-ROM's `fes_gdrom_cdc` bridge). Canonical MENU also selects
 `menu_scanout_reset = first-lock-split-v1` (`output_reset.separate_scanout_reset`),
 splitting the first-lock scanout reset release from the `system_ack` clock
 enable in `fes_de25_scanout_board.v` so `first_lock_seen` does not drive both
