@@ -5860,6 +5860,16 @@ pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
 prior-generation blobs.
+Catalog firmware (ADR 0014): a spec's `[[firmware]] dir = "..."` rows name
+bundled-firmware object directories (`internal/bundledfirmware.LoadDir`);
+`publish` packs each into a deterministic tar (`bundledfirmware.Archive`:
+manifest, image, licence), stages it as a blob and lists it in the index's
+optional `firmware` array (`corecatalog.FirmwareV2`: id, kind `firmware` or
+`disk`, core_id, rom_id, licence, url, sha256, size; omitted when empty so
+older kits keep decoding the index). `verify` checks each firmware blob's digest
+and size and, for local blobs, unpacks it with `bundledfirmware.Extract` and
+checks the manifest matches the entry (`Manifest.MatchesEntry`). Kits do not
+install these entries yet; that comes in a separate change.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
