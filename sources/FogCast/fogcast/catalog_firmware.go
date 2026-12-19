@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -50,14 +51,22 @@ func (s *Service) InstallCatalogFirmware(ctx context.Context, id string, size in
 	}
 	defer done()
 	// The object counts only once the host has imported it; otherwise the
-	// store goes back to what it held, so the old default stays.
-	if !s.reloadFirmware(ctx)[id] {
+	// store goes back to what it held, so the old default stays. The store
+	// has changed on disk by now, so the reloads run to the end even if the
+	// request goes away: a cancelled reload would publish no firmware at all.
+	reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firmwareReloadTimeout)
+	defer cancel()
+	if !s.reloadFirmware(reloadCtx)[id] {
 		undo()
-		s.reloadFirmware(ctx)
+		s.reloadFirmware(reloadCtx)
 		return canonicalError(protocol.CodeCorePackageStoreUnavailable, fmt.Errorf("firmware %s did not import", id))
 	}
 	return nil
 }
+
+// firmwareReloadTimeout bounds the reloads after an install, which no longer
+// follow the request's own deadline.
+const firmwareReloadTimeout = 2 * time.Minute
 
 var errFirmwareStore = errors.New("catalog firmware store is unavailable")
 
