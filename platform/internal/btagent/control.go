@@ -45,8 +45,11 @@ type Status struct {
 	Devices            []DeviceStatus `json:"devices,omitempty"`
 }
 
+// pairingStartRequest opens a pairing window. Extend, when a window is
+// already open, only moves its end later instead of starting a fresh one.
 type pairingStartRequest struct {
 	DurationMS int64 `json:"duration_ms"`
+	Extend     bool  `json:"extend,omitempty"`
 }
 
 type forgetDeviceRequest struct {
@@ -78,6 +81,7 @@ type controlRequest struct {
 	ctx      context.Context
 	kind     controlKind
 	duration time.Duration
+	extend   bool
 	address  string
 	reply    chan controlResult
 }
@@ -205,6 +209,7 @@ func (cs *ControlServer) handleStartPairing(w http.ResponseWriter, r *http.Reque
 	cs.dispatchControl(w, r.Context(), controlRequest{
 		kind:     controlStartPairing,
 		duration: duration,
+		extend:   body.Extend,
 	})
 }
 

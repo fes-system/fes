@@ -103,6 +103,7 @@ help:
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
+		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -294,6 +295,17 @@ sim-fes-de25-x87:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
 
+# The DE25 combined client proof against the runtime's DE25 computer and PR
+# control code, native client only. Pull requests that change its runtime
+# inputs run this for real; the nightly checks the committed native+AArch64
+# receipt (tests/fixtures/de25-combined-proof.json).
+.PHONY: sim-fes-de25-combined
+sim-fes-de25-combined:
+	$(require_local_sim)
+	rm -rf build/sim/de25-combined-native
+	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
+		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
+
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
 	$(require_local_sim)
@@ -384,7 +396,7 @@ sim-fes-zx81-bus:
 		-Icores/fes-zx81/rtl -Icores/fes-zx81/expansions \
 		--Mdir "$(CURDIR)/build/sim/fes-zx81-bus-$$name" \
 		cores/fes-zx81/sim/expansion_bus_harness.v \
-		cores/fes-zx81/expansions/$$cart.v cores/fes-zx81/expansions/zonx_ay.v \
+		cores/fes-zx81/expansions/$$cart.v cores/fes-common/rtl/ay/zonx_ay.v \
 		experiments/901_plugged_base/sim/mistral_ff_model.v \
 		cores/fes-zx81/rtl/zx81_expansion_socket.v cores/fes-zx81/rtl/zx81_dpram.v \
 		cores/fes-zx81/rtl/zx81_ram_pack.v \
@@ -1232,7 +1244,7 @@ SPECTRUM_RTL := cores/fes-spectrum/rtl/spectrum_machine.sv cores/fes-spectrum/rt
 	cores/fes-spectrum/rtl/spectrum_upd765.sv \
 	cores/fes-spectrum/rtl/spectrum_keyboard.v \
 	cores/fes-spectrum/rtl/spectrum_audio.v cores/fes-spectrum/rtl/spectrum_slot_sockets.v \
-	cores/fes-zx81/expansions/zonx_ay.v $(FES_Z80_NMOS_RTL)
+	cores/fes-common/rtl/ay/zonx_ay.v $(FES_Z80_NMOS_RTL)
 SPECTRUM_PLANE_RTL := cores/fes-common/rtl/fes_display_cdc.v cores/fes-common/rtl/fes_display_plane.v \
 	cores/fes-menu/rtl/fes_menu_control.v cores/fes-menu/rtl/fes_menu_video.v \
 	cores/fes-menu/rtl/fes_menu_reader.v cores/fes-common/rtl/fes_hps_ddr.v \
@@ -2313,7 +2325,7 @@ ST_CPU_FLAGS := -Wno-WIDTH -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN -Wno-INITIALDLY \
 	--no-assert-case
 ST_IO_RTL := $(ST_CORE)/rtl/st_io.sv $(ST_CORE)/rtl/st_mfp.sv \
 	$(ST_CORE)/rtl/st_acia.sv $(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv \
-	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-zx81/expansions/zonx_ay.v
+	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-common/rtl/ay/zonx_ay.v
 
 .PHONY: atari-st-sources atari-st-diagnostic sim-fes-atari-st sim-fes-atari-st-machine sim-fes-atari-st-video
 atari-st-sources:
@@ -2357,7 +2369,7 @@ sim-fes-atari-st-input-audio:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_input_audio_sim_top -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-input-audio" \
 		$(ST_CORE)/sim/st_input_audio_sim_top.sv $(ST_CORE)/rtl/st_acia.sv \
-		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/input_audio_tb.cpp" -CFLAGS '-std=c++17'
 	@build/sim/fes-atari-st-input-audio/Vst_input_audio_sim_top
 
@@ -2626,7 +2638,7 @@ sim-fes-atari-st-ym-counter:
 	@mkdir -p build/sim/fes-atari-st-ym-counter
 	@$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_ym_counter_sim_top -Wall -Wno-UNUSEDSIGNAL \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-ym-counter" \
-		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/ym_counter_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-ym-counter/Vst_ym_counter_sim_top
 

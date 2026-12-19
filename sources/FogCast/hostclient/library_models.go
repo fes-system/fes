@@ -183,11 +183,12 @@ func (g Game) LaunchEligible() bool {
 	return g.LaunchBlock() == ""
 }
 
-// KitHostCartridgeEligible admits a present SMS cartridge for kit-host entry preparation.
-// Host-eligible rows keep their ordinary session route.
+// KitHostCartridgeEligible admits a present scanned cartridge for kit-host
+// entry preparation; the launcher still needs an installed core for its
+// system. Host-eligible rows keep their ordinary session route.
 func (g Game) KitHostCartridgeEligible() bool {
 	return !g.LaunchEligible() && g.LaunchBlock() == LaunchBrowseOnly &&
-		g.RootOnline && g.State == "available" && strings.EqualFold(strings.TrimSpace(g.System), "sms")
+		g.RootOnline && g.State == "available" && strings.TrimSpace(g.System) != ""
 }
 
 // CoreEntry is the stable library mapping for one FPGA-core game.

@@ -104,7 +104,7 @@ func TestKitHostEntryPreparesScannedCartridgeAndPreservesSelections(t *testing.T
 		t.Fatalf("repeat=%+v err=%v", again, err)
 	}
 	if _, err := s.KitHostEntry(ctx, pong, gameID); err == nil {
-		t.Fatal("accepted non-SMS package")
+		t.Fatal("accepted a package that takes no cartridge")
 	}
 	if err := os.WriteFile(path, bytes.Repeat([]byte{2}, 1024), 0600); err != nil {
 		t.Fatal(err)
@@ -201,24 +201,41 @@ func TestKitHostEntryReusesBlankCore(t *testing.T) {
 	}
 }
 
-func TestSelectedKitSMSPackage(t *testing.T) {
-	id := strings.Repeat("a", 64)
-	for _, tc := range []struct {
-		name  string
-		cores []localcores.Core
-		want  string
-	}{
-		{"selected", []localcores.Core{{CoreID: "fes.pong", PackageID: strings.Repeat("b", 64)}, {CoreID: "fes.sms", PackageID: id}}, id},
-		{"absent", nil, ""},
-		{"unavailable", []localcores.Core{{CoreID: "fes.sms", PackageID: id, Block: "Hardware unavailable"}}, ""},
-		{"ambiguous", []localcores.Core{{CoreID: "fes.sms", PackageID: id}, {CoreID: "fes.sms", PackageID: strings.Repeat("b", 64)}}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := selectedKitSMSPackage(tc.cores)
-			if got != tc.want || (err != nil) != (tc.want == "") {
-				t.Fatalf("selected=%q err=%v", got, err)
-			}
-		})
+// A cartridge of any scanned system becomes an entry for the package the
+// launcher picked for that system, not only Master System ones.
+func TestKitHostEntryPreparesAnySystemsCartridge(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "nes", System: protocol.SystemNES, Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "Thwaite.nes"), bytes.Repeat([]byte{3}, 1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games=%+v err=%v", games, err)
+	}
+	raw := sizedSetupArchive(t, "mister.nes", 1024)
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "mister.nes", PackageID: pkg.PackageID}}, nil
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, games[0].ID)
+	if err != nil || entry.Title != "Thwaite" || entry.PackageID != pkg.PackageID {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	if _, err := s.KitHostEntry(ctx, "", games[0].ID); err == nil {
+		t.Fatal("prepared a cartridge without a package")
 	}
 }
 

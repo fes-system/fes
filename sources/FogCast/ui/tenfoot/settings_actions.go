@@ -56,6 +56,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openKitNameOSKLocked()
 		}
+	case netModeRow, netAddressRow, netGatewayRow, netDNSRow, netApplyRow, netKeepRow:
+		a.handleKitNetworkRowLocked(id, cmd)
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:

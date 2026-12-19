@@ -33,6 +33,16 @@ const setupBlockedStatus = "Stop the running machine to continue setup."
 // is read again.
 const setupStatusEvery = 500 * time.Millisecond
 
+// While a setup room shows, setup keeps a Bluetooth pairing window open so a
+// pad, keyboard or mouse in pairing mode just appears: it asks for
+// setupPairingWindow at a time whenever under setupPairingRenewBelow is left,
+// at most every setupPairingAskEvery.
+const (
+	setupPairingWindow     = 2 * time.Minute
+	setupPairingRenewBelow = time.Minute
+	setupPairingAskEvery   = 10 * time.Second
+)
+
 // setupUpdatesEvery is how often the Update step asks the catalog again
 // while downloads run.
 const setupUpdatesEvery = 3 * time.Second
@@ -55,6 +65,11 @@ type setupState struct {
 	// action's outcome in room.setup_status().
 	storageAsked, growTried, updateNoted bool
 	statusAt, updatesAt                  time.Time
+	// pairing is set while setup holds a Bluetooth pairing window open and
+	// pairingAt is when it last asked (App.setupPairingBusy is set while
+	// that ask runs off the frame).
+	pairing   bool
+	pairingAt time.Time
 }
 
 // SetFirstRun turns the first-run gate on: with no marker in tenfoot.json,
@@ -151,6 +166,10 @@ func (a *App) openSetupStepLocked(i int) bool {
 	if !a.setup.done && a.setup.resume != resume {
 		a.setup.resume = resume
 		a.persistSetupLocked()
+	}
+	if setupSteps[i].id == "network" {
+		// Whether the kit host can take a static address.
+		a.refreshKitNetworkLocked()
 	}
 	if setupSteps[i].id == "update" {
 		a.setup.updateNoted = false
@@ -307,6 +326,14 @@ func (a *App) runSetupActionLocked(id string) {
 		if open && setupSteps[i].id == "network" {
 			a.setup.offline = true
 			a.setupMoveLocked(i, 1)
+		}
+	case "setup_static":
+		// The address form lives in Settings › Network; Back returns here.
+		if open && setupSteps[i].id == "network" {
+			a.openSettingsLocked()
+			if a.settingsOpen {
+				a.openSettingsSectionLocked(settingsSectionNetwork)
+			}
 		}
 	case "setup_update":
 		if open && setupSteps[i].id == "update" {

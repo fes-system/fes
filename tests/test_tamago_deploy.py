@@ -311,9 +311,13 @@ class TamagoDeployTests(unittest.TestCase):
         )
         self.assertNotIn("--nano-pr-shell", default_bl31_flags)
         self.assertNotIn("--nano-shared-sd", default_bl31_flags)
+        j_idx = default_bl31_flags.index("--nano-jitter")
+        self.assertEqual(default_bl31_flags[j_idx + 1], "seed")
         parity_only_bl31_flags = deploy.build_bl31_nano_flags(parity_only_args)
         self.assertIn("--nano-pr-shell", parity_only_bl31_flags)
         self.assertIn("--nano-shared-sd", parity_only_bl31_flags)
+        pj_idx = parity_only_bl31_flags.index("--nano-jitter")
+        self.assertEqual(parity_only_bl31_flags[pj_idx + 1], "seed")
 
         parity_uart_cmd = deploy.build_fpgaload_command(
             deploy.parse_args(

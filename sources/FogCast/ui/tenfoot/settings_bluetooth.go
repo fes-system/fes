@@ -131,14 +131,14 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 		}
 	case st.DongleConnected:
 		if a.settingsConfirm == "bt-pair" {
-			pairValue = "A again to pair nearby controller"
+			pairValue = "A again to pair a nearby pad or keyboard"
 		} else {
-			pairValue = "A pair controller (30s)"
+			pairValue = "A pair (30s)"
 		}
 	}
 	rows := []SettingsRow{
 		{ID: "bt-adapter", Label: "Adapter", Value: adapter},
-		{ID: "bt-pair", Label: "Pair controller", Value: pairValue},
+		{ID: "bt-pair", Label: "Pair a device", Value: pairValue},
 	}
 	if len(st.Devices) == 0 {
 		return append(rows, SettingsRow{ID: "bt-none", Label: "Paired devices", Value: "None"})
@@ -206,7 +206,7 @@ func (a *App) toggleSettingsBluetoothPairingLocked() {
 	if err := a.bluetooth.StartBluetoothPairing(defaultBluetoothPairingDuration); err != nil {
 		a.settingsStatus = settingsStatusError(err)
 	} else {
-		a.settingsStatus = "Put controller in pairing mode (30s)"
+		a.settingsStatus = "Put the pad or keyboard in pairing mode (30s)"
 	}
 	a.status = a.settingsStatus
 }
@@ -226,7 +226,7 @@ func (a *App) handleSettingsBluetoothDeviceLocked(id, addr string) {
 		a.status = a.settingsStatus
 		return
 	}
-	a.settingsStatus = "Controller forgotten"
+	a.settingsStatus = "Device forgotten"
 	a.status = a.settingsStatus
 	a.clampSettingsIndexLocked()
 }
