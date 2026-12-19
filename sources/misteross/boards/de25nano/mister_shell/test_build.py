@@ -313,18 +313,23 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(cascade["c_mid"] % 2, 0)
         self.assertEqual(s1["gui_divide_factor_c0"], str(cascade["c_mid"] // 2))
         self.assertAlmostEqual(float(s2["gui_reference_clock_frequency"]), cascade["mid_hz"] / 1e6, places=5)
-        self.assertEqual(s2["gui_enable_permit_cal"], "true")
+        self.assertNotIn("gui_enable_permit_cal", s2)
+        self.assertEqual(s2["gui_en_hvio_reconf"], "true")
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
+        self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
         wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
         self.assertIn("fes_clock_cascade_ctrl", wrapper)
         self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", wrapper)
-        self.assertIn(".refclk(mid_div), .rst(s2_rst), .permit_cal(s2_permit)", wrapper)
+        self.assertIn(".refclk(mid_div), .rst(s2_rst), .locked(s2_locked),", wrapper)
+        self.assertIn(".RECAL_ON_INIT(1'b1)", wrapper)
+        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & init_done;", wrapper)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_pll_reconfig_hvio.v VERILOG"), 1)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11 + len(build.SYS_HELPERS))
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
 
     def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1062,8 +1067,14 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         stubs = (
             "module fes_mister_core_pll_s1(input wire refclk, input wire rst, output wire outclk_0, output wire locked);\n"
             "  assign outclk_0 = refclk; assign locked = !rst;\nendmodule\n"
-            "module fes_mister_core_pll_s2(input wire refclk, input wire rst, input wire permit_cal, output wire locked, output wire outclk_0, output wire outclk_1);\n"
-            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst & permit_cal;\nendmodule\n"
+            "module fes_mister_core_pll_s2(\n"
+            "  input wire refclk, input wire rst, output wire locked,\n"
+            "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
+            "  output wire [7:0] core_avl_readdata, input wire core_avl_write, input wire [7:0] core_avl_writedata,\n"
+            "  output wire outclk_0, output wire outclk_1\n"
+            ");\n"
+            "  /* verilator lint_off UNUSEDSIGNAL */ wire _u = ^{core_avl_address, core_avl_clk, core_avl_read, core_avl_write, core_avl_writedata}; /* verilator lint_on UNUSEDSIGNAL */\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst; assign core_avl_readdata = 8'd0;\nendmodule\n"
             "module fes_mister_core_pll_hvio(\n"
             "  input wire refclk, input wire rst, output wire locked,\n"
             "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
@@ -1294,12 +1305,12 @@ foreach c $::CALLS {puts $c}
              {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
               f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
               f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
-              f"{base}|emu|*|u_casc|pll2_lock_sync[0]": ["p2"],
-              f"{base}|emu|*|u_casc|cascade_locked": ["casc_locked_reg"]},
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
+              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
              {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
               f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
               f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             "casc_locked_reg"),
+             "ready_q_reg"),
             ("hvio-cdiv",
              {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
               f"{base}|emu|*|u_avl|lock_sync[0]": ["al"],
