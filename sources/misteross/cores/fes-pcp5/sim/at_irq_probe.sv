@@ -127,30 +127,35 @@ module at_irq_probe (
     assign early_load_event=cpu.engine.fast.integer_pipes.early_good;
     assign commit_event=cpu.memory.commit_done;
     assign store_on_bus=cpu.memory.ram.store_write;
-    assign store_line=cpu.memory.ram.bus_line;
+    assign store_line=28'(cpu.memory.ram.bus_line);
     assign store_be=cpu.memory.ram.bus_be;
     assign store_wdata=cpu.memory.ram.bus_wdata;
     // Write-through caches mark no line modified and hold no victims, so peek_hit stays 0.
     begin : write_back_peek
         localparam int SET_BITS = 13;           // the data cache's sets: 2^14 lines over two ways
+        localparam int RAM_LINE_BITS = 20;      // matches pcp5_at_memory.RAM_LINE_BITS
+        localparam int TAG = RAM_LINE_BITS - SET_BITS;
+        initial assert (RAM_LINE_BITS == cpu.memory.ram.LINE_BITS);
         wire [SET_BITS-1:0] peek_set = peek_line[SET_BITS-1:0];
-        wire [28-SET_BITS:0] peek_tag = {1'b1, peek_line[27:SET_BITS]};
+        wire [TAG:0] peek_tag = {1'b1, peek_line[RAM_LINE_BITS-1:SET_BITS]};
         always_comb begin
             peek_hit = 0; peek_data = '0;
-            for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
-                if (n < 32'(cpu.memory.ram.victim_count) &&
-                    cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line) begin
-                    peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+            if (peek_line[27:RAM_LINE_BITS] == '0) begin
+                for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
+                    if (n < 32'(cpu.memory.ram.victim_count) &&
+                        cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line[RAM_LINE_BITS-1:0]) begin
+                        peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+                    end
+                if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line[RAM_LINE_BITS-1:0]) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
                 end
-            if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
-            end
-            // A tag word is {use, modified, valid, tag}.
-            if (cpu.memory.ram.two_way.dcache.tags0[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
-            end
-            if (cpu.memory.ram.two_way.dcache.tags1[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
+                // A tag word is {modified, valid, tag}.
+                if (cpu.memory.ram.two_way.dcache.tags0[peek_set][TAG+1:0] == {1'b1, peek_tag}) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
+                end
+                if (cpu.memory.ram.two_way.dcache.tags1[peek_set][TAG+1:0] == {1'b1, peek_tag}) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
+                end
             end
         end
     end
