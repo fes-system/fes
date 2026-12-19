@@ -14,11 +14,12 @@ import (
 // the card, and growth is blocked while an OS update waits, so it goes
 // before any update.
 func (a *App) tickSetupLocked(now time.Time) {
+	// Settings over setup owns Bluetooth: its Pair and Stop stay as the
+	// person left them until setup is back on screen.
+	a.followSetupPairingLocked(now, a.setupRoomOpenLocked() && !a.settingsOpen)
 	if !a.setupRoomOpenLocked() {
-		a.closeSetupPairingLocked()
 		return
 	}
-	a.keepSetupPairingLocked(now)
 	a.growDataPartitionForSetupLocked()
 	a.followSetupUpdatesLocked(now)
 	if now.Sub(a.setup.statusAt) >= setupStatusEvery {
@@ -30,6 +31,16 @@ func (a *App) tickSetupLocked(now time.Time) {
 // pairing window open without restarting it (the Linux fes-bluetooth agent).
 type bluetoothPairingExtender interface {
 	ExtendBluetoothPairing(duration time.Duration) error
+}
+
+// followSetupPairingLocked keeps setup's pairing window open while setup
+// is on screen and closes it otherwise.
+func (a *App) followSetupPairingLocked(now time.Time, onScreen bool) {
+	if onScreen {
+		a.keepSetupPairingLocked(now)
+	} else {
+		a.closeSetupPairingLocked()
+	}
 }
 
 // keepSetupPairingLocked keeps a Bluetooth pairing window open while setup
@@ -57,6 +68,7 @@ func (a *App) keepSetupPairingLocked(now time.Time) {
 
 // closeSetupPairingLocked closes the pairing window setup opened once no
 // setup room shows (setup ended, or Settings or a game took the screen).
+// A window the person opened in Settings is not setup's and stays.
 func (a *App) closeSetupPairingLocked() {
 	if !a.setup.pairing || a.bluetooth == nil || a.setupPairingBusy.Load() {
 		return

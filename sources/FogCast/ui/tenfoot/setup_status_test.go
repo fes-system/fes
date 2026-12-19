@@ -286,14 +286,21 @@ func TestSetupKeepsABluetoothPairingWindowOpen(t *testing.T) {
 	if n, _ := bt.counts(); n != 2 {
 		t.Fatalf("setup did not extend a closing window: %d", n)
 	}
-	// No setup room shows: the window setup opened closes, once.
+	// Setup off screen (ended, or Settings over it): the window setup
+	// opened closes, once, and is not reopened while Settings shows.
 	app.setup.step = -1
 	app.tickSetupLocked(now.Add(3 * setupPairingAskEvery))
 	waitSetupPairingIdle(t, app)
-	app.tickSetupLocked(now.Add(4 * setupPairingAskEvery))
+	app.followSetupPairingLocked(now.Add(4*setupPairingAskEvery), false)
 	waitSetupPairingIdle(t, app)
-	if _, stops := bt.counts(); stops != 1 {
-		t.Fatalf("stops = %d, want 1", stops)
+	if n, stops := bt.counts(); stops != 1 || n != 2 {
+		t.Fatalf("stops = %d (want 1), extends = %d (want 2)", stops, n)
+	}
+	// Back on screen, setup opens its window again.
+	app.followSetupPairingLocked(now.Add(5*setupPairingAskEvery), true)
+	waitSetupPairingIdle(t, app)
+	if n, _ := bt.counts(); n != 3 {
+		t.Fatalf("setup did not reopen its window: %d", n)
 	}
 
 	// Without an adapter, or with a stack that cannot extend, setup leaves
