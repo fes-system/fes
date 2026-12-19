@@ -588,6 +588,9 @@ class Smoke:
         self.boot(game, f"{prefix}_freedos")
         self.dos_command("cd marks")
         self.dos_command("cd quakes")
+        # The pinned fixture reaches Quake without SB16 high-DMA configured.
+        # Give it the documented channel 5 setting used for 16-bit audio.
+        self.dos_command(benchmark.SB16_BLASTER_COMMAND)
         command = QUAKE_SOUND_ON if arm == "sound_on" else QUAKE_COMMAND
         if arm:
             clock_start = self.dos_command("time /t > clocka.log", timestamp=True)
