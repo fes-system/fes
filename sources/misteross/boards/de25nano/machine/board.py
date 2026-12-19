@@ -110,6 +110,10 @@ def has_window(spec, model=None):
     return bool(getattr(spec, "WINDOW", False))
 
 
+def stereo_audio(spec):
+    return bool(getattr(spec, "STEREO_AUDIO", False))
+
+
 def sdc_path(spec, model=None):
     if hasattr(spec, "sdc"):
         return spec.sdc(model)
@@ -242,10 +246,18 @@ def top_after(spec, model=None):
     """
     sdram, own = board_sdram(spec), hasattr(spec, "MACHINE_HZ") or per_model_clocks(spec)
     sdram_clocks = clocks(spec, model)[3]
-    if sdram and not own:
+    if sdram and not own and not stereo_audio(spec):
         return TOP_AFTER
     top = (TOP_WIRES + (TOP_SDRAM_WIRES if sdram else "") + TOP_PLL + (TOP_SDRAM_PADS if sdram else "") +
            TOP_SOC + (TOP_SDRAM_PORTS if sdram else ""))
+    if stereo_audio(spec):
+        top = replace_once(top, "wire [15:0] standard_audio_sample;\n",
+                           "wire [15:0] standard_audio_left, standard_audio_right;\n")
+        top = replace_once(top, ".left_sample(standard_audio_sample), .right_sample(standard_audio_sample),",
+                           ".left_sample(standard_audio_left), .right_sample(standard_audio_right),")
+        top = replace_once(top, ".fes_scanout_audio_sample(standard_audio_sample), .fes_scanout_audio_reset(standard_exec_reset),",
+                           ".fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),\n"
+                           ".fes_scanout_audio_reset(standard_exec_reset),")
     if sdram and sdram_pads(spec) == "bidir":
         # The component drives DRAM_DQ through its own inout; only the masks
         # keep a top-level wire.
@@ -664,6 +676,10 @@ def verify(spec, output, scanout, hps, display):
         definition = ET.fromstring(endpoint.findtext("parameter[@name='componentDefinition']/value") or "<x/>")
         if any(item.findtext("name") == "sdram" for item in definition.findall("boundary/interfaces/interface")):
             raise ValueError("generated machine has SDRAM pins it does not declare")
+    expected_audio = ({"left": ("Output", 16), "right": ("Output", 16), "reset": ("Output", 1)}
+                      if stereo_audio(spec) else {"sample": ("Output", 16), "reset": ("Output", 1)})
+    if hps.component_ports(endpoint, "audio") != expected_audio:
+        raise ValueError("generated machine audio conduit differs")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
     is_window = has_window(spec, model)
     for kind, start, end, value in (

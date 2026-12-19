@@ -1236,6 +1236,24 @@ Error OpenVerifiedDe25HdmiPrShellBundle(int dir_fd, const std::string& directory
 			return AdmissionError("invalid persona metadata entry in bundle manifest");
 		}
 		persona.hardware_id = static_cast<std::uint32_t>(hwid64);
+		if (const auto* capture_val = FindField(entry, "capture")) {
+			if (capture_val->type != JsonType::string) {
+				close_dir();
+				return AdmissionError("persona capture field must be a string for " + persona.id);
+			}
+			persona.capture = capture_val->string_value;
+			if (!persona.capture.empty() &&
+				persona.capture != "de25-native" &&
+				persona.capture != "pc386-native") {
+				close_dir();
+				return AdmissionError("unsupported persona capture value for " + persona.id + ": " + persona.capture);
+			}
+			if (!persona.capture.empty() &&
+				(persona.id == "idle" || persona.hardware_id == kIdlePersonaId)) {
+				close_dir();
+				return AdmissionError("idle persona cannot declare capture");
+			}
+		}
 		if (!seen_ids.insert(persona.id).second) {
 			close_dir();
 			return AdmissionError("duplicate persona id in bundle manifest: " + persona.id);

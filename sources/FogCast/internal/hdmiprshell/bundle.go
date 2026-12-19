@@ -1156,6 +1156,19 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 			!okD || !isLowerHex(psha, 64) || !okE || psize == 0 || !okF || hwid == 0 || hwid > 0xffffffff {
 			return VerifiedBundle{}, fmt.Errorf("%w: invalid persona metadata", ErrInvalidBundle)
 		}
+		if capVal, hasCap := entry.field("capture"); hasCap {
+			if capVal.kind != kindString {
+				return VerifiedBundle{}, fmt.Errorf("%w: persona %q capture field must be a string", ErrInvalidBundle, pid)
+			}
+			switch capVal.s {
+			case "", "de25-native", "pc386-native":
+			default:
+				return VerifiedBundle{}, fmt.Errorf("%w: persona %q has unsupported capture %q", ErrInvalidBundle, pid, capVal.s)
+			}
+			if capVal.s != "" && (pid == "idle" || uint32(hwid) == idlePersonaID) {
+				return VerifiedBundle{}, fmt.Errorf("%w: idle persona cannot declare capture", ErrInvalidBundle)
+			}
+		}
 		if _, dup := seenIDs[pid]; dup {
 			return VerifiedBundle{}, fmt.Errorf("%w: duplicate persona %q", ErrInvalidBundle, pid)
 		}

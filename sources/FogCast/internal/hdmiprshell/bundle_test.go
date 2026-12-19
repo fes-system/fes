@@ -574,3 +574,49 @@ func TestControlBuildIDDerivationAndSchemaVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonaCaptureValidation(t *testing.T) {
+	t.Parallel()
+	verify := func(mutate func(map[string]any, string)) error {
+		members, _, _ := buildSyntheticBundleMembersWith(t, nil, mutate)
+		arc, err := BuildTestArchive(members)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = VerifyArchive(context.Background(), int64(len(arc)), bytes.NewReader(arc), VerifyOptions{})
+		return err
+	}
+	setCapture := func(id string, value any) func(map[string]any, string) {
+		return func(m map[string]any, _ string) {
+			for _, entry := range m["personas"].([]map[string]any) {
+				if entry["id"] == id {
+					entry["capture"] = value
+				}
+			}
+		}
+	}
+	for _, valid := range []string{"", "de25-native", "pc386-native"} {
+		if err := verify(setCapture("zx81", valid)); err != nil {
+			t.Fatalf("expected capture=%q on zx81 to be accepted, got %v", valid, err)
+		}
+	}
+	if err := verify(setCapture("idle", "")); err != nil {
+		t.Fatalf("expected empty capture on idle to be accepted, got %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		id     string
+		value  any
+		substr string
+	}{
+		{"non-string capture", "zx81", 123, "must be a string"},
+		{"unknown capture", "zx81", "vga-raw", "unsupported capture"},
+		{"idle with de25-native", "idle", "de25-native", "idle persona cannot declare capture"},
+		{"idle with pc386-native", "idle", "pc386-native", "idle persona cannot declare capture"},
+	} {
+		err := verify(setCapture(tc.id, tc.value))
+		if !errors.Is(err, ErrInvalidBundle) || !strings.Contains(err.Error(), tc.substr) {
+			t.Errorf("%s: got %v, want ErrInvalidBundle containing %q", tc.name, err, tc.substr)
+		}
+	}
+}

@@ -1,9 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Text plus large, redundant capture markers in the 320x240 playfield.
-// The two LPDDR banks are explicitly NOT TESTED by this package.
-module fes_de25_ramtest_video (
+// The managed RAM Tester's text screen in the 320x240 playfield (36 columns
+// of 8x8 glyphs from x = 16, shown 3x in 720p). The result is a word on its
+// own line, coloured by state; the scan's progress and first failure are
+// shown below it in hexadecimal. The two LPDDR banks are explicitly NOT
+// TESTED by this package.
+//
+// The result crosses as four independent one-hot levels, so no multi-bit
+// transition can show a passing result. The detail is a snapshot bundle:
+// the machine side loads detail_payload and toggles detail_toggle only when
+// the last toggle has come back on detail_ack, and holds the payload until
+// then; this side copies it two synchronised pixel clocks after the toggle.
+module fes_de25_ramtest_video #(
+    // The board SDRAM's rate and CAS latency, 14 characters (" 52 MHZ CAS 2").
+    parameter [8*14-1:0] LABEL = " 52 MHZ CAS 2 "
+) (
     input wire pixel_clk,
     input wire [4:0] result_flags,
+    // {pattern[2:0], address[31:0], errors[31:0], first error address[31:0],
+    //  expected[15:0], read[15:0], bad bits[15:0], read latency min[15:0], max[15:0]}
+    input wire [178:0] detail_payload,
+    input wire detail_toggle,
+    output reg detail_ack = 1'b0,
     input wire sync_en,
     input wire sync_vs_fall,
     output wire [27:0] video
@@ -22,14 +39,30 @@ module fes_de25_ramtest_video (
     // Independent single-bit status crossings. Fault/stop take priority over
     // pass; no binary multi-bit transition may synthesize a passing result.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] pass_sync = 0, fail_sync = 0, stop_sync = 0, run_sync = 0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] detail_sync = 0;
+    (* preserve *) reg [178:0] detail = 179'd0;
     always @(posedge pixel_clk) begin
         pass_sync <= {pass_sync[0], result_flags[2]};
         fail_sync <= {fail_sync[0], result_flags[3]};
         stop_sync <= {stop_sync[0], result_flags[4]};
         run_sync <= {run_sync[0], result_flags[1]};
+        detail_sync <= {detail_sync[0], detail_toggle};
+        if (detail_sync[1] != detail_ack) begin
+            detail <= detail_payload;
+            detail_ack <= detail_sync[1];
+        end
     end
     wire [2:0] status = fail_sync[1] ? 3'd3 : stop_sync[1] ? 3'd4 :
                         pass_sync[1] ? 3'd2 : run_sync[1] ? 3'd1 : 3'd0;
+    wire [2:0]  pattern  = detail[178:176];
+    wire [31:0] address  = detail[175:144];
+    wire [31:0] errors   = detail[143:112];
+    wire [31:0] first    = detail[111:80];
+    wire [15:0] expected = detail[79:64];
+    wire [15:0] actual   = detail[63:48];
+    wire [15:0] bad_bits = detail[47:32];
+    wire [15:0] lat_min  = detail[31:16];
+    wire [15:0] lat_max  = detail[15:0];
 
     reg [10:0] h = 11'd0;
     reg [9:0]  v = 10'd0;
@@ -92,44 +125,57 @@ module fes_de25_ramtest_video (
     wire [7:0] blue  = active ? b : 8'h00;
     assign video = {1'b1, vs, hs, de, red, green, blue};
 
-    reg [191:0] line;
-    wire [4:0] column = (x - 10'd16) >> 3;
-    wire [2:0] row = y[2:0];
-    wire [7:0] ch = column < 24 ? line[(23-column)*8 +: 8] : 8'd0;
+    function [7:0] hex;
+        input [3:0] nibble;
+        hex = nibble < 4'd10 ? 8'h30 + {4'd0, nibble} : 8'h37 + {4'd0, nibble};
+    endfunction
+    function [31:0] hex4;
+        input [15:0] value;
+        hex4 = {hex(value[15:12]), hex(value[11:8]), hex(value[7:4]), hex(value[3:0])};
+    endfunction
+    function [63:0] hex8;
+        input [31:0] value;
+        hex8 = {hex4(value[31:16]), hex4(value[15:0])};
+    endfunction
+
+    // 36 characters per line.
+    reg [287:0] line;
+    wire [9:0] text_x = x - 10'd16;
+    wire [5:0] column = text_x[8:3];
+    wire [4:0] row = y[7:3];
+    wire [7:0] ch = (x >= 16 && x < 304) ? line[(35 - column)*8 +: 8] : 8'd32;
     wire [7:0] glyph;
-    ram_font font (.ch(ch), .row(row), .pixels(glyph));
-    wire text_band = (y >= 24 && y < 32) || (y >= 72 && y < 80) ||
-                     (y >= 112 && y < 120) || (y >= 152 && y < 160);
-    wire ink = x >= 16 && x < 208 && text_band && glyph[7-x[2:0]];
+    ram_font font (.ch(ch), .row(y[2:0]), .pixels(glyph));
+    wire ink = x >= 16 && x < 304 && glyph[7 - x[2:0]];
+    reg [23:0] ink_rgb;
     always @* begin
-        line = "                        ";
-        if (y >= 24 && y < 32) line = "DE25 RAM TEST           ";
-        else if (y >= 72 && y < 80) begin
-            case (status)
-                3'd1: line = "SDRAM 128M RUNNING      ";
-                3'd2: line = "SDRAM 128M PASS         ";
-                3'd3: line = "SDRAM 128M FAIL         ";
-                3'd4: line = "SDRAM 128M STOPPED      ";
-                default: line = "SDRAM 128M WAIT         ";
-            endcase
-        end else if (y >= 112 && y < 120) line = "FPGA LPDDR NOT TESTED   ";
-        else if (y >= 152 && y < 160) line = "HPS LPDDR NOT TESTED    ";
-        r = 0; g = 0; b = 0;
-        if (ink) begin r = 8'hff; g = 8'hff; b = 8'hff; end
-        // Fixed two-colour identity marker, separate from status and text.
-        if (x >= 256 && x < 296 && y >= 24 && y < 32) begin r = 8'hd0; g = 8'h20; b = 8'hd0; end
-        if (x >= 256 && x < 296 && y >= 32 && y < 40) begin r = 8'h20; g = 8'hd0; b = 8'hd0; end
-        if (x >= 256 && x < 296 && y >= 64 && y < 88) begin
-            case (status)
-                3'd1: begin r=8'he0; g=8'ha0; b=8'h00; end
-                3'd2: begin r=8'h00; g=8'he0; b=8'h00; end
-                3'd3: begin r=8'he0; g=8'h00; b=8'h00; end
-                3'd4: begin r=8'he0; g=8'he0; b=8'he0; end
-                default: begin r=8'h20; g=8'h20; b=8'he0; end
-            endcase
-        end
-        if (x >= 256 && x < 296 && ((y >= 104 && y < 128) || (y >= 144 && y < 168))) begin
-            r=8'h60; g=8'h60; b=8'h60;
-        end
+        line = {36{8'd32}};
+        ink_rgb = 24'hffffff;
+        case (row)
+            5'd1:  line = {"DE25 RAM TEST", {23{8'd32}}};
+            5'd3:  line = {"BOARD SDRAM 128M  ", LABEL, {4{8'd32}}};
+            5'd5: begin
+                case (status)
+                    3'd1: begin line = {"SDRAM 128M RUNNING", {18{8'd32}}}; ink_rgb = 24'hffb000; end
+                    3'd2: begin line = {"SDRAM 128M PASS", {21{8'd32}}}; ink_rgb = 24'h40ff40; end
+                    3'd3: begin line = {"SDRAM 128M FAIL", {21{8'd32}}}; ink_rgb = 24'hff4040; end
+                    3'd4: begin line = {"SDRAM 128M STOPPED", {18{8'd32}}}; ink_rgb = 24'hffffff; end
+                    default: begin line = {"SDRAM 128M WAIT", {21{8'd32}}}; ink_rgb = 24'h8080ff; end
+                endcase
+            end
+            5'd7:  line = {"PATTERN ", hex({1'b0, pattern} + 4'd1), " OF 8", {22{8'd32}}};
+            5'd8:  line = {"ADDRESS  ", hex8(address), {19{8'd32}}};
+            5'd9:  line = {"ERRORS   ", hex8(errors), {19{8'd32}}};
+            5'd11: line = {"FIRST ERROR AT ", hex8(first), {13{8'd32}}};
+            5'd12: line = {"EXPECTED ", hex4(expected), "  READ ", hex4(actual), {12{8'd32}}};
+            5'd13: line = {"BAD BITS ", hex4(bad_bits), {23{8'd32}}};
+            5'd15: line = {"READ LATENCY CLOCKS", {17{8'd32}}};
+            5'd16: line = {"MIN ", hex4(lat_min), "  MAX ", hex4(lat_max), {18{8'd32}}};
+            5'd18: begin line = {"FPGA LPDDR NOT TESTED", {15{8'd32}}}; ink_rgb = 24'ha0a0a0; end
+            5'd19: begin line = {"HPS LPDDR NOT TESTED", {16{8'd32}}}; ink_rgb = 24'ha0a0a0; end
+            5'd21: line = {"NUMBERS ARE HEX", {21{8'd32}}};
+            default: line = {36{8'd32}};
+        endcase
+        {r, g, b} = ink ? ink_rgb : 24'h000000;
     end
 endmodule

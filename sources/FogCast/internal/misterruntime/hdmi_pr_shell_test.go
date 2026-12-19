@@ -268,6 +268,10 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 		{"486sx", "fes.pc386", buildResponse("486sx", "fes.pc386", "pc386", 1, 1, "fes.computer", "000000000000000000000000c0030003", pcIfaces, pcUnits), false},
 		{"pong", "fes.pong", buildResponse("pong", "fes.pong", "pong", 1, 0, "fes.simple-game", "000000000000000000000000c0030004", pongIfaces, nil), false},
 		{"riscv", "fes.riscv", buildResponse("riscv", "fes.riscv", "riscv", 1, 0, "fes.application", "000000000000000000000000c0030005", pongIfaces, nil), false},
+		{"sms", "fes.sms", buildResponse("sms", "fes.sms", "sms", 1, 0, "fes.simple-computer", "000000000000000000000000c003000e", []map[string]any{
+			{"id": "fes.keyboard", "major": 1, "minor": 0, "required": true},
+			{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+		}, nil), false},
 	}
 
 	for _, tc := range cases {

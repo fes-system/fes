@@ -17,6 +17,20 @@ def load():
     return module
 
 
+def check_frames(directory):
+    """Read each result frame with the HIL screen check: only PASS passes, each state reads as itself,
+    and the error count crosses with the detail snapshot."""
+    spec = importlib.util.spec_from_file_location('ramtest_boot_screen', ROOT.parents[1] / 'scripts/de25_boot_screen.py')
+    screen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(screen)
+    for state in screen.RAMTEST_RESULTS:
+        ok, detail = screen.ramtest_screen((directory / f'frame-{state}.rgb').read_bytes())
+        if ok != (state == 'pass') or not detail.startswith(f'SDRAM 128 MiB {state};') or \
+                not detail.endswith('errors 0000002A'):
+            raise SystemExit(f'RAM Tester {state} screen read as {ok} {detail!r}')
+    print('PASS status raster: the HIL screen check reads all five result frames', flush=True)
+
+
 def run():
     parent = ROOT / 'build/sim/de25-ramtest-managed'
     parent.mkdir(parents=True, exist_ok=True)
@@ -66,7 +80,9 @@ def run():
         subprocess.run(base + ['--top-module', top, '--Mdir', str(mdir), *flags,
                               *([str(LOCAL / 'hold_scan_harness.v')] if name == 'hold-scan' else []),
                               *[str(staged / source) for source in inputs], str(LOCAL / bench)], check=True)
-        subprocess.run([str(mdir / ('V' + top))], check=True)
+        subprocess.run([str(mdir / ('V' + top))], check=True, cwd=mdir)
+        if name == 'video':
+            check_frames(mdir)
     print('Simulation outputs:', output, flush=True)
 
 

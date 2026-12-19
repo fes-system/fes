@@ -1,0 +1,117 @@
+# DE25-Nano board SDRAM
+
+What every DE25 core that uses the board SDRAM needs to know: the fitted part,
+its datasheet limits, how the board and the Agilex 5 pins narrow them, and
+where the figures live in the tree. The HPS and FPGA LPDDR4 banks are
+separate: see [HPS DDR](hps-ddr.md) and the
+[DE25 RAM tester boundary](design/de25-ramtest.md).
+
+## The part
+
+The DE25-Nano carries two **ISSI IS42VM16320G-6BLI** chips (read from the
+kits by Deano, 19 December 2026). This is not the Alliance AS4C32M16SB that
+MiSTer's SDRAM modules carry: it is a 1.8 V mobile SDRAM, slower at CAS
+latency 2.
+
+| | |
+| --- | --- |
+| Organisation | 512 Mbit per chip: 4 banks × 8192 rows (A0–A12) × 1024 columns (A0–A9) × 16 bits = 64 MiB. Two chips, 128 MiB. |
+| Speed grade | -6: 166 MHz at CAS 3, 100 MHz at CAS 2 |
+| Supply and I/O | VDD = VDDQ = 1.7–1.95 V (1.8 V typ.), LVCMOS. The FPGA pins are 1.8 V too; there are no level translators. |
+| Refresh | 8192 rows per 64 ms (industrial "I" grade): one AUTO REFRESH every 7.8 µs |
+| Extended mode register (BA = 2) | Drive strength full, 3/4, 1/2, 1/4 or 1/8; partial-array self refresh. FES programs full strength, all banks. |
+| Power-up | CKE high through a 100 µs wait, then precharge all, two auto refreshes, MRS, EMRS. `fes_sdram` also refreshes before the MRS, so either order is met. |
+
+Datasheet: ISSI IS42/45VM16320G, Rev. 0A, May 2024, Table 11 (page 22), as
+locked in [`parts.toml`](../sources/misteross/cores/fes-common/rtl/sdram/parts.toml)
+(from Terasic's DE25-Nano rev. B resource package, sha256 `ca58df0e…`).
+
+### -6 timing
+
+| Parameter | CAS 3 | CAS 2 |
+| --- | --- | --- |
+| Clock period tCK (min) | 6.0 ns (166.7 MHz) | 10 ns (100 MHz) |
+| Access time from clock tAC (max) | 5.5 ns | 8 ns |
+| Output hold tOH (min, loaded) | 2.5 ns | 2.5 ns |
+| Output hold, no load tOHN (min) | 1.8 ns | 1.8 ns |
+| Output to high-Z tHZ (max) | 5.5 ns | 8 ns |
+
+| Parameter | -6 |
+| --- | --- |
+| tRCD, tRP | 18 ns |
+| tRAS | 42 ns (max 100 µs) |
+| tRC | 60 ns |
+| tRRD | 12 ns |
+| tWR (tDPL) | 15 ns |
+| tRFC, tXSR | 80 ns |
+| tMRD | 2 clocks |
+| Input setup / hold (commands, address, DQM, write data, CKE) | 1.5 ns / 1.0 ns |
+| tCH, tCL (min) | 2.5 ns |
+
+The CAS 2 access time is the catch. At 100 MHz a CAS 2 read word is valid at
+the chip pins for only tCK + tOH − tAC = 4.5 ns. At 166 MHz CAS 3 it is
+3.0 ns.
+
+## Board wiring
+
+- Each chip has its own chip select (`DRAM_CS_n[1:0]`) and its own byte
+  masks (`DRAM_LDQM`, `DRAM_UDQM`, shared by both chips). DQ, address, BA,
+  RAS/CAS/WE, CKE and the clock are shared.
+- One forwarded clock pin, `DRAM_CLK`, for both chips.
+- 13-bit row, 10-bit column, 4 banks, 16-bit data: the same shape as MiSTer's
+  SDRAM module, so a MiSTer controller addresses one chip unchanged. MiSTer
+  ports get the first chip only; `DRAM_CS_n[1]` holds the second deselected.
+
+## What the FPGA pins cost
+
+The SDRAM pins sit in 1.8 V HVIO banks. Quartus Pro 26.3 fits put the clock's
+path out through its pad and the word's path back at several nanoseconds, and
+that delay moves about 3 ns between the slow and fast corners. A read
+captured on one fixed clock phase must fit the word's valid time inside that
+spread. Measured spread, latest slow-corner arrival to earliest fast-corner
+arrival, over all 16 DQ pins: 5.3 ns for the RAM tester's PHY at 52, 100 and
+133 MHz, and 6.7 ns at 100 MHz CAS 2
+([S3 Stage B](validation/2026-12-03-fes-sdram-s3b/README.md#check-fits-and-the-capture-phase-rule)).
+Forwarding the clock with a DDIO output saves about 0.15 ns. Fast input
+registers trade setup for hold.
+
+Those fits used older, more cautious figures for the unknown grade (tAC 8 ns at
+CAS 2 and 6 ns at CAS 3, tOH 2.1 ns). Rescaled to the -6 figures, which add
+0.4 ns of hold and, at CAS 3, 0.5 ns of setup:
+
+| Rate | Valid at the chip (-6) | Fixed-phase window | Status |
+| --- | --- | --- | --- |
+| 52.222 MHz CAS 2 | 13.6 ns | about +8.3 ns | shipped RAM tester, kit pass |
+| 85.909 MHz CAS 2 | 6.1 ns | about +0.5 ns (MiSTer shell probe and NES) | closes |
+| 100 MHz CAS 3 | 7.0 ns | about +1.7 ns | timing closes; the kit run was not captured in time |
+| 100 MHz CAS 2 | 4.5 ns | about −2.2 ns | does not close |
+| 133.333 MHz CAS 3 | 4.5 ns | about −0.8 ns | does not close |
+| 150 MHz CAS 3 | 3.7 ns | about −1.6 ns by the same spread | not fitted; cannot close with a fixed phase |
+| 166.667 MHz CAS 3 | 3.0 ns | about −2.3 ns by the same spread | not fitted; cannot close with a fixed phase |
+
+The rescaled windows are arithmetic on measured fits, not new fits. CAS 3 at
+150 MHz has CAS 2 at 100 MHz's 20 ns read latency, but a narrower window, so
+it is no stand-in. A fixed
+capture phase cannot cover a spread wider than the valid time, so the chip's
+100 MHz CAS 2 and 166 MHz CAS 3 need a capture that follows the board: a
+clock looped back from `DRAM_CLK`, or a capture phase trained per kit at run
+time. Neither exists yet. The [RAM tester](../sources/misteross/boards/de25nano/ramtest_managed/README.md)
+is where they will be measured.
+
+## Where the figures live
+
+- [`parts.toml`](../sources/misteross/cores/fes-common/rtl/sdram/parts.toml):
+  every IS42/45VM16320G grade, with `t_ac_ps` and `t_oh_ps`. The
+  `de25-board` entry names only the fitted -6. Use this, not your own copy.
+- [`fes_sdram`](../sources/misteross/cores/fes-common/rtl/sdram/README.md) and
+  its DE25 PHY `fes_sdram_de25`: the native controller. Its timing defaults
+  are the `de25-board` entry; `tests/test_fes_sdram_de25.py` keeps them equal.
+- The managed DE25 RAM tester (`ramtest_managed/build.py`, `READ_WINDOW_PS`)
+  and the MiSTer shell (`mister_shell/build.py`, `SDRAM_CAS` and
+  `SDRAM_TOH_NS`) constrain `DRAM_DQ` with the -6 tAC and tOH. Their tests
+  keep them equal to `parts.toml`. The shell refuses a port controller clock
+  above 100 MHz at CAS 2 or 166.667 MHz at CAS 3.
+- MiSTer ports describe their controller's read in
+  `config/port-sdram/<core_id>.toml` ([MiSTer ports](mister-ports.md), the
+  [shell README](../sources/misteross/boards/de25nano/mister_shell/README.md));
+  the shell writes the read constraints from it.
