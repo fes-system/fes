@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"net/netip"
@@ -107,6 +108,7 @@ type framePlatform struct {
 	lastModel     string
 	device        *gfx.Software
 	display       board.Display
+	frameCapture  *shell.FrameCapture
 	network       board.Network
 	uart          input.UART
 	uartDecoder   input.Decoder
@@ -267,6 +269,9 @@ func (p *framePlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) 
 			// must refuse it; neither this path nor a CPU copy proves physical drain.
 			return err
 		}
+		if p.frameCapture != nil {
+			p.frameCapture.Publish(p.device.Framebuffer(), "tenfoot")
+		}
 		if p.frame != nil {
 			if finish := p.model.FinishFrame(ctx, *p.frame); finish != nil {
 				return finish
@@ -323,11 +328,80 @@ func buildQEMUShellConfig(
 	gicActive bool,
 	bootTime time.Time,
 	username, banner string,
+	frameCapture *shell.FrameCapture,
 ) shell.Config {
 	vfs := shell.NewVolumeFS(volume, shell.VolumeFSOptions{
 		RootMount:  "/",
 		RootFSType: "fat32",
 	})
+	var fsCheckOps *shell.FSCheckOps
+	if volume != nil {
+		fsCheckOps = &shell.FSCheckOps{
+			CheckFAT: func(cCtx context.Context, fix bool) (shell.FATCheckReport, error) {
+				rep, err := volume.Check(cCtx, fat.CheckOptions{Fix: fix})
+				if err != nil {
+					return shell.FATCheckReport{}, err
+				}
+				return shell.FATCheckReport{
+					Label:               rep.Label,
+					TotalClusters:       rep.TotalClusters,
+					FreeClusters:        rep.FreeClusters,
+					UsedClusters:        rep.UsedClusters,
+					BadClusters:         rep.BadClusters,
+					DirtyBefore:         rep.DirtyBefore,
+					DirtyAfter:          rep.DirtyAfter,
+					FATCopies:           rep.FATCopies,
+					FATCopyMismatches:   rep.FATCopyMismatches,
+					FSInfoValid:         rep.FSInfoValid,
+					FSInfoMismatch:      rep.FSInfoMismatch,
+					FSInfoRepaired:      rep.FSInfoRepaired,
+					FilesChecked:        rep.FilesChecked,
+					DirsChecked:         rep.DirsChecked,
+					CrossLinkedClusters: rep.CrossLinkedClusters,
+					OrphanClusters:      rep.OrphanClusters,
+					BrokenChains:        rep.BrokenChains,
+					InvalidEntries:      rep.InvalidEntries,
+					Issues:              rep.Issues,
+					Repairs:             rep.Repairs,
+					Clean:               rep.Clean,
+				}, nil
+			},
+			Sync: func(context.Context) error { return vfs.Flush() },
+		}
+	}
+	var netDiagOps *shell.NetDiagOps
+	if iface != nil {
+		if pingable, ok := iface.(interface {
+			PingOnce(context.Context, netip.Addr, uint16, uint16, time.Duration) (network.PingResult, error)
+		}); ok {
+			netDiagOps = &shell.NetDiagOps{}
+			netDiagOps.Ping = func(pCtx context.Context, target netip.Addr, id, seq uint16, timeout time.Duration) (shell.PingResult, error) {
+				res, err := pingable.PingOnce(pCtx, target, id, seq, timeout)
+				if err != nil {
+					return shell.PingResult{}, err
+				}
+				return shell.PingResult{Target: res.Target, Seq: res.Seq, Bytes: res.Bytes, TTL: res.TTL, RTT: res.RTT}, nil
+			}
+		}
+		if resolvable, ok := iface.(interface {
+			ResolveA(context.Context, string, network.DNSConfig) ([]netip.Addr, error)
+		}); ok {
+			if netDiagOps == nil {
+				netDiagOps = &shell.NetDiagOps{}
+			}
+			netDiagOps.ResolveA = func(dCtx context.Context, host, server string) ([]netip.Addr, error) {
+				var cfg network.DNSConfig
+				if server != "" {
+					cfg.Servers = []string{server}
+				}
+				return resolvable.ResolveA(dCtx, host, cfg)
+			}
+		}
+	}
+	var captureScreen func(context.Context) (*image.RGBA, string, error)
+	if frameCapture != nil {
+		captureScreen = frameCapture.Capture
+	}
 	return shell.Config{
 		FS:       vfs,
 		Hostname: board.Name,
@@ -361,6 +435,9 @@ func buildQEMUShellConfig(
 				}
 				return st, true
 			},
+			NetDiag:       netDiagOps,
+			FSCheck:       fsCheckOps,
+			CaptureScreen: captureScreen,
 			SystemInfo: func() []shell.InfoRow {
 				var ms runtime.MemStats
 				runtime.ReadMemStats(&ms)
@@ -668,8 +745,9 @@ func run() (result error) {
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
 	shellBootTime := time.Now()
+	frameCapture := shell.NewFrameCapture()
 	if iface != nil && config.SSHPort != 0 {
-		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')")
+		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')", frameCapture)
 		sshSrv, err := sshd.NewServer(sshd.Config{
 			Port:                 config.SSHPort,
 			Username:             config.SSHUsername,
@@ -745,7 +823,7 @@ func run() (result error) {
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
-	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)")
+	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
 	})
@@ -758,6 +836,10 @@ func run() (result error) {
 		localUART = func(shellCtx context.Context) {
 			serial.SetConsoleMuted(true)
 			defer serial.SetConsoleMuted(false)
+			frameCapture.SetLoopPaused(true, func() (*image.RGBA, string) {
+				return device.Framebuffer(), "tenfoot"
+			})
+			defer frameCapture.SetLoopPaused(false, nil)
 			serial.WriteDirect([]byte("\r\nFES_LOCAL_SHELL_ENTER\r\n"))
 			rw := shell.NewUARTConsoleRW(shellCtx, serial.Read, readyCh, func(p []byte) error {
 				serial.WriteDirect(p)
@@ -772,7 +854,7 @@ func run() (result error) {
 		return fmt.Errorf("load preferences: %w", err)
 	}
 	fmt.Printf("FES_PREFERENCES_LOADED layout=%s\n", app.Snapshot().Grid.Mode)
-	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
+	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, frameCapture: frameCapture, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
 }
 
 func main() {
