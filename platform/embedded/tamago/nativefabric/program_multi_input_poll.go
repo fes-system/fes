@@ -134,6 +134,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.sessionDisplayCapable = false
 		p.overlayFocused = false
 		p.prUseKeyEvents = false
+		p.prRetryKB = nil
+		p.prRetryPad = nil
+		p.prRetryMouse = nil
 		p.mouseButtons = 0
 		p.prevHome = false
 		p.menuKB = usb.BootKeyboard{}
@@ -271,12 +274,22 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			b.inputFault = err
 			return nil, err
 		}
-		rep, ok := p.source.NextKeyboardReport()
+		var rep [8]byte
+		var ok bool
+		fromRetry := false
+		if p.prRetryKB != nil {
+			rep = *p.prRetryKB
+			p.prRetryKB = nil
+			ok = true
+			fromRetry = true
+		} else {
+			rep, ok = p.source.NextKeyboardReport()
+		}
 		if !ok {
 			kbDrained = true
 			break
 		}
-		if p.traceKeyboard != nil {
+		if p.traceKeyboard != nil && !fromRetry {
 			p.traceKeyboard(ctx, v, rep[:], p.kbArmed)
 		}
 		if gameplay && !p.overlayFocused {
@@ -299,6 +312,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				if edge.Pressed && edge.Usage == 0x29 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
 					if err := p.neutralizeCore(ctx); err != nil {
 						if isTransientPRShellInputErr(p.prActive, err) {
+							r := rep
+							p.prRetryKB = &r
 							return events, nil
 						}
 						b.inputFault = err
@@ -312,6 +327,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				if (p.multiMedia || p.sessionDisplayCapable) && edge.Pressed && (edge.Usage == 0x45 || (edge.Usage == 0x10 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0)) {
 					if err := p.neutralizeCore(ctx); err != nil {
 						if isTransientPRShellInputErr(p.prActive, err) {
+							r := rep
+							p.prRetryKB = &r
 							return events, nil
 						}
 						b.inputFault = err
@@ -329,6 +346,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			nextKBRows := bootReportToRows(rep)
 			if err := p.writeCoreRows(ctx, combineRows(nextKBRows, p.padRows)); err != nil {
 				if isTransientPRShellInputErr(p.prActive, err) {
+					r := rep
+					p.prRetryKB = &r
 					return events, nil
 				}
 				b.inputFault = err
@@ -407,7 +426,15 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			b.inputFault = err
 			return nil, err
 		}
-		upd, ok := p.source.NextGamepadUpdate()
+		var upd usbhub.GamepadUpdate
+		var ok bool
+		if p.prRetryPad != nil {
+			upd = *p.prRetryPad
+			p.prRetryPad = nil
+			ok = true
+		} else {
+			upd, ok = p.source.NextGamepadUpdate()
+		}
 		if !ok {
 			padDrained = true
 			break
@@ -430,6 +457,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			if homeOrCombo && !p.prevHome {
 				if err := p.neutralizeCore(ctx); err != nil {
 					if isTransientPRShellInputErr(p.prActive, err) {
+						u := upd
+						p.prRetryPad = &u
 						return events, nil
 					}
 					b.inputFault = err
@@ -440,11 +469,17 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				events = append(events, input.Event{Key: "s"})
 				continue
 			}
+			prevPrevHome := p.prevHome
+			prevRawCtrlPorts := p.rawCtrlPorts
 			p.prevHome = homeOrCombo
 			p.rawCtrlPorts = upd.Ports
 			if p.nativeControllers {
 				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)); err != nil {
 					if isTransientPRShellInputErr(p.prActive, err) {
+						p.prevHome = prevPrevHome
+						p.rawCtrlPorts = prevRawCtrlPorts
+						u := upd
+						p.prRetryPad = &u
 						return events, nil
 					}
 					b.inputFault = err
@@ -455,6 +490,10 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			nextPadRows := p.effectiveCoreRowsFromStates(upd.State, states)
 			if err := p.writeCoreRows(ctx, combineRows(p.kbRows, nextPadRows)); err != nil {
 				if isTransientPRShellInputErr(p.prActive, err) {
+					p.prevHome = prevPrevHome
+					p.rawCtrlPorts = prevRawCtrlPorts
+					u := upd
+					p.prRetryPad = &u
 					return events, nil
 				}
 				b.inputFault = err
@@ -552,7 +591,15 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			b.inputFault = err
 			return nil, err
 		}
-		upd, ok := p.source.NextMouseUpdate()
+		var upd usbhub.MouseUpdate
+		var ok bool
+		if p.prRetryMouse != nil {
+			upd = *p.prRetryMouse
+			p.prRetryMouse = nil
+			ok = true
+		} else {
+			upd, ok = p.source.NextMouseUpdate()
+		}
 		if !ok {
 			mouseDrained = true
 			break
@@ -577,6 +624,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				}
 				if err != nil {
 					if isTransientPRShellInputErr(p.prActive, err) {
+						m := upd
+						p.prRetryMouse = &m
 						return events, nil
 					}
 					b.inputFault = err

@@ -1108,9 +1108,10 @@ func TestProgramServicePRShellContentionAndRejectedSwitch(t *testing.T) {
 		t.Fatalf("queued keystroke was lost during prShellBusy; exchanges=%v", hw.gpExchanges)
 	}
 
-	// P1b: holding f.s.state.operation causes transient ErrProgramBusy without latching input fault.
+	// P1b: holding f.s.state.operation causes transient ErrProgramBusy without latching input fault,
+	// and retains the dequeued key-release report so the key is not left stuck held.
 	f.s.state.operation.Lock()
-	src.keys([8]byte{0, 0, 0x1e}) // '1'
+	src.keys([8]byte{}) // release 'p'
 	if _, err := multi.Next(ctx); err != nil {
 		f.s.state.operation.Unlock()
 		t.Fatalf("multi.Next while operation locked returned err=%v", err)
@@ -1118,6 +1119,23 @@ func TestProgramServicePRShellContentionAndRejectedSwitch(t *testing.T) {
 	f.s.state.operation.Unlock()
 	if backend.inputFault != nil || multi.fault != nil {
 		t.Fatalf("operation lock latched fault: backend=%v multi=%v", backend.inputFault, multi.fault)
+	}
+	hw.mu.Lock()
+	hw.gpExchanges = nil
+	hw.mu.Unlock()
+	if _, err := multi.Next(ctx); err != nil {
+		t.Fatalf("multi.Next retry after operation unlock: %v", err)
+	}
+	hw.mu.Lock()
+	seenRelease := false
+	for _, ex := range hw.gpExchanges {
+		if ex[0] == cg.FesComputerOpcodeKeyboardHid && ex[1] == 1 && ex[2] == 0 {
+			seenRelease = true
+		}
+	}
+	hw.mu.Unlock()
+	if !seenRelease {
+		t.Fatalf("queued key-release was lost during transient operation lock; exchanges=%v", hw.gpExchanges)
 	}
 
 	// P2: rejected switch (atari_st missing required firmware) preserves running zx81 cache & input.

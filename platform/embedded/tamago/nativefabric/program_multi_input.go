@@ -106,6 +106,9 @@ type ProgramMultiInputPlatform struct {
 	prActive              bool
 	prGen                 uint64
 	prUseKeyEvents        bool
+	prRetryKB             *[8]byte
+	prRetryPad            *usbhub.GamepadUpdate
+	prRetryMouse          *usbhub.MouseUpdate
 	nativeControllers     bool
 	misterShell           bool
 	nativeMouse           bool
