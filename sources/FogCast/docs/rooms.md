@@ -505,8 +505,10 @@ a launch is not Completed.
 ### `kit` (only when a local-control client is injected)
 
 On a host launcher `kit` is nil. When the launcher injects a client,
-`kit.cores(function(rows, err) end)` lists installed cores on a later tick.
-Each row is `{package_id, core_id, name, abi, needs, launchable, block, inputs}`;
+`kit.cores(function(rows, err) end)` lists installed cores on a later tick;
+`kit.cores({core_ids = {...}}, fn)` lists only those cores.
+Each row is `{package_id, core_id, name, abi, needs, launchable, cartridge, block, inputs}`;
+`cartridge` is true for a package that boots one cartridge image;
 `abi` is the package's ABI id (`fes.computer`, `fes.application`).
 Planned v1 and v2 cores, including PC/XT and PC 386, are shown by default.
 Show all cores adds held-back cores; a room also retains the core it was opened
@@ -533,6 +535,10 @@ An older agent omits `inputs`.
   package for the entry with compare-and-swap, then launches it; the host still
   checks package, media and persistence compatibility. `session.state()` is the current
   host session state.
+- `session.launch_cartridge(game_id, core_id)` starts a scanned cartridge
+  (a library row with `kit_cartridge`) on that installed kit core, which must
+  boot one cartridge image (`kit.cores` `cartridge`) and play the game's
+  system. The kit host prepares the entry; elsewhere it does nothing but say why.
 - `session.stop(snapshot.session)` requests the ordinary Stop/save path;
   `session.open_tape(snapshot.session)`
   opens the live tape or disk picker only for an eligible active session.

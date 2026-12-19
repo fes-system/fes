@@ -3464,7 +3464,11 @@ matches the game's system, preferring FES-native cores, then core id; `fes.sms` 
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
-`cartridge` flag (read from `kit.cores` at most every 30 seconds). A
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
+view of such a core lists its system's scanned games (library rows by
+`system`, not core entries) and starts the focused one on the chosen model
+with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
+that core's package. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read) makes tenfoot read the inventory again and asks for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this

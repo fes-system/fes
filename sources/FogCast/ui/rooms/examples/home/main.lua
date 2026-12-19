@@ -294,9 +294,15 @@ local function load_continue()
   end)
 end
 
+-- maker_of is the first maker among a tile's cores, with that core's
+-- class; a tile whose cores name no maker (a MiSTer port's catalog row
+-- often names none) still takes its first core's class.
 local function maker_of(core_ids)
   for _, id in ipairs(core_ids) do
     if (core_maker[id] or "") ~= "" then return core_maker[id], core_class[id] end
+  end
+  for _, id in ipairs(core_ids) do
+    if core_class[id] then return "", core_class[id] end
   end
   return "", nil
 end
