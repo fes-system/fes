@@ -27,13 +27,16 @@
 ;   vbe-virtual   VIRT WIDTH 1024, X and Y OFFSET: a 1024-byte pitch
 ;   vbe-state     (a check) 4F04h saves the DISPI state and restores VIRT
 ;                 WIDTH and both offsets, keeping VRAM
+;   vbe-15bpp     mode 4110h (640 x 480, 15 bpp 5:5:5 linear)
+;   vbe-16bpp     mode 4114h (800 x 600, 16 bpp 5:6:5 linear, page flip to y=600)
 ;   final         mode 03h with "DONE": the BIOS turns DISPI off
 
 bits 16
 cpu 386
 
 PROGRAM_SECTORS equ 32
-HOLD_FRAMES     equ 8
+HOLD_FRAMES       equ 8
+BLINK_HOLD_FRAMES equ 26
 DEBUG_PORT      equ 0xe9
 LFB             equ 0x03e00000
 DISPI_INDEX     equ 0x1ce
@@ -86,8 +89,8 @@ program:
     jne .info_fail
     cmp word [info + 18], 32            ; total memory, 64 KiB blocks
     jne .info_fail
-    ; The mode list (a far pointer at 14) holds 101h and 103h, not 105h.
-    xor bx, bx                          ; bit 0: 101h, 1: 103h, 2: 105h
+    ; The mode list (a far pointer at 14) holds 101h, 103h, 110h, 111h, 113h, 114h, not 105h.
+    xor bx, bx
     push ds
     lds si, [info + 14]
 .list:
@@ -96,20 +99,36 @@ program:
     je .listed
     cmp ax, 0x0101
     jne .not_101
-    or bl, 1
+    or bl, 0x01
 .not_101:
     cmp ax, 0x0103
     jne .not_103
-    or bl, 2
+    or bl, 0x02
 .not_103:
+    cmp ax, 0x0110
+    jne .not_110
+    or bl, 0x04
+.not_110:
+    cmp ax, 0x0111
+    jne .not_111
+    or bl, 0x08
+.not_111:
+    cmp ax, 0x0113
+    jne .not_113
+    or bl, 0x10
+.not_113:
+    cmp ax, 0x0114
+    jne .not_114
+    or bl, 0x20
+.not_114:
     cmp ax, 0x0105
     jne .list
-    or bl, 4
+    or bl, 0x40
     jmp .list
 .listed:
     pop ds
     mov si, name_info
-    cmp bl, 3
+    cmp bl, 0x3f
     jne .info_fail
     mov di, mode_info
     mov ax, 0x4f01
@@ -124,6 +143,60 @@ program:
     cmp word [mode_info + 4], 64        ; window granularity, KiB
     jne .info_fail
     cmp word [mode_info + 8], 0xa000
+    jne .info_fail
+    ; Check 4F01h for 113h (800x600x15 direct color)
+    mov di, mode_info
+    mov ax, 0x4f01
+    mov cx, 0x0113
+    int 0x10
+    cmp ax, 0x004f
+    jne .info_fail
+    test byte [mode_info], 0x80
+    jz .info_fail
+    cmp dword [mode_info + 40], LFB
+    jne .info_fail
+    cmp word [mode_info + 16], 1600
+    jne .info_fail
+    cmp byte [mode_info + 25], 15
+    jne .info_fail
+    cmp byte [mode_info + 27], 6
+    jne .info_fail
+    cmp byte [mode_info + 29], 1
+    jne .info_fail
+    cmp word [mode_info + 31], 0x0a05
+    jne .info_fail
+    cmp word [mode_info + 33], 0x0505
+    jne .info_fail
+    cmp word [mode_info + 35], 0x0005
+    jne .info_fail
+    cmp word [mode_info + 37], 0x0f01
+    jne .info_fail
+    ; Check 4F01h for 114h (800x600x16 direct color)
+    mov di, mode_info
+    mov ax, 0x4f01
+    mov cx, 0x0114
+    int 0x10
+    cmp ax, 0x004f
+    jne .info_fail
+    test byte [mode_info], 0x80
+    jz .info_fail
+    cmp dword [mode_info + 40], LFB
+    jne .info_fail
+    cmp word [mode_info + 16], 1600
+    jne .info_fail
+    cmp byte [mode_info + 25], 16
+    jne .info_fail
+    cmp byte [mode_info + 27], 6
+    jne .info_fail
+    cmp byte [mode_info + 29], 1
+    jne .info_fail
+    cmp word [mode_info + 31], 0x0b05
+    jne .info_fail
+    cmp word [mode_info + 33], 0x0506
+    jne .info_fail
+    cmp word [mode_info + 35], 0x0005
+    jne .info_fail
+    cmp word [mode_info + 37], 0x0000
     jne .info_fail
     call check_ok
     jmp .caps
@@ -146,7 +219,7 @@ program:
     jne .caps_fail
     mov ax, 3
     call dispi_read
-    cmp bx, 8
+    cmp bx, 16
     jne .caps_fail
     mov ax, 5
     call dispi_read                     ; BANK reads the 32 KiB granularity flag
@@ -165,7 +238,7 @@ program:
     cmp bx, 8
     jne .caps_fail
     mov si, unsupported_bpp
-    mov cx, 6
+    mov cx, 4
 .reject_bpp:
     lodsw
     mov bx, ax
@@ -176,6 +249,20 @@ program:
     cmp bx, 8
     jne .caps_fail
     loop .reject_bpp
+    mov ax, 3
+    mov bx, 15
+    call dispi_write
+    mov ax, 3
+    call dispi_read
+    cmp bx, 15
+    jne .caps_fail
+    mov ax, 3
+    mov bx, 16
+    call dispi_write
+    mov ax, 3
+    call dispi_read
+    cmp bx, 16
+    jne .caps_fail
     mov ax, 3
     mov bx, 8
     call dispi_write
@@ -498,8 +585,123 @@ banked:
     cmp byte [es:0], 0x5a
     jne .state_fail
     call check_ok
-    jmp .to_text
+    jmp highcolor
 .state_fail:
+    call check_fail
+
+; ---- Mode 4110h: 640 x 480 x 15 bpp (5:5:5 direct color) --------------------------
+highcolor:
+    mov ax, 0x4f02
+    mov bx, 0x4110
+    int 0x10
+    cmp ax, 0x004f
+    jne .hc15_fail
+    mov ax, 0x4f06
+    mov bl, 1
+    int 0x10
+    cmp ax, 0x004f
+    jne .hc15_fail
+    cmp bx, 1280                        ; 640 * 2 bytes/line
+    jne .hc15_fail
+    cmp cx, 640
+    jne .hc15_fail
+    mov ax, 0x4f08                      ; DAC width must fail in direct color
+    mov bx, 0x0800
+    int 0x10
+    cmp ax, 0x014f
+    jne .hc15_fail
+    ; Fill 640x480 with 5:5:5 RGB ramps (2 pixels/dword for fast sim)
+    mov edi, LFB
+    xor dx, dx                          ; y = 0..479
+.hc15_row:
+    xor cx, cx                          ; x = 0..638 step 2
+.hc15_col:
+    ; pixel 0: R = x>>4 (0..31? use x/20 -> simple bit pattern: R=cx[8:4], G=dx[8:4], B=(cx^dx)[4:0])
+    mov ax, cx
+    shr ax, 4
+    and ax, 0x1f
+    shl ax, 10                          ; R @ 10
+    mov bx, dx
+    shr bx, 4
+    and bx, 0x1f
+    shl bx, 5                           ; G @ 5
+    or ax, bx
+    mov bx, cx
+    xor bx, dx
+    and bx, 0x1f                        ; B @ 0
+    or ax, bx
+    mov bp, ax
+    shl eax, 16
+    mov ax, bp
+    mov [fs:edi], eax
+    add edi, 4
+    add cx, 2
+    cmp cx, 640
+    jb .hc15_col
+    inc dx
+    cmp dx, 480
+    jb .hc15_row
+    mov si, name_15bpp
+    call snap
+    jmp hc16
+.hc15_fail:
+    mov si, name_15bpp
+    call check_fail
+
+; ---- Mode 4114h: 800 x 600 x 16 bpp (5:6:5 direct color, page flip to y=600) ------
+hc16:
+    mov ax, 0x4f02
+    mov bx, 0x4114
+    int 0x10
+    cmp ax, 0x004f
+    jne .hc16_fail
+    ; Draw 800x600 5:6:5 pattern into page 1 (offset 960,000 bytes)
+    mov edi, LFB + 960000
+    xor dx, dx                          ; y = 0..599
+.hc16_row:
+    xor cx, cx                          ; x = 0..798 step 2
+.hc16_col:
+    ; R = x[9:5] (0..24), G = y[8:3] (6-bit), B = (x+y)[4:0]
+    mov ax, cx
+    shr ax, 5
+    and ax, 0x1f
+    shl ax, 11                          ; R @ 11
+    mov bx, dx
+    shr bx, 3
+    and bx, 0x3f
+    shl bx, 5                           ; G @ 5 (6 bits!)
+    or ax, bx
+    mov bx, cx
+    add bx, dx
+    and bx, 0x1f                        ; B @ 0
+    or ax, bx
+    mov bp, ax
+    inc bp                              ; slightly vary odd pixel to verify all 800 px alignment
+    and bp, 0xffff
+    shl eax, 16
+    mov ax, bp
+    rol eax, 16                         ; low word = even pixel, high word = odd pixel
+    mov [fs:edi], eax
+    add edi, 4
+    add cx, 2
+    cmp cx, 800
+    jb .hc16_col
+    inc dx
+    cmp dx, 600
+    jb .hc16_row
+    ; Flip display start to line 600 (page 1)
+    mov ax, 0x4f07
+    mov bx, 0x0000
+    xor cx, cx
+    mov dx, 600
+    int 0x10
+    cmp ax, 0x004f
+    jne .hc16_fail
+    mov si, name_16bpp
+    call snap
+    jmp .to_text
+.hc16_fail:
+    mov si, name_16bpp
     call check_fail
 
 ; ---- Back to text ------------------------------------------------------------------
@@ -519,7 +721,7 @@ banked:
     jmp .done_char
 .done_shown:
     mov si, name_final
-    call snap
+    call snap_blink
     mov si, done_text
     call debug_line
 .idle:
@@ -624,14 +826,21 @@ debug_line:
     out dx, al
     ret
 
-; "SNAP <name>" on port E9h, then hold for HOLD_FRAMES retraces.
+; "SNAP <name>" on port E9h, then hold for HOLD_FRAMES retraces (or
+; BLINK_HOLD_FRAMES on text frames so the replay sees a matching blink phase).
 snap:
+    mov cx, HOLD_FRAMES
+    jmp short snap_hold
+snap_blink:
+    mov cx, BLINK_HOLD_FRAMES
+snap_hold:
+    push cx
     push si
     mov si, snap_prefix
     call put_debug
     pop si
     call debug_line
-    mov cx, HOLD_FRAMES
+    pop cx
 .hold:
     push cx
     call wait_retrace
@@ -672,8 +881,10 @@ name_320:       db "vbe-320", 0
 name_400:       db "vbe-400", 0
 name_virtual:   db "vbe-virtual", 0
 name_state:     db "vbe-state", 0
+name_15bpp:     db "vbe-15bpp", 0
+name_16bpp:     db "vbe-16bpp", 0
 name_final:     db "final", 0
-unsupported_bpp: dw 4, 9, 15, 16, 24, 32
+unsupported_bpp: dw 4, 9, 24, 32
 align 4
 info:           times 512 db 0
 mode_info:      times 256 db 0

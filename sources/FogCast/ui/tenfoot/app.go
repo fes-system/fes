@@ -498,7 +498,8 @@ type App struct {
 	firmwarePickerOpen       bool
 	firmwareCard             firmwareCardState
 	firmwareCardSeen         map[string]bool
-	setup                    setupState // first-run setup (setup.go)
+	setup                    setupState  // first-run setup (setup.go)
+	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
 	firmwarePickerAtRoots    bool
 	firmwarePickerBusy       bool
 	firmwarePickerIndex      int
@@ -574,6 +575,8 @@ type App struct {
 	previewNext        time.Time
 
 	localCores         rooms.LocalCores
+	localShell         LocalShell
+	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
@@ -630,7 +633,10 @@ type App struct {
 	kitMenuReadyLogAt                 time.Time
 	localFeed                         localPadSender
 	localInstallKnown                 bool
-	localInstalled                    map[string]struct{}
+	localInstalled                    map[string]string // core id -> selected package id
+	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
+	localInstalledAt                  time.Time         // when localInstalled was read
+	localNeeds                        map[string]string // core id -> kit inventory needs (firmware, media, ...)
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
@@ -640,6 +646,8 @@ type App struct {
 	settingsConfirm string
 	// settingsWired is the kit's wired link, read as Settings or Network opens.
 	settingsWired string
+	// network is the kit's wired address choice in Settings › Network.
+	network settingsNetworkState
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
@@ -811,6 +819,63 @@ func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.catalogSourcesSvc = svc
+}
+
+// SetCatalogChannelSetter registers a callback invoked when the user switches
+// the update channel in Settings or First-Run Setup.
+func (a *App) SetCatalogChannelSetter(fn func(string)) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.catalogSetChannel = fn
+}
+
+// ActiveThemeName returns the active theme spec or built-in theme name.
+func (a *App) ActiveThemeName() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if spec := strings.TrimSpace(a.themeSpec); spec != "" {
+		return spec
+	}
+	return a.theme.Name
+}
+
+// ActiveRoomID returns the currently open room ID, or "".
+func (a *App) ActiveRoomID() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.room == nil {
+		return ""
+	}
+	return a.room.ID()
+}
+
+// ApplyThemeBySpec resolves spec and previews it as the active theme.
+func (a *App) ApplyThemeBySpec(spec string) error {
+	if a == nil {
+		return errors.New("tenfoot app is nil")
+	}
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return errors.New("theme name is required")
+	}
+	a.mu.Lock()
+	th, err := a.resolveThemeLocked(spec)
+	if err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	a.applyThemePreviewLocked(th, spec, a.clockNowLocked())
+	a.mu.Unlock()
+	return nil
 }
 
 // UpdateChannel is the channel Settings selects: stable, experimental or
@@ -994,6 +1059,7 @@ func (a *App) Stop() {
 	a.hideAttractLocked()
 	a.stopPreviewLocked()
 	a.cancelPlayHIDLocked()
+	a.closeConsoleLocked()
 	a.closeAllRoomsLocked()
 	a.discardLibraryOriginLocked()
 	a.attractClosed = true

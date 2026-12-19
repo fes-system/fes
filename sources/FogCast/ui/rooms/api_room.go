@@ -107,6 +107,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
 	t.RawSetString("has_catalog", lua.LBool(r.opts.Catalog != nil))
+	t.RawSetString("has_local_shell", lua.LBool(r.opts.LocalShell))
 	t.RawSetString("live_controls", lua.LBool(!r.opts.SessionDisplayRequired))
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
@@ -390,6 +391,17 @@ func (r *Instance) installSession() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionLaunch, GameID: id, PackageID: packageID, ExpectedPackageID: expectedPackageID})
 			return 0
 		},
+		"launch_cartridge": func(L *lua.LState) int {
+			id, coreID := strings.TrimSpace(L.CheckString(1)), strings.TrimSpace(L.CheckString(2))
+			if id == "" {
+				L.ArgError(1, "game id required")
+			}
+			if coreID == "" {
+				L.ArgError(2, "core id required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			return 0
+		},
 		"state": func(L *lua.LState) int {
 			L.Push(lua.LString(r.sessionState))
 			return 1
@@ -560,6 +572,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		t.RawSetString(k, lua.LString(v))
 	}
 	t.RawSetString("offline", lua.LBool(st.Offline))
+	t.RawSetString("static_address", lua.LBool(st.StaticAddress))
 	L.Push(t)
 	return 1
 }

@@ -113,9 +113,11 @@ class DesignV2RecordTests(unittest.TestCase):
         parameters = self.base['parameters']
         self.assertEqual(parameters['identity_policy'], input_identity.DESIGN_V2,
                          'the pc386 producer writes design-v2 records')
+        self.assertEqual(parameters['firmware_profile'], 'fes-at',
+                         'the DE10 pc386 producer defaults to the fes-at firmware profile')
         self.assertEqual(json.loads(parameters['firmware']),
-                         {**seal.firmware_digests(self.source), 'rom_hex': seal.pinned_rom_digest(self.source)},
-                         "the record's firmware parameter carries the BIOS, VGA BIOS and pinned ROM hex digests")
+                         {**seal.fes_firmware_digests(self.source), 'rom_hex': seal.fes_pinned_rom_digest(self.source)},
+                         "the record's firmware parameter carries the FES BIOS, VGA BIOS and pinned ROM hex digests")
         self.assertEqual(set(self.base['identities']), {'design', 'toolchain', 'evidence', 'record'},
                          'a design-v2 record carries its own evidence identity')
         self.assertEqual(input_identity.functional_key(self.base), self.base['identities']['design'],
@@ -174,13 +176,15 @@ class DesignV2RecordTests(unittest.TestCase):
                                     f'{case}: the record identity still binds the recipe and lock bytes')
 
     def test_a_new_firmware_output_pin_moves_the_design_id(self):
-        def rom(lock):
-            lock['rom_hex']['sha256'] = '0' * 64
-        def bios(lock):
-            lock['images']['bios']['sha256'] = '1' * 64
-        for case, change in {'R3u a re-pinned ROM hex': rom, 'a re-pinned BIOS image': bios}.items():
+        def edit_fes_lock(root, key, val):
+            path = root / seal.FES_BIOS_LOCK
+            text = path.read_text(encoding='utf-8')
+            line = next(l for l in text.splitlines() if l.startswith(f'{key} = '))
+            path.write_text(text.replace(line, f'{key} = "{val}"', 1), encoding='utf-8')
+        for case, (key, val) in {'R3u a re-pinned ROM hex': ('rom_hex', '0' * 64),
+                                 'a re-pinned BIOS image': ('bios', '1' * 64)}.items():
             with self.subTest(case):
-                after = self.edited(lambda root: edit_lock(root, change))
+                after = self.edited(lambda root: edit_fes_lock(root, key, val))
                 self.assertNotEqual(after['identities']['design'], self.base['identities']['design'],
                                     f'{case}: a changed firmware output must move the design ID')
 

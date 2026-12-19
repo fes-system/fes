@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <initializer_list>
 
 namespace mister { namespace native {
 namespace {
@@ -21,6 +22,13 @@ constexpr std::size_t kUartStepBytes = 256;
 
 Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
 Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is not identified", "identity"}; }
+bool CaseEqual(const std::string& a, const char* b)
+{
+	const std::size_t length = std::strlen(b);
+	return a.size() == length && std::equal(a.begin(), a.end(), b, [](char x, char y) {
+		return std::toupper(static_cast<unsigned char>(x)) == std::toupper(static_cast<unsigned char>(y));
+	});
+}
 } // namespace
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
@@ -308,6 +316,182 @@ int StatusBit(char name)
 }
 } // namespace
 
+namespace {
+// Main_MiSTer support/snes/snes.cpp (GPL-3.0), its ROM file path.
+enum SnesHeaderField : std::uint32_t {
+	kSnesMapper = 0x15, kSnesRomType = 0x16, kSnesRomSize = 0x17, kSnesRamSize = 0x18, kSnesRegion = 0x19,
+	kSnesCompany = 0x1a, kSnesComplement = 0x1c, kSnesChecksum = 0x1e, kSnesResetVector = 0x3c,
+};
+
+int SnesHeaderScore(const std::uint8_t* data, std::uint32_t size, std::uint32_t addr)
+{
+	if (size < addr + 64) return 0;
+	const auto word = [&](std::uint32_t at) { return unsigned(data[addr + at] | data[addr + at + 1] << 8); };
+	const unsigned reset = word(kSnesResetVector), checksum = word(kSnesChecksum), complement = word(kSnesComplement);
+	if (reset < 0x8000) return 0;
+	// The first opcode run after reset says how likely this header is real.
+	const std::uint8_t op = data[(addr & ~0x7fffu) | (reset & 0x7fff)];
+	const auto any = [op](std::initializer_list<std::uint8_t> ops) { return std::find(ops.begin(), ops.end(), op) != ops.end(); };
+	int score = 0;
+	if (any({0x78, 0x18, 0x38, 0x9c, 0x4c, 0x5c})) score += 8;
+	if (any({0xc2, 0xe2, 0xad, 0xae, 0xac, 0xaf, 0xa9, 0xa2, 0xa0, 0x20, 0x22})) score += 4;
+	if (any({0x40, 0x60, 0x6b, 0xcd, 0xec, 0xcc})) score -= 4;
+	if (any({0x00, 0x02, 0xdb, 0x42, 0xff})) score -= 8;
+	if (checksum + complement == 0xffff && checksum && complement) score += 4;
+	const std::uint8_t mapper = data[addr + kSnesMapper] & ~0x10;
+	if ((addr == 0x7fc0 && mapper == 0x20) || (addr == 0xffc0 && mapper == 0x21) ||
+		(addr == 0x7fc0 && mapper == 0x22) || (addr == 0x40ffc0 && mapper == 0x25)) score += 2;
+	if (data[addr + kSnesCompany] == 0x33) score += 2;
+	score += (data[addr + kSnesRomType] < 0x08) + (data[addr + kSnesRomSize] < 0x10) +
+		(data[addr + kSnesRamSize] < 0x08) + (data[addr + kSnesRegion] < 14);
+	return std::max(score, 0);
+}
+
+std::uint32_t SnesHeaderAddress(const std::uint8_t* data, std::uint32_t size)
+{
+	const int lo = SnesHeaderScore(data, size, 0x7fc0), hi = SnesHeaderScore(data, size, 0xffc0);
+	int ex = SnesHeaderScore(data, size, 0x40ffc0);
+	if (ex) ex += 4;
+	if (lo >= hi && lo >= ex) return lo ? 0x7fc0 : 0;
+	if (hi >= ex) return hi ? 0xffc0 : 0;
+	return ex ? 0x40ffc0 : 0;
+}
+
+constexpr std::uint8_t kSnesCc92[32] = {
+	0x00, 0x08, 0x22, 0x02, 0x1C, 0x00, 0x10, 0x00, 0x08, 0x65, 0x80, 0x84, 0x20, 0x00, 0x22, 0x25,
+	0x00, 0x83, 0x0C, 0x80, 0x10, 0x00, 0x00, 0xA0, 0x80, 0x01, 0x80, 0x80, 0x00, 0x01, 0x02, 0x2D};
+constexpr std::uint8_t kSnesPf94_10k[32] = {
+	0xC9, 0x80, 0x80, 0x44, 0x15, 0x00, 0x62, 0x09, 0x29, 0xA0, 0x52, 0x70, 0x50, 0x12, 0x05, 0x35,
+	0x31, 0x63, 0xC0, 0x22, 0x01, 0x80, 0xC2, 0x3A, 0x6C, 0xB0, 0xE8, 0x4A, 0x11, 0x20, 0xC0, 0xF8};
+constexpr std::uint8_t kSnesPf94_1m[64] = {
+	0x50, 0x52, 0x45, 0x48, 0x49, 0x53, 0x54, 0x4F, 0x52, 0x49, 0x4B, 0x20, 0x4D, 0x41, 0x4E, 0x20,
+	0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x00, 0x0A, 0x00, 0x01, 0x33, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+	0xFF, 0xFF, 0xFF, 0xFF, 0x2B, 0x80, 0x2B, 0x80, 0x2B, 0x80, 0xFE, 0x91, 0x2B, 0x80, 0xA4, 0xF7,
+	0xFF, 0xFF, 0xFF, 0xFF, 0x2B, 0x80, 0x2B, 0x80, 0x2B, 0x80, 0x75, 0xF7, 0x00, 0x80, 0xA4, 0xF7};
+
+void SnesHeader(const std::uint8_t* buf, std::uint32_t size, std::uint8_t* hdr)
+{
+	const auto put32 = [hdr](std::size_t at, std::uint32_t value) {
+		for (int i = 0; i < 4; ++i) hdr[at + i] = std::uint8_t(value >> (8 * i));
+	};
+	const auto at = [&](std::uint32_t offset, const void* text, std::size_t length) {
+		return offset + length <= size && !std::memcmp(buf + offset, text, length);
+	};
+	put32(8, size);
+	std::uint32_t addr = SnesHeaderAddress(buf, size);
+	const bool bsx_bios = at(0x7fc0, "Satellaview BS-X     ", 21);
+	bool sufami_bios = false, sufami_base = false, sufami_turbo = false;
+	if (at(0, "BANDAI SFC-ADX", 14)) {
+		for (std::uint32_t offset = 0; offset < size; offset += 1u << 20) {
+			if (!at(offset, "BANDAI SFC-ADX", 14)) continue;
+			if (at(offset + 0x10, "SFC-ADX BACKUP", 14)) {
+				sufami_bios = true;
+			} else {
+				if (!sufami_base) addr = offset;
+				sufami_turbo = sufami_base;
+				sufami_base = true;
+			}
+		}
+	}
+	const bool cc92 = at(0x7fc0, kSnesCc92, sizeof kSnesCc92);
+	const bool pf94 = at(0x7fc0, kSnesPf94_10k, sizeof kSnesPf94_10k) || at(0x7fc0, kSnesPf94_1m, sizeof kSnesPf94_1m);
+	if (addr && addr + 64 <= size) {
+		const auto field = [&](std::uint32_t offset) { return buf[addr + offset]; };
+		std::uint8_t ramsz = field(kSnesRamSize);
+		if (ramsz >= 9) ramsz = 0;
+		std::uint8_t romsz = 15;
+		std::uint32_t bits = size - 1;
+		if (!(bits & 0xff000000))
+			while (!(bits & 0x1000000)) { --romsz; bits <<= 1; }
+		const std::uint8_t mapper = field(kSnesMapper), type = field(kSnesRomType), company = field(kSnesCompany);
+		const auto id = [&](std::uint32_t back) { return buf[addr - back]; };
+		const bool bsx_slot = addr >= 14 && id(14) == 'Z' && id(11) == 'J' && std::isalnum(id(13)) &&
+			!std::islower(id(13)) && (company == 0x33 || (id(10) == 0 && id(4) == 0));
+		hdr[1] = addr == 0xffc0 ? 1 : addr == 0x40ffc0 ? 2 : bsx_slot ? 3 : 0;
+		if (bsx_bios) {
+			hdr[1] = 0x30;
+		} else if (sufami_base) {
+			static constexpr std::uint8_t rom_sizes[9] = {0, 7, 8, 9, 9, 10, 10, 10, 10};
+			static constexpr std::uint8_t ram_sizes[5] = {0, 1, 2, 3, 3};
+			hdr[1] = 0x20 | (sufami_turbo ? 8 : 0) | (sufami_bios ? 4 : 0);
+			romsz = field(0x36) >= 8 ? rom_sizes[8] : rom_sizes[field(0x36) & 0x0f];
+			ramsz = field(0x37) >= 4 ? ram_sizes[4] : ram_sizes[field(0x37) & 0x07];
+		} else if (cc92) {
+			hdr[1] = 0xe4;
+			ramsz = 3;
+		} else if (pf94) {
+			hdr[1] = 0xf4;
+			ramsz = 3;
+		} else {
+			if (mapper == 0x20 && type == 0x03) hdr[1] |= 0x84;                          // DSP1
+			else if (mapper == 0x21 && type == 0x03) hdr[1] |= 0x80;                     // DSP1B
+			else if (mapper == 0x30 && type == 0x05 && company != 0xb2) hdr[1] |= 0x80;  // DSP1B
+			else if (mapper == 0x31 && (type == 0x03 || type == 0x05)) hdr[1] |= 0x80;   // DSP1B
+			else if (mapper == 0x20 && type == 0x05) hdr[1] |= 0x90;                     // DSP2
+			else if (mapper == 0x30 && type == 0x05 && company == 0xb2) hdr[1] |= 0xa0;  // DSP3
+			else if (mapper == 0x30 && type == 0x03) hdr[1] |= 0xb0;                     // DSP4
+			else if (mapper == 0x30 && type == 0xf6) {                                    // ST010, ST011
+				hdr[1] |= 0x88;
+				ramsz = 1;
+				if (field(kSnesRomSize) < 10) hdr[1] |= 0x20;
+			}
+			else if (mapper == 0x30 && type == 0x25) hdr[1] |= 0xc0;                     // OBC1
+			if (mapper == 0x3a && (type == 0xf5 || type == 0xf9)) hdr[1] |= 0xd0 | (type == 0xf9 ? 8 : 0);  // SPC7110
+			if (mapper == 0x35 && type == 0x55) hdr[1] |= 0x08;                          // S-RTC
+			if (mapper == 0x20 && type == 0xf3) hdr[1] |= 0x40;                          // CX4
+			if (mapper == 0x32 && (type == 0x43 || type == 0x45) && romsz < 14) hdr[1] |= 0x50;  // S-DD1
+			if (mapper == 0x23 && type >= 0x32 && type <= 0x35) hdr[1] |= 0x60;          // SA-1
+			if (mapper == 0x20 && (type == 0x13 || type == 0x14 || type == 0x15 || type == 0x1a)) {  // Super FX
+				ramsz = addr >= 3 ? id(3) : 0;
+				if (ramsz == 0xff) ramsz = 5;
+				if (ramsz > 6) ramsz = 6;
+				hdr[1] |= 0x70;
+			}
+		}
+		const std::uint8_t region = field(kSnesRegion);
+		if (((region >= 0x02 && region <= 0x0c) || region == 0x11) && !sufami_base && !cc92 && !pf94) hdr[3] |= 1;
+		hdr[0] = std::uint8_t(ramsz << 4 | romsz);
+	}
+	put32(4, addr);
+}
+
+std::uint32_t SnesMirror(std::uint32_t addr, std::uint32_t size)
+{
+	std::uint32_t base = 0, mask = 1;
+	while (mask < size) mask <<= 1;
+	while (addr >= size) {
+		while (mask && !(addr & mask)) mask >>= 1;
+		if (!mask) return addr % size;
+		addr -= mask;
+		if (size > mask) {
+			size -= mask;
+			base += mask;
+		}
+		mask >>= 1;
+	}
+	return base + addr;
+}
+} // namespace
+
+std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
+{
+	// A copier's 512-byte header leaves the size 512 past a whole kilobyte.
+	const std::uint8_t* rom = file.data() + (file.size() & 512);
+	const auto size = std::uint32_t(file.size() - (file.size() & 512));
+	std::vector<std::uint8_t> image(512, 0);
+	SnesHeader(rom, size, image.data());
+	std::uint32_t padded = size ? 1 : 0;
+	while (padded < size) padded <<= 1;
+	image.reserve(512 + padded);
+	image.insert(image.end(), rom, rom + size);
+	for (std::uint32_t at = size; at < padded;) {
+		const std::uint32_t from = SnesMirror(at, size), run = std::min(size - from, padded - at);
+		image.insert(image.end(), rom + from, rom + from + run);
+		at += run;
+	}
+	return image;
+}
+
 bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found)
 {
 	// Main_MiSTer's menu (menu.cpp) starts at the third field: the first is
@@ -522,18 +706,22 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	auto letter = [&](std::size_t at) {
 		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
 	};
+	// Main_MiSTer gives the SNES core its own block ahead of a ROM file.
+	std::vector<std::uint8_t> snes;
+	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(bytes);
+	const std::vector<std::uint8_t>& file = snes.empty() ? bytes : snes;
 	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
 		nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
-	for (std::size_t offset = 0; error.ok() && offset < bytes.size();) {
-		const std::size_t end = std::min(bytes.size(), offset + 4096);
+	for (std::size_t offset = 0; error.ok() && offset < file.size();) {
+		const std::size_t end = std::min(file.size(), offset + 4096);
 		std::vector<std::uint16_t> words{0x54};
 		words.reserve(1 + (end - offset + 1) / (wide_ ? 2 : 1));
 		while (offset < end) {
-			std::uint16_t word = bytes[offset++];
-			if (wide_ && offset < end) word |= std::uint16_t(bytes[offset++]) << 8;
+			std::uint16_t word = file[offset++];
+			if (wide_ && offset < end) word |= std::uint16_t(file[offset++]) << 8;
 			words.push_back(word);
 		}
 		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);

@@ -7,6 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/soypat/lneto v0.3.2
 	github.com/usbarmory/tamago v1.26.5
+	golang.org/x/crypto v0.53.0
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261204221139-988db5b9fb6e
 	golang.org/x/sys v0.46.0
 )
@@ -39,7 +40,6 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/usbarmory/go-net v0.0.0-20260924083839-356cbf14db9e
 	github.com/yuin/gopher-lua v1.1.2 // indirect
-	golang.org/x/crypto v0.53.0 // indirect
 	golang.org/x/image v0.31.0 // indirect
 	golang.org/x/text v0.40.0 // indirect
 )

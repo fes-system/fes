@@ -12,7 +12,6 @@ from boards.de25nano.scanout import async_inputs, vendor_reference
 from boards.de25nano.producers import review_audio_clocks as fitted
 from scripts.fes_build_common import BuildError
 
-POLICY = 'de25-standard-stock-audio-clocks-v1'
 MINIMAL_POLICY = 'de25-minimal-stock-audio-clocks-v1'
 PORTS = {'HDMI_SCLK', 'HDMI_LRCLK'}
 REPORTS = {'clocks.tsv', 'paths.tsv'} | {
@@ -67,16 +66,6 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
 # fitted clock/path review.
 # The standard packages the exception covers, and the model each one selects.
 STANDARD_MODELS = {'fes.zx81': 'zx81', 'fes.zx80': 'zx80', 'fes.ts1000': 'ts1000', 'fes.ts1500': 'ts1500'}
-SOURCES = {
-    'boards/de25nano/zx81-hps/fes_de25_audio.v': '9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33',
-    'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
-    'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
-    'boards/de25nano/shared-rtl/fes_zx81_core.v': 'eaca7261415f50f11de9774636137a5a1faa219627be778d14cc4781f40635e8',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_standard.v': 'd5f43b145dc014b2017e15c43c83bc77fe7f181e4e03e540fbf33bba19547d13',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_standard_hw.tcl': '571eda4cd7e291e70c3604251c175e87c2023b66dc2dfb86410fe31f70ce4e23',
-    'boards/de25nano/zx81-hps/standard-clocks.sdc': 'b7a528ac1a1bf0b147c269e83078a405b523698cfd16c1fe62cf028858b431d0',
-    'boards/de25nano/zx81-hps/build.py': '13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb',
-}
 # Option 2 (minimal scanout + CPU-HDMI FVI1 capture) ZX81-family profile: same
 # audio serializer, stock audio PLL, and constant-0 PCM without the legacy
 # expansion socket or dual-720p scanout.
@@ -88,7 +77,7 @@ MINIMAL_SOURCES = {
     'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '3ceccdc7d5196fdc58b787367a4425ce132e84fd699d6fb88fb46575f3eefda7',
     'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'c5eac12e8ed541495044629348d2749be7ada74a62d5354a069b56763f340c9c',
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
-    'boards/de25nano/zx81-hps/min_build.py': 'e4f9e7799091f0980424f1df01b1ab9b43d6754e33b00a8f9274060871d28433',
+    'boards/de25nano/zx81-hps/min_build.py': '4094085e2d0565712fea33ade076e5f9b796734401a116d8a65ebccc1474b861',
 }
 MINIMAL_STAGED_NAMES = {
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
@@ -222,23 +211,9 @@ def eligible_minimal(directory, record):
 def eligible(directory):
     directory = Path(directory)
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
-    params = record['parameters']
     if fitted.machine(record):
         return eligible_machine(directory, record)
-    if params.get('audio_clock_reference_policy') == MINIMAL_POLICY:
-        return eligible_minimal(directory, record)
-    require(params.get('minimal_scanout') is not True,
-            'minimal scanout build requires the minimal audio-clock reference policy')
-    expected = {'programming_profile': 'de25-linux-computer-v1',
-                'standard_core': True, 'expansion_socket': False,
-                'audio_clock_reference_policy': POLICY}
-    return _verify_stock_audio(
-        directory, record, expected, SOURCES, {},
-        ('.fes_scanout_audio_sample(standard_audio_sample)',
-         ".fes_scanout_expansion_expansion_running(1'b1)",
-         ".fes_scanout_expansion_bus_peek_data(8'b0)",
-         ".fes_scanout_expansion_bus_ram_present(1'b0)"),
-    )
+    return eligible_minimal(directory, record)
 
 
 def eligible_machine(directory, record):
@@ -304,11 +279,7 @@ def output_findings(drc, *, timed_video=False):
 
 def policy(directory):
     record = json.loads((Path(directory).parent / 'build-inputs.json').read_text())
-    if fitted.machine(record):
-        return MACHINE_POLICY
-    if record['parameters'].get('audio_clock_reference_policy') == MINIMAL_POLICY:
-        return MINIMAL_POLICY
-    return POLICY
+    return MACHINE_POLICY if fitted.machine(record) else MINIMAL_POLICY
 
 
 def collect(directory, quartus_sta, archive):

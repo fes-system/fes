@@ -137,6 +137,23 @@ class BundleTest(unittest.TestCase):
                 self.assertEqual(command[command.index("--gpu-router") + 1], "CUDA")
                 self.assertIn('options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]', command[2])
 
+    def test_de10_pc386_build_prepares_fes_at_firmware(self):
+        module = self.module()
+        recipe = module.recipe_for("fes.pc386")
+        cuda_env = {"FES_GPU_ROUTER": "CUDA", "CUDA_HOME": "/opt/cuda", "PATH": "/usr/bin"}
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "sources/misteross"
+            source.mkdir(parents=True)
+            with patch.object(module.subprocess, "run") as run_mock:
+                module._build_package(source, recipe=recipe, env=cuda_env)
+            self.assertEqual(len(run_mock.call_args_list), 2)
+            fw_cmd, build_cmd = [call.args[0] for call in run_mock.call_args_list]
+            self.assertEqual(fw_cmd, [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py",
+                                      "--rom", "--download"])
+            self.assertIn(recipe.producer_script, build_cmd)
+            self.assertIn("--gpu-router", build_cmd)
+            self.assertEqual(build_cmd[build_cmd.index("--gpu-router") + 1], "CUDA")
+
     def test_oss_selection_and_authenticated_records_name_the_same_router(self):
         """A producer that records its router gets the selected one in both records, not its HIP default."""
         module = self.module()

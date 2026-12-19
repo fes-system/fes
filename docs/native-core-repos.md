@@ -1,0 +1,104 @@
+# Native core family repositories
+
+This document describes how a native core family is built from its own
+repository ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). It
+is the contract that the Spectrum pilot is built to. Until the first family
+repository exists, `config/cores.toml` refuses native rows.
+
+## Layout of a family repository
+
+A family repository mirrors the `sources/misteross` paths it owns, so the
+producers, simulations and tests run unchanged once they are placed back into
+a fes tree:
+
+```
+fes/core.toml                     # the family's contract with fes (below)
+fes/core.mk                       # its make targets (sims, diagnostics, builds)
+cores/fes-<family>/...            # RTL, sims, locks, OSS constraints
+boards/de25nano/<family>/...      # DE25 board top, derive, signoff bases
+boards/de25nano/producers/build_<family>_package.py
+scripts/build_fes_<family>_oss.py # and the family's other scripts
+tests/test_<family>_*.py          # the family's Python tests
+```
+
+Only these roots are allowed:
+
+- `cores/fes-<family>/`
+- `boards/<board>/<family>/`
+- files named for the family under `boards/<board>/producers/`, `scripts/` and `tests/`
+
+Assembly fails on any other path, and on any path that the fes tree at
+`fes_ref` also has. A family can never shadow a fes file.
+
+## `fes/core.toml`
+
+```toml
+version = 1
+family = "spectrum"
+fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
+cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+
+[[recipes]]        # the family's rows, moved from config/core-recipes.toml
+core_id = "fes.spectrum"
+board = "de25-nano"
+# ... same schema as config/core-recipes.toml
+
+[simulations]      # family name -> make targets (scripts/ci_simulations.py form)
+spectrum = ["sim-fes-spectrum-smoke"]
+```
+
+The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
+signoff and SDC tables, and the conformance rows stay in fes. The catalog
+describes what fes publishes, not how a core is built.
+
+## Assembly
+
+`scripts/native_core.py assemble` is planned with these steps:
+
+1. Fetch the family repository at its pinned commit and read `fes/core.toml`.
+2. Export fes at the family's `fes_ref`.
+3. Copy the family tree into `sources/misteross`, refusing paths outside the
+   allowed roots and paths fes already has.
+4. Write `fes/core.mk` to `sources/misteross/cores/fes-<family>/core.mk`. The
+   misteross Makefile includes `cores/*/core.mk`.
+5. Merge the family's recipes into the recipe registry.
+
+The farm builds a native cell from that tree. The cell identity names the
+family repository, the pinned commit and `fes_ref`. A family repository's CI
+does the same assembly against its own `fes_ref` and runs its smoke sims and
+Python tests (reusable `core-ci.yml`, at a `core-workflows-v1` tag). The fes
+nightly also runs every family's smoke sims against fes main. That run is
+the early warning for a `fes_ref` bump.
+
+## Preparation in fes, before the Spectrum repository exists
+
+Each step is its own fes PR:
+
+1. **Make cores/fes-spectrum self-contained.** Today the family leans on
+   files outside its own directories:
+   - `cores/fes-zx81/expansions/zonx_ay.v` (another family; move it to
+     `cores/fes-common`)
+   - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
+     `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
+   - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
+     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`
+     (these move with the family, or become shell-owned if the persona is
+     generic)
+2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
+   moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
+   Behaviour does not change.
+3. **Move the recipes and simulations into a family file in-tree.** Spectrum's
+   rows in `config/core-recipes.toml` and its entries in
+   `scripts/ci_simulations.py` are read from
+   `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
+   schema as above minus `fes_ref`.
+4. **Assembly tool and native rows.** `scripts/native_core.py`,
+   `config/cores.toml` accepts `origin = "native"`, and the farm builds
+   native cells. Tests use a throwaway local repository.
+5. **Gate (Deano):** create `fes-system/fes-spectrum` from a filtered history,
+   pin it, and delete the in-tree copy in the same PR.
+
+Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
+`spectrumdisks` FogCast packages and their commands, and the TamaGo
+`computer` support. These sit behind declared services, as ADR 0013 decision
+4 requires.

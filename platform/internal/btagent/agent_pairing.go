@@ -76,7 +76,7 @@ func (a *agent) finishReconnect(ctx context.Context, result reconnectResult) {
 	if result.err == nil || isName(result.err, "org.bluez.Error.AlreadyConnected") {
 		return
 	}
-	if result.dev.Paired && isGamepad(result.dev) && isStaleBondError(result.err) && a.claimStaleBondRemoval(result.dev.Path) {
+	if result.dev.Paired && isInputDevice(result.dev) && isStaleBondError(result.err) && a.claimStaleBondRemoval(result.dev.Path) {
 		adapterPath := path.Dir(result.dev.Path)
 		log.Printf("bluetooth: removing stale bond for %s after missing-key error: %v", result.dev.Path, result.err)
 		if err := a.callVoid(ctx, result.owner, adapterPath, adapterIface, "RemoveDevice", "o", bodyPath(result.dev.Path), 10*time.Second); err != nil {

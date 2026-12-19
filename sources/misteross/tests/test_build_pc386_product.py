@@ -265,8 +265,9 @@ class ManifestTest(unittest.TestCase):
         parameters = json.loads(record)["parameters"]
         self.assertEqual(parameters["compiler"], "quartus-17.0.2")
         self.assertEqual(json.loads(parameters["guest_rates"]), quartus.guest_rates())
+        self.assertEqual(parameters["firmware_profile"], "fes-at")
         self.assertEqual(json.loads(parameters["firmware"]),
-                         {**quartus.firmware_digests(ROOT), "rom_hex": quartus.pinned_rom_digest(ROOT)})
+                         {**quartus.fes_firmware_digests(ROOT), "rom_hex": quartus.fes_pinned_rom_digest(ROOT)})
         self.assertEqual(parameters["front_end"], "yosys")
         self.assertEqual(len(parameters["front_end_program_sha256"]), 64)
         self.assertEqual(len(parameters["machine_sources_sha256"]), 64)
@@ -528,7 +529,8 @@ class GpuRouterTest(unittest.TestCase):
             def observe(*_):
                 environments.append(dict(os.environ))
             order = []
-            def elaborate(*_):
+            def elaborate(*_, **kwargs):
+                self.assertIs(kwargs.get('fes_bios'), True)
                 order.append('yosys')
                 observe()
             from contextlib import ExitStack
@@ -547,11 +549,11 @@ class GpuRouterTest(unittest.TestCase):
                 patch(quartus.board, '_prepare_output', return_value=root)
                 write = patch(quartus.board, '_write_atomic')
                 patch(quartus, 'write_project', side_effect=write_project)
-                patch(quartus, 'check_rom', side_effect=lambda checked: order.append(('rom', checked)))
+                patch(quartus, 'check_fes_rom', side_effect=lambda checked: order.append(('rom', checked)))
                 patch(quartus, 'elaborate_machine', side_effect=elaborate)
                 patch(quartus, 'run_quartus', side_effect=observe)
                 patch(quartus, 'validate_build_evidence', return_value={'rbf': {'sha256': '0' * 64, 'size': 1}})
-                patch(quartus, 'firmware_digests', return_value={})
+                patch(quartus, 'fes_firmware_digests', return_value={})
                 patch(quartus.board, '_sha256', return_value='0' * 64)
                 patch(quartus.yosys_netlist, 'cpu_source_sha256', return_value='c' * 64)
                 patch(quartus.yosys_netlist, 'lock_record', return_value={})

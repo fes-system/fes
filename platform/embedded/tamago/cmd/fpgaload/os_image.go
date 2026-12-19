@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -145,23 +144,7 @@ type programOSImageCatalog struct {
 }
 
 func (c *programOSImageCatalog) remote() (*corecatalog.RemoteClient, error) {
-	resolver, err := network.NewDNSResolverFunc(func(ctx context.Context, name string) (network.DNSAnswer, error) {
-		addrs, err := c.iface.ResolveA(ctx, name, network.DNSConfig{})
-		return network.DNSAnswer{Addrs: addrs, TTL: time.Minute}, err
-	}, nil)
-	if err != nil {
-		return nil, err
-	}
-	client, err := c.iface.NewHTTPClient(network.TransportConfig{
-		TLSConfig:     &tls.Config{},
-		Resolver:      resolver,
-		WallClock:     func() time.Time { t, _ := de25nano.WallTime(); return t },
-		ClientTimeout: 30 * time.Second,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &corecatalog.RemoteClient{HTTPClient: client}, nil
+	return newProgramCatalogRemote(c.iface, 30*time.Second)
 }
 
 func (c *programOSImageCatalog) Index(ctx context.Context, channel string) (corecatalog.Source, corecatalog.IndexV2, error) {

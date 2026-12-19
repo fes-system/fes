@@ -130,11 +130,11 @@ def integrate(dc, scanout, hps, project, top):
     directory = project / "fes_mailbox"
     controller = "fes_de25_hps_window_control.v"
     header_path = "generated/fes_de25_hps_window.vh"
-    pc386 = dc.HERE.parent / "pc386"
-    shutil.copyfile(pc386 / controller, directory / controller)
-    header = (pc386 / header_path).read_bytes()
+    shared = dc.HERE.parent / "shared-rtl"
+    shutil.copyfile(shared / controller, directory / controller)
+    header = (shared / header_path).read_bytes()
     (directory / header_path).write_bytes(header)
-    offset = board.window_offset({board.BOARD + "pc386/" + header_path: header})
+    offset = board.window_offset({board.BOARD + "shared-rtl/" + header_path: header})
     # The writer uses the existing Dreamcast sidecar's 100 MHz clock/reset.
     # On the HPS side use the standard board scanout reset as the bridge peer.
     window = board.window_script(offset).replace("fes_machine_clk.out_clk", "fes_gdrom_clock.out_clk")

@@ -1630,6 +1630,7 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 	}
 
 	httpCli := &http.Client{Transport: ep}
+	leaseTok := mustClaimTestLease(t, ctx, httpCli, "http://native.invalid", bearer)
 	doReq := func(method, path string, headers map[string]string, body []byte) *http.Response {
 		t.Helper()
 		var hReq *http.Request
@@ -1643,6 +1644,7 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 			t.Fatal(reqErr)
 		}
 		hReq.Header.Set("Authorization", "Bearer "+bearer)
+		hReq.Header.Set(agentapi.KitLeaseHeader, leaseTok)
 		for k, v := range headers {
 			hReq.Header.Set(k, v)
 		}

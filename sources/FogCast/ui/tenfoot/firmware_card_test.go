@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -431,6 +432,34 @@ func TestFirmwareCardRender(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// The catalog's firmware file is per core id: a DE25 ZX81 package carries its
+// ROM in the bitstream, so a kit whose inventory says it needs no firmware
+// shows no "needs your firmware" card for it.
+func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
+	for _, tc := range []struct {
+		needs string
+		open  bool
+	}{{"unsupported", false}, {"firmware", true}} {
+		server, _ := firmwareCardHost(t, http.StatusOK, nil)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a.ctx = context.Background()
+		a.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+			CoreID: "fes.zx81", Label: "ZX81", MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},
+		}}})
+		a.mu.Lock()
+		a.localNeeds = map[string]string{"fes.zx81": tc.needs}
+		a.openFirmwareCardLocked(rooms.Action{Kind: rooms.ActionFirmwareInfo, CoreID: "fes.zx81", CoreIDs: []string{"fes.zx81"}, FamilyID: "zx81", FamilyLabel: "ZX81"})
+		a.mu.Unlock()
+		waitFirmwareCard(t, a)
+		a.mu.Lock()
+		open := a.firmwareCard.Open
+		a.mu.Unlock()
+		if open != tc.open {
+			t.Fatalf("needs %q: card open = %v", tc.needs, open)
 		}
 	}
 }

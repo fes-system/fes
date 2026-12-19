@@ -14,3 +14,7 @@ const tenfootSerialLinked = false
 func serveProgramTenfoot(*nativefabric.ProgramLoader, *packagestore.Store, *sdcontrol.Session) {
 	panic("serial Tenfoot was not selected at build time")
 }
+
+func runProgramRescueShell(string, bool, *sdcontrol.Session) bool {
+	return false
+}

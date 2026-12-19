@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/appliance/software"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -94,7 +95,33 @@ func (p *publisher) buildIndex(spec Spec, publishedAt string) (corecatalog.Index
 		return idx.OSImages[i].ID < idx.OSImages[j].ID
 	})
 
+	for i, f := range spec.Firmware {
+		entry, err := p.buildFirmware(f)
+		if err != nil {
+			return corecatalog.IndexV2{}, fmt.Errorf("catalogpublish: firmware[%d]: %w", i, err)
+		}
+		idx.Firmware = append(idx.Firmware, entry)
+	}
+	sort.Slice(idx.Firmware, func(i, j int) bool { return idx.Firmware[i].ID < idx.Firmware[j].ID })
+
 	return idx, nil
+}
+
+// buildFirmware lists one staged bundled-firmware object as an archive blob.
+func (p *publisher) buildFirmware(f FirmwareSpec) (corecatalog.FirmwareV2, error) {
+	if strings.TrimSpace(f.Dir) == "" {
+		return corecatalog.FirmwareV2{}, errors.New("dir is required")
+	}
+	fw, err := bundledfirmware.LoadDir(p.resolvePath(f.Dir))
+	if err != nil {
+		return corecatalog.FirmwareV2{}, err
+	}
+	data, err := bundledfirmware.Archive(fw)
+	if err != nil {
+		return corecatalog.FirmwareV2{}, err
+	}
+	blob := p.stageBytesBlob(data, ".tar")
+	return bundledfirmware.Entry(fw, p.blobURL(blob.relPath), blob.sha256, blob.size), nil
 }
 
 func (p *publisher) buildCore(c CoreSpec) (corecatalog.CoreV2, error) {

@@ -13,25 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AudioReferenceTests(unittest.TestCase):
-    def test_reviewed_audio_sources_match_whitelist_and_tree(self):
-        review_path = (ROOT.parents[1] / 'docs/validation/2026-11-29-de25-zx81-family-models/'
-                       'audio-reference-source.json')
-        reviewed = json.loads(review_path.read_text())['reviewed_audio_source_sha256']
-        overlap = set(audio.SOURCES) & set(reviewed)
-        self.assertEqual(overlap, set(reviewed))
-        for name in sorted(audio.SOURCES):
-            actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-            with self.subTest(source=name):
-                self.assertEqual(audio.SOURCES[name], actual, 'whitelist differs from file bytes')
-                if name in reviewed:
-                    self.assertEqual(reviewed[name], actual,
-                                     'dated source review differs from whitelist or file bytes')
-
     def test_minimal_sources_match_tree(self):
-        self.assertEqual(
-            {k: v for k, v in audio.MINIMAL_SOURCES.items() if 'zx81' not in k and 'min_' not in k and 'standard-' not in k},
-            {k: v for k, v in audio.SOURCES.items() if 'zx81' not in k and 'standard' not in k and k != 'boards/de25nano/zx81-hps/build.py'},
-        )
         for name, expected in sorted(audio.MINIMAL_SOURCES.items()):
             actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
             with self.subTest(source=name):
@@ -96,18 +78,13 @@ class AudioReferenceTests(unittest.TestCase):
             write_rec(internal_ram_kib=16)
             with self.assertRaises(audio.BuildError):
                 audio.eligible(fit)
-            write_rec(audio_clock_reference_policy=audio.POLICY)
+            write_rec(audio_clock_reference_policy='de25-standard-stock-audio-clocks-v1')
             with self.assertRaises(audio.BuildError):
                 audio.eligible(fit)
 
             rec = write_rec()
             rec['source_inputs']['boards/de25nano/zx81-hps/min_build.py'] = '0' * 64
             (root / 'build-inputs.json').write_text(json.dumps(rec))
-            with self.assertRaises(audio.BuildError):
-                audio.eligible(fit)
-
-            write_rec()
-            (local / 'standard-clocks.sdc').write_bytes((ROOT / 'boards/de25nano/zx81-hps/standard-clocks.sdc').read_bytes())
             with self.assertRaises(audio.BuildError):
                 audio.eligible(fit)
 
@@ -132,15 +109,17 @@ class AudioReferenceTests(unittest.TestCase):
         self.local.mkdir(parents=True)
         self.record = {'parameters': {'core_id': 'fes.zx81', 'model': 'zx81',
             'programming_profile': 'de25-linux-computer-v1', 'standard_core': True,
-            'expansion_socket': False, 'internal_ram_kib': 1,
-            'audio_clock_reference_policy': audio.POLICY}, 'source_inputs': dict(audio.SOURCES)}
-        for name, expected in audio.SOURCES.items():
+            'expansion_socket': False, 'minimal_scanout': True, 'internal_ram_kib': 1,
+            'audio_clock_reference_policy': audio.MINIMAL_POLICY}, 'source_inputs': dict(audio.MINIMAL_SOURCES)}
+        for name, expected in audio.MINIMAL_SOURCES.items():
             source = ROOT / name
             self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
-            if not name.endswith(('/build.py', '_hw.tcl')):
-                (self.local / source.name).write_bytes(source.read_bytes())
+            if not name.endswith(('/min_build.py', '_hw.tcl')):
+                staged = audio.MINIMAL_STAGED_NAMES.get(name, source.name)
+                (self.local / staged).write_bytes(source.read_bytes())
         # Synthetic wiring exercises policy only; it is never compiler evidence.
         self.top = '''wire [15:0] standard_audio_sample;
+        wire standard_exec_reset;
         fes_de25_audio fes_audio_inst (
           .CLOCK1_50(CLOCK1_50), .source_clk(system_clk_100_internal),
           .reset_n(top_reset_n), .hold(standard_exec_reset || scanout_clock_fault),
@@ -148,9 +127,7 @@ class AudioReferenceTests(unittest.TestCase):
           .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
           .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );
         qsys_top soc_inst (.fes_scanout_audio_sample(standard_audio_sample),
-          .fes_scanout_expansion_expansion_running(1'b1),
-          .fes_scanout_expansion_bus_peek_data(8'b0),
-          .fes_scanout_expansion_bus_ram_present(1'b0));'''
+          .fes_scanout_audio_reset(standard_exec_reset));'''
         (self.project / 'golden_top.v').write_text(self.top)
         self.write_record()
 
@@ -335,7 +312,7 @@ class AudioReferenceTests(unittest.TestCase):
                 self.assertIn('fes_mailbox/' + audio.COMPILED_PLL, audio.eligible_machine(self.fit, self.record))
 
     def test_source_and_compiled_serializer_changes_require_review(self):
-        for name in audio.SOURCES:
+        for name in audio.MINIMAL_SOURCES:
             original = self.record['source_inputs'][name]
             self.record['source_inputs'][name] = '0' * 64
             self.write_record()
@@ -352,8 +329,9 @@ class AudioReferenceTests(unittest.TestCase):
         for before, after in (('system_clk_100_internal', 'other_clk'),
                 ('top_reset_n', 'other_reset'), ('|| scanout_clock_fault', ''),
                 ('left_sample(standard_audio_sample)', 'left_sample(another_sample)'),
-                ("bus_peek_data(8'b0)", "bus_peek_data(8'b1)"),
-                ("expansion_running(1'b1)", "expansion_running(1'b0)")):
+                ('.fes_scanout_audio_reset(standard_exec_reset)', '.fes_scanout_audio_reset(other_reset)'),
+                ('.fes_scanout_audio_reset(standard_exec_reset)',
+                 ".fes_scanout_audio_reset(standard_exec_reset), .fes_scanout_expansion_expansion_running(1'b1)")):
             (self.project / 'golden_top.v').write_text(self.top.replace(before, after))
             with self.subTest(connection=before), self.assertRaises(audio.BuildError):
                 audio.eligible(self.fit)
@@ -387,7 +365,7 @@ class AudioReferenceTests(unittest.TestCase):
             (reports / name).write_text('synthetic report: ' + name)
         tool = self.root / 'quartus_sta'
         tool.write_text('synthetic identity; never executed')
-        selected = {'policy': audio.POLICY, 'compiled_files_sha256': audio.eligible(self.fit),
+        selected = {'policy': audio.MINIMAL_POLICY, 'compiled_files_sha256': audio.eligible(self.fit),
                     'archive': '/synthetic-unused-vendor.zip'}
         (review / 'approved-reference.json').write_text(json.dumps(selected))
         output = self.project / 'output_files'

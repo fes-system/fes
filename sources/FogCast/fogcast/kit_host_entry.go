@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -18,10 +19,12 @@ import (
 // kit host imports a local cartridge into its library.
 const maxLocalCartridgeBytes = 8 << 20
 
-// KitHostEntry resolves a kit-local package and optional scanned SMS cartridge
-// into a durable host entry. The caller supplies identities, never file paths.
+// KitHostEntry resolves a kit-local package and an optional scanned cartridge
+// for it into a durable host entry. The caller supplies identities, never file
+// paths, and picks the package: the launcher knows which installed core plays
+// the cartridge's system from the catalog.
 func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (catalog.CoreEntry, error) {
-	if !s.kitHost || (packageID == "" && gameID == "") || (packageID != "" && protocol.ValidateDigest(packageID) != nil) || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
+	if !s.kitHost || protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	s.kitHostEntryMu.Lock()
@@ -32,12 +35,6 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	cores, err := s.KitHostCores(ctx)
 	if err != nil {
 		return catalog.CoreEntry{}, err
-	}
-	if packageID == "" {
-		packageID, err = selectedKitSMSPackage(cores)
-		if err != nil {
-			return catalog.CoreEntry{}, err
-		}
 	}
 	pkg, err := s.installedCoreInspection(ctx, packageID)
 	if err != nil {
@@ -59,14 +56,14 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	title := pkg.Descriptor.Core.Name
 	role, mediaID, romID := "", "", ""
 	if gameID != "" {
-		if pkg.Descriptor.Core.ID != "fes.sms" {
+		if !corepackage.TakesCartridge(pkg.Descriptor) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
 			return catalog.CoreEntry{}, err
 		}
-		if game.System != protocol.SystemSMS || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
+		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > maxLocalCartridgeBytes) ||
@@ -249,25 +246,6 @@ func kitHostEntryTitle(name, coreID string) string {
 		b.WriteString(coreID)
 	}
 	return b.String()
-}
-
-// selectedKitSMSPackage uses the agent's merged factory/durable selection,
-// never an arbitrary retained version. The host inspects it again before use.
-func selectedKitSMSPackage(cores []localcores.Core) (string, error) {
-	selected := ""
-	for _, core := range cores {
-		if core.CoreID != "fes.sms" {
-			continue
-		}
-		if protocol.ValidateDigest(core.PackageID) != nil || core.Block == "Hardware unavailable" || selected != "" {
-			return "", canonicalError(protocol.CodeMiSTerUnavailable, nil)
-		}
-		selected = core.PackageID
-	}
-	if selected == "" {
-		return "", canonicalError(protocol.CodeROMNotFound, nil)
-	}
-	return selected, nil
 }
 
 // KitHostCores reports the agent's verified selected factory and durable

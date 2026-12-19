@@ -640,6 +640,7 @@ struct MockBridgePhysMmio final : Mmio {
 	std::uint32_t gpo = 0x80000000u; // Stale request toggle from previous persona.
 	std::uint32_t status = 0x7u;     // bit0=!pr_frozen_q, bit1=grant_valid, bit2=window_idle
 	bool ack = false;                // Fresh incoming persona resets GPI ACK to 0!
+	std::uint16_t abi_tag = FesComputerAbiTag;
 	std::uint32_t capabilities = 0x0015u;
 	bool running = false;
 	std::vector<std::uint32_t> read_addrs, write_addrs;
@@ -671,6 +672,7 @@ struct MockBridgePhysMmio final : Mmio {
 		if (opcode == FesSimpleComputerOpcodeIdentity) {
 			if (index == FesSimpleComputerIdentityMagic0Index) rsp = static_cast<std::uint16_t>(FesSimpleComputerIdentityMagic0);
 			else if (index == FesSimpleComputerIdentityMagic1Index) rsp = static_cast<std::uint16_t>(FesSimpleComputerIdentityMagic1);
+			else if (index == FesSimpleComputerIdentityAbiTagIndex) rsp = abi_tag;
 			else if (index == FesSimpleComputerIdentityCapabilitiesIndex) rsp = static_cast<std::uint16_t>(capabilities);
 			else err = true;
 		} else if (opcode == FesSimpleComputerOpcodeExecution && index == FesSimpleComputerControlIndex) {
@@ -1197,6 +1199,17 @@ void PersonaDriverTests()
 				last_buttons = arg;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeKeyboardHid) {
 				keyboard_matrix_seen = true;
+			} else if (abi_tag == FesApplicationAbiTag && opcode == FesApplicationOpcodeControllerButtons) {
+				buttons_seen = true;
+				last_buttons = arg;
+			} else if (abi_tag == FesApplicationAbiTag && opcode == FesApplicationOpcodeControllerKeypad) {
+				buttons_seen = true;
+			} else if (abi_tag == FesSimpleComputerAbiTag && opcode == FesSimpleComputerOpcodeKeyboard) {
+				keyboard_matrix_seen = true;
+			} else if ((abi_tag == FesApplicationAbiTag || abi_tag == FesSimpleComputerAbiTag) &&
+				opcode == FesSimpleComputerOpcodeMediaStreamInfo) {
+				const std::uint16_t vals[] = {1, 0, 32768u, 0, FesSimpleComputerMediaStreamChunkMaxBytes};
+				rsp = index < 5 ? vals[index] : 0;
 			} else if (abi_tag == FesGpAbiTag && opcode == FesGpOpcodeDataInfo) {
 				const std::uint16_t vals[] = {FesGpPongProgressWordCount, FesGpPongProgressTag, 1, 0};
 				rsp = index < 4 ? vals[index] : 0;
@@ -1257,6 +1270,9 @@ void PersonaDriverTests()
 	b.specs.push_back({"atari_st", "fes.atari-st", "persona_atari_st.rbf", 0xc0030009u, "atari-st-persona-bytes"});
 	b.specs.push_back({"apple2", "fes.apple2", "persona_apple2.rbf", 0xc003000au, "apple2-persona-bytes"});
 	b.specs.push_back({"pc286", "fes.pc286", "persona_pc286.rbf", 0xc003000bu, "pc286-persona-bytes"});
+	b.specs.push_back({"sg1000", "fes.sg1000", "persona_sg1000.rbf", 0xc003000cu, "sg1000-persona-bytes"});
+	b.specs.push_back({"coleco", "fes.coleco", "persona_coleco.rbf", 0xc003000du, "coleco-persona-bytes"});
+	b.specs.push_back({"sms", "fes.sms", "persona_sms.rbf", 0xc003000eu, "sms-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1686,6 +1702,57 @@ void PersonaDriverTests()
 	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(!drv.FirmwareUploadDeclared() && drv.AtaDiskCapable() && drv.AtaDiskPagedCapable());
 	assert(phys_gp.running);
+
+	// 4h. sg1000, coleco (fes.application 1.0) and sms (fes.simple-computer 1.0):
+	// no HPS DDR window or firmware upload; release stays held until cartridge media commits.
+	ops.expected_persona = b.specs[11].bytes;
+	ops.loaded_hw_persona = b.specs[11].hardware_id;
+	phys_gp.abi_tag = FesApplicationAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesApplicationCapabilityVideoFixed720p60 |
+		FesApplicationCapabilityMediaBlob | FesApplicationCapabilityAudioPcmS16Stereo48k |
+		FesApplicationCapabilityGamepadPorts;
+	phys_gp.build_lo = 0xc003000cu;
+	phys_gp.ack = false;
+	assert(session.SwitchPersona("sg1000", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.core.id == "fes.sg1000" && active_desc.core.system == "sg1000");
+	assert(active_desc.abi.id == FesApplicationABIID && caps == 0x0036u);
+	assert(De25Declares(active_desc, FesApplicationInterfaceMediaBlobID));
+	assert(De25Declares(active_desc, FesApplicationInterfaceGamepadPortsID));
+	assert(!phys_gp.running);
+
+	ops.expected_persona = b.specs[12].bytes;
+	ops.loaded_hw_persona = b.specs[12].hardware_id;
+	phys_gp.abi_tag = FesApplicationAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesApplicationCapabilityVideoFixed720p60 |
+		FesApplicationCapabilityMediaBlob | FesApplicationCapabilityMediaBlobStream |
+		FesApplicationCapabilityAudioPcmS16Stereo48k | FesApplicationCapabilityGamepadPorts |
+		FesApplicationCapabilityKeypadPorts;
+	phys_gp.build_lo = 0xc003000du;
+	phys_gp.ack = false;
+	assert(session.SwitchPersona("coleco", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.core.id == "fes.coleco" && active_desc.core.system == "coleco");
+	assert(active_desc.abi.id == FesApplicationABIID && caps == 0x007eu);
+	assert(De25Declares(active_desc, FesApplicationInterfaceMediaBlobStreamID));
+	assert(De25Declares(active_desc, FesApplicationInterfaceKeypadPortsID));
+	assert(!phys_gp.running);
+
+	ops.expected_persona = b.specs[13].bytes;
+	ops.loaded_hw_persona = b.specs[13].hardware_id;
+	phys_gp.abi_tag = FesSimpleComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesSimpleComputerCapabilityKeyboard | FesSimpleComputerCapabilityVideoFixed720p60 |
+		FesSimpleComputerCapabilityMediaBlob | FesSimpleComputerCapabilityMediaBlobStream |
+		FesSimpleComputerCapabilityAudioPcmS16Stereo48k;
+	phys_gp.build_lo = 0xc003000eu;
+	phys_gp.ack = false;
+	assert(session.SwitchPersona("sms", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.core.id == "fes.sms" && active_desc.core.system == "sms");
+	assert(active_desc.abi.id == FesSimpleComputerABIID && caps == 0x001fu);
+	assert(De25Declares(active_desc, FesSimpleComputerInterfaceKeyboardID));
+	assert(De25Declares(active_desc, FesSimpleComputerInterfaceMediaBlobStreamID));
+	assert(!phys_gp.running);
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.
 	ops.expected_persona = b.specs[0].bytes;
