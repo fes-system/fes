@@ -1380,13 +1380,19 @@ end
 local function load_library()
   library_generation = library_generation + 1
   local generation = library_generation
-  if kit and kit.cores and not lst.carts then
+  -- Each load (opening, resume) reads the models' kit inventory first, so a
+  -- core installed or discovered since is seen; a failed read keeps the last.
+  if kit and kit.cores and lst.carts_read ~= generation then
     kit.cores({core_ids = variant_ids()}, function(list, err)
       if generation ~= library_generation then return end
-      lst.carts = {}
-      for _, c in ipairs((not err and list) or {}) do
-        if c.cartridge then lst.carts[c.core_id] = true end
+      if not err then
+        lst.carts = {}
+        for _, c in ipairs(list or {}) do
+          if c.cartridge then lst.carts[c.core_id] = true end
+        end
       end
+      -- The load below is the next generation; it reads the library.
+      lst.carts_read = generation + 1
       load_library()
     end)
     return

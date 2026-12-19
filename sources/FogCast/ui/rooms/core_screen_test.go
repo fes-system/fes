@@ -1073,3 +1073,20 @@ func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 		t.Fatalf("Start with no games = %+v", acts)
 	}
 }
+
+// A kit inventory read before the cartridge core was listed does not stick:
+// returning to the view reads it again and lists the folder games.
+func TestCoreScreenRereadsTheCartridgeInventoryOnResume(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "sms-alpha", Title: "Alpha Rally", System: "sms", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{}
+	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
+	f := stepUntil(t, r, coreScreenSettled)
+	if frameHas(f, "Alpha Rally") {
+		t.Fatalf("listed a cartridge before any cartridge core:\n%s", frameText(f))
+	}
+	local.mu.Lock()
+	local.cores = []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}
+	local.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+}
