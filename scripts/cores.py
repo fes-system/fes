@@ -1,12 +1,19 @@
 """The core pin registry, config/cores.toml (ADR 0011 D4, ADR 0013).
 
-Each row pins one core repository at one commit and names its origin. Today
-every row is a MiSTer port fork: from a row this module derives the port's
-DE25 producer recipe (one generic producer for every port), and, with the
-fork's fes/port.toml and fes/licenses.json at that commit, the port's official
-catalog row. The farm builds, qualifies and publishes ports through the same
-cells, channels and keys as native cores. Native family repositories (ADR
-0013) get rows once the first one exists; until then a native row is refused.
+Each row pins one core repository at one commit and names its origin.
+
+A MiSTer port row (origin mister-port) pins a fork: from it this module derives
+the port's DE25 producer recipe (one generic producer for every port), and,
+with the fork's fes/port.toml and fes/licenses.json at that commit, the port's
+official catalog row. The farm builds, qualifies and publishes ports through
+the same cells, channels and keys as native cores.
+
+A native row (origin native) pins a native core family repository (ADR 0013,
+docs/native-core-repos.md). The family's cores and recipes come from the
+repository's fes/core.toml at the pin, and the farm builds them in the tree
+scripts/native_core.py assembles from that commit and the fes_ref it names. A
+family is either in-tree (listed in config/core-recipes.toml's families) or
+pinned here, never both.
 """
 from dataclasses import dataclass
 import importlib.util
@@ -18,6 +25,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "config/cores.toml"
+RECIPES = ROOT / "config/core-recipes.toml"
 MISTEROSS = ROOT / "sources/misteross"
 
 
@@ -44,6 +52,9 @@ LOCK_PATH = "boards/de25nano/quartus.lock"
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 RELEASE_SCOPES = ("v1", "v2", "held-back")
 ROW_FIELDS = {"core_id", "origin", "repo", "commit", "boards", "release_scope"}
+NATIVE_FIELDS = {"family", "origin", "repo", "commit"}
+FAMILY = re.compile(r"[a-z0-9][a-z0-9-]*")
+NATIVE_REPOSITORY = "https://github.com/fes-system/fes-{family}"
 PORT_ORIGIN = "mister-port"
 NATIVE_ORIGIN = "native"
 QUARTUS_FIELDS = {"version", "edition", "device_family", "seeds", "threads"}
@@ -63,8 +74,33 @@ class Port:
         return self.core_id.split(".", 1)[1]
 
 
-def load(path=REGISTRY):
-    """(ports, port producer settings) from the registry, validated."""
+@dataclass(frozen=True)
+class Native:
+    """A pinned native core family repository (origin native)."""
+    family: str
+    repo: str
+    commit: str
+
+
+def _native(row, families, repos):
+    if not isinstance(row, dict) or set(row) != NATIVE_FIELDS:
+        raise ValueError("each native row has exactly " + ", ".join(sorted(NATIVE_FIELDS)))
+    family = row["family"]
+    if not isinstance(family, str) or not FAMILY.fullmatch(family):
+        raise ValueError(f"native family {family!r} must be a lower-case name")
+    if row["repo"] != NATIVE_REPOSITORY.format(family=family):
+        raise ValueError(f"{family}: repo must be {NATIVE_REPOSITORY.format(family=family)}")
+    if not isinstance(row["commit"], str) or not mister_port.COMMIT.match(row["commit"]):
+        raise ValueError(f"{family}: commit must be a 40-hex commit id")
+    if family in families or row["repo"] in repos:
+        raise ValueError(f"{family}: duplicate family or repository")
+    families.add(family)
+    repos.add(row["repo"])
+    return Native(family, row["repo"], row["commit"])
+
+
+def _read(path):
+    """(ports, natives, port producer settings) from the registry, validated."""
     data = tomllib.loads(Path(path).read_text())
     if set(data) - {"version", "cores", "producer"} or data.get("version") != 2:
         raise ValueError("core registry requires version 2 and only cores and producer")
@@ -79,12 +115,13 @@ def load(path=REGISTRY):
     rows = data.get("cores", [])
     if not isinstance(rows, list):
         raise ValueError("cores must be an array of tables")
-    ports, ids, repos = [], set(), set()
+    ports, natives, ids, repos, families = [], [], set(), set(), set()
     for row in rows:
+        if isinstance(row, dict) and row.get("origin") == NATIVE_ORIGIN:
+            natives.append(_native(row, families, repos))
+            continue
         if not isinstance(row, dict) or set(row) != ROW_FIELDS:
-            raise ValueError("each core row has exactly " + ", ".join(sorted(ROW_FIELDS)))
-        if row["origin"] == NATIVE_ORIGIN:
-            raise ValueError(f"{row['core_id']}: native core rows arrive with the first family repository (ADR 0013)")
+            raise ValueError("each port row has exactly " + ", ".join(sorted(ROW_FIELDS)))
         if row["origin"] != PORT_ORIGIN:
             raise ValueError(f"{row['core_id']}: origin must be {PORT_ORIGIN} or {NATIVE_ORIGIN}")
         if not mister_port.CORE_ID.match(str(row["core_id"])):
@@ -101,7 +138,26 @@ def load(path=REGISTRY):
         ids.add(row["core_id"])
         repos.add(row["repo"])
         ports.append(Port(row["core_id"], row["repo"], row["commit"], tuple(row["boards"]), row["release_scope"]))
-    return ports, dict(quartus)
+    return ports, natives, dict(quartus)
+
+
+def load(path=REGISTRY):
+    """(ports, port producer settings) from the registry, validated."""
+    ports, _, quartus = _read(path)
+    return ports, quartus
+
+
+def natives(path=REGISTRY, recipes_path=RECIPES):
+    """The pinned native families. A family still in-tree cannot also be pinned."""
+    pinned = _read(path)[1]
+    registry = tomllib.loads(Path(recipes_path).read_text())
+    in_tree = {item.split("/")[3].removeprefix("fes-") for item in registry.get("families", [])
+               if isinstance(item, str) and item.count("/") >= 3}
+    for native in pinned:
+        if native.family in in_tree:
+            raise ValueError(f"{native.family}: still in-tree ({Path(recipes_path).name} families); "
+                             "delete the in-tree copy in the PR that pins its repository")
+    return pinned
 
 
 def environment_stem(port):
@@ -181,11 +237,38 @@ def fetch_catalog_row(port, cache_root):
     return catalog_row(port, metadata, licences, upstream)
 
 
-def check(path=REGISTRY, cache_root=None):
-    """Each pin exists on its fork's fes branch, and its port metadata and licence record pass."""
+def check_native(native, work):
+    """The family repository at the pin passes assembly's checks and names its own family.
+
+    Returns the family contract (scripts/native_core.py read_family). Whether
+    fes_ref is on fes main, and the assembly itself, are the farm's to check.
+    """
+    try:
+        import native_core
+    except ImportError:  # loaded as scripts.cores
+        from scripts import native_core
+    try:
+        _, family = native_core.read_family(native.repo, native.commit, work)
+    except native_core.AssemblyError as error:
+        raise ValueError(f"{native.family}: {error}") from error
+    if family["family"] != native.family:
+        raise ValueError(f"{native.repo} declares family {family['family']!r}, not {native.family!r}")
+    return family
+
+
+def check(path=REGISTRY, cache_root=None, recipes_path=RECIPES):
+    """Each pin exists in its repository and its contract passes: port metadata
+    and licence record for a fork, fes/core.toml and owned paths for a family."""
     import tempfile
     rows, _ = load(path)
+    pinned = natives(path, recipes_path)
     with tempfile.TemporaryDirectory(prefix="fes-port-check-") as scratch:
+        for native in pinned:
+            work = Path(scratch) / ("family-" + native.family)
+            work.mkdir()
+            family = check_native(native, work)
+            print(f"{native.family}: {native.commit} ok, fes_ref {family['fes_ref']}, "
+                  f"{len(family['cores'])} cores")
         cache = Path(cache_root or scratch)
         for port in rows:
             row = fetch_catalog_row(port, cache)
@@ -194,7 +277,7 @@ def check(path=REGISTRY, cache_root=None):
             port_licenses.check(tree, mister_port.parse_metadata(
                 (tree / mister_port.PORT_FILE).read_bytes(), core_id=port.core_id)["project"])
             print(f"{port.core_id}: {port.commit} ok, {row['license']}")
-    return rows
+    return rows, pinned
 
 
 def move_pin(repo, commit, path=REGISTRY):
@@ -238,6 +321,7 @@ def main(argv=None):
         changed = json.loads(args.paths_json_file.read_text())
         if str(REGISTRY.relative_to(ROOT)) not in changed:
             load()
+            natives()
             print("cores: registry unchanged; pins not fetched")
             return 0
     try:

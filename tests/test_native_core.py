@@ -181,5 +181,70 @@ class NativeCoreTest(unittest.TestCase):
                 self.assertEqual(native_core.owned(path, "atari-st"), expected)
 
 
+class NativeRowTest(unittest.TestCase):
+    """config/cores.toml native rows (scripts/cores.py)."""
+    HEAD = ('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0", edition = "pro", '
+            'device_family = "agilex5", seeds = [1], threads = 2 }\n')
+    ROW = ('[[cores]]\nfamily = "demo"\norigin = "native"\n'
+           'repo = "https://github.com/fes-system/fes-demo"\ncommit = "' + "a" * 40 + '"\n')
+
+    def files(self, tmp, rows, families=()):
+        registry, recipes = Path(tmp) / "cores.toml", Path(tmp) / "core-recipes.toml"
+        registry.write_text(self.HEAD + rows)
+        listed = ", ".join(f'"sources/misteross/cores/fes-{f}/fes/core.toml"' for f in families)
+        recipes.write_text(f"version = 1\nfamilies = [{listed}]\n")
+        return registry, recipes
+
+    def test_native_rows_load_beside_ports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry, recipes = self.files(tmp, self.ROW, families=("spectrum",))
+            self.assertEqual(native_core.cores.natives(registry, recipes),
+                             [native_core.cores.Native("demo", "https://github.com/fes-system/fes-demo", "a" * 40)])
+            self.assertEqual(native_core.cores.load(registry)[0], [])
+            self.assertTrue(native_core.cores.move_pin("https://github.com/fes-system/fes-demo", "b" * 40, registry))
+            self.assertEqual(native_core.cores.natives(registry, recipes)[0].commit, "b" * 40)
+
+    def test_native_rows_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in (self.ROW.replace("fes-system/fes-demo", "fes-system/fes-other"),
+                        self.ROW.replace("fes-system/fes-demo", "someone/fes-demo"),
+                        self.ROW.replace('"demo"', '"Demo"').replace("fes-demo", "fes-Demo"),
+                        self.ROW.replace("a" * 40, "main"),
+                        self.ROW + 'release_scope = "v1"\n',
+                        self.ROW.replace('family = "demo"\n', ''),
+                        self.ROW + self.ROW):
+                registry, recipes = self.files(tmp, bad)
+                with self.assertRaises(ValueError, msg=bad):
+                    native_core.cores.natives(registry, recipes)
+            registry, recipes = self.files(tmp, self.ROW, families=("demo",))
+            with self.assertRaisesRegex(ValueError, "still in-tree"):
+                native_core.cores.natives(registry, recipes)
+
+    def test_committed_registry_has_no_pinned_in_tree_family(self):
+        native_core.cores.natives()
+
+    def test_check_reads_the_family_contract_at_the_pin(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "w"
+                work.mkdir()
+                family = native_core.cores.check_native(native_core.cores.Native("demo", str(repo), commit), work)
+                self.assertEqual((family["fes_ref"], family["cores"]), (case.fes_ref, ("fes.demo",)))
+                other = Path(tmp) / "o"
+                other.mkdir()
+                with self.assertRaisesRegex(ValueError, "declares family 'demo', not 'other'"):
+                    native_core.cores.check_native(native_core.cores.Native("other", str(repo), commit), other)
+                outside, commit = case.family({"scripts/shared.py": "# not the family's\n"})
+                bad = Path(tmp) / "b"
+                bad.mkdir()
+                with self.assertRaisesRegex(ValueError, "outside the demo family"):
+                    native_core.cores.check_native(native_core.cores.Native("demo", str(outside), commit), bad)
+        finally:
+            case.tearDown()
+
+
 if __name__ == "__main__":
     unittest.main()

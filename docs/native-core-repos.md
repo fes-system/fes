@@ -2,8 +2,27 @@
 
 This document describes how a native core family is built from its own
 repository ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). It
-is the contract that the Spectrum pilot is built to. Until the first family
-repository exists, `config/cores.toml` refuses native rows.
+is the contract that the Spectrum pilot is built to.
+
+## Pinning a family
+
+A family repository is pinned in `config/cores.toml` like a MiSTer port:
+
+```toml
+[[cores]]
+family = "spectrum"
+origin = "native"
+repo = "https://github.com/fes-system/fes-spectrum"
+commit = "<40-hex commit>"
+```
+
+The repository is always `fes-system/fes-<family>`. A family is either in-tree
+(listed in `config/core-recipes.toml` `families`) or pinned, never both, so the
+PR that pins a family's repository deletes its in-tree copy.
+`scripts/cores.py check` fetches each pinned commit and runs assembly's checks
+on it: `fes/core.toml` is valid, pins `fes_ref` and names the row's family, and
+every file sits inside the family's roots. `scripts/cores.py pin` moves a
+family's pin the same way it moves a port's.
 
 ## Layout of a family repository
 
