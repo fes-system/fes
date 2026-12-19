@@ -7,7 +7,7 @@
 //   092 port A        0A0-0A1 PIC 2    0C0-0DF DMA 2        1F0-1F7, 3F6 ATA
 //   3F2, 3F4, 3F5, 3F7 floppy controller (pc386_fdc: IRQ 6, DMA channel 2)
 //   3F8-3FF COM1 UART (pc386_uart: NS16550A, IRQ 4)
-//   220-22F or 240-24F, 388-389 sound port                  3B0-3DF VGA port
+//   220-22F or 240-24F, 388-38B sound port                  3B0-3DF VGA port
 //   400-403, 500, E9 debug sink                             anything else FFh
 //
 // Every guest time base is a rational enable of the system clock; the
@@ -67,7 +67,7 @@ module pc386_at_core #(
     output wire [15:0] vga_wdata,
     input wire vga_done,
     input wire [15:0] vga_rdata,
-    // Sound port: the Sound Blaster base range and 388h-389h, isa8 cycles
+    // Sound port: the Sound Blaster base range and 388h-38Bh, isa8 cycles
     output wire sound_access, sound_write, sound_adlib,
     output wire [3:0] sound_address,
     output wire [7:0] sound_wdata,
@@ -210,7 +210,7 @@ module pc386_at_core #(
     wire select_gameport = io_cycle && port[15:3] == 13'h0040;
     wire select_fdc = io_cycle && port[15:3] == 13'h007e && (port[2:0] == 3'd2 || port[2] && port[1:0] != 2'd2);
     wire select_uart = io_cycle && port[15:3] == 13'h007f;
-    wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:1] == 15'h01c4);
+    wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:2] == 14'h00e2);
     wire select_debug = io_cycle && ((port >= 16'h0400 && port <= 16'h0403) || port == 16'h0500 || port == 16'h00e9);
     wire access = cycle_access && io_cycle;
     wire read_strobe = cycle_strobe && !cycle_write && io_cycle;

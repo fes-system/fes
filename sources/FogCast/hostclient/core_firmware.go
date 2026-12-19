@@ -1,11 +1,13 @@
 package hostclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -121,6 +123,51 @@ func (c *Client) BundledDisks(ctx context.Context) ([]protocol.BundledDisk, erro
 		}
 	}
 	return out, nil
+}
+
+// CatalogFirmware lists the firmware and disks the host installed from the
+// catalog (ADR 0014), by id.
+func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error) {
+	list, err := c.bundledObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, fw := range list.Firmware {
+		if fw.Catalog {
+			out[fw.ID] = fw.Version
+		}
+	}
+	for _, d := range list.Disks {
+		if d.Catalog {
+			out[d.ID] = d.Version
+		}
+	}
+	return out, nil
+}
+
+// InstallCatalogFirmware hands the host one catalog firmware archive, which
+// the caller has checked against its entry's digest.
+func (c *Client) InstallCatalogFirmware(ctx context.Context, id string, archive []byte) error {
+	req, err := c.NewRequest(ctx, http.MethodPut, "/api/v1/library/firmware/catalog/"+url.PathEscape(id), bytes.NewReader(archive))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = int64(len(archive))
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := c.libraryOperation().httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := ReadResponseBody(resp, maxResponseBytes)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		return APIStatusError(resp.StatusCode, body)
+	}
+	return nil
 }
 
 func (c *Client) bundledObjects(ctx context.Context) (protocol.BundledFirmwareList, error) {

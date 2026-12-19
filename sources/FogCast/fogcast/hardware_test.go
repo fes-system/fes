@@ -587,7 +587,7 @@ func TestBundledFirmwareIsSelectedWithoutReplacingUserSelection(t *testing.T) {
 	}
 
 	bundled := bytes.Repeat([]byte{0x42}, 8192)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bundled))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bundled), "")
 	view, err = s.Hardware(ctx)
 	if err != nil || len(view) != 1 || !view[0].Ready || !view[0].FirmwareReady {
 		t.Fatalf("missing-ROM setup did not select bundled firmware: %+v err=%v", view, err)
@@ -636,7 +636,7 @@ func testHardwareSnapshotUsesExactPackageAdmissionAndFirmware(t *testing.T, majo
 	ctx := context.Background()
 	archive, firmware := hardwareZX81Fixture(t, true, false, major)
 	s, client, entry, inspection := newCoreEntryLaunchFixture(t, archive, "My ZX81", time.Minute)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, 8192)))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, 8192)), "")
 	asset, data := hardwareExpansion(t, inspection)
 	if _, err := s.ImportCoreExpansion(ctx, int64(len(data)), bytes.NewReader(data)); err != nil {
 		t.Fatal(err)

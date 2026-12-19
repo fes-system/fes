@@ -71,7 +71,7 @@ module tremolo
     end
 
     always_ff @(posedge clk) begin
-        last_op_p1 <= sample_clk_en && op_num == NUM_OPERATORS_PER_BANK - 1;
+        last_op_p1 <= sample_clk_en && op_num == NUM_OPERATORS - 1;
         am_val_p2 <= value;
         if (last_op_p1) begin
             timer <= timer + 1;

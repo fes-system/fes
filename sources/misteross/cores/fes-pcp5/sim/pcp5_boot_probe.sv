@@ -129,7 +129,7 @@ module pcp5_boot_probe #(
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     assign store_event = cpu.memory.ram.store_pulse;
-    assign store_line = cpu.memory.ram.bus_line;
+    assign store_line = 28'(cpu.memory.ram.bus_line);
     assign store_be = cpu.memory.ram.bus_be;
     assign store_wdata = cpu.memory.ram.bus_wdata;
     pcp5_at_cpu cpu (

@@ -1,0 +1,53 @@
+# GBA's reviewed Design Assistant findings inside its own core (ADR 0011).
+# The DE25 package gate admits a port's failed signoff rule only when every
+# row of it matches exactly one basis here or in the shell's table
+# (sources/misteross/boards/de25nano/mister_shell/signoff_bases.py). Patterns
+# are Python regular expressions over the report's cells; <emu> is the core's
+# emu instance. Counts are exact, except that TMC-20602 and FLP-40006 bases
+# carry none (machine_findings.UNCOUNTED). Review a change to this file in the
+# PR that moves the port's pin.
+version = 1
+
+[[basis]]
+rule = "FLP-40006"
+name = "colorshade-pixel-address"
+match = { 0 = '<emu>gba\|igba_gpu\|igba_gpu_colorshade\|pixel_1_addr' }
+qualifier = """Area advisory, no fixed count: the colour shader's 16-bit pixel address \
+is registered in clk_sys between the drawer's pixel output and the shader's palette \
+read, and the fitter finds slack to spare across it. Upstream's pipeline; removing a \
+stage is an area choice, not a timing one."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "fast-forward"
+count = 1
+match = { 0 = '<emu>fast_forward(?:~\d*DUPLICATE)?' }
+qualifier = """Fast forward, registered in clk_sys from the pad, clears the core's \
+cycles-ahead counter and gates the sound block's slow cycle count. Both are in \
+clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "gba-on"
+count = 1
+match = { 0 = '<emu>gba\|gbaon(?:~\d*DUPLICATE)?' }
+qualifier = """The core's power-on, registered in clk_sys, clears the gamepak \
+cache's clear counter and gates the cache's address save. Both are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30010"
+name = "object-pixel-state"
+count = 2
+match = { 0 = '<emu>gba\|igba_gpu\|igba_gpu_drawer\|igba_drawer_obj\|PIXELGen\.(?:nextaddr|baseaddr)(?:~\d*DUPLICATE)?' }
+qualifier = """Two states of the sprite drawer's pixel generator, registered in \
+clk_sys, each clear the drawer's counters and gate its address and pixel registers. \
+All are in clk_sys."""
+
+[[basis]]
+rule = "LNT-30023"
+name = "cpu-execute-state"
+count = 1
+match = { 0 = '<emu>gba\|igba_cpu\|state_execute(?:~\d*DUPLICATE)?' }
+qualifier = """The ARM core's execute state, registered in clk_sys, clears the \
+interrupt check when set and the execute cycle counter when clear: synchronous \
+clears of two different registers, both in clk_sys, not a reset tree."""

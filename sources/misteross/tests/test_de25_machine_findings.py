@@ -971,13 +971,14 @@ class MachineFindingsTests(unittest.TestCase):
                     '[3]~_Duplicate', '[3]~_Duplicate_1', '[3]~DUPLICATE~_Duplicate1', '_q', '[3]_q']
         corpus = [stem + suffix for stem in sorted(stems) for suffix in suffixes]
         bases = [b for b in TABLE.BASES if b['rule'].startswith('CDC-') and b['sdc']]
-        self.assertEqual(len(bases), 10)
+        self.assertEqual(len(bases), 11)
         min_labels = {
             'min-scanout-frame-started-ok': ['frame_start_ok'],
             'min-scanout-frame-underflow': ['frame_end_meta'],
             'min-scanout-wr-gray': ['wr_gray'],
             'min-scanout-rd-gray': ['rd_gray'],
             'min-scanout-arm-crop': ['arm_crop'],
+            'min-scanout-arm-crop-single-path': ['arm_crop'],
             'min-scanout-fault-h': ['frame_end_meta'],
             'min-scanout-fault-lane': ['frame_end_meta'],
             'min-scanout-fault-v': ['frame_end_meta'],
@@ -1030,6 +1031,30 @@ class MachineFindingsTests(unittest.TestCase):
             mf.review(report({'CDC-50102': (cdc_50102_hdr, bad_node)}, severity='Low'),
                       sdc_text(), TABLE.BASES)
 
+    def test_the_crop_crossing_may_land_under_cdc_50002_once(self):
+        # #622: a fit that leaves arm_crop_sys unduplicated drops its set_max_skew
+        # (one path), and the design assistant reports it under CDC-50002.
+        m = S.replace('system|', '') + 'display|memory|'
+        single_hdr = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+        held_hdr = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                    'Chain Length', 'CDC Type', 'Transfer Width', 'Waived']
+        crop = [m + 'arm_crop_sys', m + 'armed_crop_pix', TABLE.SYS, PIXEL, 'Asynchronous transfer', '']
+        faults = [
+            [m + 'fault_h_pix[*]', m + 'fault_h_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '11', ''],
+            [m + 'fault_lane_pix[*]', m + 'fault_lane_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '2', ''],
+            [m + 'fault_v_pix[*]', m + 'fault_v_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '10', ''],
+        ]
+        entries = mf.review(report({'CDC-50002': (single_hdr, [crop]), 'CDC-50102': (held_hdr, faults)}),
+                            sdc_text(), TABLE.BASES)
+        by_rule = {e['id']: {g['name']: g['rows'] for g in e['groups']} for e in entries}
+        self.assertEqual(by_rule['CDC-50002'], {'min-scanout-arm-crop-single-path': 1})
+        self.assertEqual(by_rule['CDC-50102']['min-scanout-arm-crop'], 0)
+        with self.assertRaisesRegex(mf.BuildError, 'covers 2 rows, reviewed 0..1'):
+            mf.review(report({'CDC-50002': (single_hdr, [crop, crop])}), sdc_text(), TABLE.BASES)
+        other = [m + 'fault_h_pix[*]', m + 'armed_crop_pix', TABLE.SYS, PIXEL, 'Asynchronous transfer', '']
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'CDC-50002': (single_hdr, [other])}), sdc_text(), TABLE.BASES)
+
     def test_a_rule_that_passed_has_no_entry(self):
         self.assertEqual(mf.review(report({'CDC-50001': (CDC, [])}), sdc_text(), TABLE.BASES), [])
 
@@ -1061,10 +1086,11 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertIs(TABLE.select_bases(removed), TABLE.BASES)
 
     def test_spectrum_and_c64_admit_the_scanout_frame_underflow_row(self):
-        """The fes.spectrum@48 CDC-50001 row, matched the way ramtest names this scanout.
+        """All remaining fes_de25_min_scanout boards review frame-status flags for 0 or 1 rows each.
 
-        #336 did not retarget frame_underflow_pix/cap. C64 also admits the
-        # frame_started_ok flag; Spectrum's report contains only underflow.
+        Quartus Pro 26.3 reports either, both, or neither of frame_started_ok and
+        frame_underflow in CDC-50001 depending on fit/seed (#548, matching pc386 #504
+        and mister_shell). clocks_min.sdc bounds both unconditionally.
         """
         prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
         sys_clock = 'pll_inst|iopll_0_outclk0'
@@ -1072,8 +1098,7 @@ class MachineFindingsTests(unittest.TestCase):
                      PIXEL, sys_clock, 'Asynchronous transfer', '']
         started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
                    PIXEL, sys_clock, 'Asynchronous transfer', '']
-        ramtest = mf.bases('fes.ramtest')
-        ram_by_name = {basis['name']: basis for basis in ramtest.BASES}
+        shell = mf.table_module(mf.PORT_SHELL_TABLE, 'signoff_shell_frame_status_all')
         rejected = {
             'frame_complete_ok, not part of this review': [
                 prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
@@ -1089,38 +1114,40 @@ class MachineFindingsTests(unittest.TestCase):
                 prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
                 PIXEL, sys_clock, 'Asynchronous transfer', ''],
         }
-        for core, sdc_name in (('fes.spectrum', 'spectrum/spectrum-clocks.sdc'),
-                               ('fes.c64', 'c64/c64-clocks.sdc')):
+        boards = (
+            ('fes.c64', 'c64/c64-clocks.sdc'),
+            ('fes.spectrum', 'spectrum/spectrum-clocks.sdc'),
+            ('fes.atari-st', 'atari-st/atari-st-clocks.sdc'),
+            ('fes.pcxt-dos', 'pcxt/pcxt-clocks.sdc'),
+            ('fes.ramtest', 'ramtest/managed/ramtest-clocks.sdc'),
+        )
+        for core, sdc_name in boards:
             table = mf.bases(core)
             by_name = {basis['name']: basis for basis in table.BASES}
-            names = ('min-scanout-frame-underflow',)
-            if core == 'fes.c64':
-                names += ('min-scanout-frame-started-ok',)
-            else:
-                self.assertNotIn('min-scanout-frame-started-ok', by_name)
-            for name in names:
-                self.assertEqual(by_name[name]['count'], 1)
-                self.assertEqual(by_name[name]['match'], ram_by_name[name]['match'])
-                self.assertEqual(by_name[name]['qualifier'], ram_by_name[name]['qualifier'])
-                self.assertEqual(by_name[name]['sdc'], ram_by_name[name]['sdc'])
+            for name in ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow'):
+                basis = by_name[name]
+                self.assertEqual(
+                    (basis['rule'], basis['count'], basis['minimum'], basis['sdc']),
+                    ('CDC-50001', 1, 0, table.MIN_SCANOUT_SDC),
+                    (core, name),
+                )
+                self.assertEqual(basis['qualifier'], shell.MIN_SCANOUT_FRAME_STATUS, (core, name))
             sdc = (ROOT / 'boards/de25nano' / sdc_name).read_text()
-            rows = [underflow, started] if core == 'fes.c64' else [underflow]
-            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
-            groups = {group['name']: group['rows'] for group in entry['groups']}
-            self.assertEqual(groups['min-scanout-frame-underflow'], 1, core)
-            if core == 'fes.c64':
-                self.assertEqual(groups['min-scanout-frame-started-ok'], 1, core)
-            self.assertEqual(groups['window-base'], 0, core)
+            for rows in ([underflow], [started], [underflow, started]):
+                [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
+                groups = {group['name']: group['rows'] for group in entry['groups']}
+                self.assertEqual(groups['min-scanout-frame-underflow'], int(underflow in rows), core)
+                self.assertEqual(groups['min-scanout-frame-started-ok'], int(started in rows), core)
+                if 'window-base' in groups:
+                    self.assertEqual(groups['window-base'], 0, core)
+            # Zero-violation PASS produces no CDC-50001 entry.
+            self.assertEqual(mf.review(report({}), sdc, table.BASES), [])
             for label, row in rejected.items():
                 with self.subTest(core=core, label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-                    mf.review(report({'CDC-50001': (CDC, rows + [row])}), sdc, table.BASES)
-            if core == 'fes.c64':
-                with self.subTest(core=core, label='underflow without its sibling'), self.assertRaisesRegex(
-                        mf.BuildError, 'min-scanout-frame-started-ok covers 0 rows'):
-                    mf.review(report({'CDC-50001': (CDC, [underflow])}), sdc, table.BASES)
-            else:
-                with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-                    mf.review(report({'CDC-50001': (CDC, [underflow, started])}), sdc, table.BASES)
+                    mf.review(report({'CDC-50001': (CDC, [underflow, started, row])}), sdc, table.BASES)
+            with self.subTest(core=core, label='duplicate underflow row'), self.assertRaisesRegex(
+                    mf.BuildError, 'min-scanout-frame-underflow covers 2 rows'):
+                mf.review(report({'CDC-50001': (CDC, [underflow, underflow])}), sdc, table.BASES)
 
     def test_pc386_reviews_the_minimal_scanout_frame_status_flags(self):
         """pc386 reviews the frame-status flags as the shell does, 0 or 1 rows each.

@@ -205,8 +205,8 @@ def stage(args, profile, replay):
         files, derived = standard(sources, model)
         return add_core(files, derived, core, derivations, diagnostic_classification=fit.BOOT_CLASS)
 
-    def board_component(spec, sources, *, native=False, model=None):
-        files, derived, display = standard_board(spec, sources, native=native, model=model)
+    def board_component(spec, sources, *, model=None):
+        files, derived, display = standard_board(spec, sources, model=model)
         if display_reply is not None:
             name = mailboxes.DISPLAY_CDC
             if files[name] != display_source:

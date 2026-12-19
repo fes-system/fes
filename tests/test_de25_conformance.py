@@ -534,6 +534,71 @@ class Fixtures(unittest.TestCase):
         with self.assertRaises(ValueError):
             conf.snes_text_rom("X" * 17)
 
+    @staticmethod
+    def run_gba(rom, limit=100_000):
+        """Runs the cartridge's ARM code from 0x08000000 until it branches to
+        itself: the few data-processing, load/store and branch forms the text
+        cartridge uses. Returns DISPCNT and VRAM's first 76800 bytes."""
+        regs, z, pc = [0] * 16, False, 0x08000000
+        io, vram = {}, bytearray(0x18000)
+
+        def word(address):
+            return struct.unpack_from("<I", rom, address - 0x08000000)[0]
+        for _ in range(limit):
+            op = word(pc)
+            cond, nxt = op >> 28, pc + 4
+            take = cond == 0xE or (cond == 0x1 and not z)
+            if (op >> 25) & 7 == 5:  # b / bne
+                offset = op & 0xFFFFFF
+                offset -= (1 << 24) if offset & 0x800000 else 0
+                target = pc + 8 + 4 * offset
+                if take and target == pc:
+                    return io.get(0x04000000), bytes(vram[:76800])
+                pc = target if take else nxt
+                continue
+            assert cond == 0xE, f"condition {cond:x} at {pc:08x}"
+            rd, rn = (op >> 12) & 15, (op >> 16) & 15
+            if (op >> 25) & 7 == 1:  # data processing, immediate
+                rot = 2 * ((op >> 8) & 15)
+                imm = ((op & 0xFF) >> rot | (op & 0xFF) << (32 - rot)) & 0xFFFFFFFF if rot else op & 0xFF
+                opcode, s = (op >> 21) & 15, (op >> 20) & 1
+                value = {0xD: imm, 0xC: regs[rn] | imm, 0x4: regs[rn] + imm, 0x2: regs[rn] - imm}[opcode]
+                regs[rd] = value & 0xFFFFFFFF
+                if s:
+                    z = regs[rd] == 0
+            elif op & 0x0FF000F0 == 0x01C000B0:  # strh rd, [rn]
+                assert regs[rn] == 0x04000000
+                io[regs[rn]] = regs[rd] & 0xFFFF
+            elif op & 0x0FF00FFF == 0x04900004:  # ldr rd, [rn], #4
+                regs[rd] = word(regs[rn])
+                regs[rn] += 4
+            elif op & 0x0FF00FFF == 0x04800004:  # str rd, [rn], #4
+                assert 0x06000000 <= regs[rn] < 0x06018000
+                struct.pack_into("<I", vram, regs[rn] - 0x06000000, regs[rd])
+                regs[rn] += 4
+            else:
+                raise AssertionError(f"opcode {op:08x} at {pc:08x}")
+            pc = nxt
+        raise AssertionError("never reached the idle loop")
+
+    def test_gba_text_cartridge(self):
+        rom = conf.gba_text_rom("FES GBA OK")
+        self.assertEqual(len(rom), 0x20000)
+        # A header whose complement adds up, and a branch to the code at 0xC0.
+        self.assertEqual((sum(rom[0xA0:0xBE]) + 0x19) & 0xFF, 0)
+        self.assertEqual((rom[0xB2], rom[0:4]), (0x96, struct.pack("<I", 0xEA00002E)))
+        dispcnt, vram = self.run_gba(rom)
+        self.assertEqual(dispcnt, 0x0403)  # mode 3, BG2 on
+        pixels = struct.unpack("<38400H", vram)
+        # White but for the letters on rows 72 to 85 (glyph row 7 is blank): F is the first, its top
+        # bar doubled (glyph row 0x7E) from x = 160 - 80 + 2.
+        black = [i for i, v in enumerate(pixels) if v == 0]
+        self.assertEqual(set(pixels), {0x7FFF, 0})
+        self.assertEqual((min(black) // 240, max(black) // 240), (72, 85))
+        self.assertEqual(pixels[72 * 240 + 40:72 * 240 + 56], (0x7FFF,) * 2 + (0,) * 12 + (0x7FFF,) * 2)
+        with self.assertRaises(ValueError):
+            conf.gba_text_rom("X" * 16)
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
@@ -643,6 +708,7 @@ class Spec(unittest.TestCase):
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -656,6 +722,7 @@ class Spec(unittest.TestCase):
         self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["mister.gba"]["not_applicable"]), [audio])
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
         # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
@@ -837,6 +904,9 @@ class Frames(unittest.TestCase):
         self.assertEqual(conf.frame_delta(a, a), 0.0)
         b = bytes([255]) * 300
         self.assertEqual(conf.frame_delta(a, b), 1.0)
+        dark = bytes([10]) * 300
+        self.assertEqual(conf.frame_delta(a, dark), 0.0)
+        self.assertEqual(conf.frame_delta(a, dark, threshold=24), 1.0)
         self.assertIsNone(conf.frame_delta(a, bytes(3)))
         self.assertIsNone(conf.frame_delta(b"", b""))
 

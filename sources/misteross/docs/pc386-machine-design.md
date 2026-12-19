@@ -61,7 +61,7 @@ The scope is the CPU design's list and nothing more:
 | --- | --- | --- |
 | AT core | Two 8259 PICs, an 8254 PIT, two 8237 DMA controllers, an 8042 with A20, reset and a PS/2 aux port, port 92h, an MC146818 RTC with CMOS, an 82077AA-subset floppy controller and its CMOS configuration ([removable media](../../../docs/design/pc386-removable-media.md), slices F1 and F2) | Serial and parallel ports, game port |
 | Video | Register-level VGA: text modes, mode 13h, unchained 256-colour | SVGA, VESA BIOS extensions |
-| Audio | PC speaker (PIT channel 2 and direct port 61h), OPL2, Sound Blaster 16 DSP (4.05) + CT1745 stereo mixer with 8-bit ch1 and 16-bit ch5 PCM/ADPCM DMA (true L/R stereo on DE10; mono downmix on DE25) | OPL3, MT-32, CMS, Sound Source |
+| Audio | PC speaker (PIT channel 2 and direct port 61h), OPL3 (YMF262 stereo FM, 388h–38Bh / SB base+0–3,8–9), Sound Blaster 16 DSP (4.05) + CT1745 stereo mixer with 8-bit ch1 and 16-bit ch5 PCM/ADPCM DMA (true L/R stereo on DE10; mono downmix on DE25) | MT-32, MPU-401, CMS, Sound Source |
 | Input | Host key events through the 8042, PS/2 mouse from `fes.mouse.relative` | Joystick, wheel mouse |
 | Storage | One ATA hard-disk image in HPS DDR; floppy drives in simulation (`machine_tb`) | Second disk, CD-ROM, floppy media on the kit ([removable media](../../../docs/design/pc386-removable-media.md) slices F3–F4 and C1–C5) |
 
@@ -232,9 +232,9 @@ Unclaimed ports read FFh and drop writes, like a floating ISA bus.
 | 0F0–0FF | x87 | Reads FFh until the x87 milestone |
 | 1F0–1F7, 3F6 | ATA primary channel | IRQ14 |
 | 3F2, 3F4, 3F5, 3F7 | [Floppy controller](../../../docs/design/pc386-removable-media.md#controller) (`pc386_fdc`) | IRQ6, DMA channel 2. 3F0h, 3F1h and 3F3h read FFh. No drive is fitted until slice F3 commits disks |
-| 220–22F by default, or 240–24F | Sound Blaster 16, base set by the [setting](#sound-blaster-setting) | Base+0–1 OPL2 alias, base+4–5 CT1745 mixer index/data, base+6 reset, base+8–9 OPL2, base+A DSP read, base+C DSP write/status, base+E 8-bit read status and 8-bit IRQ ack, base+F 16-bit IRQ ack |
+| 220–22F by default, or 240–24F | Sound Blaster 16, base set by the [setting](#sound-blaster-setting) | Base+0–3 OPL3 alias, base+4–5 CT1745 mixer index/data, base+6 reset, base+8–9 OPL3, base+A DSP read, base+C DSP write/status, base+E 8-bit read status and 8-bit IRQ ack, base+F 16-bit IRQ ack |
 | 260–263 | [EMS board](#ems-board) page registers | Write-only; read FFh |
-| 388–389 | OPL2 (AdLib) | Same chip as base+8–9 |
+| 388–38B | OPL3 (YMF262 / AdLib) | Same chip as base+0–3 and base+8–9 |
 | 3B0–3DF | VGA | Mono or colour CRTC and status addresses follow misc output bit 0 |
 | 400–403, 500, E9 | Debug sink | Bochs BIOS and VGABIOS message ports; written to the trace, never guest-visible beyond FFh reads |
 

@@ -46,7 +46,7 @@ flowchart LR
 | Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
 | Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
 | Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -372,10 +372,12 @@ package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
 `catalog.OpenPceCD` opens the disc within the configured library root.
-On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
-files under a file-size limit. Both formats use the same CUE track parser.
-The host combines the track table with the configured Japanese
-System Card, and hashes the streamed disc envelope. The host sends this
+For standalone version 5 CD CHDs on any platform, `internal/chd` decodes hunks
+directly in pure Go (`zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdfl`,
+plus `SELF` and uncompressed hunks) from `CHT2`/`CHTR` track metadata with no
+external `chdman`/`prlimit` subprocess and no temporary extracted BIN file.
+CUE sheets use the CUE track parser. Both paths combine the track table with
+the configured Japanese System Card, and hash the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
@@ -2245,9 +2247,9 @@ goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
 theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
-`example.setup-update`, `example.setup-start`, `example.setup-folders`,
-`example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided Games folders step, Ready. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+`example.setup-update`, `example.setup-start`, `example.setup-systems`,
+`example.setup-folders`, `example.setup-ready`) also inherit the active
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided steps (Pick your systems unless offline, then Games folders), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -5898,8 +5900,29 @@ optional `firmware` array (`corecatalog.FirmwareV2`: id, kind `firmware` or
 `disk`, core_id, rom_id, licence, url, sha256, size; omitted when empty so
 older kits keep decoding the index). `verify` checks each firmware blob's digest
 and size and, for local blobs, unpacks it with `bundledfirmware.Extract` and
-checks the manifest matches the entry (`Manifest.MatchesEntry`). Kits do not
-install these entries yet; that comes in a separate change.
+checks the manifest matches the entry (`Manifest.MatchesEntry`). Starter
+games publish the same way from `[[starter_games]] dir = "..."` rows into the
+optional `starter_games` array (`corecatalog.StarterGameV2`: id, name, version,
+system, author, licence, url, sha256, size), packed by `internal/startergame`
+(which, like bundled firmware, uses `internal/objectarchive` for the tar); a
+starter game must ship its licence text, NonCommercial licences are refused,
+and GPL-family games must name their source archives. On managed
+Linux kits, `internal/catalogmanager` installs a core's firmware entries (those
+naming its core_id) right after the core, and catches up already installed
+cores in `RecordInstalledCores`: it fetches the archive
+(`corecatalog.FetchFirmwareArchive`), checks digest and size, unpacks it to a
+temporary directory to check its manifest matches the signed entry
+(`Manifest.MatchesEntry`, so an object listed for one core or ROM never
+replaces another's default), and uploads it with
+`hostclient.InstallCatalogFirmware` to `PUT /api/v1/library/firmware/catalog/{id}`
+(`application/x-tar`, launcher-admitted). The host
+(`fogcast.InstallCatalogFirmware`) extracts it under `[firmware] catalog_dir`
+(kit: `/run/fogcast/fesdata3/firmware`), swaps it in atomically in place of the
+same id and of any other object for the same kind, core and ROM, and reloads;
+if the reload does not import it, the store goes back to what it held, is
+reloaded again under a fresh deadline, and the install fails;
+catalog objects win over bundled objects with the same kind, core and ROM, and
+listings mark them `catalog: true`. A core job whose firmware fails is failed.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
@@ -5936,7 +5959,26 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `fogcast.Service`'s library-settings lock instead of read-modify-writing the full
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
-rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
+rewrites fail with `409 STALE_REVISION` (including across host restarts).
+`catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
+and `firmware` (the catalog's firmware entries for that core), and the snapshot
+lists the catalog's `starter_games` where the kit installs them
+(`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
+`rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
+a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
+digest-checked), unpacks a copy to check its manifest against the signed
+entry (`startergame.Manifest.MatchesEntry`: id, name, version, system,
+author, licence), so a game listed for one system never lands in another's
+folder, and uploads it with `hostclient.InstallStarterGame` to the kit
+host's loopback-only `PUT /api/v1/library/starter-games/{id}`
+(`ContentPage.StarterGameHandler`). The host unpacks it
+(`internal/startergame.Extract`: manifest, game file, licence text), refuses
+unknown systems and file kinds, writes the manifest and licence to
+`<system folder>/Starter games/.licences/<id>/` (hidden from the scanner),
+then the game to `<system folder>/Starter games/`, and rescans. The same
+game again is a no-op; a different file under its name is `409 EXISTS`.
+Starter games install only when asked, so one a person deletes stays gone.
+Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
@@ -6019,7 +6061,12 @@ changing the `tamago` build boundary.
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
 path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
-`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+`GET /api/v1/library/releases`. `catalog.Store.GameReleases` returns
+non-machine title releases when any exist for `game_key`, and falls back to
+bare-machine core entries only when no non-machine releases match (matching
+TamaGo's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
+returned by `library.window{by_game = true}` still resolves as Ready in Home
+and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
 `core_id`, else every core whose catalog `system` is the release's system)
 and remembers the core last picked per system in the room's store.

@@ -859,7 +859,7 @@ class HilPlanTest(unittest.TestCase):
                 ('zx81-hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
                 ('zx81-hps/standard-min-clocks.sdc', 'core:de25-zx81'),
                 ('zx81/build.py', 'core:de25-zx81'),
-                ('scanout/fes_de25_session_display.v', 'core:de25-ALL'),
+                ('scanout/fes_de25_min_session_display.v', 'core:de25-ALL'),
                 ('scanout/generated/fes_de25_scanout.vh', 'core:de25-ALL'),
                 ('display/vendor.lock.toml', 'core:de25-ALL'),
                 ('hps/fes_de25_top_reset.v', 'core:de25-ALL'),

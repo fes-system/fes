@@ -72,6 +72,18 @@ class ManagedFabricTests(unittest.TestCase):
                     for prefix in ('subsys_debug', 'ace5lite_cache_coherency_translator_0', '.hps2fpga')) or
                     (node.get('end') or '').startswith('ocm.')):
                 tree.getroot().remove(node)
+        # Project the historical fixture from non-minimal CDC bridges to the
+        # active minimal-scanout direct routes (5 initiators).
+        for node in list(tree.getroot()):
+            if node.tag != 'connection' or node.get('kind') != 'avalon':
+                continue
+            start, end = node.get('start'), node.get('end')
+            if start in ('subsys_periph_fes_ctrl_cdc.m0', 'subsys_periph_fes_mem_cdc.m0'):
+                tree.getroot().remove(node)
+            elif start == 'subsys_periph_fes_scanout_guard.avm' and end == 'subsys_periph_fes_ctrl_cdc.s0':
+                node.set('end', 'subsys_periph_fes_scanout.avs')
+            elif start == 'subsys_periph_fes_scanout.avm' and end == 'subsys_periph_fes_mem_cdc.s0':
+                node.set('end', 'subsys_hps_f2sdram_adapter.axi4_sub')
         native = tree.find("module[@path='subsys_hps.agilex_hps']/parameter[@name='componentDefinition']/value")
         definition = ET.fromstring(native.text)
         interfaces = definition.find('boundary/interfaces')
@@ -106,7 +118,7 @@ class ManagedFabricTests(unittest.TestCase):
     def test_projected_managed_graph_preserves_hps_control_and_sid13_memory(self):
         self.project_removals()
         result = D.verify_managed_fabric(self.project, H)
-        self.assertEqual(result['initiator_count'], 7)
+        self.assertEqual(result['initiator_count'], 5)
         self.assertNotIn('subsys_hps_agilex_hps.hps2fpga', result['initiator_endpoints'])
         self.assertEqual(result['removed_instances'], ['subsys_debug', 'ace5lite_cache_coherency_translator_0', 'ocm'])
         self.assertEqual(result['disabled_hps_parameters'], {'f2s_data_width': '0', 'H2F_Width': '0'})
@@ -217,6 +229,14 @@ class ManagedFabricTests(unittest.TestCase):
             for node in list(root):
                 if node.get('path') == 'ocm' or (node.get('end') or '').startswith('ocm.'):
                     root.remove(node)
+                elif node.tag == 'connection' and node.get('kind') == 'avalon':
+                    start, end = node.get('start'), node.get('end')
+                    if start in ('subsys_periph_fes_ctrl_cdc.m0', 'subsys_periph_fes_mem_cdc.m0'):
+                        root.remove(node)
+                    elif start == 'subsys_periph_fes_scanout_guard.avm' and end == 'subsys_periph_fes_ctrl_cdc.s0':
+                        node.set('end', 'subsys_periph_fes_scanout.avs')
+                    elif start == 'subsys_periph_fes_scanout.avm' and end == 'subsys_periph_fes_mem_cdc.s0':
+                        node.set('end', 'subsys_hps_f2sdram_adapter.axi4_sub')
         self.mutate_routes(remove_memory)
         with self.assertRaisesRegex(ValueError, 'not disabled'):
             D.verify_managed_fabric(self.project, H)

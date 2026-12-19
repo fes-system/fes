@@ -218,5 +218,90 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertIn(sim.SOURCE_COMMIT, emutos['notice'])
 
 
+
+class CatalogOpenROMTests(unittest.TestCase):
+    """--catalog stages FES's open ROMs from a commit of the tree."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / 'tree'
+        files = {
+            'sources/misteross/cores/fes-zx81/openrom/openrom.asm': b'zx81 main',
+            'sources/misteross/cores/fes-zx81/openrom/sysvars.inc': b'zx81 vars',
+            'sources/misteross/cores/fes-zx81/openrom/font.txt': b'font',
+            'sources/misteross/cores/fes-zx81/openrom-zx80/openrom.asm': b'zx80 main',
+            'sources/misteross/cores/fes-zx81/openrom-zx80/README.md': b'not a source',
+            'sources/misteross/scripts/build_zx81_openrom.py': b'build',
+            'sources/misteross/scripts/z80asm.py': b'asm',
+            'sources/FogCast/licenses/spdx/GPL-2.0.txt': b'GPL-2.0 text',
+        }
+        for name, data in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        git = ['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+        fw.subprocess.run(git[:3] + ['init', '-q'], check=True)
+        fw.subprocess.run(git + ['add', '.'], check=True)
+        fw.subprocess.run(git + ['commit', '-q', '-m', 'tree'], check=True)
+        self.commit = fw.subprocess.run(git[:3] + ['rev-parse', 'HEAD'], check=True,
+                                        capture_output=True, text=True).stdout.strip()
+        self.built = []
+
+    def assemble(self, model, root):
+        self.built.append(model)
+        return bytes([0x81]) * 8192 if model == 'zx81' else bytes([0x80]) * 4096
+
+    def stage(self, out='out'):
+        with patch.object(fw, 'assemble_open_rom', self.assemble):
+            return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD')
+
+    def test_stages_each_open_rom_with_its_commit_sources(self):
+        staged = {m['id']: m for m in self.stage()}
+        self.assertEqual(sorted(staged), ['fes-open-ts1000', 'fes-open-zx80', 'fes-open-zx81'])
+        self.assertEqual(sorted(self.built), ['zx80', 'zx81'])  # the ZX81 ROM is assembled once
+        zx81 = staged['fes-open-zx81']
+        self.assertEqual(zx81['format'], 2)
+        self.assertEqual((zx81['core_id'], zx81['rom_id']), ('fes.zx81', 'machine-rom'))
+        self.assertEqual(zx81['sha256'], sha(bytes([0x81]) * 8192))
+        self.assertEqual(staged['fes-open-ts1000']['sha256'], zx81['sha256'])
+        self.assertEqual(zx81['licence'], 'GPL-2.0-or-later')
+        raw = f'https://raw.githubusercontent.com/fes-system/fes/{self.commit}/'
+        self.assertEqual([s['url'] for s in zx81['sources']], [
+            raw + 'sources/misteross/cores/fes-zx81/openrom/openrom.asm',
+            raw + 'sources/misteross/cores/fes-zx81/openrom/sysvars.inc',
+            raw + 'sources/misteross/cores/fes-zx81/openrom/font.txt',
+            raw + 'sources/misteross/scripts/build_zx81_openrom.py',
+            raw + 'sources/misteross/scripts/z80asm.py',
+        ])
+        self.assertEqual(zx81['sources'][0]['sha256'], sha(b'zx81 main'))
+        self.assertEqual(zx81['origins'], zx81['sources'][:1])
+        zx80 = staged['fes-open-zx80']
+        self.assertEqual((zx80['core_id'], zx80['rom_id'], zx80['size']), ('fes.zx80', 'zx80-rom', 4096))
+        self.assertNotIn(raw + 'sources/misteross/cores/fes-zx81/openrom-zx80/README.md',
+                         [s['url'] for s in zx80['sources']])
+
+        directory = Path(self.tmp.name) / 'out' / 'fes-open-zx81'
+        self.assertEqual(sorted(p.name for p in directory.iterdir()),
+                         ['LICENSE.txt', 'manifest.json', 'zx81-openrom.bin'])
+        self.assertEqual((directory / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
+        self.assertEqual(json.loads((directory / 'manifest.json').read_text()), zx81)
+        self.assertEqual(zx81['licence_file'], 'LICENSE.txt')
+
+    def test_refuses_a_tree_that_differs_from_the_commit(self):
+        (self.root / 'sources/misteross/scripts/z80asm.py').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'differs from'):
+            self.stage()
+
+    def test_refuses_an_unknown_commit(self):
+        with patch.object(fw, 'assemble_open_rom', self.assemble), \
+                self.assertRaises(fw.subprocess.CalledProcessError):
+            fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='no-such-ref')
+
+    def test_a_wrong_size_image_is_refused(self):
+        with patch.object(fw, 'assemble_open_rom', lambda model, root: b'short'), \
+                self.assertRaisesRegex(ValueError, 'built 5 bytes'):
+            fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD')
+
+
 if __name__ == '__main__':
     unittest.main()

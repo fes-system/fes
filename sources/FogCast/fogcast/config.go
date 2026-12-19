@@ -176,8 +176,12 @@ type RemoteInputConfig struct {
 
 // FirmwareConfig is [firmware]. BundledDir holds the firmware objects that
 // ship beside FES (see internal/bundledfirmware); empty means none.
+// CatalogDir holds the objects this host installed from the catalog (ADR
+// 0014), on storage that outlives a restart; empty means the host takes
+// none. A catalog object wins over a bundled one for the same core and ROM.
 type FirmwareConfig struct {
 	BundledDir      string
+	CatalogDir      string
 	PceCDSystemCard string
 	MegaCDBIOS      string
 }
@@ -247,6 +251,7 @@ type fileConfig struct {
 
 type fileFirmware struct {
 	BundledDir      string `toml:"bundled_dir"`
+	CatalogDir      string `toml:"catalog_dir"`
 	PceCDSystemCard string `toml:"pce_cd_system_card"`
 	MegaCDBIOS      string `toml:"mega_cd_bios"`
 }

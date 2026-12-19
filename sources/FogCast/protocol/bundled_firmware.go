@@ -26,6 +26,9 @@ type BundledFirmware struct {
 	// free software image.
 	SourceURL    string `json:"source_url,omitempty"`
 	SourceSHA256 string `json:"source_sha256,omitempty"`
+	// Catalog says the host installed this image from the catalog (ADR
+	// 0014) rather than taking it from kit software.
+	Catalog bool `json:"catalog,omitempty"`
 }
 
 // BundledLocation is a pinned download: an archive an image came from, or
@@ -52,6 +55,8 @@ type BundledDisk struct {
 	Notice      string            `json:"notice"`
 	Origins     []BundledLocation `json:"origins"`
 	Sources     []BundledLocation `json:"sources,omitempty"`
+	// Catalog says the host installed this disk from the catalog.
+	Catalog bool `json:"catalog,omitempty"`
 }
 
 // BundledFirmwareList is GET /api/v1/library/firmware/bundled. A host with

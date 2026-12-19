@@ -1,17 +1,14 @@
 package bundledfirmware
 
 import (
-	"archive/tar"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/objectarchive"
 )
 
 // An object travels through the catalog as one archive: a plain tar of its
@@ -38,31 +35,11 @@ func Archive(fw Firmware) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := []struct {
-		name string
-		data []byte
-	}{{ManifestName, append(manifest, '\n')}, {fw.File, fw.Image}}
+	files := []objectarchive.File{{Name: ManifestName, Data: append(manifest, '\n')}, {Name: fw.File, Data: fw.Image}}
 	if fw.LicenceFile != "" {
-		files = append(files, struct {
-			name string
-			data []byte
-		}{fw.LicenceFile, []byte(fw.LicenceText)})
+		files = append(files, objectarchive.File{Name: fw.LicenceFile, Data: []byte(fw.LicenceText)})
 	}
-	var buf bytes.Buffer
-	w := tar.NewWriter(&buf)
-	for _, f := range files {
-		hdr := &tar.Header{Typeflag: tar.TypeReg, Name: f.name, Mode: 0o644, Size: int64(len(f.data)), ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR}
-		if err := w.WriteHeader(hdr); err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(f.data); err != nil {
-			return nil, err
-		}
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return objectarchive.Pack(files)
 }
 
 // Extract unpacks an archive into dir, which must not exist yet, and reads
@@ -70,10 +47,16 @@ func Archive(fw Firmware) ([]byte, error) {
 // plain files with simple names: the manifest, the image and the licence
 // text. On any error dir is removed.
 func Extract(data []byte, dir string) (fw Firmware, err error) {
-	if int64(len(data)) > MaxArchiveBytes {
-		return Firmware{}, errors.New("archive is too large")
-	}
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	names, err := objectarchive.Extract(data, dir, objectarchive.Limits{
+		Total: MaxArchiveBytes, Members: 3,
+		Member: func(name string) int64 {
+			if name == ManifestName {
+				return maxManifestBytes
+			}
+			return maxImageBytes
+		},
+	})
+	if err != nil {
 		return Firmware{}, err
 	}
 	defer func() {
@@ -81,51 +64,19 @@ func Extract(data []byte, dir string) (fw Firmware, err error) {
 			os.RemoveAll(dir)
 		}
 	}()
-	r := tar.NewReader(bytes.NewReader(data))
-	seen := map[string]bool{}
-	for {
-		hdr, err := r.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return Firmware{}, fmt.Errorf("read archive: %w", err)
-		}
-		if hdr.Typeflag != tar.TypeReg || !fileRE.MatchString(hdr.Name) || seen[hdr.Name] || len(seen) == 3 {
-			return Firmware{}, fmt.Errorf("archive member %q is not allowed", hdr.Name)
-		}
-		limit := int64(maxImageBytes)
-		if hdr.Name == ManifestName {
-			limit = maxManifestBytes
-		}
-		if hdr.Size < 0 || hdr.Size > limit {
-			return Firmware{}, fmt.Errorf("archive member %q is too large", hdr.Name)
-		}
-		seen[hdr.Name] = true
-		body, err := io.ReadAll(io.LimitReader(r, hdr.Size+1))
-		if err != nil || int64(len(body)) != hdr.Size {
-			return Firmware{}, fmt.Errorf("read archive member %q: %v", hdr.Name, err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, hdr.Name), body, 0o644); err != nil {
-			return Firmware{}, err
-		}
-	}
 	fw, err = LoadDir(dir)
 	if err != nil {
 		return Firmware{}, err
 	}
 	// Every file the archive held is one the manifest names.
-	if len(seen) != 2+boolInt(fw.LicenceFile != "") {
+	want := 2
+	if fw.LicenceFile != "" {
+		want = 3
+	}
+	if len(names) != want {
 		return Firmware{}, errors.New("archive holds files its manifest does not name")
 	}
 	return fw, nil
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // Entry is the catalog entry for fw, whose archive is at url.

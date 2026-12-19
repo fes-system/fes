@@ -296,13 +296,16 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if raw.BundledDir != "" && (!filepath.IsAbs(raw.BundledDir) || filepath.Clean(raw.BundledDir) != raw.BundledDir) {
 		return FirmwareConfig{}, fmt.Errorf("firmware bundled_dir must be a clean absolute path")
 	}
+	if raw.CatalogDir != "" && (!filepath.IsAbs(raw.CatalogDir) || filepath.Clean(raw.CatalogDir) != raw.CatalogDir) {
+		return FirmwareConfig{}, fmt.Errorf("firmware catalog_dir must be a clean absolute path")
+	}
 	if path := raw.PceCDSystemCard; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware pce_cd_system_card must be a clean absolute path")
 	}
 	if path := raw.MegaCDBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware mega_cd_bios must be a clean absolute path")
 	}
-	return FirmwareConfig{BundledDir: raw.BundledDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
+	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
 }
 
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {

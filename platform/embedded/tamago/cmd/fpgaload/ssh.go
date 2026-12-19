@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
+	"net/netip"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
@@ -19,7 +22,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/board"
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
@@ -27,11 +32,144 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/shell"
 	"github.com/fes-system/fes/platform/embedded/tamago/sshd"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 var programSSHBootTime = time.Now()
+
+type capturePlatform struct {
+	inner   tenfoot.Platform
+	capture *shell.FrameCapture
+	fb      func() *image.RGBA
+}
+
+func (c capturePlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {
+	return c.inner.Next(ctx)
+}
+
+func (c capturePlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) error {
+	if err := c.inner.Present(ctx, snapshot); err != nil {
+		return err
+	}
+	if c.capture != nil && c.fb != nil {
+		c.capture.Publish(c.fb(), "tenfoot")
+	}
+	return nil
+}
+
+// programShellRuntime late-binds subsystems initialized after startProgramSSH.
+type programShellRuntime struct {
+	mu           sync.RWMutex
+	hub          *usbhub.Hub
+	busHost      usb.BusHost
+	frameCapture *shell.FrameCapture
+	directFrame  func() (*image.RGBA, string)
+	backend      *nativefabric.ProgramBackend
+	sshRunning   bool
+	sshAddr      string
+}
+
+func (r *programShellRuntime) setHub(h *usbhub.Hub) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.hub = h
+	r.mu.Unlock()
+}
+
+func (r *programShellRuntime) getHub() *usbhub.Hub {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	h := r.hub
+	r.mu.RUnlock()
+	return h
+}
+
+func (r *programShellRuntime) setFrameCapture(fc *shell.FrameCapture, directFn func() (*image.RGBA, string)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.frameCapture = fc
+	r.directFrame = directFn
+	r.mu.Unlock()
+}
+
+func (r *programShellRuntime) setLoopPaused(paused bool) {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	fc := r.frameCapture
+	fn := r.directFrame
+	r.mu.RUnlock()
+	if fc != nil {
+		fc.SetLoopPaused(paused, fn)
+	}
+}
+
+func (r *programShellRuntime) captureFrame(ctx context.Context) (*image.RGBA, string, error) {
+	if r == nil {
+		return nil, "", errors.New("screenshot capture unavailable")
+	}
+	r.mu.RLock()
+	fc := r.frameCapture
+	r.mu.RUnlock()
+	if fc == nil {
+		return nil, "", errors.New("framebuffer capture not ready")
+	}
+	return fc.Capture(ctx)
+}
+
+func (r *programShellRuntime) setSSHRunning(running bool, addr string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.sshRunning = running
+	r.sshAddr = addr
+	r.mu.Unlock()
+}
+
+func (r *programShellRuntime) sshStatus() (bool, string) {
+	if r == nil {
+		return false, ""
+	}
+	r.mu.RLock()
+	running, addr := r.sshRunning, r.sshAddr
+	r.mu.RUnlock()
+	return running, addr
+}
+
+func (r *programShellRuntime) stopSession(ctx context.Context) error {
+	if r == nil {
+		return errors.New("backend unavailable")
+	}
+	r.mu.RLock()
+	b := r.backend
+	r.mu.RUnlock()
+	if b == nil {
+		return errors.New("backend unavailable")
+	}
+	return b.StopSession(ctx)
+}
+
+func (r *programShellRuntime) getBusHost() usb.BusHost {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	bh := r.busHost
+	r.mu.RUnlock()
+	return bh
+}
 
 type programShellDeps struct {
 	iface          *network.Interface
@@ -44,6 +182,7 @@ type programShellDeps struct {
 	hdmiCtrl       *adv7513.HDMIController
 	sntpSyncer     *network.SNTPSyncer
 	serialPlatform *nativefabric.ProgramSerialPlatform
+	runtime        *programShellRuntime
 }
 
 // loadProgramSSHProvisioning reads optional FES/SSH.JSON while SD storage is open.
@@ -104,6 +243,57 @@ func writeShellFATFile(ctx context.Context, path string, data []byte) error {
 	return programWritableVol.Flush()
 }
 
+func mapHDMISummary(hs adv7513.DisplaySummary) shell.HDMISummary {
+	var w, h int
+	switch hs.VIC {
+	case 4:
+		w, h = 1280, 720
+	case 16:
+		w, h = 1920, 1080
+	}
+	return shell.HDMISummary{
+		ChipRev:      hs.ChipRevision,
+		HPD:          hs.Status.HPD,
+		MonitorSense: hs.Status.MonitorSense,
+		PLLLocked:    hs.Status.PLLLocked,
+		VIC:          hs.VIC,
+		Width:        w,
+		Height:       h,
+		Audio48k:     hs.AudioEnabled,
+		EDIDPresent:  hs.EDIDValid,
+		Manufacturer: hs.Manufacturer,
+		MonitorName:  hs.MonitorName,
+	}
+}
+
+func mapNTPStatus(ss network.SNTPSyncStatus) shell.NTPStatus {
+	out := shell.NTPStatus{
+		Synced:    ss.Synced,
+		LastSync:  ss.LastSync,
+		Server:    ss.LastResult.Server,
+		RTT:       ss.LastResult.RTT,
+		SyncCount: ss.SyncCount,
+		ErrorCnt:  ss.ErrorCount,
+	}
+	if ss.LastErr != nil {
+		out.LastErr = ss.LastErr.Error()
+	}
+	return out
+}
+
+func usbSpeedName(sp usb.Speed) string {
+	switch sp {
+	case usb.SpeedLow:
+		return "low"
+	case usb.SpeedFull:
+		return "full"
+	case usb.SpeedHigh:
+		return "high"
+	default:
+		return fmt.Sprintf("%d", sp)
+	}
+}
+
 func buildProgramShellConfig(deps programShellDeps, username, banner string) (shell.Config, shell.FS) {
 	var rootVol fs.FS
 	if programWritableVol != nil {
@@ -157,6 +347,7 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 	}
 
 	var listPackages func(context.Context) ([]shell.PackageSummary, error)
+	var pkgOps *shell.PackageOps
 	if deps.pkgStore != nil {
 		listPackages = func(pCtx context.Context) ([]shell.PackageSummary, error) {
 			var out []shell.PackageSummary
@@ -185,6 +376,371 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				return nil
 			})
 			return out, err
+		}
+		pkgOps = &shell.PackageOps{
+			Select: func(pCtx context.Context, coreID, packageID string) error {
+				return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					if apiErr := deps.pkgStore.Select(rCtx, coreID, protocol.KitCoreSelectionRequest{PackageID: packageID}); apiErr != nil {
+						return errors.New(apiErr.Message)
+					}
+					return nil
+				})
+			},
+			Remove: func(pCtx context.Context, packageID string) error {
+				protected := map[string]struct{}{}
+				if deps.service != nil {
+					if st := deps.service.Status(); st.Identity.PackageID != "" {
+						protected[st.Identity.PackageID] = struct{}{}
+					}
+					if prPkg := deps.service.ActiveHdmiPrShellPackageID(); prPkg != "" {
+						protected[prPkg] = struct{}{}
+					}
+				}
+				return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					if apiErr := deps.pkgStore.Remove(rCtx, packageID, protected); apiErr != nil {
+						return errors.New(apiErr.Message)
+					}
+					return nil
+				})
+			},
+		}
+	}
+
+	var fsCheckOps *shell.FSCheckOps
+	if rootVol != nil {
+		fsCheckOps = &shell.FSCheckOps{
+			CheckFAT: func(cCtx context.Context, fix bool) (shell.FATCheckReport, error) {
+				var rep fat.CheckReport
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					var checkErr error
+					switch {
+					case programWritableVol != nil:
+						rep, checkErr = programWritableVol.Volume.Check(rCtx, fat.CheckOptions{Fix: fix})
+					case !fix:
+						if sp, ok := programVolume.(*storagepolicy.Volume); ok && sp != nil && sp.Volume != nil {
+							rep, checkErr = sp.Volume.Check(rCtx, fat.CheckOptions{Fix: false})
+						} else if fv, ok := programVolume.(*fat.Volume); ok && fv != nil {
+							rep, checkErr = fv.Check(rCtx, fat.CheckOptions{Fix: false})
+						} else {
+							checkErr = errors.New("FAT32 volume unavailable")
+						}
+					default:
+						checkErr = errors.New("read-only storage")
+					}
+					return checkErr
+				})
+				if err != nil {
+					return shell.FATCheckReport{}, err
+				}
+				return shell.FATCheckReport{
+					Label:               rep.Label,
+					TotalClusters:       rep.TotalClusters,
+					FreeClusters:        rep.FreeClusters,
+					UsedClusters:        rep.UsedClusters,
+					BadClusters:         rep.BadClusters,
+					DirtyBefore:         rep.DirtyBefore,
+					DirtyAfter:          rep.DirtyAfter,
+					FATCopies:           rep.FATCopies,
+					FATCopyMismatches:   rep.FATCopyMismatches,
+					FSInfoValid:         rep.FSInfoValid,
+					FSInfoMismatch:      rep.FSInfoMismatch,
+					FSInfoRepaired:      rep.FSInfoRepaired,
+					FilesChecked:        rep.FilesChecked,
+					DirsChecked:         rep.DirsChecked,
+					CrossLinkedClusters: rep.CrossLinkedClusters,
+					OrphanClusters:      rep.OrphanClusters,
+					BrokenChains:        rep.BrokenChains,
+					InvalidEntries:      rep.InvalidEntries,
+					Issues:              rep.Issues,
+					Repairs:             rep.Repairs,
+					Clean:               rep.Clean,
+				}, nil
+			},
+			Sync: func(cCtx context.Context) error {
+				if programWritableVol == nil {
+					return errors.New("read-only storage")
+				}
+				return runWithShellStorage(cCtx, deps.service, deps.lease, func(context.Context) error {
+					return programWritableVol.Flush()
+				})
+			},
+		}
+		if programStorageCtrl != nil {
+			fsCheckOps.CheckExt4 = func(cCtx context.Context) (shell.Ext4CheckReport, error) {
+				rep, err := programStorageCtrl.CheckExt4(cCtx)
+				if err != nil {
+					return shell.Ext4CheckReport{}, err
+				}
+				return shell.Ext4CheckReport{
+					Label:                rep.Label,
+					UUID:                 rep.UUID,
+					BlockSize:            rep.BlockSize,
+					TotalBlocks:          rep.TotalBlocks,
+					FreeBlocks:           rep.FreeBlocks,
+					TotalInodes:          rep.TotalInodes,
+					FreeInodes:           rep.FreeInodes,
+					GroupCount:           rep.GroupCount,
+					CleanState:           rep.CleanState,
+					HasErrorsFlag:        rep.HasErrorsFlag,
+					NeedsJournalRecovery: rep.NeedsJournalRecovery,
+					MetadataCsumEnabled:  rep.MetadataCsumEnabled,
+					SuperblockCsumOK:     rep.SuperblockCsumOK,
+					GroupDescCsumErrors:  rep.GroupDescCsumErrors,
+					RootInodeOK:          rep.RootInodeOK,
+					Issues:               rep.Issues,
+					Clean:                rep.Clean,
+				}, nil
+			}
+		}
+	}
+
+	var netDiagOps *shell.NetDiagOps
+	if deps.iface != nil || deps.sntpSyncer != nil {
+		netDiagOps = &shell.NetDiagOps{}
+		if deps.iface != nil {
+			netDiagOps.Ping = func(pCtx context.Context, target netip.Addr, id, seq uint16, timeout time.Duration) (shell.PingResult, error) {
+				res, err := deps.iface.PingOnce(pCtx, target, id, seq, timeout)
+				if err != nil {
+					return shell.PingResult{}, err
+				}
+				return shell.PingResult{
+					Target: res.Target,
+					Seq:    res.Seq,
+					Bytes:  res.Bytes,
+					TTL:    res.TTL,
+					RTT:    res.RTT,
+				}, nil
+			}
+			netDiagOps.ResolveA = func(dCtx context.Context, host, server string) ([]netip.Addr, error) {
+				var cfg network.DNSConfig
+				if server != "" {
+					cfg.Servers = []string{server}
+				}
+				return deps.iface.ResolveA(dCtx, host, cfg)
+			}
+		}
+		if deps.sntpSyncer != nil {
+			netDiagOps.NTPStatus = func() (shell.NTPStatus, bool) {
+				return mapNTPStatus(deps.sntpSyncer.Status()), true
+			}
+			netDiagOps.NTPSync = func(sCtx context.Context) (shell.NTPStatus, error) {
+				_, err := deps.sntpSyncer.SyncOnce(sCtx)
+				st := mapNTPStatus(deps.sntpSyncer.Status())
+				if err != nil {
+					return st, err
+				}
+				return st, nil
+			}
+		}
+	}
+
+	hwOps := &shell.HardwareOps{
+		USBInfo: func() (shell.USBSummary, bool) {
+			diag := sharedInputDiagnostics.InputDiagnostics()
+			out := shell.USBSummary{
+				Mode:      diag.Mode,
+				Keyboards: diag.WiredKeyboards,
+				Mice:      diag.WiredMice,
+				Gamepads:  diag.WiredGamepads,
+				Polls:     diag.Polls,
+			}
+			if bh := deps.runtime.getBusHost(); bh != nil {
+				for _, d := range bh.Devices() {
+					out.Devices = append(out.Devices, shell.USBDeviceInfo{
+						Address: d.Address,
+						Vendor:  d.Descriptor.VendorID,
+						Product: d.Descriptor.ProductID,
+						Class:   d.Descriptor.Class,
+						Speed:   usbSpeedName(d.Speed),
+					})
+				}
+			}
+			if len(out.Devices) == 0 && len(diag.Gamepads) > 0 {
+				for _, gp := range diag.Gamepads {
+					out.Devices = append(out.Devices, shell.USBDeviceInfo{
+						Name: gp.Name,
+					})
+				}
+			}
+			return out, true
+		},
+		BTStatus: func() (shell.BTSummary, bool) {
+			hub := deps.runtime.getHub()
+			if hub == nil {
+				return shell.BTSummary{}, false
+			}
+			snap := hub.BluetoothSnapshot()
+			out := shell.BTSummary{
+				DongleConnected: snap.DongleConnected,
+				DongleName:      snap.DongleName,
+				PairingActive:   snap.PairingActive,
+				PairingRemain:   snap.PairingRemaining,
+				ConnectedCount:  snap.ConnectedCount,
+			}
+			for _, d := range snap.Devices {
+				slot := -1
+				if d.Slot > 0 {
+					slot = int(d.Slot)
+				}
+				out.Devices = append(out.Devices, shell.BTDeviceInfo{
+					Address:   d.Address,
+					Name:      d.Name,
+					Kind:      d.Kind.String(),
+					Connected: d.Connected,
+					Bonded:    true,
+					Slot:      slot,
+				})
+			}
+			return out, true
+		},
+		BTStartPairing: func(dur time.Duration) error {
+			hub := deps.runtime.getHub()
+			if hub == nil {
+				return errors.New("Bluetooth hub unavailable")
+			}
+			return hub.StartPairing(dur)
+		},
+		BTStopPairing: func() error {
+			hub := deps.runtime.getHub()
+			if hub == nil {
+				return errors.New("Bluetooth hub unavailable")
+			}
+			return hub.StopPairing()
+		},
+		BTForget: func(bCtx context.Context, addr string) error {
+			hub := deps.runtime.getHub()
+			if hub == nil {
+				return errors.New("Bluetooth hub unavailable")
+			}
+			if err := hub.ForgetBluetoothDevice(addr); err != nil {
+				return err
+			}
+			_, err := hub.SaveBondsIfDirty(bCtx)
+			return err
+		},
+	}
+	if deps.hdmiCtrl != nil {
+		hwOps.HDMIStatus = func() (shell.HDMISummary, bool) {
+			return mapHDMISummary(deps.hdmiCtrl.Summary()), true
+		}
+		hwOps.HDMIReinit = func(hCtx context.Context) (shell.HDMISummary, error) {
+			hs, err := deps.hdmiCtrl.BringUp(hCtx)
+			if err != nil {
+				return shell.HDMISummary{}, err
+			}
+			return mapHDMISummary(hs), nil
+		}
+	}
+
+	var coreOps *shell.CoreOps
+	if deps.service != nil {
+		coreOps = &shell.CoreOps{
+			Status: func() (shell.CoreSummary, bool) {
+				st := deps.service.Status()
+				out := shell.CoreSummary{
+					State:      string(st.State),
+					Owner:      st.Owner,
+					Generation: st.Generation,
+					CoreID:     st.Identity.CoreID,
+					PackageID:  st.Identity.PackageID,
+					PRShellPkg: deps.service.ActiveHdmiPrShellPackageID(),
+					ROMReceipt: st.ROMReceiptSHA256,
+					DiskSHA256: st.DiskSHA256,
+					DiskBytes:  st.DiskBytes,
+					TapeSHA256: st.TapeSHA256,
+					TapeBytes:  st.TapeBytes,
+					LastError:  st.Error,
+				}
+				for _, m := range deps.service.MediaUnits() {
+					out.MediaUnits = append(out.MediaUnits, shell.CoreMediaUnit{
+						Unit:     m.Unit,
+						Format:   m.Format,
+						Inserted: m.Mounted,
+					})
+				}
+				return out, true
+			},
+			Stop: func(cCtx context.Context) error {
+				return deps.runtime.stopSession(cCtx)
+			},
+		}
+	}
+
+	var sshOps *shell.SSHOps
+	if rootVol != nil {
+		updateSSH := func(sCtx context.Context, mutate func(*sshd.Provisioning) error) error {
+			if programWritableVol == nil {
+				return errors.New("read-only storage")
+			}
+			return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				var cfg sshd.Provisioning
+				if existing, err := loadProgramSSHProvisioning(programWritableVol); err == nil && existing != nil {
+					cfg = *existing
+				}
+				if err := mutate(&cfg); err != nil {
+					return err
+				}
+				raw, err := sshd.EncodeProvisioning(cfg)
+				if err != nil {
+					return err
+				}
+				return writeShellFATFile(rCtx, sshd.ProvisioningPath, raw)
+			})
+		}
+		sshOps = &shell.SSHOps{
+			Status: func(sCtx context.Context) (shell.SSHConfigSummary, error) {
+				running, addr := deps.runtime.sshStatus()
+				out := shell.SSHConfigSummary{
+					Running:    running,
+					ListenAddr: addr,
+				}
+				err := runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
+					prov, loadErr := loadProgramSSHProvisioning(rootVol)
+					if loadErr != nil {
+						return loadErr
+					}
+					if prov != nil {
+						out.Configured = true
+						out.Port = prov.Port
+						out.Username = prov.Username
+						out.HasPassword = prov.Password != ""
+						out.AuthorizedKeys = len(prov.AuthorizedKeys)
+					}
+					return nil
+				})
+				return out, err
+			},
+			Enable: func(sCtx context.Context, user, password string, port uint16) error {
+				return updateSSH(sCtx, func(cfg *sshd.Provisioning) error {
+					cfg.Username = user
+					cfg.Password = password
+					cfg.Port = port
+					return nil
+				})
+			},
+			SetPassword: func(sCtx context.Context, password string) error {
+				return updateSSH(sCtx, func(cfg *sshd.Provisioning) error {
+					cfg.Password = password
+					return nil
+				})
+			},
+			SetPort: func(sCtx context.Context, port uint16) error {
+				return updateSSH(sCtx, func(cfg *sshd.Provisioning) error {
+					cfg.Port = port
+					return nil
+				})
+			},
+			Disable: func(sCtx context.Context) error {
+				if programWritableVol == nil {
+					return errors.New("read-only storage")
+				}
+				return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					if err := programWritableVol.RemoveFile(rCtx, sshd.ProvisioningPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+					return programWritableVol.Flush()
+				})
+			},
 		}
 	}
 
@@ -368,6 +924,11 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	var captureScreen func(context.Context) (*image.RGBA, string, error)
+	if deps.runtime != nil {
+		captureScreen = deps.runtime.captureFrame
+	}
+
 	return shell.Config{
 		FS:       vfs,
 		Hostname: board.Name,
@@ -401,8 +962,15 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				}
 				return st, true
 			},
-			NetConfig: netCfgOps,
-			Boot:      bootOps,
+			NetConfig:     netCfgOps,
+			NetDiag:       netDiagOps,
+			Boot:          bootOps,
+			FSCheck:       fsCheckOps,
+			CaptureScreen: captureScreen,
+			Hardware:      hwOps,
+			Core:          coreOps,
+			Packages:      pkgOps,
+			SSH:           sshOps,
 			SystemInfo: func() []shell.InfoRow {
 				var ms runtime.MemStats
 				runtime.ReadMemStats(&ms)
@@ -474,6 +1042,8 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 		deps.serialPlatform.SetLocalShell(func(shellCtx context.Context) {
 			serial.SetConsoleMuted(true)
 			defer serial.SetConsoleMuted(false)
+			deps.runtime.setLoopPaused(true)
+			defer deps.runtime.setLoopPaused(false)
 			serial.WriteDirect([]byte("\r\nFES_NATIVE_LOCAL_SHELL_ENTER\r\n"))
 			rw := shell.NewUARTConsoleRW(shellCtx, serial.Read, readyCh, func(p []byte) error {
 				serial.WriteDirect(p)
@@ -505,7 +1075,7 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 			storageMetrics: programBlockMetrics,
 		},
 		"rescue",
-		"FES-TamaGo RESCUE shell (type 'help', 'dmesg', 'boot', 'net', 'reboot', or 'exit')",
+		"FES-TamaGo RESCUE shell (type 'help', 'dmesg', 'fsck', 'boot', 'net', 'ssh', 'reboot', or 'exit')",
 	)
 	serial.SetConsoleMuted(true)
 	defer serial.SetConsoleMuted(false)
@@ -556,9 +1126,11 @@ func startProgramSSH(
 	if err := srv.Start(ctx, deps.iface); err != nil {
 		return func() {}, err
 	}
+	deps.runtime.setSSHRunning(true, srv.Addr())
 	fmt.Printf("FES_NATIVE_SSH_READY addr=%s writable=%t entropy=%s fp=%s\n",
 		srv.Addr(), vfs != nil && vfs.Writable(), de25nano.EntropySource(), srv.HostKeyFingerprint())
 	return func() {
+		deps.runtime.setSSHRunning(false, "")
 		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Stop(stopCtx)

@@ -153,23 +153,72 @@ module pcp5_exec #(
                         scalar_x87_active ? scalar_x87.opcode : fp_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm :
                        scalar_x87_active ? scalar_x87.modrm : fp_bytes[15:8];
-    // The issue queue: two instructions that have left the head and not
-    // yet issued. The older, in issue_*, has its operand and waits only for
-    // the unit. The younger, in operand_*, is fetching its memory operand,
-    // or has none. A store keeps the head until it is acknowledged. No
-    // instruction in the queue can raise anything but its own memory fault.
+    // The issue queue: instructions that have left the head and not yet
+    // issued. The oldest, in issue_*, has its operand and waits only for
+    // the unit. Behind it the operand ring holds up to OPERAND_SLOTS more,
+    // each fetching its memory operand or with none. A store keeps the
+    // head until it is acknowledged. No instruction in the queue can raise
+    // anything but its own memory fault, and only the oldest in the ring
+    // requests.
+    //
+    // A load entering the ring is sent on the early load port when paging
+    // is on, and its answer comes back exactly EARLY_CLOCKS later, so a
+    // run of x87 loads leaves the head one a clock. The integer pipes are
+    // empty while an x87 instruction is at the head or queued, so the port
+    // is free. A load that misses, or whose answer a page table write may
+    // have made stale, falls back to an announced request once no early
+    // answer is still due: nothing else then shares the reply.
     import pcp5_fp_format_pkg::queue_class_t;
-    logic operand_valid, operand_memory, operand_two, operand_beat, operand_done;
+    localparam int OPERAND_SLOTS = 3;
+    localparam int EARLY_CLOCKS = 3;
+    typedef enum logic [2:0] {OP_UNSENT, OP_SENT, OP_DONE, OP_NEED, OP_REQUEST} operand_state_t;
+    typedef struct packed {
+        logic memory, two, fxch;
+        logic [2:0] fxch_index;
+        logic [3:0] length;
+        logic [7:0] opcode, modrm;
+        pcp5_fp_format_pkg::format_t format;
+        logic [31:0] pc, address;
+        logic uses_ss;
+    } operand_t;
+    operand_t slot [OPERAND_SLOTS];
+    operand_state_t slot_state [OPERAND_SLOTS];
+    // The operand came from the early port, so a page table write voids it.
+    logic [OPERAND_SLOTS-1:0] slot_early;
+    logic [63:0] slot_data [OPERAND_SLOTS];
+    logic [1:0] ring_first, ring_count;
+    logic operand_beat;
+    function automatic logic [1:0] ring_index(input logic [1:0] first, input logic [1:0] k);
+        logic [2:0] sum;
+        sum = {1'b0,first} + {1'b0,k};
+        return sum >= 3'(OPERAND_SLOTS) ? 2'(sum - 3'(OPERAND_SLOTS)) : sum[1:0];
+    endfunction
+    wire operand_valid = ring_count != 0;
+    wire operand_t oldest = slot[ring_first];
+    wire operand_state_t oldest_state = slot_state[ring_first];
+    wire operand_memory = oldest.memory;
+    wire operand_two = oldest.two;
+    wire operand_done = oldest_state == OP_DONE;
+    wire [31:0] operand_pc = oldest.pc;
+    wire [31:0] operand_address = oldest.address;
+    wire [31:0] operand_next = {operand_address[31:4], operand_address[3:2] + 2'd1, operand_address[1:0]};
+    // A wide x87 operand and a string move run only with the ring empty, and
+    // hold their data in the oldest slot.
+    wire [63:0] operand_data = slot_data[ring_first];
+    // Early loads in flight, by the clocks since they were sent, and the
+    // slot each answers. A discard leaves them in flight but not live.
+    logic [EARLY_CLOCKS-1:0] early_due, early_live;
+    logic [1:0] early_slot [EARLY_CLOCKS];
     logic issue_valid, issue_memory;
     // Each queued instruction may carry the FXCH paired behind it.
-    logic operand_fxch, issue_fxch;
-    logic [2:0] operand_fxch_index, issue_fxch_index;
-    logic [3:0] operand_length, issue_length;
-    logic [7:0] operand_opcode, operand_modrm, issue_opcode, issue_modrm;
-    pcp5_fp_format_pkg::format_t operand_format, issue_format;
-    logic [31:0] operand_pc, issue_pc, operand_address, operand_next, issue_address;
-    logic [15:0] operand_selector, issue_selector;
-    logic [63:0] operand_data, issue_data;
+    logic issue_fxch;
+    logic [2:0] issue_fxch_index;
+    logic [3:0] issue_length;
+    logic [7:0] issue_opcode, issue_modrm;
+    pcp5_fp_format_pkg::format_t issue_format;
+    logic [31:0] issue_pc, issue_address;
+    logic issue_uses_ss;
+    logic [63:0] issue_data;
     // The stack as the instruction at the head will find it, once the
     // queue ahead of it has issued.
     logic [2:0] queued_top, stack_top;
@@ -180,7 +229,9 @@ module pcp5_exec #(
     // behind it is discarded on the next clock and decoded again.
     logic queue_flush, operand_dead;
     wire queue_discard = queue_flush || operand_dead;
-    wire queue_busy = operand_valid || issue_valid;
+    wire ring_busy = operand_valid || issue_valid;
+    // Until every early answer has come, nothing else may take a reply.
+    wire queue_busy = ring_busy || early_due != 0;
     // 66 D9 control-word forms use the default format with or without the
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = scalar_x87_active || wide_operand_active ? opcode : insn_bytes[7:0];
@@ -235,11 +286,10 @@ module pcp5_exec #(
     logic [3:0] uv_be, fp_be;
     logic [2:0] fp_extra_words;
     logic fp_env, fp_load_env;
-    logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
-    wire [31:0] fp_operand_low = fp_word == 0 ? mem_late_rdata : fp_low;
-    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_late_rdata[15:0],fp_middle} : {16'd0,mem_late_rdata};
+    wire [31:0] fp_operand_low = fp_word == 0 ? mem_late_rdata : operand_data[31:0];
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_late_rdata[15:0],operand_data[63:32]} : {16'd0,mem_late_rdata};
     wire [31:0] live_fp_address = scalar_x87_active ? scalar_x87.offset : addr;
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : live_fp_address;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
@@ -248,16 +298,15 @@ module pcp5_exec #(
     // FLDENV loads the control word last. Its preceding words are held until
     // all seven reads succeed. FNSTENV emits the same image in address order.
     wire [2:0] fp_beat = fp_load_env ? 3'd6 - fp_word : fp_word;
-    wire [31:0] fp_beat_addr = !wide_operand_active && !fp_load_env ? live_fp_address :
-                              fp_operand_address + {27'd0,fp_beat,2'd0};
+    wire [31:0] fp_beat_offset = fp_operand_address + {27'd0,fp_beat,2'd0};
+    wire [31:0] fp_beat_addr = !wide_operand_active && !fp_load_env ? live_fp_address : fp_beat_offset;
     wire [3:0] fp_beat_be = !fp_env && fp_word == 2 ? 4'h3 : fp_be;
     // The Pentium uses a qword and a separate upper word for m80real.
     // FNSTENV stores independent fields. Preflight FLDENV before its
     // reversed reads can wrap the effective offset on the first beat.
     // The wrapper consumes this registered range only for a bounded request.
     // FLDENV checks the complete image; FNSTENV checks individual fields.
-    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address :
-                           fp_latched_address + {27'd0, fp_word, 2'd0};
+    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address : fp_beat_offset;
     assign bounded_size = fp_latched_span == SPAN_ENV ? 7'd28 :
                          fp_latched_span == SPAN_QWORD && fp_word == 0 ? 7'd8 :
                          fp_latched_span == SPAN_WORD || (fp_latched_span == SPAN_QWORD && fp_word == 2) ? 7'd2 : 7'd4;
@@ -288,14 +337,23 @@ module pcp5_exec #(
     // The older queued instruction issues as soon as the unit will take it.
     wire issue_queued = issue_valid && ready && !queue_flush;
     wire issue_free = !issue_valid || issue_queued;
-    wire operand_request = operand_valid && operand_memory && !operand_done;
+    wire operand_request = operand_valid && oldest_state == OP_REQUEST;
     wire operand_reply = operand_request && mem_ready;
     wire operand_last = !operand_two || operand_beat;
     wire operand_fault = operand_reply && mem_fault && !queue_discard;
+    // The early answer due now, if its slot still waits for it.
+    wire [1:0] arriving_slot = early_slot[EARLY_CLOCKS-1];
+    wire early_arrives = early_due[EARLY_CLOCKS-1] && early_live[EARLY_CLOCKS-1] &&
+                         slot_state[arriving_slot] == OP_SENT;
+    wire early_answer = early_arrives && mem_early_hit && !mem_early_void &&
+                        (!slot[arriving_slot].two || mem_early_pair);
+    wire [63:0] early_data = slot[arriving_slot].two ? {mem_second_rdata,mem_rdata} : {mem_rdata,mem_rdata};
+    wire oldest_answered = early_answer && arriving_slot == ring_first;
     wire operand_arrived = operand_valid && !queue_discard &&
-                           (!operand_memory || operand_done || (operand_reply && !mem_fault && operand_last));
+                           (!operand_memory || (operand_done && !(slot_early[ring_first] && mem_early_void)) ||
+                            oldest_answered || (operand_reply && !mem_fault && operand_last));
     wire operand_advance = operand_arrived && issue_free;
-    wire operand_free = !operand_valid || operand_advance;
+    wire ring_room = ring_count != 2'(OPERAND_SLOTS) || operand_advance;
     // An instruction leaves the head for the queue on the clock its
     // predecessor's operand arrives, announcing its own transfer. It is
     // checked against the stack the queue will leave. Behind an empty queue
@@ -303,8 +361,8 @@ module pcp5_exec #(
     // as before, and issues there if that first clock answers; an operation
     // on registers alone always does.
     wire queue_class_t head_class = pcp5_fp_format_pkg::queue_class(insn_bytes[7:0],insn_bytes[15:8]);
-    wire [2:0] head_top = queue_busy ? queued_top : stack_top;
-    wire [7:0] head_valid = queue_busy ? queued_valid : stack_valid;
+    wire [2:0] head_top = ring_busy ? queued_top : stack_top;
+    wire [7:0] head_valid = ring_busy ? queued_valid : stack_valid;
     wire [2:0] head_index = head_top + insn_bytes[10:8];
     wire [2:0] head_push = head_top - 3'd1;
     wire [2:0] head_second = head_top + 3'd1;
@@ -317,8 +375,16 @@ module pcp5_exec #(
     wire queue_head = fp_active && !scalar_x87_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 &&
                       queue_open && !queue_flush && !eflags[16] && head_class.eligible &&
                       (!head_class.load || head_inline);
-    wire queue_behind = queue_head && queue_busy && head_stack_ok && operand_free;
-    wire queue_waiting = queue_head && !queue_busy && head_class.load && head_stack_ok && !ready;
+    // A load the early port can answer: one dword, or an aligned qword in one line.
+    // Just after a store the early port would likely miss behind it, so a
+    // load then takes the announced request as before.
+    logic [2:0] store_age;
+    wire head_early = mem_early_enable && (!head_class.two_words || addr[1:0] == 0) && store_age == 0;
+    wire queue_behind = queue_head && ring_busy && head_stack_ok && ring_room && !queue_discard && !operand_fault;
+    // Behind an empty queue a load the early port can answer enters too,
+    // so the next can follow it at once.
+    wire queue_waiting = queue_head && !queue_busy && head_class.load && head_stack_ok && (!ready || head_early);
+    wire early_take = queue_waiting && ready;
     // A load requested from the head and not answered on its first clock
     // moves to the queue with the transfer it has announced.
     logic queue_unanswered;
@@ -338,7 +404,7 @@ module pcp5_exec #(
         entered_top = entered_top + {1'b0,head_class.pops};
     end
 
-    wire fp_request = fp_active && !queue_busy && supported && ready;
+    wire fp_request = fp_active && !queue_busy && supported && ready && !early_take;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
     // The x87 request's own view of its reply, the wrapper's limit check included.
@@ -365,7 +431,16 @@ module pcp5_exec #(
             default: return 0;
         endcase
     endfunction
-    wire [15:0] after_x87 = 16'(insn_bytes >> {fp_geometry.length,3'b000});
+    logic [15:0] after_x87;
+    always_comb begin
+        case (fp_geometry.length)
+            4'd2: after_x87 = insn_bytes[31:16];
+            4'd3: after_x87 = insn_bytes[39:24];
+            4'd4: after_x87 = insn_bytes[47:32];
+            4'd6: after_x87 = insn_bytes[63:48];
+            default: after_x87 = insn_bytes[71:56];
+        endcase
+    end
     wire [2:0] fxch_index = after_x87[10:8];
     wire [2:0] fxch_other = entered_top + fxch_index;
     wire fold = !scalar_x87_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
@@ -376,7 +451,7 @@ module pcp5_exec #(
     wire fold_leaving = fold && (fp_handshake || queue_enter);
     wire unit_issue = fp_handshake || issue_queued;
     wire unit_exchange = issue_valid ? issue_fxch : fold;
-    wire [31:0] exchange_ip = issue_valid ? issue_pc + 32'(issue_length) : pc + 32'(length);
+    wire [31:0] exchange_ip = (issue_valid ? issue_pc : pc) + 32'(issue_valid ? issue_length : length);
     logic fp_retired_two, unfold;
     // The bytes the head leaves: a string admission's two, or the x87 instruction and its FXCH.
     wire [4:0] head_step = movs_active ? 5'd2 : {1'b0,length} + (fold_leaving ? 5'd2 : 5'd0);
@@ -409,7 +484,7 @@ module pcp5_exec #(
     typedef enum logic [1:0] {MOVS_RETIRE, MOVS_YIELD, MOVS_STOP} movs_exit_t;
     movs_state_t movs_state;
     movs_exit_t movs_exit;
-    logic [31:0] movs_source, movs_dest, movs_left, movs_data, movs_second;
+    logic [31:0] movs_source, movs_dest, movs_left;
     logic [5:0] movs_budget;
     // The load in flight was announced as a pair, and the store in flight
     // carries the pair that load returned.
@@ -448,10 +523,14 @@ module pcp5_exec #(
     wire movs_announce = (movs_state == MOVS_ENTER && movs_left != 0) ||
                          (movs_moved && (!movs_storing || (movs_more && !movs_store_second)));
     wire movs_announce_write = movs_state == MOVS_LOAD;
-    wire movs_announce_pair = movs_state == MOVS_ENTER ? movs_pairs(movs_source,movs_dest,movs_left,movs_budget) :
-                              movs_storing ? movs_pairs(movs_source,movs_next_dest,movs_left - 32'(movs_step),
-                                                        movs_budget - 6'(movs_step)) :
-                              movs_loaded_two;
+    wire movs_pairs_dest_sel = movs_state == MOVS_STORE;
+    wire movs_pairs_now = movs_pairs(
+        movs_source,
+        movs_pairs_dest_sel ? movs_next_dest : movs_dest,
+        movs_pairs_dest_sel ? (movs_left - 32'(movs_step)) : movs_left,
+        movs_pairs_dest_sel ? (movs_budget - 6'(movs_step)) : movs_budget
+    );
+    wire movs_announce_pair = (movs_state == MOVS_ENTER || movs_storing) ? movs_pairs_now : movs_loaded_two;
     wire [3:0] movs_announce_second = (movs_announce_write ? movs_dest[3:0] : movs_source[3:0]) + 4'd4;
     wire movs_write_back = movs_state inside {MOVS_SOURCE, MOVS_DEST, MOVS_COUNT};
     wire [2:0] movs_write_reg = movs_state == MOVS_SOURCE ? 3'd6 : movs_state == MOVS_DEST ? 3'd7 : 3'd1;
@@ -486,8 +565,6 @@ module pcp5_exec #(
                     movs_two <= 0;
                 end
                 MOVS_LOAD: if (movs_moved) begin
-                    movs_data <= mem_rdata;
-                    movs_second <= mem_second_rdata;
                     movs_two <= movs_loaded_two;
                     movs_source <= movs_source + (movs_loaded_two ? 32'd8 : 32'd4);
                     movs_state <= MOVS_STORE;
@@ -501,7 +578,6 @@ module pcp5_exec #(
                     movs_left <= movs_left - 32'(movs_step);
                     movs_budget <= movs_budget - 6'(movs_step);
                     movs_exit <= movs_left == 32'(movs_step) ? MOVS_RETIRE : MOVS_YIELD;
-                    movs_data <= movs_second;
                     movs_two <= 0;
                     movs_pair <= movs_announce_pair;
                     movs_state <= movs_store_second ? MOVS_STORE : movs_more ? MOVS_LOAD : MOVS_SOURCE;
@@ -535,8 +611,7 @@ module pcp5_exec #(
     assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
                       fp_head ? fp_beat_addr : uv_addr;
-    assign mem_wdata = movs_active ? movs_data :
-                       operand_request ? (operand_beat ? operand_data[63:32] : operand_data[31:0]) :
+    assign mem_wdata = movs_active ? operand_data[31:0] :
                        !fp_head ? uv_data : fp_env ? fp_data :
                        fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
                        fp_word == 1 ? fp_upper_data[31:0] : fp_data;
@@ -557,9 +632,51 @@ module pcp5_exec #(
     // selects an address already held; an x87 opcode at the head, which the
     // integer pipes never issue, selects its effective address.
     wire operand_announce = operand_reply && !mem_fault && !operand_last && !queue_discard;
-    wire queue_announce = operand_announce || (queue_enter && head_class.load);
-    wire announce_held = movs_active || (operand_request && !operand_last);
-    wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
+    // Where a load entering the ring goes. It is sent early unless an older
+    // one still waits to be sent; one the port cannot answer, entering as
+    // the oldest with no early answer due, is announced as it enters, as
+    // is one the head already requested.
+    wire entering_load = queue_enter && head_class.load;
+    wire entering_first = ring_count == 0 || (ring_count == 1 && operand_advance);
+    logic unsent_any;
+    logic [1:0] unsent_slot;
+    always_comb begin
+        unsent_any = 0;
+        unsent_slot = ring_first;
+        for (int k = OPERAND_SLOTS-1; k >= 0; k--)
+            if (2'(k) < ring_count && slot_state[ring_index(ring_first,2'(k))] == OP_UNSENT) begin
+                unsent_any = 1;
+                unsent_slot = ring_index(ring_first,2'(k));
+            end
+    end
+    wire entry_announce = entering_load && !queue_discard &&
+                          (queue_unanswered || (!head_early && entering_first && early_due == 0));
+    // A request's last reply frees the port on its own clock.
+    wire request_ends = operand_reply && operand_last && !mem_fault;
+    // The oldest falls back to a request once no early answer is due, or
+    // as its own answer misses when no other is.
+    wire oldest_missed = early_arrives && arriving_slot == ring_first && !early_answer &&
+                         early_due[EARLY_CLOCKS-2:0] == 0;
+    wire need_announce = operand_valid && !queue_discard &&
+                         ((oldest_state == OP_NEED && early_due == 0) || oldest_missed);
+    // The next one, waiting to request, is announced as the oldest leaves,
+    // on its last reply or its early answer, so its request follows at once.
+    wire [1:0] second_slot = ring_index(ring_first,2'd1);
+    wire handoff_announce = !queue_discard && operand_advance && ring_count >= 2 &&
+                            slot_state[second_slot] == OP_NEED && (!operand_request || request_ends) &&
+                            early_due[EARLY_CLOCKS-2:0] == 0;
+    wire early_port_free = mem_early_enable && !queue_discard && (!operand_request || request_ends) &&
+                           !need_announce && !handoff_announce && !entry_announce;
+    wire send_slot = early_port_free && unsent_any;
+    wire send_head = early_port_free && !unsent_any && entering_load && head_early && !queue_unanswered;
+    wire x87_early = send_slot || send_head;
+    wire [31:0] x87_early_offset = send_slot ? slot[unsent_slot].address : addr;
+    wire x87_early_two = send_slot ? slot[unsent_slot].two : head_class.two_words;
+    wire queue_announce = operand_announce || entry_announce || need_announce || handoff_announce;
+    wire announce_held = movs_active || (operand_request && !operand_last) || need_announce || handoff_announce;
+    wire [31:0] held_announce_addr = movs_active ? (movs_announce_write ? movs_dest : movs_source) :
+                                     handoff_announce ? slot[second_slot].address :
+                                     need_announce ? operand_address : operand_next;
     // The integer pipes announce from their own registers, and may have an
     // x87 instruction at the head behind them.
     wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_busy;
@@ -572,7 +689,7 @@ module pcp5_exec #(
     assign mem_announce_addr = announce_held || x87_head ? announce_base + owned_announce_addr : uv_announce_addr;
     assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
     assign mem_announce_second = movs_active ? movs_announce_second : uv_announce_second;
-    assign mem_second_wdata = movs_active ? movs_second : uv_second_data;
+    assign mem_second_wdata = movs_active ? operand_data[63:32] : uv_second_data;
     assign mem_announce_pair = movs_active ? movs_announce && movs_announce_pair : uv_announce_pair;
     // A queued instruction decodes from its own copy, not the fetched head.
     assign fp_owner = fp_head && !operand_request && !queue_enter;
@@ -591,6 +708,18 @@ module pcp5_exec #(
     assign retire_pc1 = fp_retired ? unfold_pc : uv_pc1;
 
     assign commit_pc = issue_valid ? issue_pc : operand_valid && !operand_dead ? operand_pc : uv_commit_pc;
+    wire [1:0] ring_tail = ring_index(ring_first,ring_count);
+    // The early port is the integer pipes' unless an x87 load is sent.
+    logic uv_early, uv_early_dual, uv_early_write, uv_early_intent;
+    logic [31:0] uv_early_addr;
+    logic [3:0] uv_early_be, uv_early_second;
+    assign mem_early = uv_early || x87_early;
+    assign mem_early_dual = x87_early ? x87_early_two : uv_early_dual;
+    assign mem_early_write = !x87_early && uv_early_write;
+    assign mem_early_intent = !x87_early && uv_early_intent;
+    assign mem_early_addr = x87_early ? announce_base + x87_early_offset : uv_early_addr;
+    assign mem_early_be = x87_early ? 4'hf : uv_early_be;
+    assign mem_early_second = x87_early ? x87_early_offset[3:0] + 4'd4 : uv_early_second;
     // The reply to a discarded load is dropped, fault or not.
     assign mem_discard = operand_request && queue_discard;
     always_ff @(posedge clk) begin
@@ -601,66 +730,92 @@ module pcp5_exec #(
         if (issue_queued) fp_retired_pc <= issue_pc;
         else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
         queue_flush <= !reset && issue_queued && issue_holds;
+        early_due <= {early_due[EARLY_CLOCKS-2:0],x87_early};
+        store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
+                     store_age != 0 ? store_age - 3'd1 : 3'd0;
+        early_slot[0] <= send_slot ? unsent_slot : ring_tail;
+        for (int i = 1; i < EARLY_CLOCKS; i++) early_slot[i] <= early_slot[i-1];
+        if (reset) early_due <= '0;
+        if (reset || redirect_valid || scalar_active || queue_discard || operand_fault) begin
+            early_live <= '0;
+        end else begin
+            early_live <= {early_live[EARLY_CLOCKS-2:0],x87_early};
+        end
         if (reset || redirect_valid || scalar_active) begin
-            operand_valid <= 0;
+            ring_count <= 0;
+            ring_first <= 0;
             issue_valid <= 0;
             operand_dead <= 0;
         end else if (queue_discard) begin
             // A discarded request already made still takes its reply.
             issue_valid <= 0;
-            if (operand_request && !operand_reply) operand_dead <= 1;
-            else begin
-                operand_valid <= 0;
+            if (operand_request && !operand_reply) begin
+                operand_dead <= 1;
+                ring_count <= 1;
+            end else begin
+                ring_count <= 0;
                 operand_dead <= 0;
             end
         end else begin
             if (issue_queued) issue_valid <= 0;
+            // Answers, sends and voids for every slot, then the oldest's
+            // own request, its leaving, and the instruction entering.
+            for (int i = 0; i < OPERAND_SLOTS; i++) begin
+                if (early_arrives && arriving_slot == 2'(i)) begin
+                    slot_state[i] <= early_answer ? OP_DONE : OP_NEED;
+                    slot_data[i] <= early_data;
+                    slot_early[i] <= 1;
+                end
+                if (send_slot && unsent_slot == 2'(i)) slot_state[i] <= OP_SENT;
+                if (mem_early_void && (slot_state[i] == OP_SENT || (slot_state[i] == OP_DONE && slot_early[i])))
+                    slot_state[i] <= OP_NEED;
+            end
+            if (need_announce) slot_state[ring_first] <= OP_REQUEST;
+            if (handoff_announce) slot_state[second_slot] <= OP_REQUEST;
             if (operand_advance) begin
-                operand_valid <= 0;
+                ring_first <= ring_index(ring_first,2'd1);
                 issue_valid <= 1;
                 issue_memory <= operand_memory;
-                issue_opcode <= operand_opcode;
-                issue_modrm <= operand_modrm;
-                issue_format <= operand_format;
+                issue_opcode <= oldest.opcode;
+                issue_modrm <= oldest.modrm;
+                issue_format <= oldest.format;
                 issue_pc <= operand_pc;
-                issue_fxch <= operand_fxch;
-                issue_fxch_index <= operand_fxch_index;
-                issue_length <= operand_length;
+                issue_fxch <= oldest.fxch;
+                issue_fxch_index <= oldest.fxch_index;
+                issue_length <= oldest.length;
                 issue_address <= operand_address;
-                issue_selector <= operand_selector;
-                // A load's last dword comes from the reply, or was held
-                // while the older instruction waited.
-                issue_data <= operand_done ? operand_data :
+                issue_uses_ss <= oldest.uses_ss;
+                // A load's last dword comes from the reply or the early
+                // answer, or was held while the older instruction waited.
+                issue_data <= operand_done ? operand_data : oldest_answered ? early_data :
                               {mem_rdata,operand_two ? operand_data[31:0] : mem_rdata};
             end else if (operand_fault) begin
-                // Nothing younger has left the head. The owner restarts
-                // from this instruction once the older one has issued.
-                operand_valid <= 0;
+                // The owner restarts from this instruction once the older
+                // one has issued. Those behind it are fetched again.
+                ring_count <= 0;
             end else if (operand_reply) begin
                 if (!operand_last) operand_beat <= 1;
-                else operand_done <= 1;
-                if (operand_beat) operand_data[63:32] <= mem_rdata;
-                else operand_data <= {mem_rdata,mem_rdata};
+                else slot_state[ring_first] <= OP_DONE;
+                slot_early[ring_first] <= 0;
+                if (operand_beat) slot_data[ring_first][63:32] <= mem_rdata;
+                else slot_data[ring_first] <= {mem_rdata,mem_rdata};
             end
-            if (queue_enter) begin
-                operand_valid <= 1;
-                operand_memory <= head_class.load;
-                operand_two <= head_class.two_words;
-                operand_beat <= 0;
-                operand_done <= 0;
-                operand_opcode <= insn_bytes[7:0];
-                operand_modrm <= insn_bytes[15:8];
-                operand_format <= fp_geometry.memory_format;
-                operand_pc <= pc;
-                operand_fxch <= fold;
-                operand_fxch_index <= fxch_index;
-                operand_length <= length;
-                operand_address <= addr;
-                operand_next <= addr + 32'd4;
-                operand_selector <= fp_operand_selector;
+            if (operand_advance || need_announce) operand_beat <= 0;
+            if (queue_enter && !operand_fault) begin
+                slot[ring_tail] <= '{memory: head_class.load, two: head_class.two_words, fxch: fold,
+                                     fxch_index: fxch_index, length: length,
+                                     opcode: insn_bytes[7:0], modrm: insn_bytes[15:8],
+                                     format: fp_geometry.memory_format, pc: pc, address: addr,
+                                     uses_ss: fp_uses_ss};
+                slot_state[ring_tail] <= !head_class.load ? OP_DONE : entry_announce ? OP_REQUEST :
+                                         send_head ? OP_SENT : head_early ? OP_UNSENT : OP_NEED;
+                slot_early[ring_tail] <= 0;
+                if (entering_first) operand_beat <= 0;
                 queued_top <= entered_top;
                 queued_valid <= entered_valid;
             end
+            ring_count <= ring_count + 2'(queue_enter && !operand_fault) - 2'(operand_advance) -
+                          (operand_fault ? ring_count : 2'd0);
         end
         if (reset || redirect_valid || (scalar_active && !scalar_x87_active)) begin
             fp_fault <= 0;
@@ -683,10 +838,18 @@ module pcp5_exec #(
         end else if (fp_mem_success) begin
             fp_prepared <= 0;
             fp_word <= fp_final_word ? 3'd0 : fp_word + 3'd1;
-            if (fp_word == 0 && !fp_final_word) fp_low <= mem_late_rdata;
-            if (fp_word == 1) fp_middle <= mem_late_rdata;
+            if (fp_word == 0 && !fp_final_word) slot_data[ring_first][31:0] <= mem_late_rdata;
+            if (fp_word == 1) slot_data[ring_first][63:32] <= mem_late_rdata;
             if (fp_load_env && !fp_final_word)
-                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_late_rdata;
+                fp_env_read <= {fp_env_read[159:0], mem_late_rdata};
+        end
+        if (!reset && !redirect_valid && !(scalar_active && !scalar_x87_active) && movs_active) begin
+            if (movs_state == MOVS_LOAD && movs_moved) begin
+                slot_data[ring_first][31:0] <= mem_rdata;
+                slot_data[ring_first][63:32] <= mem_second_rdata;
+            end else if (movs_state == MOVS_STORE && movs_moved) begin
+                slot_data[ring_first][31:0] <= operand_data[63:32];
+            end
         end
         if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
             fp_latched_opcode <= opcode;
@@ -701,6 +864,14 @@ module pcp5_exec #(
             fp_latched_ss <= fp_uses_ss;
         end
     end
+
+    // Share pcp5_uv's scalar_a/b read ports with flat x87 ea_base/index (mutually exclusive).
+    wire use_scalar_read = scalar_active && !scalar_x87_active;
+    logic [31:0] shared_gpr_a, shared_gpr_b;
+    assign scalar_a = shared_gpr_a;
+    assign scalar_b = shared_gpr_b;
+    assign base_value = shared_gpr_a;
+    assign index_value = shared_gpr_b;
 
     pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .HELD_BY_OWNER(SCALAR_HOLDS_ISSUE)) integer_pipes (
         .clk, .reset, .pair_enable, .busy(uv_busy),
@@ -720,7 +891,7 @@ module pcp5_exec #(
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_commit(uv_commit), .store_busy(mem_store_busy), .store_room(mem_store_room),
-        .early_write(mem_early_write), .early_intent(mem_early_intent),
+        .early_write(uv_early_write), .early_intent(uv_early_intent),
         .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
@@ -728,15 +899,17 @@ module pcp5_exec #(
         .announce_base, .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
-        .early_enable(mem_early_enable), .early_announce(mem_early),
-        .early_dual(mem_early_dual), .early_addr(mem_early_addr), .early_be(mem_early_be),
-        .early_second(mem_early_second), .early_hit(mem_early_hit), .early_pair(mem_early_pair),
+        .early_enable(mem_early_enable), .early_announce(uv_early),
+        .early_dual(uv_early_dual), .early_addr(uv_early_addr), .early_be(uv_early_be),
+        .early_second(uv_early_second), .early_hit(mem_early_hit), .early_pair(mem_early_pair),
         .early_void(mem_early_void),
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1(uv_pc1),
-        .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
-        .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
-        .ea_base_data(base_value), .ea_index_data(index_value),
+        .scalar_read_a(use_scalar_read ? scalar_read_a : base),
+        .scalar_read_b(use_scalar_read ? scalar_read_b : sib[5:3]),
+        .scalar_a(shared_gpr_a), .scalar_b(shared_gpr_b),
+        .debug_reg, .debug_data, .ea_base_reg(3'd0), .ea_index_reg(3'd0),
+        .ea_base_data(), .ea_index_data(),
         .string_source, .string_dest, .string_count, .eflags
     );
 
@@ -759,7 +932,7 @@ module pcp5_exec #(
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
         .instruction_offset(issue_valid ? issue_pc : scalar_x87_active ? scalar_x87.ip : pc),
         .data_offset(issue_valid ? issue_address : fp_operand_address),
-        .code_selector(fp_cs),.data_selector(issue_valid ? issue_selector : fp_operand_selector),
+        .code_selector(fp_cs),.data_selector(issue_valid ? (issue_uses_ss ? fp_ss : fp_ds) : fp_operand_selector),
         .stack_top,.stack_valid,.queue_open,.issue_holds,
         .supported, .ready, .busy(fp_unit_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
@@ -780,6 +953,14 @@ module pcp5_exec #(
     always_ff @(posedge clk) if (!reset) begin
         assert (!issue_valid || queue_flush || (supported && queue_open));
         assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
+        // The integer pipes never send while the queue or an x87 head owns the port.
+        assert (!(uv_early && x87_early));
+        // No early answer is due while the ring's request owns the reply.
+        assert (!operand_request || early_due == 0);
+        // A fallback request takes the port only with no early answer to come.
+        assert (!(need_announce || handoff_announce) || early_due[EARLY_CLOCKS-2:0] == 0);
+        assert (!(operand_valid && operand_memory && operand_two) || operand_next == operand_address + 32'd4);
+        assert (!fold || fp_geometry.length inside {4'd2, 4'd3, 4'd4, 4'd6, 4'd7});
     end
 `endif
 endmodule

@@ -86,6 +86,7 @@ func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 		"example.setup-start":       true,
 		"example.setup-ready":       true,
 		"example.setup-controllers": true,
+		"example.setup-systems":     true,
 		"example.setup-folders":     true,
 	}
 	if len(packs) != len(want) {

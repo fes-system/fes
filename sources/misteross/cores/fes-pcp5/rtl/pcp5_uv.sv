@@ -183,7 +183,9 @@ module pcp5_uv #(
             dest_rm = !op[1];
             d.byte_size = !op[0];
             d.supported = 1;
-            d.rmw = has_modrm && dest_rm && mode != 3 && d.op != CMP;
+            d.rmw = accept_operand_prefix && has_modrm && dest_rm && mode != 3 && d.op != CMP;
+            if (!accept_operand_prefix && has_modrm && dest_rm && mode != 3 && d.op != CMP)
+                d.supported = 0;
             d.writes_reg = d.op != CMP && !d.rmw;
             read_dst = 1;
             read_src = has_modrm;
@@ -211,8 +213,9 @@ module pcp5_uv #(
                 read_src = d.store;
                 d.writes_reg = !d.store;
             end else if (op == 8'hc2 || op == 8'hc3) begin
+                d.supported = accept_operand_prefix;
                 d.op = RET_NEAR;
-                if (op == 8'hc2) begin
+                if (accept_operand_prefix && op == 8'hc2) begin
                     d.len = 3;
                     d.imm = {16'd0,bytes[23:8]};
                 end
@@ -247,7 +250,7 @@ module pcp5_uv #(
                     d.op = SET_DF;
                     d.imm[0] = op[0];
                 end
-                8'hc9: begin // LEAVE uses EBP for the memory operand and new ESP.
+                8'hc9: if (accept_operand_prefix) begin // LEAVE uses EBP for the memory operand and new ESP.
                     d.supported = 1;
                     d.op = LEAVE_FRAME;
                     d.base = 5;
@@ -260,15 +263,15 @@ module pcp5_uv #(
                 8'hfe,8'hff: begin
                     d.len = 2;
                     if (extension[2:1] == 0) begin
-                        d.supported = 1;
+                        d.supported = accept_operand_prefix || mode == 3;
                         d.op = extension[0] ? DEC : INC;
                         d.byte_size = !op[0];
                         has_modrm = 1;
                         dest_rm = 1;
-                        d.rmw = mode != 3;
+                        d.rmw = accept_operand_prefix && mode != 3;
                         d.writes_reg = mode == 3;
                         read_dst = 1;
-                    end else if (op[0] && extension == 6 && mode != 3) begin
+                    end else if (accept_operand_prefix && op[0] && extension == 6 && mode != 3) begin
                         // PUSH m reads its operand at the ModR/M address and
                         // stores it as a PUSH does: two clocks alone in U.
                         d.supported = 1;
@@ -277,13 +280,13 @@ module pcp5_uv #(
                         d.store = 1;
                         has_modrm = 1;
                         dest_rm = 1;
-                    end else if (op[0] && extension == 4) begin
+                    end else if (accept_operand_prefix && op[0] && extension == 4) begin
                         d.supported = 1;
                         d.op = JMP_INDIRECT;
                         dest_rm = 1;
                         has_modrm = 1;
                         read_dst = 1;
-                    end else if (op[0] && extension == 2 && mode == 3) begin
+                    end else if (accept_operand_prefix && op[0] && extension == 2 && mode == 3) begin
                         d.supported = 1;
                         d.op = CALL_INDIRECT;
                         d.stack_access = 1;
@@ -339,7 +342,7 @@ module pcp5_uv #(
                     d.writes_reg = !d.store;
                     immediate_bytes = d.byte_size ? 1 : 4;
                 end
-                8'hc1,8'hd1: begin
+                8'hc1,8'hd1: if (accept_operand_prefix) begin
                     has_modrm = 1;
                     dest_rm = 1;
                     d.supported = mode == 3 && (extension inside {3'd1,3'd4,3'd5,3'd7});
@@ -355,14 +358,14 @@ module pcp5_uv #(
                         d.imm = 1;
                     end
                 end
-                8'hc0,8'hd0,8'hd2,8'hd3: d.len = 2; // The scalar shift side exit needs ModR/M.
+                8'hc0,8'hd0,8'hd2,8'hd3: if (accept_operand_prefix) d.len = 2; // The scalar shift side exit needs ModR/M.
                 8'h80,8'h81,8'h83: begin
                     has_modrm = 1;
                     dest_rm = 1;
                     d.byte_size = op == 8'h80;
                     d.op = group_op(extension);
-                    d.supported = 1;
-                    d.rmw = mode != 3 && d.op != CMP;
+                    d.supported = accept_operand_prefix || mode == 3 || d.op == CMP;
+                    d.rmw = accept_operand_prefix && mode != 3 && d.op != CMP;
                     d.writes_reg = d.op != CMP && !d.rmw;
                     read_dst = 1;
                     immediate_bytes = op == 8'h81 ? 4 : 1;
@@ -385,7 +388,7 @@ module pcp5_uv #(
                         read_dst = 1;
                     end
                 end
-                8'hf2,8'hf3: d.len = modrm==8'h66 && !operand_prefix ? 3 : 2;
+                8'hf2,8'hf3: if (accept_operand_prefix) d.len = modrm==8'h66 && !operand_prefix ? 3 : 2;
                 8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
@@ -398,7 +401,7 @@ module pcp5_uv #(
                 end
                 8'h0f: begin
                     d.len = 2;
-                    if ((modrm inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (modrm & 8'he7)==8'ha3)
+                    if (accept_operand_prefix && ((modrm inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (modrm & 8'he7)==8'ha3))
                         d.len = 3; // Scalar side exits use the ModR/M to select a supported form.
                     d.supported = modrm[7:4] == 4'h8;
                     d.op = JCC;
@@ -411,7 +414,7 @@ module pcp5_uv #(
                         d.byte_size = 1;
                         d.dst = sib[2:0];
                         d.writes_reg = d.supported;
-                        if (!d.supported) begin
+                        if (accept_operand_prefix && !d.supported) begin
                             modrm = sib;
                             sib = bytes[31:24];
                             mode = modrm[7:6];
@@ -469,7 +472,11 @@ module pcp5_uv #(
                     d.base_used = !(mode == 0 && d.base == 5);
                 end
                 pos = modrm_end + 4'(has_sib);
-                tail = bytes >> {pos,3'b000};
+                case (pos)
+                    4'd2: tail[31:0] = bytes[47:16];
+                    4'd3: tail[31:0] = bytes[55:24];
+                    default: tail[31:0] = bytes[63:32];
+                endcase
                 if (displacement_byte) begin
                     d.displacement = sx8(tail[7:0]);
                 end else if (displacement_dword) begin
@@ -494,7 +501,14 @@ module pcp5_uv #(
         end
         if (immediate_bytes != 0) begin
             d.immediate = 1;
-            tail = bytes >> {d.len,3'b000};
+            case (d.len)
+                4'd1: tail[31:0] = bytes[39:8];
+                4'd2: tail[31:0] = bytes[47:16];
+                4'd3: tail[31:0] = bytes[55:24];
+                4'd4: tail[31:0] = bytes[63:32];
+                4'd6: tail[31:0] = bytes[79:48];
+                default: tail[31:0] = bytes[87:56];
+            endcase
             d.imm = immediate_bytes == 1 ? sx8(tail[7:0]) :
                     immediate_bytes == 2 ? {16'd0,tail[15:0]} : tail[31:0];
             d.len = d.len + immediate_bytes;
@@ -517,10 +531,8 @@ module pcp5_uv #(
     assign string_dest = gpr[7];
     assign string_count = gpr[1];
 
-    // In execute an LEA's displacement is in its immediate field.
-    function automatic logic [31:0] address_of(input decoded_t d);
-        return (d.base_used ? gpr[d.base] : 0) +
-               (d.index_used ? gpr[d.index] << d.scale : 0) + d.imm;
+    function automatic logic [31:0] rev32(input logic [31:0] x);
+        for (int i = 0; i < 32; i++) rev32[i] = x[31 - i];
     endfunction
 
     function automatic logic [31:0] read_reg(input logic [2:0] regno, input logic byte_size);
@@ -541,16 +553,27 @@ module pcp5_uv #(
         return cond ^ cc[0];
     endfunction
 
-    typedef struct packed {logic [31:0] value, flags;} result_t;
+    typedef struct packed {logic [31:0] value, flags, src_val;} result_t;
     function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane,
                                         input logic [31:0] loaded);
         result_t r;
-        logic [31:0] a, b, value, old, right_fill;
-        logic [32:0] sum;
-        logic subtract, arithmetic, carry, shift, sign_a, sign_b, sign_value;
+        logic [2:0] a_idx, b_idx;
+        logic [31:0] a_raw, b_raw, a, b, value, old, right_fill;
+        logic [31:0] lea_sum, lea_carry, sum_lhs, sum_rhs;
+        logic [31:0] shift_hi, shift_lo;
+        logic [32:0] sum, shifted;
+        logic subtract, arithmetic, carry, shift, shift_cf, sum_cin, sign_a, sign_b, sign_value;
         logic [4:0] count;
-        a = read_reg(d.dst, d.byte_size);
-        b = d.immediate ? d.imm : read_reg(d.src, d.byte_size || d.byte_src);
+        a_idx = (d.op == LEA) ? d.base : reg_id(d.dst, d.byte_size);
+        b_idx = (d.op == LEA) ? d.index : reg_id(d.src, d.byte_size || d.byte_src);
+        a_raw = gpr[a_idx];
+        b_raw = gpr[b_idx];
+        r.src_val = d.byte_size ? {24'd0, (d.src[2] ? b_raw[15:8] : b_raw[7:0])} : b_raw;
+        a = (d.op == LEA) ? (d.base_used ? a_raw : 32'd0) :
+            (d.byte_size ? {24'd0, (d.dst[2] ? a_raw[15:8] : a_raw[7:0])} : a_raw);
+        b = (d.op == LEA) ? (d.index_used ? (b_raw << d.scale) : 32'd0) :
+            d.immediate ? d.imm :
+            ((d.byte_size || d.byte_src) ? {24'd0, (d.src[2] ? b_raw[15:8] : b_raw[7:0])} : b_raw);
         if (d.memory && !d.store) begin
             // CMP r/m32,r32, CMP r/m32,imm and TEST r/m32,r32 read memory on the left.
             if (d.op != MOV && !d.writes_reg && d.memory_left) a = loaded;
@@ -559,7 +582,7 @@ module pcp5_uv #(
         if (d.byte_size) begin
             a = {24'd0,a[7:0]};
             b = {24'd0,b[7:0]};
-        end else if (d.word_size) begin
+        end else if (d.word_size && d.op != LEA) begin
             a = {16'd0,a[15:0]};
             b = {16'd0,b[15:0]};
         end
@@ -570,15 +593,23 @@ module pcp5_uv #(
         shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
         count = d.shift_count;
         right_fill = d.rotate_right ? a : {32{d.op == SAR && a[31]}};
+        shift_lo = (d.op == SHL) ? rev32(a) : a;
+        shift_hi = (d.op == SHL) ? 32'd0 : right_fill;
+        shifted = full_lane ? 33'({shift_hi, shift_lo, 1'b0} >> count) : 33'd0;
+        shift_cf = shifted[0];
         carry = (d.op == ADC || d.op == SBB) && f[0];
-        sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};
+        lea_sum = a ^ b ^ d.imm;
+        lea_carry = ((a & b) | (a & d.imm) | (b & d.imm)) << 1;
+        sum_lhs = (d.op == LEA) ? lea_sum : a;
+        sum_rhs = (d.op == LEA) ? lea_carry : (subtract ? ~b : b);
+        sum_cin = (d.op == LEA) ? 1'b0 : (subtract ^ carry);
+        sum = {1'b0,sum_lhs} + {1'b0,sum_rhs} + {32'b0,sum_cin};
         case (d.op)
-            ADD,ADC,SUB,SBB,CMP,INC,DEC,NEG_OP: value = sum[31:0];
+            ADD,ADC,SUB,SBB,CMP,INC,DEC,NEG_OP,LEA: value = sum[31:0];
             NOT_OP: value = ~a;
             TEST_OP,LAND: value = a & b;
             LOR: value = a | b;
             LXOR: value = a ^ b;
-            LEA: value = address_of(d);
             MOV_ZX: value = d.byte_src ? {24'd0,b[7:0]} : {16'd0,b[15:0]};
             MOV_SX: value = d.byte_src ? sx8(b[7:0]) : {{16{b[15]}}, b[15:0]};
             SIGN_EXTEND: begin
@@ -587,8 +618,8 @@ module pcp5_uv #(
             end
             SETCC: value = {31'd0,branch_taken(d.cc,f)};
             LAHF_OP: value = (f & 32'hd5) | 32'h02;
-            SHL: value = full_lane ? a << count : 0;
-            SHR,SAR: value = full_lane ? 32'({right_fill,a} >> count) : 0;
+            SHL: value = full_lane ? rev32(shifted[32:1]) : 0;
+            SHR,SAR: value = full_lane ? shifted[32:1] : 0;
             default: value = b;
         endcase
         if (d.byte_size) value[31:8] = 0;
@@ -614,7 +645,7 @@ module pcp5_uv #(
             r.flags[0] = value[31];
             if (count == 1) r.flags[11] = value[31] ^ value[30];
         end else if (shift && count != 0) begin
-            r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];
+            r.flags[0] = shift_cf;
             r.flags[2] = ~^value[7:0];
             r.flags[4] = 0;
             r.flags[6] = value == 0;
@@ -630,7 +661,7 @@ module pcp5_uv #(
         r.value = value;
         if (d.rmw) ;
         else if (d.byte_size) begin
-            old = gpr[reg_id(d.dst, 1'b1)];
+            old = a_raw;
             if (d.dst[2]) r.value = {old[31:16],value[7:0],old[7:0]};
             else r.value = {old[31:8],value[7:0]};
         end else if (d.word_size) r.value = {gpr[d.dst][31:16],value[15:0]};
@@ -644,7 +675,7 @@ module pcp5_uv #(
     always_comb begin
         u = decode(insn_bytes, 1'b1);
         if (REGISTERED_U_LENGTH) u.len = registered_u_length;
-        v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
+        v = decode({40'd0, 88'(insn_bytes >> {u.len,3'b000})}, 1'b0);
     end
     // Missing instruction bytes still request the page containing the end
     // of U. Only a complete head may enter the pipe.
@@ -757,7 +788,8 @@ module pcp5_uv #(
     // between, when it makes no request. PUSH m announces its store on the
     // clock its read completes and writes the value read on the next.
     logic x_gap, x_store;
-    logic [31:0] x_rmw_value, x_rmw_flags;
+    logic [31:0] x_rmw_value;
+    logic [5:0] x_rmw_flags;
     wire x_two_step = xu.rmw || xu.pushm;
     wire x_wants = x_mem && !x_gap;
     // A store's early answer is a promise, not data. A store is sent only
@@ -969,9 +1001,9 @@ module pcp5_uv #(
         stack_base = ds.op == LEAVE_FRAME ? agu_gpr[5] : d_esp;
         stack_limit = stack_issue && (ds.store ? stack_base >= 32'd1 && stack_base <= 32'd3 :
                                                  stack_base > 32'hffff_fffc);
-        stack_next = ds.store ? (push_dual ? stack_base - 32'd8 : stack_base - 32'd4) :
-                     (pop_dual ? stack_base + 32'd8 : stack_base + 32'd4) +
-                     (u.op == RET_NEAR ? u.imm : 0);
+        stack_next = stack_base + (ds.store ? (push_dual ? -32'd8 : -32'd4) :
+                                              (pop_dual ? 32'd8 : 32'd4) +
+                                              (u.op == RET_NEAR ? {16'd0,u.imm[15:0]} : 32'd0));
         // Returns and indirect transfers resolve in execute. A conditional
         // branch is predicted by a two-bit counter selected by its packet's
         // address.
@@ -1022,8 +1054,8 @@ module pcp5_uv #(
         mem_addr = xu.pushm && x_store ? x_esp : x_addr;
         mem_wdata = x_store ? x_rmw_value : (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
                     xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
-                    read_reg(xm.src, xm.byte_size);
-        mem_second_wdata = xv.op == CALL_NEAR ? x_next : xv.immediate ? xv.imm : gpr[xv.src];
+                    (x_memory_in_v ? rv.src_val : ru.src_val);
+        mem_second_wdata = xv.op == CALL_NEAR ? x_next : xv.immediate ? xv.imm : rv.src_val;
         case (xu.op)
             RET_NEAR: resolved = r_data;
             JMP_INDIRECT: resolved = xu.memory ? r_data : gpr[xu.dst];
@@ -1260,17 +1292,18 @@ module pcp5_uv #(
                 x_gap <= !xu.pushm && !early_good;
                 x_store <= xu.pushm || early_good;
                 x_rmw_value <= xu.pushm ? r_data : ru.value;
-                x_rmw_flags <= ru.flags;
+                x_rmw_flags <= {ru.flags[11], ru.flags[7], ru.flags[6], ru.flags[4], ru.flags[2], ru.flags[0]};
             end else if (x_gap) begin
                 x_gap <= 0;
                 x_store <= 1;
             end
+            if (scalar_gpr_we || ((x_fault ? x_memory_in_v : ((x_live && x_half) || x_done)) && xu.writes_reg))
+                gpr[scalar_gpr_we ? scalar_gpr_addr : xud] <= scalar_gpr_we ? scalar_gpr_data : ru.value;
             if (x_fault) begin
                 stopped <= 1;
                 stop_reason <= 2;
                 pc <= x_pc;
                 if (x_memory_in_v) begin
-                    if (xu.writes_reg) gpr[xud] <= ru.value;
                     eflags <= ru.flags & ~32'h0001_0000;
                     retire_count <= 1;
                     retire_pc0 <= x_pc;
@@ -1278,7 +1311,6 @@ module pcp5_uv #(
                 end
             end else if (x_live && x_half) begin
                 x_patched <= x_patches;
-                if (xu.writes_reg) gpr[xud] <= ru.value;
                 // The first of two stack transfers moves ESP by itself. The
                 // shadow and x_esp already hold where the second leaves it.
                 if (xu.stack_access) gpr[4] <= xu.store ? x_addr : x_addr + 32'd4;
@@ -1292,11 +1324,15 @@ module pcp5_uv #(
                 x_vpc <= x_next;
                 x_addr[3:0] <= x_second;
             end else if (x_done) begin
-                if (xu.writes_reg) gpr[xud] <= ru.value;
                 // POP ESP uses the popped value already written by U.
                 if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 if (x_stack_write) gpr[4] <= x_esp;
-                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
+                if (x_store)
+                    eflags <= {eflags[31:17], 1'b0, eflags[15:12], x_rmw_flags[5], eflags[10:8],
+                               x_rmw_flags[4:3], eflags[5], x_rmw_flags[2], eflags[3],
+                               x_rmw_flags[1], eflags[1], x_rmw_flags[0]};
+                else
+                    eflags <= (x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
                 retire_pc1 <= x_vpc;
@@ -1363,7 +1399,6 @@ module pcp5_uv #(
             else if (enter && stack_issue && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
             else if (esp_we && !(x_commit && x_stack_write)) d_esp <= esp_data;
 
-            if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
             else if (advance_external) eflags[16] <= 0;
             if (redirect_valid || advance_external) begin
@@ -1519,7 +1554,7 @@ module pcp5_u_length (
         logic two_head_bytes, three_head_bytes, moffs, byte_immediate, wide_immediate;
         logic [7:0] op, second, third, fourth;
         logic [2:0] head_bytes, address_bytes, immediate_and_prefix, sum_bits, carry_bits;
-        address_shape_t primary_address, extended_address;
+        address_shape_t addr_shape;
         {fourth,third,second,op} = header;
         arithmetic = op[7:6] == 0 && op[2:0] < 6;
         escaped = op == 8'h0f;
@@ -1531,9 +1566,8 @@ module pcp5_u_length (
                         (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
                         test_group;
         extended_modrm = escaped && (second[7:4]==4'h9 || second inside {8'hb6,8'hb7,8'hbc,8'hbd,8'hbe,8'hbf});
-        primary_address = address_shape(second,third);
-        extended_address = address_shape(third,fourth);
-        address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;
+        addr_shape = address_shape(escaped ? third : second, escaped ? fourth : third);
+        address_bytes = (primary_modrm || extended_modrm) ? addr_shape.bytes : 3'd0;
 
         moffs = op[7:2] == 6'h28;
         // FXCH is counted too: it pairs behind an x87 instruction.
@@ -1563,6 +1597,7 @@ module pcp5_u_length (
         return {1'b0,sum_bits} + {carry_bits,1'b0};
     endfunction
 
-    assign u_length = bytes[7:0] == 8'h66 ? instruction_length(bytes[39:8],1'b1) :
-                      instruction_length(bytes[31:0],1'b0);
+    wire operand_prefix = (bytes[7:0] == 8'h66);
+    wire [31:0] header = operand_prefix ? bytes[39:8] : bytes[31:0];
+    assign u_length = instruction_length(header, operand_prefix);
 endmodule
