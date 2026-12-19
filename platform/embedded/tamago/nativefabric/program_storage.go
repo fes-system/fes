@@ -103,6 +103,65 @@ func (b *ProgramBackend) RefreshFESData3Games(ctx context.Context, store *packag
 	return nil
 }
 
+func isManagedPackageCoreEntry(e ProgramEntry) bool {
+	if programEntryKind(e) != "machine" {
+		return false
+	}
+	p := e.Request.Path
+	return strings.HasPrefix(p, FESData3CoreLibraryArchives+"/") || strings.HasPrefix(p, FATCorePackageArchives+"/")
+}
+
+// RefreshCorePackages re-reads FESDATA3 and FAT32 core-package selections and
+// atomically updates the managed core-package entries in b.entries while
+// preserving explicit base cores and game entries.
+func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *packagestore.Store) error {
+	if b == nil || store == nil || ctx == nil {
+		return ErrProgramSession
+	}
+	b.viewMu.RLock()
+	baseEntries := make([]ProgramEntry, 0, len(b.entries))
+	for _, e := range b.entries {
+		if !isManagedPackageCoreEntry(e) {
+			baseEntries = append(baseEntries, e)
+		}
+	}
+	b.viewMu.RUnlock()
+
+	refreshed, err := ReadFESData3CoreLibrary(ctx, store, baseEntries)
+	if err != nil {
+		return err
+	}
+	refreshed, err = ReadFATCorePackageLibrary(ctx, store, refreshed)
+	if err != nil {
+		return err
+	}
+	b.viewMu.Lock()
+	b.entries = refreshed
+	b.viewMu.Unlock()
+	return nil
+}
+
+// InstalledCorePackages returns the core_id -> package_id map of machine entries
+// currently exposed by b (including base, FESDATA3, and FAT32 selections).
+func (b *ProgramBackend) InstalledCorePackages() map[string]string {
+	out := map[string]string{}
+	if b == nil {
+		return out
+	}
+	b.viewMu.RLock()
+	for _, e := range b.entries {
+		if programEntryKind(e) != "machine" {
+			continue
+		}
+		coreID := programEntryCoreID(e)
+		if coreID != "" && e.Request.PackageID != "" {
+			out[coreID] = e.Request.PackageID
+		}
+	}
+	b.viewMu.RUnlock()
+	return out
+}
+
 // PlayingGameID returns the catalog ID of the currently running game, or "".
 func (b *ProgramBackend) PlayingGameID() string {
 	if b == nil {

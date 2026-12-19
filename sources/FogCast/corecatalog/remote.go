@@ -630,6 +630,13 @@ func (c *RemoteClient) FetchAndAdmitVideoParts(ctx context.Context, src Source, 
 	return parts, nil
 }
 
+// VerifyFCoreDescriptor verifies that an inspected .fcore archive matches
+// the identity, version, platform, profile, ABI, and required interfaces of
+// a catalog core entry.
+func VerifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
+	return verifyFCoreDescriptor(ins, entry)
+}
+
 func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
 	d := ins.Descriptor
 	if ins.PackageID != entry.Artifact.PackageID || d.Core.ID != entry.CoreID {

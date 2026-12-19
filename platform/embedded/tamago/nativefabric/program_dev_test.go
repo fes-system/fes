@@ -762,3 +762,17 @@ func TestProgramBackendLockOperationWaitsForInputPoll(t *testing.T) {
 		t.Fatalf("RoundTrip(/api/v1/session/stop) status = %d, want 200", resp.StatusCode)
 	}
 }
+
+func TestDE25RuntimeCapabilities(t *testing.T) {
+	noPR := DE25RuntimeCapabilities(false)
+	withPR := DE25RuntimeCapabilities(true)
+	if noPR.Platform != "de25_nano" || withPR.Platform != "de25_nano" {
+		t.Fatalf("unexpected platform: noPR=%q withPR=%q", noPR.Platform, withPR.Platform)
+	}
+	if len(withPR.ProgrammingProfiles) != len(noPR.ProgrammingProfiles)+1 {
+		t.Fatalf("PR shell profile delta mismatch: noPR=%v withPR=%v", noPR.ProgrammingProfiles, withPR.ProgrammingProfiles)
+	}
+	if len(noPR.ABIs) == 0 || len(noPR.ABIs[0].Interfaces) == 0 {
+		t.Fatalf("expected non-empty ABIs and interfaces: %+v", noPR.ABIs)
+	}
+}

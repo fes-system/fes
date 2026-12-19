@@ -659,6 +659,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopAgent()
+	stopCatalog := func() {}
+	if paired && expectedTenfootUARTOnly != "1" && iface != nil {
+		stopCatalog = startProgramCatalog(app, iface, nativeProgramBackend, programService, store, openedPkgStore, programStorageCtrl, startup, firmwarePRSession != nil)
+	}
+	defer stopCatalog()
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
 		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
