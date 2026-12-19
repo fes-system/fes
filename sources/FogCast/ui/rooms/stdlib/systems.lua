@@ -24,7 +24,16 @@ local bare = {}
 local function clear(t) for k in pairs(t) do t[k] = nil end end
 
 local by_family = {}
+-- A catalog presentation may name no mark (MiSTer ports have none yet); the
+-- tiles then show the core id's short name, as extra cores do: mister.nes
+-- reads NES.
+local function default_mark(id)
+  local mark = string.upper(string.sub(string.gsub(id or "", "^[%a]+%.", ""), 1, 4))
+  return mark ~= "" and mark or "CORE"
+end
+
 local function add(row)
+  if type(row.mark) ~= "string" or row.mark == "" then row.mark = default_mark(row.id) end
   M.rows[#M.rows+1] = row
   M.by_id[row.id] = row
   M.ids[#M.ids+1] = row.id
