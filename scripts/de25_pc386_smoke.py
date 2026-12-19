@@ -49,6 +49,15 @@ QUAKE_RECORD_RETRY_SECONDS = 0.25
 QUAKE_SETTLE_SECONDS = 15
 # The top 90% of the frame leaves out the blinking console cursor and the version tag.
 QUAKE_SETTLE_CROP = "crop=iw:ih*0.9:0:0"
+# Quake demo1 ("the Necropolis") is dark with 16:9 side pillars and a static
+# status bar, so genuine motion can shift pixels by less than the 96-count
+# conformance default while frozen frames remain <= 0.0006 at threshold 24.
+QUAKE_MOTION_RGB_THRESHOLD = 24
+QUAKE_MOTION_MIN_DELTA = 0.008
+# ALSA/MS2109 stream startup can emit a single-window transient click (~2.7 ms
+# in window 0); sustained SB16 game audio produces >= 3 loud windows.
+QUAKE_NOSOUND_MAX_LOUD_WINDOWS = 1
+QUAKE_SOUND_MIN_LOUD_WINDOWS = 3
 
 
 def require(condition, message):
@@ -508,17 +517,24 @@ class Smoke:
         recorder.start()
         try:
             before = self.frame(f"{prefix}-demo-before")
-            time.sleep(8)
+            time.sleep(4)
+            mid = self.frame(f"{prefix}-demo-mid")
+            time.sleep(4)
             after = self.frame(f"{prefix}-demo-after")
         finally:
             recorder.stop()
-        movement = frame_delta(rgb(before), rgb(after))
-        require(movement is not None and movement >= 0.008, "Quake demo frames did not change")
+        before_rgb, mid_rgb, after_rgb = rgb(before), rgb(mid), rgb(after)
+        movement = frame_delta(before_rgb, after_rgb, threshold=QUAKE_MOTION_RGB_THRESHOLD)
+        mid_movement = frame_delta(mid_rgb, after_rgb, threshold=QUAKE_MOTION_RGB_THRESHOLD)
+        require(movement is not None and mid_movement is not None
+                and movement >= QUAKE_MOTION_MIN_DELTA and mid_movement >= QUAKE_MOTION_MIN_DELTA,
+                "Quake demo frames did not change")
         windows = audio_windows(recorder.path)
         require(len(windows) >= 60, "Quake audio sample too short")
         loud = sum(rms >= 450 for rms, _ in windows)
         self.record(f"{prefix}_audio", {"wav": str(recorder.path.relative_to(self.args.out)),
-                    "windows": len(windows), "loud_windows": loud, "frame_delta": movement})
+                    "windows": len(windows), "loud_windows": loud,
+                    "frame_delta": movement, "mid_frame_delta": mid_movement})
         return loud
 
     def wait_for_quake_record(self, image, core, game):
@@ -575,9 +591,10 @@ class Smoke:
             extra["host_launch_to_result_upper_bound_seconds"] = wall_upper
         if sound_on:
             extra["soundinfo"] = benchmark.sound_info(log)
-            require(loud >= 3, "Quake sound enabled but no sustained HDMI game audio was recorded")
+            require(loud >= QUAKE_SOUND_MIN_LOUD_WINDOWS,
+                    "Quake sound enabled but no sustained HDMI game audio was recorded")
         else:
-            require(loud == 0, "Quake -nosound control produced HDMI audio")
+            require(loud <= QUAKE_NOSOUND_MAX_LOUD_WINDOWS, "Quake -nosound control produced HDMI audio")
         self.record(f"{prefix}_demo1", {**score, **extra, "command": command, "game_id": game, "loud_windows": loud,
                     "log_sha256": benchmark.digest(raw), "delta_sha256": delta,
                     "clock_calibration": benchmark.clock_calibration(first_clock, last_clock, clock_end - clock_start)})
