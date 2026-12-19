@@ -99,6 +99,7 @@ func (p preferenceStore) WritePreferences(data []byte) error {
 }
 
 type framePlatform struct {
+	app           *tenfoot.App
 	model         *modelbackend.Backend
 	frame         *modelbackend.Frame
 	oldFrame      *modelbackend.Frame
@@ -149,11 +150,45 @@ func (p *framePlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error)
 	frame := tenfoot.PlatformInput{At: now}
 	var events []input.Event
 	if p.keyboard != nil {
+		if p.app != nil && p.app.ConsoleOpen() {
+			raw, closeConsole, err := p.keyboard.PollTerminalBytes()
+			if err != nil {
+				return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
+			}
+			if len(raw) > 0 {
+				p.app.FeedConsoleBytes(raw, now)
+			}
+			if closeConsole {
+				p.app.CloseConsole(now)
+			}
+			return tenfoot.PlatformInput{At: now}, ctx.Err()
+		}
 		var err error
 		events, err = p.keyboard.Poll()
 		if err != nil {
 			return tenfoot.PlatformInput{}, fmt.Errorf("USB keyboard: %w", err)
 		}
+	} else if p.app != nil && p.app.ConsoleOpen() {
+		var raw []byte
+		closeConsole := false
+		for i := 0; i < 64; i++ {
+			value, ready := serial.Read()
+			if !ready {
+				break
+			}
+			if value == 0x1d {
+				closeConsole = true
+				break
+			}
+			raw = append(raw, value)
+		}
+		if len(raw) > 0 {
+			p.app.FeedConsoleBytes(raw, now)
+		}
+		if closeConsole {
+			p.app.CloseConsole(now)
+		}
+		return tenfoot.PlatformInput{At: now}, ctx.Err()
 	} else if p.localShell != nil {
 		if event, ok := p.uartDecoder.Flush(now); ok {
 			events = append(events, event)
@@ -738,7 +773,7 @@ func run() (result error) {
 		return fmt.Errorf("load preferences: %w", err)
 	}
 	fmt.Printf("FES_PREFERENCES_LOADED layout=%s\n", app.Snapshot().Grid.Mode)
-	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{device: device, display: screen, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
+	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
 }
 
 func main() {

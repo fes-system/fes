@@ -72,12 +72,12 @@ func TestParseAndLoadWiredConfig(t *testing.T) {
 	}
 
 	fsFallback := fstest.MapFS{
-		WiredConfigFallbackPath: &fstest.MapFile{
+		"fesdata3/network/wired.json": &fstest.MapFile{
 			Data: []byte(`{"mode":"static","address":"10.0.0.20/24","gateway":"10.0.0.1"}`),
 		},
 	}
 	cfg, src, err = LoadWiredConfig(fsFallback)
-	if err != nil || src != WiredConfigFallbackPath || cfg.Address != "10.0.0.20/24" {
+	if err != nil || src != "fesdata3/network/wired.json" || cfg.Address != "10.0.0.20/24" {
 		t.Fatalf("fallback config got cfg=%+v src=%q err=%v", cfg, src, err)
 	}
 
@@ -85,7 +85,7 @@ func TestParseAndLoadWiredConfig(t *testing.T) {
 		WiredConfigPath: &fstest.MapFile{
 			Data: []byte(`{"mode":"static","address":"192.168.5.5/24","gateway":"192.168.5.1"}`),
 		},
-		WiredConfigFallbackPath: &fstest.MapFile{
+		"fesdata3/network/wired.json": &fstest.MapFile{
 			Data: []byte(`{"mode":"static","address":"10.0.0.20/24","gateway":"10.0.0.1"}`),
 		},
 	}

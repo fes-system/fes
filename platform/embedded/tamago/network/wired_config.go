@@ -16,8 +16,8 @@ import (
 const (
 	// WiredConfigPath is the primary wired IPv4 configuration path on the boot FAT volume.
 	WiredConfigPath = "FES/NET.JSON"
-	// WiredConfigFallbackPath matches FogCast's kitnetwork.DefaultPath mounted under FESDATA3.
-	WiredConfigFallbackPath = "FESDATA3/network/wired.json"
+	// WiredConfigFallbackPath matches FogCast's kitnetwork.DefaultPath mounted under lowercase fesdata3.
+	WiredConfigFallbackPath = "fesdata3/network/wired.json"
 	// MaxWiredConfigBytes bounds wired config JSON reads.
 	MaxWiredConfigBytes = 1024
 	// maxWiredDNS bounds configured DNSv4 servers.

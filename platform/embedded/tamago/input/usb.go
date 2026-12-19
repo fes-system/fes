@@ -163,3 +163,39 @@ func USBKeyToTerminalBytes(change usb.KeyEvent) ([]byte, bool) {
 	}
 	return nil, false
 }
+
+// PollTerminalBytes drains up to eight boot-keyboard reports and translates
+// pressed keys into VT100 terminal bytes for the local console overlay.
+// Escape (0x29) and Ctrl-] (0x1d) set closeConsole to true instead of emitting
+// bytes. Rollover reports are ignored while preserving the last valid state.
+func (k *USBKeyboard) PollTerminalBytes() (raw []byte, closeConsole bool, err error) {
+	for n := 0; n < 8; n++ {
+		report, pollErr := k.source.PollKeyboard()
+		if pollErr != nil {
+			return raw, closeConsole, pollErr
+		}
+		if report == nil {
+			return raw, closeConsole, nil
+		}
+		changes, decErr := k.decoder.Feed(report)
+		if errors.Is(decErr, usb.ErrKeyboardRollover) {
+			continue
+		}
+		if decErr != nil {
+			return raw, closeConsole, decErr
+		}
+		for _, change := range changes {
+			if !change.Pressed {
+				continue
+			}
+			if change.Usage == 0x29 || (change.Usage == 0x30 && change.Modifiers&0x11 != 0) {
+				closeConsole = true
+				return raw, closeConsole, nil
+			}
+			if b, ok := USBKeyToTerminalBytes(change); ok {
+				raw = append(raw, b...)
+			}
+		}
+	}
+	return raw, closeConsole, nil
+}

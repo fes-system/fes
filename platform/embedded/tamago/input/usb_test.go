@@ -137,3 +137,19 @@ func TestUSBKeyToTerminalBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestUSBKeyboardPollTerminalBytes(t *testing.T) {
+	src := &reportQueue{reports: [][]byte{
+		report(0, 0x14), // 'q'
+		report(0, 0x28), // Enter
+		report(0, 0x29), // Escape -> closeConsole
+	}}
+	kb, err := NewUSBKeyboard(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, closeConsole, err := kb.PollTerminalBytes()
+	if err != nil || !closeConsole || string(raw) != "q\r" {
+		t.Fatalf("PollTerminalBytes got raw=%q close=%v err=%v, want \"q\\r\", true, nil", raw, closeConsole, err)
+	}
+}
