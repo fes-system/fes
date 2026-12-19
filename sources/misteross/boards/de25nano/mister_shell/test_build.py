@@ -522,6 +522,27 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
         self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9 + len(build.SYS_HELPERS))
 
+    def test_a_port_may_keep_its_retuned_pll_on_one_hvio_iopll(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            nes_profiles(root)
+            entries = json.loads((root / "fes/pll_reconfig_profiles.json").read_text())
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stage": False, "profiles": entries}))
+            spec = build.port_spec(root, "mister.nes-shaped")
+            reconfig = spec.clocks[0].plan["hvio_reconfig"]
+            self.assertIsNone(reconfig["stage1"])
+            self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+            # The 200 ppm retune limit still holds without the first stage.
+            self.assertLessEqual(max(abs(e) for e in [reconfig["base"]["err_ppm"]]), build.RETUNE_LIMIT_PPM)
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stage": "no", "profiles": entries}))
+            self.assertTrue(any("first_stage" in p for p in build.check_port(root)))
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stages": False, "profiles": entries}))
+            self.assertTrue(any("unknown keys" in p for p in build.check_port(root)))
+
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
             root = nes_shaped_port(directory)
