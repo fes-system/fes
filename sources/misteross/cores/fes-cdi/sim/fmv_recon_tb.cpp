@@ -31,8 +31,9 @@ int range(int lo, int hi) { return lo + int(rnd() % uint32_t(hi - lo + 1)); }
 
 const int MBW = 6, MBH = 4, W = MBW * 16, H = MBH * 16;
 const int YWORDS = W * H / 2, STORE_WORDS = YWORDS + YWORDS / 2;
-const uint32_t BASE[3] = {0x100, 0x100 + STORE_WORDS + 7, 0x100 + 2 * STORE_WORDS + 31};
-const int MEM_WORDS = 0x100 + 3 * STORE_WORDS + 64;
+const uint32_t BASE[7] = {0x100, 0x100 + STORE_WORDS + 7, 0x100 + 2 * STORE_WORDS + 31, 0x100 + 3 * STORE_WORDS + 64, 0x100 + 4 * STORE_WORDS + 99,
+                          0x100 + 5 * STORE_WORDS + 130, 0x100 + 6 * STORE_WORDS + 161};
+const int MEM_WORDS = 0x100 + 7 * STORE_WORDS + 200;
 
 const int ZIGZAG[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
                         35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
@@ -135,12 +136,12 @@ struct Part {
     long outside = 0;                        // reads or writes past the memory
     void clock() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); ++clocks; }
     Part() {
-        top.reset = 1; top.mb_valid = 0; top.coef_valid = 0; top.q_we = 0; top.rd_ack = 0; top.rd_valid = 0; top.wr_ack = 0;
+        top.reset = 1; top.drop = 0; top.mb_valid = 0; top.coef_valid = 0; top.q_we = 0; top.rd_ack = 0; top.rd_valid = 0; top.wr_ack = 0;
         top.mbw = MBW; top.mbh = MBH;
-        // store_base is 3 x 24 bits packed, store 0 in the low bits, in 32-bit words.
-        __uint128_t packed = 0;
-        for (int s = 0; s < 3; ++s) packed |= __uint128_t(BASE[s]) << (24 * s);
-        for (int w = 0; w < 3; ++w) top.store_base[w] = uint32_t(packed >> (32 * w));
+        // store_base is 7 x 24 bits packed, store 0 in the low bits, in 32-bit words.
+        uint32_t words[6] = {};
+        for (int s = 0; s < 7; ++s) for (int b = 0; b < 24; ++b) if (BASE[s] >> b & 1) words[(24 * s + b) / 32] |= 1u << ((24 * s + b) % 32);
+        for (int w = 0; w < 6; ++w) top.store_base[w] = words[w];
         clock(); clock(); top.reset = 0;
     }
     // One clock of the memory: answer a request, return a word, take a write.
@@ -167,7 +168,7 @@ struct Part {
         }
     }
     // A macroblock through the part; returns its clocks, or 0 if it never finished.
-    uint64_t run(const Record &m) {
+    uint64_t run(const Record &m, uint64_t drop_at = 0) {
         top.cur_store = m.cur; top.fwd_store = m.fs; top.bwd_store = m.bs;
         top.mb_x = m.x; top.mb_y = m.y; top.mb_blank = m.blank; top.mb_intra = m.intra; top.mb_fwd = m.fwd; top.mb_bwd = m.bwd;
         top.mb_fx = m.fx & 0x1fff; top.mb_fy = m.fy & 0x1fff; top.mb_bx = m.bx & 0x1fff; top.mb_by = m.by & 0x1fff;
@@ -176,6 +177,8 @@ struct Part {
         size_t c = 0; bool taken = false;
         for (int guard = 0; guard < 200000; ++guard) {
             top.mb_valid = !taken;
+            const bool dropping = drop_at && clocks - start == drop_at;
+            if (dropping) { top.drop = 1; c = m.coefs.size(); }   // no more coefficients
             const bool give = c < m.coefs.size() && taken && !(slow && rnd() % 3 == 0);
             top.coef_valid = give;
             if (c < m.coefs.size()) {
@@ -186,6 +189,7 @@ struct Part {
             const bool take = !taken && top.mb_ready;
             const bool took = give && top.coef_ready;
             clock();
+            top.drop = 0;
             if (take) taken = true;
             if (took) ++c;
             top.mb_valid = 0; top.coef_valid = 0;
@@ -213,13 +217,14 @@ int main(int argc, char **argv) {
     matrices();
 
     auto vector = [&](bool far) { return far ? range(-160, 160) : range(-12, 12); };
+    long drops = 0;
     long wrong = 0, stuck = 0, blank = 0, intra = 0, none = 0, both = 0, abandoned = 0, clipped = 0, edges = 0;
     uint64_t worst = 0;
     for (int n = 0; n < 6000; ++n) {
         if (n == 3000) { matrices(); part.slow = true; }
         Record m{};
         m.x = range(0, MBW - 1); m.y = range(0, MBH - 1);
-        m.cur = range(0, 2); m.fs = (m.cur + range(1, 2)) % 3; m.bs = (m.cur + range(1, 2)) % 3;
+        m.cur = range(0, 6); m.fs = (m.cur + range(1, 6)) % 7; m.bs = (m.cur + range(1, 6)) % 7;
         const int kind = range(0, 19);
         m.blank = kind == 0; m.intra = kind >= 1 && kind <= 5;
         if (!m.blank && !m.intra) { const int d = range(0, 6); m.fwd = d != 0 && d != 2; m.bwd = d >= 2; }
@@ -246,6 +251,12 @@ int main(int argc, char **argv) {
             if (rnd() % 30 == 0) { m.coefs.back().abandon = true; ++abandoned; break; }
         }
         ref.macroblock(m);
+        // Now and then a macroblock dropped part way: what it leaves is not checked, the next ones are.
+        if (n % 40 == 39) {
+            if (!part.run(m, uint64_t(range(1, 1500)))) { ++stuck; break; }
+            part.mem = ref.mem; ++drops;
+            continue;
+        }
         const uint64_t took = part.run(m);
         if (!took) { ++stuck; break; }
         if (m.fwd && m.bwd && m.pattern == 63 && !part.slow && took > worst) worst = took;
@@ -263,7 +274,8 @@ int main(int argc, char **argv) {
                 blank, intra, none, both, abandoned, edges, clipped);
     std::printf("     worst clocks for a coded macroblock with both predictions, memory answering at once: %llu (a block's budget is ~510, a macroblock's ~3070)\n",
                 (unsigned long long)worst);
-    check("every macroblock finished", stuck == 0);
+    std::printf("     %ld macroblocks dropped part way\n", drops);
+    check("every macroblock finished, the dropped ones too", stuck == 0);
     check("no read or write outside the memory", part.outside == 0, std::to_string(part.outside));
     check("every store equals the reference after every macroblock", wrong == 0, std::to_string(wrong) + " macroblocks wrong");
     check("every kind of macroblock was made", blank && intra && none && both && abandoned && edges && clipped);

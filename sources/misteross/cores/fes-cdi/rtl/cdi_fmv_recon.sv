@@ -36,7 +36,7 @@
 //     in an intra macroblock;
 //   - the DC is taken as it comes, in 12 bits.
 //
-// The stores: three, each a whole picture of luminance rows, then the Cb
+// The stores: seven, each a whole picture of luminance rows, then the Cb
 // rows, then the Cr rows, one byte a pel, two pels a 16-bit word with the
 // left one in the low byte (CHOICE). A store starts at store_base (in
 // words). Reads are bursts along a row, one at a time: rd_addr and rd_len
@@ -55,13 +55,14 @@
 module cdi_fmv_recon (
     input  logic        clk,
     input  logic        reset,
+    input  logic        drop,               // drop the macroblock (a read burst under way is still taken in)
     // The picture.
     input  logic [5:0]  mbw,                 // width in macroblocks
     input  logic [5:0]  mbh,                 // height in macroblocks
-    input  logic [2:0][23:0] store_base,     // each store's first word
-    input  logic [1:0]  cur_store,           // the one being decoded
-    input  logic [1:0]  fwd_store,
-    input  logic [1:0]  bwd_store,
+    input  logic [6:0][23:0] store_base,     // each store's first word
+    input  logic [2:0]  cur_store,           // the one being decoded (0-6)
+    input  logic [2:0]  fwd_store,
+    input  logic [2:0]  bwd_store,
     // The quantiser matrices, in natural order (not zigzag).
     input  logic        q_we,
     input  logic        q_intra,
@@ -134,8 +135,9 @@ module cdi_fmv_recon (
     logic [4:0] row;                         // ADD and WRITE
     logic [2:0] word;
 
-    assign mb_ready = top == IDLE;
-    assign busy = top != IDLE;
+    logic aborting;                          // a read burst to finish after a drop
+    assign mb_ready = top == IDLE && ps == P_IDLE;
+    assign busy = top != IDLE || ps != P_IDLE;
 
     // ------------------------------------------------------------------
     // The residual: coefficients in, dequantised, through the inverse DCT.
@@ -151,7 +153,7 @@ module cdi_fmv_recon (
     logic signed [8:0] idct_out;
 
     cdi_fmv_idct idct (
-        .clk, .reset,
+        .clk, .reset(reset || drop),
         .in_valid(idct_in_valid), .in_ready(idct_in_ready), .in_coef(idct_in),
         .out_valid(idct_out_valid), .out_ready(idct_out_ready), .out_pel(idct_out)
     );
@@ -215,7 +217,7 @@ module cdi_fmv_recon (
             default: rs <= R_IDLE;
         endcase
         if (top == IDLE) decoded <= '0;
-        if (reset) rs <= R_IDLE;
+        if (reset || drop) rs <= R_IDLE;
     end
 
     // ------------------------------------------------------------------
@@ -317,7 +319,7 @@ module cdi_fmv_recon (
                 cur_row[{got, 1'b0}] <= rd_data[7:0];
                 cur_row[{got, 1'b1}] <= rd_data[15:8];
                 got <= got + 4'd1;
-                if (got + 4'd1 == nwords) ps <= P_NEXT;
+                if (got + 4'd1 == nwords) begin ps <= aborting ? P_IDLE : P_NEXT; aborting <= 1'b0; end
             end
             P_NEXT: begin
                 // The row just read finishes output row r - hy (written
@@ -330,7 +332,11 @@ module cdi_fmv_recon (
             end
             default: ps <= P_IDLE;
         endcase
-        if (reset) ps <= P_IDLE;
+        if (drop) begin
+            if (ps == P_ROW) aborting <= 1'b1;
+            else ps <= P_IDLE;
+        end
+        if (reset) begin ps <= P_IDLE; aborting <= 1'b0; end
     end
 
     assign rd_req = ps == P_ASK;
@@ -370,7 +376,7 @@ module cdi_fmv_recon (
         pred_go <= 1'b0;
         res_go <= 1'b0;
         unique case (top)
-            IDLE: if (mb_valid) begin
+            IDLE: if (mb_valid && ps == P_IDLE) begin
                 x_mb <= mb_x; y_mb <= mb_y;
                 intra <= mb_intra; use_f <= mb_fwd; use_b <= mb_bwd;
                 fx <= mb_fx; fy <= mb_fy; bx <= mb_bx; by <= mb_by;
@@ -407,6 +413,6 @@ module cdi_fmv_recon (
             end
             default: top <= IDLE;
         endcase
-        if (reset) top <= IDLE;
+        if (reset || drop) top <= IDLE;
     end
 endmodule

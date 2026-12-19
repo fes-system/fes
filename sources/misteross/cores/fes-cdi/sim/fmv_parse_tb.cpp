@@ -166,7 +166,7 @@ struct Stream {
     int mbw = 0, mbh = 0; bool have_seq = false;
     long codes_mba = 0, escapes = 0, long_escapes = 0, skips = 0, broken = 0, blanks = 0, fullpel = 0;
     long bad[8] = {};                         // 1 increment, 2 skipped past the end, 3 type, 4 motion, 5 pattern, 6 DC size, 7 slice row
-    long mba_escapes = 0, stuffing = 0, loaded = 0, d_pictures = 0, f_zero = 0, no_refs = 0, too_big = 0;
+    long noseq = 0, mba_escapes = 0, stuffing = 0, loaded = 0, d_pictures = 0, f_zero = 0, no_refs = 0, too_big = 0;
 
     void sequence(int width, int height) {
         w.start(0xB3);
@@ -282,8 +282,13 @@ struct Stream {
         if (chance(5)) { w.put(1, 1); w.put(rnd() & 0xff, 8); }   // extra_information_picture
         w.put(0, 1);
         if (chance(4)) { w.start(0xB2); for (int k = range(1, 9); k; --k) w.put(uint32_t(range(2, 255)), 8); }
-        if (!have_seq) { if (chance(2)) { w.start(0x01); w.put(rnd(), 24); } return; }
-        want.push_back({'p', type, tref});
+        if (!have_seq) {                                    // shown, with nothing to decode it in
+            want.push_back({'p', type, tref, 1}); refs_ok.push_back(ok); ++noseq;
+            if (chance(2)) { w.start(0x01); w.put(rnd(), 24); }
+            want.push_back({'d', 0});
+            return;
+        }
+        want.push_back({'p', type, tref, 0});
         refs_ok.push_back(ok);
         const bool decoded = (type == 1 || ((type == 2 || type == 3) && ff && (type == 2 || fb) && ok));
         d_pictures += type == 4; f_zero += (type == 2 || type == 3) && (!ff || (type == 3 && !fb)); no_refs += (type == 2 || type == 3) && !ok;
@@ -385,7 +390,7 @@ int main(int argc, char **argv) {
     Vcdi_fmv_parse top;
     std::vector<Event> got;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
-    top.reset = 1; top.es_valid = 0; top.pic_go = 0; top.mb_ready = 0; top.coef_ready = 0; top.recon_busy = 0;
+    top.reset = 1; top.flush = 0; top.es_valid = 0; top.pic_go = 0; top.mb_ready = 0; top.coef_ready = 0; top.recon_busy = 0;
     clock(); clock(); top.reset = 0;
     size_t at = 0, asked = 0; int busy = 0, blocks_left = 0; bool taking = false; Rec *cur = nullptr;
     long errors = 0; uint64_t clocks = 0; bool slow = false;
@@ -401,7 +406,7 @@ int main(int argc, char **argv) {
         top.pic_refs_ok = asked < s.refs_ok.size() ? s.refs_ok[asked] : 1;
         top.eval();
         const bool took = top.es_valid && top.es_ready;
-        if (top.pic_valid && top.pic_go) { got.push_back({'p', top.pic_type, top.pic_tref}); ++asked; }
+        if (top.pic_valid && top.pic_go) { got.push_back({'p', top.pic_type, top.pic_tref, top.pic_noseq}); ++asked; }
         if (top.q_we) got.push_back({'q', top.q_intra, top.q_index, top.q_value});
         if (top.pic_done) got.push_back({'d', top.pic_decoded});
         errors += top.error;
@@ -457,7 +462,8 @@ int main(int argc, char **argv) {
     std::printf("     broken: %ld increments, %ld skipped runs past the end, %ld types, %ld motion codes, %ld patterns, %ld DC sizes, %ld slices below; "
                 "%ld address escapes, %ld stuffing, %ld matrices loaded, %ld D pictures, %ld with an f_code of 0, %ld without references, %ld sequences too big\n",
                 s.bad[1], s.bad[2], s.bad[3], s.bad[4], s.bad[5], s.bad[6], s.bad[7], s.mba_escapes, s.stuffing, s.loaded, s.d_pictures, s.f_zero, s.no_refs, s.too_big);
-    bool every = s.skips && s.blanks && s.long_escapes && s.broken && s.fullpel && errors && s.mba_escapes && s.stuffing && s.loaded && s.d_pictures && s.f_zero && s.no_refs && s.too_big;
+    std::printf("     %ld pictures with no sequence\n", s.noseq);
+    bool every = s.noseq && s.skips && s.blanks && s.long_escapes && s.broken && s.fullpel && errors && s.mba_escapes && s.stuffing && s.loaded && s.d_pictures && s.f_zero && s.no_refs && s.too_big;
     for (int k = 1; k < 8; ++k) every = every && s.bad[k];
     check("the stream covered every kind", every);
     return failures ? 1 : 0;

@@ -18,6 +18,8 @@ CPU = ('fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_u
 BENCHES = {
     'mcd212': ('cdi_mcd212', (RTL / 'cdi_mcd212.sv', RTL / 'cdi_mcd212_control.sv', RTL / 'cdi_mcd212_picture.sv'), 'mcd212_tb.cpp'),
     'fmv_idct': ('cdi_fmv_idct', (RTL / 'cdi_fmv_idct.sv',), 'fmv_idct_tb.cpp'),
+    'fmv_demux': ('cdi_fmv_demux', (RTL / 'cdi_fmv_demux.sv',), 'fmv_demux_tb.cpp'),
+    'fmv_ctrl': ('cdi_fmv_ctrl', (RTL / 'cdi_fmv_ctrl.sv',), 'fmv_ctrl_tb.cpp'),
     'fmv_parse': ('cdi_fmv_parse', (RTL / 'cdi_fmv_parse.sv',), 'fmv_parse_tb.cpp'),
     'fmv_recon': ('cdi_fmv_recon', (RTL / 'cdi_fmv_recon.sv', RTL / 'cdi_fmv_idct.sv'), 'fmv_recon_tb.cpp'),
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
@@ -28,6 +30,8 @@ BENCHES = {
                 *(M68070 / name for name in CPU)),
                 'machine_tb.cpp'),
 }
+# Parameters a unit bench sets (the control unit's clock: a million, for short periods).
+PARAMS = {'fmv_ctrl': {'HZ': 1000000}}
 MACHINE = BENCHES['machine'][1]
 SDRAM_RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SDRAM_SIM = ROOT / 'cores/fes-common/sim/sdram'
@@ -86,6 +90,7 @@ def main(argv=None):
         subprocess.run([
             args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall',
             '--top-module', top, '--Mdir', str(output),
+            *(f'-G{k}={v}' for k, v in PARAMS.get(case, {}).items()),
             *(str(path) for path in rtl), str(SIM / bench),
             '-CFLAGS', '-O2 -std=c++17',
         ], check=True)

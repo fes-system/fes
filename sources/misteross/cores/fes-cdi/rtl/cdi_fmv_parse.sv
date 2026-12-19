@@ -25,8 +25,9 @@
 //   - a picture without its references, of a type other than I, P or B,
 //     or with an f_code of 0, is left blank; so is any macroblock no slice
 //     reached;
-//   - a sequence over 31 macroblocks either way is not decoded: its
-//     pictures are passed over and not shown on pic_valid;
+//   - a picture with no sequence before it (or one over 31 macroblocks
+//     either way) is shown on pic_valid with pic_noseq and not decoded:
+//     no store is written for it;
 //   - an intra DC is limited to 12 bits on its way to the inverse DCT
 //     (the prediction keeps the whole value).
 // The model these choices were made with decodes every disc seen the same.
@@ -37,6 +38,7 @@
 module cdi_fmv_parse (
     input  logic        clk,
     input  logic        reset,
+    input  logic        flush,               // forget the stream (as a reset)
     // The elementary stream.
     input  logic        es_valid,
     output logic        es_ready,
@@ -51,6 +53,7 @@ module cdi_fmv_parse (
     output logic        pic_valid,
     output logic [2:0]  pic_type,
     output logic [9:0]  pic_tref,
+    output logic        pic_noseq,           // no sequence to decode it in: nothing is written
     input  logic        pic_go,
     input  logic        pic_refs_ok,
     output logic        pic_done,            // one clock
@@ -585,7 +588,7 @@ module cdi_fmv_parse (
         unique case (st)
             DISPATCH: if (code_valid) begin
                 if (in_pic && (code == 8'h00 || code == 8'hB3 || code == 8'hB8 || code == 8'hB7)) begin
-                    x <= '0; y <= '0; st <= FINISH;
+                    x <= '0; y <= '0; st <= pic_noseq ? FINISH_WAIT : FINISH;
                 end else begin
                     take_code = 1'b1;
                     vpos <= code;
@@ -652,14 +655,13 @@ module cdi_fmv_parse (
             PIC1: if (have) begin k = 5'd16; f_f <= '0; f_b <= '0; st <= pic_type == 3'd2 || pic_type == 3'd3 ? PIC2 : PIC_ASK; end
             PIC2: if (have) begin full_f <= top[23]; f_f <= top[22:20]; k = 5'd4; st <= pic_type == 3'd3 ? PIC3 : PIC_ASK; end
             PIC3: if (have) begin full_b <= top[23]; f_b <= top[22:20]; k = 5'd4; st <= PIC_ASK; end
-            PIC_ASK: if (!have_seq) st <= SEEK;
-            else if (!pic_valid) pic_valid <= 1'b1;
+            PIC_ASK: if (!pic_valid) begin pic_valid <= 1'b1; pic_noseq <= !have_seq; end
             else if (pic_go) begin
                 pic_valid <= 1'b0;
                 in_pic <= 1'b1;
-                decodable <= (pic_type == 3'd1 || ((pic_type == 3'd2 || pic_type == 3'd3) && f_f != 3'd0
+                decodable <= have_seq && (pic_type == 3'd1 || ((pic_type == 3'd2 || pic_type == 3'd3) && f_f != 3'd0
                               && (pic_type == 3'd2 || f_b != 3'd0) && pic_refs_ok));
-                if (!(pic_type == 3'd1 || ((pic_type == 3'd2 || pic_type == 3'd3) && f_f != 3'd0
+                if (have_seq && !(pic_type == 3'd1 || ((pic_type == 3'd2 || pic_type == 3'd3) && f_f != 3'd0
                       && (pic_type == 3'd2 || f_b != 3'd0) && pic_refs_ok))) error <= 1'b1;
                 st <= SEEK;
             end
@@ -850,7 +852,7 @@ module cdi_fmv_parse (
             win <= nw; cnt <= nc;
         end
 
-        if (reset) begin
+        if (reset || flush) begin
             st <= DISPATCH; in_pic <= 1'b0; parity <= 1'b1; have_seq <= 1'b0; pic_valid <= 1'b0; mb_valid <= 1'b0;
             hold_valid <= 1'b0; win <= '0; cnt <= '0; zeros <= '0; pad <= 1'b0; want_code <= 1'b0; code_valid <= 1'b0;
             skipping <= 1'b1; mbw <= 6'd1; mbh <= 6'd1;
