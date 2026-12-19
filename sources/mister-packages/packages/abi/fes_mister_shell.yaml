@@ -17,8 +17,9 @@ description: >-
   fes.capture.de25-native 1.0) and MENU_CONTROL(index=1) CPU-HDMI presenter and
   crop control. 1.4 adds DDRAM_* in the same granted HPS DDR window: the
   core's 64-bit word addresses from upstream's 0x30000000 are window offsets,
-  bursts and byte enables as upstream, except that the capture slots
-  (0x30A00000-0x30FFFFFF) are refused. CLK_AUDIO, SD-SPI, UART's other pins,
+  bursts and byte enables as upstream, over the 250 MiB from 0x30000000 to
+  0x3F9FFFFF (the window less the capture slots, whose span of DDRAM offsets
+  the shell moves to the window's top). CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the

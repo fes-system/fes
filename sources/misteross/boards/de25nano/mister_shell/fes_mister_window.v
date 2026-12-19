@@ -7,10 +7,14 @@
 // Addresses. Capture gives 128-bit word offsets into the window. The core's
 // DDRAM_ADDR is a 64-bit word address in upstream's map, where the window is
 // the 256 MiB at WINDOW_BASE (0x30000000): its byte address less WINDOW_BASE
-// is the window offset. Every command is rebased by adding the grant base,
-// and must lie, with its whole burst, inside GRANT_BYTES. A DDRAM command
-// must also stay clear of the capture slots [RESERVED_LO, RESERVED_HI). A
-// command that breaks either rule, or comes without a grant, is never
+// is its offset. The capture slots take window offsets [RESERVED_LO,
+// RESERVED_HI), which every DE25 runtime reads, so DDRAM offsets in that
+// range are moved to the same span at the window's top, and DDRAM offsets
+// in that top span are refused: a core sees one contiguous span from
+// 0x30000000 up to GRANT_BYTES less the slots' size. Both bounds are 4 KiB
+// aligned, so no 4 KiB segment straddles them. Every command is rebased by
+// adding the grant base, and must lie, with its whole burst, inside the
+// span. A command that breaks that rule, or comes without a grant, is never
 // issued: the first such command latches the sticky fault (port bit 0 for
 // capture, bit 1 for DDRAM, and why), and its port waits.
 //
@@ -128,7 +132,9 @@ module fes_mister_window #(
     wire [32:0] d_offset = {1'b0, d_byte} - {1'b0, WINDOW_BASE};
     wire [33:0] d_end = {1'b0, d_offset} + {23'd0, cmd_burst, 3'b000};
     wire d_inside = !d_offset[32] && d_end <= {2'b0, GRANT_BYTES} && cmd_burst != 8'd0;
-    wire d_clear = d_end <= {6'd0, RESERVED_LO} || d_offset >= {5'd0, RESERVED_HI};
+    localparam [27:0] MOVED = RESERVED_HI - RESERVED_LO;
+    localparam [31:0] DDRAM_SPAN = GRANT_BYTES - {4'd0, MOVED};
+    wire d_clear = d_end <= {2'b0, DDRAM_SPAN};
     wire d_ok = grant_valid && d_inside && d_clear;
     // Window beats: the halves it spans, rounded up to whole beats.
     wire [8:0] d_halves = {8'd0, d_offset[3]} + {1'b0, cmd_burst};
@@ -191,7 +197,10 @@ module fes_mister_window #(
     wire        on_ddram = burst_active ? burst_ddram : pick_ddram;
     wire        on_capture = burst_active ? !burst_ddram : pick_capture;
 
-    wire [27:0] d_win_offset = {act_unit, 4'b0000};
+    // The slots' span of DDRAM offsets lives at the window's top.
+    wire [27:0] d_core_offset = {act_unit, 4'b0000};
+    wire        d_moved = d_core_offset >= RESERVED_LO && d_core_offset < RESERVED_HI;
+    wire [27:0] d_win_offset = d_moved ? d_core_offset + (GRANT_BYTES[27:0] - RESERVED_HI) : d_core_offset;
     wire [27:0] offset = on_ddram ? d_win_offset : c_offset[27:0];
     // A burst keeps its first beat's address and count on every beat.
     reg  [27:0] burst_offset = 28'd0;

@@ -114,9 +114,11 @@ records why ports are forks behind one versioned shell. The contract is
   read), splits it at 4 KiB, rebases it on the grant and shares the master
   with capture, a write burst at a time. The bridge may reorder a read and a
   write, so DDRAM changes direction only once the other direction has
-  drained. Capture keeps its slots at window offsets `0x0A00000-0x0FFFFFF`
-  (`0x30A00000-0x30FFFFFF` in the core's map): a DDRAM command there, outside
-  the window, or without a grant is never issued and latches the window's
+  drained. Capture keeps its slots at window offsets `0x0A00000-0x0FFFFFF`,
+  where every DE25 runtime reads them, so DDRAM offsets in that range are
+  moved to the window's top 6 MiB: a core sees one contiguous 250 MiB from
+  `0x30000000` to `0x3F9FFFFF`. A DDRAM command past that, or without a grant,
+  is never issued and latches the window's
   fault (port bit 1), and the core waits on it, as a pc386 port does. A hold
   (RUN clear, or a fresh grant) finishes a DDRAM write burst on the master
   with byte enables cleared, drops read data still owed and flushes the

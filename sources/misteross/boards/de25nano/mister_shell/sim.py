@@ -10,7 +10,8 @@ does. The bench is sim/shell_tb.cpp.
 (sim/sdram_probe) on a model of the board's SDRAM chip.
 
 --ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
-fes_mister_window) between a randomised core and a model of the HPS window.
+fes_mister_window) between a randomised core and a model of the HPS window,
+then sim/ddram_probe_tb.cpp: the DDRAM probe fixture's work on the same path.
 """
 from pathlib import Path
 import argparse
@@ -93,6 +94,14 @@ def run_ddram():
                     "--top-module", "ddram_bench", "--Mdir", str(output), "-CFLAGS", "-O2",
                     *map(str, sources), str(HERE / "sim/ddram_tb.cpp")], cwd=ROOT, check=True)
     subprocess.run([str(output / "Vddram_bench")], cwd=output, check=True)
+    probe = output / "probe"
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall",
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "ddram_probe_bench", "--Mdir", str(probe), "-CFLAGS", "-O2",
+                    "-CFLAGS", "-I" + str(HERE / "sim"),
+                    str(HERE / "sim/ddram_probe_bench.v"), str(HERE / "sim/ddram_probe/rtl/probe.sv"),
+                    *map(str, sources[1:]), str(HERE / "sim/ddram_probe_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(probe / "Vddram_probe_bench")], cwd=probe, check=True)
 
 
 def main():
