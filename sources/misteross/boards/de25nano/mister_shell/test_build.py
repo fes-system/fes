@@ -364,6 +364,11 @@ proc set_false_path {args} {lappend ::cuts $args}
             spec = build.port_spec(root, "mister.core")
             self.assertEqual(spec.LANGUAGE_ASSIGNMENTS, (("VHDL_INPUT_VERSION", "VHDL_2008"),))
             self.assertIn("port-project/VHDL_INPUT_VERSION", spec.EXTERNAL_SHA256)
+            for spelling in ('"VHDL_2008"', "{VHDL_2008}"):
+                (root / "Core.qsf").write_text(f"set_global_assignment -name VHDL_INPUT_VERSION {spelling}\n")
+                quoted = build.port_spec(root, "mister.core")
+                self.assertEqual(quoted.LANGUAGE_ASSIGNMENTS, (("VHDL_INPUT_VERSION", "VHDL_2008"),))
+                self.assertEqual(quoted.EXTERNAL_SHA256, spec.EXTERNAL_SHA256)
             (root / "Core.qsf").write_text("set_global_assignment -name VHDL_INPUT_VERSION VHDL_2019\n")
             problems = build.check_port(root)
             self.assertEqual(len(problems), 1, problems)

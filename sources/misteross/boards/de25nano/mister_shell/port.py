@@ -87,7 +87,9 @@ def core_sources(tree: Path) -> list[Path]:
 
 # The VHDL standards a core's project may name; Quartus reads VHDL-93 otherwise.
 VHDL_INPUT_VERSIONS = ("VHDL_1993", "VHDL_2008")
-VHDL_INPUT_VERSION = re.compile(r"^\s*set_global_assignment\s+-name\s+VHDL_INPUT_VERSION\s+(\S+)\s*$", re.M)
+# The value may be bare, double-quoted or braced: the same Tcl word.
+VHDL_INPUT_VERSION = re.compile(
+    r'^\s*set_global_assignment\s+-name\s+VHDL_INPUT_VERSION\s+(?:"([^"\s]*)"|\{([^}\s]*)\}|([^"{\s]\S*))\s*$', re.M)
 
 
 def vhdl_input_version(top: Path) -> str | None:
@@ -96,7 +98,7 @@ def vhdl_input_version(top: Path) -> str | None:
     project = top.with_suffix(".qsf")
     if not project.is_file():
         return None
-    versions = set(VHDL_INPUT_VERSION.findall(project.read_text(errors="replace")))
+    versions = {"".join(word) for word in VHDL_INPUT_VERSION.findall(project.read_text(errors="replace"))}
     if len(versions) > 1:
         raise PortError(f"{project.name} names more than one VHDL_INPUT_VERSION: {sorted(versions)}")
     version = next(iter(versions), None)
