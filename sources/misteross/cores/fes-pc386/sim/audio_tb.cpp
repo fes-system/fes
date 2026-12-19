@@ -221,8 +221,11 @@ void resources(uint16_t base, unsigned irq) {
     b.run(100);
     check("reading base+E acknowledges the IRQ at " + where, !b.top.intr && !(b.link.audio.irq));
     uint8_t status = b.in(base + 8);
-    check("OPL2 status at base+8 and base+0 at " + where + " reads 06h low bits",
-          (status & 0x1f) == 0x06 && (b.in(base) & 0x1f) == 0x06, hex(status));
+    check("OPL3 status at base+8, base+0, base+2, 388h, 38Ah at " + where + " reads 00h low bits",
+          (status & 0x1f) == 0x00 && (b.in(base) & 0x1f) == 0x00 &&
+              (b.in(base + 2) & 0x1f) == 0x00 && (b.in(0x388) & 0x1f) == 0x00 &&
+              (b.in(0x38a) & 0x1f) == 0x00,
+          hex(status));
 }
 
 void commands() {
@@ -995,6 +998,74 @@ void cdda_stereo_mixer_and_ct1745() {
           pl < 100 && pr > 8500, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
 }
 
+void opl3_stereo_and_4op() {
+    Bench b(0x220, 7);
+    auto write_p = [&](uint16_t port, uint8_t reg, uint8_t value) {
+        b.out(port, reg);
+        b.out(uint16_t(port + 1), value);
+    };
+    auto w0 = [&](uint8_t reg, uint8_t value) { write_p(0x388, reg, value); };
+    auto w1 = [&](uint8_t reg, uint8_t value) { write_p(0x38a, reg, value); };
+
+    // Bank 1 register 104h must not disturb Bank 0 timers.
+    w0(0x04, 0x60); w0(0x04, 0x80);
+    w0(0x02, 0xff);
+    w1(0x04, 0x01);                 // enable 4-op on pair (ch0, ch3)
+    b.run(200 * US);
+    check("Bank 1 104h write does not start Bank 0 timers", (b.in(0x388) & 0xe0) == 0,
+          hex(b.in(0x388)));
+    w1(0x04, 0x00);
+
+    // Enable OPL3 mode (newm = 1) via SB base+2/+3.
+    write_p(0x222, 0x05, 0x01);
+
+    // Bank 0 ch0 panned LEFT only (C0h = 11h: L=1, R=0, con=1).
+    w0(0x20, 0x01); w0(0x23, 0x01); w0(0x40, 0x3f); w0(0x43, 0x00);
+    w0(0x60, 0xf0); w0(0x63, 0xf0); w0(0x80, 0x00); w0(0x83, 0x00);
+    w0(0xc0, 0x11); w0(0xa0, 0x44); w0(0xb0, 0x32);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    double hz_l = 0, hz_r = 0; int pl = 0, pr = 0;
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 Bank 0 Left-only (C0h=11h) plays on Left while Right stays < 50",
+          pl > 1800 && pr < 50,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Mute Bank 0 ch0; play Bank 1 ch0 (chip ch9) panned RIGHT only (1C0h = 21h) via 38Ah/38Bh.
+    w0(0xb0, 0x00); w0(0x43, 0x3f);
+    w1(0x20, 0x01); w1(0x23, 0x01); w1(0x40, 0x3f); w1(0x43, 0x00);
+    w1(0x60, 0xf0); w1(0x63, 0xf0); w1(0x80, 0x00); w1(0x83, 0x00);
+    w1(0xe3, 0x06);                 // OPL3 waveform 6 (derived square)
+    w1(0xc0, 0x21); w1(0xa0, 0x44); w1(0xb0, 0x32);
+    b.run(20 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 Bank 1 Right-only (1C0h=21h, ws=6) plays on Right while Left stays < 50",
+          pr > 1800 && pl < 50,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Silence Bank 1 ch0; test 4-op voice (104h = 01h) with alg 3 (C0h=01h, C3h=31h -> both L & R).
+    w1(0xb0, 0x00); w1(0x43, 0x3f);
+    w1(0x04, 0x01);
+    w0(0x20, 0x01); w0(0x23, 0x01); w0(0x28, 0x01); w0(0x2b, 0x01);
+    w0(0x40, 0x00); w0(0x43, 0x3f); w0(0x48, 0x3f); w0(0x4b, 0x3f);
+    w0(0x60, 0xf0); w0(0x63, 0xf0); w0(0x68, 0xf0); w0(0x6b, 0xf0);
+    w0(0x80, 0x00); w0(0x83, 0x00); w0(0x88, 0x00); w0(0x8b, 0x00);
+    w0(0xc0, 0x01); w0(0xc3, 0x31); // ch0 con=1, ch3 con=1 -> alg3 outputs a.s0 + b.s0 + b.s1 using ch3 pan
+    w0(0xa0, 0x44); w0(0xb0, 0x32);
+    b.run(20 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 4-op voice (104h=01h, alg3) plays a.s0 on both L and R via ch3 panning",
+          pl > 1800 && pr > 1800,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1014,6 +1085,7 @@ int main(int argc, char **argv) {
     sb16_dma16_stereo();
     sb16_dma8_stereo_and_panning();
     cdda_stereo_mixer_and_ct1745();
+    opl3_stereo_and_4op();
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

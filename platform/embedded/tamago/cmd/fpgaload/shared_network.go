@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -76,7 +77,7 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func() error, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wiredCfg *network.WiredConfig, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func() error, func(), error) {
 	noopPublish := func() error { return nil }
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
@@ -143,11 +144,22 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 	var iface *network.Interface
 	var controller *network.Controller
 	var networkLifetime context.Context
-	err = programService.StartNetworkWithTimeout(context.Background(), de25nano.NetworkStartupTimeout(spec.DHCP), programNetworkBootOwner, func(ctx, lifetime context.Context, owner uint64) (*network.Controller, error) {
+	usingStatic := wiredCfg != nil && wiredCfg.Mode == "static"
+	useDHCP := spec.DHCP && !usingStatic
+	err = programService.StartNetworkWithTimeout(context.Background(), de25nano.NetworkStartupTimeout(useDHCP), programNetworkBootOwner, func(ctx, lifetime context.Context, owner uint64) (*network.Controller, error) {
 		networkLifetime = lifetime
 
 		var err error
-		if spec.DHCP {
+		if usingStatic {
+			iface, controller, err = de25nano.OpenNetworkWithControlStaticOptions(ctx, lifetime, owner, wiredCfg.Address, wiredCfg.Gateway, netOpts)
+			if err == nil && iface != nil {
+				dns := wiredCfg.DNS
+				if len(dns) == 0 && wiredCfg.Gateway != "" {
+					dns = []string{wiredCfg.Gateway}
+				}
+				iface.SetStaticDNS(dns)
+			}
+		} else if useDHCP {
 			iface, controller, err = de25nano.OpenNetworkWithControlDHCPOptions(ctx, lifetime, owner, network.DHCPConfig{
 				Hostname: spec.DHCPHostname,
 			}, netOpts)
@@ -158,6 +170,9 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 	})
 	if err != nil {
 		return nil, nil, noopPublish, func() {}, err
+	}
+	if usingStatic && iface != nil {
+		fmt.Printf("FES_NATIVE_NETWORK_STATIC address=%s gateway=%s\n", wiredCfg.Address, wiredCfg.Gateway)
 	}
 
 	var cleanups []func()
@@ -181,7 +196,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 	var sntpSyncer *network.SNTPSyncer
 	sntpServer, sntpQuery := spec.SNTPServer, network.SNTPQueryFunc(nil)
 	sntpConfig := network.SNTPConfig{Servers: []string{spec.SNTPServer}, ServerPort: spec.SNTPPort}
-	if sntpServer == "" && spec.DHCP && iface != nil {
+	if sntpServer == "" && (useDHCP || usingStatic) && iface != nil {
 		// A DHCP build without a fixed server takes time from the public pool,
 		// so the wall clock (and with it HTTPS) works on an ordinary home LAN.
 		sntpServer = network.DefaultSNTPHost
@@ -228,11 +243,13 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 	// These services bind one leased IP. Replacements only occur behind the
 	// original MAC controller, after all old sockets/taps have been retired.
 	var currentTarget *agentapi.Service
+	var activeEndpoint atomic.Pointer[network.Interface]
 	var servicesMu sync.Mutex
 	var stopServices func()
 	withdraw := func() {
 		servicesMu.Lock()
 		defer servicesMu.Unlock()
+		activeEndpoint.Store(nil)
 		if stopServices != nil {
 			stopServices()
 			stopServices = nil
@@ -244,13 +261,14 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 		if stopServices != nil {
 			return errors.New("native network endpoint still serving")
 		}
+		activeEndpoint.Store(endpoint)
 		var cleanup []func()
 		stop := func() {
 			for n := len(cleanup) - 1; n >= 0; n-- {
 				cleanup[n]()
 			}
 		}
-		if spec.DHCP && endpoint != nil {
+		if useDHCP && endpoint != nil {
 			if lease, ok := endpoint.Lease(); ok {
 				fmt.Printf("FES_NATIVE_NETWORK_DHCP address=%s gateway=%s server=%s lease_s=%d\n",
 					lease.Address, lease.Gateway, lease.Server, int64(lease.LeaseDuration/time.Second))
@@ -287,6 +305,9 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 			var next *agentapi.Service
 			var err error
 			if currentTarget == nil {
+				attachProgramContentAndMesh(&targetOpts, func() (*http.Client, error) {
+					return newProgramMeshHTTPClient(activeEndpoint.Load())
+				}, provision.TargetID)
 				if expectedAgentControllable == "1" {
 					if nativeProgramBackend == nil {
 						stop()
@@ -332,7 +353,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 			return err
 		}
 		cleanups = append(cleanups, withdraw)
-		if spec.DHCP && adapter != "" && provision != nil {
+		if useDHCP && adapter != "" && provision != nil {
 			err := iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: spec.DHCPHostname},
 				withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
 			if err != nil {

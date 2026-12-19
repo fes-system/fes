@@ -5,10 +5,8 @@
 #   AUTHOR: Greg Taylor     CREATION DATE: 7 Nov 2014
 #
 #   DESCRIPTION:
-#
-#   CHANGE HISTORY:
-#   7 Nov 2014    Greg Taylor
-#       Initial version
+#   Accumulates all 18 OPL3 channels (2-op, 4-op, and Bank 0 rhythm) into
+#   stereo Left/Right outputs matching Nuked-OPL3's OPL_QUIRK_CHANNELSAMPLEDELAY.
 #
 #   Copyright (C) 2014 Greg Taylor <gtaylor@sonic.net>
 #
@@ -51,68 +49,86 @@ module channels
     input var opl2_reg_wr_t opl2_reg_wr,
     input wire sample_clk_en,
     output logic sample_valid,
-    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample
+    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_left,
+    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_right
 );
-    localparam CHANNEL_OUT_WIDTH = OP_OUT_WIDTH + 2;
-
-    // + 1 because we combine 2 channels together for left and right
-    localparam CHANNEL_ACCUMULATOR_WIDTH = OP_OUT_WIDTH + $clog2(NUM_OPERATORS_PER_BANK*NUM_BANKS) + 1;
+    localparam CHANNEL_ACCUMULATOR_WIDTH = 20;
 
     operator_out_t operator_out;
     logic signed [OP_OUT_WIDTH-1:0] operator_mem_out;
-    logic signed [SAMPLE_WIDTH-1:0] channel = 0;
+    logic signed [SAMPLE_WIDTH-1:0] channel_left = 0;
+    logic signed [SAMPLE_WIDTH-1:0] channel_right = 0;
+    logic signed [SAMPLE_WIDTH-1:0] prev_right = 0;
     logic channel_valid = 0;
     logic ops_done_pulse;
-    logic ryt = 0; // rhythm mode on/off
-    logic cnt; // operator connection
-    logic [REG_FB_WIDTH-1:0] fb_dummy;
-    logic signed [OP_OUT_WIDTH-1:0] carrier_delay [3];
+
+    logic newm = 0;
+    logic [5:0] connection_sel = 0;
+    logic ryt = 0;
+    logic [NUM_CHANNELS-1:0] cnt_ch = 0;
+    logic [NUM_CHANNELS-1:0] cha_ch;
+    logic [NUM_CHANNELS-1:0] chb_ch;
+    initial begin
+        cha_ch = {NUM_CHANNELS{1'b1}};
+        chb_ch = {NUM_CHANNELS{1'b1}};
+    end
+
+    logic page = 0;
 
     enum {
         IDLE,
-        LOAD_2_OP_SECOND_0,
-        LOAD_2_OP_SECOND_1,
-        LOAD_2_OP_FIRST_AND_ACCUMULATE,
+        CH_START,
+        LOAD_OP_WAIT,
+        ACCUMULATE,
         DONE
     } state, next_state;
     initial state = IDLE;
 
     struct packed {
-        logic signed [OP_OUT_WIDTH-1:0] operator_out_second;
-        logic [$clog2(NUM_OPERATORS_PER_BANK)-1:0] op_num;
-        logic [$clog2(NUM_CHANNELS_PER_BANK)-1:0] channel_num;
-        logic signed [CHANNEL_ACCUMULATOR_WIDTH-1:0] channel_acc_pre_clamp;
+        logic pass;                                         // 0 = Left (A), 1 = Right (B)
+        logic [CH_NUM_WIDTH-1:0] ch_num;                    // 0..17
+        logic [OP_NUM_WIDTH-1:0] base_op;                   // slotz[0] of ch_num
+        logic [1:0] op_step;                                // 0..3 operators fetched
+        logic signed [15:0] ch_sum;                         // int16_t accm in Nuked-OPL3
+        logic signed [CHANNEL_ACCUMULATOR_WIDTH-1:0] acc_l;
+        logic signed [CHANNEL_ACCUMULATOR_WIDTH-1:0] acc_r;
     } self, next_self;
     initial self = 0;
 
     // verilator lint_off UNOPTFLAT
     struct packed {
-        logic [$clog2(NUM_OPERATORS_PER_BANK)-1:0] op_mem_op_num;
+        logic [OP_NUM_WIDTH-1:0] op_mem_op_num;
         logic op_mem_rd;
-        logic [$clog2(NUM_CHANNELS_PER_BANK)-1:0] cnt_mem_channel_num;
-        logic signed [CHANNEL_OUT_WIDTH-1:0] channel_out;
         logic latch_channels;
     } signals;
     // verilator lint_on UNOPTFLAT
 
-    always_ff @(posedge clk)
-        if (opl2_reg_wr.valid && opl2_reg_wr.address == 'hBD)
-            ryt <= opl2_reg_wr.data[5];
+    logic [CH_NUM_WIDTH-1:0] wr_ch;
+    always_comb
+        wr_ch = opl2_reg_wr.bank ? ({1'b0, opl2_reg_wr.address[3:0]} + 5'd9) : {1'b0, opl2_reg_wr.address[3:0]};
 
-    mem_single_bank #(
-        .DATA_WIDTH(1),
-        .DEPTH('h9),
-        .OUTPUT_DELAY(0),
-        .DEFAULT_VALUE(0)
-    ) cnt_mem (
-        .clk,
-        .wea(opl2_reg_wr.valid && opl2_reg_wr.address >= 'hC0 && opl2_reg_wr.address <= 'hC8),
-        .reb('1),
-        .addra(opl2_reg_wr.address[$clog2('h9)-1:0]),
-        .addrb(signals.cnt_mem_channel_num),
-        .dia(opl2_reg_wr.data[0]),
-        .dob(cnt)
-    );
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            newm <= 0;
+            connection_sel <= 0;
+            ryt <= 0;
+            cnt_ch <= 0;
+            cha_ch <= {NUM_CHANNELS{1'b1}};
+            chb_ch <= {NUM_CHANNELS{1'b1}};
+        end else if (opl2_reg_wr.valid) begin
+            if (opl2_reg_wr.bank && opl2_reg_wr.address == 8'h04)
+                connection_sel <= opl2_reg_wr.data[5:0];
+            if (opl2_reg_wr.bank && opl2_reg_wr.address == 8'h05)
+                newm <= opl2_reg_wr.data[0];
+            if (!opl2_reg_wr.bank && opl2_reg_wr.address == 8'hBD)
+                ryt <= opl2_reg_wr.data[5];
+            if (opl2_reg_wr.address >= 8'hC0 && opl2_reg_wr.address <= 8'hC8 && opl2_reg_wr.address[3:0] <= 4'd8) begin
+                cnt_ch[wr_ch] <= opl2_reg_wr.data[0];
+                cha_ch[wr_ch] <= newm ? opl2_reg_wr.data[4] : 1'b1;
+                chb_ch[wr_ch] <= newm ? opl2_reg_wr.data[5] : 1'b1;
+            end
+        end
+    end
 
     control_operators control_operators (
         .clk,
@@ -120,119 +136,270 @@ module channels
         .sample_clk_en,
         .opl2_reg_wr,
         .ryt,
+        .newm,
+        .connection_sel,
         .operator_out,
         .ops_done_pulse
     );
 
+    // Double-buffered operator output memory for OPL_QUIRK_CHANNELSAMPLEDELAY.
+    // `page` holds the current sample's operators; `~page` holds the previous.
+    always_ff @(posedge clk) begin
+        if (reset)
+            page <= 0;
+        else if (sample_clk_en)
+            page <= ~page;
+    end
+
+    logic rd_page;
+    always_comb
+        rd_page = (signals.op_mem_op_num < (self.pass ? 6'd33 : 6'd15)) ? page : ~page;
+
     mem_single_bank #(
         .DATA_WIDTH(OP_OUT_WIDTH),
-        .DEPTH(NUM_OPERATORS_PER_BANK),
+        .DEPTH(128),
         .OUTPUT_DELAY(1),
         .DEFAULT_VALUE(0)
     ) operator_out_mem (
         .clk,
         .wea(operator_out.valid),
         .reb(signals.op_mem_rd),
-        .addra(operator_out.op_num),
-        .addrb(signals.op_mem_op_num),
+        .addra({page, operator_out.op_num}),
+        .addrb({rd_page, signals.op_mem_op_num}),
         .dia(operator_out.op_out),
         .dob(operator_mem_out)
     );
 
-    always_ff @(posedge clk)
-        if (sample_clk_en) begin
+    // Per-channel classification for self.ch_num
+    logic [3:0] ch_local;
+    logic ch_bank;
+    logic ch_is_4op;
+    logic ch_is_4op2;
+    logic ch_is_drum;
+    logic [1:0] ch_alg4;
+    logic ch_con;
+    logic ch_pan_en;
+    always_comb begin
+        ch_bank = self.ch_num >= 5'd9;
+        ch_local = ch_bank ? 4'(self.ch_num - 5'd9) : self.ch_num[3:0];
+        ch_is_4op = (ch_local <= 4'd2) && connection_sel[ch_bank ? (ch_local[2:0] + 3'd3) : ch_local[2:0]];
+        ch_is_4op2 = (ch_local >= 4'd3 && ch_local <= 4'd5) &&
+                     connection_sel[ch_bank ? ch_local[2:0] : (ch_local[2:0] - 3'd3)];
+        ch_is_drum = !ch_bank && ryt && ch_local >= 4'd6 && ch_local <= 4'd8;
+        ch_con = cnt_ch[self.ch_num];
+        ch_alg4 = ch_is_4op2 ? {cnt_ch[self.ch_num - 5'd3], ch_con} : 2'b00;
+        ch_pan_en = self.pass ? chb_ch[self.ch_num] : cha_ch[self.ch_num];
+    end
+
+    // Returns which operator (offset from base_op) is needed at each step, and
+    // whether that operator is included in the channel's sum (with weight 1 or 2).
+    logic [OP_NUM_WIDTH-1:0] step_op;
+    logic step_last;
+    logic step_weight2;
+    always_comb begin
+        step_op = self.base_op;
+        step_last = 1'b1;
+        step_weight2 = 1'b0;
+        if (ch_is_drum) begin
+            step_weight2 = 1'b1;
+            if (ch_local == 4'd6) begin
+                // Bass drum: 2 * s1
+                step_op = self.base_op + 6'd3;
+                step_last = 1'b1;
+            end else begin
+                // Hi-hat/snare or tom/cymbal: 2 * (s0 + s1)
+                step_op = (self.op_step == 2'd0) ? self.base_op : (self.base_op + 6'd3);
+                step_last = (self.op_step == 2'd1);
+            end
+        end else if (ch_is_4op2) begin
+            unique case (ch_alg4)
+            2'b00: begin
+                // b.s1
+                step_op = self.base_op + 6'd3;
+                step_last = 1'b1;
+            end
+            2'b01: begin
+                // a.s1 + b.s1
+                step_op = (self.op_step == 2'd0) ? (self.base_op - 6'd3) : (self.base_op + 6'd3);
+                step_last = (self.op_step == 2'd1);
+            end
+            2'b10: begin
+                // a.s0 + b.s1
+                step_op = (self.op_step == 2'd0) ? (self.base_op - 6'd6) : (self.base_op + 6'd3);
+                step_last = (self.op_step == 2'd1);
+            end
+            2'b11: begin
+                // a.s0 + b.s0 + b.s1
+                if (self.op_step == 2'd0) begin
+                    step_op = self.base_op - 6'd6;
+                    step_last = 1'b0;
+                end else if (self.op_step == 2'd1) begin
+                    step_op = self.base_op;
+                    step_last = 1'b0;
+                end else begin
+                    step_op = self.base_op + 6'd3;
+                    step_last = 1'b1;
+                end
+            end
+            endcase
+        end else begin
+            // 2-op: con=0 -> s1; con=1 -> s0 + s1
+            if (ch_con) begin
+                step_op = (self.op_step == 2'd0) ? self.base_op : (self.base_op + 6'd3);
+                step_last = (self.op_step == 2'd1);
+            end else begin
+                step_op = self.base_op + 6'd3;
+                step_last = 1'b1;
+            end
+        end
+    end
+
+    function automatic [OP_NUM_WIDTH-1:0] next_base_op(input [CH_NUM_WIDTH-1:0] ch, input [OP_NUM_WIDTH-1:0] cur);
+        begin
+            unique case (ch)
+            5'd2:  next_base_op = 6'd6;
+            5'd5:  next_base_op = 6'd12;
+            5'd8:  next_base_op = 6'd18;
+            5'd11: next_base_op = 6'd24;
+            5'd14: next_base_op = 6'd30;
+            default: next_base_op = cur + 6'd1;
+            endcase
+        end
+    endfunction
+
+    function automatic signed [SAMPLE_WIDTH-1:0] clamp16(input signed [CHANNEL_ACCUMULATOR_WIDTH-1:0] v);
+        begin
+            if (v > 20'sd32767)
+                clamp16 = 16'sd32767;
+            else if (v < -20'sd32768)
+                clamp16 = -16'sd32768;
+            else
+                clamp16 = v[15:0];
+        end
+    endfunction
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
             state <= IDLE;
             self <= 0;
-        end
-        else begin
+        end else if (sample_clk_en) begin
+            state <= IDLE;
+            self <= 0;
+        end else begin
             state <= next_state;
             self <= next_self;
         end
+    end
+
+    logic signed [15:0] op_term;
+    logic signed [15:0] ch_sum_next;
 
     always_comb begin
         next_state = state;
         next_self = self;
         signals = 0;
+        op_term = step_weight2 ? ($signed({{3{operator_mem_out[OP_OUT_WIDTH-1]}}, operator_mem_out}) <<< 1)
+                               : $signed({{3{operator_mem_out[OP_OUT_WIDTH-1]}}, operator_mem_out});
+        ch_sum_next = self.ch_sum + op_term;
 
         unique case (state)
-        IDLE:
-            // once operators are calculated for this sample, we can begin accumulating the channels
-            if (ops_done_pulse)
-                next_state = LOAD_2_OP_SECOND_0;
-        LOAD_2_OP_SECOND_0: begin
-            next_state = LOAD_2_OP_SECOND_1;
-            signals.op_mem_op_num = self.op_num + 3;
-            signals.op_mem_rd = 1;
+        IDLE: begin
+            if (ops_done_pulse) begin
+                next_state = CH_START;
+                next_self = 0;
+            end
         end
-        LOAD_2_OP_SECOND_1: begin
-            next_state = LOAD_2_OP_FIRST_AND_ACCUMULATE;
-            // The second operators of channels 6-8 mix one sample late
-            next_self.operator_out_second = self.channel_num >= 6 ? carrier_delay[self.channel_num - 6] : operator_mem_out;
-            signals.op_mem_op_num = self.op_num;
-            signals.op_mem_rd = 1;
+        CH_START: begin
+            if (ch_is_4op || !ch_pan_en) begin
+                // Skip first half of a 4-op pair and channels muted on this side.
+                next_self.op_step = 2'd0;
+                next_self.ch_sum = 16'sd0;
+                if (self.ch_num == NUM_CHANNELS - 1) begin
+                    if (!self.pass) begin
+                        next_self.pass = 1'b1;
+                        next_self.ch_num = 5'd0;
+                        next_self.base_op = 6'd0;
+                        next_state = CH_START;
+                    end else begin
+                        next_state = DONE;
+                    end
+                end else begin
+                    next_self.ch_num = self.ch_num + 5'd1;
+                    next_self.base_op = next_base_op(self.ch_num, self.base_op);
+                    next_state = CH_START;
+                end
+            end else begin
+                signals.op_mem_op_num = step_op;
+                signals.op_mem_rd = 1'b1;
+                next_state = ACCUMULATE;
+            end
         end
-        LOAD_2_OP_FIRST_AND_ACCUMULATE: begin
-            signals.cnt_mem_channel_num = self.channel_num;
-            signals.channel_out = cnt ? operator_mem_out + self.operator_out_second : self.operator_out_second;
-            if (ryt)
-                unique case (self.channel_num)
-                6:    signals.channel_out = self.operator_out_second*2; // bass drum
-                7, 8: signals.channel_out = (operator_mem_out + self.operator_out_second)*2; // hi-hat and snare drum, tom-tom and top cymbal
-                default:;
-                endcase
-
-            next_self.channel_acc_pre_clamp = self.channel_acc_pre_clamp + signals.channel_out;
-
-            if (self.channel_num == NUM_CHANNELS_PER_BANK - 1)
-                next_state = DONE;
-            else begin
-                next_state = LOAD_2_OP_SECOND_0;
-                unique case (self.channel_num)
-                2:       next_self.op_num = 6;
-                5:       next_self.op_num = 12;
-                default: next_self.op_num = self.op_num + 1;
-                endcase
-                next_self.channel_num = self.channel_num + 1;
+        LOAD_OP_WAIT: begin
+            signals.op_mem_op_num = step_op;
+            signals.op_mem_rd = 1'b1;
+            next_state = ACCUMULATE;
+        end
+        ACCUMULATE: begin
+            if (step_last) begin
+                if (!self.pass)
+                    next_self.acc_l = self.acc_l + {{4{ch_sum_next[15]}}, ch_sum_next};
+                else
+                    next_self.acc_r = self.acc_r + {{4{ch_sum_next[15]}}, ch_sum_next};
+                next_self.ch_sum = 16'sd0;
+                next_self.op_step = 2'd0;
+                if (self.ch_num == NUM_CHANNELS - 1) begin
+                    if (!self.pass) begin
+                        next_self.pass = 1'b1;
+                        next_self.ch_num = 5'd0;
+                        next_self.base_op = 6'd0;
+                        next_state = CH_START;
+                    end else begin
+                        next_state = DONE;
+                    end
+                end else begin
+                    next_self.ch_num = self.ch_num + 5'd1;
+                    next_self.base_op = next_base_op(self.ch_num, self.base_op);
+                    next_state = CH_START;
+                end
+            end else begin
+                next_self.ch_sum = ch_sum_next;
+                next_self.op_step = self.op_step + 2'd1;
+                next_state = LOAD_OP_WAIT;
             end
         end
         DONE: begin
             next_state = IDLE;
             next_self = 0;
-            signals.latch_channels = 1;
+            signals.latch_channels = 1'b1;
         end
         endcase
     end
 
     always_ff @(posedge clk)
-        if (reset)
-            carrier_delay <= '{default: '0};
-        else if (state == LOAD_2_OP_SECOND_1 && self.channel_num >= 6)
-            carrier_delay[self.channel_num - 6] <= operator_mem_out;
-
-    always_ff @(posedge clk)
         channel_valid <= signals.latch_channels;
 
-    /*
-     * Clamp output channels
-     */
-    always_ff @(posedge clk)
-        if (signals.latch_channels) begin
-            if (self.channel_acc_pre_clamp > 2**(SAMPLE_WIDTH - 1) - 1)
-                channel <= 2**(SAMPLE_WIDTH - 1) - 1;
-            else if (self.channel_acc_pre_clamp < -2**(SAMPLE_WIDTH - 1))
-                channel <= -2**(SAMPLE_WIDTH - 1);
-            else
-                channel <= self.channel_acc_pre_clamp;
+    // Nuked-OPL3 emits (left[n], right[n-1]) per sample call (OPL3_Generate4Ch).
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            channel_left <= 0;
+            channel_right <= 0;
+            prev_right <= 0;
+        end else if (signals.latch_channels) begin
+            channel_left <= clamp16(self.acc_l);
+            channel_right <= prev_right;
+            prev_right <= clamp16(self.acc_r);
         end
+    end
 
     dac_prep dac_prep (
         .clk,
         .clk_dac,
         .channel_valid,
-        .channel,
+        .channel_left,
+        .channel_right,
         .sample_valid,
-        .sample
+        .sample_left,
+        .sample_right
     );
-
 endmodule
 `default_nettype wire

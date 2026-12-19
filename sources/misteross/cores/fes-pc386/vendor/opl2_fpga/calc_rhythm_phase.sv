@@ -128,20 +128,14 @@ module calc_rhythm_phase
     end
 
     /*
-     * Noise LFSR as Nuked-OPL3: it steps once per operator slot, 36 per sample
-     * on an OPL3, so 18 more steps follow the last OPL2 operator. Each
-     * operator sees the state before its own step.
+     * Noise LFSR as Nuked-OPL3: it steps once per operator slot (36 per sample
+     * across both OPL3 banks). Each operator sees the state before its own step.
      */
     function automatic logic [NOISE_WIDTH-1:0] noise_step(input logic [NOISE_WIDTH-1:0] n);
         return {n[14] ^ n[0], n[NOISE_WIDTH-1:1]};
     endfunction
 
-    always_comb begin
-        noise_next = noise_step(noise);
-        if (op_num == NUM_OPERATORS_PER_BANK - 1)
-            for (int i = 0; i < 18; i++)
-                noise_next = noise_step(noise_next);
-    end
+    always_comb noise_next = noise_step(noise);
 
     always_ff @(posedge clk) begin
         if (sample_clk_en)

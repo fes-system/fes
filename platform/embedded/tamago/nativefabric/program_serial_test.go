@@ -547,3 +547,110 @@ func TestProgramSerialPlatformMenuFrameInterval(t *testing.T) {
 		t.Fatalf("expected restored 50ms interval after SetMenuFrameInterval(-1s), took %v", elapsed)
 	}
 }
+
+func TestSerialLocalShellTriggerCtrlBracket(t *testing.T) {
+	// Ignored when no local shell callback is installed.
+	f1 := serviceTest(t)
+	q1 := []byte{LocalShellTriggerByte}
+	p1, err := NewProgramSerialPlatform(f1.s, func() (byte, bool) {
+		if len(q1) == 0 {
+			return 0, false
+		}
+		b := q1[0]
+		q1 = q1[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := p1.Next(context.Background())
+	if err != nil || len(frame.Commands) != 0 {
+		t.Fatalf("unarmed Ctrl-] got frame=%+v err=%v", frame, err)
+	}
+
+	// Normal entry and exit returns cleanly without quitting Tenfoot.
+	f2 := serviceTest(t)
+	q2 := []byte{LocalShellTriggerByte}
+	p2, err := NewProgramSerialPlatform(f2.s, func() (byte, bool) {
+		if len(q2) == 0 {
+			return 0, false
+		}
+		b := q2[0]
+		q2 = q2[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := 0
+	p2.SetLocalShell(func(ctx context.Context) {
+		called++
+		if ctx.Err() != nil {
+			t.Errorf("shell ctx canceled before return: %v", ctx.Err())
+		}
+	})
+	frame, err = p2.Next(context.Background())
+	if err != nil || called != 1 || len(frame.Commands) != 0 {
+		t.Fatalf("local shell return got called=%d frame=%+v err=%v", called, frame, err)
+	}
+
+	// Ctrl-B still takes precedence over local shell when EnableBootSwitch is set.
+	f3 := serviceTest(t)
+	q3 := []byte{0x02, LocalShellTriggerByte}
+	p3, err := NewProgramSerialPlatform(f3.s, func() (byte, bool) {
+		if len(q3) == 0 {
+			return 0, false
+		}
+		b := q3[0]
+		q3 = q3[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p3.EnableBootSwitch()
+	v := f3.s.Status()
+	v.State = ProgramReady
+	f3.s.state.publish(v)
+	shellCalled := false
+	p3.SetLocalShell(func(context.Context) { shellCalled = true })
+	frame, err = p3.Next(context.Background())
+	if err != nil || shellCalled || !p3.BootSwitchRequested() || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("Ctrl-B precedence broken: shellCalled=%v switch=%v frame=%+v err=%v", shellCalled, p3.BootSwitchRequested(), frame, err)
+	}
+
+	// RequestReboot inside local shell cancels shellCtx and triggers CmdQuit.
+	f4 := serviceTest(t)
+	q4 := []byte{LocalShellTriggerByte}
+	p4, err := NewProgramSerialPlatform(f4.s, func() (byte, bool) {
+		if len(q4) == 0 {
+			return 0, false
+		}
+		b := q4[0]
+		q4 = q4[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = f4.s.Status()
+	v.State = ProgramReady
+	f4.s.state.publish(v)
+	canceled := false
+	p4.SetLocalShell(func(ctx context.Context) {
+		if !p4.RequestReboot() {
+			t.Errorf("RequestReboot returned false inside local shell")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			canceled = true
+		case <-time.After(time.Second):
+			t.Errorf("shellCtx was not canceled by RequestReboot")
+		}
+	})
+	frame, err = p4.Next(context.Background())
+	if err != nil || !canceled || !p4.RebootRequested() || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("local shell reboot got canceled=%v reboot=%v frame=%+v err=%v", canceled, p4.RebootRequested(), frame, err)
+	}
+}

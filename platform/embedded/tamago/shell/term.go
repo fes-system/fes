@@ -126,6 +126,9 @@ func (e *lineEditor) readLine(prompt string) (string, error) {
 		case 0x05: // Ctrl-E
 			cursor = len(line)
 			e.redrawLine(prompt, line, cursor)
+		case 0x0c: // Ctrl-L
+			e.writeString("\x1b[2J\x1b[H")
+			e.redrawLine(prompt, line, cursor)
 		case 0x15: // Ctrl-U
 			line = line[:0]
 			cursor = 0

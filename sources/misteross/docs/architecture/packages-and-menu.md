@@ -281,18 +281,3 @@ substitutes for path coverage. Earlier v1 receipts do not admit v2 exports.
 The collector selects physical enable pins by their full names because the
 compatibility query may also return a fitted duplicate. Correct collection
 does not admit any logical consumer beyond the two specifically reviewed names.
-
-`boards/de25nano/producers/export_static_persona.py --producer /absolute/qualified-build
---package /absolute/package.fcore --output /absolute/expansions` exports the
-selected `zx81_ram16k` persona; `--persona zx81_empty` selects the empty image.
-It requires the completed package producer's signoff and repeat projects,
-rechecks their source/output seals, all three whole-board timing reports and
-independent base/persona RBF equality, then binds the exact format5 package and
-its primary fitted root. Compile-only candidates and raw findings are refused.
-The two-member format2 `.tar` uses the existing expansion reader's canonical
-manifest and immutable payload bytes. Its sidecar retains the exporter source
-closure and both fits' timing evidence. Missing or mismatched static-review
-receipts block publication. This build-host command programs no hardware; target-side
-composition continues through the existing Go reader and two-image plan.
-The format5 package declares optional `fes.expansion.zx81-bus` 2.0 so the host
-can validate and import either persona through the normal expansion API.

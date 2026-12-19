@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2457,5 +2458,68 @@ func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
 	multiNext(t, p, "Select+Start during core returns to menu", tenfoot.CmdStop)
 	if _, err := c.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestProgramMultiInputLocalConsoleRouting(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
+	app := tenfoot.NewApp(client, 1280, 720, 40)
+	gotCh := make(chan byte, 16)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		var buf [16]byte
+		for {
+			n, err := rw.Read(buf[:])
+			if err != nil {
+				return 0
+			}
+			for _, c := range buf[:n] {
+				gotCh <- c
+			}
+		}
+	})
+
+	src := newFakeMultiSource()
+	cfg := multiTestConfig()
+	cfg.App = app
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm neutral state.
+	src.keys([8]byte{})
+	multiNext(t, p, "arm neutral")
+
+	// Ctrl+Alt+T (0x05, usage 0x17) opens the local console overlay.
+	src.keys([8]byte{0x05, 0, 0x17, 0, 0, 0, 0, 0})
+	multiNext(t, p, "Ctrl+Alt+T opens console")
+	if !app.ConsoleOpen() {
+		t.Fatal("expected Ctrl+Alt+T to open console")
+	}
+
+	// Pressing 'q' (usage 0x14) feeds raw byte 'q' instead of emitting CmdQuit.
+	src.keys([8]byte{0, 0, 0x14, 0, 0, 0, 0, 0})
+	frame, err := p.Next(context.Background())
+	if err != nil {
+		t.Fatalf("Next('q'): %v", err)
+	}
+	if len(frame.Commands) != 0 {
+		t.Fatalf("expected no Tenfoot commands while console is open, got %+v", frame.Commands)
+	}
+	select {
+	case ch := <-gotCh:
+		if ch != 'q' {
+			t.Fatalf("got byte %q, want 'q'", ch)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for 'q' in console")
+	}
+
+	// Escape (usage 0x29) closes the console overlay.
+	src.keys([8]byte{0, 0, 0x29, 0, 0, 0, 0, 0})
+	multiNext(t, p, "Escape closes console")
+	if app.ConsoleOpen() {
+		t.Fatal("expected Escape to close console")
 	}
 }

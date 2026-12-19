@@ -80,6 +80,13 @@ func (a *App) typeTextLocked(text string, now time.Time) {
 	if a.consumeAttractLocked(CmdNone, now) {
 		return
 	}
+	if a.console.open {
+		if a.console.io != nil {
+			a.console.scrollOffset = 0
+			a.console.io.feed([]byte(text))
+		}
+		return
+	}
 	if a.settingsOSKOpenLocked() {
 		a.settingsOSKField.Insert(text)
 		return

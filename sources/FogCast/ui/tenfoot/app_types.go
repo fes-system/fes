@@ -140,6 +140,7 @@ type Snapshot struct {
 	Preview             PreviewSnapshot
 	Theme               theme.Theme
 	DebugHUD            DebugHUDSnapshot
+	Console             ConsoleSnapshot
 	Room                RoomSnapshot
 	RoomPicker          RoomPickerSnapshot
 	Storage             FirmwarePickerSnapshot
