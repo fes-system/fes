@@ -1256,9 +1256,20 @@ matches `core-load`. JSON output is the public host session object (`id`,
 session fields). That replaces the earlier CLI launch `{status,content}`
 cached-launch envelope. A failed request does not open a new service or repeat
 the mutation. `fogcast health` and catalog commands (`scan`, `games`, `search`,
-and the other local library commands) still open the injected host service;
-agent health is not session readiness. The host service activates installed
-packages through the target described-package library endpoints.
+`favorite`, `unfavorite`, and `recents`) call the running host API when `--api`
+is passed (or when `FOGCAST_API` is set without `--config`), without opening a
+local `Service`. `scan` posts to `/api/v1/library/scan` and polls until
+finished; `games`, `search`, and `recents` read `/api/v1/games` with `grouped=0`
+(cursor paginated for `games` and `search`, limit 50 for `recents`); `favorite`
+and `unfavorite` send `PUT`/`DELETE /api/v1/library/favorites/{id}`; `health`
+reads `/api/v1/health` and exits non-zero if the target is unreachable or
+unready. Without `--api` or `FOGCAST_API`, or when `--config` is passed without
+`--api`, those commands open the injected local host service. Combining `--api`
+with `--config` fails with `BAD_REQUEST`, and local-only commands
+(`core-inspect`, `media-scan`, `facets-sync`) refuse `--api` with
+`UNSUPPORTED_OPERATION`. Agent health is not session readiness. The host service
+activates installed packages through the target described-package library
+endpoints.
 
 ### Development media upload
 
