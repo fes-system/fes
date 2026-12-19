@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type targetWireDev struct {
@@ -500,5 +503,174 @@ func TestControllableTargetServiceMenuOnlyStopCancelsPendingLaunch(t *testing.T)
 	}
 	if got := mockPort.fetches; got != 0 {
 		t.Fatalf("expected 0 core fetches after cancelled pending launch, got %d", got)
+	}
+}
+
+func TestControllableTargetServiceKitLeaseAndReboot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81 spec")
+	}
+	tapeData := []byte("zx81-tape-payload")
+	tapeReq := packagestore.TapeRequest{
+		Path:   "FES/TEST.P",
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(tapeData)),
+		Size:   int64(len(tapeData)),
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, 0, tapeReq, packagestore.TapeRequest{})
+	files[tapeReq.Path] = tapeData
+	for k, v := range files {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx81")
+	mockPort := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+	mockPort.mediaMin = cg.FesComputerZx81TapeMinBytes
+	mockPort.mediaMax = cg.FesDe25ComputerZx81TapeMaxBytes
+	mockPort.snapTag = uint16(cg.FesComputerZx81TapeLayoutTag)
+	mockPort.snapMajor = uint16(cg.FesComputerZx81TapeLayoutMajor)
+	mockPort.snapMinor = uint16(cg.FesComputerZx81TapeLayoutMinor)
+	r.f.cpu.port = mockPort
+
+	svc := r.f.s
+	svc.state.loader = loader
+	r.f.loader.boot.cpu = r.f.cpu
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	sharedStore, err := packagestore.New(r.f.files.files, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.state.store = sharedStore
+
+	sToC := make(chan []byte, 256)
+	cToS := make(chan []byte, 256)
+	const macSrv = "02:aa:00:00:02:01"
+	const macCli = "02:aa:00:00:02:02"
+	linkSrv, err := network.NewLink(nil, targetWireDev{in: cToS, out: sToC}, "192.0.2.10/24", macSrv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkCli, err := network.NewLink(nil, targetWireDev{in: sToC, out: cToS}, "192.0.2.20/24", macCli, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller, err := network.NewController(linkSrv, network.DMAControl{
+		Stop:  func(context.Context) error { return nil },
+		Start: func(context.Context) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+
+	backend, err := NewProgramBackend(svc, []ProgramEntry{
+		{ID: "zx81-demo", Title: "ZX81 Demo", Request: req},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linkCtx, linkCancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkSrv.Start(linkCtx) }()
+	go func() { defer wg.Done(); _ = linkCli.Start(linkCtx) }()
+	defer func() {
+		linkCancel()
+		wg.Wait()
+	}()
+
+	owner := svc.Status().Owner
+	var reboots atomic.Int32
+	cfg := agentapi.Provisioning{
+		TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f8",
+		Token:    "controller-secret",
+		Port:     8284,
+	}
+	agentSvc, err := backend.NewControllableTargetServiceWithOptions(agentapi.NewLinkEndpoint(linkSrv, macSrv), cfg, owner, testProgramBootID, TargetServiceOptions{
+		OnKitReboot: func() { reboots.Add(1) },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentSvc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stopCancel()
+		_ = agentSvc.Stop(stopCtx)
+	}()
+
+	httpCli, err := network.NewHTTPClient(linkCli, network.TransportConfig{
+		DialTimeout:           3 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpCli.CloseIdleConnections()
+
+	baseURL, _ := url.Parse("http://192.0.2.10:8284")
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "fogcast@test", "integration")
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
+
+	// 1. Launch via /v1/launch authorized by KitLease.
+	launchBody := fmt.Sprintf(`{"package_id":%q,"game_id":"zx81-demo"}`, req.PackageID)
+	lReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL.String()+"/v1/launch", strings.NewReader(launchBody))
+	lReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	lReq.Header.Set("Content-Type", "application/json")
+	if err := client.AuthorizeMutation(lReq); err != nil {
+		t.Fatalf("AuthorizeMutation: %v", err)
+	}
+	lResp, err := httpCli.Do(lReq)
+	if err != nil {
+		t.Fatalf("POST /v1/launch: %v", err)
+	}
+	_ = lResp.Body.Close()
+	if lResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/launch = %d, want 200", lResp.StatusCode)
+	}
+
+	// 2. While active, RebootKit is rejected (409 BUSY).
+	if err := client.RebootKit(ctx); err == nil {
+		t.Fatalf("expected RebootKit while active to fail")
+	}
+
+	// 3. Release triggers cleanup which stops the active core back to idle.
+	if err := lease.Close(ctx); err != nil {
+		t.Fatalf("lease.Close: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := client.Status(ctx); err == nil && st.State == protocol.StateIdle {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if st, err := client.Status(ctx); err != nil || st.State != protocol.StateIdle {
+		t.Fatalf("status after lease release = %+v err=%v, want idle", st, err)
+	}
+
+	// 4. Fresh lease can RebootKit when idle.
+	lease2 := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "fogcast@test", "reboot")
+	client2 := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease2)
+	defer func() { _ = lease2.Close(context.Background()) }()
+	if err := client2.RebootKit(ctx); err != nil {
+		t.Fatalf("RebootKit when idle: %v", err)
+	}
+	if reboots.Load() != 1 {
+		t.Fatalf("reboot callback count = %d, want 1", reboots.Load())
 	}
 }
