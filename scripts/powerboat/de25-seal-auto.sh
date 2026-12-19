@@ -43,17 +43,9 @@ PHASE=${DE25_SEAL_PHASE:-all}
 [[ "$PHASE" == preflight || "$PHASE" == fit || "$PHASE" == all ]] || { echo "invalid DE25_SEAL_PHASE: $PHASE" >&2; exit 2; }
 mkdir -p "$B/logs" "$B/package-out" "$Q/heartbeats"
 fail(){ echo "FAIL $*" > "$B/seal.result"; echo "FAIL $*" > "$B/core-build.result"; [[ "$KIND" == core || "$KIND" == de25-core ]] && echo "FAIL $*" > "$B/build.result"; exit 1; }
-# origin/main de25_seal_plan.py still writes 4 TSV columns (slug, src, model,
-# recipe core). The 5th column (per-model package core) exists only in local
-# commit 645de3305, which is not on GitHub. Accept 4-column rows so exact-head
-# seals keep working; enforce package-core admission only when it was emitted.
 valid_plan_row() {
   local src_root=$1
-  [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ && "$SRC" == boards/de25nano/producers/*.py && -f "$src_root/$SRC" ]] || return 1
-  if [ -n "${PACKAGE_CORE:-}" ]; then
-    [[ "$PACKAGE_CORE" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]] || return 1
-  fi
-  return 0
+  [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ && "$SRC" == boards/de25nano/producers/*.py && -f "$src_root/$SRC" && "${PACKAGE_CORE:-}" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]]
 }
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "full exact HEAD required"
 case "$SELECTION" in de25:?*) SELECT=${SELECTION#de25:} ;; *) fail "not a DE25 selection: $SELECTION" ;; esac
@@ -263,8 +255,7 @@ PY
     fail "producer $SRC ($SLUG) rc=$rc: $FINAL"
   fi
   # Admission is the producer's own summary and the exported package, not its exit code.
-  if [ -n "${PACKAGE_CORE:-}" ]; then
-    if ! python3 -I - "$OUT/build-summary.json" "$OUT/manifest.toml" "$HEAD" "$MODEL" "$PACKAGE_CORE" > "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
+  if ! python3 -I - "$OUT/build-summary.json" "$OUT/manifest.toml" "$HEAD" "$MODEL" "$PACKAGE_CORE" > "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
 import json, sys, tomllib
 from pathlib import Path
 summary = json.loads(Path(sys.argv[1]).read_text())
@@ -279,30 +270,13 @@ if 'core_id' in summary:
 assert (manifest.get('core') or {}).get('id') == package_core, 'exported manifest core id differs from plan'
 print('admitted', summary['build_id'], package_core)
 PY
-    then
-      fail "producer $SRC ($SLUG) rc=$rc: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
-    fi
-  else
-    if ! python3 -I - "$OUT/build-summary.json" "$HEAD" "$MODEL" > "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
-import json, sys
-from pathlib import Path
-summary = json.loads(Path(sys.argv[1]).read_text())
-head, model = sys.argv[2], sys.argv[3]
-assert summary.get('revision') == head, 'summary revision differs from exact head'
-assert str(summary.get('classification', '')).endswith('-package-candidate'), 'not a package candidate'
-assert summary.get('package_timing_admission') is True, 'package timing not admitted'
-assert model == '-' or summary.get('model') == model, 'summary model differs from plan'
-print('admitted', summary['build_id'])
-PY
-    then
-      fail "producer $SRC ($SLUG) rc=$rc: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
-    fi
+  then
+    fail "producer $SRC ($SLUG) rc=$rc: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
   fi
   mapfile -t FCORES < <(find "$PKG_OUT" -maxdepth 1 -type f -name '*.fcore')
   [ "${#FCORES[@]}" -eq 1 ] || fail "producer $SRC ($SLUG) rc=$rc: expected one .fcore, found ${#FCORES[@]}"
   F=${FCORES[0]}
-  if [ -n "${PACKAGE_CORE:-}" ]; then
-    if ! python3 -I - "$F" "$PACKAGE_CORE" >> "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
+  if ! python3 -I - "$F" "$PACKAGE_CORE" >> "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
 import sys, tarfile, tomllib
 package, expected = sys.argv[1], sys.argv[2]
 with tarfile.open(package, 'r') as archive:
@@ -312,9 +286,8 @@ with tarfile.open(package, 'r') as archive:
 assert (manifest.get('core') or {}).get('id') == expected, 'exported package core id differs from plan'
 print('package core', expected)
 PY
-    then
-      fail "producer $SRC ($SLUG) exported package core id: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
-    fi
+  then
+    fail "producer $SRC ($SLUG) exported package core id: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
   fi
   SHA=$(sha256sum "$F" | cut -d' ' -f1)
   RESULTS+=("DONE $F $SHA $SLUG")

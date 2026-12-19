@@ -9,9 +9,6 @@ HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_
 VENDOR=/data/fes-de25-1297-9b36e4729/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 SEAL_CAP=${DE25_SEAL_CAP:-27000}; WAIT_CAP=${DE25_SEAL_WAIT_CAP:-2400}; WAIT_SLEEP=${DE25_SEAL_WAIT_SLEEP:-30}
 SSH=(ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
-LOCK_3090=${DE25_LOCK_3090:-/tmp/lander-quartus-3090.lock}
-LOCK_POWERBOAT=${DE25_LOCK_POWERBOAT:-/tmp/lander-quartus-powerboat-pro.lock}
-SHARED_LOCK=${DE25_SHARED_LOCK:-/home/deano/fes-hil/locks/lander-sharedhost.lock}
 export QUARTUS_PRO VENDOR SEAL_CAP Q PR H SELECTION K LOCAL_REPO REMOTE_REPO
 mkdir -p "$B/logs" "$B/package-out"
 fail(){ echo "FAIL $1" > "$B/seal.result"; echo "FAIL $1" > "$B/core-build.result"; [[ "$K" == core || "$K" == de25-core ]] && echo "FAIL $1" > "$B/build.result"; finish_record FAIL "$1"; exit 1; }
@@ -97,45 +94,47 @@ copy_runner(){ local h=$1
     rsync -a "$Q/de25-seal-auto.sh" "$h:$RW/hilq/de25-seal-auto.sh" </dev/null
   else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
 }
-acquire_and_fit(){ local h=$1 rc output acquired QH WH BH
+acquire_and_fit(){ local h=$1 rc output QH WH BH
   grep -q '"lock_wait_start"' "$B/job-record.json" 2>/dev/null || record_event lock_wait_start "$(stamp)"
   if [[ "$h" == "$HOST" ]]; then QH="$RW/hilq"; WH="$RW/hilq/builds/$PR-${H:0:8}/wt-seal"; BH="$RB"
   else QH="$Q"; WH="$Q/builds/$PR-${H:0:8}/wt-seal"; BH="$B"; fi
   local OUTER=$(( SEAL_CAP + WAIT_CAP + 180 ))
   local CAP_MIN=$(( (SEAL_CAP + WAIT_CAP) / 60 + 1 ))
-  # Preferred path: the exact head's quartus_jobs.py run takes the host's
-  # Quartus Pro lease slot with admission, memory booking, stage tracking,
-  # subreaper and time cap; producers inherit that lease (ancestor slot).
-  local LEASED=0
+  # The exact head's quartus_jobs.py run takes the host's Quartus Pro lease
+  # slot with admission, memory booking, stage tracking, subreaper and time cap;
+  # producers inherit that lease (ancestor slot).
   if [[ "$h" == "$HOST" ]]; then
-    "${SSH[@]}" "$h" "test -f '$WH/sources/misteross/scripts/quartus_jobs.py'" 2>/dev/null && LEASED=1
+    "${SSH[@]}" "$h" "test -f '$WH/sources/misteross/scripts/quartus_jobs.py'" 2>/dev/null || {
+      rc=$?
+      [ "$rc" -eq 255 ] && return 75
+      fail "unsupported exact head $H on $h: missing sources/misteross/scripts/quartus_jobs.py"
+    }
+    "${SSH[@]}" "$h" "mkdir -p '$BH/quartus-lease'" 2>/dev/null || true
+    output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
   else
-    [ -f "$WH/sources/misteross/scripts/quartus_jobs.py" ] && LEASED=1
-  fi
-  if [ "$LEASED" = 1 ]; then
-    if [[ "$h" == "$HOST" ]]; then
-      "${SSH[@]}" "$h" "mkdir -p '$BH/quartus-lease'" 2>/dev/null || true
-      output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
-    else
-      mkdir -p "$BH/quartus-lease"
-      output=$( (cd "$WH/sources/misteross" && timeout --signal=TERM --kill-after=60 "$OUTER" env QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$QH" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR="$BH/quartus-lease" python3 scripts/quartus_jobs.py run --edition pro --label "de25-seal-$PR-${H:0:8}" --cap-minutes "$CAP_MIN" -- bash "$QH/de25-seal-auto.sh" "$PR" "$H" "$SELECTION" "$K") 2>&1); rc=$?
-    fi
-  else
-    echo "de25-seal-remote: $h exact head has no scripts/quartus_jobs.py; falling back to raw flock lease slot" >&2
-    if [[ "$h" == "$HOST" ]]; then
-    output=$("${SSH[@]}" "$h" "cd '$RW/hilq' && timeout --signal=TERM --kill-after=60 '$SEAL_CAP' flock -n -E 75 '$LOCK_3090' bash -c 'mem=\$(awk \"/^MemAvailable:/ {print \\\$2}\" /proc/meminfo); [ \"\$mem\" -ge 10485760 ] || exit 75; echo LOCK_ACQUIRED \$(date -Is); env QUARTUS_ROOTDIR=\"$QUARTUS_PRO\" FES_DE25_VENDOR_ARCHIVE=\"$VENDOR\" SEAL_Q=\"$RW/hilq\" SEAL_R=\"$REMOTE_REPO\" SEAL_TOOLROOT=\"$RW/toolchains\" DE25_SEAL_PHASE=fit bash ./de25-seal-auto.sh \"$PR\" \"$H\" \"$SELECTION\" \"$K\"'" 2>&1); rc=$?
-    else
-    output=$( (timeout --signal=TERM --kill-after=60 "$SEAL_CAP" flock -n -E 75 "$LOCK_POWERBOAT" bash -c 'mem=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo); [ "$mem" -ge 10485760 ] || exit 75; echo LOCK_ACQUIRED $(date -Is); QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$Q" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE=fit bash "$Q/de25-seal-auto.sh" "$PR" "$H" "$SELECTION" "$K"') 2>&1); rc=$?
-    fi
+    [ -f "$WH/sources/misteross/scripts/quartus_jobs.py" ] || \
+      fail "unsupported exact head $H on $h: missing sources/misteross/scripts/quartus_jobs.py"
+    mkdir -p "$BH/quartus-lease"
+    output=$( (cd "$WH/sources/misteross" && timeout --signal=TERM --kill-after=60 "$OUTER" env QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$QH" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR="$BH/quartus-lease" python3 scripts/quartus_jobs.py run --edition pro --label "de25-seal-$PR-${H:0:8}" --cap-minutes "$CAP_MIN" -- bash "$QH/de25-seal-auto.sh" "$PR" "$H" "$SELECTION" "$K") 2>&1); rc=$?
   fi
   [ "$rc" -eq 75 ] && return 75
   if [ "$rc" -eq 124 ] && grep -q 'nothing was started' <<<"$output"; then
     return 75
   fi
-  acquired=$(sed -n 's/^LOCK_ACQUIRED //p' <<<"$output" | head -n1)
-  [ "$rc" -eq 0 ] && record_event lock_acquired "$( [ -n "$acquired" ] && echo "$acquired" || stamp)"
+  [ "$rc" -eq 0 ] && record_event lock_acquired "$(stamp)"
   [ "$rc" -ne 0 ] && printf '%s\n' "$output" >&2
   return "$rc"
+}
+has_license_119013(){ local h=$1 result=$2 dir=$3 pattern='Error (119013): Current license file does not support the A5EB013BB23BE4SCS device' f
+  [[ "$result" == *"$pattern"* ]] && return 0
+  if [[ "$h" == "$HOST" ]]; then
+    grep -RFqs "$pattern" "$dir" 2>/dev/null && return 0
+  else
+    for f in "$dir"/de25-quartus-*.log "$dir"/retained-compile.log; do
+      [ -f "$f" ] && grep -Fqs "$pattern" "$f" && return 0
+    done
+  fi
+  return 1
 }
 
 DEADLINE=$(( $(date +%s) + WAIT_CAP )); ATTEMPTED_LICENSE_HOST=""; LICENSE_RETRIED=0
@@ -176,21 +175,29 @@ PY
         fi
         r=$("${SSH[@]}" "$h" "cat '$RB/seal.result'" 2>/dev/null)
         license_log_dir="$B/logs/remote"
+        rm -f "$B/logs/remote/retained-compile.log"
         # Lander 2026-12-03 (fes#2536): the 119013 line lives only in the retained compile.log named in seal.result; copy it so the other-host license retry can see it.
         retained=$(printf %s "$r" | grep -o "retained [^ ]*compile[.]log" | head -n1 | cut -d" " -f2)
         [ -z "$retained" ] || rsync -a "$h:$retained" "$B/logs/remote/retained-compile.log" </dev/null 2>/dev/null || true
       else
         r=$(cat "$B/seal.result" 2>/dev/null || true)
         license_log_dir="$B/logs"
+        rm -f "$B/logs/retained-compile.log"
         retained=$(printf %s "$r" | grep -o "retained [^ ]*compile[.]log" | head -n1 | cut -d" " -f2)
         [ -z "$retained" ] || [ ! -f "$retained" ] || cp -p "$retained" "$B/logs/retained-compile.log" 2>/dev/null || true
       fi
-      if [[ "$r" == *"Error (119013): Current license file does not support the A5EB013BB23BE4SCS device"* ]] || { [[ "$h" == "$HOST" ]] && grep -Rqs 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device' "$license_log_dir" 2>/dev/null; } || { [[ "$h" != "$HOST" ]] && grep -qs 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device' "$license_log_dir"/de25-quartus-*.log 2>/dev/null; }; then
+      if [[ "$r" != DONE* ]] && has_license_119013 "$h" "$r" "$license_log_dir"; then
         other=$HOST; [[ "$h" == "$HOST" ]] && other=powerboat
         if [ "$LICENSE_RETRIED" = 1 ] || [ "${PROBE_OK[$other]:-0}" != 1 ]; then
           fail "DE25 Quartus Pro license rejected on $h (119013); no eligible untried host"
         fi
         echo "DE25 Pro license rejected on $h; retrying once on the other eligible host" | tee -a "$B/logs/seal.log"
+        if [[ "$h" != "$HOST" ]]; then
+          cp "$B/seal.result" "$B/logs/local-pro-license-failure.result" 2>/dev/null || true
+          echo RUNNING > "$B/seal.result"
+          rm -f "$B/core-build.result"
+          [[ "$K" != core && "$K" != de25-core ]] || rm -f "$B/build.result"
+        fi
         ATTEMPTED_LICENSE_HOST=$h; LICENSE_RETRIED=1; continue
       fi
       [ "$frc" -eq 0 ] || fail "DE25 Quartus Pro build failed on $h (rc=$frc): $(printf '%s' "${r:-no seal.result}" | head -n1)"
