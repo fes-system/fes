@@ -4088,7 +4088,10 @@ The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A core with no
-library entry yet falls back to its kit row; a kit row that needs firmware
+library entry yet falls back to its kit row; while the host answers the
+hardware read, a `fes.computer` kit row blocked only by "Needs host media
+delivery" (such as the DE25 ZX81's writable tape) counts as ready, since the
+host delivers that media once the system view sets up its entry. A kit row that needs firmware
 counts as ready when `GET /api/v1/library/hardware` lists the core under
 `built_in_firmware` (bundled or catalog firmware that fits its installed
 package, from the host's bundled-firmware list), as on a new kit straight after
