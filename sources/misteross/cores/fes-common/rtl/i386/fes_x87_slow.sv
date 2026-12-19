@@ -71,43 +71,43 @@ module fes_x87_slow (
         setup_result.slot = req.slot;
         setup_result.pc = req.pc;
         setup_result.rc = req.rc;
-        setup_result.sign = req.a[79] ^ ((req.op == OP_SQRT) ? 1'b0 : req.b[79]);
-        setup_result.flags[1] = is_denormal(req.a) ||
-                           ((req.op != OP_SQRT) && is_denormal(req.b));
+        setup_result.sign = a.sign ^ ((req.op == OP_SQRT) ? 1'b0 : b.sign);
+        setup_result.flags[1] = a.is_denormal ||
+                           ((req.op != OP_SQRT) && b.is_denormal);
         setup_result.exponent = a.exponent - b.exponent + 18'sd16383;
         special_case = 1'b1;
         setup_result.special = 1'b1;
 
-        if (is_unsupported(req.a) ||
-            ((req.op != OP_SQRT) && is_unsupported(req.b))) begin
+        if (a.is_unsupported ||
+            ((req.op != OP_SQRT) && b.is_unsupported)) begin
             setup_result.value = 80'hffffc000000000000000;
             setup_result.flags = 6'b000001;
-        end else if (is_nan(req.a) ||
-                     ((req.op != OP_SQRT) && is_nan(req.b))) begin
-            setup_result.value = nan_value(req.a, (req.op == OP_SQRT) ? req.a : req.b);
-            setup_result.flags[0] = is_snan(req.a) ||
-                                ((req.op != OP_SQRT) && is_snan(req.b));
+        end else if (a.is_nan ||
+                     ((req.op != OP_SQRT) && b.is_nan)) begin
+            setup_result.value = nan_value_u(a, (req.op == OP_SQRT) ? a : b);
+            setup_result.flags[0] = is_snan_u(a) ||
+                                ((req.op != OP_SQRT) && is_snan_u(b));
             setup_result.flags[1] = 1'b0;
         end else if (req.op == OP_SQRT) begin
-            if (req.a[79] && !is_zero(req.a)) begin
+            if (a.sign && !a.is_zero) begin
                 setup_result.value = 80'hffffc000000000000000;
                 setup_result.flags = 6'b000001;
-            end else if (is_inf(req.a) || is_zero(req.a)) begin
-                setup_result.value = req.a;
+            end else if (a.is_inf || a.is_zero) begin
+                setup_result.value = {a.sign, a.is_inf ? 15'h7fff : 15'd0, a.significand};
             end else begin
                 special_case = 1'b0;
                 setup_result.special = 1'b0;
             end
-        end else if ((is_zero(req.a) && is_zero(req.b)) ||
-                     (is_inf(req.a) && is_inf(req.b))) begin
+        end else if ((a.is_zero && b.is_zero) ||
+                     (a.is_inf && b.is_inf)) begin
             setup_result.value = 80'hffffc000000000000000;
             setup_result.flags = 6'b000001;
-        end else if (is_inf(req.a)) begin
+        end else if (a.is_inf) begin
             setup_result.value = {setup_result.sign, 15'h7fff, 64'h8000000000000000};
-        end else if (is_zero(req.b)) begin
+        end else if (b.is_zero) begin
             setup_result.value = {setup_result.sign, 15'h7fff, 64'h8000000000000000};
             setup_result.flags = 6'b000100;
-        end else if (is_zero(req.a) || is_inf(req.b)) begin
+        end else if (a.is_zero || b.is_inf) begin
             setup_result.value = {setup_result.sign, 79'd0};
         end else begin
             special_case = 1'b0;
