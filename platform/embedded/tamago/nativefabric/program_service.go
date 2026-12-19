@@ -140,6 +140,10 @@ type programService struct {
 	prShellSession        *prshell.Session
 	prShellPresentFrame   func(context.Context, *stdimage.RGBA) error
 	prShellActive         bool
+	prShellRunning        bool
+	prShellGen            uint64
+	prShellDesc           corepackage.Descriptor
+	prShellCaps           uint32
 	prShellBusy           atomic.Bool
 	prShellPackageID      string
 	prShellLoadingPkgID   string
