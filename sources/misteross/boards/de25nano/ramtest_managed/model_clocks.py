@@ -34,9 +34,8 @@ run time through the PLL's HVIO reconfiguration bus, which its IP enables
 (gui_en_hvio_reconf) and the board top wires to the tester (pll_outputs). Its
 "sweep" holds phase_steps, the phase steps per clock (8 per VCO period: 8 x
 the capture output's C counter), and clock_min and clock_max, the whole clocks
-after a READ that the sample may start in. pll_ip_sha256 and parent_sha256
-are None until the model's IP and parent are generated and reviewed; the
-board flow refuses such a model.
+after a READ that the sample may start in. parent_sha256 is None until the
+model's parent is generated and reviewed; the board flow refuses such a model.
 
 ramtest_managed/build.py, scanout/audio_reference.py and
 scripts/sim_fes_sdram.py read this file, which is in the RAM tester's source
@@ -57,10 +56,10 @@ SWEEP_PLL_OUTPUTS = (PLL_OUTPUTS + " .core_avl_clk(machine_clk), .core_avl_addre
                      " .core_avl_write(machine_pll_avl_write), .core_avl_writedata(machine_pll_avl_writedata),")
 
 
-def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, name):
+def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):
     return {"hz": hz, "mhz": mhz, "clk_ps": clk_ps, "cas": cas, "capture_ps": 0,
             "sweep": {"phase_steps": phase_steps, "clock_min": cas, "clock_max": cas + 2},
-            "audio_mhz": audio_mhz, "pll_ip": f"machine_pll_{name}.ip", "pll_ip_sha256": None,
+            "audio_mhz": audio_mhz, "pll_ip": f"machine_pll_{pll}.ip", "pll_ip_sha256": pll_sha256,
             "pll_outputs": SWEEP_PLL_OUTPUTS, "parent_sha256": None}
 
 
@@ -94,10 +93,17 @@ MODEL_CLOCKS = {
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
     # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6 at the rates
-    # its data sheet allows): 100 MHz at CAS 2 and 3, and 133, 150 and 166 MHz at CAS 3.
-    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100c2"),
-    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100c3"),
-    "sweep133c3": sweep_model(133333333, "133.333333", 7500, 3, 160, "12.288786", "sweep133c3"),
-    "sweep150c3": sweep_model(150000000, "150.0", 6666, 3, 160, "12.295082", "sweep150c3"),
-    "sweep166c3": sweep_model(166666666, "166.666666", 6000, 3, 144, "12.295082", "sweep166c3"),
+    # its data sheet allows): 100 MHz at CAS 2 and 3, and 133, 150 and 166 MHz at
+    # CAS 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz (2666.667 at 133 MHz);
+    # output 2's C counter 30, 20, 20 and 18; the two 100 MHz models share one IP.
+    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
+                              "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
+    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
+                              "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
+    "sweep133c3": sweep_model(133333333, "133.333333", 7500, 3, 160, "12.288786", "sweep133c3",
+                              "891881b155cfd1d9f5953097d990b9eefd3d42d28fc086fbbd434ee5a94204da"),
+    "sweep150c3": sweep_model(150000000, "150.0", 6666, 3, 160, "12.295082", "sweep150c3",
+                              "0187f8e35b8e460baf7a8857316e0947684c3e16ef264500c6534bb61eb42d9d"),
+    "sweep166c3": sweep_model(166666666, "166.666666", 6000, 3, 144, "12.295082", "sweep166c3",
+                              "993a73e1fa35575c2253ee3559f29a3d921be50daa0f15b67495d8b03d1db43a"),
 }

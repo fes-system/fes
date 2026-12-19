@@ -259,6 +259,7 @@ RULES = [
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v', 'overlay', 'core:ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v', 'overlay', 'core:de25-ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_sweep.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),
