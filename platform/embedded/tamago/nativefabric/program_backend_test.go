@@ -296,3 +296,18 @@ func TestProgramBackendReadsRemainAvailableDuringMutation(t *testing.T) {
 		t.Fatal("cached request touched firmware or SD")
 	}
 }
+
+func TestProgramBackendStopSession(t *testing.T) {
+	f, b, c := backendFixture(t)
+	ctx := context.Background()
+	res, err := c.Launch(ctx, "native-0")
+	if err != nil || res.State != "active" {
+		t.Fatalf("launch: %+v %v", res, err)
+	}
+	if err := b.StopSession(ctx); err != nil {
+		t.Fatalf("StopSession: %v", err)
+	}
+	if f.s.Status().State != ProgramReady {
+		t.Fatalf("expected ProgramReady after StopSession, got %v", f.s.Status().State)
+	}
+}

@@ -31,7 +31,7 @@ quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seed
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "f4e5e76fcfdb38296f3782e3b467e351f9269989"
+commit = "0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -39,7 +39,7 @@ release_scope = "held-back"
 core_id = "mister.nes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NES_MiSTer"
-commit = "37483eb2d6c1eecbbedb3c7e0bbc53ebcd2e6fa3"
+commit = "39dbc763cff1681581b362ae82d66a59d9d82afe"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -47,6 +47,6 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "9e6c5d370069d89ce24a6225ccdefde3d0231efe"
+commit = "9710f1a6776158473f737e359965a8de924a30a7"
 boards = ["de25-nano"]
 release_scope = "held-back"

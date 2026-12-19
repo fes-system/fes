@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The DE25 SDRAM timing in RTL matches the cited part table (#2451 S3).
 
-fes_sdram_de25's defaults are the de25-board composite. The RTL cannot read
-parts.toml, so this keeps the copies equal, and checks the managed RAM
-tester's machine clock against the composite's CAS 2 minimum period and the
-PHY's rounded-down period.
+fes_sdram_de25's defaults are parts.toml's de25-board entry, the fitted
+IS42VM16320G-6. The RTL cannot read parts.toml, so this keeps the copies
+equal, and checks each managed RAM tester model's machine clock against the
+part's minimum period at its CAS latency, the PHY's rounded-down period, and
+the tester's read window against the part's.
 """
 import importlib.util
 import re
@@ -34,7 +35,7 @@ class FesSdramDe25Test(unittest.TestCase):
     def setUp(self):
         self.parts, self.boards = load_parts()
 
-    def test_phy_defaults_are_the_board_composite(self):
+    def test_phy_defaults_are_the_boards_part(self):
         text = PHY.read_text()
         part = self.parts["de25-board"]
         for name, key in TIMES.items():
@@ -53,7 +54,7 @@ class FesSdramDe25Test(unittest.TestCase):
         emrs = part["emrs"]
         self.assertIn(f".EMRS(1), .EMRS_BA(2'b{emrs['ba']:02b}), .EMRS_VALUE(13'd{emrs['value']})", text)
 
-    def test_every_tester_model_is_inside_the_composite(self):
+    def test_every_tester_model_is_inside_the_part(self):
         """Each RAM tester model's rate admits its CAS latency, its machine clock is the controller's
         period, and its power-up wait meets the part's."""
         part = self.parts["de25-board"]
@@ -70,6 +71,8 @@ class FesSdramDe25Test(unittest.TestCase):
                 constraints = RAMTEST.sdram_constraints(model).decode()
                 self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)
                 self.assertIn(f"-setup -end {timing['setup_multicycle']} ", constraints)
+        self.assertEqual({int(cl): (part["t_ac_ps"][cl], part["t_oh_ps"]) for cl in part["t_ac_ps"]},
+                         RAMTEST.READ_WINDOW_PS)
         tester = TESTER.read_text()
         self.assertIn(".CLK_PS(SDRAM_CLK_PS), .CAS(SDRAM_CAS)", tester)
         self.assertIn(".READ_SAMPLE_PS(SDRAM_READ_SAMPLE_PS), .CAPTURE_PS(SDRAM_CAPTURE_PS)", tester)

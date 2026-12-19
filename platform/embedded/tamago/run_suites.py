@@ -661,6 +661,14 @@ def run_tenfoot_program(ctx):
                 for cmd, marker in (
                     (b"uname\r", "FES-TamaGo "),
                     (b"ls /FES\r", "BOOT.JSON"),
+                    (b"fsck fat\r", "FAT32 (/):"),
+                    (b"find /FES -name \"*.JSON\"\r", "/FES/BOOT.JSON"),
+                    (b"grep -i input /FES/BOOT.JSON\r", "input"),
+                    (b"du -s /FES\r", "/FES"),
+                    (b"screenshot /FES/QSHOT.PNG\r", "saved /FES/QSHOT.PNG"),
+                    (b"hexdump -n 8 /FES/QSHOT.PNG\r", "89 50 4e 47"),
+                    (b"rm /FES/QSHOT.PNG\r", "local@"),
+                    (b"sync\r", "synced"),
                     (b"echo LOCAL_SHELL_OK\r", "LOCAL_SHELL_OK"),
                     (b"exit\r", "FES_LOCAL_SHELL_EXIT"),
                 ):

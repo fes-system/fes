@@ -105,6 +105,11 @@ def safe_relative(path):
     for part in PurePosixPath(path).parts:
         if part in ("", "."):
             continue
+        if part == ".." and parts:
+            # A qip_path join such as rtl/jt12/target/quartus/../../hdl/jt10.v
+            # stays inside the repository: resolve it as Quartus does.
+            parts.pop()
+            continue
         if part == ".." or part.startswith("/") or "\\" in part:
             raise LicenceError(f"compiled path {path} leaves the repository")
         parts.append(part)

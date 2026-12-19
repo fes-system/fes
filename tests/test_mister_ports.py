@@ -163,6 +163,11 @@ class LicenceScanTest(unittest.TestCase):
             write_tree(tmp, port_files())
             self.assertEqual(port_licenses.compiled_files(tmp, "NES"),
                              ["NES.sv", "rtl/nes.v", "rtl/ppu.sv", "rtl/t65/T65.vhd"])
+            write_tree(tmp, {"files.qip": "set_global_assignment -name QIP_FILE rtl/jt/syn/jt.qip\n",
+                             "rtl/jt/syn/jt.qip": "set_global_assignment -name VERILOG_FILE "
+                                                  "[file join $::quartus(qip_path) ../hdl/jt.v ]\n",
+                             "rtl/jt/hdl/jt.v": "module jt; endmodule\n"})
+            self.assertEqual(port_licenses.compiled_files(tmp, "NES"), ["NES.sv", "rtl/jt/hdl/jt.v"])
             write_tree(tmp, {"files.qip": "set_global_assignment -name VERILOG_FILE ../outside.v\n"})
             with self.assertRaises(port_licenses.LicenceError):
                 port_licenses.compiled_files(tmp, "NES")
