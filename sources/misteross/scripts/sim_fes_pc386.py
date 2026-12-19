@@ -399,7 +399,8 @@ PLANE_RTL = PRESENTER_RTL + (
 VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'modey', 'modey-flip',
              'modey-split', 'modey-fade', 'mode12', 'final')
 # sim/vbe_test.asm's pictures and the checks it makes itself.
-VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
+VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual',
+             'vbe-15bpp', 'vbe-16bpp', 'final')
 VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 

@@ -81,18 +81,28 @@ oem:     db 'FES Super VGA 1.00',0
 vendor:  db 'FES Project',0
 product: db 'FES VGA 2 MiB',0
 version: db '1.00',0
-numbers: dw 0x100,0x101,0x103,0x150,0x151,0xffff
-; X, Y, extra complete pages, character height.
+numbers: dw 0x100,0x101,0x103,0x150,0x151,0x10d,0x110,0x113,0x152,0x154,0x10e,0x111,0x114,0x153,0x155,0xffff
+; X, Y, BPP, bytes/pixel, character height, extra complete pages (8 bytes/entry).
 geometry:
-%macro display 3
+%macro display 4
     dw %1,%2
-    db (BLOCKS*65536)/(%1*%2)-1,%3
+    db %3,((%3+7)/8),%4,(BLOCKS*65536)/(%1*%2*((%3+7)/8))-1
 %endmacro
-    display 640,400,16
-    display 640,480,16
-    display 800,600,16
-    display 320,200,8
-    display 320,240,8
+    display 640,400,8,16
+    display 640,480,8,16
+    display 800,600,8,16
+    display 320,200,8,8
+    display 320,240,8,8
+    display 320,200,15,8
+    display 640,480,15,16
+    display 800,600,15,16
+    display 320,240,15,8
+    display 640,400,15,16
+    display 320,200,16,8
+    display 640,480,16,16
+    display 800,600,16,16
+    display 320,240,16,8
+    display 640,400,16,16
 
 find_mode:
     and ax,0x3fff
@@ -106,7 +116,7 @@ find_mode:
     stc
     ret
 .match:
-    imul si,3
+    shl si,2
     add si,geometry
     clc
     ret
@@ -136,18 +146,46 @@ mode_info:
     mov word [es:di+12],bank_far
     mov [es:di+14],cs
     mov ax,[cs:si]
-    mov [es:di+16],ax
     mov [es:di+18],ax
+    cmp byte [cs:si+5],2
+    jne .pitch_ok
+    shl ax,1
+.pitch_ok:
+    mov [es:di+16],ax
     mov ax,[cs:si+2]
     mov [es:di+20],ax
     mov byte [es:di+22],8
-    mov al,[cs:si+5]
+    mov al,[cs:si+6]
     mov [es:di+23],al
-    mov dword [es:di+24],0x04010801  ; 1 plane, 8bpp, 1 bank, packed
-    mov byte [es:di+28],64
+    mov byte [es:di+24],1            ; 1 plane
     mov al,[cs:si+4]
+    mov [es:di+25],al                ; bpp
+    mov byte [es:di+26],1            ; 1 bank
+    mov byte [es:di+27],4            ; packed pixel (8 bpp)
+    cmp al,8
+    je .model_ok
+    mov byte [es:di+27],6            ; direct color (15/16 bpp)
+.model_ok:
+    mov byte [es:di+28],64
+    mov al,[cs:si+7]
     mov [es:di+29],al
     mov byte [es:di+30],1
+    mov al,[cs:si+4]
+    cmp al,15
+    je .mask15
+    cmp al,16
+    jne .mask_done
+    mov word [es:di+31],0x0b05       ; Red:   5 @ 11
+    mov word [es:di+33],0x0506       ; Green: 6 @ 5
+    mov word [es:di+35],0x0005       ; Blue:  5 @ 0
+    mov word [es:di+37],0x0000       ; Rsvd:  0 @ 0
+    jmp .mask_done
+.mask15:
+    mov word [es:di+31],0x0a05       ; Red:   5 @ 10
+    mov word [es:di+33],0x0505       ; Green: 5 @ 5
+    mov word [es:di+35],0x0005       ; Blue:  5 @ 0
+    mov word [es:di+37],0x0f01       ; Rsvd:  1 @ 15
+.mask_done:
     jmp vbe_ok
 
 vbe_set:
@@ -177,7 +215,7 @@ vbe_set:
     mov ax,[cs:si]
     shr ax,3
     mov [COLS],ax
-    movzx cx,byte [cs:si+5]
+    movzx cx,byte [cs:si+6]
     mov [HEIGHT],cx
     mov ax,[cs:si+2]
     xor dx,dx
@@ -190,7 +228,9 @@ vbe_set:
     call disable_dispi
     write_reg 1,[cs:si]
     write_reg 2,[cs:si+2]
-    write_reg 3,8
+    movzx bx,byte [cs:si+4]
+    mov ax,3
+    call dispi_write
     mov bx,[VBE_MODE]
     shr bx,8
     and bx,0xc0                      ; linear and no-clear
@@ -227,39 +267,69 @@ bank:
     jmp vbe_ok
 
 pitch:
+    read_reg 3
+    xor si,si                        ; SI = log2(bytes_per_pixel): 0 for 8 bpp, 1 for 15/16 bpp
+    cmp ax,8
+    je .pitch_shift_ok
+    inc si
+.pitch_shift_ok:
     cmp bl,3
     je .maximum
     cmp bl,1
     je .get
-    test bl,0xfd                     ; set pixels or bytes
+    test bl,0xfd                     ; set pixels (0) or bytes (2)
     jnz vbe_fail
+    cmp bl,2
+    jne .pitch_px
+    test si,si
+    jz .pitch_px
+    movzx eax,cx
+    inc eax
+    shr eax,1
+    cmp eax,0xffff
+    ja vbe_fail
+    mov cx,ax
+.pitch_px:
     read_reg 1
     cmp cx,ax
     jb vbe_fail
     read_reg 2
-    mul cx
-    cmp dx,BLOCKS
+    movzx eax,ax
+    movzx edx,cx
+    mul edx
+    push cx
+    mov cx,si
+    shl eax,cl
+    pop cx
+    cmp eax,BLOCKS*65536
     ja vbe_fail
-    jb .set
-    test ax,ax
-    jnz vbe_fail
-.set:
     write_reg 6,cx
 .get:
     read_reg 7
     mov rDX,ax
     read_reg 6
 .width:
-    mov rBX,ax
     mov rCX,ax
+    push cx
+    mov cx,si
+    shl ax,cl
+    pop cx
+    mov rBX,ax
     jmp vbe_ok
 .maximum:
     read_reg 2
     mov rDX,ax
-    mov cx,ax
-    mov dx,BLOCKS
-    xor ax,ax
-    div cx
+    movzx ecx,ax
+    mov eax,BLOCKS*65536
+    push cx
+    mov cx,si
+    shr eax,cl
+    pop cx
+    xor edx,edx
+    div ecx
+    cmp eax,0xffff
+    jbe .width
+    mov ax,0xffff
     jmp .width
 
 display_start:
@@ -311,6 +381,9 @@ retrace:
     ret
 
 dac_width:
+    read_reg 3
+    cmp ax,8
+    jne vbe_fail
     read_reg 4
     cmp bl,1
     je .get
