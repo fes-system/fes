@@ -155,11 +155,37 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, open Open
 	if err := ctx.Err(); err != nil {
 		return writeFailure(*jsonOutput, stdout, stderr, err)
 	}
+	configSpecified := false
+	apiSpecified := false
+	flags.Visit(func(selected *flag.Flag) {
+		configSpecified = configSpecified || selected.Name == "config"
+		apiSpecified = apiSpecified || selected.Name == "api"
+	})
+	if apiSpecified && configSpecified {
+		return writeFailure(*jsonOutput, stdout, stderr, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "cannot combine --api and --config", Phase: "request"})
+	}
+	var explicitOrigin string
+	if apiSpecified {
+		var err error
+		explicitOrigin, err = validateCoreAPIOrigin(*apiOrigin)
+		if err != nil {
+			return writeFailure(*jsonOutput, stdout, stderr, err)
+		}
+	}
 	if commandArgs[0] == "core-inspect" {
+		if apiSpecified {
+			return writeFailure(*jsonOutput, stdout, stderr, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core-inspect does not use --api", Phase: "request"})
+		}
 		return writeResult(*jsonOutput, stdout, stderr, inspectCore(commandArgs[1]))
 	}
+	resolveAPIOrigin := func() (string, error) {
+		if apiSpecified {
+			return explicitOrigin, nil
+		}
+		return coreAPIOrigin(*apiOrigin)
+	}
 	if commandArgs[0] == "core-load" || commandArgs[0] == "core-media" {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
@@ -170,44 +196,53 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, open Open
 	}
 
 	if coreLibraryCommand(commandArgs[0]) {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
 		return writeResult(*jsonOutput, stdout, stderr, runCoreLibraryCommand(ctx, origin, commandArgs))
 	}
 	if commandArgs[0] == "launch" || commandArgs[0] == "status" || commandArgs[0] == "stop" {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
 		return writeResult(*jsonOutput, stdout, stderr, runHostSessionCommand(ctx, origin, commandArgs))
 	}
 	if commandArgs[0] == "recording" {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
 		return writeResult(*jsonOutput, stdout, stderr, recordingThroughHostAPI(ctx, origin, commandArgs[1:]))
 	}
 	if commandArgs[0] == "mouse" {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
 		return writeResult(*jsonOutput, stdout, stderr, mouseThroughHostAPI(ctx, origin, commandArgs))
 	}
 	if liveMediaCommand(commandArgs[0]) {
-		origin, err := coreAPIOrigin(*apiOrigin)
+		origin, err := resolveAPIOrigin()
 		if err != nil {
 			return writeFailure(*jsonOutput, stdout, stderr, err)
 		}
 		return writeResult(*jsonOutput, stdout, stderr, runLiveMediaCommand(ctx, origin, commandArgs))
 	}
-	configSpecified := false
-	flags.Visit(func(selected *flag.Flag) {
-		configSpecified = configSpecified || selected.Name == "config"
-	})
+	if apiSpecified {
+		if !hostLibraryAPICommand(commandArgs[0]) {
+			return writeFailure(*jsonOutput, stdout, stderr, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "command has no host API endpoint", Phase: "request"})
+		}
+		return writeResult(*jsonOutput, stdout, stderr, runHostLibraryCommand(ctx, explicitOrigin, commandArgs))
+	}
+	if !configSpecified && strings.TrimSpace(os.Getenv("FOGCAST_API")) != "" && hostLibraryAPICommand(commandArgs[0]) {
+		envOrigin, err := validateCoreAPIOrigin(os.Getenv("FOGCAST_API"))
+		if err != nil {
+			return writeFailure(*jsonOutput, stdout, stderr, err)
+		}
+		return writeResult(*jsonOutput, stdout, stderr, runHostLibraryCommand(ctx, envOrigin, commandArgs))
+	}
 	var paths fogcast.Paths
 	var err error
 	if configSpecified && strings.TrimSpace(*configPath) != "" {
@@ -608,21 +643,28 @@ func makeScanResult(report catalog.ScanReport) scanResult {
 }
 
 func makeGamesResult(games []catalog.Game) gamesResult {
-	games = slices.Clone(games)
-	slices.SortFunc(games, func(left, right catalog.Game) int {
+	items := make([]gameResult, 0, len(games))
+	for _, game := range games {
+		items = append(items, gameResult{
+			ID: game.ID, Title: game.Title, System: game.System, LibraryID: game.LibraryID,
+			State: game.State, RootOnline: game.RootOnline, ContentCached: game.Content != nil,
+		})
+	}
+	return sortGamesResult(items)
+}
+
+func sortGamesResult(items []gameResult) gamesResult {
+	items = slices.Clone(items)
+	if items == nil {
+		items = []gameResult{}
+	}
+	slices.SortFunc(items, func(left, right gameResult) int {
 		if compared := strings.Compare(strings.ToLower(left.Title), strings.ToLower(right.Title)); compared != 0 {
 			return compared
 		}
 		return strings.Compare(left.ID, right.ID)
 	})
-	result := gamesResult{Games: make([]gameResult, 0, len(games))}
-	for _, game := range games {
-		result.Games = append(result.Games, gameResult{
-			ID: game.ID, Title: game.Title, System: game.System, LibraryID: game.LibraryID,
-			State: game.State, RootOnline: game.RootOnline, ContentCached: game.Content != nil,
-		})
-	}
-	return result
+	return gamesResult{Games: items}
 }
 
 func writeHumanScan(output io.Writer, result scanResult) error {
