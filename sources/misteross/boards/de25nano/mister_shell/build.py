@@ -684,6 +684,7 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
             "gui_operation_mode": "direct",
             "gui_number_of_clocks": str(len(pll.outputs)),
             "gui_use_locked": "true",
+            "gui_enable_permit_cal": "true",
             "gui_en_adv_params": "true",
             "gui_divide_factor_n": str(c["n2"]),
             "gui_multiply_factor": str(c["m2"]),
@@ -808,7 +809,7 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
             + "        .cascade_locked(casc_locked), .lock_loss_count()\n"
             + "    );\n"
             + f"    {module}_s2 u_s2 (\n"
-            + f"        .refclk(mid_div), .rst(s2_rst), .locked(s2_locked), {s2_outs}\n"
+            + f"        .refclk(mid_div), .rst(s2_rst), .permit_cal(s2_permit), .locked(s2_locked), {s2_outs}\n"
             + "    );\n"
             + locked_sync_block("s2_locked", "casc_locked")
             + "endmodule\n"
