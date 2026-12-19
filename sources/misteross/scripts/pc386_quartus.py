@@ -176,7 +176,7 @@ MACHINE_SOURCES = (
     f"{OPL2}/opl2_pkg.sv",
     *(f"{OPL2}/{name}.sv" for name in (
         "pipeline_sr", "mem_simple_dual_port", "mem_simple_dual_port_async_read", "mem_single_bank",
-        "mem_single_bank_reset", "ksl_add_rom", "tremolo", "vibrato",
+        "ksl_add_rom", "tremolo", "vibrato",
         "calc_phase_inc", "calc_envelope_shift", "calc_rhythm_phase", "envelope_generator", "phase_generator",
         "operator", "control_operators", "dac_prep", "channels")),
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (

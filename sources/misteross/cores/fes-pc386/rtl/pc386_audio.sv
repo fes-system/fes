@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // pc386 audio (docs/pc386-machine-design.md, "Audio"): the Sound Blaster 16
-// DSP (4.05) + CT1745 mixer and the OPL2 behind the AT core's sound port, and
-// the stereo mixer that adds the PC speaker and resamples all three to 48 kHz
+// DSP (4.05) + CT1745 mixer and the OPL3 behind the AT core's sound port, and
+// the stereo mixer that adds the PC speaker and resamples all four to 48 kHz
 // L/R (with mono downmix on `sample`).
 //
 // The AT core decodes the sound port: the Sound Blaster's 16 ports at the
-// latched base (adlib = 0, address = port[3:0]) and 388h-389h (adlib = 1).
-// The OPL2 answers at base+0-1, base+8-9 and 388h-389h; the DSP + CT1745 mixer
+// latched base (adlib = 0, address = port[3:0]) and 388h-38Bh (adlib = 1).
+// The OPL3 answers at base+0-3, base+8-9 and 388h-38Bh; the DSP + CT1745 mixer
 // at the rest of the base range. The DSP's 8-bit and 16-bit IRQs drive the
 // latched IRQ line; 8-bit DMA uses channel 1, 16-bit DMA uses channel 5.
 module pc386_audio #(
@@ -44,17 +44,21 @@ module pc386_audio #(
     // Sources before the mixer, for the checks
     output wire opl2_valid,
     output wire signed [15:0] opl2_sample,
+    output wire signed [15:0] opl2_sample_left,
+    output wire signed [15:0] opl2_sample_right,
     output wire [7:0] dsp_dac
 );
-    wire select_opl2 = adlib || address[3:1] == 3'd4 || address[3:1] == 3'd0;
+    wire select_opl2 = adlib || address[3:1] == 3'd4 || address[3:2] == 2'd0;
 
     wire us_tick;
     pc386_rate #(.N(US_N), .D(US_D)) us_rate (.clk(clk), .reset(reset), .tick(us_tick));
 
     wire [7:0] opl2_rdata;
     pc386_opl2 #(.SAMPLE_N(OPL2_N), .SAMPLE_D(OPL2_D)) opl2 (
-        .clk(clk), .reset(reset), .access(access && select_opl2), .write(write), .a0(address[0]),
-        .wdata(wdata), .rdata(opl2_rdata), .sample_valid(opl2_valid), .sample(opl2_sample)
+        .clk(clk), .reset(reset), .access(access && select_opl2), .write(write),
+        .a1(address[1]), .a0(address[0]),
+        .wdata(wdata), .rdata(opl2_rdata), .sample_valid(opl2_valid), .sample(opl2_sample),
+        .sample_left(opl2_sample_left), .sample_right(opl2_sample_right)
     );
 
     wire [7:0] dsp_rdata;
@@ -82,14 +86,20 @@ module pc386_audio #(
                   dsp_irq && sb_irq == 8'd7, 1'b0, dsp_irq && sb_irq == 8'd5, 1'b0,
                   dsp_irq && sb_irq == 8'd3, 3'b000};
 
-    // The OPL2 holds each sample until the next; the DSP drives signed 16-bit L/R.
-    reg signed [15:0] opl2_held;
+    // The OPL3 holds each stereo sample until the next; the DSP drives signed 16-bit L/R.
+    reg signed [15:0] opl2_held_left, opl2_held_right;
     always @(posedge clk)
-        if (reset) opl2_held <= 0;
-        else if (opl2_valid) opl2_held <= opl2_sample;
+        if (reset) begin
+            opl2_held_left <= 0;
+            opl2_held_right <= 0;
+        end else if (opl2_valid) begin
+            opl2_held_left <= opl2_sample_left;
+            opl2_held_right <= opl2_sample_right;
+        end
     pc386_mixer mixer (
         .clk(clk), .reset(reset), .request(request),
-        .opl2(opl2_held), .dsp_left(dsp_left), .dsp_right(dsp_right),
+        .opl2_left(opl2_held_left), .opl2_right(opl2_held_right),
+        .dsp_left(dsp_left), .dsp_right(dsp_right),
         .cdda_left(cdda_left), .cdda_right(cdda_right), .speaker(speaker),
         .mix_master_l(mix_master_l), .mix_master_r(mix_master_r),
         .mix_voice_l(mix_voice_l), .mix_voice_r(mix_voice_r),

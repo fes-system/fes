@@ -293,7 +293,7 @@ OPL2_RTL = (
     OPL2_VENDOR / 'opl2_pkg.sv',
     *(OPL2_VENDOR / f'{name}.sv' for name in (
         'pipeline_sr', 'mem_simple_dual_port', 'mem_simple_dual_port_async_read', 'mem_single_bank',
-        'mem_single_bank_reset', 'ksl_add_rom', 'tremolo', 'vibrato',
+        'ksl_add_rom', 'tremolo', 'vibrato',
         'calc_phase_inc', 'calc_envelope_shift', 'calc_rhythm_phase', 'envelope_generator', 'phase_generator',
         'operator', 'control_operators', 'dac_prep', 'channels')),
     CORE / 'rtl/pc386_rate.sv',
@@ -2436,6 +2436,7 @@ def run_opl2(args) -> dict:
     log.write_text('')
     report = {'checks': [], 'failures': [], 'runs': []}
     runs = [['--random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
+    runs += [['--opl3-random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
     runs += [['--log', str(path)] for path in sorted((CORE / 'sim/fixtures').glob('*-opl2.log'))]
     for arguments in runs:
         checks, failures, stdout = run_checks([str(testbench), *arguments], OUTPUT / 'opl2', log)
