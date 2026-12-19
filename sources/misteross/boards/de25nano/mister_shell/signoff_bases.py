@@ -73,6 +73,14 @@ GP_REPLY = ('Core to transport: the GP reply word. fes_mister_gp_crossing.v load
             'transport has copied it: gpi takes reply_payload only when the two-stage reply_sync has seen the '
             'new toggle. The bundle is bounded to 10 ns of flight and skew, less than the two-stage delay. '
             'Its width is the bits the core drives (the SDC requires 17 to 32 registers).')
+GP_REQUEST = ('Transport to core: the GP request word. fes_mister_gp_crossing.v loads request_payload only while '
+              'request_toggle equals its synchronised echo, flips the toggle, and holds the word until the core '
+              'has copied it: core_gpo takes request_payload only when the two-stage request_sync has seen the '
+              'new toggle (request_seen differs from it). Quartus reports this as a CE-type transfer under '
+              'request_seen and lists its skew and delays as unconstrained, but the held bundle\'s own '
+              'set_net_delay, set_data_delay, set_max_skew and set_max_delay of 10 ns cover every '
+              'request_payload to core_gpo path, which is less than the two-stage delay. Some fits report it '
+              '(a GBA fit on 19 Dec 2026, 21 bits wide) and others do not.')
 PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v holds pic_w_r/pic_h_r '
                 'steady while pic_valid_r is high; fes_mister_transport.v copies them into picture_q '
                 'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
@@ -155,6 +163,9 @@ MENU_REPLY_PIPELINE['match'][3] = '16'
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
+    # One row or none: which fits report it varies (GP_REQUEST).
+    {**crossing('CDC-50003', 'gp-request', reg('gp_crossing|request_payload[*]'), reg('gp_crossing|core_gpo[*]'),
+                (SYS, CORE), 1, BUNDLE_SDC, GP_REQUEST), 'minimum': 0},
     crossing('CDC-50001', 'capture-desc',
              '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
                                         reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),

@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -121,4 +122,44 @@ func TestQueryGamesByGameCursorPages(t *testing.T) {
 	if len(seen) != 3 || seen[0] != "alpha" || seen[1] != "bravo" || seen[2] != "charlie" {
 		t.Fatalf("paged keys = %v", seen)
 	}
+}
+
+func TestGameReleasesBareMachineFallback(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	pkgID := strings.Repeat("a", 64)
+
+	zx81, err := store.CreateCoreEntry(ctx, "Sinclair ZX81", "fes.zx81", pkgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, err := store.QueryWindow(ctx, catalog.WindowQuery{Query: catalog.Query{ByGame: true, Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window.Games) != 1 || window.Games[0].ID != zx81.GameID || window.Games[0].GameKey != "sinclair zx81" {
+		t.Fatalf("by-game window = %+v", window.Games)
+	}
+	releases, err := store.GameReleases(ctx, "sinclair zx81", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, releases, []string{zx81.GameID})
+
+	// When a scanned title shares the game_key, only the title release is returned.
+	if _, err := store.CreateCoreEntry(ctx, "Tetris", "fes.zx81", pkgID); err != nil {
+		t.Fatal(err)
+	}
+	snes, err := store.BeginRootScan(ctx, catalog.Root{ID: "snes-main", System: protocol.SystemSNES, Path: "/games/snes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustObserve(t, snes, candidate("snes-tetris-usa", "Tetris (USA)", "tetris-us.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustComplete(t, snes)
+
+	tetrisReleases, err := store.GameReleases(ctx, "tetris", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, tetrisReleases, []string{"snes-tetris-usa"})
 }
