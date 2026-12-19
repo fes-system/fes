@@ -1776,6 +1776,26 @@ void x87_instruction_clocks() {
     }
     check(exact,"warm x87 instructions did not take their pinned clocks");
 }
+// A dword load of the dword the youngest store wrote whole takes the
+// stored value as it enters the queue. A byte store, or a store elsewhere,
+// leaves the load to read memory.
+void x87_store_forwarding() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xc7,0x43,0x20,0x00,0x00,0x40,0x40},any,"MOV [EBX+20],3.0"}, {{0xd9,0x43,0x20},any,"FLD m32 just stored"},
+        {{0xc7,0x43,0x28,0x07,0x00,0x00,0x00},any,"MOV [EBX+28],7"}, {{0xdb,0x43,0x28},any,"FILD m32 just stored"},
+        {{0xde,0xc1},any,"FADDP"},
+        {{0xd9,0x53,0x2c},any,"FST m32"}, {{0xd9,0x43,0x2c},any,"FLD m32 just stored by FST"},
+        {{0xde,0xc1},any,"FADDP"},
+        {{0xc7,0x43,0x30,0x04,0x03,0x02,0x01},any,"MOV [EBX+30],1020304h"}, {{0xc6,0x43,0x30,0x10},any,"MOV byte [EBX+30],10h"},
+        {{0xdb,0x43,0x30},any,"FILD m32 after a byte store"}, {{0xdb,0x5b,0x34},any,"FISTP m32"},
+        {{0xc7,0x43,0x38,0x00,0x00,0x80,0x3f},any,"MOV [EBX+38],1.0"}, {{0xc7,0x43,0x3c,0,0,0,0},any,"MOV [EBX+3C],0"},
+        {{0xd9,0x43,0x38},any,"FLD m32 behind a store elsewhere"}, {{0xde,0xc1},any,"FADDP"},
+        {{0xd9,0x5b,0x10},any,"FSTP m32"}};
+    const auto run=x87_run(body);
+    check(run.stored[0]==float_bits(21.0f) && run.stored[7]==float_bits(10.0f) && run.stored[9]==0x01020310,
+          "x87 loads behind stores to their dword read the wrong values");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4491,6 +4511,7 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
+        x87_store_forwarding();
         x87_fxch_pairs_unmasked();
         x87_fxch_pair_status();
         memory_alu_clocks();
