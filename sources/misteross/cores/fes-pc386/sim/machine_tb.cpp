@@ -819,7 +819,9 @@ public:
         auto *audio = link.audio.rootp;
         opl2.clock(audio->pc386_audio__DOT__opl2__DOT__opl2_reg_wr,
                    audio->pc386_audio__DOT__opl2__DOT__sample_tick,
-                   link.audio.opl2_valid, int16_t(link.audio.opl2_sample));
+                   link.audio.opl2_valid,
+                   int16_t(link.audio.opl2_sample_left),
+                   int16_t(link.audio.opl2_sample_right));
         ++cycles;
         if (top.post_valid && top.post_code != last_post) {
             last_post = top.post_code;

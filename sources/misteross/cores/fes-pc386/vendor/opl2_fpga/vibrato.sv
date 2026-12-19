@@ -74,7 +74,7 @@ module vibrato
     end
 
     always_ff @(posedge clk)
-        if (sample_clk_en && op_num == NUM_OPERATORS_PER_BANK - 1) begin
+        if (sample_clk_en && op_num == NUM_OPERATORS - 1) begin
             timer <= timer + 1;
             if (timer == '1)
                 position <= position + 1;

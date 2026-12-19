@@ -47,16 +47,20 @@ module dac_prep
     input wire clk,
     input wire clk_dac,
     input wire channel_valid,
-    input wire signed [SAMPLE_WIDTH-1:0] channel,
+    input wire signed [SAMPLE_WIDTH-1:0] channel_left,
+    input wire signed [SAMPLE_WIDTH-1:0] channel_right,
     output logic sample_valid,
-    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample
+    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_left,
+    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_right
 );
     logic sample_valid_opl2_p1 = 0;
-    logic signed [DAC_OUTPUT_WIDTH-1:0] sample_opl2_p1 = 0;
+    logic signed [DAC_OUTPUT_WIDTH-1:0] sample_left_p1 = 0;
+    logic signed [DAC_OUTPUT_WIDTH-1:0] sample_right_p1 = 0;
 
     always_ff @(posedge clk) begin
         sample_valid_opl2_p1 <= channel_valid;
-        sample_opl2_p1 <= channel <<< DAC_LEFT_SHIFT;
+        sample_left_p1 <= channel_left <<< DAC_LEFT_SHIFT;
+        sample_right_p1 <= channel_right <<< DAC_LEFT_SHIFT;
     end
 
     generate
@@ -88,8 +92,10 @@ module dac_prep
         always_ff @(posedge clk_dac) begin
             sample_valid_dac_p1 <= sample_valid_dac_p0;
 
-            if (sample_valid_dac_p0)
-                sample <= sample_opl2_p1;
+            if (sample_valid_dac_p0) begin
+                sample_left <= sample_left_p1;
+                sample_right <= sample_right_p1;
+            end
 
             sample_valid <= sample_valid_dac_p0 && !sample_valid_dac_p1;
         end
@@ -97,7 +103,8 @@ module dac_prep
     else
         always_comb begin
             sample_valid = sample_valid_opl2_p1;
-            sample = sample_opl2_p1;
+            sample_left = sample_left_p1;
+            sample_right = sample_right_p1;
         end
     endgenerate
 endmodule
