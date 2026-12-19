@@ -108,3 +108,32 @@ func TestUSBPressZeroAllocs(t *testing.T) {
 		t.Fatalf("USBKeyPress allocated %.2f objects/batch, want 0", allocs)
 	}
 }
+
+func TestUSBKeyToTerminalBytes(t *testing.T) {
+	cases := []struct {
+		ev   usb.KeyEvent
+		want string
+		ok   bool
+	}{
+		{usb.KeyEvent{Usage: 4, Pressed: false}, "", false},
+		{usb.KeyEvent{Usage: 4, Pressed: true}, "a", true},
+		{usb.KeyEvent{Usage: 4, Pressed: true, Modifiers: 0x02}, "A", true},
+		{usb.KeyEvent{Usage: 6, Pressed: true, Modifiers: 0x01}, "\x03", true},  // Ctrl-C
+		{usb.KeyEvent{Usage: 7, Pressed: true, Modifiers: 0x01}, "\x04", true},  // Ctrl-D
+		{usb.KeyEvent{Usage: 15, Pressed: true, Modifiers: 0x10}, "\x0c", true}, // Ctrl-L
+		{usb.KeyEvent{Usage: 48, Pressed: true, Modifiers: 0x01}, "\x1d", true}, // Ctrl-]
+		{usb.KeyEvent{Usage: 40, Pressed: true}, "\r", true},
+		{usb.KeyEvent{Usage: 42, Pressed: true}, "\x7f", true},
+		{usb.KeyEvent{Usage: 76, Pressed: true}, "\x1b[3~", true},
+		{usb.KeyEvent{Usage: 82, Pressed: true}, "\x1b[A", true},
+		{usb.KeyEvent{Usage: 81, Pressed: true}, "\x1b[B", true},
+		{usb.KeyEvent{Usage: 79, Pressed: true}, "\x1b[C", true},
+		{usb.KeyEvent{Usage: 80, Pressed: true}, "\x1b[D", true},
+	}
+	for _, tc := range cases {
+		got, ok := USBKeyToTerminalBytes(tc.ev)
+		if ok != tc.ok || string(got) != tc.want {
+			t.Errorf("USBKeyToTerminalBytes(%+v) = (%q, %v), want (%q, %v)", tc.ev, got, ok, tc.want, tc.ok)
+		}
+	}
+}

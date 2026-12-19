@@ -476,7 +476,7 @@ func stepSettingsGridVertical(rows []SettingsRow, idx, delta int) int {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit":
+		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit", "local-shell":
 		return true
 	}
 	if _, ok := parseSettingsFamilyFolderRowID(id); ok {

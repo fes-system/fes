@@ -223,6 +223,7 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 	}
 	drawFilters(dev, snap, labels, used)
 	drawOSK(dev, snap, labels, used)
+	drawConsole(dev, snap, labels, used)
 	drawDebugHUD(dev, snap)
 	dropUnusedLabels(labels, used)
 	dev.Present()

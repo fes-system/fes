@@ -690,3 +690,160 @@ func (f *leaseCheckFile) ReadAt(p []byte, off int64) (int, error) {
 	}
 	return f.File.(io.ReaderAt).ReadAt(p, off)
 }
+
+func TestClearAndCtrlL(t *testing.T) {
+	s := NewSession(Config{Hostname: "test", Username: "local"})
+	var out, errBuf bytes.Buffer
+	if code := s.Exec(context.Background(), "clear", nil, &out, &errBuf); code != 0 {
+		t.Fatalf("clear code=%d stderr=%q", code, errBuf.String())
+	}
+	if out.String() != "\x1b[2J\x1b[H" {
+		t.Fatalf("clear output=%q", out.String())
+	}
+
+	var termOut bytes.Buffer
+	ed := newLineEditor(strings.NewReader("echo\x0c hi\r"), &termOut, true)
+	line, err := ed.readLine("$ ")
+	if err != nil || line != "echo hi" {
+		t.Fatalf("readLine after Ctrl-L got line=%q err=%v", line, err)
+	}
+	if !strings.Contains(termOut.String(), "\x1b[2J\x1b[H") {
+		t.Fatalf("expected clear sequence on Ctrl-L, got %q", termOut.String())
+	}
+}
+
+func TestBootAndNetCommands(t *testing.T) {
+	bootState := BootStatus{Default: "linux", Next: "", Source: "file", TrialState: "confirmed", BackupAvail: true}
+	var switchedTarget string
+	var switchedPersist bool
+	netState := NetConfigSummary{Mode: "dhcp", Source: "default"}
+
+	s := NewSession(Config{
+		Hostname: "de25",
+		Username: "local",
+		Tools: Tools{
+			Boot: &BootOps{
+				Status: func(context.Context) (BootStatus, error) { return bootState, nil },
+				Set: func(_ context.Context, target string, persist bool) (BootStatus, error) {
+					if persist {
+						bootState.Default = target
+						bootState.Next = ""
+					} else {
+						bootState.Next = target
+					}
+					return bootState, nil
+				},
+				ClearNext: func(context.Context) (BootStatus, error) {
+					bootState.Next = ""
+					return bootState, nil
+				},
+				Switch: func(_ context.Context, target string, persist bool) error {
+					switchedTarget = target
+					switchedPersist = persist
+					return nil
+				},
+			},
+			NetConfig: &NetConfigOps{
+				Get: func(context.Context) (NetConfigSummary, error) { return netState, nil },
+				SetDHCP: func(context.Context) error {
+					netState = NetConfigSummary{Mode: "dhcp", Source: "FES/NET.JSON"}
+					return nil
+				},
+				SetStatic: func(_ context.Context, addr, gw string, dns []string) (NetConfigSummary, error) {
+					netState = NetConfigSummary{Mode: "static", Address: addr + "/24", Gateway: gw, DNS: dns, Source: "FES/NET.JSON"}
+					return netState, nil
+				},
+			},
+		},
+	})
+
+	run := func(cmd string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		code := s.Exec(context.Background(), cmd, nil, &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+
+	if code, out, errStr := run("boot status"); code != 0 || !strings.Contains(out, "Default:       linux") || !strings.Contains(out, "Trial:         confirmed") {
+		t.Fatalf("boot status: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("boot next tamago"); code != 0 || !strings.Contains(out, "Next:          tamago") {
+		t.Fatalf("boot next: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("boot next clear"); code != 0 || !strings.Contains(out, "Next:          (none)") {
+		t.Fatalf("boot next clear: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("boot default tamago"); code != 0 || !strings.Contains(out, "Default:       tamago") {
+		t.Fatalf("boot default: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, _, _ := run("boot default windows"); code == 0 {
+		t.Fatal("expected invalid boot target to fail")
+	}
+	if code, _, errStr := run("boot switch linux --persist"); code != 0 || switchedTarget != "linux" || !switchedPersist {
+		t.Fatalf("boot switch: code=%d target=%q persist=%v err=%q", code, switchedTarget, switchedPersist, errStr)
+	}
+
+	if code, out, errStr := run("net"); code != 0 || !strings.Contains(out, "Saved Mode:    dhcp") {
+		t.Fatalf("net status: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("net static 192.168.1.50 192.168.1.1 1.1.1.1"); code != 0 || !strings.Contains(out, "address=192.168.1.50/24") {
+		t.Fatalf("net static: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("net status"); code != 0 || !strings.Contains(out, "Saved Addr:    192.168.1.50/24") {
+		t.Fatalf("net status after static: code=%d out=%q err=%q", code, out, errStr)
+	}
+	if code, out, errStr := run("net dhcp"); code != 0 || !strings.Contains(out, "Saved DHCP network config") {
+		t.Fatalf("net dhcp: code=%d out=%q err=%q", code, out, errStr)
+	}
+}
+
+func TestUARTConsoleRWAndWaitForEscape(t *testing.T) {
+	var mu sync.Mutex
+	queue := []byte{'h', 'i'}
+	ready := make(chan struct{}, 1)
+	readFn := func() (byte, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(queue) == 0 {
+			return 0, false
+		}
+		b := queue[0]
+		queue = queue[1:]
+		return b, true
+	}
+	var written bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rw := NewUARTConsoleRW(ctx, readFn, ready, func(p []byte) error {
+		_, err := written.Write(p)
+		return err
+	})
+	var buf [8]byte
+	n, err := rw.Read(buf[:])
+	if err != nil || string(buf[:n]) != "hi" {
+		t.Fatalf("Read got n=%d data=%q err=%v", n, buf[:n], err)
+	}
+	if _, err := rw.Write([]byte("ok")); err != nil || written.String() != "ok" {
+		t.Fatalf("Write got %q err=%v", written.String(), err)
+	}
+	cancel()
+	if _, err := rw.Read(buf[:]); err != io.EOF {
+		t.Fatalf("cancelled Read got err=%v, want io.EOF", err)
+	}
+
+	// WaitForEscape returns false on timeout.
+	if WaitForEscape(context.Background(), 20*time.Millisecond, 0x1d, func() (byte, bool) { return 0, false }, nil) {
+		t.Fatal("expected WaitForEscape timeout to return false")
+	}
+	// WaitForEscape returns true immediately when escape arrives.
+	escReady := make(chan struct{}, 1)
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		mu.Lock()
+		queue = []byte{'x', 0x1d}
+		mu.Unlock()
+		escReady <- struct{}{}
+	}()
+	if !WaitForEscape(context.Background(), 200*time.Millisecond, 0x1d, readFn, escReady) {
+		t.Fatal("expected WaitForEscape to detect 0x1d")
+	}
+}

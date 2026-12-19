@@ -307,11 +307,27 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 		for _, edge := range edgeBuf[:edgeCount] {
+			if p.cfg.App != nil && p.cfg.App.ConsoleOpen() {
+				if edge.Pressed && (edge.Usage == 0x29 || (edge.Usage == 0x30 && edge.Modifiers&0x11 != 0)) {
+					p.cfg.App.CloseConsole(time.Now())
+					continue
+				}
+				if raw, ok := input.USBKeyToTerminalBytes(edge); ok {
+					p.cfg.App.FeedConsoleBytes(raw, time.Now())
+				}
+				continue
+			}
 			if edge.Pressed && edge.Usage == 0x13 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
 				if buffer {
 					p.pendingTogglePairing = true
 				} else {
 					p.togglePairing()
+				}
+				continue
+			}
+			if edge.Pressed && edge.Usage == 0x17 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
+				if p.cfg.App != nil {
+					p.cfg.App.OpenConsole(time.Now())
 				}
 				continue
 			}

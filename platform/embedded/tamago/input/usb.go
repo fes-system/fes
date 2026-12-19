@@ -118,3 +118,48 @@ func USBKeyPress(change usb.KeyEvent) (Event, bool) {
 	}
 	return Event{Key: name, Text: text}, true
 }
+
+// USBKeyToTerminalBytes translates one pressed HID boot-keyboard event into
+// VT100 terminal bytes for the local on-screen shell overlay.
+func USBKeyToTerminalBytes(change usb.KeyEvent) ([]byte, bool) {
+	if !change.Pressed {
+		return nil, false
+	}
+	ctrl := change.Modifiers&(1<<0|1<<4) != 0
+	if ctrl {
+		if change.Usage >= 4 && change.Usage <= 29 {
+			return []byte{byte(change.Usage - 3)}, true
+		}
+		if change.Usage == 48 { // ] -> Ctrl-]
+			return []byte{0x1d}, true
+		}
+	}
+	switch change.Usage {
+	case 40: // Return
+		return []byte{'\r'}, true
+	case 41: // Escape
+		return []byte{0x1b}, true
+	case 42: // Backspace
+		return []byte{0x7f}, true
+	case 43: // Tab
+		return []byte{'\t'}, true
+	case 74: // Home
+		return []byte("\x1b[H"), true
+	case 76: // Delete
+		return []byte("\x1b[3~"), true
+	case 77: // End
+		return []byte("\x1b[F"), true
+	case 79: // Right
+		return []byte("\x1b[C"), true
+	case 80: // Left
+		return []byte("\x1b[D"), true
+	case 81: // Down
+		return []byte("\x1b[B"), true
+	case 82: // Up
+		return []byte("\x1b[A"), true
+	}
+	if ev, ok := USBKeyPress(change); ok && ev.Text != "" {
+		return []byte(ev.Text), true
+	}
+	return nil, false
+}
