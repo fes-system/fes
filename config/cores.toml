@@ -50,3 +50,11 @@ repo = "https://github.com/fes-system/SNES_MiSTer"
 commit = "9710f1a6776158473f737e359965a8de924a30a7"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.gba"
+origin = "mister-port"
+repo = "https://github.com/fes-system/GBA_MiSTer"
+commit = "663369a828c21b49ace378564725706050ce5b76"
+boards = ["de25-nano"]
+release_scope = "held-back"
