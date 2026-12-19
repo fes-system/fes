@@ -1,4 +1,4 @@
-# fes.mister-shell 1.4 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.5 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -282,7 +282,8 @@ if {[get_collection_size $sdram_reference] == 1} {
 }
 
 # A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved
-# by mid_div, is the HVIO IOPLL's reference (build.py MID_DIVIDER).
+# by mid_div, is the HVIO IOPLL's reference (build.py MID_DIVIDER). A core
+# retunes one PLL module at most, so there is one mid_div at most.
 set mid_div [get_registers -nowarn "${base}|emu|*|mid_div"]
 if {[get_collection_size $mid_div] > 0} {
     create_generated_clock -name fes_mister_core_pll_mid -divide_by 2 \
@@ -295,10 +296,10 @@ if {[get_collection_size $mid_div] > 0} {
 # matches, and an HVIO IOPLL whose lock no synchronizer takes is an error.
 set hvio_lock_cut 0
 foreach {src dst} {
-    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
-    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync[0]}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
+    u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
+    u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync[0]}
+    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
+    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
 } {
     set launch [get_keepers -nowarn "${base}|emu|*${src}"]
     set first [get_keepers -nowarn "${base}|emu|*${dst}"]
@@ -309,7 +310,7 @@ foreach {src dst} {
         }
     }
 }
-if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
+if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
     $hvio_lock_cut == 0} {
     error "DE25 MiSTer shell HVIO lock synchroniser changed"
 }
@@ -329,17 +330,16 @@ if {[get_collection_size $locked_first_d] > 0} {
     set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
     set casc_launch [get_registers -nowarn "${base}|emu|*|u_casc|cascade_locked"]
     set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
-    if {[get_collection_size $ready_launch] > 0} {
-        set_false_path -from $ready_launch -to $locked_first_d
-    } elseif {[get_collection_size $casc_launch] > 0} {
-        set_false_path -from $casc_launch -to $locked_first_d
-    } elseif {[get_collection_size $avl_launch] > 0} {
-        set_false_path -from $avl_launch -to $locked_first_d
+    # Each PLL module's wrapper has one of these (two modules may each have one).
+    foreach launch [list $ready_launch $casc_launch $avl_launch] {
+        if {[get_collection_size $launch] > 0} {
+            set_false_path -from $launch -to $locked_first_d
+        }
     }
 }
-set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg"]
-set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll|permit_cal"]
-set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg"]
+set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg"]
+set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll|permit_cal"]
+set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg"]
 if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_pin] > 0 &&
     [get_collection_size $casc_permit_dst] > 0} {
     set_false_path -from $casc_permit_src -through $casc_permit_pin -to $casc_permit_dst

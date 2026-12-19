@@ -197,12 +197,12 @@ class PortSpecTest(unittest.TestCase):
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
-        self.assertEqual(spec.pll_mode, "single")
-        self.assertEqual(spec.pll_request["gui_use_coreclk"], "true")
-        self.assertEqual(spec.pll_request["gui_number_of_clocks"], "2")
-        self.assertEqual(spec.pll_request["gui_output_clock_frequency0"], "21.477272")
-        self.assertEqual(spec.pll_request["gui_phase_shift1"], "5820.0")
-        self.assertEqual(spec.pll_request["gui_use_locked"], "true")
+        self.assertEqual(spec.clocks[0].mode, "single")
+        self.assertEqual(spec.clocks[0].request["gui_use_coreclk"], "true")
+        self.assertEqual(spec.clocks[0].request["gui_number_of_clocks"], "2")
+        self.assertEqual(spec.clocks[0].request["gui_output_clock_frequency0"], "21.477272")
+        self.assertEqual(spec.clocks[0].request["gui_phase_shift1"], "5820.0")
+        self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
 
     def test_appends_a_ports_reviewed_constraints_to_the_shells(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as repository:
@@ -302,10 +302,10 @@ proc set_false_path {args} {lappend ::cuts $args}
     def test_auto_selects_cascade_for_fractional_clocks_and_stages_cascade_ctrl(self):
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
-        self.assertEqual(spec.pll_mode, "cascade")
+        self.assertEqual(spec.clocks[0].mode, "cascade")
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip"))
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_enable_upstream_out_clk"], "true")
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s2"]["gui_enable_permit_cal"], "true")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_enable_upstream_out_clk"], "true")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s2"]["gui_enable_permit_cal"], "true")
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
@@ -327,9 +327,9 @@ proc set_false_path {args} {lappend ::cuts $args}
                 '.phase_shift0("0 ps"), .duty_cycle0(50)) altera_pll_i ();\n'
             )
             spec = build.port_spec(root, "mister.core", pll_mode="hvio-cdiv")
-        self.assertEqual(spec.pll_mode, "hvio-cdiv")
+        self.assertEqual(spec.clocks[0].mode, "hvio-cdiv")
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         files, _ = build.component_files(spec, shell_sources())
         self.assertIn("port/sys/fes_hvio_cdiv_mod.v", files)
         self.assertIn("port/sys/fes_dps_hvio_avl.v", files)
@@ -425,7 +425,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.4 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.5 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -448,7 +448,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         for label in ("setting 0", "K=2537933971", "K=2201376898"):
             self.assertEqual(sum(line.startswith(f"  {label} outclk_") for line in lines), 3, planned.stdout)
         self.assertIn("  setting 0 outclk_0: 85.909088 MHz -> ", planned.stdout)
-        worst = float(lines[-1].removeprefix("worst error: ").removesuffix(" ppm"))
+        worst = float(lines[-1].removeprefix("pll worst error: ").removesuffix(" ppm"))
         self.assertLess(worst, 50.0)
         self.assertEqual(simple.returncode, 0, simple.stderr)
         self.assertTrue(simple.stdout.startswith("pll mode: cascade\n"), simple.stdout)
@@ -501,27 +501,27 @@ proc set_false_path {args} {lappend ::cuts $args}
             nes_profiles(root)
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.nes-shaped")
-        self.assertEqual(spec.pll_mode, "hvio-reconfig")
-        self.assertTrue(spec.pll.has_reconfig)
-        self.assertEqual(spec.pll.fractional_k, 2537933971)
+        self.assertEqual(spec.clocks[0].mode, "hvio-reconfig")
+        self.assertTrue(spec.clocks[0].pll.has_reconfig)
+        self.assertEqual(spec.clocks[0].pll.fractional_k, 2537933971)
         # One HVIO IOPLL from 50 MHz misses these clocks by more than 50 ppm, so a
         # fixed first IOPLL makes its reference and every setting comes close.
-        reconfig = spec.pll_plan["hvio_reconfig"]
+        reconfig = spec.clocks[0].plan["hvio_reconfig"]
         self.assertIsNotNone(reconfig["stage1"])
         self.assertLess(reconfig["base"]["err_ppm"], 50.0)
         self.assertTrue(all(p["err_ppm"] < 50.0 for p in reconfig["profiles"]))
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_hvio.ip"))
         self.assertEqual(reconfig["stage1"]["c_mid"] % 2, 0)
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
                          str(reconfig["stage1"]["c_mid"] // 2))
-        self.assertNotIn("gui_enable_upstream_out_clk", spec.pll_requests["fes_mister_core_pll_s1"])
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
+        self.assertNotIn("gui_enable_upstream_out_clk", spec.clocks[0].requests["fes_mister_core_pll_s1"])
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
                          f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
-        self.assertNotIn("gui_enable_permit_cal", spec.pll_requests["fes_mister_core_pll_hvio"])
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
-        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
+        self.assertNotIn("gui_enable_permit_cal", spec.clocks[0].requests["fes_mister_core_pll_hvio"])
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
         self.assertNotIn("rtl/pll_cfg.v", spec.port_files)
         self.assertIn("port-pll/rtl/pll_cfg.v", spec.EXTERNAL_SHA256)
@@ -558,7 +558,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         # A retune setting the PLLs cannot bring within the limit is refused.
         with mock.patch.object(build, "RETUNE_LIMIT_PPM", 1e-9):
             with self.assertRaisesRegex(build.PortSpecError, "refuses more than"):
-                build.pll_plan(spec.pll, reconfig_profiles=[
+                build.pll_plan(spec.clocks[0].pll, reconfig_profiles=[
                     {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
                     {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
                 ])
@@ -584,7 +584,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             # Integer-only dynamic reconfig works with 0 K profiles
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.core")
-            self.assertEqual(spec.pll_mode, "hvio-reconfig")
+            self.assertEqual(spec.clocks[0].mode, "hvio-reconfig")
             # Fractional PLL with CLI --reconfig-profiles flag succeeds cleanly
             (root / "rtl/pll/pll_0002.v").write_text(
                 PLL_SETTINGS.replace('.fractional_vco_multiplier("false")', '.fractional_vco_multiplier("true")')
@@ -653,6 +653,117 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertNotIn("fes_mister_scaler.v", tcl)
         self.assertNotIn("fes_de25_session_display.v", tcl)
         self.assertNotIn("fes_menu_video.v", tcl)
+
+
+def psx_shaped_port(directory):
+    """A port shaped like PSX_MiSTer: three fixed clocks from `pll`, and a video
+    clock from `pll2` that pll_cfg retunes between NTSC, PAL and fast forward."""
+    import json
+    root = tree(directory)
+    (root / "Core.sv").write_text(
+        "module emu;\n" + TIE_OFFS +
+        "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+        "pll pll\n(\n\t.refclk(CLK_50M)\n);\n"
+        "pll2 pll2\n(\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
+        "\t.reconfig_from_pll(reconfig_from_pll)\n);\n"
+        "pll_cfg pll_cfg\n(\n\t.mgmt_clk(CLK_50M)\n);\nendmodule\n"
+    )
+    (root / "rtl/pll.v").write_text(
+        "module pll (\n\tinput wire refclk,\n\tinput wire rst,\n"
+        "\toutput wire outclk_0,\n\toutput wire outclk_1,\n\toutput wire outclk_2,\n"
+        "\toutput wire locked\n);\nendmodule\n"
+    )
+    (root / "rtl/pll/pll_0002.v").write_text(
+        'altera_pll #(.fractional_vco_multiplier("true"), .reference_clock_frequency("50.0 MHz"), '
+        '.number_of_clocks(3), '
+        '.output_clock_frequency0("33.868799 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50), '
+        '.output_clock_frequency1("67.737598 MHz"), .phase_shift1("0 ps"), .duty_cycle1(50), '
+        '.output_clock_frequency2("101.606398 MHz"), .phase_shift2("0 ps"), .duty_cycle2(50)) '
+        'altera_pll_i ();\n'
+    )
+    (root / "rtl/pll2.v").write_text(
+        "module pll2 (\n\tinput wire refclk,\n\tinput wire rst,\n\toutput wire outclk_0,\n"
+        "\tinput wire [63:0] reconfig_to_pll,\n\toutput wire [63:0] reconfig_from_pll\n);\nendmodule\n"
+    )
+    (root / "rtl/pll2").mkdir(parents=True, exist_ok=True)
+    (root / "rtl/pll2/pll2_0002.v").write_text(
+        'altera_pll #(.fractional_vco_multiplier("true"), .reference_clock_frequency("50.0 MHz"), '
+        '.number_of_clocks(1), .output_clock_frequency0("53.693175 MHz"), .phase_shift0("0 ps"), '
+        '.duty_cycle0(50)) altera_pll_i ();\n'
+    )
+    (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+    (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+    (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u();\n")
+    (root / "fes").mkdir(parents=True, exist_ok=True)
+    (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
+        {"k": 2537930535, "targets_hz": [53693175.0]},
+        {"k": 2201376898, "targets_hz": [53203425.0]},
+        {"k": 2147483648, "targets_hz": [85000000.0]},
+    ]))
+    return root
+
+
+class SecondPllTest(unittest.TestCase):
+    def test_psx_shaped_port_builds_a_fixed_pll_and_a_retuned_pll2(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(root, "mister.psx-shaped")
+            plan = build.pll_report(root)
+        pll, pll2 = spec.clocks
+        self.assertEqual((pll.name, pll.module, pll.mode), ("pll", "fes_mister_core_pll", "cascade"))
+        self.assertEqual((pll2.name, pll2.module, pll2.mode), ("pll2", "fes_mister_core_pll2", "hvio-reconfig"))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip",
+                                         "fes_mister_core_pll2_s1.ip", "fes_mister_core_pll2_hvio.ip"))
+        self.assertTrue(all(p["err_ppm"] < build.RETUNE_LIMIT_PPM for p in pll2.plan["hvio_reconfig"]["profiles"]))
+        core = spec.port_files["Core.sv"][1]
+        self.assertIn(b"fes_mister_core_pll pll\n(", core)
+        self.assertIn(b"fes_mister_core_pll2 pll2\n(", core)
+        self.assertIn(b"fes_mister_core_pll_cfg pll_cfg\n(", core)
+        for name in ("rtl/pll2.v", "rtl/pll2/pll2_0002.v"):
+            self.assertNotIn(name, spec.port_files)
+            self.assertIn("port-pll/" + name, spec.EXTERNAL_SHA256)
+        self.assertIn("port-pll2/request.json", spec.EXTERNAL_SHA256)
+        parameters = build.record_parameters(spec)
+        self.assertEqual((parameters["core_pll_mode"], parameters["core_pll2_mode"]), ("cascade", "hvio-reconfig"))
+        files, _ = build.component_files(spec, shell_sources())
+        pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
+        pll2_v = files["port/sys/fes_mister_core_pll2.v"].decode()
+        self.assertIn("module fes_mister_core_pll (", pll_v)
+        self.assertIn("fes_mister_core_pll_s2 u_s2 (", pll_v)
+        self.assertIn("module fes_mister_core_pll2 (", pll2_v)
+        self.assertIn("fes_mister_core_pll2_s1 u_s1 (", pll2_v)
+        self.assertIn("fes_mister_core_pll2_hvio u_hvio (", pll2_v)
+        self.assertIn(".NUM_PROFILES(3)", files["port/sys/fes_mister_core_pll_cfg.v"].decode())
+        self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
+        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
+        self.assertEqual(plan[0], "pll mode: cascade")
+        self.assertIn("pll2 mode: hvio-reconfig", plan)
+        # The shell's signoff names both modules' IOPLL outputs as the core's clocks.
+        for clock in ("soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|pll|u_s2|"
+                      "fes_mister_core_pll_s2_outclk2",
+                      "soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|pll2|u_hvio|"
+                      "fes_mister_core_pll2_hvio_outclk0"):
+            self.assertRegex(clock, "^" + signoff_bases.CORE + "$")
+
+    def test_one_pll_module_at_most_is_retuned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, "
+                "output wire outclk_2, output wire locked, "
+                "input wire [63:0] reconfig_to_pll, output wire [63:0] reconfig_from_pll);\nendmodule\n"
+            )
+            self.assertTrue(any("retunes one PLL" in p for p in build.check_port(root)), build.check_port(root))
+
+    def test_a_pll2_module_needs_its_one_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace("pll2 pll2\n(", "pll2 pll2a\n(", 1)
+                            .replace("endmodule\n", "pll2 pll2b (.refclk(CLK_50M));\nendmodule\n"))
+            problems = build.check_port(root)
+        self.assertTrue(any("exactly one instance of module pll2; found 2" in p for p in problems), problems)
 
 
 class PortInterfacesTest(unittest.TestCase):
