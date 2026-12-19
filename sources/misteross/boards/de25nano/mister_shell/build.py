@@ -521,7 +521,7 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         uses_fractional_k = getattr(pll, "fractional_vco", False) or getattr(pll, "fractional_k", None) is not None
         if uses_fractional_k and not entries:
             raise PortSpecError(
-                "module pll uses fractional_vco_multiplier with dynamic reconfiguration; "
+                "the retuned PLL module uses fractional_vco_multiplier with dynamic reconfiguration; "
                 f"provide K profiles in {RECONFIG_PROFILES_FILE} or --reconfig-profiles"
             )
         # One HVIO IOPLL from CLK_50M when its integer counters reach every
