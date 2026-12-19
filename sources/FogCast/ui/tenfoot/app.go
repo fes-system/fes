@@ -630,7 +630,9 @@ type App struct {
 	kitMenuReadyLogAt                 time.Time
 	localFeed                         localPadSender
 	localInstallKnown                 bool
-	localInstalled                    map[string]struct{}
+	localInstalled                    map[string]string // core id -> selected package id
+	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
+	localInstalledAt                  time.Time         // when localInstalled was read
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 

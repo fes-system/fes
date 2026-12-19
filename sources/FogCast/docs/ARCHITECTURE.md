@@ -3453,9 +3453,24 @@ its installed-core cache and the visible Home room's kit and library data. A
 successful empty startup inventory does not remain cached after that transition;
 unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
-local SMS cartridge selections are resolved into host
+local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. The host checks the selected package and
+host session launch and Stop paths. Every request names the installed package.
+For a scanned folder game (any system, including starter games), tenfoot picks
+the installed core whose package boots one cartridge image (the kit inventory's
+`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
+matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+every 30 seconds before reporting that the system is missing. Library rows carry
+`kit_cartridge` for scanned games a kit host can prepare this way, and the
+Play-on list counts such a game as ready on an installed core with the
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). A
+`STALE_REVISION` answer (the core's package changed since the inventory was
+read) makes tenfoot read the inventory again and asks for Play again. Tape,
+disk and format-4 (BIOS plus cartridge list) packages are not prepared this
+way. The host refuses
+a package that takes no cartridge (no `cartridge` ROM role and no required
+`fes.media.blob` 1) and core-package rows, and
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
@@ -4070,11 +4085,20 @@ ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,
-cache refreshes and editions never establish that readiness. A computer with no
+cache refreshes and editions never establish that readiness. A core with no
 library entry yet falls back to its kit row; while the host answers the
 hardware read, a `fes.computer` kit row blocked only by "Needs host media
 delivery" (such as the DE25 ZX81's writable tape) counts as ready, since the
-host delivers that media once the system view sets up its entry. A refresh discards
+host delivers that media once the system view sets up its entry. A kit row that needs firmware
+counts as ready when `GET /api/v1/library/hardware` lists the core under
+`built_in_firmware` (bundled or catalog firmware that fits its installed
+package, from the host's bundled-firmware list), as on a new kit straight after
+setup installs it. The kit inventory marks only the DE10 format-2 ZX81 package
+as needing its machine ROM; the DE25 one carries it in the bitstream, as the
+host's `zx81FirmwareReady` already assumed. The setup Ready step's games total is Home's by-game library
+window total less its saved bare machines (`core_entry_kind = "machine"`), so
+folder games such as starter games count too; family counts
+still list games by machine. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
 to Checking until fresh reads finish. Once the host machine and library reads
 have answered, an admitted ready host machine can be opened while kit inventory
@@ -5816,7 +5840,9 @@ uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
 (`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
-`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+`GET /api/v1/target/core-selections`; a core install reads capabilities again
+after 1, 2 and 4 seconds while the read fails, since the target answers 503 for
+a few seconds after a restart), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped

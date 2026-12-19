@@ -66,7 +66,8 @@ func (a *App) roomDestinationLocked() rooms.Destination {
 }
 
 // applyKitHostCartridgeLocked marks one present browse-only cartridge ready for
-// local entry preparation on the kit host once fes.sms is installed. Paired
+// local entry preparation on the kit host once a core for its system is
+// installed (cartridgeCoreLocked). Paired
 // shared hosts leave the destination unchanged because they cannot prepare that
 // entry. Host-eligible rows, offline rows, and a shell with no local pad stay on
 // the host classification. A missing core explains itself here.
@@ -86,10 +87,21 @@ func (a *App) applyKitHostCartridgeLocked(d rooms.Destination) rooms.Destination
 		d.Action = localCoreCheckingAction
 		return d
 	}
-	if _, installed := a.localInstalled["fes.sms"]; !installed {
+	if _, ok := a.cartridgeCoreLocked(game.System); !ok {
+		// A core installed from the catalog since the last read (first-run
+		// setup, Get More) is not in the inventory yet: read it again, at
+		// most every localInventoryRecheck.
+		if time.Since(a.localInstalledAt) > localInventoryRecheck {
+			ctx := a.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			a.refreshKitInventoryLocked(ctx)
+		}
+		label := systemLabel(game.System)
 		d.Availability = rooms.AvailUnavailable
-		d.Status = localCoreMissingCopy
-		d.Action = localCoreMissingAction
+		d.Status = "No " + label + " core is installed."
+		d.Action = "Add the " + label + " system from Get More."
 		return d
 	}
 	d.KitHostCartridge = true
@@ -478,7 +490,12 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 	case rooms.ConfirmLaunchKitCartridge:
 		if game, ok := dest.Game(); ok {
 			if a.kitHost {
-				a.startKitHostEntryLocked("", game.ID, game.Title)
+				packageID, ok := a.cartridgeCoreLocked(game.System)
+				if !ok {
+					a.status = "No " + systemLabel(game.System) + " core is installed."
+					return true
+				}
+				a.startKitHostEntryLocked(packageID, game.ID, game.Title)
 			} else {
 				a.startLaunchGameLocked(game)
 			}
