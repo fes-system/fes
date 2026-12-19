@@ -52,6 +52,31 @@ func (d targetWireDev) Transmit(frame []byte) error {
 	}
 }
 
+func mustClaimTestLease(t *testing.T, ctx context.Context, cli *http.Client, base, bearer string) string {
+	t.Helper()
+	body := `{"request_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","owner":"test@host","purpose":"nativefabric-test"}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/kit/claim", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := cli.Do(req)
+	if err != nil {
+		t.Fatalf("POST /v1/kit/claim: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /v1/kit/claim = %d %s", resp.StatusCode, raw)
+	}
+	var grant kitlease.Grant
+	if err := json.NewDecoder(resp.Body).Decode(&grant); err != nil || grant.Token == "" {
+		t.Fatalf("decode claim grant: err=%v grant=%+v", err, grant)
+	}
+	return grant.Token
+}
+
 func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -170,6 +195,7 @@ func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	base := "http://192.0.2.10:8282"
+	var leaseTok string
 	doReq := func(method, path, body string) *http.Response {
 		t.Helper()
 		var bodyReader *strings.Reader
@@ -190,6 +216,9 @@ func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqHTTP.Header.Set("Authorization", "Bearer "+cfg.Token)
+		if leaseTok != "" {
+			reqHTTP.Header.Set(agentapi.KitLeaseHeader, leaseTok)
+		}
 		resp, err := client.Do(reqHTTP)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
@@ -222,7 +251,8 @@ func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 		t.Fatalf("/v1/kit/lease = %d err=%v %+v", lResp.StatusCode, err, lease)
 	}
 
-	// 2. Reject unknown launch target cleanly.
+	// 2. Claim lease, then reject unknown launch target cleanly.
+	leaseTok = mustClaimTestLease(t, ctx, client, base, cfg.Token)
 	badResp := doReq(http.MethodPost, "/v1/launch", `{"core_id":"missing-core"}`)
 	_, _ = io.Copy(io.Discard, badResp.Body)
 	_ = badResp.Body.Close()
@@ -247,7 +277,7 @@ func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 		t.Fatalf("/v1/kit/lease while running = %d err=%v %+v", lResp.StatusCode, err, lease)
 	}
 
-	// 4. Stop via /v1/stop -> status=idle, lease=free.
+	// 4. Stop via /v1/stop -> status=idle, lease remains held until released.
 	stopResp := doReq(http.MethodPost, "/v1/stop", "")
 	var stoppedStatus protocol.Status
 	err = json.NewDecoder(stopResp.Body).Decode(&stoppedStatus)
@@ -256,11 +286,26 @@ func TestControllableTargetServiceLaunchStopAndLeaseParity(t *testing.T) {
 		t.Fatalf("POST /v1/stop = %d err=%v %+v", stopResp.StatusCode, err, stoppedStatus)
 	}
 
-	lResp = doReq(http.MethodGet, "/v1/kit/lease", "")
-	err = json.NewDecoder(lResp.Body).Decode(&lease)
-	_ = lResp.Body.Close()
+	// 5. Release lease -> lease=free.
+	relResp := doReq(http.MethodPost, "/v1/kit/release", "")
+	_, _ = io.Copy(io.Discard, relResp.Body)
+	_ = relResp.Body.Close()
+	if relResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/kit/release = %d, want 200", relResp.StatusCode)
+	}
+	leaseTok = ""
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		lResp = doReq(http.MethodGet, "/v1/kit/lease", "")
+		err = json.NewDecoder(lResp.Body).Decode(&lease)
+		_ = lResp.Body.Close()
+		if err == nil && lResp.StatusCode == http.StatusOK && lease.State == "free" && lease.TargetReady {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err != nil || lResp.StatusCode != http.StatusOK || lease.State != "free" || !lease.TargetReady {
-		t.Fatalf("/v1/kit/lease after stop = %d err=%v %+v", lResp.StatusCode, err, lease)
+		t.Fatalf("/v1/kit/lease after release = %d err=%v %+v", lResp.StatusCode, err, lease)
 	}
 }
 
@@ -329,10 +374,12 @@ func TestControllableTargetServiceWithOptionsAndMenuOnlyLaunch(t *testing.T) {
 		t.Fatalf("GET /v1/boot/os = %d, want 200", bResp.StatusCode)
 	}
 
+	leaseTok := mustClaimTestLease(t, ctx, client, "http://native.invalid", cfg.Token)
 	launchBody := fmt.Sprintf(`{"package_id":%q,"game_id":"zx81-demo"}`, req.PackageID)
 	launchReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/launch", strings.NewReader(launchBody))
 	launchReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	launchReq.Header.Set("Content-Type", "application/json")
+	launchReq.Header.Set(agentapi.KitLeaseHeader, leaseTok)
 	lResp, err := client.Do(launchReq)
 	if err != nil {
 		t.Fatal(err)
@@ -423,6 +470,7 @@ func TestControllableTargetServiceMenuOnlyStopCancelsPendingLaunch(t *testing.T)
 	}
 
 	client := &http.Client{Transport: ep}
+	leaseTok := mustClaimTestLease(t, ctx, client, "http://native.invalid", cfg.Token)
 	doReq := func(method, path, body string) *http.Response {
 		var r io.Reader = http.NoBody
 		if body != "" {
@@ -433,6 +481,7 @@ func TestControllableTargetServiceMenuOnlyStopCancelsPendingLaunch(t *testing.T)
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		req.Header.Set(agentapi.KitLeaseHeader, leaseTok)
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}

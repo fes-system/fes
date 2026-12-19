@@ -145,11 +145,12 @@ func TestKitControlLeaseTakeoverMaintenanceRebootAndDiag(t *testing.T) {
 		return resp
 	}
 
-	// 1. Initial unleased state: direct Bearer /v1/stop works, bogus lease header fails.
-	if resp := do(http.MethodPost, "/v1/stop", "", ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("unleased /v1/stop = %d", resp.StatusCode)
-	} else {
-		_ = resp.Body.Close()
+	// 1. Initial unleased state: guarded mutations are rejected (403 KIT_LEASE_REQUIRED)
+	// even with no lease held or a bogus token.
+	if resp := do(http.MethodPost, "/v1/stop", "", ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unleased /v1/stop = %d, want 403", resp.StatusCode)
+	} else if code := decodeErrorCode(t, resp); code != "KIT_LEASE_REQUIRED" {
+		t.Fatalf("unleased code = %q, want KIT_LEASE_REQUIRED", code)
 	}
 	if resp := do(http.MethodPost, "/v1/stop", "bogus-token", ""); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("bogus token /v1/stop = %d, want 403", resp.StatusCode)
@@ -442,5 +443,97 @@ func TestKitLeaseAdmitRejectsOnClosed(t *testing.T) {
 	mgr.Close()
 	if _, _, err := mgr.Admit(""); !errors.Is(err, ErrKitLeaseBlocked) {
 		t.Fatalf("Admit on closed = %v, want ErrKitLeaseBlocked", err)
+	}
+}
+
+func TestKitLeaseGuardsBootAndDevInputMutations(t *testing.T) {
+	const bearer = "guard-bearer"
+	ctrl := NewStateController(StateControllerConfig{Board: "de25nano", Address: "192.0.2.10/24", BootID: "boot-guard"})
+	leaseMgr := NewKitLeaseManager(KitLeaseManagerConfig{TTL: 5 * time.Second, BootID: "boot-guard"})
+	defer leaseMgr.Close()
+
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"method": r.Method, "path": r.URL.Path})
+	})
+	srv := httptest.NewServer(newKitControlMux(fallback, ctrl, leaseMgr, nil, nil, false, bearer, false))
+	defer srv.Close()
+
+	call := func(method, path, leaseTok string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		if leaseTok != "" {
+			req.Header.Set(KitLeaseHeader, leaseTok)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden {
+			var env protocol.ErrorEnvelope
+			if err := json.NewDecoder(resp.Body).Decode(&env); err != nil || env.Error.Code != "KIT_LEASE_REQUIRED" {
+				t.Fatalf("%s %s 403 body err=%v env=%+v", method, path, err, env)
+			}
+		}
+		return resp.StatusCode
+	}
+
+	readOnly := []string{
+		"/v1/boot/os",
+		"/v1/development/input",
+		"/v1/storage/data-partition",
+		"/v1/ota",
+	}
+	guarded := []string{
+		"/v1/boot/os",
+		"/v1/boot/upload",
+		"/v1/development/input/keyboard",
+		"/v1/development/input/gamepad",
+		"/v1/development/input/mouse",
+		"/v1/development/input/reset",
+		"/v1/storage/data-partition/expand",
+		"/v1/ota/stage",
+		"/v1/ota/activate",
+		"/v1/ota/confirm",
+		"/v1/ota/rollback",
+		"/v1/ota/cancel",
+	}
+
+	// Free kit: read-only GETs succeed without a lease; guarded POSTs require a lease.
+	for _, p := range readOnly {
+		if got := call(http.MethodGet, p, ""); got != http.StatusOK {
+			t.Fatalf("unleased GET %s = %d, want 200", p, got)
+		}
+	}
+	for _, p := range guarded {
+		if got := call(http.MethodPost, p, ""); got != http.StatusForbidden {
+			t.Fatalf("unleased POST %s = %d, want 403", p, got)
+		}
+	}
+
+	// Held kit: holder succeeds, non-holder gets 403, read-only GETs remain 200.
+	grant, err := leaseMgr.Claim(kitlease.ClaimRequest{RequestID: randHex32(t), Owner: "holder@host", Purpose: "guard-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range readOnly {
+		if got := call(http.MethodGet, p, ""); got != http.StatusOK {
+			t.Fatalf("held unleased GET %s = %d, want 200", p, got)
+		}
+	}
+	for _, p := range guarded {
+		if got := call(http.MethodPost, p, ""); got != http.StatusForbidden {
+			t.Fatalf("held missing-token POST %s = %d, want 403", p, got)
+		}
+		if got := call(http.MethodPost, p, "wrong"); got != http.StatusForbidden {
+			t.Fatalf("held wrong-token POST %s = %d, want 403", p, got)
+		}
+		if got := call(http.MethodPost, p, grant.Token); got != http.StatusOK {
+			t.Fatalf("held valid-token POST %s = %d, want 200", p, got)
+		}
 	}
 }

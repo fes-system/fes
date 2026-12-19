@@ -305,13 +305,20 @@ func (h *kitControlHandler) handleSnapshotBeforeReboot(w http.ResponseWriter, r 
 }
 
 func isKitLeaseGuardedRoute(r *http.Request) bool {
-	if r.Method == http.MethodPost && r.URL.Path == "/v1/session/hdmi-pr-shell" {
+	if r.Method == http.MethodPost && (r.URL.Path == "/v1/session/hdmi-pr-shell" || r.URL.Path == "/v1/boot/os") {
 		return true
 	}
 	switch r.URL.Path {
 	case "/v1/launch",
 		"/v2/launch",
 		"/v1/stop",
+		"/v1/boot/upload",
+		"/v1/storage/data-partition/expand",
+		"/v1/ota/stage",
+		"/v1/ota/activate",
+		"/v1/ota/confirm",
+		"/v1/ota/rollback",
+		"/v1/ota/cancel",
 		"/v1/session/display",
 		"/v1/session/cpu-hdmi",
 		"/v1/session/recording",
@@ -325,6 +332,10 @@ func isKitLeaseGuardedRoute(r *http.Request) bool {
 		"/v1/development/core",
 		"/v1/development/core/parts",
 		"/v1/development/reboot",
+		"/v1/development/input/keyboard",
+		"/v1/development/input/gamepad",
+		"/v1/development/input/mouse",
+		"/v1/development/input/reset",
 		"/v1/library/media/insert",
 		"/v1/library/media/save",
 		"/v1/library/media/record/discard",

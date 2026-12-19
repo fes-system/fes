@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import shlex
 import shutil
@@ -576,8 +577,25 @@ class Runner:
         except urllib.error.HTTPError as exc:
             return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
 
+    def claim_lease(self, base_url: str, tok: str, purpose: str) -> str:
+        body = json.dumps({
+            "request_id": secrets.token_hex(32),
+            "owner": "verify-tamago-2b",
+            "purpose": purpose,
+        }).encode()
+        st, _, raw = self.http_req(
+            base_url, tok, "POST", "/v1/kit/claim",
+            body=body, headers={"Content-Type": "application/json"}, timeout=15.0,
+        )
+        assert st == 200, f"POST /v1/kit/claim status={st} body={raw[:300]!r}"
+        lease_tok = str(json.loads(raw).get("token", "") or "")
+        assert lease_tok, "POST /v1/kit/claim returned no token"
+        return lease_tok
+
     def exercise_tamago_http(self, base_url: str, tok: str, fcore_bytes: bytes, expected_pkg_id: str) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
+        lease_tok = self.claim_lease(base_url, tok, "verify-tamago-2b")
+        lease_hdr = {"X-FogCast-Kit-Lease": lease_tok}
 
         # 0. GET /v1/boot/os must show TamaGo booted with one-shot next="" cleared.
         st_bo, _, raw_bo = self.http_req(base_url, tok, "GET", "/v1/boot/os")
@@ -646,6 +664,7 @@ class Runner:
             "/v1/session/cpu-hdmi",
             body=b'{"action":"bogus"}',
             headers={
+                **lease_hdr,
                 "Content-Type": "application/json",
                 "X-FogCast-Package-ID": expected_pkg_id,
                 "X-FogCast-Core-Generation": "1",
@@ -659,6 +678,7 @@ class Runner:
             "/v1/session/cpu-hdmi",
             body=b'{"action":"status"}',
             headers={
+                **lease_hdr,
                 "Content-Type": "application/json",
                 "X-FogCast-Package-ID": expected_pkg_id,
                 "X-FogCast-Core-Generation": "1",
@@ -697,7 +717,7 @@ class Runner:
             "POST",
             "/v1/development/core",
             body=fcore_bytes,
-            headers={"Content-Type": "application/octet-stream"},
+            headers={**lease_hdr, "Content-Type": "application/octet-stream"},
             timeout=180.0,
         )
         assert st == 200, f"POST /v1/development/core status={st} body={raw_load[:400]!r}"
@@ -724,6 +744,7 @@ class Runner:
             "/v1/session/cpu-hdmi",
             body=b'{"action":"status"}',
             headers={
+                **lease_hdr,
                 "Content-Type": "application/json",
                 "X-FogCast-Package-ID": expected_pkg_id,
                 "X-FogCast-Core-Generation": str(gen),
@@ -735,6 +756,7 @@ class Runner:
 
         # 5. POST /v1/development/insert-media + POST /v1/development/eject-media
         bind_hdrs = {
+            **lease_hdr,
             "X-FogCast-Package-ID": expected_pkg_id,
             "X-FogCast-Core-Generation": str(gen),
             "X-FogCast-Media-Unit": "0",
@@ -770,7 +792,7 @@ class Runner:
         self.log("HTTP /v1/development/insert-media + eject-media PASS")
 
         # 6. POST /v1/stop + /v1/logs delta + POST /v1/development/reboot
-        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, timeout=60.0)
+        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
         assert st == 200, f"POST /v1/stop status={st} body={raw_stop[:300]!r}"
         stop_st = json.loads(raw_stop)
         assert stop_st.get("state") == "idle", f"POST /v1/stop did not return idle: {stop_st}"
@@ -786,7 +808,7 @@ class Runner:
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
-        st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, timeout=20.0)
+        st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
         assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
         jrb = json.loads(raw_rb)
         assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
@@ -986,13 +1008,14 @@ class Runner:
                         tamago_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if tamago_base_url:
                         try:
+                            cleanup_lease = self.claim_lease(tamago_base_url, tamago_tok, "verify-tamago-2b-cleanup")
                             st_b, _, _ = self.http_req(
                                 tamago_base_url,
                                 tamago_tok,
                                 "POST",
                                 "/v1/boot/os",
                                 body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
-                                headers={"Content-Type": "application/json"},
+                                headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
                                 timeout=15.0,
                             )
                             reboot_sent = st_b == 200

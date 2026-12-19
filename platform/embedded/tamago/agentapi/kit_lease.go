@@ -440,12 +440,7 @@ func (m *KitLeaseManager) Settled(ctx context.Context) (kitlease.Status, error) 
 	}
 }
 
-// Admit gates a mutating HTTP route.
-//
-// When token is empty and no lease or maintenance reservation is active,
-// Admit permits the request (returning nil context) so existing unleased
-// direct Bearer callers keep working. A non-empty token must always match an
-// active held lease.
+// Admit gates a mutating HTTP route, always requiring an active matching lease token.
 func (m *KitLeaseManager) Admit(token string) (context.Context, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -453,13 +448,7 @@ func (m *KitLeaseManager) Admit(token string) (context.Context, func(), error) {
 	if m.closed || m.status.State == "blocked" {
 		return nil, nil, ErrKitLeaseBlocked
 	}
-	if token == "" {
-		if m.status.State == "free" && !m.maintenanceActiveLocked() {
-			return nil, func() {}, nil
-		}
-		return nil, nil, ErrKitLeaseRequired
-	}
-	if m.status.State != "held" || !leaseCredentialMatch(token, m.token) {
+	if token == "" || m.status.State != "held" || !leaseCredentialMatch(token, m.token) {
 		return nil, nil, ErrKitLeaseRequired
 	}
 	if m.refs == 0 {
