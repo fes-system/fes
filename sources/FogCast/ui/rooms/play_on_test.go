@@ -8,6 +8,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 type releaseFakeServices struct {
@@ -121,5 +122,41 @@ func TestLibraryReleasesWithoutGroupingReportsError(t *testing.T) {
 		if got := r.store.values[key].(map[string]any)["err"]; got != errNoGameGrouping.Error() {
 			t.Fatalf("%s err = %v", key, got)
 		}
+	}
+}
+
+// A scanned cartridge on a kit is Ready on a core whose package boots a
+// cartridge image, and Unavailable on one that does not.
+func TestPlayOnCountsKitCartridgesOnlyOnCartridgeCores(t *testing.T) {
+	svc := &releaseFakeServices{releases: map[string][]hostclient.Game{"alex": {
+		{ID: "sms-alex", Title: "Alex", System: "sms", GameKey: "alex", RootOnline: true, State: "available"},
+	}}}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			play_on.load("alex", function(rows, err)
+				assert(not err, err)
+				local seen = {}
+				for i, row in ipairs(rows) do seen[i] = row.core_id .. ":" .. row.word end
+				store.set("done", { rows = table.concat(seen, ",") })
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	local := &fakeLocalCores{cores: []localcores.Core{
+		{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true},
+		{CoreID: "mister.sms", PackageID: coreZXID},
+	}}
+	r := newRoom(t, memPack(t, "test.play-on-kit", script, nil), Options{Services: svc, Local: local, Width: 640, Height: 480, CorePresentations: playOnPresentations})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil || r.Err() != nil })
+	if r.Err() != nil {
+		t.Fatal(r.Err())
+	}
+	if got, want := r.store.values["done"].(map[string]any)["rows"], "fes.sms:Ready,mister.sms:Unavailable"; got != want {
+		t.Fatalf("rows = %v, want %v", got, want)
 	}
 }

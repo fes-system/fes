@@ -560,6 +560,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	// eligibility scripts consume, but a republished row may need its exact
 	// missing-content reason after the cached Game is no longer available.
 	t.RawSetString("catalog_launchable", lua.LBool(g.Launchable))
+	// kit_cartridge marks a scanned cartridge the kit can play by preparing
+	// it for its system's installed core at Play (only on a kit).
+	t.RawSetString("kit_cartridge", lua.LBool(r.opts.Local != nil && g.KitHostCartridgeEligible()))
 	t.RawSetString("firmware_required", lua.LBool(g.FirmwareRequired))
 	t.RawSetString("firmware_ready", lua.LBool(g.FirmwareReady))
 	t.RawSetString("rom_required", lua.LBool(g.ROMRequired))

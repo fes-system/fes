@@ -3453,9 +3453,24 @@ its installed-core cache and the visible Home room's kit and library data. A
 successful empty startup inventory does not remain cached after that transition;
 unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
-local SMS cartridge selections are resolved into host
+local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. The host checks the selected package and
+host session launch and Stop paths. Every request names the installed package.
+For a scanned folder game (any system, including starter games), tenfoot picks
+the installed core whose package boots one cartridge image (the kit inventory's
+`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
+matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+every 30 seconds before reporting that the system is missing. Library rows carry
+`kit_cartridge` for scanned games a kit host can prepare this way, and the
+Play-on list counts such a game as ready on an installed core with the
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). A
+`STALE_REVISION` answer (the core's package changed since the inventory was
+read) makes tenfoot read the inventory again and asks for Play again. Tape,
+disk and format-4 (BIOS plus cartridge list) packages are not prepared this
+way. The host refuses
+a package that takes no cartridge (no `cartridge` ROM role and no required
+`fes.media.blob` 1) and core-package rows, and
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
