@@ -75,7 +75,11 @@ class FesSdramDe25Test(unittest.TestCase):
                     sweep = entry["sweep"]
                     self.assertIn(f"`define FES_RAMTEST_SWEEP_PHASE_STEPS {sweep['phase_steps']}\n", header)
                     self.assertEqual(sweep["phase_steps"] % 8, 0)
-                    self.assertNotIn("set_input_delay", constraints)
+                    # The DQ pins still carry the chip's read window (no missing input
+                    # delay), cut into the capture registers alone.
+                    self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)
+                    self.assertIn(f"-min {RAMTEST.READ_WINDOW_PS[timing['cas']][1] / 1000:.3f} $sdram_data", constraints)
+                    self.assertNotIn("set_multicycle_path", constraints)
                     self.assertEqual(constraints.count("set_false_path -from $sdram_data"), 1)
                     self.assertIn(f"set_max_delay -from $sdram_capture -to $sdram_handoff "
                                   f"{timing['clk_ps'] / 4000:.3f}\n", constraints)
