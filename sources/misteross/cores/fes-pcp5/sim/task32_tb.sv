@@ -13,14 +13,15 @@ module task32_tb;
     logic [63:0] target_descriptor = 'h004089004fe000f1;
     logic [31:0] return_eip = 'h12345678, old_flags = 'h00004246;
     logic [5:0][15:0] old_segments = {16'h30,16'h28,16'h20,16'h18,16'h10,16'h08};
-    logic [2:0] save_reg, load_gpr_index;
+    logic [2:0] save_reg;
+    logic [3:0] load_slot_index;
+    logic [1:0] new_cs_rpl;
     logic [31:0] save_value;
-    logic load_gpr;
-    logic [31:0] incoming_gpr [0:7];
-    always @(posedge clk) if (load_gpr) incoming_gpr[load_gpr_index] <= mem_rdata;
+    logic load_slot_we;
+    logic [31:0] incoming [0:15];
+    always @(posedge clk) if (load_slot_we) incoming[load_slot_index] <= mem_rdata;
     assign save_value = 32'h11223340 + {29'd0,save_reg};
     logic [31:0] new_base, new_limit, new_cr3, new_eip, new_flags;
-    logic [6:0][15:0] new_segments;
     logic trap_after_switch;
     logic mem_valid, mem_write, mem_lock, mem_ready = 0, mem_fault = 0;
     logic [31:0] mem_addr, mem_wdata, mem_rdata = 0, mem_fault_error = 0;
@@ -114,15 +115,16 @@ module task32_tb;
                 dword(old_base+'h20)==return_eip && dword(old_base+'h24)==old_flags)
             else $fatal(1,"task pointers or descriptor busy states were wrong");
         for (int i=0;i<8;i++) begin
-            assert (incoming_gpr[i]==32'hdabc0000+i && dword(old_base+'h28+4*i)==32'h11223340+i)
+            assert (incoming[i]==32'hdabc0000+i && dword(old_base+'h28+4*i)==32'h11223340+i)
                 else $fatal(1,"wrong task register %0d",i);
         end
         for (int i=0;i<7;i++) begin
-            assert (new_segments[i]==16'(32'h50+4*i)) else $fatal(1,"wrong incoming selector %0d",i);
+            assert (incoming[8+i][15:0]==16'(32'h50+4*i)) else $fatal(1,"wrong incoming selector %0d",i);
             if (i<6)
                 assert (dword(old_base+'h48+4*i)=={16'hbeef,old_segments[i]})
                     else $fatal(1,"wrong outgoing selector %0d",i);
         end
+        assert (new_cs_rpl==incoming[9][1:0]) else $fatal(1,"wrong incoming CS RPL");
         $display("PASS Pentium JMP task images, supervisor page preflight and busy descriptor updates");
         $finish;
     end

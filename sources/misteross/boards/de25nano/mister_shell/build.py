@@ -70,7 +70,8 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 # (Quartus Pro 26.3, minimal clk_sys scanout with no pixel-clock bridges).
 PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
 # Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
-# unchanged, compiled as SystemVerilog as upstream's .v ones are. Only
+# compiled as SystemVerilog as upstream's .v ones are, and changed only where
+# Quartus Pro needs it (each change marked FES:). Only
 # non-video ones: FES scales and places the picture itself, so video_mixer,
 # video_freak and the effects under them are not offered.
 SYS_HELPERS = ("iir_filter.v",)

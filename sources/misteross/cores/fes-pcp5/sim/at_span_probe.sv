@@ -67,9 +67,14 @@ module at_span_probe(
     assign data_valid=boot.cpu.cpu_valid;
     wire held_done=boot.cpu.cpu_valid && boot.cpu.cpu_ready;
     wire integer_done=boot.cpu.engine.fast.integer_pipes.transfer_done;
-    assign data_done=held_done || integer_done;
+    // An x87 operand the early port answered completes as it leaves the ring.
+    wire x87_early_done=boot.cpu.engine.fast.operand_advance && boot.cpu.engine.fast.operand_memory &&
+                        (boot.cpu.engine.fast.oldest_answered ||
+                         (boot.cpu.engine.fast.operand_done && boot.cpu.engine.fast.slot_early[boot.cpu.engine.fast.ring_first]));
+    assign data_done=held_done || integer_done || x87_early_done;
     assign data_write=boot.cpu.cpu_write;
-    assign data_pair=integer_done ? boot.cpu.engine.fast.integer_pipes.transfer_two : boot.cpu.cpu_pair_done;
+    assign data_pair=integer_done ? boot.cpu.engine.fast.integer_pipes.transfer_two :
+                     x87_early_done ? boot.cpu.engine.fast.operand_two : boot.cpu.cpu_pair_done;
     assign execute_waits=boot.cpu.engine.fast.integer_pipes.execute_waits;
     assign execute_stores=boot.cpu.engine.fast.integer_pipes.execute_stores;
     assign execute_empty=!boot.cpu.engine.fast.integer_pipes.x_valid || boot.cpu.engine.fast.integer_pipes.x_wrong;

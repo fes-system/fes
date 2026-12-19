@@ -316,7 +316,10 @@ module fes_de25_ramtest_standard #(
     // overlay is switched atomically at the pixel-domain vertical blank edge.
     fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
-        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720)) display (
+        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720),
+        // crop_960 is tied low, so arm the crop with a synchronous reset
+        // (RES-50010; the same choice as standalone fes.menu).
+        .CROP_RESET_SYNC(1'b1)) display (
         .machine_clk(machine_clk), .clk_sys(clk_sys), .reset_n(scanout_reset_n),
         .pixel_clk(pixel_clk), .pixel_reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),

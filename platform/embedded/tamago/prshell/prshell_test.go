@@ -122,6 +122,7 @@ type fakeBridgeIO struct {
 	firmwareReady   bool
 	corruptFirmware bool
 	commands        []uint32
+	exchanges       [][3]uint32
 }
 
 func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
@@ -161,6 +162,7 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 	var resp uint16
 	var gpError uint32
 	b.commands = append(b.commands, opcode)
+	b.exchanges = append(b.exchanges, [3]uint32{opcode, index, uint32(arg)})
 	switch opcode {
 	case cg.FesFirmwareUploadOpcodeInfo:
 		if b.firmwareSize == 0 {
@@ -205,6 +207,10 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		} else {
 			b.firmwareReady = true
 		}
+	case cg.FesComputerOpcodeKeyboardEvent:
+		resp = uint16(cg.FesComputerKeyboardStatusAcceptedMask)
+	case cg.FesComputerOpcodeKeyboardStatus:
+		resp = 0
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
@@ -1534,5 +1540,175 @@ func TestFirmwareBatchGuard(t *testing.T) {
 			t.Fatalf("err=%v batches=%d yields=%d", err, b.batches, yields)
 		}
 		t.Logf("batches=%d yields=%d MMIO/data word=%.3f", b.batches, yields, float64(b.reads+b.writes)/98304)
+	}
+}
+
+func TestBridgeGPInputAndValidation(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// KeyboardHID dirty-row delta + validation.
+	var badRow [9]uint16
+	badRow[0] = 0x1
+	if err := gp.KeyboardHID(ctx, badRow); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid row0 error, got %v", err)
+	}
+	var badMod [9]uint16
+	badMod[8] = 0x100
+	if err := gp.KeyboardHID(ctx, badMod); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid mod error, got %v", err)
+	}
+	var r1 [9]uint16
+	r1[1] = 0x0008 // usage 0x13 ('p')
+	if err := gp.KeyboardHID(ctx, r1); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 9 {
+		t.Fatalf("initial KeyboardHID sent %d exchanges, want 9", len(io.exchanges))
+	}
+	io.exchanges = nil
+	if err := gp.KeyboardHID(ctx, r1); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 0 {
+		t.Fatalf("unchanged KeyboardHID sent %d exchanges, want 0", len(io.exchanges))
+	}
+	r2 := r1
+	r2[1] = 0
+	if err := gp.KeyboardHID(ctx, r2); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{cg.FesComputerOpcodeKeyboardHid, 1, 0} {
+		t.Fatalf("delta KeyboardHID exchanges=%v", io.exchanges)
+	}
+
+	// ControllerButtons, ApplicationControllerButtons, SinglePadButtons, MouseRelative.
+	io.exchanges = nil
+	if err := gp.ControllerButtons(ctx, 2, 0); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid port error, got %v", err)
+	}
+	if err := gp.ControllerButtons(ctx, 0, 0x0105); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid computer buttons error, got %v", err)
+	}
+	if err := gp.ControllerButtons(ctx, 0, 0x0055); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.ApplicationControllerButtons(ctx, 1, 0x55); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.SinglePadButtons(ctx, 0x03ff); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.MouseRelative(ctx, -2, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.MouseRelative(ctx, 0, 0, 0x4); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid mouse button error, got %v", err)
+	}
+	want := [][3]uint32{
+		{cg.FesComputerOpcodeControllerButtons, 0, 0x0055},
+		{rag.FesApplicationOpcodeControllerButtons, 1, 0x55},
+		{rag.FesGpOpcodeButtons, 0, 0x00ff},
+		{cg.FesComputerOpcodeMouseRelative, 1, uint32(uint16(uint8(0xfe)) | uint16(3)<<8)},
+	}
+	if len(io.exchanges) != len(want) {
+		t.Fatalf("got %d exchanges %v, want %v", len(io.exchanges), io.exchanges, want)
+	}
+	for i := range want {
+		if io.exchanges[i] != want[i] {
+			t.Fatalf("exchange[%d] = %v, want %v", i, io.exchanges[i], want[i])
+		}
+	}
+
+	// KeyboardEvents + ServiceKeyboard.
+	io.exchanges = nil
+	var evRows [9]uint16
+	evRows[1] = 0x0008 // usage 0x13 ('p')
+	if err := gp.KeyboardEvents(ctx, evRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{cg.FesComputerOpcodeKeyboardEvent, 0x13, cg.FesComputerKeyboardEventPress} {
+		t.Fatalf("KeyboardEvents press exchanges=%v", io.exchanges)
+	}
+	if pending, err := gp.ServiceKeyboard(ctx); err != nil || pending {
+		t.Fatalf("ServiceKeyboard=(%t,%v), want (false,nil)", pending, err)
+	}
+}
+
+func TestSessionInputRoutingAndNeutralize(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Test fes.computer with keyboard.hid + gamepad.ports + mouse.relative.
+	sess := &Session{
+		gp:             gp,
+		active:         true,
+		coreRunning:    true,
+		hasDescriptor:  true,
+		observedCaps32: cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMouseRelative,
+	}
+	sess.activeDesc.ABI.ID = cg.FesComputerABIID
+	if abi, caps, ok := sess.ActiveCaps(); !ok || abi != cg.FesComputerABIID || caps != sess.observedCaps32 {
+		t.Fatalf("ActiveCaps=(%q,%#x,%t)", abi, caps, ok)
+	}
+	var rows [9]uint16
+	rows[1] = 0x0008
+	if err := sess.Keyboard(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.ControllerButtons(ctx, 0, 0x01); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.MouseRelative(ctx, 4, -4, 2); err != nil {
+		t.Fatal(err)
+	}
+	io.exchanges = nil
+	if err := sess.NeutralizeInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Expect 1 changed keyboard row + 2 controller ports + 1 mouse neutral = 4 exchanges.
+	if len(io.exchanges) != 4 {
+		t.Fatalf("computer NeutralizeInput exchanges=%v, want 4", io.exchanges)
+	}
+
+	// Test fes.application single-pad and fes.simple-computer neutralize.
+	sess.activeDesc.ABI.ID = rag.FesApplicationABIID
+	sess.observedCaps32 = rag.FesApplicationCapabilityGamepad
+	io.exchanges = nil
+	if err := sess.ControllerButtons(ctx, 0, 0x11); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.ControllerButtons(ctx, 1, 0x11); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{rag.FesGpOpcodeButtons, 0, 0x11} {
+		t.Fatalf("application single-pad exchanges=%v", io.exchanges)
+	}
+
+	sess.activeDesc.ABI.ID = rag.FesSimpleComputerABIID
+	sess.observedCaps32 = rag.FesSimpleComputerCapabilityKeyboard
+	io.exchanges = nil
+	if err := sess.NeutralizeInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != int(rag.FesSimpleComputerKeyboardRowCount) {
+		t.Fatalf("simple-computer NeutralizeInput count=%d, want 8", len(io.exchanges))
+	}
+	for i, ex := range io.exchanges {
+		if ex != [3]uint32{rag.FesSimpleComputerOpcodeKeyboard, uint32(i), rag.FesSimpleComputerKeyboardNeutralRow} {
+			t.Fatalf("simple-computer neutral[%d]=%v", i, ex)
+		}
 	}
 }
