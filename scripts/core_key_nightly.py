@@ -17,6 +17,16 @@ AUDIT_PRIVATE_CACHE_MARKER = '.fes-closure-audit-private-cache'
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _core_family():
+    """sources/misteross/scripts/core_family.py: in-tree native family recipe rows."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'core_key_nightly_core_family', ROOT / 'sources/misteross/scripts/core_family.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 # Manifest fields that name the commit a package was built from. They are outside the
 # functional key (export_core_package.build_identity), so a narrowed cache hit from an
 # earlier commit legitimately differs from the rebuild here, and so does its package ID.
@@ -153,7 +163,8 @@ def main():
     args = parser.parse_args()
     repo = args.repo.resolve()
     profile = tomllib.loads((repo / 'profiles/native-integration-dev.toml').read_text())
-    recipes = tomllib.loads((repo / 'config/core-recipes.toml').read_text())['recipes']
+    registry = tomllib.loads((repo / 'config/core-recipes.toml').read_text())
+    recipes = [*registry['recipes'], *_core_family().recipes(registry, repo)]
     # This nightly uses the native-integration-dev DE10 profile. Another
     # board's same logical core must not overwrite its producer by row order.
     modules = {item['core_id']: item['producer_module'].removeprefix('scripts.') for item in recipes

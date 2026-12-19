@@ -55,10 +55,11 @@ def source_roots() -> set[str]:
         "scripts/pc386_quartus.py",
         "scripts/yosys_netlist.py",
         "scripts/fit_i386_device.py",
-        "scripts/build_pc386_firmware.py",
+        "scripts/test_fes_i386_test386.py",
     }
     roots.update(pc386_quartus.MACHINE_SOURCES)
     roots.update(_common.repo_rel(path) for path in pc386_build.SOURCES)
+    roots.update(_common.repo_rel(path) for path in pc386_build.fes_bios_sources())
     return roots
 
 
@@ -146,11 +147,14 @@ def stage_sources(project: Path, output: Path) -> str:
     from scripts import yosys_netlist
     from scripts import fit_i386_device as fit
 
-    rom_hex = misteross_root / sealer.ROM_HEX
-    if not rom_hex.is_file():
-        subprocess.run([sys.executable, "scripts/build_pc386_firmware.py", "--download"],
+    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
+    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+
+    fes_rom_hex = misteross_root / pc386_bld.FES_BIOS_OUTPUT / pc386_bld.FES_BIOS_IMAGES["rom_hex"]
+    if not fes_rom_hex.is_file():
+        subprocess.run([sys.executable, pc386_bld.FES_BIOS_SOURCE + "build.py", "--rom", "--download"],
                        cwd=misteross_root, check=True)
-    sealer.check_rom(misteross_root)
+    rom_hex_bytes = pc386_bld.checked_fes_bios(misteross_root)
 
     cache_root = os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
     if not cache_root:
@@ -159,8 +163,6 @@ def stage_sources(project: Path, output: Path) -> str:
         misteross_root, cache_root=Path(cache_root), gpu_router="OFF", lock=sealer.LOCK
     )
 
-    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
-    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
     sources = {path: (ROOT / path).read_bytes() for path in pc386_bld.SOURCES}
     machine_files, _, _ = pc386_bld.elaboration(sources, model="486sx")
     machine_files["pc386_machine.sv"] = _retarget_pr_machine(
@@ -189,6 +191,15 @@ def stage_sources(project: Path, output: Path) -> str:
     work = output / "yosys-486sx-work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
+    hex_file = work / pc386_bld.FES_BIOS_IMAGES["rom_hex"]
+    hex_file.write_bytes(rom_hex_bytes)
+    default = f'parameter ROM_HEX = "{sealer.ROM_HEX}"'.encode()
+    for reader in sealer.ROM_HEX_READERS:
+        name = Path(reader).name
+        reader_source = machine_files.get(name, (misteross_root / reader).read_bytes())
+        if reader_source.count(default) != 1:
+            raise ValueError(f"{reader} is missing the expected ROM_HEX default")
+        machine_files[name] = reader_source.replace(default, f'parameter ROM_HEX = "{hex_file.as_posix()}"'.encode())
     by_name = {Path(p).name: p for p in sealer.MACHINE_SOURCES}
     swap = {}
     added = []
