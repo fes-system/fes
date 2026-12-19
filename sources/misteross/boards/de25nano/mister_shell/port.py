@@ -85,6 +85,27 @@ def core_sources(tree: Path) -> list[Path]:
     return [path for kind, path in listed_files(tree) if kind in HDL_KINDS]
 
 
+# The VHDL standards a core's project may name; Quartus reads VHDL-93 otherwise.
+VHDL_INPUT_VERSIONS = ("VHDL_1993", "VHDL_2008")
+VHDL_INPUT_VERSION = re.compile(r"^\s*set_global_assignment\s+-name\s+VHDL_INPUT_VERSION\s+(\S+)\s*$", re.M)
+
+
+def vhdl_input_version(top: Path) -> str | None:
+    """The VHDL standard the core's project compiles its VHDL to, from the
+    project file beside its emu top (PSX.qsf beside PSX.sv); None when it names none."""
+    project = top.with_suffix(".qsf")
+    if not project.is_file():
+        return None
+    versions = set(VHDL_INPUT_VERSION.findall(project.read_text(errors="replace")))
+    if len(versions) > 1:
+        raise PortError(f"{project.name} names more than one VHDL_INPUT_VERSION: {sorted(versions)}")
+    version = next(iter(versions), None)
+    if version is not None and version not in VHDL_INPUT_VERSIONS:
+        raise PortError(f"{project.name} names VHDL_INPUT_VERSION {version}; the shell compiles "
+                        + " or ".join(VHDL_INPUT_VERSIONS))
+    return version
+
+
 def core_constraints(tree: Path) -> list[Path]:
     return [path for kind, path in listed_files(tree) if kind == "SDC_FILE"]
 

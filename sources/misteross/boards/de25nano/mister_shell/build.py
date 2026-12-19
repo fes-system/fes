@@ -413,6 +413,12 @@ def _inspect(tree, *, reconfig_profiles=None):
         problems += _constraint_problems(tree)
     except port.PortError as error:
         problems.append(str(error))
+    try:
+        port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    except port.PortError as error:
+        problems.append(str(error))
+    except PortSpecError:
+        pass  # _port_files reports the missing or doubled emu top.
     if profiles is None:
         try:
             profiles = load_reconfig_profiles(tree)
@@ -1187,6 +1193,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for name in ip_requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
+    # The VHDL standard the core's own project names, for the project's VHDL.
+    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    if vhdl:
+        spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
     spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
     if plan["mode"] == "hvio-reconfig" and plan["hvio_reconfig"]["profiles"]:
