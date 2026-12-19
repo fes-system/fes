@@ -54,9 +54,10 @@ module pc386_uart #(
     reg       dcts, ddsr, teri, ddcd;
     reg       prev_cts, prev_dsr, prev_ri, prev_dcd;
 
-    // Logic-only 16-entry FIFOs (zero M10K blocks).
-    (* ramstyle = "logic" *) reg [10:0] rx_fifo [0:15];
-    (* ramstyle = "logic" *) reg [7:0]  tx_fifo [0:15];
+    // 16-entry FIFOs, mapped to flip-flops by Yosys memory_map (zero M10K blocks).
+    // Omit ramstyle so memory_map flattens the reset loop and write ports cleanly.
+    reg [10:0] rx_fifo [0:15];
+    reg [7:0]  tx_fifo [0:15];
     reg [3:0] rx_rptr, rx_wptr;
     reg [4:0] rx_count, rx_err_count;
     reg [3:0] tx_rptr, tx_wptr;
