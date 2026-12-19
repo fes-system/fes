@@ -1753,16 +1753,17 @@ void x87_instruction_clocks() {
         // A memory operand costs the two clocks of the engine's registered
         // link to the memory unit. Loads that follow one another in the
         // queue are sent on the early port as they leave the head, so each
-        // after the first takes a clock, a qword included.
+        // after the first takes a clock, a qword included. A dword store to
+        // a page already promised is announced and committed, two clocks.
         {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
-        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
+        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},4,"FSTP m32 of a sum"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
-        {{0xdd,0x5b,0x18},11,"FSTP m64"}, {{0xd9,0x5b,0x14},5,"FSTP m32"},
+        {{0xdd,0x5b,0x18},11,"FSTP m64"}, {{0xd9,0x5b,0x14},2,"FSTP m32"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
         {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
         {{0xd8,0x5b,0x04},5,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
-        {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"}};
+        {{0xd9,0x5b,0x10},4,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[0]==float_bits(4.875f) && run.stored[1]==float_bits(2.25f) &&
