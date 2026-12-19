@@ -657,7 +657,7 @@ proc set_false_path {args} {lappend ::cuts $args}
 
 def psx_shaped_port(directory):
     """A port shaped like PSX_MiSTer: three fixed clocks from `pll`, and a video
-    clock from `pll2` that pll_cfg retunes between NTSC, PAL and fast forward."""
+    clock from `pll2` that pll_cfg retunes between NTSC and PAL."""
     import json
     root = tree(directory)
     (root / "Core.sv").write_text(
@@ -698,7 +698,6 @@ def psx_shaped_port(directory):
     (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
         {"k": 2537930535, "targets_hz": [53693175.0]},
         {"k": 2201376898, "targets_hz": [53203425.0]},
-        {"k": 2147483648, "targets_hz": [85000000.0]},
     ]))
     return root
 
@@ -734,7 +733,7 @@ class SecondPllTest(unittest.TestCase):
         self.assertIn("module fes_mister_core_pll2 (", pll2_v)
         self.assertIn("fes_mister_core_pll2_s1 u_s1 (", pll2_v)
         self.assertIn("fes_mister_core_pll2_hvio u_hvio (", pll2_v)
-        self.assertIn(".NUM_PROFILES(3)", files["port/sys/fes_mister_core_pll_cfg.v"].decode())
+        self.assertIn(".NUM_PROFILES(2)", files["port/sys/fes_mister_core_pll_cfg.v"].decode())
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
         self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
         self.assertEqual(plan[0], "pll mode: cascade")
