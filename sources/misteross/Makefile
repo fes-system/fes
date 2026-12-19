@@ -396,7 +396,7 @@ sim-fes-zx81-bus:
 		-Icores/fes-zx81/rtl -Icores/fes-zx81/expansions \
 		--Mdir "$(CURDIR)/build/sim/fes-zx81-bus-$$name" \
 		cores/fes-zx81/sim/expansion_bus_harness.v \
-		cores/fes-zx81/expansions/$$cart.v cores/fes-zx81/expansions/zonx_ay.v \
+		cores/fes-zx81/expansions/$$cart.v cores/fes-common/rtl/ay/zonx_ay.v \
 		experiments/901_plugged_base/sim/mistral_ff_model.v \
 		cores/fes-zx81/rtl/zx81_expansion_socket.v cores/fes-zx81/rtl/zx81_dpram.v \
 		cores/fes-zx81/rtl/zx81_ram_pack.v \
@@ -1244,7 +1244,7 @@ SPECTRUM_RTL := cores/fes-spectrum/rtl/spectrum_machine.sv cores/fes-spectrum/rt
 	cores/fes-spectrum/rtl/spectrum_upd765.sv \
 	cores/fes-spectrum/rtl/spectrum_keyboard.v \
 	cores/fes-spectrum/rtl/spectrum_audio.v cores/fes-spectrum/rtl/spectrum_slot_sockets.v \
-	cores/fes-zx81/expansions/zonx_ay.v $(FES_Z80_NMOS_RTL)
+	cores/fes-common/rtl/ay/zonx_ay.v $(FES_Z80_NMOS_RTL)
 SPECTRUM_PLANE_RTL := cores/fes-common/rtl/fes_display_cdc.v cores/fes-common/rtl/fes_display_plane.v \
 	cores/fes-menu/rtl/fes_menu_control.v cores/fes-menu/rtl/fes_menu_video.v \
 	cores/fes-menu/rtl/fes_menu_reader.v cores/fes-common/rtl/fes_hps_ddr.v \
@@ -2325,7 +2325,7 @@ ST_CPU_FLAGS := -Wno-WIDTH -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN -Wno-INITIALDLY \
 	--no-assert-case
 ST_IO_RTL := $(ST_CORE)/rtl/st_io.sv $(ST_CORE)/rtl/st_mfp.sv \
 	$(ST_CORE)/rtl/st_acia.sv $(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv \
-	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-zx81/expansions/zonx_ay.v
+	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-common/rtl/ay/zonx_ay.v
 
 .PHONY: atari-st-sources atari-st-diagnostic sim-fes-atari-st sim-fes-atari-st-machine sim-fes-atari-st-video
 atari-st-sources:
@@ -2369,7 +2369,7 @@ sim-fes-atari-st-input-audio:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_input_audio_sim_top -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-input-audio" \
 		$(ST_CORE)/sim/st_input_audio_sim_top.sv $(ST_CORE)/rtl/st_acia.sv \
-		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/input_audio_tb.cpp" -CFLAGS '-std=c++17'
 	@build/sim/fes-atari-st-input-audio/Vst_input_audio_sim_top
 
@@ -2638,7 +2638,7 @@ sim-fes-atari-st-ym-counter:
 	@mkdir -p build/sim/fes-atari-st-ym-counter
 	@$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_ym_counter_sim_top -Wall -Wno-UNUSEDSIGNAL \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-ym-counter" \
-		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/ym_counter_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-ym-counter/Vst_ym_counter_sim_top
 

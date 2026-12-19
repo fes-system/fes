@@ -147,6 +147,7 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 		st.Network = "down"
 	}
 	st.Offline = a.setup.offline
+	st.StaticAddress = a.kitNetworkAvailableLocked() && a.network.supported
 	st.Storage, st.StorageText = a.setupStorageLocked()
 	st.Channel = normalizeUpdateChannel(a.updateChannel)
 	st.KitSoftware, st.KitSoftwareText = a.setupKitSoftwareLocked()

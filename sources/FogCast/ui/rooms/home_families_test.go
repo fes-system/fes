@@ -30,12 +30,13 @@ type homeServices struct {
 	computers   []hostclient.ShelfComputer
 	hardwareErr error
 	recents     []hostclient.Game
+	builtIn     []string
 }
 
 func (s *homeServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...)}, s.hardwareErr
+	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...)}, s.hardwareErr
 }
 
 func (*homeServices) SelectCoreEntryExpansion(context.Context, string, string, string, string) (hostclient.CoreEntryExpansion, error) {
@@ -1004,5 +1005,38 @@ func TestCorePresentationsCarryMakerAndYear(t *testing.T) {
 		return row ~= nil and row.maker == "Sinclair" and row.year == "1985"
 	end)()`); err != nil {
 		t.Fatalf("maker/year missing from systems row: %v", err)
+	}
+}
+
+// A port's catalog presentation names no mark yet: the SYSTEMS wall draws
+// its tile with the core id's short name instead of failing the room (seen
+// on a DE25 kit with mister.nes installed).
+func TestHomeSystemsWallDrawsAPortWithoutAMark(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		out := coreinfotest.Cores()
+		out = append(out, corecatalog.CoreV2{
+			CoreID: "mister.nes", Label: "Nintendo Entertainment System", System: "nes", FamilyID: "mister.nes",
+			CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginMiSTerPort,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "NES"},
+		})
+		coreinfo.SortPresented(out)
+		return out
+	}
+	opts := homeWorkOptions(filepath.Join(t.TempDir(), "home.json"))
+	opts.CorePresentations, opts.ReducedMotion = presented, true
+	wall := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := wall.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wall.Close)
+	wall.Input("filter_next")
+	for i := 0; i < 20; i++ {
+		wall.Step(time.Now())
+		if err := wall.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wall.CheckGlobal(`require("systems").by_id["mister.nes"].mark == "NES"`); err != nil {
+		t.Fatal(err)
 	}
 }

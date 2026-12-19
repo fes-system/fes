@@ -167,6 +167,10 @@ func (a *App) openSetupStepLocked(i int) bool {
 		a.setup.resume = resume
 		a.persistSetupLocked()
 	}
+	if setupSteps[i].id == "network" {
+		// Whether the kit host can take a static address.
+		a.refreshKitNetworkLocked()
+	}
 	if setupSteps[i].id == "update" {
 		a.setup.updateNoted = false
 		a.refreshSettingsUpdatesLocked(true)
@@ -322,6 +326,14 @@ func (a *App) runSetupActionLocked(id string) {
 		if open && setupSteps[i].id == "network" {
 			a.setup.offline = true
 			a.setupMoveLocked(i, 1)
+		}
+	case "setup_static":
+		// The address form lives in Settings › Network; Back returns here.
+		if open && setupSteps[i].id == "network" {
+			a.openSettingsLocked()
+			if a.settingsOpen {
+				a.openSettingsSectionLocked(settingsSectionNetwork)
+			}
 		}
 	case "setup_update":
 		if open && setupSteps[i].id == "update" {

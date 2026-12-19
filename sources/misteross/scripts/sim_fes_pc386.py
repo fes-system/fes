@@ -286,6 +286,7 @@ AT_RTL = (
     CORE / 'rtl/pc386_fdc.sv',
     CORE / 'rtl/pc386_atapi.sv',
     CORE / 'rtl/pc386_gameport.sv',
+    CORE / 'rtl/pc386_uart.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
@@ -405,7 +406,7 @@ VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 # The suites that build and run machine_tb (machine_testbench).
 MACHINE_SUITES = frozenset(('boot', 'vga', 'vbe', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
                             'floppy-boot', 'cd-boot', 'cdrom', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
-                            'cpu-profile'))
+                            'cpu-profile', 'uart'))
 
 
 class SimError(RuntimeError):
@@ -1442,7 +1443,7 @@ def default_limit_seconds(suite: str) -> int:
         return 14
     if suite in ('floppy', 'floppy-boot', 'cd-boot', 'cdrom'):
         return 30
-    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'):
+    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile', 'uart'):
         return 8
     if suite == 'rtl-stops':
         return 2
@@ -1523,6 +1524,31 @@ def run_speaker(args, linked: list[Path]) -> dict:
         failures.append(f'SPKTEST.COM ran {names}, expected {list(SPEAKER_CHECKS)}')
     if args.cpu == 'rtl':
         failures += rtl_failures(run, 'speaker run')
+    return {'run': run, 'checks': lines, 'failures': failures}
+
+
+# UARTTEST.COM's checks, in the order it runs them.
+UART_CHECKS = ('bda', 'init', 'loop', 'irq', 'DONE')
+
+
+def run_uart(args, linked: list[Path]) -> dict:
+    """UARTTEST.COM at the FreeDOS prompt: COM1 NS16550A detection, INT 14h, 16-byte FIFO and IRQ 4."""
+    images = selected_firmware(args)
+    testbench = machine_testbench(args, linked)
+    suite = 'uart' + ('-rtl' if args.cpu == 'rtl' else '')
+    disk = fixture_with(args, suite, 'uart_test.asm', 'UARTTEST.COM')
+    print(f'Running UARTTEST.COM on the {args.cpu} CPU', flush=True)
+    run = run_machine(testbench, suite, ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                                         '--type', 'uarttest|', '--expect', 'UART DONE ok', '--cpu', args.cpu],
+                      images)
+    lines = [entry['text'] for entry in run['debug'] if entry['port'] == '0e9']
+    run['lines'] = lines
+    failures = run['failures'] + [line for line in lines if not line.endswith(' ok')]
+    names = [line.split()[1] for line in lines if line.startswith('UART ')]
+    if names != list(UART_CHECKS):
+        failures.append(f'UARTTEST.COM ran {names}, expected {list(UART_CHECKS)}')
+    if args.cpu == 'rtl':
+        failures += rtl_failures(run, 'uart run')
     return {'run': run, 'checks': lines, 'failures': failures}
 
 
@@ -2710,7 +2736,7 @@ def main() -> int:
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
                                             'a20', 'c2xx', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
-                                            'cpu-profile',
+                                            'cpu-profile', 'uart',
                                             'sound', 'game', 'wfw', 'vga', 'vbe', 'system', 'governor', 'all'),
                         default='all',
                         help='simulation suite to run')
@@ -2785,9 +2811,9 @@ def main() -> int:
     if args.threads > 1 and args.suite not in MACHINE_SUITES:
         parser.error('--threads builds machine_tb: ' + ', '.join(sorted(MACHINE_SUITES)) + ' only')
     if args.cpu == 'rtl' and args.suite not in ('boot', 'game', 'wfw', 'a20', 'c2xx', 'ems', 'share', 'wait',
-                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot'):
+                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot', 'uart'):
         parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy, '
-                     'floppy-boot and cd-boot suites only')
+                     'floppy-boot, cd-boot and uart suites only')
     if args.x87_fitted and args.suite != 'game':
         parser.error('--x87-fitted is for the game suite; the x87 suite fits a 387 by itself')
     if args.oracle_profile and not (args.suite == 'game' and args.cpu == 'oracle'):
@@ -2882,6 +2908,8 @@ def main() -> int:
                 report = run_wait(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'speaker':
                 report = run_speaker(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'uart':
+                report = run_uart(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'x87':
                 report = run_x87(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'scroll':

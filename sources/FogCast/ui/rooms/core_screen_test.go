@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Options) *Instance {
@@ -1036,4 +1037,56 @@ func TestCoreScreenListsColecoCartridges(t *testing.T) {
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != cart.ID {
 		t.Fatalf("cartridge launch %+v", acts)
 	}
+}
+
+// A kit core that boots one cartridge image lists its system's scanned
+// cartridges (the folders the kit reads), not core entries, names the media
+// a cartridge, and starts the focused one on that model through the kit host.
+func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
+	folder := func(id, title string) hostclient.Game {
+		return hostclient.Game{ID: id, Title: title, System: "sms", RootOnline: true, State: "available"}
+	}
+	svc := &fakeServices{games: []hostclient.Game{folder("sms-bravo", "Bravo Bay"), folder("sms-alpha", "Alpha Rally")}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Bravo Bay") || !frameHas(f, "Cartridge") || frameHas(f, "Cassette") || frameHas(f, "Can't start yet") {
+		t.Fatalf("cartridge console view:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCartridge || acts[0].GameID != "sms-alpha" || acts[0].CoreID != "fes.sms" {
+		t.Fatalf("Start on a cartridge = %+v", acts)
+	}
+}
+
+// With no cartridges in its folder, a cartridge console asks for games
+// rather than offering to set up a bare machine.
+func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, &fakeServices{}, "", "fes.sms", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "No games yet") })
+	if frameHas(f, "Set up the") || frameHas(f, "Not set up") {
+		t.Fatalf("cartridge console with no games:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("Start with no games = %+v", acts)
+	}
+}
+
+// A kit inventory read before the cartridge core was listed does not stick:
+// returning to the view reads it again and lists the folder games.
+func TestCoreScreenRereadsTheCartridgeInventoryOnResume(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "sms-alpha", Title: "Alpha Rally", System: "sms", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{}
+	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
+	f := stepUntil(t, r, coreScreenSettled)
+	if frameHas(f, "Alpha Rally") {
+		t.Fatalf("listed a cartridge before any cartridge core:\n%s", frameText(f))
+	}
+	local.mu.Lock()
+	local.cores = []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}
+	local.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
 }

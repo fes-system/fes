@@ -86,6 +86,24 @@ func TestSetupNetworkWaitsThenContinues(t *testing.T) {
 	}
 }
 
+// Where the kit can take a static address, Network offers it between
+// Continue offline and Back.
+func TestSetupNetworkOffersAStaticAddress(t *testing.T) {
+	feed := &setupStatusFeed{st: SetupStatus{Network: "waiting"}}
+	r := setupRoom(t, "example.setup-network", "network", feed)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WAITING FOR AN ADDRESS") })
+	if strings.Contains(frameText(f), "Set a static address") {
+		t.Fatal("static address offered by a kit that cannot take one")
+	}
+	feed.set(SetupStatus{Network: "waiting", StaticAddress: true})
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Set a static address") })
+	wantText(t, f, "Continue offline")
+	r.Input("right")
+	if d := r.Destination(); d.LauncherAction != "setup_static" {
+		t.Fatalf("right %+v", d)
+	}
+}
+
 // Update lists storage and each piece, focuses the next update while there
 // is one, and offers the lane and Continue.
 func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
@@ -160,6 +178,41 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 	r.Input("right")
 	if d := r.Destination(); d.LauncherAction != "setup_back" {
 		t.Fatalf("right %+v", d)
+	}
+}
+
+// readyTotalServices answers Home's by-game window with a fixed library
+// total, as a host whose folders hold games no machine title counts.
+type readyTotalServices struct {
+	*homeServices
+	total, machines int
+}
+
+func (s readyTotalServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	if q.Query.CoreEntryKind == "machine" {
+		return GameWindowPage{Total: s.machines}, nil
+	}
+	return GameWindowPage{Total: s.total}, nil
+}
+
+func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
+	svc := &homeServices{builtIn: []string{"fes.c64"}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: svc, total: 3, machines: 1}, Local: local, ReleaseOnly: true, Released: testReleased,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "GAMES FOUND\n") && strings.Contains(frameText(f), "2\n") })
+	text := frameText(f)
+	if strings.Contains(text, "needs your firmware files") || strings.Contains(text, "see below") {
+		t.Fatalf("Ready asks for firmware the host fills itself:\n%s", text)
+	}
+	if !strings.Contains(text, "of 1 on this kit\n") {
+		t.Fatalf("Ready does not count the C64 as on this kit:\n%s", text)
 	}
 }
 
@@ -1014,5 +1067,38 @@ func TestReadyWithNoMachinesIsNotUnreachable(t *testing.T) {
 	text := frameText(f)
 	if strings.Contains(text, "Library not reachable") || !strings.Contains(text, "Add systems from Get More\n") {
 		t.Fatalf("Ready with no machines:\n%s", text)
+	}
+}
+
+// A computer whose tape the kit cannot write on its own (the DE25 ZX81)
+// starts through the host, so with the host answering Ready counts it as
+// ready to start; without the host it stays blocked.
+func TestReadyCountsComputersTheHostDelivers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"host answers", nil, "1\nREADY TO START\n"},
+		{"host down", errors.New("host unreachable"), "0\nREADY TO START\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{hardwareErr: tc.err}
+			local := &fakeLocalCores{cores: []localcores.Core{{
+				PackageID: coreZXID, CoreID: "fes.zx81", Name: "ZX81", ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery",
+			}}}
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+				Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+			})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "READY TO START\n") && !strings.Contains(frameText(f), "…\nREADY TO START") })
+			if !strings.Contains(frameText(f), tc.want) {
+				t.Fatalf("want %q in:\n%s", tc.want, frameText(f))
+			}
+		})
 	}
 }
