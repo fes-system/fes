@@ -71,7 +71,8 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 # (Quartus Pro 26.3, minimal clk_sys scanout with no pixel-clock bridges).
 PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
 # Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
-# unchanged, compiled as SystemVerilog as upstream's .v ones are. Only
+# compiled as SystemVerilog as upstream's .v ones are, and changed only where
+# Quartus Pro needs it (each change marked FES:). Only
 # non-video ones: FES scales and places the picture itself, so video_mixer,
 # video_freak and the effects under them are not offered.
 SYS_HELPERS = ("iir_filter.v",)
@@ -403,6 +404,12 @@ def _inspect(tree, *, reconfig_profiles=None):
         problems += _constraint_problems(tree)
     except port.PortError as error:
         problems.append(str(error))
+    try:
+        port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    except port.PortError as error:
+        problems.append(str(error))
+    except PortSpecError:
+        pass  # _port_files reports the missing or doubled emu top.
     if profiles is None:
         try:
             profiles = load_reconfig_profiles(tree)
@@ -1213,6 +1220,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for clock in clocks for name in clock.requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
+    # The VHDL standard the core's own project names, for the project's VHDL.
+    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    if vhdl:
+        spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
     for clock in clocks:
         spec.EXTERNAL_SHA256[f"port-{clock.name}/request.json"] = sha(json.dumps(clock.request, sort_keys=True).encode())

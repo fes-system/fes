@@ -12,7 +12,9 @@ records why ports are forks behind one versioned shell. The contract is
 
 - **Upstream's core-side audio filter.** `IIR_filter` (`sys/iir_filter.v`),
   which cores instantiate inside `emu`, is compiled from Template_MiSTer
-  d6324f2 unchanged (`build.SYS_HELPERS`). It is built into the package, so
+  d6324f2 (`build.SYS_HELPERS`), with its nets and variables declared before
+  their first use: Quartus Pro otherwise keeps `tap0`-`tap2` as one-bit
+  implicit nets (Warning 16746). It is built into the package, so
   it needs no runtime minor. Upstream's video helpers (`video_mixer`,
   `video_freak` and the scandoubler and effects under them) are not offered:
   FES scales and places the picture itself, so a port gives the shell its
@@ -138,6 +140,10 @@ A port must meet all of these:
 
 - Every file `files.qip` names exists in the tree.
 - There is no `sys/` directory and no `build_id.v`. The shell writes both.
+- If the project file beside the emu top (`PSX.qsf` beside `PSX.sv`) names
+  `VHDL_INPUT_VERSION`, it names one, `VHDL_1993` or `VHDL_2008`. The shell
+  compiles the project's VHDL to that standard, as upstream's Quartus does;
+  with none named, Quartus reads VHDL-93.
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,
