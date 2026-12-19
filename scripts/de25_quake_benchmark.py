@@ -8,6 +8,9 @@ import subprocess
 import tempfile
 
 CONSOLE_DEMO = "toggleconsole;timedemo demo1"
+SB16_BLASTER = "a220 i7 d1 h5 t6"
+SB16_BLASTER_COMMAND = f"set blaster={SB16_BLASTER}"
+SB16_SOUNDINFO = {"samplebits": 16, "samples": 2048, "speed": 11025, "stereo": 1}
 
 
 def digest(data):
@@ -89,9 +92,8 @@ def sound_info(log):
     tail = log.partition("]soundinfo")[2]
     fields = dict((name, int(value)) for value, name in re.findall(
         r"(?m)^\s*(\d+)\s+(samples|speed|samplebits|stereo)\s*$", tail))
-    if (fields.get("samples", 0) <= 0 or fields.get("speed") != 11025 or fields.get("samplebits") != 8
-            or fields.get("stereo") != 0 or "Using DMA channel 1" not in log or "Version 2 SB startup" not in log):
-        raise ValueError("Quake did not report the benchmark's 8-bit mono Sound Blaster 2 DMA device")
+    if (fields != SB16_SOUNDINFO or "Using DMA channel 5" not in log or "Version 4 SB startup" not in log):
+        raise ValueError("Quake did not report the configured 16-bit stereo Sound Blaster 16 DMA device")
     return fields
 
 
@@ -131,7 +133,7 @@ def completed_pair(scores):
     return all(row["frames"] == 969 and row["mode"] == "320x200" and row["seconds"] > 0 and row["fps"] > 0
                and row.get("host_timedemo_upper_seconds", 0) > 0
                and row.get("guest_console_command") == CONSOLE_DEMO and row.get("loud_windows", 0) >= 3
-               and row.get("soundinfo") == {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0}
+               and row.get("soundinfo") == SB16_SOUNDINFO
                and row.get("clock_calibration", {}).get("host_seconds", 0) >= 30 for row in scores)
 
 

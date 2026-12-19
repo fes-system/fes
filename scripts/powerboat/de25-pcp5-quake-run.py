@@ -508,7 +508,8 @@ class Session:
                 self.results["fixture"][self.args.demo + "_sha256"] = pak_demo(self.bench, self.args.demo)
         except (ValueError, subprocess.SubprocessError) as error:
             raise Abort(f"the fixture's Quake files could not be read: {error}") from None
-        for text in (*QUAKE.values(), console_demo(self.args.demo), "cd marks", "cd quakes", "time /t > clocka.log",
+        for text in (*QUAKE.values(), console_demo(self.args.demo), "cd marks", "cd quakes",
+                     benchmark.SB16_BLASTER_COMMAND, "time /t > clocka.log",
                      "time /t > clockb.log", "soundinfo", "vid_describecurrentmode", "quit", "y"):
             key_tokens(text)
 
@@ -822,6 +823,7 @@ class Session:
         self.wait(args.boot_wait, "FreeDOS boots from the managed ATA disk to its prompt", game)
         self.type_text("cd marks", pace=DOS_KEY_SECONDS, escape=True)
         self.type_text("cd quakes", pace=DOS_KEY_SECONDS, escape=True)
+        self.type_text(benchmark.SB16_BLASTER_COMMAND, pace=DOS_KEY_SECONDS, escape=True)
         clock_a = self.type_text("time /t > clocka.log", pace=DOS_KEY_SECONDS, escape=True)
         self.type_text(QUAKE[name], pace=DOS_KEY_SECONDS, escape=True)
         self.wait(args.ready_wait, "Quake loads the start map and opens its console (benchready)", game)

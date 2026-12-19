@@ -16,7 +16,7 @@ TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
-    'boards/de25nano/pc386/fes_de25_hps_window_control.v':
+    'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',

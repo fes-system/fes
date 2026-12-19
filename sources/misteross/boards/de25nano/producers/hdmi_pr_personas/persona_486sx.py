@@ -223,7 +223,7 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "pc386/fes_de25_hps_window.v",
         BOARD / "pc386/fes_de25_window_arbiter.v",
         BOARD / "pc386/fes_de25_window_unpack.v",
-        BOARD / "pc386/generated/fes_de25_hps_window.vh",
+        BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / "cores/fes-common/generated/fes_application.vh",
         SHELL_RTL / "persona_486sx_wrapper.v",
         SHELL_RTL / "persona_486sx_b2.sdc",

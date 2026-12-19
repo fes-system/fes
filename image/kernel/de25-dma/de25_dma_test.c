@@ -2652,7 +2652,7 @@ static void owner_control_checks_capability_and_command_before_effects(struct ku
 }
 
 
-/* The window control block (boards/de25nano/pc386/fes_de25_hps_window_control.v):
+/* The window control block (boards/de25nano/shared-rtl/fes_de25_hps_window_control.v):
  * a register model that fails the test on any write the RTL answers with
  * SLVERR, since that can raise an SError on arm64.
  */

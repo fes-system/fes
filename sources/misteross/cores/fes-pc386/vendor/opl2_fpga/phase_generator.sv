@@ -143,7 +143,7 @@ module phase_generator
 
     mem_single_bank #(
         .DATA_WIDTH(PHASE_ACC_WIDTH),
-        .DEPTH(NUM_OPERATORS_PER_BANK),
+        .DEPTH(NUM_OPERATORS),
         .OUTPUT_DELAY(2),
         .DEFAULT_VALUE(0)
     ) phase_acc_mem (
@@ -185,8 +185,10 @@ module phase_generator
         final_phase_p3 = rhythm_phase_p3 + modulation_p[3];
 
         unique case (ws_p[3])
-        0, 1, 2: theta_p3 = final_phase_p3[8] ? final_phase_p3[7:0] ^ 'hff : final_phase_p3[7:0];
-        3:       theta_p3 = final_phase_p3[7:0];
+        3'd0, 3'd1, 3'd2: theta_p3 = final_phase_p3[8] ? final_phase_p3[7:0] ^ 8'hff : final_phase_p3[7:0];
+        3'd3:             theta_p3 = final_phase_p3[7:0];
+        3'd4, 3'd5:       theta_p3 = final_phase_p3[7] ? {~final_phase_p3[6:0], 1'b0} : {final_phase_p3[6:0], 1'b0};
+        default:          theta_p3 = 8'd0;
         endcase
     end
 
@@ -196,9 +198,11 @@ module phase_generator
 
     always_comb begin
         unique case (ws_p[4])
-        0, 2:       pre_gain_p4 = log_sin_out_p4;
-        1:          pre_gain_p4 = final_phase_p[4][9] ? 'h1000 : log_sin_out_p4; // setting msb effectively mutes
-        3:          pre_gain_p4 = final_phase_p[4][8] ? 'h1000 : log_sin_out_p4;
+        3'd0, 3'd2:       pre_gain_p4 = log_sin_out_p4;
+        3'd1, 3'd4, 3'd5: pre_gain_p4 = final_phase_p[4][9] ? 13'h1000 : {1'b0, log_sin_out_p4}; // setting msb effectively mutes
+        3'd3:             pre_gain_p4 = final_phase_p[4][8] ? 13'h1000 : {1'b0, log_sin_out_p4};
+        3'd6:             pre_gain_p4 = 13'd0;
+        3'd7:             pre_gain_p4 = {1'b0, final_phase_p[4][9] ? ~final_phase_p[4][8:0] : final_phase_p[4][8:0], 3'b000};
         endcase
 
         post_gain_p4 = pre_gain_p4 + env_shifted_p4;
@@ -217,8 +221,10 @@ module phase_generator
         level_p5 <= level_p4;
 
         neg_p5 <= 0;
-        if (ws_p[4] == 0)
+        if (ws_p[4] == 3'd0 || ws_p[4] == 3'd6 || ws_p[4] == 3'd7)
             neg_p5 <= final_phase_p[4][9] ? '1 : 0;
+        else if (ws_p[4] == 3'd4)
+            neg_p5 <= final_phase_p[4][9:8] == 2'b01 ? '1 : 0;
     end
 
     always_comb
