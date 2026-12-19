@@ -400,12 +400,24 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 
 // GameReleases lists one game's releases across systems: the preferred
 // variant of each group_key sharing gameKey, with the group's variant count.
-// Bare-machine core entries are not releases of a game and are left out.
+// Bare-machine core entries are omitted when title releases exist for gameKey,
+// and returned only when gameKey matches no non-machine releases (matching
+// ProgramBackend).
 func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegions []string) ([]Game, error) {
 	gameKey = strings.TrimSpace(gameKey)
 	if gameKey == "" {
 		return []Game{}, nil
 	}
+	const bareMachine = `EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id AND COALESCE(e.media_id, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id))`
+	games, err := s.gameReleasesByPredicate(ctx, gameKey, preferredRegions, "NOT "+bareMachine)
+	if err != nil || len(games) > 0 {
+		return games, err
+	}
+	return s.gameReleasesByPredicate(ctx, gameKey, preferredRegions, bareMachine)
+}
+
+func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, preferredRegions []string, entryFilter string) ([]Game, error) {
 	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
 	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
 		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
@@ -413,8 +425,7 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 		FROM games AS g
 		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND ` + visibleGameSQL("g") + `
-		AND NOT EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id AND COALESCE(e.media_id, '') = ''
-		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id))
+		AND ` + entryFilter + `
 	) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id
 	WHERE ranked.rn = 1
 	ORDER BY g.system, lower(g.canonical_title), g.group_key
