@@ -106,6 +106,10 @@ MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: a
                     'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
                     'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
                     'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_CROP_SINGLE_PATH = (MIN_SCANOUT_CROP + ' When the fitter leaves arm_crop_sys unduplicated, '
+                                'Quartus Pro 26.3 ignores set_max_skew on its one path (Warning 332182) and '
+                                'reports the crossing under CDC-50002, not CDC-50102; the net, data and max '
+                                'delay bounds still hold it. One rule or the other carries it (#622).')
 MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
                      'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
@@ -206,11 +210,18 @@ BASES = (
      'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
                1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
                2: PIXEL, 3: SYS, 4: '2'}},
-    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+    # Quartus Pro reports the crop crossing under CDC-50102 or, in a fit that leaves arm_crop_sys
+    # unduplicated, under CDC-50002; each basis admits 0..1 rows (#622, as #614 for CDC-50001).
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_CROP,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
                1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
                2: SYS, 3: PIXEL}},
+    {'rule': 'CDC-50002', 'name': 'min-scanout-arm-crop-single-path', 'count': 1, 'minimum': 0,
+     'sdc': MIN_SCANOUT_SDC, 'qualifier': MIN_SCANOUT_CROP_SINGLE_PATH,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: SYS, 3: PIXEL, 4: re.escape('Asynchronous transfer')}},
     {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FAULT,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),
