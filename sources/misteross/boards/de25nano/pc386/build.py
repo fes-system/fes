@@ -105,9 +105,11 @@ def assignments(model=None):
 # The parent's reviewed digest is per model (model_clocks.py): at every clock
 # the parent is this file with only that interconnect's module name changed.
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
-               "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v", "fes_de25_hps_window_control.v",
-               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh",
+               "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v",
+               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
                "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv")
+# The DE25 HPS window's control block and contract header, shared with the other DE25 machines.
+WINDOW_FILES = ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -376,6 +378,7 @@ DX_READ_CACHE = "fes_i486dx_read_cache.sv"
 DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", DX_READ_CACHE)
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
+           {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
             "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
@@ -652,6 +655,8 @@ def component_files(sources, model=None):
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
             files[name] = sources[BOARD + "pc386/" + name]
+    for name in WINDOW_FILES:
+        files[name] = sources[BOARD + "shared-rtl/" + name]
     machine_files, cpu, derived = elaboration(sources, model)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
     guard = "fes_hps_ddr_guard.v"
