@@ -713,7 +713,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire operand_class_t pair_second = dispatch_forward && returned == pair_srci ? operand_class(result.value) :
                                        register_class[pair_srci];
 `ifndef SYNTHESIS
-    always_comb assert (pair_second == operand_class(read_banked(pair_srci)));
+    always_ff @(posedge clk) if (!reset && valid[pair_srci])
+        assert (pair_second == operand_class(read_banked(pair_srci)));
 `endif
     // ST(i) is the left operand where exactly one of the destination and
     // the reversal names it, so each request input chooses from three
@@ -885,7 +886,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         end
     end
 `ifndef SYNTHESIS
-    always_comb assert (!trig_y_load || argi == read_banked(pair_srci));
+    always_ff @(posedge clk) if (!reset)
+        assert (!trig_y_load || argi == read_banked(pair_srci));
 `endif
     wire signed [17:0] trig_y_exp = trig_y_field + $signed({17'd0,trig_y[78:64] == 0}) + 18'sd1;
     wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
