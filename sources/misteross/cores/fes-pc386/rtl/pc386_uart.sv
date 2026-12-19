@@ -362,9 +362,10 @@ module pc386_uart #(
                             tx_count <= tx_after_pop;
                         end
                     end else begin
-                        // Non-FIFO (16450) mode: overwrite holding byte if occupied
-                        tx_fifo[tx_rptr] <= wdata;
-                        tx_wptr <= tx_rptr + 4'd1;
+                        // Non-FIFO (16450) mode: overwrite holding byte if occupied,
+                        // accounting for a simultaneous pop advancing tx_rptr.
+                        tx_fifo[tx_pop ? (tx_rptr + 4'd1) : tx_rptr] <= wdata;
+                        tx_wptr <= tx_pop ? (tx_rptr + 4'd2) : (tx_rptr + 4'd1);
                         tx_count <= 5'd1;
                     end
                 end else begin
