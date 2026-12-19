@@ -232,6 +232,15 @@ func (s *programCatalogFileStore) RemoveAll(ctx context.Context, relDir string) 
 	})
 }
 
+func (s *programCatalogFileStore) Rename(ctx context.Context, oldPath, newPath string) error {
+	return s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if err := vol.Rename(runCtx, oldPath, newPath); err != nil {
+			return err
+		}
+		return vol.Flush()
+	})
+}
+
 func removeExt4Recursive(ctx context.Context, vol *ext4.Volume, target string) error {
 	entries, err := vol.ReadDir(target)
 	if err != nil {

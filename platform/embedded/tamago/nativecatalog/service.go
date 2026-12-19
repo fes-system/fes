@@ -70,6 +70,7 @@ type FileStore interface {
 	WriteFile(ctx context.Context, relPath string, data []byte) error
 	RemoveFile(ctx context.Context, relPath string) error
 	RemoveAll(ctx context.Context, relDir string) error
+	Rename(ctx context.Context, oldPath, newPath string) error
 }
 
 // Config configures a bare-metal Catalog v2 Service.
@@ -978,16 +979,41 @@ func (s *Service) InstallRoom(ctx context.Context, sourceID, roomID string) (roo
 		s.updateJob(jobID, "installing", rm.Size, rm.Size)
 		if s.cfg.Files != nil {
 			roomDir := path.Join(roomsRelDir, rm.ID)
-			_ = s.cfg.Files.RemoveAll(jctx, roomDir)
+			stageDir := path.Join(roomsRelDir, ".stage-"+rm.ID+"-"+jobID)
+			prevDir := path.Join(roomsRelDir, ".prev-"+rm.ID+"-"+jobID)
+			_ = s.cfg.Files.RemoveAll(jctx, stageDir)
 			names := make([]string, 0, len(files))
 			for rel := range files {
 				names = append(names, rel)
 			}
 			sort.Strings(names)
 			for _, rel := range names {
-				if err := s.cfg.Files.WriteFile(jctx, path.Join(roomDir, rel), files[rel]); err != nil {
+				if err := s.cfg.Files.WriteFile(jctx, path.Join(stageDir, rel), files[rel]); err != nil {
+					_ = s.cfg.Files.RemoveAll(context.WithoutCancel(jctx), stageDir)
 					return err
 				}
+			}
+			if err := jctx.Err(); err != nil {
+				_ = s.cfg.Files.RemoveAll(context.WithoutCancel(jctx), stageDir)
+				return err
+			}
+			_ = s.cfg.Files.RemoveAll(jctx, prevDir)
+			movedPrev := false
+			if err := s.cfg.Files.Rename(jctx, roomDir, prevDir); err == nil {
+				movedPrev = true
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				_ = s.cfg.Files.RemoveAll(context.WithoutCancel(jctx), stageDir)
+				return err
+			}
+			if err := s.cfg.Files.Rename(jctx, stageDir, roomDir); err != nil {
+				if movedPrev {
+					_ = s.cfg.Files.Rename(context.WithoutCancel(jctx), prevDir, roomDir)
+				}
+				_ = s.cfg.Files.RemoveAll(context.WithoutCancel(jctx), stageDir)
+				return err
+			}
+			if movedPrev {
+				_ = s.cfg.Files.RemoveAll(context.WithoutCancel(jctx), prevDir)
 			}
 		}
 		s.mu.Lock()

@@ -27,8 +27,9 @@ import (
 )
 
 type memFileStore struct {
-	mu    sync.Mutex
-	files map[string][]byte
+	mu           sync.Mutex
+	files        map[string][]byte
+	failWriteSub string
 }
 
 func newMemFileStore() *memFileStore {
@@ -48,6 +49,9 @@ func (m *memFileStore) ReadFile(_ context.Context, rel string) ([]byte, error) {
 func (m *memFileStore) WriteFile(_ context.Context, rel string, data []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.failWriteSub != "" && strings.Contains(rel, m.failWriteSub) {
+		return fs.ErrPermission
+	}
 	m.files[rel] = bytes.Clone(data)
 	return nil
 }
@@ -67,6 +71,33 @@ func (m *memFileStore) RemoveAll(_ context.Context, relDir string) error {
 		if k == relDir || strings.HasPrefix(k, prefix) {
 			delete(m.files, k)
 		}
+	}
+	return nil
+}
+
+func (m *memFileStore) Rename(_ context.Context, oldPath, newPath string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	oldPrefix := strings.TrimSuffix(oldPath, "/") + "/"
+	newPrefix := strings.TrimSuffix(newPath, "/") + "/"
+	moved := false
+	keys := make([]string, 0, len(m.files))
+	for k := range m.files {
+		if k == oldPath || strings.HasPrefix(k, oldPrefix) {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		dst := newPath
+		if strings.HasPrefix(k, oldPrefix) {
+			dst = newPrefix + strings.TrimPrefix(k, oldPrefix)
+		}
+		m.files[dst] = m.files[k]
+		delete(m.files, k)
+		moved = true
+	}
+	if !moved {
+		return fs.ErrNotExist
 	}
 	return nil
 }
@@ -446,6 +477,29 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	}
 	if _, err := files.ReadFile(context.Background(), "rooms/community.hello/room.toml"); err != nil {
 		t.Fatalf("room.toml not persisted: %v", err)
+	}
+
+	// Failed room replacement must preserve the previously installed room intact.
+	origManifest, err := files.ReadFile(context.Background(), "rooms/community.hello/room.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files.mu.Lock()
+	files.failWriteSub = ".stage-community.hello-"
+	files.mu.Unlock()
+	job, err = svc.InstallRoom(context.Background(), "local-test", "community.hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := waitJobDone(t, svc, job.ID); res.Phase != "failed" {
+		t.Fatalf("expected failed room replacement, got %+v", res)
+	}
+	files.mu.Lock()
+	files.failWriteSub = ""
+	files.mu.Unlock()
+	afterManifest, err := files.ReadFile(context.Background(), "rooms/community.hello/room.toml")
+	if err != nil || !bytes.Equal(afterManifest, origManifest) {
+		t.Fatalf("existing room damaged after failed replacement: err=%v got=%q want=%q", err, afterManifest, origManifest)
 	}
 
 	// Wrong-ID room ZIP must fail validation.

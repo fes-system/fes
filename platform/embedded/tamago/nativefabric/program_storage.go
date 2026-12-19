@@ -112,8 +112,9 @@ func isManagedPackageCoreEntry(e ProgramEntry) bool {
 }
 
 // RefreshCorePackages re-reads FESDATA3 and FAT32 core-package selections and
-// atomically updates the managed core-package entries in b.entries while
-// preserving explicit base cores and game entries.
+// rebuilds dependent FESDATA3 game entries against the updated selections,
+// atomically updating b.entries while preserving explicit base cores and
+// non-FESDATA3 entries.
 func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *packagestore.Store) error {
 	if b == nil || store == nil || ctx == nil {
 		return ErrProgramSession
@@ -121,7 +122,7 @@ func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *package
 	b.viewMu.RLock()
 	baseEntries := make([]ProgramEntry, 0, len(b.entries))
 	for _, e := range b.entries {
-		if !isManagedPackageCoreEntry(e) {
+		if !isManagedPackageCoreEntry(e) && !isFESData3UserGameEntry(e) {
 			baseEntries = append(baseEntries, e)
 		}
 	}
@@ -132,6 +133,10 @@ func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *package
 		return err
 	}
 	refreshed, err = ReadFATCorePackageLibrary(ctx, store, refreshed)
+	if err != nil {
+		return err
+	}
+	refreshed, err = ReadFESData3GamesLibrary(ctx, store, refreshed)
 	if err != nil {
 		return err
 	}
