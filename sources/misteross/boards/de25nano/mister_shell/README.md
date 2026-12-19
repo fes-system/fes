@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.3)
+# DE25 MiSTer shell (`fes.mister-shell` 1.4)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -68,7 +68,6 @@ records why ports are forks behind one versioned shell. The contract is
   source is not edited for it. `mister-shell-clocks.sdc` declares
   `DRAM_CLK` from that cell and constrains the command, address and write
   pins against the chip's data sheet. The read is the port's: see below.
-  DDRAM is not offered yet.
 - **SDRAM read timing.** Which CAS latency the controller programs and which
   edge takes the word are the core's own design, so a port that drives
   `SDRAM_*` declares them in a reviewed table in fes,
@@ -99,6 +98,34 @@ records why ports are forks behind one versioned shell. The contract is
   upstream-shaped CAS 2 read at 85.909 MHz closes with +0.07 ns setup
   (Slow 100C) and +0.10 ns hold (Fast 0C); NES at CAS 3 with +1.11 / +0.33.
   At 100 MHz CAS 2 has no window. STA decides, and nothing is relaxed.
+- **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
+  window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
+  through the shell's one 128-bit window master. Upstream's map is kept: a
+  `DDRAM_ADDR` is a 64-bit word address, and its byte address less
+  `0x30000000` is the window offset, so a core that uses
+  `{4'b0011, offset[27:3]}` as upstream's do needs no edit. Bursts, byte
+  enables, `DDRAM_BUSY` as waitrequest and in-order `DOUT_READY` with no
+  backpressure behave as on a DE10.
+  [`fes_mister_ddram.v`](fes_mister_ddram.v) takes them in the core's own
+  `DDRAM_CLK` into dual-clock FIFOs; it accepts a read only when the return
+  FIFO is sure to hold all of it. [`fes_mister_window.v`](fes_mister_window.v)
+  in `machine_clk` checks each command, packs 64-bit words into 128-bit beats
+  (the half a burst does not cover is masked on a write and dropped on a
+  read), splits it at 4 KiB, rebases it on the grant and shares the master
+  with capture, a write burst at a time. The bridge may reorder a read and a
+  write, so DDRAM changes direction only once the other direction has
+  drained. Capture keeps its slots at window offsets `0x0A00000-0x0FFFFFF`,
+  where every DE25 runtime reads them, so DDRAM offsets in that range are
+  moved to the window's top 6 MiB: a core sees one contiguous 250 MiB from
+  `0x30000000` to `0x3F9FFFFF`. A DDRAM command past that, or without a grant,
+  is never issued and latches the window's
+  fault (port bit 1), and the core waits on it, as a pc386 port does. A hold
+  (RUN clear, or a fresh grant) finishes a DDRAM write burst on the master
+  with byte enables cleared, drops read data still owed and flushes the
+  FIFOs; the core is in reset meanwhile. The window is about 50 MHz x 128
+  bits, through the F2SDRAM bridge, so a read waits several hundred
+  nanoseconds where a DE10's DDR3 answers in about a hundred: a core that
+  stalls on each read runs slower. `sim.py --ddram` is its bench.
 
 ## What a port may contain
 
@@ -140,8 +167,7 @@ A port must meet all of these:
   refused.
   These wrapper renames are the only edits the shell makes to a port's
   source.
-- `DDRAM_*` are tied to constants outside any `` `ifdef ``, as
-  Template_MiSTer does. A core that drives `SDRAM_*` forwards `SDRAM_CLK`
+- A core that drives `SDRAM_*` forwards `SDRAM_CLK`
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
   `datain_l` 1, enabled and never cleared: the form every upstream SDRAM
   controller has.
@@ -180,7 +206,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.2 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.4 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
