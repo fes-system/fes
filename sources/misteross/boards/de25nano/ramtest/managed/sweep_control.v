@@ -146,16 +146,11 @@ module fes_de25_ramtest_sweep #(
         end
     endtask
 
+    // Reset is a synchronous override after the state machine, so only the
+    // registers it names take it: the rest take no enable from reset_n, which
+    // also drives asynchronous clears elsewhere (Design Assistant LNT-30010).
     always @(posedge clk) begin
-        if (!reset_n) begin
-            state <= S_IDLE;
-            done <= 1'b0;
-            found <= 1'b0;
-            read <= 1'b0;
-            write <= 1'b0;
-            step_req <= 1'b0;
-            choosing <= 1'b0;
-        end else case (state)
+        case (state)
             S_IDLE: if (calibrated && pll_ready && !done) begin
                 issued <= 12'd0;
                 responses <= 9'd0;
@@ -307,5 +302,14 @@ module fes_de25_ramtest_sweep #(
             end
             default: ;
         endcase
+        if (!reset_n) begin
+            state <= S_IDLE;
+            done <= 1'b0;
+            found <= 1'b0;
+            read <= 1'b0;
+            write <= 1'b0;
+            step_req <= 1'b0;
+            choosing <= 1'b0;
+        end
     end
 endmodule

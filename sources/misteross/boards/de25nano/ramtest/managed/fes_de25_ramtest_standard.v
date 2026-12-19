@@ -218,17 +218,9 @@ module fes_de25_ramtest_standard #(
     wire sweep_read, sweep_write;
     wire [15:0] sweep_writedata;
     wire [1:0] sweep_byteenable;
-    // The PLL reconfiguration bus's own reset release: machine_release also
-    // drives the SDRAM controller's synchronous clears and enables, and one net
-    // must not drive those and this bus's asynchronous clears (LNT-30010).
-    // preserve/dont_merge: it would otherwise merge into its twin, machine_release.
-    (* preserve, dont_merge, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] phase_release = 2'b00;
-    always @(posedge machine_clk or negedge reset_n)
-        if (!reset_n) phase_release <= 2'b00;
-        else phase_release <= {phase_release[0], 1'b1};
     // The capture clock is PLL output 2, its C counter 2.
     fes_dps_hvio_avl #(.COUNTER_INDEX(2)) capture_phase (
-        .clk(machine_clk), .rst_n(phase_release[1]), .pll_locked(pll_locked),
+        .clk(machine_clk), .rst_n(machine_reset_n), .pll_locked(pll_locked),
         .step_req(step_req), .phase_mux(phase_mux), .counter_preset(counter_preset),
         .step_ack(step_ack), .init_done(pll_ready), .busy(), .shadow_word(),
         .init_shadow_word(pll_initial), .init_rd_raw(),

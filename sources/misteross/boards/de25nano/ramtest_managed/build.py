@@ -193,11 +193,6 @@ set sdram_handoff [get_registers "${{base}}|sdram|*phy|rise_q\\[*\\] ${{base}}|s
 if {{[get_collection_size $sdram_handoff] != 32}} {{error "DE25 RAM Tester SDRAM handoff registers changed"}}
 set_max_delay -from $sdram_capture -to $sdram_handoff {quarter:.3f}
 set_min_delay -from $sdram_capture -to $sdram_handoff 0.000
-# The PLL reconfiguration bus has its own reset release (phase_release), so no
-# net drives both its asynchronous clear and the SDRAM controller's enables.
-set phase_release [get_pins -compatibility_mode -nocase -nowarn "${{base}}|phase_release\\[*\\]|aclr ${{base}}|phase_release\\[*\\]|clrn"]
-if {{[get_collection_size $phase_release] != 2}} {{error "DE25 RAM Tester PLL reconfiguration release endpoints changed"}}
-set_false_path -to $phase_release
 # The sweep's result: a level into a two-stage pixel-clock synchronizer whose
 # first D pin alone is cut, and a {2 * cells + 61}-bit result held from that level's
 # rise until reset, kept to the held-bundle bounds of ramtest-clocks.sdc.
