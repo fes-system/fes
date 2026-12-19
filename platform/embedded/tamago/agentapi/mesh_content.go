@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -266,8 +267,10 @@ type MeshContentStore struct {
 	maxObjectBytes   int64
 	packageInventory func() ([]MeshEligibleABI, []string)
 
-	mu       sync.Mutex
-	inflight map[string]struct{}
+	mu           sync.Mutex
+	inflight     map[string]struct{}
+	pendingBytes int64
+	commitMu     sync.Mutex
 }
 
 // NewMeshContentStore constructs a MeshContentStore.
@@ -404,17 +407,34 @@ func (s *MeshContentStore) usedBytes(ctx context.Context) int64 {
 	return used
 }
 
-func (s *MeshContentStore) maxAllowedBytes(ctx context.Context) int64 {
+func (s *MeshContentStore) allowedBytes(ctx context.Context, pending int64) int64 {
+	if pending < 0 {
+		pending = 0
+	}
 	capBytes := s.maxObjectBytes
 	remQuota := s.maxBytes - s.usedBytes(ctx)
+	if remQuota > 0 {
+		remQuota -= pending
+	}
 	if remQuota < capBytes {
 		capBytes = remQuota
 	}
 	if _, fsFree, err := s.fs.StatFS(ctx); err == nil {
-		remFS := int64(fsFree) - s.reserveBytes
-		if fsFree < uint64(s.reserveBytes) {
-			remFS = 0
+		var reserve uint64
+		if s.reserveBytes > 0 {
+			reserve = uint64(s.reserveBytes)
 		}
+		var avail uint64
+		if fsFree > reserve {
+			avail = fsFree - reserve
+		}
+		var remFS int64
+		if avail > math.MaxInt64 {
+			remFS = math.MaxInt64
+		} else {
+			remFS = int64(avail)
+		}
+		remFS -= pending
 		if remFS < capBytes {
 			capBytes = remFS
 		}
@@ -423,6 +443,17 @@ func (s *MeshContentStore) maxAllowedBytes(ctx context.Context) int64 {
 		return 0
 	}
 	return capBytes
+}
+
+func (s *MeshContentStore) commitAllowedBytes(ctx context.Context) int64 {
+	return s.allowedBytes(ctx, 0)
+}
+
+func (s *MeshContentStore) maxAllowedBytes(ctx context.Context) int64 {
+	s.mu.Lock()
+	pending := s.pendingBytes
+	s.mu.Unlock()
+	return s.allowedBytes(ctx, pending)
 }
 
 // Pull downloads, SHA-256 verifies, and atomically commits id from Source without
@@ -456,8 +487,13 @@ func (s *MeshContentStore) Pull(ctx context.Context, id MeshContentID) (MeshSlot
 	}
 	s.inflight[key] = struct{}{}
 	s.mu.Unlock()
+	var myPending int64
 	defer func() {
 		s.mu.Lock()
+		s.pendingBytes -= myPending
+		if s.pendingBytes < 0 {
+			s.pendingBytes = 0
+		}
 		delete(s.inflight, key)
 		s.mu.Unlock()
 	}()
@@ -489,6 +525,10 @@ func (s *MeshContentStore) Pull(ctx context.Context, id MeshContentID) (MeshSlot
 			if total > limit {
 				return "", ErrMeshContentPullFailed
 			}
+			s.mu.Lock()
+			s.pendingBytes += int64(n)
+			myPending += int64(n)
+			s.mu.Unlock()
 			_, _ = hasher.Write(chunk[:n])
 			_, _ = buf.Write(chunk[:n])
 		}
@@ -503,6 +543,11 @@ func (s *MeshContentStore) Pull(ctx context.Context, id MeshContentID) (MeshSlot
 		}
 	}
 	if hex.EncodeToString(hasher.Sum(nil)) != id.Digest {
+		return "", ErrMeshContentPullFailed
+	}
+	s.commitMu.Lock()
+	defer s.commitMu.Unlock()
+	if total > s.commitAllowedBytes(ctx) {
 		return "", ErrMeshContentPullFailed
 	}
 	if err := s.fs.WriteAtomic(ctx, path.Join(s.root, "objects", id.Digest), buf.Bytes()); err != nil {

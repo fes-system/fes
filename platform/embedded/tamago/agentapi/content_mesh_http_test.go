@@ -522,3 +522,105 @@ func TestMeshContentHTTPAndStrictLeaseGuard(t *testing.T) {
 		t.Fatalf("stored link = %q err=%v", string(gotLink), err)
 	}
 }
+
+type barrierMeshSource struct {
+	objects map[string][]byte
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *barrierMeshSource) Advertises(id MeshContentID) bool {
+	_, ok := b.objects[id.String()]
+	return ok
+}
+
+func (b *barrierMeshSource) Open(_ context.Context, id MeshContentID) (io.ReadCloser, error) {
+	data, ok := b.objects[id.String()]
+	if !ok {
+		return nil, io.EOF
+	}
+	b.entered <- struct{}{}
+	<-b.release
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func TestMeshContentConcurrentPullCapacity(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemContentFS(1<<20, 1<<20)
+	payloadA := bytes.Repeat([]byte("A"), 40)
+	payloadB := bytes.Repeat([]byte("B"), 40)
+	sumA := sha256.Sum256(payloadA)
+	sumB := sha256.Sum256(payloadB)
+	idA := MeshContentID{Algorithm: "sha256", Digest: hex.EncodeToString(sumA[:])}
+	idB := MeshContentID{Algorithm: "sha256", Digest: hex.EncodeToString(sumB[:])}
+
+	src := &barrierMeshSource{
+		objects: map[string][]byte{
+			idA.String(): payloadA,
+			idB.String(): payloadB,
+		},
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	store := NewMeshContentStore(MeshContentStoreConfig{
+		FS:             mem,
+		NodeID:         "de25-test",
+		Source:         src,
+		MaxBytes:       60,
+		ReserveBytes:   0,
+		MaxObjectBytes: 60,
+	})
+
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for _, id := range []MeshContentID{idA, idB} {
+		wg.Add(1)
+		go func(cid MeshContentID) {
+			defer wg.Done()
+			_, err := store.Pull(ctx, cid)
+			errs <- err
+		}(id)
+	}
+	<-src.entered
+	<-src.entered
+	close(src.release)
+	wg.Wait()
+	close(errs)
+
+	var okCount, failCount int
+	for err := range errs {
+		if err == nil {
+			okCount++
+		} else {
+			failCount++
+		}
+	}
+	if okCount != 1 || failCount != 1 {
+		t.Fatalf("concurrent pull ok=%d fail=%d, want 1 and 1", okCount, failCount)
+	}
+	if used := store.usedBytes(ctx); used != 40 {
+		t.Fatalf("usedBytes = %d, want 40", used)
+	}
+	store.mu.Lock()
+	pending := store.pendingBytes
+	store.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pendingBytes = %d, want 0", pending)
+	}
+
+	// Plenty of quota/free-space headroom: pendingBytes must not shrink maxAllowedBytes below MaxObjectBytes.
+	headroom := NewMeshContentStore(MeshContentStoreConfig{
+		FS:             newMemContentFS(1<<20, 1<<20),
+		NodeID:         "de25-test",
+		Source:         src,
+		MaxBytes:       1 << 20,
+		ReserveBytes:   0,
+		MaxObjectBytes: 60,
+	})
+	headroom.mu.Lock()
+	headroom.pendingBytes = 50
+	headroom.mu.Unlock()
+	if got := headroom.maxAllowedBytes(ctx); got != 60 {
+		t.Fatalf("maxAllowedBytes with headroom and pending=50 = %d, want 60", got)
+	}
+}

@@ -283,6 +283,30 @@ func (s *programStorageController) WriteSnapshot(ctx context.Context, relDir str
 
 var contentTmpSeq atomic.Uint64
 
+type snapshotFileInfo struct {
+	name    string
+	size    int64
+	mode    fs.FileMode
+	modTime time.Time
+	isDir   bool
+}
+
+func (f snapshotFileInfo) Name() string       { return f.name }
+func (f snapshotFileInfo) Size() int64        { return f.size }
+func (f snapshotFileInfo) Mode() fs.FileMode  { return f.mode }
+func (f snapshotFileInfo) ModTime() time.Time { return f.modTime }
+func (f snapshotFileInfo) IsDir() bool        { return f.isDir }
+func (f snapshotFileInfo) Sys() any           { return nil }
+
+type snapshotDirEntry struct {
+	info snapshotFileInfo
+}
+
+func (e snapshotDirEntry) Name() string               { return e.info.name }
+func (e snapshotDirEntry) IsDir() bool                { return e.info.isDir }
+func (e snapshotDirEntry) Type() fs.FileMode          { return e.info.mode.Type() }
+func (e snapshotDirEntry) Info() (fs.FileInfo, error) { return e.info, nil }
+
 // ReadDir implements agentapi.ContentFS on writable FESDATA3 ext4.
 func (s *programStorageController) ReadDir(ctx context.Context, relDir string) ([]fs.DirEntry, error) {
 	if !fs.ValidPath(relDir) {
@@ -294,7 +318,23 @@ func (s *programStorageController) ReadDir(ctx context.Context, relDir string) (
 		if err != nil {
 			return err
 		}
-		out = entries
+		snaps := make([]fs.DirEntry, 0, len(entries))
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			snaps = append(snaps, snapshotDirEntry{
+				info: snapshotFileInfo{
+					name:    entry.Name(),
+					size:    info.Size(),
+					mode:    info.Mode(),
+					modTime: info.ModTime(),
+					isDir:   info.IsDir(),
+				},
+			})
+		}
+		out = snaps
 		return nil
 	})
 	return out, err
@@ -311,7 +351,13 @@ func (s *programStorageController) Stat(ctx context.Context, relPath string) (fs
 		if err != nil {
 			return err
 		}
-		out = info
+		out = snapshotFileInfo{
+			name:    info.Name(),
+			size:    info.Size(),
+			mode:    info.Mode(),
+			modTime: info.ModTime(),
+			isDir:   info.IsDir(),
+		}
 		return nil
 	})
 	return out, err

@@ -46,7 +46,8 @@ func attachProgramContentAndMesh(
 	}
 	var contentFS agentapi.ContentFS = programStorageCtrl
 	opts.ContentCache = agentapi.NewContentCache(agentapi.ContentCacheConfig{
-		FS: contentFS,
+		FS:           contentFS,
+		ReserveBytes: agentapi.DefaultContentCacheReserveBytes,
 	})
 	if targetID == "" {
 		return
@@ -55,9 +56,10 @@ func attachProgramContentAndMesh(
 		return contentFS.ReadFile(ctx, agentapi.DefaultMeshLauncherConfigPath)
 	}, clientFn)
 	opts.MeshContent = agentapi.NewMeshContentStore(agentapi.MeshContentStoreConfig{
-		FS:     contentFS,
-		NodeID: targetID,
-		Source: source,
+		FS:           contentFS,
+		NodeID:       targetID,
+		Source:       source,
+		ReserveBytes: agentapi.DefaultMeshContentReserveBytes,
 		PackageInventory: func() ([]agentapi.MeshEligibleABI, []string) {
 			var abis []agentapi.MeshEligibleABI
 			for _, abi := range nativefabric.DE25TargetCapabilities(opts.HdmiPrShell != nil).ABIs {
