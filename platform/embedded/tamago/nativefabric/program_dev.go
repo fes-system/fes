@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/atapicd"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -107,10 +108,11 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 }
 
 func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, gen uint64) *protocol.CorePackageStatus {
+	hasCapture := prshell.DescriptorHasRawCapture(desc)
 	ifaces := make([]protocol.RuntimeInterface, 0, len(desc.Interfaces))
 	gamepad := false
 	for _, it := range desc.Interfaces {
-		if it.ID == "fes.video.session-display" {
+		if it.ID == "fes.video.session-display" && !hasCapture {
 			continue
 		}
 		ifaces = append(ifaces, protocol.RuntimeInterface{
@@ -122,10 +124,14 @@ func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, ge
 			gamepad = true
 		}
 	}
+	profile := desc.Target.ProgrammingProfile
+	if profile == "" {
+		profile = "de25-hdmi-pr-shell-v1"
+	}
 	return &protocol.CorePackageStatus{
 		CoreID:             desc.Core.ID,
 		PackageID:          pkgID,
-		ProgrammingProfile: desc.Target.ProgrammingProfile,
+		ProgrammingProfile: profile,
 		Generation:         gen,
 		ABI:                protocol.RuntimeContract{ID: desc.ABI.ID, Major: uint16(desc.ABI.Major), Minor: uint16(desc.ABI.Minor)},
 		BuildID:            desc.Build.ID,
