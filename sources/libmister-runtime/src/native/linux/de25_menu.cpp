@@ -484,6 +484,7 @@ void LinuxDe25Menu::Observation(MenuDisplayInfo* out,bool retired) const {
  out->pending=!retired&&(info_.hardware_status&FesDe25ScanoutStatusPending);
  out->quiesced=retired||(info_.hardware_status&FesDe25ScanoutStatusDrained);
  out->faulted=faulted_&&!retired;
+ out->displayed_slot=retired?0:completed_slot_;
  out->displayed_sequence=bootstrapped_?completed_-kBlackFrames:0;
  out->underflows=info_.underflows;
 }
@@ -520,6 +521,7 @@ Error LinuxDe25Menu::PollScanout(std::uint64_t d,MenuDisplayInfo* out) {
   out->pending=(info_.state&kPending)!=0;
   out->quiesced=session_quiesced_;
   out->faulted=faulted_;
+  out->displayed_slot=completed_slot_;
   out->displayed_sequence=completed_+sequence_base_;
   out->underflows=info_.underflows;
  } else {
