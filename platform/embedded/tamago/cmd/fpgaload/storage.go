@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
@@ -276,4 +279,114 @@ func (s *programStorageController) WriteSnapshot(ctx context.Context, relDir str
 	}
 	dir := "/media/fat/" + baseRel
 	return dir, dir + "/manifest.json", nil
+}
+
+var contentTmpSeq atomic.Uint64
+
+// ReadDir implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) ReadDir(ctx context.Context, relDir string) ([]fs.DirEntry, error) {
+	if !fs.ValidPath(relDir) {
+		return nil, fs.ErrInvalid
+	}
+	var out []fs.DirEntry
+	err := s.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		entries, err := vol.ReadDir(relDir)
+		if err != nil {
+			return err
+		}
+		out = entries
+		return nil
+	})
+	return out, err
+}
+
+// Stat implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) Stat(ctx context.Context, relPath string) (fs.FileInfo, error) {
+	if !fs.ValidPath(relPath) {
+		return nil, fs.ErrInvalid
+	}
+	var out fs.FileInfo
+	err := s.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		info, err := vol.Stat(relPath)
+		if err != nil {
+			return err
+		}
+		out = info
+		return nil
+	})
+	return out, err
+}
+
+// ReadFile implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	if !fs.ValidPath(relPath) {
+		return nil, fs.ErrInvalid
+	}
+	var out []byte
+	err := s.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		data, err := vol.ReadFile(relPath)
+		if err != nil {
+			return err
+		}
+		out = data
+		return nil
+	})
+	return out, err
+}
+
+// WriteAtomic implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) WriteAtomic(ctx context.Context, relPath string, data []byte) error {
+	if !fs.ValidPath(relPath) {
+		return fs.ErrInvalid
+	}
+	dir, base := path.Split(relPath)
+	dir = strings.TrimSuffix(dir, "/")
+	if base == "" || base == "." || base == ".." {
+		return fs.ErrInvalid
+	}
+	tmpName := fmt.Sprintf(".tmp-%s-%d", base, contentTmpSeq.Add(1))
+	tmpPath := tmpName
+	if dir != "" {
+		tmpPath = path.Join(dir, tmpName)
+	}
+	return s.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		if dir != "" {
+			if err := vol.MkdirAll(runCtx, dir); err != nil {
+				return err
+			}
+		}
+		if err := vol.WriteFile(tmpPath, data); err != nil {
+			_ = vol.Remove(tmpPath)
+			return err
+		}
+		if err := vol.Rename(runCtx, tmpPath, relPath); err != nil {
+			_ = vol.Remove(tmpPath)
+			return err
+		}
+		return vol.Sync()
+	})
+}
+
+// Remove implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) Remove(ctx context.Context, relPath string) error {
+	if !fs.ValidPath(relPath) {
+		return fs.ErrInvalid
+	}
+	return s.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		return vol.Remove(relPath)
+	})
+}
+
+// StatFS implements agentapi.ContentFS on writable FESDATA3 ext4.
+func (s *programStorageController) StatFS(ctx context.Context) (uint64, uint64, error) {
+	if s == nil {
+		return 0, 0, errors.New("storage controller unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writableVol == nil || s.ext4Vol == nil || !s.ext4Vol.Writable() {
+		return 0, 0, errors.New("writable ext4 volume unavailable")
+	}
+	st := s.ext4Vol.StatFS()
+	return st.TotalBytes, st.FreeBytes, nil
 }

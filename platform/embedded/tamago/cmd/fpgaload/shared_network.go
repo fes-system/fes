@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -242,11 +243,13 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 	// These services bind one leased IP. Replacements only occur behind the
 	// original MAC controller, after all old sockets/taps have been retired.
 	var currentTarget *agentapi.Service
+	var activeEndpoint atomic.Pointer[network.Interface]
 	var servicesMu sync.Mutex
 	var stopServices func()
 	withdraw := func() {
 		servicesMu.Lock()
 		defer servicesMu.Unlock()
+		activeEndpoint.Store(nil)
 		if stopServices != nil {
 			stopServices()
 			stopServices = nil
@@ -258,6 +261,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 		if stopServices != nil {
 			return errors.New("native network endpoint still serving")
 		}
+		activeEndpoint.Store(endpoint)
 		var cleanup []func()
 		stop := func() {
 			for n := len(cleanup) - 1; n >= 0; n-- {
@@ -301,6 +305,9 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 			var next *agentapi.Service
 			var err error
 			if currentTarget == nil {
+				attachProgramContentAndMesh(&targetOpts, func() (*http.Client, error) {
+					return newProgramMeshHTTPClient(activeEndpoint.Load())
+				}, provision.TargetID)
 				if expectedAgentControllable == "1" {
 					if nativeProgramBackend == nil {
 						stop()

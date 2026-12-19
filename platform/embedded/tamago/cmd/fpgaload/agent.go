@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"runtime"
 	"sync"
 	"time"
@@ -183,11 +184,7 @@ func startProgramAgent(
 			Store:      snapshotStore,
 			ConsoleLog: serial.ConsoleLog(),
 		})
-		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
-			TargetID: spec.TargetID,
-			Token:    token,
-			Port:     spec.Port,
-		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
+		targetOpts := nativefabric.TargetServiceOptions{
 			Packages:            pkgStore,
 			BootSwitch:          bootSwitch,
 			OnBootSwitchReboot:  onBootSwitchReboot,
@@ -207,7 +204,15 @@ func startProgramAgent(
 			DevInput:            devInput,
 			OnKitReboot:         func() { triggerReboot("KIT") },
 			OnDevReboot:         func() { triggerReboot("DEV") },
-		}, func(err error) {
+		}
+		attachProgramContentAndMesh(&targetOpts, func() (*http.Client, error) {
+			return newProgramMeshHTTPClient(iface)
+		}, spec.TargetID)
+		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
+			TargetID: spec.TargetID,
+			Token:    token,
+			Port:     spec.Port,
+		}, programNetworkBootOwner, bootID, targetOpts, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})
 	} else {

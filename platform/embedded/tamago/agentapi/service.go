@@ -216,6 +216,8 @@ type ServiceConfig struct {
 	HdmiPrShellStore     HdmiPrShellStore
 	KitLeaseManager      *KitLeaseManager
 	FlightDiag           *FlightRecorder
+	ContentCache         *ContentCache
+	MeshContent          *MeshContentStore
 	OnKitReboot          func()
 	ContentPage          func() (port int, pin string)
 	HDMI                 *adv7513.HDMIController
@@ -394,6 +396,12 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.ContentPage != nil {
 		rootHandler = newContentPageMux(rootHandler, cfg.ContentPage, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.ContentCache != nil {
+		rootHandler = newContentCacheMux(rootHandler, cfg.ContentCache, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.MeshContent != nil {
+		rootHandler = newMeshContentMux(rootHandler, cfg.MeshContent, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
 	}
 	if cfg.KitLeaseManager != nil || cfg.FlightDiag != nil || cfg.OnKitReboot != nil {
 		if cfg.FlightDiag != nil {

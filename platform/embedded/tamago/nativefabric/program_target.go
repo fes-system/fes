@@ -68,6 +68,8 @@ type TargetServiceOptions struct {
 	KitLeaseManager     *agentapi.KitLeaseManager
 	FlightDiag          *agentapi.FlightRecorder
 	FlightSnapshotStore agentapi.FlightSnapshotStore
+	ContentCache        *agentapi.ContentCache
+	MeshContent         *agentapi.MeshContentStore
 	OnKitReboot         func()
 	ContentPage         func() (port int, pin string)
 }
@@ -102,6 +104,8 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		HdmiPrShell:     opts.HdmiPrShell,
 		HdmiPrShellStore: opts.HdmiPrShellStore,
 		FlightDiag:      opts.FlightDiag,
+		ContentCache:    opts.ContentCache,
+		MeshContent:     opts.MeshContent,
 		ContentPage:     opts.ContentPage,
 		HDMI:            opts.HDMI,
 		Storage:         opts.Storage,
@@ -262,6 +266,8 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		KitLease:           controllableKitLease{target: target.programTarget, backend: b},
 		KitLeaseManager:    leaseMgr,
 		FlightDiag:         flightDiag,
+		ContentCache:       opts.ContentCache,
+		MeshContent:        opts.MeshContent,
 		OnKitReboot:        opts.OnKitReboot,
 		ReadOnly:           false,
 		BootSwitch:         opts.BootSwitch,

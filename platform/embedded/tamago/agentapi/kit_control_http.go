@@ -350,6 +350,8 @@ func isKitLeaseGuardedRoute(r *http.Request) bool {
 		"/v1/input/local-keyboard",
 		"/v1/input/detach",
 		"/v1/input/stream",
+		"/v1/mesh/content/pull",
+		"/v1/mesh/content/link",
 		"/v1/kit/reboot",
 		"/v1/kit/debug/snapshot-before-reboot":
 		return true
