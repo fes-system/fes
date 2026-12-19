@@ -22,8 +22,6 @@ import (
 const pceSectorBytes = 2352
 const pceSystemCardBytes = 256 << 10
 
-var ErrPceCHDUnavailable = errors.New("PC Engine CD CHD launch requires chdman and prlimit on the Linux FogCast host")
-
 type pceCueTrack struct {
 	file           int
 	mode           uint32

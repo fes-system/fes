@@ -1751,15 +1751,17 @@ unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         // A memory operand costs the two clocks of the engine's registered
-        // link to the memory unit, and a qword's second half two more.
-        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
-        {{0xdc,0x43,0x08},6,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
+        // link to the memory unit. Loads that follow one another in the
+        // queue are sent on the early port as they leave the head, so each
+        // after the first takes a clock, a qword included.
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
         {{0xdd,0x5b,0x18},11,"FSTP m64"}, {{0xd9,0x5b,0x14},5,"FSTP m32"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
         {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
         {{0xd8,0x5b,0x04},5,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},3,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
+        {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
         {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
@@ -1882,11 +1884,11 @@ void x87_queued_stack() {
 // the head at once.
 void x87_queued_kinds() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
-        {{0xdb,0x03},3,"FILD m32"}, {{0xdd,0x43,0x08},6,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},1,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
         {{0xd9,0xc9},0,"FXCH paired behind FCHS"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},4,"FCOMP m64"}, {{0xdf,0x6b,0x08},6,"FILD m64 into the freed register"},
+        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},1,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
         {{0xdd,0x5b,0x18},14,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
     const auto run=x87_run(body);

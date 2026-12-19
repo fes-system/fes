@@ -46,7 +46,7 @@ flowchart LR
 | Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
 | Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
 | Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -372,10 +372,12 @@ package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
 `catalog.OpenPceCD` opens the disc within the configured library root.
-On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
-files under a file-size limit. Both formats use the same CUE track parser.
-The host combines the track table with the configured Japanese
-System Card, and hashes the streamed disc envelope. The host sends this
+For standalone version 5 CD CHDs on any platform, `internal/chd` decodes hunks
+directly in pure Go (`zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdfl`,
+plus `SELF` and uncompressed hunks) from `CHT2`/`CHTR` track metadata with no
+external `chdman`/`prlimit` subprocess and no temporary extracted BIN file.
+CUE sheets use the CUE track parser. Both paths combine the track table with
+the configured Japanese System Card, and hash the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
@@ -6062,7 +6064,12 @@ changing the `tamago` build boundary.
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
 path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
-`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+`GET /api/v1/library/releases`. `catalog.Store.GameReleases` returns
+non-machine title releases when any exist for `game_key`, and falls back to
+bare-machine core entries only when no non-machine releases match (matching
+TamaGo's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
+returned by `library.window{by_game = true}` still resolves as Ready in Home
+and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
 `core_id`, else every core whose catalog `system` is the release's system)
 and remembers the core last picked per system in the room's store.
