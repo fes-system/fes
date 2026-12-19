@@ -123,13 +123,13 @@ func (t *lzmaBitTree) reverseDecode(r *lzmaRangeDecoder) int {
 	return sym
 }
 
-func lzmaReverseDecodeSlice(probs []uint16, bits int, r *lzmaRangeDecoder) int {
+func lzmaReverseDecodeAt(probs []uint16, base, bits int, r *lzmaRangeDecoder) uint32 {
 	m := 1
-	sym := 0
+	var sym uint32
 	for i := range bits {
-		bit := r.decodeBit(&probs[m])
+		bit := r.decodeBit(&probs[base+m])
 		m = (m << 1) | bit
-		sym |= bit << i
+		sym |= uint32(bit) << i
 	}
 	return sym
 }
@@ -202,7 +202,7 @@ func decodeLZMA(dst, src []byte) error {
 	repLenDec := newLZMALenDecoder()
 
 	state := 0
-	rep0, rep1, rep2, rep3 := 0, 0, 0, 0
+	var rep0, rep1, rep2, rep3 uint32
 	outPos := 0
 	outLen := len(dst)
 	const posStateMask = lzmaNumPosStates - 1
@@ -218,10 +218,10 @@ func decodeLZMA(dst, src []byte) error {
 			probs := litProbs[(int(prevByte)>>(8-lzmaLC))*0x300:]
 			sym := 1
 			if state >= 7 {
-				if rep0 >= outPos {
+				if uint64(rep0) >= uint64(outPos) {
 					return errors.New("chd: invalid LZMA literal match distance")
 				}
-				matchByte := dst[outPos-rep0-1]
+				matchByte := dst[outPos-int(rep0)-1]
 				for sym < 0x100 {
 					matchBit := int((matchByte >> 7) & 1)
 					matchByte <<= 1
@@ -255,15 +255,15 @@ func decodeLZMA(dst, src []byte) error {
 						} else {
 							state = 11
 						}
-						if rep0 >= outPos {
+						if uint64(rep0) >= uint64(outPos) {
 							return errors.New("chd: invalid LZMA short rep distance")
 						}
-						dst[outPos] = dst[outPos-rep0-1]
+						dst[outPos] = dst[outPos-int(rep0)-1]
 						outPos++
 						continue
 					}
 				} else {
-					var dist int
+					var dist uint32
 					if rc.decodeBit(&isRepG1[state]) == 0 {
 						dist = rep1
 					} else {
@@ -301,14 +301,14 @@ func decodeLZMA(dst, src []byte) error {
 				slot := posSlot[lenToPos].decode(rc)
 				if slot >= lzmaStartPosModel {
 					numDirectBits := (slot >> 1) - 1
-					rep0 = (2 | (slot & 1)) << numDirectBits
+					rep0 = uint32(2|(slot&1)) << numDirectBits
 					if slot < lzmaEndPosModel {
-						rep0 += lzmaReverseDecodeSlice(posDecoders[rep0-slot-1:], numDirectBits, rc)
+						rep0 += lzmaReverseDecodeAt(posDecoders[:], int(rep0)-slot-1, numDirectBits, rc)
 					} else {
-						rep0 += int(rc.decodeDirectBits(numDirectBits-lzmaNumAlignBits)) << lzmaNumAlignBits
-						rep0 += posAlign.reverseDecode(rc)
-						if rep0 < 0 {
-							// End-of-stream marker (0xFFFFFFFF)
+						rep0 += rc.decodeDirectBits(numDirectBits-lzmaNumAlignBits) << lzmaNumAlignBits
+						rep0 += uint32(posAlign.reverseDecode(rc))
+						if rep0 == 0xFFFFFFFF {
+							// End-of-stream marker
 							if outPos != outLen {
 								return io.ErrUnexpectedEOF
 							}
@@ -316,14 +316,14 @@ func decodeLZMA(dst, src []byte) error {
 						}
 					}
 				} else {
-					rep0 = slot
+					rep0 = uint32(slot)
 				}
 			}
-			if rep0 >= outPos || outPos+length > outLen {
+			if uint64(rep0) >= uint64(outPos) || length > outLen-outPos {
 				return errors.New("chd: LZMA match out of bounds")
 			}
 			for range length {
-				dst[outPos] = dst[outPos-rep0-1]
+				dst[outPos] = dst[outPos-int(rep0)-1]
 				outPos++
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -313,5 +314,29 @@ func TestOpenCDRejectsParentMapEntry(t *testing.T) {
 	copy(out[newMapOff+16:], mapData)
 	if _, err := OpenCD(bytes.NewReader(out), int64(len(out)), 0); err == nil {
 		t.Fatal("expected parent map entry error")
+	}
+}
+
+func TestDecodeLZMASlot4AndEOS(t *testing.T) {
+	// Raw LZMA1 (lc=3, lp=0, pb=2) for bytes.Repeat([]byte("abcde"), 100),
+	// exercising distance slot 4 (rep0 == 4, base == -1) and EOS marker.
+	src, err := hex.DecodeString("00309888983ed5f7c35c87b57dfffffdcc2000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Repeat([]byte("abcde"), 100)
+	got := make([]byte, len(want))
+	if err := decodeLZMA(got, src); err != nil {
+		t.Fatalf("decodeLZMA slot 4 failed: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("decodeLZMA slot 4 mismatch: got %d bytes", len(got))
+	}
+
+	// Requesting more bytes than the stream produces must hit the 0xFFFFFFFF
+	// EOS marker and return io.ErrUnexpectedEOF on both 32-bit and 64-bit hosts.
+	tooLarge := make([]byte, len(want)+16)
+	if err := decodeLZMA(tooLarge, src); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("decodeLZMA early EOS err = %v, want io.ErrUnexpectedEOF", err)
 	}
 }
