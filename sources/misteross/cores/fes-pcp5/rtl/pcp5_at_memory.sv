@@ -33,7 +33,7 @@ module pcp5_at_memory #(
     output logic [71:0] scalar_meta_bytes,
 `endif
     output logic [4:0] insn_count,
-    output logic [247:0] insn_window,
+    output logic [127:0] insn_head_line, insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -374,7 +374,7 @@ module pcp5_at_memory #(
     // Speculative lookahead must never read side-effecting VGA registers.
     // The core exposes execution from that aperture as an unsupported fetch.
     wire if_cached = if_kind == RAM || if_kind == ROM;
-    pcp5_fetch_window fetch (
+    pcp5_fetch_window #(.LOCK_BYTES(0)) fetch (
         .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
@@ -388,7 +388,7 @@ module pcp5_at_memory #(
         // The class of the requested line follows the live translation, so
         // only a cached line is offered to the packet as it arrives.
         .if_early_data(cache_if_beat_data),.if_early_exact(if_cached && cache_if_beat_exact),
-        .insn_bytes,.insn_count,.insn_window,.insn_extent,
+        .insn_bytes,.insn_count,.insn_head_line,.insn_ahead_line,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines
