@@ -123,6 +123,39 @@ func TestOpenCDMode1AndMode2AndPostgap(t *testing.T) {
 	}
 }
 
+// A PlayStation data track's Mode 2 Form 1 sectors carry P/Q ECC computed with
+// their 4 header bytes taken as zero; chdman strips that ECC and the reader
+// must regenerate it the same way. The fixture is 160 synthetic sectors with
+// valid EDC and ECC, compressed by chdman 0.276.
+func TestOpenCDRegeneratesModeTwoECC(t *testing.T) {
+	want := readExpectedSHA(t, "mode2_expected.sha256")
+	for _, name := range []string{"mode2_cdlz.chd", "mode2_cdzl.chd"} {
+		t.Run(name, func(t *testing.T) {
+			f, err := os.Open(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cd, err := OpenCD(f, info.Size(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tracks := cd.Tracks(); len(tracks) != 1 || tracks[0].Type != TrackMode2Raw || tracks[0].Frames != 160 {
+				t.Fatalf("tracks = %+v", tracks)
+			}
+			raw := streamDisc(t, cd)
+			sum := sha256.Sum256(raw)
+			if got := hex.EncodeToString(sum[:]); got != want {
+				t.Fatalf("sha256 = %s, want %s (len=%d)", got, want, len(raw))
+			}
+		})
+	}
+}
+
 func TestOpenCDMatchesChdmanExtractCDLive(t *testing.T) {
 	if _, err := exec.LookPath("chdman"); err != nil {
 		t.Skip("chdman not installed")
