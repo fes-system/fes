@@ -971,13 +971,14 @@ class MachineFindingsTests(unittest.TestCase):
                     '[3]~_Duplicate', '[3]~_Duplicate_1', '[3]~DUPLICATE~_Duplicate1', '_q', '[3]_q']
         corpus = [stem + suffix for stem in sorted(stems) for suffix in suffixes]
         bases = [b for b in TABLE.BASES if b['rule'].startswith('CDC-') and b['sdc']]
-        self.assertEqual(len(bases), 10)
+        self.assertEqual(len(bases), 11)
         min_labels = {
             'min-scanout-frame-started-ok': ['frame_start_ok'],
             'min-scanout-frame-underflow': ['frame_end_meta'],
             'min-scanout-wr-gray': ['wr_gray'],
             'min-scanout-rd-gray': ['rd_gray'],
             'min-scanout-arm-crop': ['arm_crop'],
+            'min-scanout-arm-crop-single-path': ['arm_crop'],
             'min-scanout-fault-h': ['frame_end_meta'],
             'min-scanout-fault-lane': ['frame_end_meta'],
             'min-scanout-fault-v': ['frame_end_meta'],
@@ -1029,6 +1030,30 @@ class MachineFindingsTests(unittest.TestCase):
         with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
             mf.review(report({'CDC-50102': (cdc_50102_hdr, bad_node)}, severity='Low'),
                       sdc_text(), TABLE.BASES)
+
+    def test_the_crop_crossing_may_land_under_cdc_50002_once(self):
+        # #622: a fit that leaves arm_crop_sys unduplicated drops its set_max_skew
+        # (one path), and the design assistant reports it under CDC-50002.
+        m = S.replace('system|', '') + 'display|memory|'
+        single_hdr = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+        held_hdr = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                    'Chain Length', 'CDC Type', 'Transfer Width', 'Waived']
+        crop = [m + 'arm_crop_sys', m + 'armed_crop_pix', TABLE.SYS, PIXEL, 'Asynchronous transfer', '']
+        faults = [
+            [m + 'fault_h_pix[*]', m + 'fault_h_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '11', ''],
+            [m + 'fault_lane_pix[*]', m + 'fault_lane_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '2', ''],
+            [m + 'fault_v_pix[*]', m + 'fault_v_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '10', ''],
+        ]
+        entries = mf.review(report({'CDC-50002': (single_hdr, [crop]), 'CDC-50102': (held_hdr, faults)}),
+                            sdc_text(), TABLE.BASES)
+        by_rule = {e['id']: {g['name']: g['rows'] for g in e['groups']} for e in entries}
+        self.assertEqual(by_rule['CDC-50002'], {'min-scanout-arm-crop-single-path': 1})
+        self.assertEqual(by_rule['CDC-50102']['min-scanout-arm-crop'], 0)
+        with self.assertRaisesRegex(mf.BuildError, 'covers 2 rows, reviewed 0..1'):
+            mf.review(report({'CDC-50002': (single_hdr, [crop, crop])}), sdc_text(), TABLE.BASES)
+        other = [m + 'fault_h_pix[*]', m + 'armed_crop_pix', TABLE.SYS, PIXEL, 'Asynchronous transfer', '']
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'CDC-50002': (single_hdr, [other])}), sdc_text(), TABLE.BASES)
 
     def test_a_rule_that_passed_has_no_entry(self):
         self.assertEqual(mf.review(report({'CDC-50001': (CDC, [])}), sdc_text(), TABLE.BASES), [])
