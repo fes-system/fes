@@ -14,6 +14,7 @@ a dated record. A dated record is not the schedule.
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
 | See who may drive a running session's input (kit pad, paired UI, host) and the open decisions | [Session input rules](design/session-input-rules.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
+| Use the DE25-Nano board SDRAM: fitted part, timing, what the pins allow | [DE25 board SDRAM](de25-sdram.md) |
 | Port a MiSTer core to the DE25 (fork, port metadata, licence gate, pin) | [MiSTer ports](mister-ports.md) |
 | Build a native core family from its own repository (layout, `fes/core.toml`, assembly, Spectrum prep) | [Native core repositories](native-core-repos.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |

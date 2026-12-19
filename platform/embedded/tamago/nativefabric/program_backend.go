@@ -248,6 +248,30 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
 	}
+	if v.State == ProgramReady {
+		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			pkg := &hostclient.SessionCorePackage{
+				CoreID:     desc.Core.ID,
+				PackageID:  pkgID,
+				Generation: gen,
+				ABI:        hostclient.SessionCoreABI{ID: desc.ABI.ID, Major: uint16(desc.ABI.Major), Minor: uint16(desc.ABI.Minor)},
+			}
+			for _, it := range desc.Interfaces {
+				if it.ID == "fes.video.session-display" {
+					continue
+				}
+				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
+					ID:    it.ID,
+					Major: uint16(it.Major),
+					Minor: uint16(it.Minor),
+				})
+			}
+			wire["state"] = "active"
+			wire["system"] = desc.Core.System
+			wire["media"] = "active"
+			wire["core_package"] = pkg
+		}
+	}
 	return wire
 }
 
@@ -261,8 +285,18 @@ func (b *ProgramBackend) publish() {
 }
 func (b *ProgramBackend) cached() map[string]any {
 	b.viewMu.RLock()
-	defer b.viewMu.RUnlock()
-	return b.wire
+	wire := b.wire
+	b.viewMu.RUnlock()
+	if wire == nil || wire["state"] == "idle" {
+		if _, _, _, _, ok := b.service.prShellCoreStatus(); ok {
+			return b.snapshot()
+		}
+	} else if wire["core_package"] != nil && b.service.Status().State == ProgramReady {
+		if _, _, _, _, ok := b.service.prShellCoreStatus(); !ok {
+			return b.snapshot()
+		}
+	}
+	return wire
 }
 
 // RoundTrip accepts catalog IDs only. Paths, package identities and generations
@@ -512,10 +546,21 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 				return programError(r, 409, code, err.Error())
 			}
 		} else if v.State == ProgramReady {
-			if err := b.service.FlushPendingPersistence(r.Context()); err != nil {
-				return programError(r, 409, string(protocol.CodeSaveFailed), err.Error())
+			if prActive, _, _, _ := b.service.PRShellInputState(); prActive {
+				err := b.withInputPaused(r.Context(), func() error {
+					return b.service.PRShellStopToIdle(r.Context())
+				})
+				if err != nil {
+					return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
+				}
+				b.session, b.play = ProgramSession{}, programPlay{}
+				b.publish()
+			} else {
+				if err := b.service.FlushPendingPersistence(r.Context()); err != nil {
+					return programError(r, 409, string(protocol.CodeSaveFailed), err.Error())
+				}
+				b.session, b.play = ProgramSession{}, programPlay{}
 			}
-			b.session, b.play = ProgramSession{}, programPlay{}
 		} else {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
