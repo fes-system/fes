@@ -6059,7 +6059,12 @@ changing the `tamago` build boundary.
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
 path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
-`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+`GET /api/v1/library/releases`. `catalog.Store.GameReleases` returns
+non-machine title releases when any exist for `game_key`, and falls back to
+bare-machine core entries only when no non-machine releases match (matching
+TamaGo's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
+returned by `library.window{by_game = true}` still resolves as Ready in Home
+and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
 `core_id`, else every core whose catalog `system` is the release's system)
 and remembers the core last picked per system in the room's store.

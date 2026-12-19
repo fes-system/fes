@@ -889,3 +889,21 @@ func TestLiveSSH(t *testing.T) {
 
 	exerciseSFTPRoundTrip(t, cli, true)
 }
+
+func TestEncodeProvisioningRoundTrip(t *testing.T) {
+	in := Provisioning{Port: 2222, Username: "admin", Password: "secret"}
+	raw, err := EncodeProvisioning(in)
+	if err != nil {
+		t.Fatalf("EncodeProvisioning: %v", err)
+	}
+	got, err := ParseProvisioning(raw)
+	if err != nil {
+		t.Fatalf("ParseProvisioning: %v", err)
+	}
+	if got.Port != in.Port || got.Username != in.Username || got.Password != in.Password {
+		t.Fatalf("round-trip mismatch: got=%+v want=%+v", got, in)
+	}
+	if _, err := EncodeProvisioning(Provisioning{Username: "admin"}); !errors.Is(err, ErrNoAuthConfigured) {
+		t.Fatalf("expected ErrNoAuthConfigured, got %v", err)
+	}
+}
