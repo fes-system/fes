@@ -218,6 +218,9 @@ foreach {port role direction width} {pll_avl_address pll_address Output 9 pll_av
     pll_avl_readdata pll_readdata Input 8 pll_locked pll_locked Input 1} {
     add_interface_port sdram $port $role $direction $width
 }
+foreach file {fes_de25_ramtest_sweep.v fes_dps_hvio_avl.v fes_sdram_de25_sweep.v} {
+    add_fileset_file $file VERILOG PATH $file
+}
 """
 
 
@@ -234,7 +237,6 @@ def component_files(sources, model=None):
         "fes_de25_ram_scan.v": BOARD + "ramtest/scan.v",
         "fes_sdram.v": COMMON + "fes_sdram.v",
         "fes_sdram_de25.v": COMMON + "fes_sdram_de25.v",
-        "fes_sdram_de25_sweep.v": COMMON + "fes_sdram_de25_sweep.v",
         "fes_sdram_de25_avalon.v": COMMON + "fes_sdram_de25_avalon.v",
         "ram_font.v": ROOT + "cores/fes-ramtest/rtl/ram_font.v",
     }.items():
@@ -242,6 +244,7 @@ def component_files(sources, model=None):
     if "sweep" in CLOCKS.MODEL_CLOCKS[model]:
         files["fes_de25_ramtest_sweep.v"] = sources[local + "sweep_control.v"]
         files["fes_dps_hvio_avl.v"] = sources[ROOT + "cores/fes-common/rtl/clock/fes_dps_hvio_avl.v"]
+        files["fes_sdram_de25_sweep.v"] = sources[COMMON + "fes_sdram_de25_sweep.v"]
         files["fes_de25_ramtest_standard_hw.tcl"] += SWEEP_CONDUIT.encode()
     files["fes_de25_ramtest_sdram.vh"] = sdram_header(model)
     files["ramtest-sdram.sdc"] = sdram_constraints(model)
