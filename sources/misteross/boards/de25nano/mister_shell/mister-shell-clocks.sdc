@@ -216,9 +216,14 @@ set_false_path -from $i2s_lock -to $i2s_data
 # three dual-clock FIFOs (commands and packed write beats in, returned beats
 # out) and one flush handshake. Each FIFO's Gray-coded pointer crosses as a
 # bounded bundle into a two-register synchroniser: its bits must arrive within
-# less than one period of either clock of each other (5 ns, under a 7.5 ns
-# DDRAM_CLK period at 133 MHz), and the pointer may lag by any whole number of
-# cycles. The FIFO entries themselves stay in M20K between their write and
+# less than one period of either clock of each other (max skew 5 ns, under a
+# 7.5 ns DDRAM_CLK period at 133 MHz), and the pointer may lag by any whole
+# number of cycles, so its latency is bounded as the shell's other held
+# bundles are (10 ns). The core's IOPLL takes CLK_50M through the core clock
+# network, so its tree arrives 3-5 ns after machine_clk's: the setup bound
+# keeps that room, and hold is checked one receiving edge earlier, since a
+# pointer taken an edge early is one more whole cycle of lag the Gray rule
+# allows. The FIFO entries themselves stay in M20K between their write and
 # read. The flush request and its acknowledgement are levels into one first
 # stage each. A core that ties DDRAM_* off leaves no DDRAM_CLK registers and
 # none of these crossings.
@@ -243,11 +248,11 @@ if {[get_collection_size $ddram_head] == 1} {
             if {[get_collection_size $launches] != $bits || [get_collection_size $captures] != $bits} {
                 error "DE25 MiSTer shell DDRAM $fifo $source pointer endpoints changed"
             }
-            set_net_delay -max 5.000 -from $launches -to $captures
-            set_data_delay 5.000 -from $launches -to $captures
+            set_net_delay -max 10.000 -from $launches -to $captures
+            set_data_delay 10.000 -from $launches -to $captures
             set_max_skew 5.000 -from $launches -to $captures
-            set_max_delay 5.000 -from $launches -to $captures
-            set_min_delay 0.000 -from $launches -to $captures
+            set_max_delay 10.000 -from $launches -to $captures
+            set_multicycle_path -hold -end 1 -from $launches -to $captures
         }
     }
 }
