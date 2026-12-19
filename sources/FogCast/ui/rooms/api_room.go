@@ -560,6 +560,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		t.RawSetString(k, lua.LString(v))
 	}
 	t.RawSetString("offline", lua.LBool(st.Offline))
+	t.RawSetString("static_address", lua.LBool(st.StaticAddress))
 	L.Push(t)
 	return 1
 }

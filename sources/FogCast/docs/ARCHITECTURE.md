@@ -227,6 +227,22 @@ OOB bonding persisted in `/var/lib/bluetooth/fes-switch2.json`, and a
 `BUS_BLUETOOTH` `/dev/uinput` gamepad because Switch 2 pads disconnect if standard
 SMP pairing is attempted.
 
+A kit host (`fogcast-kit host`) also owns the kit's wired address
+(`internal/kitnetwork`). The image starts eth0 on DHCP; a static IPv4
+address the person types in **Settings › Network** (or from setup's Network
+step, which opens it) is kept in `/run/fogcast/fesdata3/network/wired.json`
+because the root filesystem is read-only. `PUT /api/v1/kit/network` applies
+DHCP at once, or a static address as a two-minute trial: the host stops the
+image's `udhcpc` (`/run/udhcpc.pid`), sets the address, default route and
+`# eth0` name-server lines in the tmpfs `resolv.conf`, and goes back to DHCP
+(restarting `S20mister-network` in its own session, outside the kit software
+process group) unless `POST /api/v1/kit/network/confirm` keeps it. At start
+the host reapplies a kept address and reverts a trial left by a restart or an
+unreadable file. The routes are mounted only on a kit host's loopback
+listener. Settings › Network shows Address (Automatic or Static), IP
+address, Gateway and DNS server rows typed on the on-screen keyboard, Use
+this address, and Keep with the trial's countdown.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.

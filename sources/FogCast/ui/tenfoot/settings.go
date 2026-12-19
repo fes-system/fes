@@ -88,6 +88,9 @@ const (
 	settingsOSKDriveField
 	settingsOSKCatalogSourceLabel
 	settingsOSKCatalogSourceURL
+	settingsOSKNetAddress
+	settingsOSKNetGateway
+	settingsOSKNetDNS
 	settingsOSKCatalogSourceKey
 )
 
@@ -510,6 +513,8 @@ func (a *App) openSettingsSectionLocked(id string) {
 	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()
+		a.network.editing = false
+		a.refreshKitNetworkLocked()
 	}
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
