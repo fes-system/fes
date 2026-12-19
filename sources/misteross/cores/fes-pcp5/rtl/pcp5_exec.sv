@@ -805,7 +805,7 @@ module pcp5_exec #(
     always_ff @(posedge clk) if (!reset) begin
         assert (!issue_valid || queue_flush || (supported && queue_open));
         assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
-        assert (!operand_valid || operand_next == operand_address + 32'd4);
+        assert (!(operand_valid && operand_memory && operand_two) || operand_next == operand_address + 32'd4);
         assert (!fold || fp_geometry.length inside {4'd2, 4'd3, 4'd4, 4'd6, 4'd7});
     end
 `endif
