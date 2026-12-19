@@ -37,6 +37,10 @@ const (
 	ModeStatic = "static"
 )
 
+// fallbackFor bounds going back to DHCP after a failure, apart from the
+// request that failed.
+const fallbackFor = 30 * time.Second
+
 // maxDNS is how many name servers a static address may name.
 const maxDNS = 3
 
@@ -256,7 +260,6 @@ func (m *Manager) Set(ctx context.Context, s Settings) (State, error) {
 	if m.closed {
 		return State{}, errors.New("kit network is closed")
 	}
-	m.stopTrialLocked()
 	if clean.Mode == ModeDHCP {
 		if err := m.useDHCPLocked(ctx); err != nil {
 			return m.stateLocked(), err
@@ -264,12 +267,19 @@ func (m *Manager) Set(ctx context.Context, s Settings) (State, error) {
 		return m.stateLocked(), nil
 	}
 	next := saved{Settings: clean, Trial: true}
+	// A failed save changes nothing: a trial already running keeps its
+	// timer and still falls back.
 	if err := m.writeLocked(next); err != nil {
 		return m.stateLocked(), err
 	}
+	m.stopTrialLocked()
 	if err := m.apply.ApplyStatic(ctx, st); err != nil {
 		m.logf("kitnetwork: static %s failed, using DHCP: %v", clean.Address, err)
-		return m.stateLocked(), errors.Join(err, m.useDHCPLocked(ctx))
+		// The request may be gone (cancelled, timed out); DHCP must come
+		// back regardless.
+		fallback, cancel := context.WithTimeout(context.Background(), fallbackFor)
+		defer cancel()
+		return m.stateLocked(), errors.Join(err, m.useDHCPLocked(fallback))
 	}
 	m.cur = next
 	m.trialGen++
@@ -312,7 +322,7 @@ func (m *Manager) endTrial(gen uint64) {
 		return
 	}
 	m.logf("kitnetwork: static %s was not kept, going back to DHCP", m.cur.Address)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fallbackFor)
 	defer cancel()
 	if err := m.useDHCPLocked(ctx); err != nil {
 		m.logf("kitnetwork: back to DHCP: %v", err)

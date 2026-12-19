@@ -222,3 +222,70 @@ func TestAStaticAddressThatFailsGoesBackToDHCP(t *testing.T) {
 		t.Fatal("a failed address stayed saved")
 	}
 }
+
+// A cancelled request still brings DHCP back when its address fails.
+type ctxPort struct {
+	fakePort
+	dhcpCtxErr error
+}
+
+func (p *ctxPort) ApplyStatic(context.Context, Static) error { return errors.New("ip failed") }
+func (p *ctxPort) ApplyDHCP(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dhcps++
+	p.dhcpCtxErr = ctx.Err()
+	return ctx.Err()
+}
+
+func TestAFailedStaticFallsBackEvenWhenTheRequestIsGone(t *testing.T) {
+	port := &ctxPort{}
+	m := New(filepath.Join(t.TempDir(), "wired.json"), port)
+	defer m.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := m.Set(ctx, static50); err == nil {
+		t.Fatal("no error")
+	}
+	if port.dhcps != 1 || port.dhcpCtxErr != nil {
+		t.Fatalf("fallback ran %d times with ctx err %v", port.dhcps, port.dhcpCtxErr)
+	}
+}
+
+// A replacement that cannot be saved leaves the running trial and its
+// timer alone.
+func TestAFailedSaveKeepsTheRunningTrial(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "network", "wired.json")
+	port := &fakePort{}
+	m := New(path, port)
+	m.TrialFor = 300 * time.Millisecond
+	defer m.Close()
+	if _, err := m.Set(t.Context(), static50); err != nil {
+		t.Fatal(err)
+	}
+	// Make the save fail: the file's directory becomes a file.
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(path), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := static50
+	other.Address = "192.168.1.60/24"
+	if _, err := m.Set(t.Context(), other); err == nil {
+		t.Fatal("save did not fail")
+	}
+	if st := m.State(); !st.Trial || st.Address != "192.168.1.50/24" {
+		t.Fatalf("state = %+v", st)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		if _, d := port.counts(); d == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the running trial lost its timer")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
