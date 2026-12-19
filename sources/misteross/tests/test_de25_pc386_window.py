@@ -25,7 +25,7 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
                 derived.write_bytes(retarget_window_guard(source.read_bytes())[0])
                 extra = (*extra, derived)
             subprocess.run(['verilator', '--cc', '--exe', '--build', '-O2', '-Wno-fatal', '--top-module', top,
-                            f'-I{PC386}', f'-I{SHARED_RTL / "generated"}', f'-I{COMMON / "generated"}', '--Mdir', work, str(PC386 / rtl),
+                            f'-I{PC386}', f'-I{SHARED_RTL}', f'-I{COMMON / "generated"}', '--Mdir', work, str(PC386 / rtl),
                             *map(str, extra), str(PC386 / bench)],
                            check=True, capture_output=True, text=True)
             for seed in seeds:
