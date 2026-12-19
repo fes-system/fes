@@ -410,6 +410,7 @@ if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', token): raise SystemExit('invali
 def quote(value): return '"' + value.replace('\\','\\\\').replace('"','\\"') + '"'
 src='selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n[[targets]]\nname = "de25"\nenabled = true\naddress = "http://' + os.environ['ADDR'] + ':8182"\ntarget_id = "' + os.environ['TARGET_ID'] + '"\nagent = ' + quote(token) + '\n\n[remote_input]\nenabled = true\n'
 src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR']) + '\n'
+if os.environ.get('HIL_FOGCAST_CONFIG_EXTRA'): src += Path(os.environ['HIL_FOGCAST_CONFIG_EXTRA']).read_text()  # kit-only: PSX library and BIOS
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
 unset AGENT_TOKEN
@@ -813,7 +814,7 @@ for i in "${!PKGS[@]}"; do
       SMOKE_RC=$?
     fi
   else
-    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="${HIL_CONFORMANCE_TOOL:-$FES_SOURCE/scripts/de25_conformance.py}" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   fi
