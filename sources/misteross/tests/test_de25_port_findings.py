@@ -194,9 +194,12 @@ class FrameStatusTests(unittest.TestCase):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
-    def test_only_the_frame_status_crossings_may_be_absent(self):
-        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.NAMES))
-        for name in self.NAMES:
+    # The GP request word's CE-type row is reported by some fits and not others (signoff_bases.GP_REQUEST).
+    OPTIONAL = NAMES + ('gp-request',)
+
+    def test_only_the_frame_status_and_gp_request_crossings_may_be_absent(self):
+        self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b}, set(self.OPTIONAL))
+        for name in self.OPTIONAL:
             self.assertEqual((self.by_name[name]['minimum'], self.by_name[name]['count']), (0, 1))
 
     def test_a_frame_status_basis_covers_none_or_one_row_never_two(self):
