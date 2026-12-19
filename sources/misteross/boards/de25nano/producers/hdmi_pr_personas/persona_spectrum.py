@@ -45,7 +45,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-common/rtl/z80",
         "cores/fes-spectrum/rtl",
-        "cores/fes-zx81/expansions/zonx_ay.v",
+        "cores/fes-common/rtl/ay/zonx_ay.v",
     }
 
 
@@ -160,7 +160,7 @@ def stage_sources(project: Path, output: Path) -> str:
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
-        ROOT / "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v",
+        ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
         BOARD / "spectrum/fes_spectrum_firmware_rom.v",

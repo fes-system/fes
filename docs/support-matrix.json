@@ -2428,6 +2428,51 @@
         "catalog_standing": null
       },
       "quality_tier": null
+    },
+    {
+      "id": "ay",
+      "label": "`zonx_ay`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/ay"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared library. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. Shared AY-3-8912 / YM2149 sound engine (`zonx_ay`, `YM2149` parameter): three tones, noise and envelopes, used by the ZX81 ZonX expansion, the Spectrum 128 AY and the Atari ST YM2149.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/ay` (moved from `cores/fes-zx81/expansions` for ADR 0013), checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
+      "evidence": [
+        "sources/misteross/tests/test_zonx_ay.py"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
     }
   ],
   "unverified": [

@@ -41,7 +41,7 @@ MACHINE_RTL = (
     f"{CORE}/rtl/spectrum_tape.v", f"{CORE}/rtl/spectrum_snapshot.v", f"{CORE}/rtl/spectrum_beta.sv", f"{CORE}/rtl/spectrum_fdd.sv",
     f"{CORE}/rtl/spectrum_upd765.sv",
     f"{CORE}/rtl/spectrum_slot_sockets.v",
-    "cores/fes-zx81/expansions/zonx_ay.v", *Z80,
+    "cores/fes-common/rtl/ay/zonx_ay.v", *Z80,
 )
 # Model define, report name and the frame T state at which the diagnostic's
 # timing marker reaches RAM (its write cycle's T2). Fuse 1.6.0 running the same

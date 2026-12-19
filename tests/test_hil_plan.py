@@ -486,7 +486,7 @@ class HilPlanTest(unittest.TestCase):
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
-            'cores/fes-zx81/expansions/zonx_ay.v',
+            'cores/fes-common/rtl/ay/zonx_ay.v',
         ):
             with self.subTest(source=path):
                 result = plan.plan(['sources/misteross/' + path], texts)

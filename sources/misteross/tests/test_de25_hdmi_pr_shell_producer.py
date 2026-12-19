@@ -229,7 +229,7 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-spectrum/rtl/spectrum_machine.sv',
             'cores/fes-spectrum/rtl/spectrum_ula.sv',
             'cores/fes-spectrum/rtl/spectrum_video.v',
-            'cores/fes-zx81/expansions/zonx_ay.v',
+            'cores/fes-common/rtl/ay/zonx_ay.v',
             'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
             'boards/de25nano/hdmi_pr_shell/persona_c64_wrapper.v',
             'boards/de25nano/hdmi_pr_shell/persona_c64_b2.sdc',
