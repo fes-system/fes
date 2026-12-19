@@ -176,8 +176,8 @@ def board_component_files(standard, staged):
     """The board's component files, with the display reply in a hard-RAM mailbox when the package has them.
 
     staged receives the display crossing and its derivative, for the check of what prepare staged."""
-    def component(spec, sources, *, native=False, model=None):
-        files, derived, display = standard(spec, sources, native=native, model=model)
+    def component(spec, sources, *, model=None):
+        files, derived, display = standard(spec, sources, model=model)
         mailboxes = video_mailboxes(sources)
         if mailboxes is not None:
             name = mailboxes.DISPLAY_CDC

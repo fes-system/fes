@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.pc386 import retimed_tension
 from boards.de25nano.producers import build_menu_package as common
@@ -260,6 +261,54 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertIn('pcp5-hierarchy-tension', names)
         self.assertIn('pcp5-x87-adder-pipeline', names)
         self.assertIs(TABLE.select_bases(plain), TABLE.BASES)
+
+    def test_board_prepare_calls_machine_component_files_without_native_kwarg(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        delegate = spec.board.delegate
+        repo_root = delegate.ROOT
+        paths = {
+            delegate.BOARD + "display/build.py",
+            *(delegate.BOARD + "shared-rtl/" + name for name in delegate.SHELL_FILES),
+            delegate.COMMON + "rtl/fes_display_cdc.v",
+            *(delegate.COMMON + "generated/" + name
+              for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
+            delegate.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
+            delegate.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            *(delegate.BOARD + "scanout/" + name
+              for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
+            spec.MAILBOX_SOURCE,
+        }
+        sources = {path: (repo_root / path).read_bytes() for path in paths}
+        standard_v = (ROOT / "boards/de25nano/pc386/fes_de25_pc386_standard.v").read_bytes()
+        observed = {}
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+
+            def fake_prepare(prepared_spec, archive, out, revision=None, model=None, **_):
+                files, derived, _ = delegate.component_files(prepared_spec, sources, model=model)
+                observed["files"] = files
+                observed["derived"] = derived
+                hps = out / "combined/hps"
+                cdc = "fes_display_cdc.v"
+                staged = hps / "project/fes_mailbox" / cdc
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(files[cdc])
+                record = {delegate.RECORD: {
+                    "staged_source_sha256": {"fes_mailbox/" + cdc: derived[cdc]["sha256"]},
+                    "derivations": {cdc: derived[cdc]},
+                }}
+                for path in (hps / "inputs.json", out / "snapshot.json"):
+                    path.write_text(json.dumps(record))
+                return output, None, None, None
+
+            with patch.object(spec, "component_files", return_value=({"fes_de25_pc386_standard.v": standard_v}, {})), \
+                    patch.object(spec.board.registered, "prepare", side_effect=fake_prepare):
+                result = spec.board.prepare(spec, output / "vendor.tgz", output, model="pcp5")
+
+        self.assertEqual(result[0], output)
+        cdc_info = observed["derived"]["fes_display_cdc.v"]
+        self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
 
 
 if __name__ == '__main__':
