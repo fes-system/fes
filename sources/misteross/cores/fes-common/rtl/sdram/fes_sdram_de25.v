@@ -2,7 +2,7 @@
 // fes_sdram on the DE25-Nano's board SDRAM: the board PHY around the
 // vendor-neutral scheduler.
 //
-// The board carries two IS42/45VM16320G chips on separate chip selects, with
+// The board carries two ISSI IS42VM16320G-6BLI chips on separate chip selects, with
 // separate DQML/DQMH pins, so precharge-all and refresh go to both chips in
 // one command (CS_BROADCAST=1) and the mask has its own pins. The parts are
 // mobile SDRAM: CKE stays high through the power-up wait, and the extended
@@ -33,9 +33,8 @@
 // CAPTURE_PS = CLK_PS / 2) is the controller taking the word at edge CAS + 1
 // with no extra stage.
 //
-// Timing defaults are the de25-board composite in parts.toml: the most
-// demanding of the locked -5, -6 and -75 grades, until Kit D25's fitted
-// grade is read. tests/test_fes_sdram_de25.py keeps them equal.
+// Timing defaults are the de25-board entry in parts.toml, the fitted -6
+// grade (docs/de25-sdram.md). tests/test_fes_sdram_de25.py keeps them equal.
 module fes_sdram_de25 #(
     parameter integer CLK_PS = 19148,
     parameter integer CAS = 2,
@@ -43,11 +42,11 @@ module fes_sdram_de25 #(
     parameter integer OPEN_ROW = 1,
     parameter integer BANK_LOW = 0,
     parameter integer REFRESH_POSTPONE = 4,
-    parameter integer T_RCD_PS = 22500,
-    parameter integer T_RP_PS = 22500,
-    parameter integer T_RAS_PS = 45000,
-    parameter integer T_RC_PS = 67500,
-    parameter integer T_RRD_PS = 15000,
+    parameter integer T_RCD_PS = 18000,
+    parameter integer T_RP_PS = 18000,
+    parameter integer T_RAS_PS = 42000,
+    parameter integer T_RC_PS = 60000,
+    parameter integer T_RRD_PS = 12000,
     parameter integer T_WR_PS = 15000,
     parameter integer T_RFC_PS = 80000,
     parameter integer T_MRD_PS = 0,
