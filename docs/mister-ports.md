@@ -14,7 +14,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v3` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v4` | FES |
 
 ## Steps
 
