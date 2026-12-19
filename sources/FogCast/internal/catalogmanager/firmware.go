@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 )
 
 // FirmwareKit keeps the firmware and disks a kit takes from the catalog
@@ -38,6 +41,9 @@ func (m *Manager) installFirmware(ctx context.Context, src corecatalog.Source, i
 			continue
 		}
 		archive, err := m.remote.FetchFirmwareArchive(ctx, src, fw)
+		if err == nil {
+			err = checkFirmwareArchive(archive, fw)
+		}
 		if err == nil {
 			err = m.firmware.InstallCatalogFirmware(ctx, fw.ID, archive)
 		}
@@ -90,4 +96,21 @@ func (m *Manager) recordedCoreFirmware(ctx context.Context, st SourceState, core
 		held[st.Source.ID] = have
 	}
 	return m.installFirmware(ctx, st.Source, *st.Index, coreID, have)
+}
+
+// checkFirmwareArchive unpacks the archive and checks its manifest against
+// the signed entry (ADR 0014), so an object listed for one core or ROM
+// never replaces another's default. The kit host checks the archive again
+// on its own.
+func checkFirmwareArchive(archive []byte, fw corecatalog.FirmwareV2) error {
+	dir, err := os.MkdirTemp("", "catalog-firmware-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	unpacked, err := bundledfirmware.Extract(archive, filepath.Join(dir, fw.ID))
+	if err != nil {
+		return err
+	}
+	return unpacked.MatchesEntry(fw)
 }
