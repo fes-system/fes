@@ -208,6 +208,15 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 		}
 	}
 	out.RawSetString("start_disks", startDisks)
+	// built_in_firmware[core_id] is true when the host fills that core's
+	// firmware by default, so it needs no firmware files from the user.
+	builtIn := L.NewTable()
+	for _, id := range v.BuiltInFirmware {
+		if id != "" {
+			builtIn.RawSetString(id, lua.LTrue)
+		}
+	}
+	out.RawSetString("built_in_firmware", builtIn)
 	out.RawSetString("session_error", lua.LString(v.SessionError))
 	// Save support is separate from a machine's content readiness. An omitted
 	// field stays absent so an older unpaired host keeps its existing save.

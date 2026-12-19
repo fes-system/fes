@@ -127,6 +127,7 @@ M.list = list
 local kit_rows = nil   -- core_id -> kit.cores row
 local kit_error = false
 local machines = nil   -- core_id -> admitted host computer
+local built_in = {}    -- core_id -> true when the host fills its firmware
 local hardware_loaded = false
 local titles = nil     -- family id -> number of titles
 local capped = {}      -- family id -> true when its query hit the row limit
@@ -148,7 +149,9 @@ local function model_state(core_id)
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
     if kit_row.launchable then return "ready" end
-    if kit_row.needs == "firmware" then return "firmware" end
+    -- Firmware the host fills by default (bundled or from the catalog)
+    -- makes a core ready before any library entry exists for it.
+    if kit_row.needs == "firmware" then return built_in[core_id] and "ready" or "firmware" end
     if kit_row.needs == "unavailable" then return "missing" end
     return "blocked", kit_row.block ~= "" and kit_row.block or nil
   end
@@ -486,6 +489,7 @@ local function read_hardware(gen)
     end
     if gen ~= hardware_generation then return end
     machines, hardware_loaded = {}, true
+    built_in = (not err and value.built_in_firmware) or {}
     if not err then
       for _, computer in ipairs(value.computers or {}) do
         if computer.core_id and computer.core_id ~= "" then
