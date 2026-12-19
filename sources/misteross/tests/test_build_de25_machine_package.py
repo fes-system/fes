@@ -458,5 +458,34 @@ class MachineProducerTests(unittest.TestCase):
                     if producer is not pcxt:
                         self.assertNotIn('cores/fes-common/generated/fes_pcxt_isa.vh', inputs)
 
+    def test_pc386_and_pcp5_wire_stereo_audio_and_pc386_uses_fes_bios_descriptions(self):
+        from boards.de25nano.producers import build_pcp5_package as pcp5
+        pc386_spec = pc386.MACHINE.spec(ROOT)
+        pcp5_spec = pcp5.MACHINE.spec(ROOT)
+        self.assertTrue(pc386_spec.STEREO_AUDIO)
+        self.assertTrue(pcp5_spec.STEREO_AUDIO)
+        for stereo_spec, model in ((pc386_spec, '486sx'), (pc386_spec, '486dx'), (pcp5_spec, 'pcp5')):
+            top = stereo_spec.board.top_after(stereo_spec, model)
+            self.assertIn('wire [15:0] standard_audio_left, standard_audio_right;', top)
+            self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
+            self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
+            self.assertNotIn('standard_audio_sample', top)
+        for mono_producer, model in ((spectrum, '48'), (pcxt, 'xt')):
+            mono_spec = mono_producer.MACHINE.spec(ROOT)
+            top = mono_spec.board.top_after(mono_spec, model)
+            self.assertIn('wire [15:0] standard_audio_sample;', top)
+            self.assertIn('.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),', top)
+            self.assertNotIn('standard_audio_left', top)
+        tcl = (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text()
+        self.assertIn('add_interface_port audio audio_left left Output 16', tcl)
+        self.assertIn('add_interface_port audio audio_right right Output 16', tcl)
+        self.assertNotIn('audio_sample', tcl)
+        for model, description in pc386.MACHINE.descriptions.items():
+            with self.subTest(model=model):
+                self.assertIn('the FES AT BIOS and Super VGA BIOS', description)
+                self.assertNotIn('Bochs BIOS', description)
+                self.assertNotIn('LGPL VGABios', description)
+
+
 if __name__ == '__main__':
     unittest.main()
