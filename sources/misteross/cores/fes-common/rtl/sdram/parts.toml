@@ -30,6 +30,8 @@ where = "Table 16 A.C. operating conditions (page 22); note 11 power-up sequence
 document = "issi-42-45vm16320g"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 8000, "3" = 5000 }
+t_ac_ps = { "2" = 6500, "3" = 4500 }
+t_oh_ps = 2100
 t_rcd_ps = 18000
 t_rp_ps = 18000
 t_ras_ps = 42000
@@ -52,6 +54,8 @@ emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
 document = "issi-42-45vm16320g"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_ac_ps = { "2" = 8000, "3" = 5500 }
+t_oh_ps = 2500
 t_rcd_ps = 18000
 t_rp_ps = 18000
 t_ras_ps = 42000
@@ -74,6 +78,8 @@ emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
 document = "issi-42-45vm16320g"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 7500 }
+t_ac_ps = { "2" = 8000, "3" = 6000 }
+t_oh_ps = 2500
 t_rcd_ps = 22500
 t_rp_ps = 22500
 t_ras_ps = 45000
@@ -189,8 +195,8 @@ of = ["etron-em63b165ts-6", "etron-em63b165ts-7", "alliance-as4c32m16sb-6", "all
 comment = "Any of the reviewed 3.3 V 512Mb x16 parts on a MiSTer addon. Other families must meet these numbers or be added."
 
 [composites.de25-board]
-of = ["issi-is42vm16320g-5", "issi-is42vm16320g-6", "issi-is42vm16320g-75"]
-comment = "Any locked IS42/45VM16320G grade, until the fitted grade on Kit D25 is read."
+of = ["issi-is42vm16320g-6"]
+comment = "The fitted part: two ISSI IS42VM16320G-6BLI (read from the DE25-Nano kits, 19 December 2026). docs/de25-sdram.md."
 
 [boards.de10-addon]
 part = "de10-addon"
