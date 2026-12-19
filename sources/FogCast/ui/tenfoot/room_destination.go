@@ -531,6 +531,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 		a.openRoomControllersLocked()
 	case "games_folders":
 		a.openRoomGamesFoldersLocked(system)
+	case "local_shell":
+		a.openConsoleLocked(time.Now())
 	case "settings":
 		if a.settingsBlockedLocked() {
 			a.status = "Settings are unavailable during play."

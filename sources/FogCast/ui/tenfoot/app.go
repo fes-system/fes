@@ -575,6 +575,8 @@ type App struct {
 	previewNext        time.Time
 
 	localCores         rooms.LocalCores
+	localShell         LocalShell
+	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
@@ -1057,6 +1059,7 @@ func (a *App) Stop() {
 	a.hideAttractLocked()
 	a.stopPreviewLocked()
 	a.cancelPlayHIDLocked()
+	a.closeConsoleLocked()
 	a.closeAllRoomsLocked()
 	a.discardLibraryOriginLocked()
 	a.attractClosed = true

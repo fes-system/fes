@@ -204,6 +204,8 @@ func (i *Interface) ResolveA(ctx context.Context, name string, cfg DNSConfig) ([
 	if len(cfg.Servers) == 0 {
 		if lease, ok := i.Lease(); ok && len(lease.DNS) > 0 {
 			cfg.Servers = append([]string(nil), lease.DNS...)
+		} else if staticDNS := i.getStaticDNS(); len(staticDNS) > 0 {
+			cfg.Servers = staticDNS
 		}
 	}
 	return ResolveA(ctx, i.bridge, cfg, name)

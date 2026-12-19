@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -393,6 +394,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 	case "release-kit":
 		if cmd == CmdSelect {
 			a.startReleaseIdleLeaseLocked()
+		}
+	case "local-shell":
+		if cmd == CmdSelect {
+			a.settingsOpen = false
+			a.openConsoleLocked(time.Now())
 		}
 	case "storage-unused":
 		if cmd == CmdSelect {
