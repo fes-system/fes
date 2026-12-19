@@ -668,7 +668,7 @@ module pcp5_uv #(
             old = a_raw;
             if (d.dst[2]) r.value = {old[31:16],value[7:0],old[7:0]};
             else r.value = {old[31:8],value[7:0]};
-        end else if (word_sz) r.value = {a_raw[31:16],value[15:0]};
+        end else if (word_sz) r.value = {gpr[d.dst][31:16],value[15:0]};
         return r;
     endfunction
 
