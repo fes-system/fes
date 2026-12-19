@@ -8,6 +8,11 @@ The file has the schema of a family repository's ``fes/core.toml``
 pins. The registry names each family file in its ``families`` list (paths from
 the FES root), so a producer reads named files and never lists directories.
 Readers merge the family recipes with the registry's and refuse duplicates.
+
+``hdmi_pr_personas`` (optional) names the family's DE25 HDMI+PR shell persona
+modules, as paths from sources/misteross under the family's own
+``boards/de25nano/<family>/hdmi_pr_persona/`` directory. The shell build
+reads them from here and still builds every persona in one sealed project.
 """
 from pathlib import Path
 import re
@@ -15,6 +20,8 @@ import tomllib
 
 _LISTED = re.compile(r"sources/misteross/cores/fes-([a-z0-9][a-z0-9-]*)/fes/core\.toml")
 FIELDS = {"version", "family", "cores", "recipes", "simulations"}
+OPTIONAL = {"hdmi_pr_personas"}
+_PERSONA = re.compile(r"boards/de25nano/([a-z0-9][a-z0-9-]*)/hdmi_pr_persona/persona_[a-z0-9][a-z0-9_]*\.py")
 TIERS = ("full", "smoke")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _CORE_ID = re.compile(r"fes\.[a-z0-9][a-z0-9-]*")
@@ -49,8 +56,8 @@ def load(path, data=None):
         document = tomllib.loads((path.read_bytes() if data is None else data).decode("utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise FamilyError(f"{path}: {error}") from error
-    if set(document) != FIELDS:
-        raise FamilyError(f"{path}: fields must be exactly {sorted(FIELDS)}")
+    if not FIELDS <= set(document) <= FIELDS | OPTIONAL:
+        raise FamilyError(f"{path}: fields must be {sorted(FIELDS)}, optionally {sorted(OPTIONAL)}")
     if type(document["version"]) is not int or document["version"] != 1:
         raise FamilyError(f"{path}: unsupported version")
     family = document["family"]
@@ -78,7 +85,14 @@ def load(path, data=None):
         if not _NAME.fullmatch(name) or not isinstance(tiers, dict) or "full" not in tiers or set(tiers) - set(TIERS):
             raise FamilyError(f"{path}: simulations.{name} needs full and may have smoke make targets")
         sims[name] = {tier: _targets(value, f"{path}: simulations.{name}.{tier}") for tier, value in tiers.items()}
-    return {"family": family, "cores": tuple(cores), "recipes": recipes, "simulations": sims}
+    personas = document.get("hdmi_pr_personas", [])
+    if (not isinstance(personas, list) or len(set(map(str, personas))) != len(personas)
+            or any(not isinstance(item, str) or not (match := _PERSONA.fullmatch(item))
+                   or match.group(1) != family for item in personas)):
+        raise FamilyError(f"{path}: hdmi_pr_personas must list distinct "
+                          f"boards/de25nano/{family}/hdmi_pr_persona/persona_<id>.py modules")
+    return {"family": family, "cores": tuple(cores), "recipes": recipes, "simulations": sims,
+            "hdmi_pr_personas": tuple(personas)}
 
 
 def recipes(registry, fes_root, reader=None):
@@ -98,3 +112,8 @@ def simulations(registry, fes_root):
                 raise FamilyError(f"{path}: simulation family {name} is declared twice")
             result[name] = tiers
     return result
+
+
+def hdmi_pr_personas(registry, fes_root):
+    """Every listed family's HDMI+PR persona modules, as paths from sources/misteross."""
+    return [module for path in paths(registry, fes_root) for module in load(path)["hdmi_pr_personas"]]
