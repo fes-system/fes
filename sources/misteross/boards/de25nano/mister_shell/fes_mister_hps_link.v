@@ -54,15 +54,17 @@ module fes_mister_hps_link (
     // io_dout). Video configuration writes are accepted and ignored: the
     // shell's output is fixed 720p60.
     (* async_reg = "true" *) reg [2:0] out_vs_sync = 3'd0;
-    reg core_vs_q = 1'b0;
+    // The core's VGA_VS is on CLK_VIDEO, which a core with a second PLL (1.5)
+    // runs apart from clk_sys.
+    (* async_reg = "true" *) reg [2:0] core_vs_sync = 3'd0;
     reg [7:0] frame_cnt = 8'd0;
     reg [15:0] io_dout_sys = 16'd0;
     reg has_cmd = 1'b0;
     always @(posedge clk) begin
         out_vs_sync <= {out_vs_sync[1:0], out_vs};
         if (out_vs_sync[1] && !out_vs_sync[2]) vs_wait <= 1'b0;
-        core_vs_q <= core_vs;
-        if (core_vs && !core_vs_q) frame_cnt <= frame_cnt + 8'd1;
+        core_vs_sync <= {core_vs_sync[1:0], core_vs};
+        if (core_vs_sync[1] && !core_vs_sync[2]) frame_cnt <= frame_cnt + 8'd1;
         if (~io_uio) begin
             has_cmd <= 1'b0;
             io_dout_sys <= 16'd0;

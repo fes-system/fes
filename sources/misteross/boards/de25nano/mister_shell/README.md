@@ -185,7 +185,11 @@ A port must meet all of these:
   the core's one `pll_cfg` retunes it; `fes/pll_reconfig_profiles.json` and
   `--reconfig-profiles` describe that module's settings. `--pll-mode` and the
   SDRAM table's `controller_clock` refer to `pll`. `build.py plan` prints
-  each module's plan.
+  each module's plan. The shell's SDC makes `pll`'s and `pll2`'s clocks
+  asynchronous groups, as upstream's separate oscillators are: each crossing
+  between them is then a CDC finding that the shell's or the port's reviewed
+  table must name. The link takes the core's `VGA_VS` (on `CLK_VIDEO`, a
+  `pll2` clock in such a core) through its own synchroniser.
 - These wrapper renames are the only edits the shell makes to a port's
   source.
 - A core that drives `SDRAM_*` forwards `SDRAM_CLK`

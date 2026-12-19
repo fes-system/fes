@@ -61,6 +61,14 @@ set out_vs_head [get_pins -compatibility_mode -nocase "${base}|link|out_vs_sync[
 if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vsync synchronizer changed"}
 set_false_path -to $out_vs_head
 
+# The core's own vertical sync (VGA_VS, on CLK_VIDEO) enters clk_sys for the
+# UIO 0x42 frame counter. CLK_VIDEO is clk_sys's own clock in a one-PLL core
+# and a pll2 clock in a two-PLL core (1.5); only the first stage's D pin is
+# asynchronous ingress either way.
+set core_vs_head [get_pins -compatibility_mode -nocase "${base}|link|core_vs_sync[0]|d"]
+if {[get_collection_size $core_vs_head] != 1} {error "DE25 MiSTer shell core vsync synchronizer changed"}
+set_false_path -to $core_vs_head
+
 # hps_io's video_calc measures the core's raster and the output raster on
 # HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
 # output vsync each enter one first-stage register there, the same as
@@ -351,4 +359,17 @@ set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_casc|pll2_permit_cal
 set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg"]
 if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_dst] > 0} {
     set_false_path -from $casc_permit_src -to $casc_permit_dst
+}
+
+# A core's two PLL modules (1.5) are its two clock sources, as in upstream
+# MiSTer, where pll and pll2 run from separate oscillator inputs and the core
+# cuts them whole. Here both come from CLK_50M, so without a group Quartus
+# times every crossing between them against an edge relationship that does
+# not exist (PSX: 53.69 MHz video against 33.87 and 67.74 MHz). As
+# asynchronous groups, each crossing is a CDC finding instead, and the package
+# gate admits it only as a reviewed row of the shell's or the port's table.
+set core_pll_clocks [get_clocks -nowarn "${base}|emu|pll|*"]
+set core_pll2_clocks [get_clocks -nowarn "${base}|emu|pll2|*"]
+if {[get_collection_size $core_pll_clocks] > 0 && [get_collection_size $core_pll2_clocks] > 0} {
+    set_clock_groups -asynchronous -group $core_pll_clocks -group $core_pll2_clocks
 }

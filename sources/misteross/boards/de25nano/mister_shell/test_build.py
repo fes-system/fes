@@ -1090,7 +1090,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         base = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
         sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
 
-        def run_sdc(mode_regs, mode_pins):
+        def run_sdc(mode_regs, mode_pins, clocks=None):
             reg_map = {
                 f"{base}|core_reset_source": ["core_reset_source"],
                 f"{base}|exec_reset_source": ["exec_reset_source"],
@@ -1172,6 +1172,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
                 f"{base}|audio_ack_sync[0]|d": ["aa0d"],
                 f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
+                f"{base}|link|core_vs_sync[0]|d": ["cv0d"],
                 f"{base}|emu|*|video_calc|vs_sync|d": ["vcs"],
                 f"{base}|emu|*|video_calc|hs_sync|d": ["hcs"],
                 f"{base}|emu|*|video_calc|de_sync|d": ["dcs"],
@@ -1196,6 +1197,8 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                     "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in reg_map.items()
                 ), "}", "array set ::_PINS_LUT {", *(
                     "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in pin_map.items()
+                ), "}", "array set ::_CLOCKS_LUT {", *(
+                    "  {" + k + "} {" + " ".join("{" + x + "}" for x in v) + "}" for k, v in (clocks or {}).items()
                 ), "}"]
                 tcl = "\n".join(lines) + r"""
 proc 0 {} {return {[0]}}
@@ -1226,6 +1229,8 @@ proc set_max_skew {args} {lappend ::CALLS [list set_max_skew $args]}
 proc set_max_delay {args} {lappend ::CALLS [list set_max_delay $args]}
 proc set_min_delay {args} {lappend ::CALLS [list set_min_delay $args]}
 proc set_multicycle_path {args} {lappend ::CALLS [list set_multicycle_path $args]}
+proc set_clock_groups {args} {lappend ::CALLS [list set_clock_groups $args]}
+proc get_clocks {args} {return [_resolve ::_CLOCKS_LUT {*}$args]}
 proc create_generated_clock {args} {}
 proc set_output_delay {args} {}
 set ::CALLS {}
@@ -1246,6 +1251,13 @@ foreach c $::CALLS {puts $c}
         self.assertEqual(len(audio_mc), 1, single_out)
         self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
         self.assertFalse(any("locked_sync" in l for l in single_out))
+        self.assertEqual([l for l in single_out if "cv0d" in l], ["set_false_path {-to cv0d}"])
+        # One PLL module: no clock groups. Two: pll and pll2 asynchronous, whole.
+        self.assertFalse(any("set_clock_groups" in l for l in run_sdc({}, {}, {
+            f"{base}|emu|pll|*": ["c1x", "c2x"]})))
+        groups = [l for l in run_sdc({}, {}, {
+            f"{base}|emu|pll|*": ["c1x", "c2x"], f"{base}|emu|pll2|*": ["cvid"]}) if "set_clock_groups" in l]
+        self.assertEqual(groups, ["set_clock_groups {-asynchronous -group {c1x c2x} -group cvid}"])
 
         for mode, regs, pins, expect_from in (
             ("cascade",
