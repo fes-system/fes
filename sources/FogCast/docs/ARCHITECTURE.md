@@ -389,6 +389,12 @@ the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 The runtime selects the Mega-CD drive and backup protocol for this package.
 
+The `neogeo` library launches `.neo` cartridges the same way, on the
+installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
+cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
+FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
 not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package
