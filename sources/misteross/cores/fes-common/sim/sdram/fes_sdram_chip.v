@@ -9,10 +9,14 @@
 // must not start before tRAS: the model does not assume the part delays it.
 // Each broken rule prints a line and increments `violations`.
 //
-// Read data follows the programmed CAS latency and burst length. Beat i of a
+// Read data follows the programmed CAS latency and burst length; a burst that
+// starts off its alignment wraps within it (sequential order). Mode register
+// bit 9 (burst read, single write) makes writes one beat whatever the read
+// burst length. Beat i of a
 // READ sampled at edge k is driven during the cycle after edge k+CL-1+i, so
 // a controller with no PHY registers takes it on edge k+CL+i. Outside those
-// cycles dq_out carries a poison word, so a capture on the wrong edge fails.
+// cycles dq_out carries a poison word, so a capture on the wrong edge fails
+// (with BUS_HOLD=1 it keeps the last beat, like a floating board bus).
 // The chip also counts as driving for one cycle after the last beat (output
 // release); `drive` and the controller's output enable must never overlap.
 // DQM masks write bytes on the same edge and read bytes two edges later, as
@@ -50,7 +54,10 @@ module fes_sdram_chip #(
     parameter integer POSTPONE_MAX = 8,
     // 0: two refreshes before the mode register; 1: two after it.
     parameter integer INIT_ORDER = 0,
-    parameter integer EXPECT_EMRS = 0
+    parameter integer EXPECT_EMRS = 0,
+    // 1: outside its beats dq_out keeps the last beat instead of a poison word,
+    // as an undriven board bus keeps its level (for read-window sweeps).
+    parameter integer BUS_HOLD = 0
 ) (
     input  wire        clk,
     input  wire        cke,
@@ -98,6 +105,7 @@ module fes_sdram_chip #(
     reg [7:0] ref_before = 0, ref_after = 0;
     reg [2:0] cl = 3'd2;
     reg [3:0] bl = 4'd1;
+    reg [3:0] wbl = 4'd1;  // write burst length: bl, or 1 in burst-read single-write mode
     reg [63:0] refresh_start = 0;
     reg [31:0] refreshes_since = 0;
     reg refresh_late = 1'b0;
@@ -202,10 +210,10 @@ module fes_sdram_chip #(
             dq_out <= beat_data;
             drive <= 1'b1;
         end else if (sched_release[slot]) begin
-            dq_out <= 16'hdead ^ cycle[15:0];
+            if (!BUS_HOLD) dq_out <= 16'hdead ^ cycle[15:0];
             drive <= 1'b1;
         end else begin
-            dq_out <= 16'hdead ^ cycle[15:0];
+            if (!BUS_HOLD) dq_out <= 16'hdead ^ cycle[15:0];
             drive <= 1'b0;
         end
         sched_valid[slot] = 1'b0;
@@ -224,7 +232,7 @@ module fes_sdram_chip #(
             if (!wmask[0]) merged[7:0] = dq_in[7:0];
             if (!wmask[1]) merged[15:8] = dq_in[15:8];
             if (!(fault == 4'd5 && wr_bank == 3)) mem[waddr] = merged;
-            if (wr_beat == bl - 1) wr_active <= 1'b0;
+            if (wr_beat == wbl - 1) wr_active <= 1'b0;
             wr_beat <= wr_beat + 1'b1;
         end
 
@@ -278,12 +286,13 @@ module fes_sdram_chip #(
                 col = a[COL_W-1:0];
                 if (!bank_open[ba]) violation("column to idle bank");
                 else if (now - act_ps[ba] < T_RCD_PS) violation("tRCD");
-                if (col & (bl - 1)) violation("unaligned burst");
-                burst_end <= cycle + bl;
+                if (cmd == CMD_WRITE && (col & (wbl - 1))) violation("unaligned burst");
+                burst_end <= cycle + (cmd == CMD_READ ? bl : wbl);
                 if (cmd == CMD_READ) begin
                     for (beat = 0; beat < bl; beat = beat + 1) begin
                         sched_valid[(cycle + cl - 1 + beat) % SLOTS] = 1'b1;
-                        sched_addr[(cycle + cl - 1 + beat) % SLOTS] = word(ba, bank_row[ba], col + beat);
+                        sched_addr[(cycle + cl - 1 + beat) % SLOTS] =
+                            word(ba, bank_row[ba], (col & ~(bl - 1)) | ((col + beat) & (bl - 1)));
                     end
                     sched_release[(cycle + cl - 1 + bl) % SLOTS] = 1'b1;
                     rd_end_cycle[ba] = cycle + bl;
@@ -296,8 +305,8 @@ module fes_sdram_chip #(
                     if (!wmask[0]) merged[7:0] = dq_in[7:0];
                     if (!wmask[1]) merged[15:8] = dq_in[15:8];
                     if (!(fault == 4'd5 && ba == 3)) mem[waddr] = merged;
-                    wr_end_ps[ba] = now + (bl - 1) * CLK_PS;
-                    if (bl > 1) begin
+                    wr_end_ps[ba] = now + (wbl - 1) * CLK_PS;
+                    if (wbl > 1) begin
                         wr_active <= 1'b1;
                         wr_beat <= 1;
                         wr_bank <= ba;
@@ -348,9 +357,10 @@ module fes_sdram_chip #(
                     if (!pre_all_done) violation("MRS before precharge");
                     if (INIT_ORDER == 0 && !mrs_done && ref_before < 2) violation("init refresh order");
                     if (a[6:4] != 3'd2 && a[6:4] != 3'd3) violation("CAS latency");
-                    if (a[2:0] > 3'd3 || a[3] || a[9]) violation("mode register");
+                    if (a[2:0] > 3'd3 || a[3]) violation("mode register");
                     cl <= a[6:4];
                     bl <= 4'd1 << a[2:0];
+                    wbl <= a[9] ? 4'd1 : 4'd1 << a[2:0];
                     if (!mrs_done) refresh_start <= now;
                     mrs_done <= 1'b1;
                 end else begin

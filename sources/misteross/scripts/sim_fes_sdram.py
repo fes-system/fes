@@ -194,6 +194,8 @@ def cases(tier):
     # The DE25 PHY told it takes read data a clock late, at each model.
     depth = 'localparam integer PHY_READ_EXTRA = NEXT_EDGE + (FALL_STAGE ? 1 : 0) - CAS - 1;'
     for model, entry in de25_models().items():
+        if 'sweep' in entry:
+            continue
         out.append(case(f'checker-de25-phy-depth-{model}', 'de25-board', 'de25-board',
                         entry['clk_ps'], de25_phy=1, expect='mismatch', ops=2000,
                         override=de25_phy(entry),

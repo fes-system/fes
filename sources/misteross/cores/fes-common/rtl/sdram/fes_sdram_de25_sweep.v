@@ -2,7 +2,14 @@
 // fes_sdram_de25 with a read capture whose sample time is chosen at run time,
 // for measuring the board's read window (the DE25 RAM tester's phase sweep).
 //
-// The command side, pins and power-up are fes_sdram_de25's. cap_clk runs at
+// The command side, pins and power-up are fes_sdram_de25's, except that the
+// chip runs two-beat reads with single writes (fes_sdram READ_SPAN=2): reads
+// come at most one every two clocks, so the second beat keeps the bus driven
+// and a different word follows every kept word on the pins (and precedes every
+// even one; the sweep needs every word to pass, so its window is bounded on
+// both sides). With one-beat reads the bus floats between words and keeps its
+// last level, so a late sample still reads the right word and the window
+// looks too wide. cap_clk runs at
 // clk's rate; something outside (the PLL's dynamic phase shift) moves it so
 // that its rising edge sits cap_phase steps of CLK_PS / PHASE_STEPS after a
 // clk rising edge. The word the controller keeps is the one cap_clk samples
@@ -96,7 +103,7 @@ module fes_sdram_de25_sweep #(
     fes_sdram #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
         .DQM_ON_ADDR(0), .ROW_W(13), .COL_W(10), .BANK_W(2), .CS_COUNT(2), .CS_BROADCAST(1),
-        .PHY_READ_EXTRA(PHY_READ_EXTRA), .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS),
+        .READ_SPAN(2), .PHY_READ_EXTRA(PHY_READ_EXTRA), .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS),
         .T_RC_PS(T_RC_PS), .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
         .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS), .T_INIT_PS(T_INIT_PS),
         .INIT_CKE_LOW(0), .EMRS(1), .EMRS_BA(2'b10), .EMRS_VALUE(13'd0),

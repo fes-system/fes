@@ -8,7 +8,8 @@
 // after clk's, for the driver to place it. The counter starts at INITIAL
 // (eighths of a VCO period), as the IP's own phase leaves it.
 //
-// The chips' read word reaches the capture register delayed on step_clk, as
+// The chips keep the bus at its last beat between reads, as the board's
+// floating bus does. Their read word reaches the capture register delayed on step_clk, as
 // fes_sdram_bench delays it: it holds one clock centred READ_SAMPLE_PS after
 // the DRAM_CLK edge that launches it. The sweep must find that clock-wide
 // window and set the sample in its middle.
@@ -100,7 +101,7 @@ module fes_de25_ramtest_sweep_bench #(
     generate
         for (c = 0; c < 2; c = c + 1) begin : chip
             fes_sdram_chip #(.CHIP(c), .CLK_PS(CLK_PS), .T_INIT_PS(POWERUP_CYCLES * CLK_PS),
-                             .EXPECT_EMRS(1)) model (
+                             .EXPECT_EMRS(1), .BUS_HOLD(1)) model (
                 .clk(chip_clk), .cke(cke), .cs_n(cs_n[c]), .ras_n(ras_n), .cas_n(cas_n),
                 .we_n(we_n), .ba(ba), .a(a), .dqm(dqm), .dq_in(dq_o), .dq_in_oe(dq_oe),
                 .fault(4'd0), .dq_out(chip_dq[c]), .drive(chip_drive[c]),

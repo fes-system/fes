@@ -155,6 +155,9 @@ module fes_de25_ramtest_standard #(
     wire [178:0] scan_detail;
     wire scan_detail_toggle, scan_detail_ack;
     wire scan_calibrated, scan_only_drained;
+    // The scan sees the controller's responses only once it owns the controller:
+    // it scores any response it did not ask for as a protocol fault.
+    wire scan_owns;
     // The scan's port to the controller, and the controller's own.
     wire [31:0] scan_address;
     wire [4:0] scan_burstcount;
@@ -200,8 +203,8 @@ module fes_de25_ramtest_standard #(
         .detail_payload(scan_detail), .detail_toggle(scan_detail_toggle), .detail_ack(scan_detail_ack),
         .address(scan_address), .burstcount(scan_burstcount), .read(scan_read),
         .write(scan_write), .writedata(scan_writedata), .byteenable(scan_byteenable),
-        .waitrequest(sdram_waitrequest), .readdatavalid(sdram_readdatavalid),
-        .writeresponsevalid(sdram_writeresponsevalid), .readdata(sdram_readdata),
+        .waitrequest(sdram_waitrequest), .readdatavalid(sdram_readdatavalid && scan_owns),
+        .writeresponsevalid(sdram_writeresponsevalid && scan_owns), .readdata(sdram_readdata),
         .response(sdram_response)
     );
 `ifdef FES_RAMTEST_SDRAM_SWEEP
@@ -243,6 +246,7 @@ module fes_de25_ramtest_standard #(
         .readdata(sdram_readdata)
     );
     // The sweep owns the controller until it is done; the scan starts after.
+    assign scan_owns = sweep_done;
     assign scan_calibrated = sdram_initialized && sweep_done;
     assign scan_drained = scan_only_drained && sweep_quiet;
     assign sdram_address = sweep_done ? scan_address : sweep_address;
@@ -259,6 +263,7 @@ module fes_de25_ramtest_standard #(
         sweep_result_valid <= sweep_done;
     end
 `else
+    assign scan_owns = 1'b1;
     assign scan_calibrated = sdram_initialized;
     assign scan_drained = scan_only_drained;
     assign {sdram_address, sdram_burstcount, sdram_read, sdram_write, sdram_writedata, sdram_byteenable} =
