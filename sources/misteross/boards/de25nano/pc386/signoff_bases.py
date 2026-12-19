@@ -40,10 +40,11 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # pc386_at_core and pc386_machine pass the synchronous cd_hold wire to pc386_atapi and pc386_cdda without altering any CDC handshake.
 # pc386_cdda, CT1745 CD-audio mixer gains, and stereo CD-DA mixing run synchronously in clk and add zero new CDC crossings.
 # pc386_uart (COM1 NS16550A, 3F8h-3FFh, IRQ 4) runs synchronously in clk with logic-only FIFOs and adds zero new CDC crossings.
+# 15/16-bpp VBE direct-color scanout runs synchronously in clk with zero new CDC crossings.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '5f76fd3fdef217658dce5de33c6825e3901372ba8132980eedde034659cccfb2',
-    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
+    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'b362710ccd0c20b836c29f702e1f41be86225bab1337f18641d84fe1ecdcd304',
     'cores/fes-pc386/rtl/pc386_machine.sv': '6ce361e808007b279a39518da7736cb282f6420dc1e18f378707041ea518f99c',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': '5043e528a777ce11b8806d3d77660d8a6113484136585cc80d6795fa602b74c0',
