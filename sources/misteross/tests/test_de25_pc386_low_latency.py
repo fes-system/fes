@@ -671,7 +671,7 @@ module pc386_system(
     output wire [63:0] p2_writedata, output wire [7:0] p2_byteenable,
     input wire p2_waitrequest, input wire [63:0] p2_readdata, input wire p2_readdatavalid
 );
-    assign gpi = 0; assign video = 0; assign sample = 0; assign sample_left = 0; assign sample_right = 0; assign status = 0;
+    assign gpi = 0; assign video = 0; assign sample = 16'sh0000; assign sample_left = 16'sh1234; assign sample_right = -16'sh5678; assign status = 0;
     assign debug_valid = 0; assign debug_byte = 0;
     assign p0_address = 0; assign p0_burstcount = 0; assign p0_read = 0; assign p0_write = 0;
     assign p0_writedata = 0; assign p0_byteenable = 0;
@@ -887,6 +887,8 @@ int main(int argc, char** argv) {
         }
     }
     require(saw_line16, "hdmi_line16_toggle did not reset beacon_v=0");
+    require(static_cast<uint16_t>(dut.audio_left) == 0x1234u, "audio_left did not pass through sample_left");
+    require(static_cast<uint16_t>(dut.audio_right) == 0xa988u, "audio_right did not pass through sample_right");
 
     std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
     return 0;
