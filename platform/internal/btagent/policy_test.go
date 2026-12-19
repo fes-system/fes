@@ -64,6 +64,36 @@ func TestIsGamepad(t *testing.T) {
 	}
 }
 
+func TestIsKeyboardOrMouseAndKind(t *testing.T) {
+	cases := []struct {
+		name  string
+		dev   devInfo
+		input bool
+		kind  string
+	}{
+		{"keyboard class", devInfo{Class: 0x540}, true, "Keyboard"},
+		{"mouse class", devInfo{Class: 0x580}, true, "Mouse"},
+		{"combo class", devInfo{Class: 0x5c0}, true, "Keyboard"},
+		{"keyboard appearance", devInfo{Appearance: appearanceKeyboard}, true, "Keyboard"},
+		{"mouse appearance", devInfo{Appearance: appearanceMouse}, true, "Mouse"},
+		{"gamepad class", devInfo{Class: 0x508}, true, "Gamepad"},
+		{"gamepad with keyboard bits", devInfo{Class: 0x5c8, Appearance: appearanceGamepad}, true, "Keyboard"},
+		{"phone with keyboard minor bits", devInfo{Class: 0x240}, false, ""},
+		{"computer", devInfo{Class: 0x100}, false, ""},
+		{"unclassified hid", devInfo{UUIDs: []string{hidUUID}}, false, ""},
+	}
+	for _, tc := range cases {
+		if got := isInputDevice(tc.dev); got != tc.input {
+			t.Errorf("%s: isInputDevice %v", tc.name, got)
+		}
+		if tc.input {
+			if got := controllerKindLabel(tc.dev); got != tc.kind {
+				t.Errorf("%s: kind %q, want %q", tc.name, got, tc.kind)
+			}
+		}
+	}
+}
+
 func TestDecide(t *testing.T) {
 	if decide(devInfo{Class: 0x508}) != actionPair {
 		t.Fatal("unpaired gamepad")
@@ -74,11 +104,14 @@ func TestDecide(t *testing.T) {
 	if decide(devInfo{Paired: true, Connected: true, Class: 0x508}) != actionIgnore {
 		t.Fatal("connected gamepad")
 	}
-	if decide(devInfo{Class: 0x5c8, Appearance: appearanceGamepad, UUIDs: []string{hidUUID}, Modalias: "usb:v045Ep0001d0001"}) != actionIgnore {
-		t.Fatal("keyboard and pointing class bits must override gamepad indicators")
+	if decide(devInfo{UUIDs: []string{hidUUID}, Class: 0x540}) != actionPair {
+		t.Fatal("keyboard in a pairing window")
 	}
-	if decide(devInfo{UUIDs: []string{hidUUID}, Class: 0x540}) != actionIgnore {
-		t.Fatal("keyboard must not be paired")
+	if decide(devInfo{Paired: true, Appearance: appearanceMouse, UUIDs: []string{hogUUID}}) != actionConnect {
+		t.Fatal("paired mouse")
+	}
+	if decide(devInfo{Class: 0x240, UUIDs: []string{hidUUID}}) != actionIgnore {
+		t.Fatal("phone with keyboard minor bits must not be paired")
 	}
 	if decide(devInfo{UUIDs: []string{hidUUID}}) != actionIgnore {
 		t.Fatal("unclassified hid device must not be paired")
@@ -170,14 +203,17 @@ func TestConnectRetriesAreNotLimitedByPairingBudget(t *testing.T) {
 	}
 }
 
-func TestAttemptStartRequiresGamepadPolicy(t *testing.T) {
+func TestAttemptStartRequiresInputPolicy(t *testing.T) {
 	a := newAttempts()
 	now := time.Unix(1_700_000_000, 0)
 	if a.Start(devInfo{Path: "unknown", UUIDs: []string{hidUUID}, Modalias: "usb:v045Ep0001d0001"}, now, actionPair) {
 		t.Fatal("known-vendor class-0 HID device started pairing")
 	}
-	if a.Start(devInfo{Path: "keyboard", Class: 0x540}, now, actionPair) {
-		t.Fatal("keyboard started pairing")
+	if a.Start(devInfo{Path: "headset", Class: 0x404, UUIDs: []string{hidUUID}}, now, actionPair) {
+		t.Fatal("audio device started pairing")
+	}
+	if !a.Start(devInfo{Path: "keyboard", Class: 0x540}, now, actionPair) {
+		t.Fatal("keyboard did not start pairing")
 	}
 	if !a.Start(devInfo{Path: "controller", Modalias: "usb:v054Cp0CE6d0100"}, now, actionPair) {
 		t.Fatal("exact controller did not start pairing")

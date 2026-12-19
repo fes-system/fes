@@ -20,8 +20,11 @@ const (
 	appearanceKeyboard = 0x03C1
 	appearanceMouse    = 0x03C2
 	appearanceJoystick = 0x03C3
-	// classKeyPointing is the keyboard and pointing bits of a peripheral minor class.
+	// classKeyPointing is the keyboard and pointing bits of a peripheral
+	// minor class: classPointing alone is a mouse, either with
+	// classKeyboard a keyboard or combo.
 	classKeyPointing  = 0xC0
+	classPointing     = 0x80
 	appearanceGamepad = 0x03C4
 
 	attemptGap = 30 * time.Second
@@ -38,9 +41,7 @@ const (
 	actionConnect
 )
 
-// isGamepad reports whether a remote device is a gamepad or joystick. Only
-// such devices are paired, trusted and connected; keyboards, mice, phones,
-// computers, audio and anything else nearby are ignored. A device qualifies
+// isGamepad reports whether a remote device is a gamepad or joystick. A device qualifies
 // by its Class of Device (peripheral, joystick or gamepad minor), its LE
 // appearance (joystick 0x03C3 or gamepad 0x03C4), or an exact known-controller
 // vendor/product pair in its modalias. Vendor alone is not enough: controller
@@ -72,6 +73,26 @@ func isGamepad(dev devInfo) bool {
 	return knownController(dev.Modalias)
 }
 
+// isKeyboardOrMouse reports whether a remote device says it is a keyboard
+// or pointing device: a peripheral Class of Device with the keyboard or
+// pointing bits, or LE appearance keyboard 0x03C1 or mouse 0x03C2.
+func isKeyboardOrMouse(dev devInfo) bool {
+	major := (dev.Class >> 8) & 0x1f
+	if major == majorPeripheral && dev.Class&classKeyPointing != 0 {
+		return true
+	}
+	return dev.Appearance == appearanceKeyboard || dev.Appearance == appearanceMouse
+}
+
+// isInputDevice reports whether a remote device is one the agent pairs,
+// trusts and connects: a gamepad, joystick, keyboard or mouse. Phones,
+// computers, audio and anything else nearby are ignored. New pairs happen
+// only inside a pairing window the person opened (Settings › Bluetooth, or
+// first-run setup), so a neighbour's keyboard is never taken unasked.
+func isInputDevice(dev devInfo) bool {
+	return isGamepad(dev) || isKeyboardOrMouse(dev)
+}
+
 // controllerProducts contains exact USB/Bluetooth controller identities.
 // These known models remain identifiable when they omit CoD and appearance.
 var controllerProducts = map[string]map[string]struct{}{
@@ -101,6 +122,12 @@ func oneControllerUUID(id string) bool {
 }
 
 func controllerKindLabel(dev devInfo) string {
+	if !isGamepad(dev) {
+		if dev.Appearance == appearanceMouse || (dev.Appearance != appearanceKeyboard && dev.Class&classKeyPointing == classPointing) {
+			return "Mouse"
+		}
+		return "Keyboard"
+	}
 	_, rest, ok := strings.Cut(strings.ToLower(dev.Modalias), ":v")
 	if ok && len(rest) >= 4 {
 		switch rest[:4] {
@@ -126,7 +153,7 @@ func controllerKindLabel(dev devInfo) string {
 }
 
 func decide(dev devInfo) action {
-	if !isGamepad(dev) || dev.Connected {
+	if !isInputDevice(dev) || dev.Connected {
 		return actionIgnore
 	}
 	if dev.Paired {
@@ -159,7 +186,7 @@ func newAttempts() *attempts {
 }
 
 func (a *attempts) Start(dev devInfo, now time.Time, what action) bool {
-	if dev.Path == "" || (what != actionPair && what != actionConnect) || !isGamepad(dev) {
+	if dev.Path == "" || (what != actionPair && what != actionConnect) || !isInputDevice(dev) {
 		return false
 	}
 	path := dev.Path

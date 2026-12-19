@@ -298,7 +298,7 @@ func TestSetupControllersWaitsForAPad(t *testing.T) {
 	r := setupControllersRoom(t)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PICK UP A CONTROLLER") })
 	text := frameText(f)
-	for _, want := range []string{"1 CONTROLS\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "pairing button until the light flashes"} {
+	for _, want := range []string{"1 CONTROLS\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "Hold the pairing button of a Bluetooth pad, keyboard or mouse"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("waiting step is missing %q:\n%s", want, text)
 		}

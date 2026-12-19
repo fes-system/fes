@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -13,6 +14,9 @@ import (
 // the card, and growth is blocked while an OS update waits, so it goes
 // before any update.
 func (a *App) tickSetupLocked(now time.Time) {
+	// Settings over setup owns Bluetooth: its Pair and Stop stay as the
+	// person left them until setup is back on screen.
+	a.followSetupPairingLocked(now, a.setupRoomOpenLocked() && !a.settingsOpen)
 	if !a.setupRoomOpenLocked() {
 		return
 	}
@@ -21,6 +25,64 @@ func (a *App) tickSetupLocked(now time.Time) {
 	if now.Sub(a.setup.statusAt) >= setupStatusEvery {
 		a.publishSetupStatusLocked(now)
 	}
+}
+
+// bluetoothPairingExtender is a BluetoothController that can keep an open
+// pairing window open without restarting it (the Linux fes-bluetooth agent).
+type bluetoothPairingExtender interface {
+	ExtendBluetoothPairing(duration time.Duration) error
+}
+
+// followSetupPairingLocked keeps setup's pairing window open while setup
+// is on screen and closes it otherwise.
+func (a *App) followSetupPairingLocked(now time.Time, onScreen bool) {
+	if onScreen {
+		a.keepSetupPairingLocked(now)
+	} else {
+		a.closeSetupPairingLocked()
+	}
+}
+
+// keepSetupPairingLocked keeps a Bluetooth pairing window open while setup
+// shows. The agent call runs off the frame; the window only ever pairs
+// gamepads, keyboards and mice.
+func (a *App) keepSetupPairingLocked(now time.Time) {
+	bt, ok := a.bluetooth.(bluetoothPairingExtender)
+	if !ok || a.setupPairingBusy.Load() || (!a.setup.pairingAt.IsZero() && now.Sub(a.setup.pairingAt) < setupPairingAskEvery) {
+		return
+	}
+	st := a.bluetooth.BluetoothStatus()
+	if !st.DongleConnected || (st.PairingActive && st.PairingRemaining >= setupPairingRenewBelow) {
+		return
+	}
+	a.setup.pairingAt = now
+	a.setup.pairing = true
+	a.setupPairingBusy.Store(true)
+	go func() {
+		defer a.setupPairingBusy.Store(false)
+		if err := bt.ExtendBluetoothPairing(setupPairingWindow); err != nil {
+			log.Printf("tenfoot: setup bluetooth pairing window: %v", err)
+		}
+	}()
+}
+
+// closeSetupPairingLocked closes the pairing window setup opened once no
+// setup room shows (setup ended, or Settings or a game took the screen).
+// A window the person opened in Settings is not setup's and stays.
+func (a *App) closeSetupPairingLocked() {
+	if !a.setup.pairing || a.bluetooth == nil || a.setupPairingBusy.Load() {
+		return
+	}
+	a.setup.pairing = false
+	a.setup.pairingAt = time.Time{}
+	bt := a.bluetooth
+	a.setupPairingBusy.Store(true)
+	go func() {
+		defer a.setupPairingBusy.Store(false)
+		if err := bt.StopBluetoothPairing(); err != nil {
+			log.Printf("tenfoot: setup bluetooth pairing stop: %v", err)
+		}
+	}()
 }
 
 // followSetupUpdatesLocked asks the catalog again while the Update step

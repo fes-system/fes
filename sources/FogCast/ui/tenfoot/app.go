@@ -498,7 +498,8 @@ type App struct {
 	firmwarePickerOpen       bool
 	firmwareCard             firmwareCardState
 	firmwareCardSeen         map[string]bool
-	setup                    setupState // first-run setup (setup.go)
+	setup                    setupState  // first-run setup (setup.go)
+	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
 	firmwarePickerAtRoots    bool
 	firmwarePickerBusy       bool
 	firmwarePickerIndex      int
