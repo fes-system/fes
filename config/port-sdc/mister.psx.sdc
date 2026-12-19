@@ -15,28 +15,34 @@ set psx_pald [get_registers -nowarn "${base}|emu|*pald"]
 if {[get_collection_size $psx_pald] != 1} {error "mister.psx PAL switch synchroniser changed"}
 set_false_path -to $psx_pald
 
-# gpu_videoout_async passes these multi-bit values between clk_1x/clk_2x and
-# clk_vid through its three-stage per-bit synchronisers (videoout_settings_s2,
-# videoout_request_s1). The shell runs pll and pll2 as asynchronous groups, so
-# each bundle is bounded here as the shell bounds its own: physical net and data
-# delay, and a skew under the faster side's period (clk_2x, 14.76 ns), so its
-# bits reach the first stage within one capture edge of each other.
-set psx_async "psx|ipsx_top|igpu|igpu_videoout|igpu_videoout_async"
-foreach {label sources sink} {
-    vcrop {hps_io|status[*]} {videoout_settings_s2.vCrop[*]}
-    hrange {psx|ipsx_top|igpu|hDisplayRange[*]} {videoout_settings_s2.hDisplayRange[*]}
-    vrange {psx|ipsx_top|igpu|vDisplayRange[*]} {videoout_settings_s2.vDisplayRange[*]}
-    line_next {ASYNC|videoout_request.lineInNext[*]} {videoout_request_s1.lineInNext[*]}
-    fetch_size {ASYNC|xmax[*] ASYNC|xmax[*]~DUPLICATE} {videoout_request_s1.fetchsize[*]}
+# gpu_videoout_async passes its settings record (clk_1x to clk_vid) and its
+# line request record (clk_vid to clk_2x) through three-stage per-bit
+# synchronisers (videoout_settings_s2, videoout_request_s1). The shell runs pll
+# and pll2 as asynchronous groups, so every multi-bit field of those records is
+# bounded here as the shell bounds its own bundles: physical net and data
+# delay, and a skew under the faster side's period (clk_2x, 14.76 ns), so a
+# field's bits reach the first stage within one capture edge of each other.
+# The launch side is any register in the core, so a fit that names or
+# duplicates a source differently is still bounded.
+set psx_async "${base}|emu|psx|ipsx_top|igpu|igpu_videoout|igpu_videoout_async"
+set psx_launches [get_registers -nowarn "${base}|emu|*"]
+# Fields a build keeps must be there; the last three are bounded when synthesis
+# keeps them (build 13 did not).
+foreach {field required} {
+    videoout_settings_s2.vramRange 1 videoout_settings_s2.hDisplayRange 1
+    videoout_settings_s2.vDisplayRange 1 videoout_settings_s2.vCrop 1
+    videoout_request_s1.fetchsize 1 videoout_request_s1.lineInNext 1
+    videoout_settings_s2.GPUSTAT_HorRes1 0 videoout_request_s1.xpos 0
+    videoout_request_s1.lineDisp 0
 } {
-    set patterns {}
-    foreach name $sources {lappend patterns "${base}|emu|[string map [list ASYNC $psx_async] $name]"}
-    set launches [get_registers -nowarn $patterns]
-    set captures [get_registers -nowarn "${base}|emu|${psx_async}|${sink}"]
-    if {[get_collection_size $captures] == 0 || [get_collection_size $launches] == 0} {
-        error "mister.psx video-out $label bundle changed"
+    set captures [get_registers -nowarn "${psx_async}|${field}\[*\]"]
+    if {[get_collection_size $captures] == 0} {
+        if {$required} {
+            error "mister.psx video-out field $field changed"
+        }
+        continue
     }
-    set_net_delay -max 10.000 -from $launches -to $captures
-    set_data_delay 10.000 -from $launches -to $captures
-    set_max_skew 5.000 -from $launches -to $captures
+    set_net_delay -max 10.000 -from $psx_launches -to $captures
+    set_data_delay 10.000 -from $psx_launches -to $captures
+    set_max_skew 5.000 -from $psx_launches -to $captures
 }

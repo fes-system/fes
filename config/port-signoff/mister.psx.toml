@@ -122,14 +122,15 @@ meet timing; the fitter already duplicates them."""
 [[basis]]
 rule = "CDC-50008"
 name = "video-out-bundles"
-count = 5
+count = 9
 minimum = 3
-match = { 0 = '<emu>(?:hps_io\|status\[\*\]|psx\|ipsx_top\|igpu\|[hv]DisplayRange\[\*\]|psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_request\.lineInNext\[\*\]|xmax\[\*\](?:~DUPLICATE)?))', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_settings_s2\.(?:vCrop|hDisplayRange|vDisplayRange)|videoout_request_s1\.(?:lineInNext|fetchsize))\[\*\]', 2 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)', 3 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)' }
-qualifier = """gpu_videoout_async's multi-bit settings and line requests (vertical \
-crop, display ranges, next line, fetch size) cross between clk_1x/clk_2x and clk_vid \
-through upstream's three-stage per-bit synchronisers, bounded in config/port-sdc/ \
-mister.psx.sdc to 10 ns net and data delay and 5 ns skew, under clk_2x's 14.76 ns, so \
-the bits reach the first stage within one capture edge of each other. The values change \
-on a GPU display-mode write or once per line and are read again before they are used. \
-Five bundles are bounded; a fit reports those Quartus forms into buses, three to five \
-of them so far."""
+match = { 0 = '<emu>\S+(?:~DUPLICATE)?', 1 = '<emu>psx\|ipsx_top\|igpu\|igpu_videoout\|igpu_videoout_async\|(?:videoout_settings_s2\.(?:GPUSTAT_HorRes1|vramRange|hDisplayRange|vDisplayRange|vCrop)|videoout_request_s1\.(?:fetchsize|lineInNext|xpos|lineDisp))\[\*\]', 2 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)', 3 = '(?:soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll\|u_s2\|fes_mister_core_pll_s2_outclk[01]|soc_inst\|subsys_periph\|fes_scanout\|fes_scanout\|emu\|pll2\|u_hvio\|fes_mister_core_pll2_hvio_outclk0)' }
+qualifier = """gpu_videoout_async's settings record (clk_1x to clk_vid) and line request \
+record (clk_vid to clk_2x) cross through upstream's three-stage per-bit synchronisers. \
+Every multi-bit field of both (horizontal resolution, VRAM origin, display ranges, \
+vertical crop; fetch size, next line, x position, display line) is bounded in \
+config/port-sdc/mister.psx.sdc to 10 ns net and data delay and 5 ns skew, under \
+clk_2x's 14.76 ns, so its bits reach the first stage within one capture edge of each \
+other. The values change on a GPU display-mode write or once per line and are read \
+again before they are used. Nine fields are bounded; a fit reports those Quartus forms \
+into buses, three to six of them so far."""
