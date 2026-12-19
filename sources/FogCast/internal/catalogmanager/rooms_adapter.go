@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/systems"
@@ -251,6 +252,32 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	return snap, nil
 }
 
+// installCapabilityWaits spaces the capability reads an install retries.
+// Just after the launcher or host starts, the target answers 503 for some
+// seconds (seen on a DE25 kit during first-run setup, where every pick
+// failed once and Try again then worked).
+var installCapabilityWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// installCapabilities reads the target's capabilities for an install,
+// reading again after each wait in installCapabilityWaits while it fails.
+func (a *RoomsAdapter) installCapabilities(ctx context.Context) (corecatalog.RuntimeCapabilities, error) {
+	caps, err := a.Capabilities(ctx)
+	for _, wait := range installCapabilityWaits {
+		if err == nil {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return caps, err
+		case <-timer.C:
+		}
+		caps, err = a.Capabilities(ctx)
+	}
+	return caps, err
+}
+
 func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
@@ -260,7 +287,7 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
 	}
 	if a.Capabilities != nil {
-		caps, err := a.Capabilities(ctx)
+		caps, err := a.installCapabilities(ctx)
 		if err != nil {
 			return rooms.CatalogJobItem{}, fmt.Errorf("read target capabilities: %w", err)
 		}

@@ -85,8 +85,8 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
 SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
-           {BOARD + "pc386/fes_de25_hps_window_control.v",
-            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+           {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+            BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
@@ -1227,9 +1227,9 @@ def component_files(spec, sources):
         files[name] = sources[SHELL + name]
     for name in WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
-    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
@@ -1448,7 +1448,7 @@ def _machine(spec=None, port_source=None, root=None):
     return PortMachine(recipe=recipe, directory=DIRECTORY, core_id=core_id, rom_id=None,
                        name=fields.get("name") or core_id, version=fields.get("version") or "unversioned",
                        descriptions={"port": fields.get("description") or "MiSTer core port " + core_id},
-                       interfaces=(INTERFACE,), model_profiles={"port": PROGRAMMING_PROFILE},
+                       interfaces=(INTERFACE,), programming_profile=PROGRAMMING_PROFILE,
                        guest_memory=getattr(selected, "GUEST_MEMORY", "core-block-ram"), shell=SHELL_INTERFACES)
 
 

@@ -88,8 +88,10 @@ var launcherActions = map[string]struct{}{
 	"setup_skip":     {},
 	"setup_finish":   {},
 	"setup_resume":   {},
-	// Setup's Network step: carry on without a network.
+	// Setup's Network step: carry on without a network, or open Settings ›
+	// Network to type a static address.
 	"setup_offline": {},
+	"setup_static":  {},
 	// Setup's Update step: the next update, and the next update channel.
 	"setup_update":  {},
 	"setup_channel": {},
@@ -98,6 +100,8 @@ var launcherActions = map[string]struct{}{
 	"setup_manual": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
+	// Local on-screen system shell overlay (no SSH/network/password).
+	"local_shell": {},
 }
 
 // LauncherActionAllowed reports whether id is one of those operations.

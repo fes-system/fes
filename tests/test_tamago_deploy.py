@@ -43,6 +43,8 @@ class _MockTargetState:
         self.boot_id = "boot-before-1"
         self.boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
         self.uploads: list[tuple[bytes, str, bool]] = []
+        self.lease_token: str = ""
+        self.lease_released: bool = False
         self.logs = "FES_NATIVE_BOOT_CFG_CLEARED next=tamago\nFES_NATIVE_AGENT_READY\n"
 
 
@@ -86,8 +88,32 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
             if not self._auth_ok():
                 self._send_json(401, {"error": {"code": "unauthorized", "message": "bad token"}})
                 return
+            if self.path == "/v1/kit/claim":
+                n = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(n) if n > 0 else b""
+                state.lease_token = "mock-lease-tok"
+                state.lease_released = False
+                self._send_json(200, {"token": state.lease_token, "status": {"state": "held", "generation": "g1"}})
+                return
+            if self.path == "/v1/kit/renew":
+                if self.headers.get("X-FogCast-Kit-Lease") != state.lease_token or not state.lease_token:
+                    self._send_json(403, {"error": {"code": "KIT_LEASE_REQUIRED", "message": "lease required"}})
+                    return
+                self._send_json(200, {"token": state.lease_token, "status": {"state": "held", "generation": "g1"}})
+                return
+            if self.path == "/v1/kit/release":
+                if self.headers.get("X-FogCast-Kit-Lease") != state.lease_token or not state.lease_token:
+                    self._send_json(403, {"error": {"code": "KIT_LEASE_REQUIRED", "message": "lease required"}})
+                    return
+                state.lease_released = True
+                state.lease_token = ""
+                self._send_json(200, {"state": "free", "generation": "g2"})
+                return
             if not self.path.startswith("/v1/boot/upload"):
                 self._send_json(404, {"error": {"code": "not_found", "message": self.path}})
+                return
+            if not state.lease_token or self.headers.get("X-FogCast-Kit-Lease") != state.lease_token:
+                self._send_json(403, {"error": {"code": "KIT_LEASE_REQUIRED", "message": "lease required"}})
                 return
             n = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(n)
@@ -311,9 +337,13 @@ class TamagoDeployTests(unittest.TestCase):
         )
         self.assertNotIn("--nano-pr-shell", default_bl31_flags)
         self.assertNotIn("--nano-shared-sd", default_bl31_flags)
+        j_idx = default_bl31_flags.index("--nano-jitter")
+        self.assertEqual(default_bl31_flags[j_idx + 1], "seed")
         parity_only_bl31_flags = deploy.build_bl31_nano_flags(parity_only_args)
         self.assertIn("--nano-pr-shell", parity_only_bl31_flags)
         self.assertIn("--nano-shared-sd", parity_only_bl31_flags)
+        pj_idx = parity_only_bl31_flags.index("--nano-jitter")
+        self.assertEqual(parity_only_bl31_flags[pj_idx + 1], "seed")
 
         parity_uart_cmd = deploy.build_fpgaload_command(
             deploy.parse_args(

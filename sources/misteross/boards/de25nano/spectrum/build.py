@@ -32,25 +32,25 @@ PARENT_SHA256 = "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca
 MACHINE_FILES = ("spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v", "spectrum_beta.sv",
                  "spectrum_fdd.sv", "spectrum_upd765.sv", "spectrum_keyboard.v", "spectrum_audio.v",
                  "spectrum_bus.vh", "spectrum_model.vh")
-SHARED_FILES = ("fes_spectrum_core.v", "fes_spectrum_firmware_rom.v", "fes_media_sdram.v")
+SHARED_FILES = ("fes_media_sdram.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
 Z80_FILES = tuple(name + ".sv" for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"))
 
 
 SOURCES = (
-    {BOARD + "spectrum/" + name for name in COMMON_FILES} |
+    {BOARD + "spectrum/" + name for name in COMMON_FILES + ("fes_spectrum_core.v", "fes_spectrum_firmware_rom.v")} |
     {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
     {CORE + name for name in MACHINE_FILES + ("spectrum_machine.sv", "spectrum_ram.v", "spectrum_tape.v")} |
     {COMMON + "rtl/z80/" + name for name in Z80_FILES} |
-    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"} |
+    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"} |
     {BOARD + "spectrum/" + name
      for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
                   "spectrum-clocks.sdc", "signoff_bases.py")} |
     {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
     {
-        BOARD + "pc386/fes_de25_hps_window_control.v",
-        BOARD + "pc386/generated/fes_de25_hps_window.vh",
+        BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+        BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
         COMMON + "rtl/fes_hps_ddr_guard.v",
     }
 )
@@ -70,20 +70,21 @@ def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "spectrum/derive.py", "spectrum_selected_derive")
     files, derived = {}, {}
-    for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl"):
+    for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
+                 "fes_spectrum_core.v", "fes_spectrum_firmware_rom.v"):
         files[name] = sources[BOARD + "spectrum/" + name]
     for name in WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
-    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     for name in SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in MACHINE_FILES:
         files[name] = sources[CORE + name]
     for name in Z80_FILES:
         files[name] = sources[COMMON + "rtl/z80/" + name]
-    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-zx81/expansions/zonx_ay.v"]
+    files["zonx_ay.v"] = sources["sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"]
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
     files["spectrum_machine_de25.sv"], derived["spectrum_machine_de25.sv"] = derive.retarget_machine(
         sources[CORE + "spectrum_machine.sv"])

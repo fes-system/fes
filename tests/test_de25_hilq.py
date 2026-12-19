@@ -1,7 +1,19 @@
+import importlib.util
+from pathlib import Path
 import unittest
 
 from scripts.de25_hilq import (de25_producer, kit_target, recovery_write_allowed,
                                selected_kits)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_powerboat_hilq():
+    path = ROOT / "scripts/powerboat/de25_hilq.py"
+    spec = importlib.util.spec_from_file_location("powerboat_de25_hilq", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class De25HilqTests(unittest.TestCase):
@@ -21,7 +33,33 @@ class De25HilqTests(unittest.TestCase):
 
     def test_existing_de10_selection_is_unchanged(self):
         self.assertIsNone(kit_target(["sources/misteross/cores/zx81/rtl/cpu.v"]))
+        self.assertIsNone(kit_target(["sources/misteross/cores/fes-nes/rtl/nes.sv"]))
+        self.assertIsNone(kit_target(["sources/misteross/cores/fes-pc386/rtl/cpu.v"]))
+        self.assertIsNone(kit_target(["sources/misteross/cores/fes-common/rtl/fes_audio_output.v"]))
         self.assertEqual(selected_kits(None), ("B", "A"))
+
+    def test_pcp5_core_directory_routes_to_d25_and_de25_pr(self):
+        pb = load_powerboat_hilq()
+        for path in (
+            "sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv",
+            "sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(kit_target([path], ["lane:lander"]), "D25")
+                self.assertEqual(pb.kit_target([path], ["lane:lander"]), "D25")
+                self.assertEqual(pb.de25_producer([path], ["lane:lander"]), "de25:pr")
+        for path in (
+            "sources/misteross/cores/fes-pcp5/README.md",
+            "sources/misteross/cores/fes-pcp5/sim/test_pcp5.py",
+            "sources/misteross/cores/fes-pcp5-other/rtl/cpu.sv",
+            "sources/misteross/cores/fes-nes/rtl/nes.sv",
+            "sources/misteross/cores/fes-pc386/rtl/cpu.v",
+            "sources/misteross/cores/fes-common/rtl/fes_audio_output.v",
+        ):
+            with self.subTest(non_d25_path=path):
+                self.assertIsNone(kit_target([path], ["lane:lander"]))
+                self.assertIsNone(pb.kit_target([path], ["lane:lander"]))
+                self.assertIsNone(pb.de25_producer([path], ["lane:lander"]))
 
     def test_quartus_producer_mapping_and_ambiguity(self):
         self.assertEqual(de25_producer([

@@ -26,7 +26,7 @@ GENERATED = (
     ('emit-cpp', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'libmister-runtime', 'src/native/generated/fes_firmware_upload.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_firmware_upload.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
-    ('emit-verilog', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_de25_hps_window.vh'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_hps_window.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_hps_window.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_de25_ata_paged.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_ata_paged.hpp'),
@@ -263,8 +263,10 @@ def check(root: Path, sources: dict[str, Path] | None = None):
 def main():
     try:
         from inputs import validate
+        import de25_boot_script
         root = Path(__file__).resolve().parents[1]
         validate(root)
+        de25_boot_script.sealed_splash(root)
         result = check(root)
         import sys
         subprocess.run([sys.executable, str(root / 'scripts/hil_go_inventory.py'), '--check'],

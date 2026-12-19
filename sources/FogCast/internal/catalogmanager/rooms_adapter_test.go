@@ -388,6 +388,9 @@ func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
 		},
 	}
 
+	waits := installCapabilityWaits
+	installCapabilityWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { installCapabilityWaits = waits }()
 	if _, err := adapter.InstallCore(context.Background(), "official", "fes.shared"); err == nil {
 		t.Fatal("expected InstallCore to fail when capabilities are unavailable")
 	}
@@ -812,5 +815,29 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 	}
 	if _, err := os.Stat(digestsPath); err != nil {
 		t.Fatalf("expected catalog-digests.json after v2 install: %v", err)
+	}
+}
+
+// The target answers 503 for a while after a restart: an install reads its
+// capabilities again instead of failing on the first refusal.
+func TestRoomsAdapterInstallCoreRetriesCapabilities(t *testing.T) {
+	waits := installCapabilityWaits
+	installCapabilityWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	defer func() { installCapabilityWaits = waits }()
+	calls := 0
+	adapter := &RoomsAdapter{Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+		calls++
+		if calls < 3 {
+			return corecatalog.RuntimeCapabilities{}, errors.New("host API 503 MISTER_UNAVAILABLE")
+		}
+		return corecatalog.RuntimeCapabilities{Platform: "de25_nano"}, nil
+	}}
+	caps, err := adapter.installCapabilities(context.Background())
+	if err != nil || caps.Platform != "de25_nano" || calls != 3 {
+		t.Fatalf("caps %+v err %v after %d reads", caps, err, calls)
+	}
+	calls = -10
+	if _, err := adapter.installCapabilities(context.Background()); err == nil || calls != -6 {
+		t.Fatalf("a target that stays down: err %v after %d reads", err, calls+10)
 	}
 }

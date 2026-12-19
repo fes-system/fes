@@ -100,17 +100,18 @@ func cloneProgramEntries(initial []ProgramEntry) ([]ProgramEntry, map[string]boo
 // on an attached FESDATA3 volume and merges any missing entries into
 // initial without overriding explicit FAT32 entries.
 func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
-	return mergeCoreSelectionFile(ctx, store, initial, FESData3CoreLibrarySelections, FESData3CoreLibraryArchives)
+	return mergeCoreSelectionFile(ctx, store, initial, FESData3CoreLibrarySelections, FESData3CoreLibraryArchives, false)
 }
 
 // ReadFATCorePackageLibrary discovers agent-installed DE25 standard core
-// packages recorded in FES/COREPKGS/SELECTIONS.JSON and merges any missing
-// entries into initial without overriding earlier entries.
+// packages recorded in FES/COREPKGS/SELECTIONS.JSON and merges them into
+// initial, replacing FESDATA3 machine entries when the agent store selects a
+// newer package archive for the same core ID.
 func ReadFATCorePackageLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
-	return mergeCoreSelectionFile(ctx, store, initial, FATCorePackageSelections, FATCorePackageArchives)
+	return mergeCoreSelectionFile(ctx, store, initial, FATCorePackageSelections, FATCorePackageArchives, true)
 }
 
-func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, initial []ProgramEntry, selectionsPath, archiveDir string) ([]ProgramEntry, error) {
+func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, initial []ProgramEntry, selectionsPath, archiveDir string, overrideFESData3 bool) ([]ProgramEntry, error) {
 	if ctx == nil || store == nil {
 		return nil, ErrProgramSession
 	}
@@ -118,8 +119,10 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 	if err != nil {
 		return nil, err
 	}
+	idIndex := make(map[string]int, len(entries))
 	seenPkg := map[string]bool{}
-	for _, e := range entries {
+	for idx, e := range entries {
+		idIndex[e.ID] = idx
 		seenPkg[e.Request.PackageID] = true
 	}
 
@@ -143,9 +146,6 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 	}
 
 	for _, sel := range doc.Selections {
-		if len(entries) >= MaxProgramEntries {
-			break
-		}
 		if !nonzeroDigest(sel.PackageID) || seenPkg[sel.PackageID] {
 			continue
 		}
@@ -153,8 +153,22 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 			continue
 		}
 		id := strings.TrimPrefix(sel.CoreID, "fes.")
-		if seenID[id] || protocol.ValidateGameID(id) != nil {
+		if protocol.ValidateGameID(id) != nil {
 			continue
+		}
+		replaceIdx := -1
+		if seenID[id] {
+			if overrideFESData3 {
+				if idx, ok := idIndex[id]; ok && programEntryKind(entries[idx]) == "machine" &&
+					strings.HasPrefix(entries[idx].Request.Path, FESData3CoreLibraryArchives+"/") {
+					replaceIdx = idx
+				}
+			}
+			if replaceIdx < 0 {
+				continue
+			}
+		} else if len(entries) >= MaxProgramEntries {
+			break
 		}
 		archivePath := archiveDir + "/" + sel.PackageID + ".fcore"
 		info, statErr := store.StatDataFile(ctx, archivePath)
@@ -179,7 +193,14 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 		if !validProgramEntry(entry) {
 			continue
 		}
+		if replaceIdx >= 0 {
+			delete(seenPkg, entries[replaceIdx].Request.PackageID)
+			entries[replaceIdx] = entry
+			seenPkg[sel.PackageID] = true
+			continue
+		}
 		seenID[id] = true
+		idIndex[id] = len(entries)
 		seenPkg[sel.PackageID] = true
 		entries = append(entries, entry)
 	}

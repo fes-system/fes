@@ -113,7 +113,9 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 
 	httpCli := &http.Client{Transport: ep}
 	baseURL, _ := url.Parse("http://native.invalid")
-	client := targetclient.NewClient(baseURL, cfg.Token, httpCli)
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "test@host", "dev-parity")
+	defer func() { _ = lease.Close(context.Background()) }()
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
 
 	// 1. Console logs endpoint over HTTP.
 	logReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/v1/logs?since=0", nil)
@@ -162,6 +164,7 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 	insReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/insert-media", bytes.NewReader(tapeData))
 	insReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	insReq.Header.Set("Content-Type", "application/octet-stream")
+	insReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	unitBind.SetHeaders(insReq.Header)
 	insResp, err := httpCli.Do(insReq)
 	if err != nil {
@@ -183,6 +186,7 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 
 	ejReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/eject-media", nil)
 	ejReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	ejReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	unitBind.SetHeaders(ejReq.Header)
 	ejResp, err := httpCli.Do(ejReq)
 	if err != nil || ejResp.StatusCode != http.StatusOK {
@@ -760,5 +764,19 @@ func TestProgramBackendLockOperationWaitsForInputPoll(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("RoundTrip(/api/v1/session/stop) status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestDE25RuntimeCapabilities(t *testing.T) {
+	noPR := DE25RuntimeCapabilities(false)
+	withPR := DE25RuntimeCapabilities(true)
+	if noPR.Platform != "de25_nano" || withPR.Platform != "de25_nano" {
+		t.Fatalf("unexpected platform: noPR=%q withPR=%q", noPR.Platform, withPR.Platform)
+	}
+	if len(withPR.ProgrammingProfiles) != len(noPR.ProgrammingProfiles)+1 {
+		t.Fatalf("PR shell profile delta mismatch: noPR=%v withPR=%v", noPR.ProgrammingProfiles, withPR.ProgrammingProfiles)
+	}
+	if len(noPR.ABIs) == 0 || len(noPR.ABIs[0].Interfaces) == 0 {
+		t.Fatalf("expected non-empty ABIs and interfaces: %+v", noPR.ABIs)
 	}
 }

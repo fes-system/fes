@@ -327,11 +327,9 @@ protected:
 };
 
 // Bochs's VGA with DISPI, as the machine fits it: 2 MiB, at most 800 x 600
-// at 8 bits, the linear frame buffer moved from the machine's address to
-// Bochs's. Bochs's 8-bit VBE display update draws memory from virtual_start,
-// line_offset bytes a line, through the DAC; render() draws the same from
-// Bochs's state, since update() paces itself on a 72 Hz clock the bench does
-// not run.
+// at 8, 15, or 16 bits, the linear frame buffer moved from the machine's
+// address to Bochs's. render() draws the same from Bochs's state, since
+// update() paces itself on a 72 Hz clock the bench does not run.
 class VbeReference final : public Reference<bx_vga_c> {
 public:
     VbeReference() : Reference<bx_vga_c>(2u << 20) {
@@ -357,13 +355,14 @@ public:
         vbe.get_capabilities = false;
         vbe.max_xres = 800;
         vbe.max_yres = 600;
-        vbe.max_bpp = 8;
+        vbe.max_bpp = 16;
     }
     ~VbeReference() override { theVga = nullptr; }
 
     void dispi_out(uint16_t port, uint16_t value) override {
-        // The FES VBE scanout accepts only 8 bpp; keep unsupported probes in step with it.
-        if (port == 0x1cf && vbe.curindex == 3 && value != 0 && value != 8) return;
+        // The FES VBE scanout accepts 8, 15, and 16 bpp; keep unsupported probes in step with it.
+        if (port == 0x1cf && vbe.curindex == 3 &&
+            value != 0 && value != 8 && value != 15 && value != 16) return;
         vbe_write_handler(this, port, value, 2);
     }
     uint16_t dispi_in(uint16_t port) override { return uint16_t(vbe_read_handler(this, port, 2)); }
@@ -372,15 +371,31 @@ public:
 
     bool render(pc386::Frame &frame, bool cursor_on) override {
         if (!vbe.enabled) return Reference<bx_vga_c>::render(frame, cursor_on);
-        if (vbe.bpp != VBE_DISPI_BPP_8) throw std::runtime_error("VBE reference draws 8-bit modes only");
+        if (vbe.bpp != VBE_DISPI_BPP_8 && vbe.bpp != VBE_DISPI_BPP_15 && vbe.bpp != VBE_DISPI_BPP_16)
+            throw std::runtime_error("VBE reference draws 8-, 15- and 16-bit modes only");
         if (display_off() || vbe.virtual_start + vbe.visible_screen_size > s.memsize) return false;
+        auto widen5 = [](unsigned v) { v &= 0x1f; return uint32_t((v << 3) | (v >> 2)); };
+        auto widen6 = [](unsigned v) { v &= 0x3f; return uint32_t((v << 2) | (v >> 4)); };
         frame.width = vbe.xres;
         frame.height = vbe.yres;
         frame.pixels.resize(size_t(frame.width) * frame.height);
-        for (unsigned y = 0; y < frame.height; ++y)
-            for (unsigned x = 0; x < frame.width; ++x)
-                frame.pixels[size_t(y) * frame.width + x] =
-                    colour(s.memory[vbe.virtual_start + y * vbe.line_offset + x], vbe.dac_8bit);
+        for (unsigned y = 0; y < frame.height; ++y) {
+            for (unsigned x = 0; x < frame.width; ++x) {
+                const uint32_t off = vbe.virtual_start + y * vbe.line_offset;
+                if (vbe.bpp == VBE_DISPI_BPP_8) {
+                    frame.pixels[size_t(y) * frame.width + x] = colour(s.memory[off + x], vbe.dac_8bit);
+                } else {
+                    const uint32_t w = uint32_t(s.memory[off + x * 2]) |
+                                       (uint32_t(s.memory[off + x * 2 + 1]) << 8);
+                    if (vbe.bpp == VBE_DISPI_BPP_15)
+                        frame.pixels[size_t(y) * frame.width + x] =
+                            (widen5(w >> 10) << 16) | (widen5(w >> 5) << 8) | widen5(w);
+                    else
+                        frame.pixels[size_t(y) * frame.width + x] =
+                            (widen5(w >> 11) << 16) | (widen6(w >> 5) << 8) | widen5(w);
+                }
+            }
+        }
         return true;
     }
     bool text_mode() const override { return !vbe.enabled && Reference<bx_vga_c>::text_mode(); }

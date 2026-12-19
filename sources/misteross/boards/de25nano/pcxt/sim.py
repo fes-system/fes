@@ -62,7 +62,7 @@ def sources(output):
     st = load(BOARD / "atari-st/derive.py", "de25_pcxt_st_derive")
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
-        (BOARD / "pc386/generated/fes_de25_hps_window.vh").read_bytes()
+        (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes()
     )
     for name, data in derive.control_rom((ROOT.parent.parent / build.UCODE).read_bytes()).items():
         (output / name).write_bytes(data)
@@ -78,7 +78,7 @@ def sources(output):
             SHARED / "fes_firmware_upload.v", SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
-            BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
             *(verilator_config.config("verilator", lint, output)

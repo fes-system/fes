@@ -82,6 +82,19 @@ that the control file does not suppress. These are enabled only for Verilator
 5.054 or newer; they preserve the existing power-on values and do not alter
 synthesis behavior.
 
+## OPL3 upgrade
+
+The vendored `opl2_fpga` synthesis core (package/module names retained) is
+upgraded to full two-bank OPL3 (YMF262): 36 operators, 18 channels, all 8
+waveforms (`ws[2:0]`, masked to `0..3` unless register `105h` bit 0 `newm` is
+set), 6 four-operator pairs (`104h` bits `5:0`), per-channel stereo panning
+(`C0h–C8h` and `1C0h–1C8h` bits `5:4` when `newm=1`), Bank 0-only rhythm mode,
+and double-buffered `operator_out_mem` matching Nuked-OPL3's
+`OPL_QUIRK_CHANNELSAMPLEDELAY` bit-for-bit on both stereo channels. `pc386_opl2`
+returns OPL3 status low bits `00h`, guards timer writes (`02h–04h`) to Bank 0
+only, and exposes stereo `sample_left`/`sample_right` into `pc386_mixer`.
+`mem_single_bank_reset.sv` is superseded by flip-flop `kon_ch[17:0]`.
+
 ## Known differences from a YM3812
 
 These follow the reference, not the chip, and are recorded in the design.

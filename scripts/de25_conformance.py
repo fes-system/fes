@@ -868,14 +868,14 @@ def rgb(path: Path) -> bytes:
                            "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, capture_output=True).stdout
 
 
-def frame_delta(a: bytes, b: bytes) -> float | None:
-    """Fraction of sampled pixels whose RGB moved by more than 96 in total."""
+def frame_delta(a: bytes, b: bytes, threshold: int = 96) -> float | None:
+    """Fraction of sampled pixels whose RGB moved by more than `threshold` in total."""
     if not a or len(a) != len(b):
         return None
     n = d = 0
     for i in range(0, len(a) - 2, 12):
         n += 1
-        d += abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 96
+        d += abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > threshold
     return d / n
 
 

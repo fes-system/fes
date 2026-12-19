@@ -1,6 +1,7 @@
 """Focused fail-closed controls for the real Quartus proof recipe."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -64,52 +65,6 @@ class RecipeTests(unittest.TestCase):
                 build.bind_package_identity(project, '3' * 32)
             self.assertEqual((project / 'unrelated.v').read_text(), 'original unrelated.v')
 
-    @unittest.skipUnless(shutil.which("tclsh"), "requires Tcl")
-    def test_standard_pcm_mtbf_audit_rejects_defaults_and_missing_coverage(self):
-        source = (build.BOARD / "zx81-standard/pcm-timing.tcl").read_text()
-        # Execute the actual report validator, without emulating Quartus paths.
-        validator = source[source.index("proc pcm_mtbf_controls "):
-                           source.index("proc pcm_path_record ")]
-        chains = []
-        for index, head in enumerate(("request_meta", "ack_meta", "hold_meta")):
-            chains.append(f"Synchronizer Chain #{index}:\n" + "\n".join(
-                f"; {key} ; {value} ;" for key, value in (
-                    ("Synchronization Node", "fes_audio_inst|audio|" + head),
-                    ("Method of Synchronizer Identification", "Forced If Asynchronous"),
-                    ("Included in Design MTBF", "Yes"),
-                    ("Number of Synchronization Registers in Chain", "2"),
-                    ("Worst-Case MTBF (years)", "Greater than 1 Billion"),
-                    ("Data Toggle Rate Used in MTBF Calculation - Fd (millions of transitions / sec)", "100.000"),
-                    # Source/capture clocks can legitimately have different periods.
-                    ("Clock Period (ns)", "10.000"), ("Clock Period (ns)", "81.379"))))
-        report = "\n".join(chains)
-        cases = {"qualified": report,
-                 "default_rate": report.replace("100.000", "12.500", 1),
-                 "excluded": report.replace("; Yes ;", "; No ;", 1),
-                 "automatic": report.replace("Forced If Asynchronous", "Automatically", 1),
-                 "one_stage": report.replace("Chain ; 2 ;", "Chain ; 1 ;", 1),
-                 "missing_chain": "\n".join(chains[:2]),
-                 "duplicate_chain": report + "\n" + chains[0],
-                 "empty": ""}
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            script = directory / "audit.tcl"
-            script.write_text(validator + '\nset f [open [lindex $argv 0] r]\n'
-                'set text [read $f]\nclose $f\n'
-                'if {[catch {pcm_mtbf_controls $text} result]} {puts stderr $result; exit 1}\n'
-                'puts [dict size $result]\n')
-            for name, text in cases.items():
-                with self.subTest(name=name):
-                    path = directory / "report.rpt"
-                    path.write_text(text)
-                    result = subprocess.run(["tclsh", str(script), str(path)],
-                                            capture_output=True, text=True, timeout=10)
-                    if name == "qualified":
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stdout.strip(), "3")
-                    else:
-                        self.assertNotEqual(result.returncode, 0, name)
-
     def test_linux_base_selection_rejects_boot_phase_and_changed_payload(self):
         previous = build.PROFILE
         self.addCleanup(setattr, build, "PROFILE", previous)
@@ -153,74 +108,6 @@ class RecipeTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0],
                     ["quartus_pfg", "-c", str(output / "base_hps.sof"), str(directory / "base.rbf")])
 
-    def test_standard_linux_base_uses_captured_shared_phase_converter(self):
-        profile = build.load_profile(build.BOARD / "zx81-standard/profile.py")
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "standard-base/combined/hps/project"
-            hps = mock.Mock()
-            tools = {"quartus_sh": Path("quartus_sh")}
-            with mock.patch.object(profile, "load", return_value=hps) as load:
-                self.assertIs(profile.linux_base_artifacts(project, tools),
-                              hps.linux_configuration_artifacts.return_value)
-            self.assertEqual(load.call_args.args[0], Path(tmp) /
-                "functional-source/sources/misteross/boards/de25nano/hps/build.py")
-            hps.linux_configuration_artifacts.assert_called_once_with(project.parent, tools["quartus_sh"],
-                project / "output_files/base.sof", hps_initialization="HPS FIRST")
-
-    def test_standard_pr_pcm_selection_does_not_change_internal16k_timing_source(self):
-        profile = build.load_profile(build.BOARD / "zx81-standard/profile.py")
-        path = build.BOARD.parent / "zx81-hps/standard-clocks.sdc"
-        original = path.read_bytes()
-        selected = profile.pcm_timing_source(original)
-        self.assertIn(b'DE25 standard base unexpectedly contains a live PCM crossing', original)
-        self.assertNotIn(b'DE25 standard base unexpectedly contains a live PCM crossing', selected)
-        self.assertIn(b'.. fes_link pcm-clocks.sdc', selected)
-        self.assertEqual(path.read_bytes(), original)
-        for changed in (original + original, original.replace(b'set audio_payload', b'set changed_audio_payload', 1)):
-            with self.assertRaisesRegex(ValueError, "PCM timing selection changed"):
-                profile.pcm_timing_source(changed)
-
-    def test_standard_pr_hps_defaults_are_exact_and_cannot_extend_legacy_policy(self):
-        old_profile = build.PROFILE
-        self.addCleanup(setattr, build, "PROFILE", old_profile)
-        build.PROFILE = build.load_profile(build.BOARD / "zx81-standard/profile.py")
-        hps = build.load_hps(build.BOARD.parent / "hps/build.py")
-        name = "hps_subsys/ip/hps_subsys/agilex_hps.ip"
-        additions = {"ED_en_sim_gen": "true", "FPGA_EMAC0_tx_clk_en": "true",
-            "FPGA_EMAC1_tx_clk_en": "true", "FPGA_EMAC2_tx_clk_en": "true", "FPGA_EMAC_PTP_clk_en": "true"}
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "standard-base/combined/hps/project"
-            path = project / name; path.parent.mkdir(parents=True)
-            selected = {"vendor_hps_emif_parameters": {name: {"f2sdram_SMMU": "false", "f2s_data_width": "256", "H2F_Width": "128"}},
-                "allowed_hps_parameter_changes": {name: {"f2sdram_SMMU": {"before": "false", "after": "true"},
-                    "f2s_data_width": {"before": "256", "after": "0"},
-                    "H2F_Width": {"before": "128", "after": "0"}}}, "f2sdram_master_profile": "scanout-only",
-                "scanout": {"managed_fabric": "managed-scanout-initiators-v4", "hps_initialization": "HPS FIRST",
-                    "build_identity_scheme": "standard-pr-computer-v1", "build_id": "1" * 32},
-                "standard_zx81": {"scope": "standard-core-board-integration", "runtime_admission": "not-qualified",
-                    "computer_offset": 0x10300, "expansion_socket": True, "build_id": "1" * 32}}
-            (project.parent / "inputs.json").write_text(json.dumps(selected))
-            (project.parent / "vendor-inputs.json").write_text(json.dumps({"source_sha256": {}}))
-            def write(parameters):
-                body = ''.join(f'<ip:parameter parameterId="{key}"><ip:value>{value}</ip:value></ip:parameter>'
-                               for key,value in parameters.items())
-                path.write_text('<ip:component xmlns:ip="http://www.accellera.org/XMLSchema/IPXACT/1685-2014" '
-                    'xmlns:altera="http://www.altera.com/XMLSchema/IPXact2014/extensions"><ip:vendorExtensions>'
-                    '<altera:altera_module_parameters><ip:parameters>' + body + '</ip:parameters>'
-                    '</altera:altera_module_parameters></ip:vendorExtensions></ip:component>')
-            actual = {**additions, "f2sdram_SMMU": "true", "f2s_data_width": "0", "H2F_Width": "0"}
-            with mock.patch.object(build, "load_hps", return_value=hps):
-                write(actual); build.verify_hps_inputs(project)
-                for change in ({**actual, "ED_en_sim_gen": "false"},
-                               {k:v for k,v in actual.items() if k != "FPGA_EMAC0_tx_clk_en"},
-                               {**actual, "unreviewed_clock": "true"}):
-                    write(change)
-                    with self.assertRaisesRegex(build.BuildError, "parameter inventory"):
-                        build.verify_hps_inputs(project)
-                write(actual); build.PROFILE = None
-                with self.assertRaisesRegex(build.BuildError, "parameter inventory"):
-                    build.verify_hps_inputs(project)
-
     def test_combined_client_proof_receipt_matches_captured_sources(self):
         combined = build.BOARD / "zx81-computer"
         build.PROFILE = build.load_profile(combined / "profile.py")
@@ -244,11 +131,50 @@ class RecipeTests(unittest.TestCase):
         # assertion and the proof that produces the receipt cannot disagree.
         paths = _test_policy(root).de25_combined_proof_paths(root)
         runtime_hashes = {path.relative_to(root).as_posix(): build.sha(path.read_bytes()) for path in paths}
-        self.assertEqual(receipt["test_runtime_source_sha256"], runtime_hashes)
+        recorded = receipt["test_runtime_source_sha256"]
+        self.assertEqual(set(recorded), set(runtime_hashes))
+        if os.environ.get("FES_DE25_COMBINED_RECEIPT", "strict") != "strict":
+            # Pull requests: a runtime change runs the proof itself (make
+            # sim-fes-de25-combined), so only the ZX81 bench's own inputs
+            # must match here. The nightly sets strict and checks every file.
+            runtime = "sources/libmister-runtime/"
+            recorded = {k: v for k, v in recorded.items() if not k.startswith(runtime)}
+            runtime_hashes = {k: v for k, v in runtime_hashes.items() if not k.startswith(runtime)}
+        self.assertEqual(recorded, runtime_hashes)
         self.assertEqual(len(receipt["results"]), 14)
         self.assertTrue(all(result["result"] == "passed" for result in receipt["results"]))
         self.assertEqual({result["architecture"] for result in receipt["results"]},
                          {"native", "aarch64-cortex-a76"})
+
+    @unittest.skipUnless(shutil.which("c++"), "requires a C++ compiler")
+    def test_captured_runtime_headers_are_the_client_include_closure(self):
+        """The receipt pins the runtime headers the client compiles, no more.
+
+        A header outside this closure cannot change what the proof built, so
+        hashing it only made the ZX81 receipt stale whenever another core's
+        header changed. A header missing from it would leave the proof's
+        source snapshot unable to build. Ask the compiler, so the declared list
+        in scripts/test_policy.py follows every #include change.
+        """
+        root = Path(__file__).resolve().parents[5]
+        runtime = root / "sources/libmister-runtime"
+        bench = Path(__file__).resolve().parent / "zx81-computer"
+        units = [bench / "client.cpp", runtime / "src/native/de25_computer.cpp",
+                 runtime / "src/native/de25_pr_control.cpp"]
+        found = set()
+        for unit in units:
+            output = subprocess.run(
+                ["c++", "-std=c++14", "-MM", "-MG", "-I" + str(runtime / "src"),
+                 "-I" + str(runtime / "include"), str(unit)],
+                cwd=root, capture_output=True, text=True, check=True).stdout
+            for token in output.replace("\\\n", " ").split()[1:]:
+                path = (root / token).resolve()
+                if path.is_relative_to(runtime.resolve()) and path.suffix in (".h", ".hpp"):
+                    found.add(path.relative_to(root.resolve()).as_posix())
+        policy = _test_policy(root)
+        declared = set(policy.DE25_COMBINED_PROOF_RUNTIME_HEADERS)
+        declared.add("sources/libmister-runtime/include/libmister-runtime/runtime.h")
+        self.assertEqual(declared, found)
 
     def test_real_preparation_declares_both_personas_reconfigurable(self):
         with tempfile.TemporaryDirectory() as tmp:

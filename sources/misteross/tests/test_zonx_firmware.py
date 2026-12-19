@@ -26,7 +26,7 @@ class ZonXFirmwareSimulationTest(unittest.TestCase):
             firmware = directory / "diagnostic.hex"
             firmware.write_text("".join(f"{byte:02x}\n" for byte in rom.make_rom(fast=True)))
             sources = [CORE / "sim" / "expansion_machine.v",
-                       CORE / "expansions" / "zonx.v", CORE / "expansions" / "zonx_ay.v",
+                       CORE / "expansions" / "zonx.v", ROOT / "cores" / "fes-common" / "rtl" / "ay" / "zonx_ay.v",
                        ROOT / "experiments" / "901_plugged_base" / "sim" / "mistral_ff_model.v"]
             sources += [CORE / "rtl" / name for name in
                         ("zx81_machine_clock.v", "zx81_machine.sv", "zx81_dpram.v",

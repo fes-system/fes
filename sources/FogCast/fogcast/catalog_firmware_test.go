@@ -161,3 +161,38 @@ func TestCatalogFirmwareThatDoesNotImportIsUndone(t *testing.T) {
 		t.Fatalf("store holds %v after a failed import", entries)
 	}
 }
+
+// cancelAtEOF cancels the request once the whole body has been read, as a
+// client that gives up while the host imports.
+type cancelAtEOF struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEOF) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if err == io.EOF {
+		c.cancel()
+	}
+	return n, err
+}
+
+// A request that goes away after its archive arrived does not cut the
+// import short: the store has changed, so the host finishes it and keeps a
+// firmware list.
+func TestCatalogFirmwareFinishesAfterTheRequestIsGone(t *testing.T) {
+	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
+	s, _, _, _ := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
+	bundled := bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, 8192))
+	s.LoadFirmware(context.Background(), bundled, filepath.Join(t.TempDir(), "firmware"))
+
+	id, data := catalogArchive(t, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x43}, 8192)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := s.InstallCatalogFirmware(ctx, id, int64(len(data)), cancelAtEOF{bytes.NewReader(data), cancel}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.BundledFirmware(context.Background()); err != nil || len(list.Firmware) != 1 || !list.Firmware[0].Catalog {
+		t.Fatalf("list %+v err=%v", list, err)
+	}
+}

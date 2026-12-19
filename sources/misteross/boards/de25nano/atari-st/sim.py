@@ -42,7 +42,7 @@ def sources(output):
     derive = load(HERE / "derive.py", "de25_atari_st_derive")
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
-        (BOARD / "pc386/generated/fes_de25_hps_window.vh").read_bytes()
+        (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes()
     )
     sdram = output / "sdram_addon_port_de25.v"
     sdram.write_bytes(derive.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
@@ -66,10 +66,10 @@ def sources(output):
             SHARED / "fes_st_rom_sdram.v", SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
-            BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
-            ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            ROOT / "cores/fes-common/rtl/ay/zonx_ay.v",
             *(ST / name for name in MACHINE),
             *(CPU / name for name in ("fx68kAlu.sv", "uaddrPla.sv"))]
 

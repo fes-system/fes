@@ -31,14 +31,17 @@ const (
 // Core is one installed package the kit can show. Name is the manifest
 // [core] name, copied verbatim. Block is empty when Launchable is true.
 type Core struct {
-	CoreID      string   `json:"core_id"`
-	PackageID   string   `json:"package_id"`
-	Name        string   `json:"name"`
-	ABI         string   `json:"abi"`
-	Needs       string   `json:"needs"`
-	Launchable  bool     `json:"launchable"`
-	Block       string   `json:"block,omitempty"`
-	Inputs      []string `json:"inputs,omitempty"`
+	CoreID     string   `json:"core_id"`
+	PackageID  string   `json:"package_id"`
+	Name       string   `json:"name"`
+	ABI        string   `json:"abi"`
+	Needs      string   `json:"needs"`
+	Launchable bool     `json:"launchable"`
+	Block      string   `json:"block,omitempty"`
+	Inputs     []string `json:"inputs,omitempty"`
+	// Cartridge is true when the package boots one cartridge image a kit
+	// host can prepare from a scanned folder game (corepackage.TakesCartridge).
+	Cartridge   bool `json:"cartridge,omitempty"`
 	installPath string
 }
 
@@ -326,7 +329,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 	needs, block, launchable := descriptorNeeds(d)
 	return Core{CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), installPath: path}
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d), installPath: path}
 }
 
 // descriptorInputs names the input devices a package requires: "keyboard"
@@ -397,7 +400,9 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
 	// library path splices the machine ROM after package identity is fixed, but
 	// the local path only loads the installed archive.
-	if d.Format == 2 && d.Core.ID == "fes.zx81" {
+	// A DE25 package carries its machine ROM in the bitstream (the host's
+	// zx81FirmwareReady admits it with no ROM), so only the DE10 one waits.
+	if d.Format == 2 && d.Core.ID == "fes.zx81" && d.Target.Platform != "de25_nano" {
 		return "firmware", "Needs machine ROM", false
 	}
 	if d.Format == 4 || len(d.ROMs) != 0 || (d.ROM != nil && d.ROM.Role == "firmware") {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
@@ -111,6 +112,7 @@ type fakeBridgeIO struct {
 	gpo             uint32
 	gpi             uint32
 	winOpen         bool
+	abiTag          uint16
 	persona         uint32
 	caps            uint32
 	resets          int
@@ -217,11 +219,19 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		case cg.FesComputerIdentityTransportMinorIndex:
 			resp = uint16(cg.FesComputerTransportMinor)
 		case cg.FesComputerIdentityAbiTagIndex:
-			resp = uint16(cg.FesComputerABITag)
+			if b.abiTag != 0 {
+				resp = b.abiTag
+			} else {
+				resp = uint16(cg.FesComputerABITag)
+			}
 		case cg.FesComputerIdentityAbiMajorIndex:
 			resp = uint16(cg.FesComputerABIMajor)
 		case cg.FesComputerIdentityAbiMinorIndex:
-			resp = uint16(cg.FesComputerABIMinor)
+			if b.abiTag != 0 && b.abiTag != uint16(cg.FesComputerABITag) {
+				resp = 0
+			} else {
+				resp = uint16(cg.FesComputerABIMinor)
+			}
 		case cg.FesComputerIdentityCapabilitiesIndex:
 			resp = uint16(b.caps)
 		case cg.FesComputerIdentityCapabilitiesHighIndex:
@@ -839,6 +849,117 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 		t.Fatalf("pc286 firmware rejection: %+v %v", got, err)
 	}
 	persona.CoreID = "fes.zx81"
+
+	for _, tc := range []struct {
+		id         string
+		coreID     string
+		system     string
+		hwID       uint32
+		abiTag     uint16
+		wantABI    string
+		caps       uint32
+		wantIfaces []string
+	}{
+		{
+			id:      "sg1000",
+			coreID:  "fes.sg1000",
+			system:  "sg1000",
+			hwID:    0xc003000c,
+			abiTag:  rag.FesApplicationABITag,
+			wantABI: rag.FesApplicationABIID,
+			caps: uint32(rag.FesApplicationCapabilityVideoFixed720p60 |
+				rag.FesApplicationCapabilityMediaBlob |
+				rag.FesApplicationCapabilityAudioPcmS16Stereo48k |
+				rag.FesApplicationCapabilityGamepadPorts),
+			wantIfaces: []string{
+				rag.FesApplicationInterfaceVideoFixed720p60ID,
+				rag.FesApplicationInterfaceMediaBlobID,
+				rag.FesApplicationInterfaceAudioPcmS16Stereo48kID,
+				rag.FesApplicationInterfaceGamepadPortsID,
+			},
+		},
+		{
+			id:      "coleco",
+			coreID:  "fes.coleco",
+			system:  "coleco",
+			hwID:    0xc003000d,
+			abiTag:  rag.FesApplicationABITag,
+			wantABI: rag.FesApplicationABIID,
+			caps: uint32(rag.FesApplicationCapabilityVideoFixed720p60 |
+				rag.FesApplicationCapabilityMediaBlob |
+				rag.FesApplicationCapabilityMediaBlobStream |
+				rag.FesApplicationCapabilityAudioPcmS16Stereo48k |
+				rag.FesApplicationCapabilityGamepadPorts |
+				rag.FesApplicationCapabilityKeypadPorts),
+			wantIfaces: []string{
+				rag.FesApplicationInterfaceVideoFixed720p60ID,
+				rag.FesApplicationInterfaceMediaBlobID,
+				rag.FesApplicationInterfaceMediaBlobStreamID,
+				rag.FesApplicationInterfaceAudioPcmS16Stereo48kID,
+				rag.FesApplicationInterfaceGamepadPortsID,
+				rag.FesApplicationInterfaceKeypadPortsID,
+			},
+		},
+		{
+			id:      "sms",
+			coreID:  "fes.sms",
+			system:  "sms",
+			hwID:    0xc003000e,
+			abiTag:  rag.FesSimpleComputerABITag,
+			wantABI: rag.FesSimpleComputerABIID,
+			caps: uint32(rag.FesSimpleComputerCapabilityKeyboard |
+				rag.FesSimpleComputerCapabilityVideoFixed720p60 |
+				rag.FesSimpleComputerCapabilityMediaBlob |
+				rag.FesSimpleComputerCapabilityMediaBlobStream |
+				rag.FesSimpleComputerCapabilityAudioPcmS16Stereo48k),
+			wantIfaces: []string{
+				rag.FesSimpleComputerInterfaceKeyboardID,
+				rag.FesSimpleComputerInterfaceVideoFixed720p60ID,
+				rag.FesSimpleComputerInterfaceMediaBlobID,
+				rag.FesSimpleComputerInterfaceMediaBlobStreamID,
+				rag.FesSimpleComputerInterfaceAudioPcmS16Stereo48kID,
+			},
+		},
+	} {
+		p := Persona{
+			ID:         tc.id,
+			CoreID:     tc.coreID,
+			HardwareID: tc.hwID,
+			Size:       1024,
+			SHA256:     strings.Repeat("b", 64),
+		}
+		bio := &fakeBridgeIO{
+			pr:      newFakePrIO(bundle.ControlBuildID),
+			gpi:     cg.FesComputerSignature,
+			abiTag:  tc.abiTag,
+			persona: p.HardwareID,
+			caps:    tc.caps,
+		}
+		bio.pr.status = cg.FesDe25PrControlStatusRunning
+		gpClient, err := NewBridgeGP(BridgeGPConfig{IO: bio, Yield: func() {}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		desc, gotCaps, err := DiscoverPersona(ctx, gpClient, p, false)
+		if err != nil {
+			t.Fatalf("DiscoverPersona %s: %v", tc.id, err)
+		}
+		if desc.Core.System != tc.system || desc.ABI.ID != tc.wantABI || desc.ABI.Minor != 0 || gotCaps != tc.caps {
+			t.Fatalf("unexpected %s descriptor: %+v caps=%#x", tc.id, desc, gotCaps)
+		}
+		for _, wantIface := range tc.wantIfaces {
+			found := false
+			for _, iface := range desc.Interfaces {
+				if iface.ID == wantIface {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("%s descriptor missing %s: %+v", tc.id, wantIface, desc.Interfaces)
+			}
+		}
+	}
 
 	st, err = sess.StopToIdle(ctx)
 	if err != nil || st.ActivePersona != "idle" || st.WindowOpen || st.CoreRunning || st.HotSwapCount != 5 {

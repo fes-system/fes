@@ -174,6 +174,7 @@ function M.status_key(st)
   local parts = {}
   for i, k in ipairs(STATUS_KEYS) do parts[i] = tostring(st[k]) end
   parts[#parts + 1] = tostring(st.offline)
+  parts[#parts + 1] = tostring(st.static_address)
   return table.concat(parts, "\1")
 end
 

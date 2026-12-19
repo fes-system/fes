@@ -38,7 +38,8 @@ class Pc386SmokeTests(unittest.TestCase):
             run.quake()
         self.assertEqual(run.command.call_args_list, [call("vid_describecurrentmode"), call("quit")])
         self.assertEqual(run.dos_command.call_args_list, [
-            call("cd marks"), call("cd quakes"), call(smoke.QUAKE_COMMAND), call("cls"),
+            call("cd marks"), call("cd quakes"), call(smoke.benchmark.SB16_BLASTER_COMMAND),
+            call(smoke.QUAKE_COMMAND), call("cls"),
             call(r"type id1\qconsole.log"),
         ])
         run.keys.assert_called_once_with("y")
@@ -364,6 +365,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.quake('sound_on')
         start = smoke.QUAKE_SOUND_ON.removesuffix(' +timedemo demo1') + ' +map start +toggleconsole +echo benchready'
         self.assertEqual(run.dos_command.call_args_list, [call('cd marks'), call('cd quakes'),
+                                                          call(smoke.benchmark.SB16_BLASTER_COMMAND),
                                                           call('time /t > clocka.log', timestamp=True), call(start),
                                                           call('time /t > clockb.log', timestamp=True)])
         self.assertEqual(run.command.call_args_list, [call(smoke.benchmark.CONSOLE_DEMO, timestamp=True),
@@ -457,13 +459,14 @@ class QuakeBenchmarkTests(unittest.TestCase):
             "quake", "-condebug", "-nojoy", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
         self.assertEqual(smoke.QUAKE_COMMAND.replace(" -nosound", ""), smoke.QUAKE_SOUND_ON)
 
-    def test_sound_requires_guest_sb2_and_post_run_dma(self):
-        header = "Using DMA channel 1\nVersion 2 SB startup\n"
-        dma = "   0 stereo\n4096 samples\n 8 samplebits\n11025 speed\n"
+    def test_sound_requires_guest_sb16_and_post_run_high_dma(self):
+        header = "Using DMA channel 5\nVersion 4 SB startup\n"
+        dma = "   1 stereo\n2048 samples\n16 samplebits\n11025 speed\n"
         valid = header + "]soundinfo\n" + dma
         self.assertEqual(smoke.benchmark.sound_info(valid)["speed"], 11025)
-        for bad in (header + dma, valid.replace("11025", "0"), valid.replace("channel 1", "channel 5"),
-                    valid.replace("0 stereo", "1 stereo"), valid.replace("]soundinfo", "]unknown")):
+        for bad in (header + dma, valid.replace("11025", "0"), valid.replace("channel 5", "channel 1"),
+                    valid.replace("1 stereo", "0 stereo"), valid.replace("16 samplebits", "8 samplebits"),
+                    valid.replace("Version 4", "Version 2"), valid.replace("]soundinfo", "]unknown")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 smoke.benchmark.sound_info(bad)
 
@@ -479,7 +482,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
     def test_performance_requires_two_unambiguous_scores(self):
         row = {"frames": 969, "seconds": 48.4, "fps": 20.0, "mode": "320x200"}
         row.update(game_id="first", guest_console_command=smoke.benchmark.CONSOLE_DEMO, loud_windows=80,
-                   soundinfo={"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+                   soundinfo=smoke.benchmark.SB16_SOUNDINFO,
                    clock_calibration={"host_seconds": 95.6})
         row["host_timedemo_upper_seconds"] = 48.44
         repeat = {**row, "game_id": "second"}
@@ -496,7 +499,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
         # Deano, 7 Dec 2026 (#38): the pcp5 smoke records FPS and does not gate on 20 FPS.
         row = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200", "game_id": "first",
                "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
-               "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+               "soundinfo": smoke.benchmark.SB16_SOUNDINFO,
                "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
         repeat = {**row, "game_id": "second"}
         self.assertTrue(smoke.benchmark.completed_pair([row, repeat]))
@@ -517,7 +520,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.cli = Mock(return_value={"package_id": run.package})
         slow = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200",
                 "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
-                "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+                "soundinfo": smoke.benchmark.SB16_SOUNDINFO,
                 "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
 
         def quake(arm, trial=""):
@@ -706,3 +709,95 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.stop.assert_called_once_with("quake_stop")
         run.read_saved_quake_qconsole.assert_called_once_with("bench")
         run.record.assert_any_call("quake_demo1", {**fallback, "command": smoke.QUAKE_COMMAND})
+
+    def test_record_quake_arm_allows_single_transient_click_on_nosound_and_rejects_sustained_audio(self):
+        log = (
+            b"Using DMA channel 5\nVersion 4 SB startup\nbenchready\n"
+            b"]toggleconsole;timedemo demo1\nPlaying demo from demo1.dem.\n"
+            b"969 frames 71.9 seconds 13.5 fps\n"
+            b"]soundinfo\n    1 stereo\n 2048 samples\n   16 samplebits\n11025 speed\n"
+            b"]vid_describecurrentmode\n320x200\n]quit\n"
+        )
+        for loud, sound_on, should_pass in (
+            (0, False, True),
+            (1, False, True),
+            (2, False, False),
+            (81, False, False),
+            (2, True, False),
+            (3, True, True),
+            (81, True, True),
+        ):
+            with self.subTest(loud=loud, sound_on=sound_on), tempfile.TemporaryDirectory() as tmp:
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.args = SimpleNamespace(out=Path(tmp), drives=Path(tmp), kit="D25")
+                run.receipt = {"model": "pcp5", "checks": {}}
+                run.record = Mock()
+                run.wait_for_quake_record = Mock(return_value=((log, b"ca", b"cb"), "delta"))
+                with patch.object(smoke.benchmark, "clock_calibration", return_value={"guest_seconds": 187}):
+                    if should_pass:
+                        run.record_quake_arm("quake_arm", "bench", "quake", 80.0, loud, sound_on, 0.0, 187.0, True)
+                        self.assertEqual(run.record.call_args.args[1]["loud_windows"], loud)
+                    else:
+                        expected = "sustained HDMI game audio" if sound_on else "-nosound control produced HDMI audio"
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            run.record_quake_arm("quake_arm", "bench", "quake", 80.0, loud, sound_on, 0.0, 187.0, True)
+
+    def test_sample_quake_audio_detects_dark_demo_motion_and_rejects_frozen_demos(self):
+        def dark_frame(offset, fraction=0.05, rgb_val=(12, 10, 8)):
+            pixels = bytearray(3000)
+            count = int(250 * fraction)
+            for idx in range(offset, offset + count):
+                pos = (idx % 250) * 12
+                pixels[pos:pos + 3] = bytes(rgb_val)
+            return bytes(pixels)
+
+        def run_sample(frames_rgb, windows):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.args = SimpleNamespace(out=out, kit="D25")
+                run.receipt = {"model": "pcp5", "checks": {}}
+                run.record = Mock()
+                run.frame = Mock(side_effect=[out / f"{name}.png" for name in ("before", "mid", "after")])
+
+                class FakeRecorder:
+                    def __init__(self, audio_dir, kit):
+                        self.path = audio_dir / "hdmi-audio.wav"
+
+                    def start(self):
+                        pass
+
+                    def stop(self):
+                        pass
+
+                with patch.object(smoke, "AudioRecorder", FakeRecorder), \
+                     patch.object(smoke, "rgb", side_effect=frames_rgb), \
+                     patch.object(smoke, "audio_windows", return_value=windows), \
+                     patch.object(smoke.time, "sleep"):
+                    return run.sample_quake_audio("quake_sound_on_repeat", 4), run.record.call_args
+
+        # Dark demo frames (sum RGB diff = 30 < 96 default, > 24 Quake threshold) pass.
+        loud, recorded = run_sample(
+            [dark_frame(0), dark_frame(20), dark_frame(40)],
+            [(900.0, 320.0)] * 82 + [(0.0, None)] * 18,
+        )
+        self.assertEqual(loud, 82)
+        self.assertGreaterEqual(recorded.args[1]["frame_delta"], smoke.QUAKE_MOTION_MIN_DELTA)
+        self.assertGreaterEqual(recorded.args[1]["mid_frame_delta"], smoke.QUAKE_MOTION_MIN_DELTA)
+
+        # Console-close/settling jitter on `before` still passes when `mid` -> `after` moves.
+        loud, _ = run_sample(
+            [dark_frame(0, fraction=0.8, rgb_val=(120, 20, 10)), dark_frame(0), dark_frame(25)],
+            [(0.0, None)] * 99,
+        )
+        self.assertEqual(loud, 0)
+
+        # Frozen demo (all identical, console closing into a frozen `mid == after`,
+        # or tiny blinking-cursor flicker < 0.008) fails.
+        for label, frozen in (
+            ("identical", [dark_frame(0), dark_frame(0), dark_frame(0)]),
+            ("console_then_frozen", [dark_frame(0, fraction=0.8, rgb_val=(120, 20, 10)), dark_frame(0), dark_frame(0)]),
+            ("cursor_blink", [bytes(3000), bytes(3000), dark_frame(0, fraction=0.004)]),
+        ):
+            with self.subTest(case=label), self.assertRaisesRegex(RuntimeError, "Quake demo frames did not change"):
+                run_sample(frozen, [(800.0, 320.0)] * 80)

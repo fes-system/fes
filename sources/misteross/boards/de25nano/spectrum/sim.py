@@ -52,22 +52,22 @@ def sources(output):
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
     (output / "generated").mkdir(exist_ok=True)
-    window_header = BOARD / "pc386/generated/fes_de25_hps_window.vh"
+    window_header = BOARD / "shared-rtl/generated/fes_de25_hps_window.vh"
     (output / "generated/fes_de25_hps_window.vh").write_bytes(window_header.read_bytes())
     extra = [HERE / "fes_de25_spectrum_standard.v",
              SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture.v",
-             BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+             BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
              BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v"]
     return [*extra, transport, BOARD / "ramtest/sdram.v",
-            SHARED / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
-            SHARED / "fes_media_sdram.v", SHARED / "fes_spectrum_firmware_rom.v",
+            HERE / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
+            SHARED / "fes_media_sdram.v", HERE / "fes_spectrum_firmware_rom.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             COMMON / "rtl/fes_display_cdc.v", *derived,
             *(SPECTRUM / name for name in (
                 "spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v",
                 "spectrum_beta.sv", "spectrum_fdd.sv", "spectrum_upd765.sv",
                 "spectrum_keyboard.v", "spectrum_audio.v")),
-            ROOT / "cores/fes-zx81/expansions/zonx_ay.v",
+            ROOT / "cores/fes-common/rtl/ay/zonx_ay.v",
             *(Z80 / (name + ".sv") for name in
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"))]
 
