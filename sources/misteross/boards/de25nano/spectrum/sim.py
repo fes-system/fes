@@ -59,8 +59,8 @@ def sources(output):
              BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
              BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v"]
     return [*extra, transport, BOARD / "ramtest/sdram.v",
-            SHARED / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
-            SHARED / "fes_media_sdram.v", SHARED / "fes_spectrum_firmware_rom.v",
+            HERE / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
+            SHARED / "fes_media_sdram.v", HERE / "fes_spectrum_firmware_rom.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             COMMON / "rtl/fes_display_cdc.v", *derived,
             *(SPECTRUM / name for name in (

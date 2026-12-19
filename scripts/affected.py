@@ -729,8 +729,6 @@ def fpga_cores(path):
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
             if name == 'fes_menu_control.v':
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
-            if name in ('fes_spectrum_core.v', 'fes_spectrum_firmware_rom.v'):
-                return ('spectrum',), 'DE25 Spectrum machine shell'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
                 return ('atari-st',), 'DE25 Atari ST machine shell'
             if name in ('fes_c64_core.v', 'fes_c64_firmware_rom.v'):
