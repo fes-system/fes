@@ -112,6 +112,22 @@ class PortTableTests(unittest.TestCase):
         [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
         self.assertEqual(entry['groups'][0]['rows'], 1)
 
+    def test_a_port_basis_may_name_the_fewest_rows_some_fits_report(self):
+        self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = 1\n') % '<emu>mycore\\|lc\\|combout')
+        [basis] = m.port_bases('mister.demo')
+        self.assertEqual((basis['count'], basis['minimum']), (2, 1))
+        [entry] = m.review(LOOP % (E + 'emu|mycore|lc|combout'), '', [basis], m.PORT_POLICY)
+        self.assertEqual(entry['groups'][0]['rows'], 1)
+        two = ('Status: Failed\n; TMC-20017 - Loops Detected ; High ; 3 ;\n; TMC-20017 - Loops Detected ;\n'
+               '; Starting node ; Loop size ; Waived ;\n' + '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout') * 3)
+        with self.assertRaisesRegex(m.BuildError, 'covers 3 rows, reviewed 1..2'):
+            m.review(two, '', [basis], m.PORT_POLICY)
+        for minimum in ('0', '2', '"1"'):
+            with self.subTest(minimum=minimum):
+                self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = %s\n' % minimum) % '<emu>x')
+                with self.assertRaisesRegex(m.BuildError, 'minimum is positive and below its count'):
+                    m.port_bases('mister.demo')
+
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
                               (self.BASIS.replace('version = 1', 'version = 2') % '<emu>x', 'version 1'),
