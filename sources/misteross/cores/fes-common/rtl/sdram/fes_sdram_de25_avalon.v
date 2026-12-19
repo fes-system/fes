@@ -17,6 +17,10 @@
 // - reset_n low resets the controller and this wrapper on the next clock.
 // - cap_clk is the PHY's read-capture clock, CAPTURE_PS after clk; a client
 //   at the old controller's timing ties it to ~clk with the defaults.
+// - SWEEP=1 puts fes_sdram_de25_sweep in place of fes_sdram_de25: the read
+//   sample is cap_clock clocks plus cap_phase steps after the READ, and the
+//   caller moves cap_clk to match (READ_SAMPLE_PS and CAPTURE_PS unused).
+//   With SWEEP=0 cap_phase and cap_clock are unused.
 module fes_sdram_de25_avalon #(
     parameter integer CLK_PS = 19148,
     parameter integer CAS = 2,
@@ -25,9 +29,15 @@ module fes_sdram_de25_avalon #(
     parameter integer CAPTURE_PS = CLK_PS / 2,
     // The chips' power-up wait in controller clocks (at least 100 us).
     parameter integer POWERUP_CYCLES = 10000,
-    parameter integer OPEN_ROW = 1
+    parameter integer OPEN_ROW = 1,
+    parameter integer SWEEP = 0,
+    parameter integer PHASE_STEPS = 240,
+    parameter integer CLOCK_MIN = 2,
+    parameter integer CLOCK_MAX = 3
 ) (
     input wire clk, cap_clk, reset_n,
+    input wire [7:0] cap_phase,
+    input wire [3:0] cap_clock,
     input wire [31:0] address,
     input wire [4:0] burstcount,
     input wire read, write,
@@ -73,20 +83,41 @@ module fes_sdram_de25_avalon #(
                            accept_write && write_left != 5'd0 ? write_next : address[26:1];
     wire ends_burst = write_left != 5'd0 ? write_left == 5'd1 : burstcount <= 5'd1;
 
-    fes_sdram_de25 #(
-        .CLK_PS(CLK_PS), .CAS(CAS), .OPEN_ROW(OPEN_ROW), .BANK_LOW(OPEN_ROW ? 0 : 1),
-        .T_INIT_PS(POWERUP_CYCLES * CLK_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS)
-    ) phy (
-        .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
-        .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
-        .req_addr(req_addr), .req_wdata(writedata), .req_be(byteenable),
-        .rd_valid(readdatavalid), .rd_data(readdata), .wr_ack(wr_ack),
-        .stop(1'b0), .busy(),
-        .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
-        .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n),
-        .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),
-        .dq_i(dq_i), .dq_o(dq_o), .dq_oe(dq_oe)
-    );
+    generate
+        if (SWEEP) begin : sweep
+            fes_sdram_de25_sweep #(
+                .CLK_PS(CLK_PS), .CAS(CAS), .OPEN_ROW(OPEN_ROW), .BANK_LOW(OPEN_ROW ? 0 : 1),
+                .T_INIT_PS(POWERUP_CYCLES * CLK_PS), .PHASE_STEPS(PHASE_STEPS),
+                .CLOCK_MIN(CLOCK_MIN), .CLOCK_MAX(CLOCK_MAX)
+            ) phy (
+                .clk(clk), .cap_clk(cap_clk), .reset(reset), .cap_phase(cap_phase),
+                .cap_clock(cap_clock), .ready(ready),
+                .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+                .req_addr(req_addr), .req_wdata(writedata), .req_be(byteenable),
+                .rd_valid(readdatavalid), .rd_data(readdata), .wr_ack(wr_ack),
+                .stop(1'b0), .busy(),
+                .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
+                .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n),
+                .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),
+                .dq_i(dq_i), .dq_o(dq_o), .dq_oe(dq_oe)
+            );
+        end else begin : fixed
+            fes_sdram_de25 #(
+                .CLK_PS(CLK_PS), .CAS(CAS), .OPEN_ROW(OPEN_ROW), .BANK_LOW(OPEN_ROW ? 0 : 1),
+                .T_INIT_PS(POWERUP_CYCLES * CLK_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS)
+            ) phy (
+                .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
+                .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+                .req_addr(req_addr), .req_wdata(writedata), .req_be(byteenable),
+                .rd_valid(readdatavalid), .rd_data(readdata), .wr_ack(wr_ack),
+                .stop(1'b0), .busy(),
+                .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
+                .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n),
+                .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),
+                .dq_i(dq_i), .dq_o(dq_o), .dq_oe(dq_oe)
+            );
+        end
+    endgenerate
     assign initialized = ready;
     assign response = 2'b00;
 

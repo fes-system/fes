@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_plls.py QSYS_BIN OUT: write each RAM tester model's PLL IP with Quartus's ip-deploy.
+"""make_plls.py QSYS_BIN OUT [MODEL...]: write each (or each named) RAM tester model's PLL IP with Quartus's ip-deploy.
 
 Run from sources/misteross under the Quartus Pro lease. Each model's IP is the
 shared machine PLL's (boards/de25nano/machine/machine_pll.ip) with every gui_*
@@ -43,7 +43,7 @@ def main():
     device = re.search(r'<ipxact:parameter parameterId="device" type="string">.*?<ipxact:value>([^<]+)<',
                        BASE.read_text(), re.S).group(1)
     out.mkdir(parents=True, exist_ok=True)
-    for model in build.MODELS:
+    for model in sys.argv[3:] or build.MODELS:
         clock = build.model_clock(model)
         parameters = dict(base, **clock['pll_parameters'])
         work = out / ('work-' + model)

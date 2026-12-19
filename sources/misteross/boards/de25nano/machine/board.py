@@ -277,7 +277,27 @@ def top_after(spec, model=None):
                            ".outclk_1(machine_audio_clk),\n  " + outputs + "\n")
         top += "\n" + " ".join(f".fes_scanout_sdram_{role}(machine_sdram_{role}),"
                                for role, _ in sdram_clocks)
+    if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
+        # The PLL's HVIO reconfiguration bus, on the machine clock, and its lock
+        # go to the component's SDRAM conduit (a RAM Tester sweep model).
+        if not sdram_clocks:
+            raise ValueError(spec.NAME + " reconfigures a PLL without SDRAM clocks")
+        top = replace_once(top, "wire machine_clk, machine_audio_clk, machine_pll_locked;\n",
+                           "wire machine_clk, machine_audio_clk, machine_pll_locked;\n" +
+                           "".join(f"wire {width}machine_pll_avl_{name};\n" for name, width, _ in PLL_RECONF))
+        ports = " ".join(f".core_avl_{name}(machine_pll_avl_{name})," for name, _, _ in PLL_RECONF)
+        top = replace_once(top, " ".join(f".outclk_{output}(machine_sdram_{role})," for role, output in sdram_clocks),
+                           " ".join(f".outclk_{output}(machine_sdram_{role})," for role, output in sdram_clocks) +
+                           " .core_avl_clk(machine_clk), " + ports)
+        top += "\n" + " ".join(f".fes_scanout_sdram_pll_{role}(machine_pll_avl_{name})," for name, _, role in PLL_RECONF)
+        top += " .fes_scanout_sdram_pll_locked(machine_pll_locked),"
     return top
+
+
+# A reconfigurable machine PLL's HVIO bus: its port suffix, the wire's width and
+# the component's conduit role (pll_<role>).
+PLL_RECONF = (("address", "[8:0] ", "address"), ("read", "", "read"), ("readdata", "[7:0] ", "readdata"),
+              ("write", "", "write"), ("writedata", "[7:0] ", "writedata"))
 
 
 # The pinned GHRD already exports the active-high HPS Reset Manager output

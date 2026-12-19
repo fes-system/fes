@@ -27,6 +27,17 @@ For each model:
 - parent_sha256: the reviewed digest of the Qsys peripheral-subsystem parent
   the model generates. The shared FIFO reset derivation checks it.
 
+A sweep model ("sweep" present) measures the read window on the kit instead
+of sampling at one fixed point (sweep_control.v): its capture clock starts in
+phase with the machine clock (capture_ps 0, no read_sample_ps) and moves at
+run time through the PLL's HVIO reconfiguration bus, which its IP enables
+(gui_en_hvio_reconf) and the board top wires to the tester (pll_outputs). Its
+"sweep" holds phase_steps, the phase steps per clock (8 per VCO period: 8 x
+the capture output's C counter), and clock_min and clock_max, the whole clocks
+after a READ that the sample may start in. pll_ip_sha256 and parent_sha256
+are None until the model's IP and parent are generated and reviewed; the
+board flow refuses such a model.
+
 ramtest_managed/build.py, scanout/audio_reference.py and
 scripts/sim_fes_sdram.py read this file, which is in the RAM tester's source
 closure only. It holds data alone, so each can load it by path.
@@ -39,6 +50,19 @@ PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 # The generated Qsys parent, reviewed at R52 (docs/validation/2026-12-03-fes-sdram-s3b/parent-r52.diff):
 # Stage A's parent with the SDRAM conduit's cap_clk input added. No model's clock names a module in it.
 PARENT_SHA256 = "ef1886576985f104450e36691e2616c441761fe3bea01489f7423ba760fa62ab"
+
+# A sweep model's PLL also carries its HVIO reconfiguration bus, on the machine clock.
+SWEEP_PLL_OUTPUTS = (PLL_OUTPUTS + " .core_avl_clk(machine_clk), .core_avl_address(machine_pll_avl_address),"
+                     " .core_avl_read(machine_pll_avl_read), .core_avl_readdata(machine_pll_avl_readdata),"
+                     " .core_avl_write(machine_pll_avl_write), .core_avl_writedata(machine_pll_avl_writedata),")
+
+
+def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, name):
+    return {"hz": hz, "mhz": mhz, "clk_ps": clk_ps, "cas": cas, "capture_ps": 0,
+            "sweep": {"phase_steps": phase_steps, "clock_min": cas, "clock_max": cas + 2},
+            "audio_mhz": audio_mhz, "pll_ip": f"machine_pll_{name}.ip", "pll_ip_sha256": None,
+            "pll_outputs": SWEEP_PLL_OUTPUTS, "parent_sha256": None}
+
 
 MODEL_CLOCKS = {
     # R52, the shipped tester.
@@ -69,4 +93,11 @@ MODEL_CLOCKS = {
                    "pll_ip": "machine_pll_sdram133c3.ip",
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
+    # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6 at the rates
+    # its data sheet allows): 100 MHz at CAS 2 and 3, and 133, 150 and 166 MHz at CAS 3.
+    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100c2"),
+    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100c3"),
+    "sweep133c3": sweep_model(133333333, "133.333333", 7500, 3, 160, "12.288786", "sweep133c3"),
+    "sweep150c3": sweep_model(150000000, "150.0", 6666, 3, 160, "12.295082", "sweep150c3"),
+    "sweep166c3": sweep_model(166666666, "166.666666", 6000, 3, 144, "12.295082", "sweep166c3"),
 }

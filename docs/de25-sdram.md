@@ -95,8 +95,10 @@ it is no stand-in. A fixed
 capture phase cannot cover a spread wider than the valid time, so the chip's
 100 MHz CAS 2 and 166 MHz CAS 3 need a capture that follows the board: a
 clock looped back from `DRAM_CLK`, or a capture phase trained per kit at run
-time. Neither exists yet. The [RAM tester](../sources/misteross/boards/de25nano/ramtest_managed/README.md)
-is where they will be measured.
+time. The [RAM tester](../sources/misteross/boards/de25nano/ramtest_managed/README.md)'s
+sweep models measure the window on each kit. They train the capture phase
+at run time and show the eye at 100 MHz CAS 2 and 3, and at 133, 150 and
+166 MHz CAS 3. No core trains its capture yet.
 
 ## Where the figures live
 

@@ -121,6 +121,10 @@ def cases(tier):
     # model's rate, CAS latency and read capture: the chips run on its inverted
     # forwarded clock and it captures on its capture clock.
     for model, entry in de25_models().items():
+        if 'sweep' in entry:
+            # A sweep model has no fixed read sample; the sweep cases below
+            # and ramtest_managed/sim.py's sweep bench cover its PHY.
+            continue
         for open_row in (1, 0):
             for burst in (1, 4):
                 if tier == 'smoke' and (open_row == 0 or burst != 1):
