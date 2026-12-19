@@ -133,7 +133,11 @@ module fes_sdram_de25_sweep #(
         tap <= TAKE[4:0] - 5'd1 - load_edge;
     end
 
-    (* preserve *) reg [15:0] dq_capture = 16'd0;
+    // The capture registers sit in the DQ pins' I/O cells, so every bit
+    // arrives with the same pin-to-register delay. In core fabric the bits'
+    // routes differ by several nanoseconds, and the sweep would measure that
+    // spread instead of the chip's read window.
+    (* preserve, altera_attribute = "-name FAST_INPUT_REGISTER ON" *) reg [15:0] dq_capture = 16'd0;
     (* preserve *) reg [15:0] rise_q = 16'd0;
     (* preserve *) reg [15:0] fall_q = 16'd0;
     reg [15:0] fall_r = 16'd0;
