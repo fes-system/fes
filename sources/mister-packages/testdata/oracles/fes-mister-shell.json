@@ -2,15 +2,15 @@
   "source": {
     "repository": "fes-system/fes",
     "runtime_base_commit": "2c8c496390951aae6aa52f0839e48a716af0e5b4",
-    "note": "Reviewed fes.mister-shell 1.4 ABI contract (DDRAM_* in the granted HPS DDR window) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "7e60591e955ce8451b6299564cb300407c33ddf21d50e8adfdb56337594c9994"
+    "note": "Reviewed fes.mister-shell 1.5 ABI contract (a second core PLL, CLK_VIDEO's clocks, asynchronous to the first) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "7009a0f86f2bb940cd22c62426732426383039718f81092d261b472b3c57473b"
   },
   "abi_major": 1,
-  "abi_minor": 4,
+  "abi_minor": 5,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65540,
+    "FesMisterShellVersion": 65541,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -27,5 +27,5 @@
     "FesMisterShellUartOffset": 40,
     "FesMisterShellCoreMagic": 1554391972
   },
-  "hardware_acceptance": "mister.ddram-probe de25-j8g (TRWU8J8G) HIL PASS"
+  "hardware_acceptance": "mister.psx de25-j8g (TRWU8J8G) kit PASS (boot, picture, HDMI audio)"
 }
