@@ -86,7 +86,7 @@ module aica_wave_service_deadline_tb;
         .clk(sdram_clk), .cap_clk(~sdram_clk), .step_clk(sdram_clk),
         .reset(service.transport_sd), .ready(phy_initialized),
         .req_valid,.req_ready,.req_write,.req_addr({9'b0,req_addr}),.req_wdata,.req_be,
-        .rd_valid,.rd_data,.wr_ack,.stop(1'b0),.busy(phy_busy),.fault('0),.fault_chip('0),.violations,.refreshes(),
+        .rd_valid,.rd_data,.wr_ack,.stop(1'b0),.busy(phy_busy),.fault('0),.fault_chip('0),.violations,.refreshes(),.refresh_allow(1'b1),.refresh_outside(),
         .activates(),.columns(),.pin_cs_n(),.pin_ras_n(),.pin_cas_n(),.pin_we_n(),.pin_dq_oe(),.pin_dqm()
     );
     // Explicit synthetic geometry. Widely spaced voices provoke SDRAM row

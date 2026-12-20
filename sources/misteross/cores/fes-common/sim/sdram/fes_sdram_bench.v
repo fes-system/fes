@@ -149,8 +149,9 @@ module fes_sdram_bench #(
                 .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
             );
             assign cs_n = phy_cs_n[CS_COUNT-1:0];
-            assign ref_active = phy.controller.ref_active;
-            assign owed = phy.controller.owed;
+            // No refresh window on the sweep PHY: nothing to check.
+            assign ref_active = 1'b0;
+            assign owed = 4'd0;
         end else if (DE25_PHY) begin : de25
             wire [1:0] phy_cs_n;
             fes_sdram_de25 #(

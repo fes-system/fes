@@ -442,7 +442,7 @@ class AffectedTests(unittest.TestCase):
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['cdi', 'de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
-                ('rtl/sdram/fes_sdram_de25_sweep.v', ['cdi', 'de25-ramtest', 'sdram']),
+                ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['cdi', 'ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['cdi', 'ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):

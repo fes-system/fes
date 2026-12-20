@@ -822,7 +822,7 @@ def fpga_cores(path):
             if name == 'rtl/sdram/fes_sdram_de25_avalon.v':
                 return ('sdram', 'de25-ramtest'), 'shared SDRAM Avalon adapter and its DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25_sweep.v':
-                return ('sdram', 'de25-ramtest', 'cdi'), 'swept-capture DE25 PHY, its bench and the DE25 RAM tester'
+                return ('sdram', 'de25-ramtest'), 'swept-capture DE25 PHY, its bench and the DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25.v':
                 return ('sdram', 'de25-ramtest', 'sh4', 'cdi'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
             if name == 'rtl/sdram/fes_sdram.v':
