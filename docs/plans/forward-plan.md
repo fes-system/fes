@@ -84,7 +84,7 @@ Releases are signed catalog entries with readable versions
 Channels and cadence follow [ADR 0009](../adr/0009-release-channels-and-cadence.md).
 OS images follow the same channels
 ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)):
-`de10-nano.linux`, `de25-nano.linux`, `de25-nano.tamago`.
+`de10-nano.linux`, `de25-nano.linux`, `de25-nano.fesos`.
 Signing uses an offline root and a nightly-only online key
 ([ADR 0010](../adr/0010-signing-key-hierarchy.md)).
 

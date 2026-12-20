@@ -36,10 +36,10 @@ UBOOT_PATH = "/media/fat/u-boot.itb"
 AGENT_JSON_PATH = "/media/fat/FES/AGENT.JSN"
 AGENT_TOML_PATH = "/media/fat/fogcast/agent.toml"
 
-BOOT_CFG_CLEARED_TAMAGO_RE = re.compile(r"FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+BOOT_CFG_CLEARED_TAMAGO_RE = re.compile(r"FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 BOOT_CFG_CLEARED_UBOOT_RE = re.compile(r"FES dual-boot: cleared one-shot next in FES/BOOT\.CFG")
 BOOT_CFG_CLEARED_ANY_PAT = (
-    r"(?:FES_NATIVE_BOOT_CFG_CLEARED next=tamago|FES dual-boot: cleared one-shot next in FES/BOOT\.CFG)"
+    r"(?:FES_NATIVE_BOOT_CFG_CLEARED next=fesos|FES dual-boot: cleared one-shot next in FES/BOOT\.CFG)"
 )
 AGENT_ADDR_RE = re.compile(r"FES_NATIVE_AGENT_READY[^\n]*addr=([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(?::[0-9]+)?)")
 
@@ -110,11 +110,11 @@ def match_boot_cfg_cleared(uart_text: str) -> str | None:
 
 
 def validate_boot_os_cleared(boot_os: dict) -> tuple[bool, str]:
-    """Verify live TamaGo GET /v1/boot/os reports active=tamago with next cleared."""
+    """Verify live TamaGo GET /v1/boot/os reports active=fesos with next cleared."""
     if not isinstance(boot_os, dict):
         return False, "boot/os payload must be a JSON object"
-    if boot_os.get("active") != "tamago":
-        return False, f"expected active='tamago', got {boot_os.get('active')!r}"
+    if boot_os.get("active") != "fesos":
+        return False, f"expected active='fesos', got {boot_os.get('active')!r}"
     if boot_os.get("next") != "":
         return False, f"expected cleared next='', got {boot_os.get('next')!r}"
     return True, "ok"
@@ -143,7 +143,7 @@ def validate_boot_cfg_next_cleared(boot_cfg_text: str) -> tuple[bool, str]:
 def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
     """Return ordered UART boot markers accepting either U-Boot or TamaGo BOOT.CFG clear."""
     return [
-        (r"FES dual-boot: attempting tamago", "attempt_tamago", 150),
+        (r"FES dual-boot: attempting fesos", "attempt_tamago", 150),
         (BOOT_CFG_CLEARED_ANY_PAT, "cfg_cleared", 150),
         (r"FES_NATIVE_SMP_WORKERS online=3 a76=2", "smp_workers", 150),
         (
@@ -1212,7 +1212,7 @@ class Runner:
 
             boot_off = self.ulen()
             r = subprocess.run(
-                ["timeout", "-k", "5", "30", self.kssh, self.profile["alias"], "/usr/sbin/fes-os-select select tamago --reboot"],
+                ["timeout", "-k", "5", "30", self.kssh, self.profile["alias"], "/usr/sbin/fes-os-select select fesos --reboot"],
                 capture_output=True,
                 timeout=45,
             )
