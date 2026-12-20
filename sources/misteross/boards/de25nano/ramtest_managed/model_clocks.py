@@ -94,11 +94,16 @@ MODEL_CLOCKS = {
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
     # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6): 100 MHz at
-    # CAS 2 and 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
-    # 30; the two models share one IP. Faster sweeps cannot hold the capture
-    # clock's half-clock handoff across the two PLLs' clock trees.
+    # CAS 2 and 3 (Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
+    # 30; the two models share one IP), and 112 and 126 MHz at CAS 3, which
+    # measure how far the read path closes for MiSTer ports (Archie runs its
+    # SDRAM at 126 MHz CAS 3): VCO 2240 and 2520 MHz, output 2's C counter 20.
     "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
     "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
+    "sweep112c3": sweep_model(112000000, "112.0", 8929, 3, 160, "12.307692", "sweep112",
+                              "c80d884620f8d4d0b871518ad7f54a43705701ebb29add6958b68836430f5103"),
+    "sweep126c3": sweep_model(126000000, "126.0", 7937, 3, 160, "12.292683", "sweep126",
+                              "26d5b3b6b8e19b270f2befa6c2f801671323921a0acc7f40d15c9a357992248e"),
 }
