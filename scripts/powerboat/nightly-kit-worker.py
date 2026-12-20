@@ -101,12 +101,13 @@ def kit_wait_settings():
 
 
 def de25_try_kits(needs_video):
-    """HILQ kit order from de25_pool. Video is the capture kit only."""
+    """HILQ kit order from de25_pool. Physical HDMI video is the capture kit only."""
+    require_hdmi = needs_video is None or needs_video is True or needs_video == "hdmi"
     kits = []
     for serial in de25_pool.eligible_boards(needs_video):
         kit = DE25_KITS.get(serial)
         if kit is None:
-            if needs_video:
+            if require_hdmi:
                 raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
             continue
         if kit not in kits:
@@ -116,8 +117,22 @@ def de25_try_kits(needs_video):
     return kits
 
 
+def cell_video_mode(req):
+    if req["board"] != "de25-nano":
+        return "none"
+    video = req["hil"].get("video")
+    if video is False or video == "none":
+        return "none"
+    if video == "network":
+        return "network"
+    core = req.get("core", "")
+    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest"):
+        return "network"
+    return "hdmi"
+
+
 def cell_needs_video(req):
-    return req["board"] == "de25-nano" and req["hil"].get("video") is not False
+    return cell_video_mode(req) != "none"
 
 
 def kit_log(message):
@@ -235,12 +250,16 @@ def accept(binding):
         kits = concrete_kits(board, requested_kits)
         explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
         explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
+        video_mode = cell_video_mode(req)
         automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
-        if automatic_de25 and cell_needs_video(req) and not explicit_cbl:
-            drive = [kit for kit in de25_try_kits(True) if kit in kits]
+        if automatic_de25 and video_mode == "hdmi" and not explicit_cbl:
+            drive = [kit for kit in de25_try_kits("hdmi") if kit in kits]
             capture = de25_pool.SHORT[de25_pool.hdmi_switch()]
             kit_log(f"DE25 video cells use {', '.join(drive)} because HDMI capture is on {capture}")
-        elif automatic_de25 and not cell_needs_video(req):
+        elif automatic_de25 and video_mode == "network":
+            drive = [kit for kit in de25_try_kits("network") if kit in kits]
+            kit_log(f"DE25 network-video cells use {', '.join(drive)}")
+        elif automatic_de25 and video_mode == "none":
             drive = [kit for kit in de25_try_kits(False) if kit in kits]
         else:
             drive = list(kits)
@@ -283,6 +302,7 @@ def accept(binding):
                     # restore and release.
                     env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
+                               DE25_VIDEO_MODE=video_mode,
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:

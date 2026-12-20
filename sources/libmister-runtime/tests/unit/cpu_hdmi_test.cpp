@@ -1883,6 +1883,164 @@ void TestActiveBoxCrop960BitExactAndWorkerTransitions()
 	}
 }
 
+void TestQueueFrameCaptureFormatsAndCoalescing()
+{
+	// Verify raw RGB24 extraction across FVC1, FV56, FVI1, FV24, display capture,
+	// static-screen reuse of last_frame, and concurrent coalesced waiters.
+	constexpr unsigned kW = 16u;
+	constexpr unsigned kH = 8u;
+	std::vector<std::uint32_t> src(kW * kH, 0u);
+	std::string expected_rgb24(kW * kH * 3u, '\0');
+	for (unsigned y = 0; y < kH; ++y) {
+		for (unsigned x = 0; x < kW; ++x) {
+			const std::uint32_t r = (x * 16u) & 0xFFu;
+			const std::uint32_t g = (y * 32u) & 0xFFu;
+			const std::uint32_t b = ((x + y) * 11u) & 0xFFu;
+			src[y * kW + x] = (r << 16) | (g << 8) | b;
+			const std::size_t off = (y * kW + x) * 3u;
+			expected_rgb24[off] = static_cast<char>(r);
+			expected_rgb24[off + 1] = static_cast<char>(g);
+			expected_rgb24[off + 2] = static_cast<char>(b);
+		}
+	}
+
+	auto start_worker = [](FakeCaptureRig& rig, CpuHdmiWorker& worker, bool crop) {
+		rig.support_crop = crop;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::frame;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus st;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &st).ok());
+	};
+
+	// 1. FVC1 (bgrx8888) + coalesced raw/auto/display waiters + static reuse
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, true);
+		auto* slot0 = rig.capture_mem.data();
+		for (unsigned y = 0; y < kH; ++y)
+			std::memcpy(slot0 + y * CpuHdmiScaler::kCaptureStrideWords, src.data() + y * kW, kW * 4u);
+		rig.CommitCapture(0, 1, kW, kH, kCaptureMagic);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+
+		// Coalesce 2 raw + 1 auto + 1 display on a static screen (no new sequence published).
+		std::future<mister::CapturedFrame> r1, r2, a1, d1;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &r1).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &r2).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::auto_select, &a1).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &d1).ok());
+
+		const auto fr1 = r1.get();
+		const auto fr2 = r2.get();
+		const auto fa1 = a1.get();
+		const auto fd1 = d1.get();
+		for (const auto& f : {fr1, fr2, fa1}) {
+			assert(f.error.ok());
+			assert(f.source == "raw" && f.capture_format == "fvc1");
+			assert(f.width == kW && f.height == kH && f.stride == kW * 3u && f.sequence == 1u);
+			assert(f.rgb24 == expected_rgb24);
+		}
+		assert(fd1.error.ok() && fd1.source == "display" && fd1.capture_format == "bgrx8888");
+		assert(fd1.width == 1280u && fd1.height == 720u && fd1.stride == 1280u * 3u);
+		assert(fd1.rgb24.size() == 1280u * 720u * 3u);
+		// Left pillarbox on cropped display frame must be pure black.
+		assert(fd1.rgb24[0] == 0 && fd1.rgb24[1] == 0 && fd1.rgb24[2] == 0);
+		// Center pixel (x=160, y=0) matches source (0, 0).
+		assert(static_cast<unsigned char>(fd1.rgb24[160u * 3u]) == static_cast<unsigned char>(expected_rgb24[0]));
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// 2. FV56 (rgb565)
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, false);
+		auto* px16 = reinterpret_cast<std::uint16_t*>(rig.capture_mem.data());
+		std::string want(kW * kH * 3u, '\0');
+		for (unsigned y = 0; y < kH; ++y) {
+			for (unsigned x = 0; x < kW; ++x) {
+				const std::uint16_t r5 = (x * 2u) & 0x1Fu;
+				const std::uint16_t g6 = (y * 8u) & 0x3Fu;
+				const std::uint16_t b5 = (x + y) & 0x1Fu;
+				px16[y * (CpuHdmiScaler::kCaptureRgb565StrideWords * 2u) + x] =
+					static_cast<std::uint16_t>((r5 << 11) | (g6 << 5) | b5);
+				const std::size_t off = (y * kW + x) * 3u;
+				want[off] = static_cast<char>((r5 << 3) | (r5 >> 2));
+				want[off + 1] = static_cast<char>((g6 << 2) | (g6 >> 4));
+				want[off + 2] = static_cast<char>((b5 << 3) | (b5 >> 2));
+			}
+		}
+		rig.CommitCapture(0, 1, kW, kH, kCaptureMagicRgb565);
+		std::future<mister::CapturedFrame> f;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &f).ok());
+		const auto got = f.get();
+		assert(got.error.ok() && got.capture_format == "fv56" && got.width == kW && got.height == kH);
+		assert(got.rgb24 == want);
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// 3. FVI1 (index8 + 1 KiB palette)
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, false);
+		std::uint32_t pal[256]{};
+		std::vector<std::uint8_t> idx(kW * kH);
+		for (unsigned i = 0; i < 256; ++i)
+			pal[i] = (i << 16) | (((i * 3u) & 0xFFu) << 8) | ((255u - i) & 0xFFu);
+		std::string want(kW * kH * 3u, '\0');
+		for (unsigned y = 0; y < kH; ++y) {
+			for (unsigned x = 0; x < kW; ++x) {
+				const auto v = static_cast<std::uint8_t>(y * kW + x);
+				idx[y * kW + x] = v;
+				const std::uint32_t p = pal[v];
+				const std::size_t off = (y * kW + x) * 3u;
+				want[off] = static_cast<char>(p >> 16);
+				want[off + 1] = static_cast<char>(p >> 8);
+				want[off + 2] = static_cast<char>(p);
+			}
+		}
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal, idx.data(), kW);
+		std::future<mister::CapturedFrame> f;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &f).ok());
+		const auto got = f.get();
+		assert(got.error.ok() && got.capture_format == "fvi1" && got.width == kW && got.height == kH);
+		assert(got.rgb24 == want);
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// 4. FV24 (packed bgr888)
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, false);
+		auto* dst_bytes = reinterpret_cast<std::uint8_t*>(rig.capture_mem.data());
+		for (unsigned y = 0; y < kH; ++y) {
+			auto* row = dst_bytes + y * (CpuHdmiScaler::kCaptureBgr888StrideWords * 4u);
+			for (unsigned x = 0; x < kW; ++x) {
+				const std::uint32_t p = src[y * kW + x];
+				row[x * 3u + 0] = static_cast<std::uint8_t>(p);
+				row[x * 3u + 1] = static_cast<std::uint8_t>(p >> 8);
+				row[x * 3u + 2] = static_cast<std::uint8_t>(p >> 16);
+			}
+		}
+		rig.CommitCapture(0, 1, kW, kH, kCaptureMagicBgr888);
+		std::future<mister::CapturedFrame> f;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &f).ok());
+		const auto got = f.get();
+		assert(got.error.ok() && got.capture_format == "fv24" && got.width == kW && got.height == kH);
+		assert(got.rgb24 == expected_rgb24);
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 } // namespace
 
 int main()
@@ -1905,6 +2063,7 @@ int main()
 	TestWorkerCompactIndex8FrameStripeAndBeam();
 	TestPackedBgr888Capture();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
+	TestQueueFrameCaptureFormatsAndCoalescing();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

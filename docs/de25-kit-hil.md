@@ -13,12 +13,18 @@ One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
 DE25 kits share one physical HDMI capture switch. Capture defaults to J8G
 (`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
-use a non-capture kit (such as CBL or another discovered board) and video stays
-on J8G (Deano, 2026-12-15). Jobs that need video, and jobs that do not declare
-video, go to the kit with HDMI capture and wait for it.
-`de25_pool.py --kit <SHORT>` refuses a video job on any kit without capture.
-Non-video jobs (`--needs-video no`) prefer a free kit without capture so the
-capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
+use a non-capture kit (such as CBL or another discovered board) and physical
+HDMI video stays on J8G (Deano, 2026-12-15). Jobs that need physical HDMI
+capture (`--needs-video yes`, `--needs-video hdmi`, or omitted) go to the kit
+with HDMI capture and wait for it. Non-scanout video jobs can opt into network
+frame capture with `--needs-video network`: every DE25 kit advertises
+`network_video`, so `de25_pool.py` dispatches them to any free DE25 kit
+(preferring non-capture kits first so the HDMI capture kit stays free for
+scanout and HDMI audio) and exports `DE25_VIDEO_MODE=network`.
+`de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
+without capture, while allowing `--needs-video network` and `--needs-video no`.
+Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
+the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
 file next to `de25_pool.py`, moves capture when the physical switch is moved to a
 capture-capable kit; incapable kits (currently `TRWU8CBL` by default due to its

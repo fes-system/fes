@@ -738,6 +738,21 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("poll 1: kit D25: ", stderr)
         self.assertNotIn("poll 1: kit CBL:", stderr)
 
+    def test_de25_network_video_prefers_cbl_and_keeps_menu_on_hdmi(self):
+        from unittest import mock
+        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+        menu = nq.recipes.recipe_for("fes.menu", board="de25-nano")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": menu.core_id, "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
+
 
 if __name__ == "__main__":
     unittest.main()

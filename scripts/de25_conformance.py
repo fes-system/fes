@@ -905,7 +905,42 @@ def pending_interfaces(steps: list[dict], interfaces: list[str], not_applicable:
 
 # ---------------------------------------------------------------- frames
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def png_dimensions(path: Path) -> tuple[int, int] | None:
+    """Return (width, height) from a PNG IHDR header, or None if unavailable."""
+    try:
+        with path.open("rb") as f:
+            hdr = f.read(24)
+    except OSError:
+        return None
+    if len(hdr) < 24 or hdr[:8] != PNG_MAGIC or hdr[12:16] != b"IHDR":
+        return None
+    width, height = struct.unpack(">II", hdr[16:24])
+    return (width, height) if width > 0 and height > 0 else None
+
+
 def grab(video: str, dest: Path) -> bool:
+    if video.startswith(("http://", "https://")):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        for _ in range(6):
+            try:
+                with opener.open(urllib.request.Request(video), timeout=15) as resp:
+                    data = resp.read(16 * 1024 * 1024)
+                if len(data) > 100 and data[:8] == PNG_MAGIC:
+                    tmp.write_bytes(data)
+                    tmp.replace(dest)
+                    return True
+            except (urllib.error.URLError, TimeoutError, OSError):
+                pass
+            time.sleep(1.5)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
     for attempt in range(6):
         cmd = ["timeout", "-k", "5", "25", "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "v4l2"]
         cmd += ["-input_format", "mjpeg"] if attempt % 2 else []
@@ -985,13 +1020,20 @@ def ocr(path: Path) -> str:
     work = path.with_suffix(".ocr")
     work.mkdir(exist_ok=True)
     texts = []
-    for n, filt in enumerate(("format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area")):
+    dims = png_dimensions(path)
+    filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
+    if dims is not None and dims[1] < 500:
+        filters.extend([
+            "scale=iw*2:ih*2:flags=neighbor,format=gray",
+            "scale=iw*2:ih*2:flags=neighbor,format=gray,negate",
+        ])
+    for n, filt in enumerate(filters):
         png = work / f"frame-{n}.png"
         subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
                        stdin=subprocess.DEVNULL, capture_output=True)
         texts.append(tesseract(png, 6))
     raw = rgb(path)
-    width = 1920 if len(raw) >= 1920 * 1080 * 3 else 1280
+    width = dims[0] if dims is not None else (1920 if len(raw) >= 1920 * 1080 * 3 else 1280)
     for top, bottom in text_rows(raw, width):
         png = work / f"row-{top:04d}.png"
         subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf",
@@ -1130,7 +1172,8 @@ def wait_units(host, value: dict, covers: list[str]) -> tuple[bool, str]:
 
 def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: str, out: Path,
         kit: str | None = None, recorder=AudioRecorder, package_id: str = "",
-        not_applicable: dict | None = None, key_gap: float = KEY_GAP) -> dict:
+        not_applicable: dict | None = None, key_gap: float = KEY_GAP,
+        skip_hdmi_audio: bool = False) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -1167,21 +1210,25 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         recorder_started = False
         cleanup_incomplete = False
         if "audio" in expect:
-            try:
-                if not kit:
-                    raise AudioError("no kit audio capture named")
-                evidence = out / f"audio-{index:02d}-{name}"
-                evidence.mkdir()
-                rec = recorder(evidence, kit)
-                rec.start()
-                recorder_started = True
-            except (AudioError, OSError) as exc:
-                rec, ok = None, False
-                cleanup_incomplete = bool(getattr(exc, "audio_cleanup_incomplete", False))
-                if cleanup_incomplete:
-                    detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
-                else:
-                    detail.append(f"audio capture did not start: {exc}")
+            if skip_hdmi_audio:
+                report["skipped_hdmi_audio"] = True
+                detail.append("skipped_hdmi_audio")
+            else:
+                try:
+                    if not kit:
+                        raise AudioError("no kit audio capture named")
+                    evidence = out / f"audio-{index:02d}-{name}"
+                    evidence.mkdir()
+                    rec = recorder(evidence, kit)
+                    rec.start()
+                    recorder_started = True
+                except (AudioError, OSError) as exc:
+                    rec, ok = None, False
+                    cleanup_incomplete = bool(getattr(exc, "audio_cleanup_incomplete", False))
+                    if cleanup_incomplete:
+                        detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
+                    else:
+                        detail.append(f"audio capture did not start: {exc}")
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
@@ -1353,6 +1400,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--spec", type=Path, default=SPEC)
     parser.add_argument("--package-id", default="", help="installed package ID, for {package_id} in cli steps")
     parser.add_argument("--kit", help="kit whose HDMI audio capture the audio steps record (D25)")
+    parser.add_argument("--skip-hdmi-audio", action="store_true",
+                        help="skip HDMI audio capture checks when running with network frame capture")
     args = parser.parse_args(argv)
     entry = load_spec(args.spec)["cores"].get(args.core)
     if not entry:
@@ -1361,7 +1410,8 @@ def main(argv: list[str] | None = None) -> int:
     report = run(args.core, entry["steps"], package_interfaces(args.package),
                  Host(args.api, args.fogcast, args.out), args.video, args.out, kit=args.kit,
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
-                 key_gap=entry.get("key_gap", KEY_GAP))
+                 key_gap=entry.get("key_gap", KEY_GAP),
+                 skip_hdmi_audio=args.skip_hdmi_audio)
     if entry.get("no_media_video"):
         # The smoke's core_video check (a picture with no media) is not
         # applicable, for the stated reason.
