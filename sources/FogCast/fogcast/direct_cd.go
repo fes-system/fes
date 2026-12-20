@@ -10,17 +10,20 @@ import (
 
 func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog.CoreEntry, error) {
 	core, profile, name, bios := "mister.pce", "mister-pce-v1", "MiSTer PC Engine", s.pceCDSystemCard
-	if game.System == protocol.MegaCDPlatform {
+	media := "disc"
+	switch game.System {
+	case protocol.MegaCDPlatform:
 		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
-	}
-	if game.System == protocol.PsxPlatform {
+	case protocol.NeoGeoPlatform:
+		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
 	}
 	if bios == "" {
 		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
-		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
+		!game.RootOnline || !directMediaFile(game) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	if s.corePackages == nil {
@@ -42,13 +45,21 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 		}
 	}
 	if entry.PackageID == "" {
-		return catalog.CoreEntry{}, directCDPackageError("install the " + name + " package to launch this disc")
+		return catalog.CoreEntry{}, directCDPackageError("install the " + name + " package to launch this " + media)
 	}
 	return entry, nil
 }
 
+// directMediaFile is a game file its platform's direct launch reads.
+func directMediaFile(game catalog.Game) bool {
+	if game.System == protocol.NeoGeoPlatform {
+		return catalog.IsNeoGeoCartridge(game.RelativePath)
+	}
+	return catalog.IsPceCDImage(game.RelativePath)
+}
+
 // directCDPackageTakesDisc accepts an application that requires its media,
-// or a MiSTer shell port that streams its files, as the PSX port does.
+// or a MiSTer shell port that streams its files, as the PSX and Neo Geo ports do.
 func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
 	if d.ABI.ID == "fes.mister-shell" {
 		for _, capability := range protocol.DeclaredCoreMediaCapabilities(d) {
@@ -71,22 +82,24 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 		return nil, "", err
 	}
 	root, ok := s.libraryRoot(game.LibraryID)
-	if !ok || !protocol.IsDirectCDPlatform(root.System) || game.System != root.System ||
+	if !ok || !protocol.IsDirectMediaPlatform(root.System) || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
-		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
+		!game.RootOnline || !directMediaFile(game) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	open, bios := catalog.OpenPceCD, s.pceCDSystemCard
-	if game.System == protocol.MegaCDPlatform {
+	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCard, "CD disc"
+	switch game.System {
+	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
-	}
-	if game.System == protocol.PsxPlatform {
+	case protocol.NeoGeoPlatform:
+		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge"
+	case protocol.PsxPlatform:
 		open, bios = catalog.OpenPsxCD, s.psxBIOS
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: "could not prepare CD disc and BIOS", Cause: err}
+			Message: "could not prepare " + what + " and BIOS", Cause: err}
 	}
 	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }

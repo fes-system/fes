@@ -286,6 +286,7 @@ type Service struct {
 	bundledFirmware   []protocol.BundledFirmware
 	pceCDSystemCard   string
 	megaCDBIOS        string
+	neoGeoBIOS        string
 	psxBIOS           string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk

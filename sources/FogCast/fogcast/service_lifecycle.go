@@ -235,6 +235,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		kitHost:                  config.CorePackages.Kit,
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
+		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
 		psxBIOS:                  config.Firmware.PsxBIOS,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
