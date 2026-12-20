@@ -6,12 +6,19 @@ import (
 	"strings"
 )
 
-// LiveMediaRequest arms or identifies a household core-media object for the
-// active session generation. Name is required when a filename is known so
-// admission can reject non-.p/.P tapes; media_id alone is size-gated.
+// LiveMediaRequest arms or identifies a household core-media object for one
+// explicit media unit of the active session generation. Name is required when
+// a filename is known so admission can reject wrong formats for that unit.
 type LiveMediaRequest struct {
+	Unit    *uint8 `json:"unit"`
 	MediaID string `json:"media_id"`
 	Name    string `json:"name,omitempty"`
+}
+
+// LiveMediaClearRequest ejects one explicit media unit of the active session
+// generation.
+type LiveMediaClearRequest struct {
+	Unit *uint8 `json:"unit"`
 }
 
 // LiveMediaCapable reports a session that can change a mid-session .p tape.

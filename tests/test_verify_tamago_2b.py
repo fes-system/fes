@@ -56,7 +56,7 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
                 self._json(401, {"error": {"code": "unauthorized"}})
                 return
             if self.path == "/v1/boot/os":
-                self._json(200, {"active": "tamago", "default": "linux", "next": boot_next, "source": "file"})
+                self._json(200, {"active": "fesos", "default": "linux", "next": boot_next, "source": "file"})
                 return
             if self.path.startswith("/v1/logs"):
                 txt = state["logs"]
@@ -152,7 +152,7 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
                 self._json(200, {"state": "idle"})
                 return
             if self.path == "/v1/boot/os":
-                self._json(200, {"active": "tamago", "default": "linux", "next": "linux", "rebooting": True})
+                self._json(200, {"active": "fesos", "default": "linux", "next": "linux", "rebooting": True})
                 return
             self._json(404, {"error": {"code": "not_found"}})
 
@@ -165,30 +165,30 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
 class VerifyTamago2BTests(unittest.TestCase):
     def test_match_boot_cfg_cleared_accepts_uboot_and_tamago_markers(self) -> None:
         self.assertEqual(
-            v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES dual-boot: cleared one-shot next in FES/BOOT.CFG\n"),
+            v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES dual-boot: cleared one-shot next in FES/BOOT.CFG\n"),
             "uboot",
         )
         self.assertEqual(
-            v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES_NATIVE_BOOT_CFG_CLEARED next=tamago\n"),
+            v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES_NATIVE_BOOT_CFG_CLEARED next=fesos\n"),
             "tamago",
         )
-        self.assertIsNone(v2b.match_boot_cfg_cleared("FES dual-boot: attempting tamago\nFES_NATIVE_AGENT_READY\n"))
+        self.assertIsNone(v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES_NATIVE_AGENT_READY\n"))
 
     def test_boot_markers_accept_uboot_or_tamago_clear(self) -> None:
         markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("e2a51a4f-bae2-4041-a4e4-51f6774d4e45"))
         cfg_rx = re.compile(markers["cfg_cleared"])
         self.assertIsNotNone(cfg_rx.search("FES dual-boot: cleared one-shot next in FES/BOOT.CFG"))
-        self.assertIsNotNone(cfg_rx.search("FES_NATIVE_BOOT_CFG_CLEARED next=tamago"))
-        self.assertIsNone(cfg_rx.search("FES dual-boot: attempting tamago"))
+        self.assertIsNotNone(cfg_rx.search("FES_NATIVE_BOOT_CFG_CLEARED next=fesos"))
+        self.assertIsNone(cfg_rx.search("FES dual-boot: attempting fesos"))
 
     def test_validate_boot_os_and_boot_cfg(self) -> None:
-        ok, _ = v2b.validate_boot_os_cleared({"active": "tamago", "default": "linux", "next": ""})
+        ok, _ = v2b.validate_boot_os_cleared({"active": "fesos", "default": "linux", "next": ""})
         self.assertTrue(ok)
-        self.assertFalse(v2b.validate_boot_os_cleared({"active": "tamago", "next": "tamago"})[0])
+        self.assertFalse(v2b.validate_boot_os_cleared({"active": "fesos", "next": "fesos"})[0])
         self.assertFalse(v2b.validate_boot_os_cleared({"active": "linux", "next": ""})[0])
 
         self.assertTrue(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\nnext=\n")[0])
-        self.assertFalse(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\nnext=tamago\n")[0])
+        self.assertFalse(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\nnext=fesos\n")[0])
         self.assertFalse(v2b.validate_boot_cfg_next_cleared("format=1\ndefault=linux\n")[0])
 
     def test_parse_agent_base_url(self) -> None:
@@ -300,8 +300,8 @@ class VerifyTamago2BTests(unittest.TestCase):
             srv.server_close()
             thread.join(timeout=2)
 
-        # Still fails if GET /v1/boot/os reports uncleared next="tamago".
-        srv_bad, thread_bad, token_bad, _ = _mock_tamago_server(boot_next="tamago")
+        # Still fails if GET /v1/boot/os reports uncleared next="fesos".
+        srv_bad, thread_bad, token_bad, _ = _mock_tamago_server(boot_next="fesos")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)

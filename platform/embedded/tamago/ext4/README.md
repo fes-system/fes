@@ -1,6 +1,6 @@
 # ext4 Driver (`ext4/`)
 
-Pure-Go ext4 filesystem reader and opt-in writer over `block.Device` for bare-metal TamaGo.
+Pure-Go ext4 filesystem reader and opt-in writer over `block.Device` for bare-metal FesOS.
 Used on DE25-Nano dual-boot SD cards for Linux-managed `FESDATA3` (`mmcblk0p3`) partitions.
 
 - **Read-only by default**: `Options{Writable: false}` wraps the underlying block device in a

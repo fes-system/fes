@@ -37,6 +37,8 @@ const (
 	prShellPc386GuestRamBytes  = uint64(32 << 20)
 	prShellPc386VramOffset     = uint64(0x00800000)
 	prShellPc386VramBytes      = uint64(256 << 10)
+	prShellPc386MpuCtlOffset   = uint64(cg.FesPc386Mpu401WindowOffset)
+	prShellPc386MpuCtlBytes    = uint64(cg.FesPc386Mpu401ControlBytes)
 	prShellZeroChunkBytes      = uint64(4 << 20)
 	prShellDefaultWinBase      = uint64(0xa0000000)
 	prShellDefaultWinSpan      = uint64(256 << 20)
@@ -106,6 +108,49 @@ func (p *prFirmwarePort) Write32(off, value uint32) error {
 	p.writes++
 	store32(uintptr(prShellBridgeBase), value)
 	return nil
+}
+
+// WithMenuAudioBatch holds the mapper lock across offsets 0x00..0x0f for a
+// bounded 48 kHz stereo MENU audio FIFO burst.
+func (m prShellMMIO) WithMenuAudioBatch(send func(prshell.BridgeMMIO) error) error {
+	if m.base != prShellBridgeBase || send == nil {
+		return errors.New("DE25: invalid PR menu audio batch")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, m.base, 16, func() error {
+		port := &prMenuAudioPort{active: true}
+		defer func() { port.active = false }()
+		return send(port)
+	})
+}
+
+type prMenuAudioPort struct {
+	active  bool
+	cleared bool
+	writes  int
+}
+
+func (p *prMenuAudioPort) Read32(off uint32) (uint32, error) {
+	if !p.active || off != 0x0c {
+		return 0, errors.New("DE25: invalid PR menu audio batch read")
+	}
+	return load32(uintptr(prShellBridgeBase) + uintptr(off)), nil
+}
+
+func (p *prMenuAudioPort) Write32(off, value uint32) error {
+	if !p.active {
+		return errors.New("DE25: invalid PR menu audio batch write")
+	}
+	if off == 0x08 && value == 0x01 && !p.cleared {
+		p.cleared = true
+		store32(uintptr(prShellBridgeBase)+0x08, 0x01)
+		return nil
+	}
+	if off == 0x0c && p.writes < 2048 {
+		p.writes++
+		store32(uintptr(prShellBridgeBase)+0x0c, value)
+		return nil
+	}
+	return errors.New("DE25: invalid PR menu audio batch write")
 }
 
 // PRShellScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint
@@ -334,8 +379,9 @@ func (b *PRShellHPSWindowBackend) Open(_ context.Context, _ [4]uint32) error {
 	return nil
 }
 
-// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (32 MiB at 0x04000000) and
-// VRAM (256 KiB at 0x00800000) inside the HPS DDR window, matching Linux.
+// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (32 MiB at 0x04000000),
+// VRAM (256 KiB at 0x00800000), and the MPU-401 control page (4 KiB at 0x02500000)
+// inside the HPS DDR window, matching Linux.
 func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) error {
 	b.mu.Lock()
 	win := b.win
@@ -353,6 +399,7 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 	}{
 		{prShellPc386GuestRamOffset, prShellPc386GuestRamBytes},
 		{prShellPc386VramOffset, prShellPc386VramBytes},
+		{prShellPc386MpuCtlOffset, prShellPc386MpuCtlBytes},
 	}
 	for _, r := range regions {
 		for at := uint64(0); at < r.bytes; at += prShellZeroChunkBytes {

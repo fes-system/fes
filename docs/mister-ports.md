@@ -74,15 +74,17 @@ not listed there.
 | `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
 | `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
 | `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `held-back` |
-| `mister.gba` | `fes-system/GBA_MiSTer` | `663369a828c21b49ace378564725706050ce5b76` | `held-back` |
+| `mister.gba` | `fes-system/GBA_MiSTer` | `fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b` | `v2` |
+| `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
 `[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
-threads. There is no `mister.psx` or `mister.neogeo` pin. Runtime and
-FogCast can launch PSX discs and Neo Geo `.neo` cartridges when those
-packages are installed
+threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+when that package is installed
 ([core package library](../sources/FogCast/docs/core-package-library.md));
-those cores are not in the pin registry today.
+PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
+only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
+FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at

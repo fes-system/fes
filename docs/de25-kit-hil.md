@@ -23,7 +23,10 @@ it. Non-scanout video jobs can opt into network frame capture with
 `--needs-video network`: every DE25 kit advertises `network_video`, so
 `de25_pool.py` dispatches them to any free DE25 kit (preferring non-capture
 kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
-exports `DE25_VIDEO_MODE=network`.
+exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
+(`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
+`fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
+kits without physical HDMI capture.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
@@ -38,7 +41,7 @@ is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 MS2109 device.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.
@@ -47,7 +50,7 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-the DE25 image, or bare-metal TamaGo. Video jobs default to J8G and wait for
+the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
 `D25`). Runners that still hard-code J8G are a follow-up; until they take a

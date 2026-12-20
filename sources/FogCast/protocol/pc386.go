@@ -502,15 +502,18 @@ func (d StagedDisk) Valid() bool {
 // LibraryMachineBinding keys the staged disks and any machine settings
 // to the same game. A fixed-profile AT uses just the hard disk binding.
 type LibraryMachineBinding struct {
-	GameID   string
-	Disk     *StagedDisk
-	Floppies []StagedFloppy
-	CD       *StagedCD
+	GameID      string
+	Disk        *StagedDisk
+	Floppies    []StagedFloppy
+	CD          *StagedCD
+	MidiEnabled *bool
+	SoundFont   *StagedSoundFont
 }
 
 func (b LibraryMachineBinding) Valid() bool {
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
-		(b.CD != nil && !b.CD.Valid()) {
+		(b.CD != nil && !b.CD.Valid()) || (b.SoundFont != nil && !b.SoundFont.Valid()) ||
+		(b.SoundFont != nil && b.MidiEnabled != nil && !*b.MidiEnabled) {
 		return false
 	}
 	for i, f := range b.Floppies {
@@ -535,26 +538,42 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	if b.CD != nil {
 		h.Set(CDImageHeader, b.CD.header())
 	}
+	if b.MidiEnabled != nil {
+		if *b.MidiEnabled {
+			h.Set(MidiEnabledHeader, "true")
+		} else {
+			h.Set(MidiEnabledHeader, "false")
+		}
+	}
+	if b.SoundFont != nil {
+		h.Set(SoundFontHeader, b.SoundFont.SHA256)
+	}
 }
 
 // LibraryMachineHeaders reads an optional binding. It returns nil and true
 // when the request carries none; a partial or invalid binding is false.
-// Disk.Size, each floppy's Size, and CD.Size are left zero for the kit to fill from
-// its staged files.
+// Disk.Size, each floppy's Size, CD.Size, and SoundFont.Size are left zero for
+// the kit to fill from its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
 	cds := h.Values(CDImageHeader)
-	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 {
+	midiVals := h.Values(MidiEnabledHeader)
+	soundFonts := h.Values(SoundFontHeader)
+	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 && len(midiVals) == 0 && len(soundFonts) == 0 {
 		return nil, true
 	}
-	if len(floppies) > 2 || len(cds) > 1 {
+	if len(floppies) > 2 || len(cds) > 1 || len(soundFonts) > 1 {
+		return nil, false
+	}
+	midiEnabled, midiOK := parseMidiEnabledHeader(h)
+	if !midiOK {
 		return nil, false
 	}
 	if len(games) != 1 || !ValidMediaGameID(games[0]) || len(images) != len(geometries) || len(images) > 1 {
 		return nil, false
 	}
-	binding := &LibraryMachineBinding{GameID: games[0]}
+	binding := &LibraryMachineBinding{GameID: games[0], MidiEnabled: midiEnabled}
 	if len(images) == 1 {
 		geometry, ok := ParseDiskGeometry(geometries[0])
 		if !ok || ValidateDigest(images[0]) != nil {
@@ -575,6 +594,12 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 			return nil, false
 		}
 		binding.CD = &cd
+	}
+	if len(soundFonts) == 1 {
+		if ValidateDigest(soundFonts[0]) != nil || (midiEnabled != nil && !*midiEnabled) {
+			return nil, false
+		}
+		binding.SoundFont = &StagedSoundFont{SHA256: soundFonts[0]}
 	}
 	return binding, true
 }

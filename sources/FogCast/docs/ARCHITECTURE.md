@@ -4,7 +4,7 @@
 
 FogCast owns the user interfaces, game library, launch composition, network
 APIs, and target agent on Linux kits (and supplies the portable `ui/tenfoot`
-and `corepackage` packages reused by the Linux-free TamaGo base under
+and `corepackage` packages reused by the Linux-free FesOS base under
 `platform/embedded/`). Physical FPGA transitions stay in `libmister-runtime`.
 
 ```mermaid
@@ -146,7 +146,7 @@ installed local-core inventory from the injected backend's
 input socket. Calling `App.SetNativeSessionDisplay(true, pictureFn)` enables
 kit session-display transitions (`POST /api/v1/session/display` for TV Surround
 and focused in-core Hardware Room / Settings overlays) without a Linux
-`*gfx.MenuDisplay`: on DE25 TamaGo, `ProgramBackend` delegates
+`*gfx.MenuDisplay`: on DE25 FesOS, `ProgramBackend` delegates
 `POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
 either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
 (reporting the runtime's native picture bounds) or, when a `CpuHdmiWorker` is
@@ -310,7 +310,7 @@ overlay readers cannot mutate retained state; copied receipt selections cannot
 change it either. This does not change filesystem staging, native package
 formats, physical runtime admission or initial-media delivery.
 
-On TamaGo, the software renderer yields between groups of four raster rows
+On FesOS, the software renderer yields between groups of four raster rows
 and splits whole-frame copies into 32 KiB chunks. The ramfb presenter also
 yields every four scanout rows. These cooperative checkpoints let network and
 timer goroutines progress during rendering; they do not change pixel
@@ -894,7 +894,7 @@ an image whose Tenfoot does not come up is not confirmed and the bootstrap
 falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
 
-On a DE25 TamaGo kit there is no kit host or catalog manager. The kit
+On a DE25 FesOS kit there is no kit host or catalog manager. The kit
 firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
 sets its own `OSImageService` with `App.SetOSImageService`, reads the
 channel with `App.UpdateChannel` (restored from the saved preferences by
@@ -904,7 +904,7 @@ channel with `App.UpdateChannel` (restored from the saved preferences by
 `FetchOSImagePayload` (the FIT is held in memory) and installs through the
 kit's `FES/UPLOAD.BIN` trial. Opening Settings > Updates refreshes the
 System image row whether or not a catalog service is set, so the row also
-works on TamaGo.
+works on FesOS.
 
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
@@ -1113,7 +1113,7 @@ body, non-hostless kit lease ownership, no active appliance-update exclusion,
 and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
 before running the guarded reboot command. `targetclient.Client.RebootKit`
 automatically acquires the kit lease when the kit is idle and refuses if
-another session holds the lease. Bare-metal TamaGo kits do not run SSH or the
+another session holds the lease. Bare-metal FesOS kits do not run SSH or the
 full native agent; OS-switch reboots there use `POST /v1/boot/os`.
 
 ## FPGA product admission
@@ -1559,19 +1559,23 @@ TR-DOS, or through the +3 menu's Loader), and gives a TR-DOS disk without a
 13) validates the size and source offline. Writable ST initial disks are
 restored and inserted before CPU release; other home computers program the
 package and then insert their selected medium into unit 0. A failed insertion
-is a failed launch and follows existing library-slot Stop/recovery. The same session accepts later swaps:
-`POST /api/v1/session/live-media` with a `.dsk`/`.do`, `.d64` or `.st` name inserts a
-household disk, and `…/live-media/clear` ejects the unit-0 medium the active
-generation declares (Apple II floppy, C64 disk, Atari ST floppy, Spectrum tape, or ZX81 tape). `.p` names
-insert `fes.media.zx81-tape` when that unit is active, and otherwise keep the
-legacy ZX81 blob path. A `.tzx`, `.tap`, `.pzx`, `.csw`, `.z80`, `.sna` or
-`.szx` name, or no name, inserts the Spectrum cassette on unit 0. A `.trd`
-or `.scl` name inserts the TR-DOS disk on unit 1, and a `.dsk` name the +3
-disk there when the package has a +3 drive. Clear does not eject the Spectrum
-disk, and neither does `fogcast eject-disk`; a live insert replaces it.
-Library disk inserts retain the confirmed session filename on failures before
-target dispatch. After dispatch, the target's `no_change` result determines
-whether the host can retain that filename.
+is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
+(`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
+`protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+`POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
+and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
+dispatch is driven solely by the runtime's observed interface for that unit (or
+legacy unit 0 `fes.media.blob`); extension-based cross-unit routing and the
+fixed eject order are removed, so file extensions only select the admitted
+format or converter within the addressed unit's interface. `live-media/clear`
+ejects that explicit unit (including Spectrum disk unit 1 and pc386 floppies
+A:/B:), and refuses fixed ATA hard disks (unit 0) with `no_change:true`. The
+CLI `fogcast eject-disk` targets unit 1 on a Spectrum with a disk drive and
+unit 0 on single-disk home computers.
+`sessionCoordinator` tracks confirmed live media filenames per unit so
+inserting or ejecting unit 1 does not overwrite or clear unit 0's `media_name`.
+
 The CLI equivalents are `fogcast change-disk MEDIA_ID_OR_DISK_PATH` and
 `fogcast eject-disk` for a disk, and `fogcast change-cassette` and
 `fogcast eject-cassette` for a Spectrum tape. `fogcast change-disk` also
@@ -2603,7 +2607,7 @@ on FAT outside every rootfs. Replacing the system image does not wipe
 
 When leftover card capacity has already been formatted as partition 3 with
 label `FESDATA3`, agent startup bind-mounts that ext4 volume over
-`/media/fat/fogcast/{cache,saves,core-data,launcher-cache,evidence,disk-images}`
+`/media/fat/fogcast/{cache,saves,core-data,launcher-cache,evidence,disk-images,soundfonts}`
 and `/media/fat/games`. Existing FAT files in these trees are copied onto p3 only
 when the p3 destination is absent; each copied file is published only after a
 complete same-directory temporary has been written and closed, and existing
@@ -2690,10 +2694,10 @@ keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
 of the Ethernet MAC) to an atomic value, and every room reads it through
 `rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
-wire status and MAC from Linux network state; bare-metal TamaGo
+wire status and MAC from Linux network state; bare-metal FesOS
 (`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
 runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
-hooks backed by the active TamaGo network interface. `stdlib/families.lua`'s header
+hooks backed by the active FesOS network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
 Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
 the name identifies the board rather than its setup. Off a kit's own display
@@ -3701,11 +3705,11 @@ listeners.
 ### Kit games page
 
 A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
-the bare-metal DE25 TamaGo runtime (`platform/embedded/tamago/contentpage`,
+the bare-metal DE25 FesOS runtime (`platform/embedded/tamago/contentpage`,
 wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
 (`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
-and constants used by both `internal/hostapi/content_page.go` and TamaGo).
+and constants used by both `internal/hostapi/content_page.go` and FesOS).
 On Linux, `-content-listen` is refused outside kit mode; if the port cannot be
 bound the host runs on without the page. The page is for a game console on a
 home network, so its protection is proportionate: a six-digit PIN from
@@ -3714,7 +3718,7 @@ session cookie, and every API call must also carry the `X-FES-Content: 1`
 header, which a cross-site form or link cannot send. Wrong PINs are answered
 after a one-second delay, one at a time, and ten wrong PINs replace the PIN.
 There is no TLS and no account. On Linux, the kit's screen reads the PIN and
-port from loopback `GET /api/v1/content-page`; on bare-metal TamaGo, in-process
+port from loopback `GET /api/v1/content-page`; on bare-metal FesOS, in-process
 Tenfoot reads `ProgramBackend`'s `GET /api/v1/content-page` and external tools
 with the bearer token can query the target agent's authenticated
 `GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
@@ -3726,7 +3730,7 @@ games in library folders with their file sizes), `PUT /api/upload`
 (`system` and `name`, optional `replace=1`; or `game` and `name` to replace
 that game's file in place, same extension, so its id, favourite and play
 history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
-`POST /api/cleanup` (unused-media cleanup). On bare-metal TamaGo with a
+`POST /api/cleanup` (unused-media cleanup). On bare-metal FesOS with a
 writable `FESDATA3` ext4 volume, the same API routes stream uploads in 256 KiB
 chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
@@ -5872,16 +5876,16 @@ when their size and SHA-256 match the recorded entry. Tenfoot passes it as
 blob digest, `image.core_icon(core_id, digest)` decodes the stored file (a
 handle per digest; a missing file is retried after 5 seconds), and
 `stdlib/families.lua` draws a family's first catalog icon, falling back to
-its embedded art and then its mark. TamaGo has no catalog client, so it has
+its embedded art and then its mark. FesOS has no catalog client, so it has
 no icons and draws embedded art or marks.
 
-TamaGo has no catalog client. Its host stages the entries instead:
+FesOS has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
 index and writes the matched entries of the offered cores
 (`corecatalog.CoreRecord`, encoded by `corecatalog.EncodeCoreRecords`, at
 most 64 KiB) to `FES/COREINFO.JSN` beside them. The launcher reads that file
 at startup and hands it to `App.SetCoreRecords`, which keeps a read-only
-`coreinfo.FromRecords` store, so a TamaGo Home presents those cores exactly
+`coreinfo.FromRecords` store, so a FesOS Home presents those cores exactly
 as a Linux kit does. A core with no record, including one installed later,
 is held back like a sideloaded one. stage-installer writes no file when the
 index names none of the offered cores, so that card keeps listing every core.
@@ -5889,14 +5893,14 @@ index names none of the offered cores, so that card keeps listing every core.
 Release scope comes from these entries (`coreinfo.Store.Released`): Home,
 recents, the core library and rooms opened without Show all cores list a core
 only when its saved entry says `v1` or `v2`. A core with no entry is held
-back. A Tenfoot with no catalog store (no preferences directory, or a TamaGo
+back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
 card staged with no core records) lists every core.
 
 Names come from the same entries (see above). So does the ZX81 setup family
 picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
-`standing`. With no entries (nothing installed from a catalog, or a TamaGo
+`standing`. With no entries (nothing installed from a catalog, or a FesOS
 card with no core records) the picker lists no models; there is no core-id
 fallback. The host's hardware room lists a machine whose installed package
 declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
@@ -5922,7 +5926,7 @@ Firmware lists one row per family from the same entries
 `media_profile.firmware_file`, grouped by `family_id` and labelled with its
 `presentation.family_label`, in presentation order, filtered by release scope
 like Home unless Show all cores is on. With no entries carrying
-`firmware_file` (a kit whose catalog has not published it yet, a TamaGo card
+`firmware_file` (a kit whose catalog has not published it yet, a FesOS card
 with no core records, or
 nothing installed from a catalog) the section lists no families and says no
 systems need firmware files.
@@ -5939,7 +5943,7 @@ preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
 archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
 (`software.InspectBundle`), and OS images in a single pass before signing,
 where `os-image` writes an `fes.os-image` descriptor (`corecatalog.OSImageDescriptor`,
-ADR 0012) from a Linux release directory or a TamaGo dual-boot FIT and
+ADR 0012) from a Linux release directory or a FesOS dual-boot FIT and
 `publish` stages its payload blob, fills the payload URL and lists the
 descriptor blob in `os_images`, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
 pool across generations, and serialize atomic generation-directory symlink
@@ -6085,7 +6089,7 @@ a kernel VFS mount resolve persisted custom theme IDs identically.
 `.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`). On bare-metal DE25 TamaGo, `nativefabric.ReadProgramStartup`
+options alongside `example.home`). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
 preloads bounded shared-SD assets into RAM while the card is owned:
 
 - **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.
@@ -6118,7 +6122,7 @@ path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
 `GET /api/v1/library/releases`. `catalog.Store.GameReleases` returns
 non-machine title releases when any exist for `game_key`, and falls back to
 bare-machine core entries only when no non-machine releases match (matching
-TamaGo's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
+FesOS's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
 returned by `library.window{by_game = true}` still resolves as Ready in Home
 and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
@@ -6173,7 +6177,7 @@ bundles are rejected ("manifest format 1 is no longer accepted"); the
 `control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. The store checks `static_shell` against `build-inputs.json` and
 refuses a `control_build_id` that does not match it. Bundles sealed in format 1
 must be rebuilt with the current producer and re-signed, and a previously
-selected format 1 bundle will not resolve. TamaGo `prshell` and libmister-runtime
+selected format 1 bundle will not resolve. FesOS `prshell` and libmister-runtime
 `OpenDe25HdmiPrShellBundle` apply the same rule.
 
 Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
@@ -6276,3 +6280,34 @@ worker (after quiescing any active CD-DA stream) before altering mailbox media s
 `.iso` images and canonical `FESCD01` containers built from single- or multi-file
 `.cue`/`.bin` sheets are admitted uniformly across CLI import, catalog validation,
 launch staging, and live disc swaps.
+
+### PC386 MPU-401 General MIDI synthesizer
+
+`pc386` cores declaring `fes.pc386.machine` `1.0` pair the MPU-401 hardware
+transport with a software General MIDI synthesizer (`TsfMpu401Sink`, backed by
+vendored MIT-licensed TinySoundFont) inside `mister-runtime`:
+
+```text
+tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, default On)
+  -> hostclient / internal/hostapi (GET/PUT /api/v1/settings/midi, serialized async updates)
+  -> fogcast.Service ([midi] soundfont, enabled=true default in fogcast.toml; mtime+size+SHA-256 cache)
+  -> targetclient (X-FogCast-Midi-Enabled, X-FogCast-SoundFont headers on launch;
+       POST /v1/library/soundfonts/probe & /v1/library/soundfonts)
+  -> internal/httpapi + internal/misterruntime (stages RIFF/sfbk <sha256>.sf2 into /media/fat/fogcast/soundfonts,
+       bound from FESDATA3 ext4 p3 via appliancedata.DefaultBindNames; LRU cap of 4 host-staged digests,
+       never evicting default.sf2 or user-placed .sf2 files)
+  -> mister-runtime (load_library_core optional "midi" object -> PreparePc386Midi validates/loads explicit
+       SoundFont during admission before core replacement -> TsfMpu401Sink renders 48 kHz stereo -3 dB PCM,
+       32-voice cap, ch 10 drum bank 128, GM/GS/XG SysEx resets)
+```
+
+No SoundFont binary is bundled in the repository or OS image. When `[midi]`
+`soundfont` is empty, `mister-runtime` auto-discovers
+`/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
+`*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,
+it logs the error and falls back silently to a no-audio sink. An explicitly
+configured `soundfont_path` fails closed during `PreparePc386Midi` admission
+before quiescing or reprogramming any running core. Hardware validation status:
+unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
+software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
+`DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).

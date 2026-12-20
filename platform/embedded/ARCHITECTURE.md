@@ -14,7 +14,7 @@ lifecycle, and QEMU vs DE25-Nano board split.
 
 On DE25-Nano, no Linux kernel, libc, or dynamic loader runs on the target.
 Four components hand off control down the ARMv8 exception levels until a single
-static AArch64 TamaGo ELF owns EL1 while contained TF-A (BL31) owns EL3
+static AArch64 FesOS ELF owns EL1 while contained TF-A (BL31) owns EL3
 hardware containment:
 
 ```mermaid
@@ -23,7 +23,7 @@ flowchart TD
   QSPI["HPS-first SOF + SPL\n(nano/hps_boot.py, spl_cold.c)"]
   UBOOT["Dedicated U-Boot\n(fesboot, uboot.c, --native-autoboot)"]
   ENTRY["AArch64 Entry Stub at EL2\n(entry/: 22-page ID map, gzip ELF decode -> EL1)"]
-  EL1["TamaGo Static ELF at EL1\n(cmd/fpgaload on DE25-Nano | cmd/tenfoot on QEMU)"]
+  EL1["FesOS Static ELF at EL1\n(cmd/fpgaload on DE25-Nano | cmd/tenfoot on QEMU)"]
   EL3["Contained TF-A BL31 at EL3\n(firmware/: SDM, bridges, SD/USB/MAC/tape SMCs)"]
   FPGA["Agilex 5 FPGA Fabric\n(MENU scanout shell <-> Core shell)"]
 
@@ -42,7 +42,7 @@ flowchart TD
   mutates bridge resets, SMMU rules, SDM mailboxes, or peripheral clock/reset
   grants directly. Every transition crosses a synchronous SMC boundary.
 - **EL2 (`entry/`) is a disposable, allocation-free loader.** It checks EL2
-  preconditions, inflates the gzip-compressed TamaGo ELF into verified Go RAM,
+  preconditions, inflates the gzip-compressed FesOS ELF into verified Go RAM,
   restores EL2 controls, and enters EL1 with MMU off and caches clean.
 - **EL1 (`tamago/`) runs the entire appliance runtime in one Go binary** on a
   single core with cooperative scheduling, ARM GICv3 interrupts, and `WFI` idle.
@@ -286,7 +286,7 @@ into both `firmware/generated/` (C) and `tamago/embeddedcontrol/generated/` (Go)
 
 ## 6. Interrupt & Idle Model
 
-TamaGo runs single-core cooperative Go with no asynchronous goroutine
+FesOS runs single-core cooperative Go with no asynchronous goroutine
 preemption. Programs can run polled, or call `GIC().Init()` + `EnableIdle()`
 to sleep in `WFI` between timer ticks (EL1 physical timer PPI 30) and device
 SPI wakeups. Both `cmd/tenfoot` and DE25-Nano `cmd/fpgaload` enable GICv3 +
@@ -337,4 +337,4 @@ Every subsystem in `platform/embedded/` obeys four consistent rules:
 | `platform/embedded/firmware/` | Contained EL3 TF-A BL31 patches, SiP services, master stop/drain, C/RTL verifiers | [firmware/README.md](firmware/README.md) |
 | `platform/embedded/nano/` | Host-side matched boot-chain builders, SD/QSPI image assemblers, recovery, JTAG gate & trace observers | [nano/README.md](nano/README.md), [nano/launcher.md](nano/launcher.md) |
 | `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [tamago/runtimeadmission/README.md](tamago/runtimeadmission/README.md) |
-| `platform/embedded/tamago/` | TamaGo Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [tamago/README.md](tamago/README.md) |
+| `platform/embedded/tamago/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [tamago/README.md](tamago/README.md) |

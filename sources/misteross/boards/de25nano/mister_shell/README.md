@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.4)
+# DE25 MiSTer shell (`fes.mister-shell` 1.6)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -27,9 +27,28 @@ records why ports are forks behind one versioned shell. The contract is
 - **Transport.** `fes_mister_transport.v` is the HPS's MMIO view at the
   board's computer offset (0x10300). It has ID, VERSION, CONTROL (RUN holds
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
-  registers, FAULT, PICTURE and UART. A GPO write while one is in flight is
-  dropped and recorded in FAULT, so the host polls `GPO_BUSY` first. Nothing
-  here can hold the bus.
+  registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
+  A GPO write while one is in flight is dropped and recorded in FAULT, so
+  the host polls `GPO_BUSY` first. Nothing here can hold the bus.
+- **File data burst (1.6).** Over GP each 16-bit word of a file costs the
+  host four GPO writes and two waits for the core's ack to cross back, about
+  0.4 MB/s. [`fes_mister_file_burst.v`](fes_mister_file_burst.v) moves the
+  handshake into the fabric instead. After sending the `0x54`
+  (`FIO_FILE_TX_DAT`) command word over GP, with the file target still
+  selected and its strobe low, the host writes the data words two at a time
+  (FILE_DATA, the first in bits 15:0) into one of two 1024-word banks in
+  M20K, then FILE_COMMIT with the bank's word count. The commit crosses to
+  the core's `clk_sys` as a toggle, and the core side strobes each word into
+  `hps_io` exactly as the host would: `io_din`, `io_clk` high until `io_ack`,
+  low until it falls. `io_wait` (the core's `ioctl_wait`) holds each strobe
+  as it holds the host's, so no core changes. One bank fills while the
+  other drains. STATUS `FILE_READY` says the bank being filled is free and
+  `FILE_BUSY` that a committed bank has not drained; the host waits for
+  `FILE_BUSY` to clear before it touches GPO again. A FILE_DATA or
+  FILE_COMMIT the shell cannot take (no free bank, a full bank, a count of
+  zero or past the words written) changes nothing and sets FAULT bit 4. A
+  word costs about seven core clocks, so the host's MMIO writes set the
+  pace. `sim.py --file` is its bench.
 - **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
   native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
   2-bank M20K line buffer) and streams lines in `machine_clk` into
@@ -151,6 +170,15 @@ A port must meet all of these:
   50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
+  The DE25 has one IOPLL location that drives another over the dedicated
+  cascade path, and the GHRD's own PLL holds it, so a cascade's first stage
+  runs at twice the second's reference and `mid_div` halves it onto the core
+  clock network, as for an HVIO first stage below. The second stage is an
+  HVIO IOPLL too: with `permit_cal` it has no placement that takes a core
+  reference (PSX), so it leaves configuration uncalibrated, and
+  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets and
+  recalibrates it once the first has locked, holding `locked` until then.
+  PSX's 1x/2x/3x clocks come to 1.1 ppm.
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
@@ -171,8 +199,27 @@ A port must meet all of these:
   stage uses normal compensation and the HVIO IOPLL direct, which keeps the
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
-  refused.
-  These wrapper renames are the only edits the shell makes to a port's
+  refused. A port whose IOPLLs would not all fit with that first stage writes
+  `"first_stage": false` in the object form of its profiles file and keeps one
+  HVIO IOPLL on `CLK_50M`: PSX's cascade already takes the IOPLLs the core
+  clock network can feed, and its video clock comes to -167 ppm (NTSC) and
+  +32 ppm (PAL).
+- A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
+  `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
+  renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own
+  (`fes_mister_core_pll2_s1`, `_s2`, `_hvio`), so a core can retune one clock
+  without stopping the others: PSX retunes its video clock between NTSC
+  (53.693175 MHz), PAL (53.203425 MHz) and fast forward (85 MHz) while its
+  CPU clocks run on. One of `pll` and `pll2` at most has reconfig ports, and
+  the core's one `pll_cfg` retunes it; `fes/pll_reconfig_profiles.json` and
+  `--reconfig-profiles` describe that module's settings. `--pll-mode` and the
+  SDRAM table's `controller_clock` refer to `pll`. `build.py plan` prints
+  each module's plan. The shell's SDC makes `pll`'s and `pll2`'s clocks
+  asynchronous groups, as upstream's separate oscillators are: each crossing
+  between them is then a CDC finding that the shell's or the port's reviewed
+  table must name. The link takes the core's `VGA_VS` (on `CLK_VIDEO`, a
+  `pll2` clock in such a core) through its own synchroniser.
+- These wrapper renames are the only edits the shell makes to a port's
   source.
 - A core that drives `SDRAM_*` forwards `SDRAM_CLK`
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
@@ -213,7 +260,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.4 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.6 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
@@ -223,6 +270,15 @@ The shared FIFO reset derivation refuses any other parent, so an RTL or Qsys
 change that moves it needs a new review.
 
 ## Bench
+
+`sim.py --file` puts the transport, GP crossing, file burst and HPS link in
+front of the shell's `hps_io` (`sim/file_bench.v`, `sim/file_tb.cpp`), WIDE
+and 8-bit, with the core's clock at 21.48, 96 and 142.9 MHz against the
+transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
+them, a word a GP handshake and by burst, while the core's `ioctl_wait`
+stalls at random; every word must reach `ioctl_*` in order at the addresses
+`hps_io` counts. It also checks each burst refusal and that both banks wait
+until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It
 drives the host side the way the runtime does and checks the magic, the
@@ -254,4 +310,6 @@ core in reset, reads the magic and the CONF_STR, and sets status bit 0.
 Start sets RUN and clears that bit. Quiesce clears RUN. While the core
 runs, the runtime drains the UART register every 20 ms and emits each line
 as an `fpga` `core.uart` diagnostic event (`/run/mister-runtime.events.json`).
-The shell's session display, file I/O and OSD menus are not driven yet.
+On an image of 1.6 or later, the data words of each `0x54` file command
+go through the file burst; on an older image, a word a GP handshake. The
+shell's OSD menus are not driven yet.

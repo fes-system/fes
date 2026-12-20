@@ -1,12 +1,12 @@
 # Project map
 
-FES means Fogger Expandable System. It is the parent integration repository:
+FES means FPGA Emulation System. It is the parent integration repository:
 its first-party modules share one Git repository, with common build and
 validation commands. Source paths remain under `sources/` while module
 ownership stays explicit.
 
 The live tree is [fes-system/fes](https://github.com/fes-system/fes).
-**DE25-Nano** is the primary board; bare-metal TamaGo is the intended primary
+**DE25-Nano** is the primary board; bare-metal FesOS is the intended primary
 DE25 OS and DE25 Linux is the backup
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). **DE10-Nano**
 remains supported. Native core families are moving to
@@ -23,7 +23,7 @@ MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
 | libmister-runtime | Kit ARM CPU | Local hardware lifecycle, FPGA programming, media/input delivery and return to idle | [README](../sources/libmister-runtime/README.md), [architecture](../sources/libmister-runtime/ARCHITECTURE.md) |
 | misteross | Development/build machine | FPGA sources, simulation, compilation and RBF bundle export. OSS place-and-route experiments and described cores are different jobs | [README](../sources/misteross/README.md), [OSS experiments](../sources/misteross/docs/oss-pnr.md), [cores](../sources/misteross/docs/cores.md) |
 | mister-packages | Development/build machine | Shared board/register/system definitions and C++/Go generation | [README](../sources/mister-packages/README.md), [definitions](../sources/mister-packages/packages) |
-| TamaGo / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
+| FesOS / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
 | Native core families | Family repositories, assembled into misteross | One family's RTL, simulations, producers, locks and recipes | [Native core repositories](native-core-repos.md) |
 | MiSTer ports | `fes-system/<Core>_MiSTer` forks | Port metadata, licence scan and Quartus Pro builds against the DE25 MiSTer shell | [MiSTer ports](mister-ports.md) |
 
@@ -76,9 +76,9 @@ and pinned ports can actually be built.
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap
 software and MENU from selected bytes for DE10 ARMv7 or DE25 AArch64. The
 [kit software workflow](kit-software-releases.md) updates Linux target software,
-including Tenfoot, independently of the base OS. The [DE25 TamaGo base](../platform/embedded/README.md)
+including Tenfoot, independently of the base OS. The [DE25 FesOS base](../platform/embedded/README.md)
 builds Tenfoot into the primary DE25 bare-metal application; DE25 Linux is
-the backup path. TamaGo image builds still require
+the backup path. FesOS image builds still require
 `FES_EXPERIMENTAL_DE25_EMBEDDED=1`.
 
 mister-packages definitions generate checked-in consumers used by the runtime
@@ -111,7 +111,7 @@ lists that family under `families`. No native family repository is pinned in
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | TamaGo image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; Linux remains the backup |
+| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | FesOS image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; Linux remains the backup |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |

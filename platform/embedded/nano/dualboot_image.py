@@ -404,7 +404,7 @@ def resolve_boot_splash(orig_by_cf, *, boot_splash=None, no_boot_splash=False):
 
 
 def canonical_boot_cfg(default_os):
-    if default_os not in ("linux", "tamago"):
+    if default_os not in ("linux", "fesos"):
         raise ValueError(f"invalid default OS: {default_os}")
     raw = f"format=1\ndefault={default_os}\nnext=\n".encode("ascii")
     if len(raw) > BOOT_CFG_MAX_BYTES:
@@ -642,7 +642,7 @@ def parse_args(description):
     splash_group = parser.add_mutually_exclusive_group()
     splash_group.add_argument("--boot-splash", type=Path)
     splash_group.add_argument("--no-boot-splash", action="store_true")
-    parser.add_argument("--default-os", choices=("linux", "tamago"), default="linux")
+    parser.add_argument("--default-os", choices=("linux", "fesos"), default="linux")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     return dict(

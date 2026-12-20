@@ -217,7 +217,7 @@ func TestProgramTargetServiceWithBootSwitchOptions(t *testing.T) {
 	}
 
 	// POST without reboot updates selector without calling OnBootSwitchReboot.
-	req, _ = http.NewRequest("POST", "http://native.invalid/v1/boot/os", bytes.NewBufferString(`{"target":"tamago","persist":false,"reboot":false}`))
+	req, _ = http.NewRequest("POST", "http://native.invalid/v1/boot/os", bytes.NewBufferString(`{"target":"fesos","persist":false,"reboot":false}`))
 	req.Header.Set("Authorization", "Bearer controller-secret")
 	resp, err = client.Do(req)
 	if err != nil {

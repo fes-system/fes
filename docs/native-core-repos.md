@@ -198,7 +198,7 @@ Each step is its own fes PR:
    pin it, and delete the in-tree copy in the same PR.
 
 Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
-`spectrumdisks` FogCast packages and their commands, and the TamaGo
+`spectrumdisks` FogCast packages and their commands, and the FesOS
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
 

@@ -19,7 +19,16 @@ description: >-
   core's 64-bit word addresses from upstream's 0x30000000 are window offsets,
   bursts and byte enables as upstream, over the 250 MiB from 0x30000000 to
   0x3F9FFFFF (the window less the capture slots, whose span of DDRAM offsets
-  the shell moves to the window's top). CLK_AUDIO, SD-SPI, UART's other pins,
+  the shell moves to the window's top). 1.5 builds a second core PLL module,
+  pll2, beside pll, either of them retunable through the core's one pll_cfg
+  (PSX's video clock). 1.6 adds the file data burst: the host writes a file
+  transfer's data words in pairs into one of two 1024-word banks
+  (FILE_DATA) and commits each bank with its word count (FILE_COMMIT); the
+  shell strobes them into hps_io on the core's clock with upstream's
+  io_clk/io_ack handshake, io_wait included, while the host holds the file
+  target selected after the 0x54 command word. STATUS FILE_READY says the
+  bank being filled is free and FILE_BUSY that a committed bank has not
+  drained. CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -27,14 +36,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 4
+minor: 6
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010004
+    value: 0x00010006
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -63,6 +72,10 @@ constants:
     value: 0x24
   - name: FesMisterShellUartOffset
     value: 0x28
+  - name: FesMisterShellFileDataOffset
+    value: 0x2c
+  - name: FesMisterShellFileCommitOffset
+    value: 0x30
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001
@@ -77,6 +90,11 @@ constants:
     value: 0x00000008
   - name: FesMisterShellStatusFault
     value: 0x00000010
+  # 1.6: the bank being filled is free; a committed bank has not drained.
+  - name: FesMisterShellStatusFileReady
+    value: 0x00000020
+  - name: FesMisterShellStatusFileBusy
+    value: 0x00000040
   # FAULT, write one to clear.
   - name: FesMisterShellFaultGpoBusy
     value: 0x00000001
@@ -86,6 +104,11 @@ constants:
     value: 0x00000004
   - name: FesMisterShellFaultDisplayBusy
     value: 0x00000008
+  - name: FesMisterShellFaultFile
+    value: 0x00000010
+  # File data burst (1.6): words a bank holds.
+  - name: FesMisterShellFileBankWords
+    value: 1024
   # UART (1.2): reading it with VALID set takes the byte and clears OVERFLOW.
   - name: FesMisterShellUartValid
     value: 0x80000000

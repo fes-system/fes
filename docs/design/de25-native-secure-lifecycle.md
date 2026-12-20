@@ -73,7 +73,7 @@ is restored without power cycling; the full cycle/Park remains open.
 | BootROM and SDM | Vendor boot/configuration processing and mailbox DATA consumption | Our package hashes do not establish a fused authentication policy or vendor reset guarantees |
 | Vendor SPL / U-Boot | DDR setup, matched BL31 handoff, FIT selection and native entry | A healthy loader prompt does not retire a predecessor's DMA/source lease |
 | Patched TF-A at EL3 | Serialized SiP calls; boot epoch/owner, bridge/device containment, retained source, SMMU command/retirement and role checks | A successful mailbox reply alone grants no native source overwrite |
-| Native entry / TamaGo at EL1 | Checked load/layout, pinned mappings, store/admission, retained configuration/ROM, independent tape and frontend lifecycle | EL1 observations or increasing generation numbers cannot manufacture secure completion |
+| Native entry / FesOS at EL1 | Checked load/layout, pinned mappings, store/admission, retained configuration/ROM, independent tape and frontend lifecycle | EL1 observations or increasing generation numbers cannot manufacture secure completion |
 | FPGA endpoints | Build identity, CPU Hold/Run, ROM/tape delivery and master-stop/drain handshake | Build identity is not a cryptographic trust root; a stopped emulated CPU alone does not prove every fabric master idle |
 | USB, SD and MAC masters | Device-specific DMA/IRQ and ownership state | A software pause/closed handle is not physical DMA containment |
 | Host programming/restoration tools | Exact artifact/cable/session binding, one-use procedure and captured observations | Host process exit, USB re-enumeration and JTAG availability are not target retirement |

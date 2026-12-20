@@ -208,7 +208,7 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 	}
 
 	// Persistent POST with reboot=true writes response first, then fires onReboot.
-	req = httptest.NewRequest("POST", "/v1/boot/os", bytes.NewBufferString(`{"target":"tamago","persist":true,"reboot":true}`))
+	req = httptest.NewRequest("POST", "/v1/boot/os", bytes.NewBufferString(`{"target":"fesos","persist":true,"reboot":true}`))
 	req.Header.Set("Authorization", "Bearer secret-token")
 	h = httptest.NewRecorder()
 	mux.ServeHTTP(h, req)
@@ -218,7 +218,7 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 	if err := json.Unmarshal(h.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Selected != "tamago" || res.Default != "tamago" || res.Next != "" || !res.Persist || !res.Rebooting || len(rebooted) != 1 {
+	if res.Selected != "fesos" || res.Default != "fesos" || res.Next != "" || !res.Persist || !res.Rebooting || len(rebooted) != 1 {
 		t.Fatalf("unexpected reboot result: %+v rebooted=%v", res, rebooted)
 	}
 

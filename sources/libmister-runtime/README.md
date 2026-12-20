@@ -164,8 +164,17 @@ core's OSD mask (user I/O 0x2E), finds that entry in the configuration string
 (its slot digit, else its place among its page's visible entries), and sends
 the index, the entry's first extension, and the bytes over file I/O 0x55, 0x56,
 0x53 and 0x54, as words when the core's `hps_io` is WIDE. The core decides what
-it accepts, as upstream. Host tests cover the driver, the display channel, the
-file path and admission; the support matrix lists the hardware evidence.
+it accepts, as upstream. On a shell image of `fes.mister-shell` 1.6 or later
+(its VERSION minor), the data words of each 0x54 command (up to 1 MiB) go
+through the shell's file burst: the driver writes them in pairs to FILE_DATA,
+commits each 1024-word bank with FILE_COMMIT, waits for FILE_READY and for
+FILE_BUSY to clear, and fails the transfer on FAULT's file bit. The shell
+strobes them into `hps_io` itself, holding for the core's `ioctl_wait` as the
+host would. An older image takes the words one GP handshake each. Host tests
+cover the driver, the display channel, the file path and admission. The 1.6
+burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
+Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
+10 to 15 s.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
@@ -656,3 +665,17 @@ worker thread to CPU `N` with no helper thread even for CRT presets. This
 software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
+
+For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
+(backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
+plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,
+32-voice cap, channel 10 drum bank 128, GM/GS/XG SysEx resets). `load_library_core`
+accepts an optional `"midi": {"enabled": bool, "soundfont_path": string}` object.
+An explicit `soundfont_path` is parsed and retained inside `PreparePc386Midi`
+during admission, so malformed `.sf2` files fail closed before quiescing or
+reprogramming a running core. When `soundfont_path` is omitted, the runtime
+auto-discovers `/media/fat/fogcast/soundfonts/default.sf2` (or the first
+lexicographical `*.sf2`), logging and falling back to a silent sink if absent
+or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
+`native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
+the merged PR #692 MPU-401 `.fcore` packages.

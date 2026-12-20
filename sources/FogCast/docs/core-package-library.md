@@ -1032,7 +1032,9 @@ list. Disk 1's name is the entry's `media_name`, set through
 
 - Launch starts from disk 1. The other disks go into the drive during play.
   A read-only drive takes any library medium through
-  `POST /api/v1/session/live-media`. A writable drive takes a disk of the
+  `POST /api/v1/session/live-media` with an explicit `"unit"` (`{"unit": <n>,
+  "media_id": "<sha256>", "name": "..."}`); `POST /api/v1/session/live-media/clear`
+  likewise requires `{"unit": <n>}`. A writable drive takes a disk of the
   title's set through `POST /api/v1/session/disk/insert`, which refuses a disk
   that is not disk 1 or in `more_media`.
 - Each disk keeps its own saved changes on the kit: the saved-record key is the

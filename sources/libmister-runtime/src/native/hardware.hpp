@@ -9,6 +9,7 @@
 #include "native/idle_recipe.hpp"
 #include "native/ata_disk.hpp"
 #include "native/atapi_cd_service.hpp"
+#include "native/mpu401_service.hpp"
 #include "native/media_data.hpp"
 
 #include <atomic>
@@ -169,6 +170,7 @@ public:
 	Error PrepareAtaDisk(AdmittedCorePackage*, const std::string&, const AtaDiskImage&) override;
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
 	Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&) override;
+	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -385,6 +387,11 @@ private:
 	Error EjectPc386Cd();
 	void StopAtapiCdService();
 	void ForgetPc386Cd();
+	// MPU-401 MIDI (UART mode, 330h-331h, IRQ 2/9) and 48 kHz stereo PCM return
+	// serviced through an uncached RW grant over [0x02500000, 0x02580000).
+	std::unique_ptr<Mpu401Service> mpu401_service_;
+	Error StartPc386Mpu401(const Pc386MidiConfig& midi);
+	void StopMpu401Service();
 };
 
 } // namespace native
