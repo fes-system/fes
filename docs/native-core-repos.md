@@ -295,4 +295,3 @@ on the nightly main. A family recipe with its own HIL check is refused.
 A core that fes main also builds is refused. If `native-plan` fails,
 the families are missing from the receipt and their cells are held
 back.
-

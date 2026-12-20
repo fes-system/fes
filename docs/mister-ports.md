@@ -199,4 +199,3 @@ CPU-HDMI capable. Control is `POST /v1/session/cpu-hdmi` on the kit and
 [DE25 PR-shell personas](de25-pr-shell-personas.md) for the capture
 contract; ports use the standalone MiSTer shell bitstream, not a PR
 persona.
-
