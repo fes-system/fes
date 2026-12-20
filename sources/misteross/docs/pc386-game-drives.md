@@ -164,7 +164,7 @@ nor returning to the DOS prompt counts as a pass without that evidence.
 `census.txt` is `<key> <count> <first CS:EIP>`, sorted by key; totals have
 `-` for the site. Two runs of the same drive and keys write the same file, so
 records diff line by line. Phase 5's slices
-([#1548](https://github.com/DeanoC/fes/issues/1548)) rerun it to show which
+(archive DeanoC/fes#1548) rerun it to show which
 titles each one unlocks.
 
 | Key | Counts |

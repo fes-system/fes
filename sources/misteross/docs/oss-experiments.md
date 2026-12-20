@@ -1813,7 +1813,7 @@ words and cart B banks 0–3. That is a development-RBF diagnostic, not
 image acceptance. Primitive `MISTRAL_FF`
 `BEL` attributes survive Yosys; inferred `reg` `BEL` does not.
 
-`895_m10k_async_stream` isolates the [issue #260](https://github.com/DeanoC/fes/issues/260)
+`895_m10k_async_stream` isolates the issue #260 (archive DeanoC/fes#260)
 256x40 async read at a 74.25 MHz pixel clock. It fills one M10K, performs
 65,536 one-cycle address reads and 65,536 reads with each address held an
 extra cycle, then gates the RAM clock for direct address/data inspection.

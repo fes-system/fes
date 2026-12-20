@@ -1,8 +1,18 @@
 # Project map
 
 FES means Fogger Expandable System. It is the parent integration repository:
-its first-party modules share one Git repository, with common build and validation
-commands. Source paths remain under `sources/` while module ownership stays explicit.
+its first-party modules share one Git repository, with common build and
+validation commands. Source paths remain under `sources/` while module
+ownership stays explicit.
+
+The live tree is [fes-system/fes](https://github.com/fes-system/fes).
+**DE25-Nano** is the primary board; bare-metal TamaGo is the intended primary
+DE25 OS and DE25 Linux is the backup
+([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). **DE10-Nano**
+remains supported. Native core families are moving to
+`fes-system/fes-<family>` ([ADR 0013](adr/0013-native-cores-in-family-repositories.md));
+MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
+([ADR 0011](adr/0011-mister-ports-as-forks.md)).
 
 ## What each part does
 
@@ -10,9 +20,12 @@ commands. Source paths remain under `sources/` while module ownership stays expl
 | --- | --- | --- | --- |
 | FES | Development/build machine | Component selection, compatibility checks, build orchestration and integration evidence | [README](../README.md), [core status](core-status.md), [build entrypoint](../scripts/build.py) |
 | FogCast | Host machine and target | UI, library, host APIs, transfers and the network-facing target agent | [README](../sources/FogCast/README.md), [architecture](../sources/FogCast/docs/ARCHITECTURE.md) |
-| libmister-runtime | MiSTer ARM CPU | Local hardware lifecycle, FPGA programming, media/input delivery and return to idle | [README](../sources/libmister-runtime/README.md), [architecture](../sources/libmister-runtime/ARCHITECTURE.md) |
+| libmister-runtime | Kit ARM CPU | Local hardware lifecycle, FPGA programming, media/input delivery and return to idle | [README](../sources/libmister-runtime/README.md), [architecture](../sources/libmister-runtime/ARCHITECTURE.md) |
 | misteross | Development/build machine | FPGA sources, simulation, compilation and RBF bundle export. OSS place-and-route experiments and described cores are different jobs | [README](../sources/misteross/README.md), [OSS experiments](../sources/misteross/docs/oss-pnr.md), [cores](../sources/misteross/docs/cores.md) |
 | mister-packages | Development/build machine | Shared board/register/system definitions and C++/Go generation | [README](../sources/mister-packages/README.md), [definitions](../sources/mister-packages/packages) |
+| TamaGo / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
+| Native core families | Family repositories, assembled into misteross | One family's RTL, simulations, producers, locks and recipes | [Native core repositories](native-core-repos.md) |
+| MiSTer ports | `fes-system/<Core>_MiSTer` forks | Port metadata, licence scan and Quartus Pro builds against the DE25 MiSTer shell | [MiSTer ports](mister-ports.md) |
 
 FogCast contains several logical areas that agents can work on separately:
 
@@ -44,23 +57,29 @@ and coordinates the session. The runtime performs the physical transitions.
 The FPGA executes the loaded core. Quartus and misteross are build-time tools;
 a game launch does not compile an FPGA design.
 
-FPGA products run only as described FES packages through local protocol 2.
-Explicit contained raw-RBF diagnostics remain available for hardware bring-up.
-Main_MiSTer is a comparison reference, not a supported launch backend.
+On DE25, the HDMI+PR shell keeps HDMI resident and hot-swaps core personas.
+MiSTer ports run on the DE25 MiSTer shell. FPGA products run only as described
+FES packages through local protocol 2. Explicit contained raw-RBF diagnostics
+remain available for hardware bring-up. Main_MiSTer is a comparison reference,
+not a supported launch backend.
 
 ## How a build fits together
 
 Both Linux profiles bootstrap with board-specific MENU firmware. Playable cores
 come through the catalog. The [support matrix](support-matrix.md) records
 release scope, quality, freshness and check level. The [forward plan](plans/forward-plan.md#tiers)
-assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml)
-to establish which board variants can actually be built.
+assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml),
+the Spectrum [family file](../sources/misteross/cores/fes-spectrum/fes/core.toml)
+and [config/cores.toml](../config/cores.toml) to establish which board variants
+and pinned ports can actually be built.
 
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap
 software and MENU from selected bytes for DE10 ARMv7 or DE25 AArch64. The
 [kit software workflow](kit-software-releases.md) updates Linux target software,
-including Tenfoot, independently of the base OS. The [DE25 TamaGo experiment](../platform/embedded/README.md)
-builds Tenfoot into a separate bare-metal application.
+including Tenfoot, independently of the base OS. The [DE25 TamaGo base](../platform/embedded/README.md)
+builds Tenfoot into the primary DE25 bare-metal application; DE25 Linux is
+the backup path. TamaGo image builds still require
+`FES_EXPERIMENTAL_DE25_EMBEDDED=1`.
 
 mister-packages definitions generate checked-in consumers used by the runtime
 and FPGA source, and describe upstream core sources. FogCast consumes the
@@ -70,23 +89,35 @@ definitions and external-artifact policy agree, then invokes the FES `image/` re
 the agent, runtime, libraries and ordered package set. FogCast remains an input
 (agent, kit and extra-core selector) via `FOGCAST_DIR`.
 
+Spectrum recipes already live in
+`sources/misteross/cores/fes-spectrum/fes/core.toml`. `config/core-recipes.toml`
+lists that family under `families`. No native family repository is pinned in
+`config/cores.toml` yet. A family is in-tree or pinned, never both.
+
 ## Directory guide
 
 | Path | Purpose | Edit it? |
 | --- | --- | --- |
-| `AGENTS.md` | Common working instructions for every agent | For parent workflow changes |
+| `AGENTS.md`, `CLAUDE.md` | Common working instructions for every agent | For parent workflow changes |
 | `Makefile` | User-facing parent commands | For parent command changes |
 | `profiles/` | Active native integration build settings | Integrator-owned |
+| `config/core-recipes.toml` | In-tree native package producers, plus the `families` list | With recipe or family-registry changes |
+| `config/cores.toml` | MiSTer port pins and native family pins ([ADR 0011](adr/0011-mister-ports-as-forks.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md)) | Reviewed pin PRs |
+| `config/core-library.toml`, `config/catalog-v2/` | First-party library standing and catalog spec rows | With catalog changes |
+| `config/core-ownership.toml` | Paths a core owns for rebuild and nightly rules | With ownership changes |
 | `scripts/inputs.py` | Committed module selection and generated runtime assembly inputs | Parent implementation |
 | `scripts/consistency.py` | Generated consumer, fixture and external source-pin checks | Parent implementation |
+| `scripts/cores.py`, `scripts/native_core.py` | Pin checks and native-family assembly | Parent implementation |
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Opt-in Linux-free base: native-Go Tenfoot, injected services and DE25 drivers | Explicit experimental builds; bounded hardware diagnostics, incomplete appliance support |
+| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | TamaGo image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; Linux remains the backup |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |
 | `sources/` | Tracked first-party modules in the FES repository | Edit the owning module in a task worktree |
+| `sources/misteross/cores/` | In-tree native cores, including MENU, splash, Pong, RAM test and the families not yet moved | Core owners |
+| `sources/misteross/boards/de25nano/` | DE25 board shells, HDMI+PR personas, MiSTer shell and Quartus Pro producers | Board and core owners |
 | `out/dev/<task>/` | FES task worktree containing every module | Yes, within the assigned scope |
 | `out/work/` | Builder-managed committed FES snapshots; commands run in module subdirectories | Do not edit |
 | `out/<profile>/` | Published host/clean-image artifacts and receipts | Generated outputs |
@@ -95,6 +126,7 @@ the agent, runtime, libraries and ordered package set. FogCast remains an input
 | `scripts/generate.py` | Mapped contract generation and fixture copies | FES generation tooling |
 | `config/source-imports.toml` | Original URLs, gitlinks, imported commits and trees | Historical import provenance |
 | `docs/` | Current guides and dated validation evidence | Keep current instructions distinct from history |
+| `docs/ops/` | Shared kits, GPUs, Quartus, timing and media runbooks | With ops-rule changes |
 
 `out/` is ignored by Git. Shared compiler and functional-artifact caches default
 to the primary FES checkout's `out/cache` (override with absolute `FES_CACHE_ROOT`).
@@ -104,11 +136,31 @@ Do not use blanket cleanup such as deleting all of `out/`: `out/dev/` can contai
 uncommitted worker source changes. Inspect the specific generated output or
 recorded cache volume before removing it.
 
+## In-tree native cores
+
+These directories currently live under `sources/misteross/cores/`:
+
+`fes-apple2`, `fes-atari-st`, `fes-c64`, `fes-coleco`, `fes-common`,
+`fes-menu`, `fes-pc286`, `fes-pc386`, `fes-pcp5`, `fes-pcxt`, `fes-pong`,
+`fes-ramtest`, `fes-riscv`, `fes-sg1000`, `fes-sms`, `fes-spectrum`,
+`fes-splash`, `fes-zx81`.
+
+`fes-common` holds shared CPU and board RTL. Spectrum is the ADR 0013 pilot:
+its recipes already come from the family file. Other families remain in-tree
+until their repositories are created and pinned.
+
+DE25 board directories under `sources/misteross/boards/de25nano/` include
+`hdmi_pr_shell`, `mister_shell`, `zx81`, `spectrum`, `c64`, `atari-st`,
+`pcxt`, `pc386`, `pcp5`, `ramtest` and the shared scanout/HPS/machine trees.
+
 ## Terms used in the guides
 
 - **Module:** a first-party source directory tracked in the FES commit.
 - **Pin / gitlink:** historical internal component selection, or an external
   dependency selection; imported modules no longer need internal gitlinks.
+  Current core pins live in `config/cores.toml`.
+- **Family:** the set of core ids that share an owned directory. ADR 0013
+  moves each family to `fes-system/fes-<family>`.
 - **Profile:** the TOML selection of the active native integration build settings.
 - **Worktree:** another FES checkout with its own branch, index and module files,
   sharing the FES Git history.
@@ -126,6 +178,8 @@ recorded cache volume before removing it.
 - **Artifact:** a named, OS/arch-specific output (host binary, agent, runtime,
   rootfs, core, ABI snapshot) identified by digest or commit, not by “whatever
   is in this checkout”. See [artifact identities](artifacts.md).
+- **Persona:** a hot-swappable core bitstream loaded into the DE25 HDMI+PR
+  shell without rebuilding the persistent HDMI static shell.
 
 For boundary decisions and shared-definition changes, use
 [component boundaries](component-boundaries.md). For practical assignments, use

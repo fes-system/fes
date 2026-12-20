@@ -1,6 +1,6 @@
 # i386 lockstep oracle, corpus runners and RTL checks
 
-Phase 0 of the i386 CPU design (DeanoC/fes#1068): an external emulator as the
+Phase 0 of the i386 CPU design (archive DeanoC/fes#1068): an external emulator as the
 lockstep oracle, checked against two corpora, with a divergence list naming the
 deciding case for every disagreement. Phase 1 adds Verilator checks of the
 [front-end, D and AG RTL](../../rtl/i386/README.md), the front end against the
@@ -137,7 +137,7 @@ own encoding is re-decoded by Bochs, which is one of the listed divergences.
 ### The level-4 oracle
 
 A second configuration of the same pinned Bochs, at `--enable-cpu-level=4`,
-for the 486 identities ([#1962](https://github.com/DeanoC/fes/issues/1962)).
+for the 486 identities (archive DeanoC/fes#1962).
 `scripts/fes_i486_oracle.py` builds it beside the level-3 oracle: its own
 configured tree (`bochs-level4-*`), Bochs's CPU-model library
 (`cpu/cpudb/libcpudb.a`), one edit to the copied Bochs tree in place of the
@@ -229,7 +229,7 @@ mode runs the random programs ([Random programs at level
 4](#random-programs-at-level-4)); the testbench refuses every other mode
 against the level-4 oracle. Each row below says what is built. The
 counts are the plan record's (`docs/validation/2026-11-17-i486-plan/summary.md`
-in [#1963](https://github.com/DeanoC/fes/pull/1963), "What ran, and what it
+in archive DeanoC/fes#1963, "What ran, and what it
 showed"), from the unchanged level-3 suite run against a level-4 oracle at
 reduced program counts.
 

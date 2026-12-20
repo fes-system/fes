@@ -937,6 +937,29 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
+## Neo Geo .neo cartridges
+
+On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
+at your `.neo` cartridges and at the folder holding your own Neo Geo BIOS
+files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
+(AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
+`neogeo.zip` serve, unpacked into one folder:
+
+```toml
+[[libraries]]
+id = "neogeo"
+system = "neogeo"
+root = "/path/to/NeoGeo"
+
+[firmware]
+neogeo_bios = "/path/to/NeoGeo BIOS"
+```
+
+The game runs as an MVS when the folder has `sp-s2.sp1`, otherwise as an
+AES. Cartridge and BIOS together must fit one media stream (32 MiB), and
+the cartridge's ROMs one 64 MiB SDRAM chip. FES never ships or uploads the
+BIOS.
+
 ## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
