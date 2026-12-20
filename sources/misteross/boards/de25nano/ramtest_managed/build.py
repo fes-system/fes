@@ -19,7 +19,7 @@ MINIMAL_SCANOUT = True
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 MODELS = {"sdram": None, "sdram100c2": None, "sdram100c3": None, "sdram133c3": None,
           "sweep100c2": None, "sweep100c3": None,
-          "sweep112c3": None, "sweep126c3": None}
+          "sweep112c3": None, "sweep120c3": None, "sweep126c3": None}
 # The board SDRAM's read window, the fitted IS42VM16320G-6 (ISSI IS42/45VM16320G
 # Rev. 0A, Table 11; parts.toml's de25-board entry, which
 # tests/test_fes_sdram_de25.py keeps equal): access time tAC per CAS latency

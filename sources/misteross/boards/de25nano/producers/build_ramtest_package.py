@@ -22,6 +22,7 @@ MACHINE = Machine(
                   'sweep100c2': 'DE25 board SDRAM read-window sweep at 100 MHz, CAS 2; diagnostic, not for cores',
                   'sweep100c3': 'DE25 board SDRAM read-window sweep at 100 MHz, CAS 3; diagnostic, not for cores',
                   'sweep112c3': 'DE25 board SDRAM read-window sweep at 112 MHz, CAS 3; diagnostic, not for cores',
+                  'sweep120c3': 'DE25 board SDRAM read-window sweep at 120 MHz, CAS 3; diagnostic, not for cores',
                   'sweep126c3': 'DE25 board SDRAM read-window sweep at 126 MHz, CAS 3; diagnostic, not for cores'})
 
 

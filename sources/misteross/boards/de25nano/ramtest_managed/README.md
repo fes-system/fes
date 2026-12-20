@@ -27,9 +27,9 @@ computer mailbox use the existing interface and programming profile.
 
 ### Read-window sweep models
 
-The `sweep100c2`, `sweep100c3`, `sweep112c3` and `sweep126c3` models
+The `sweep100c2`, `sweep100c3`, `sweep112c3`, `sweep120c3` and `sweep126c3` models
 (`model_clocks.py`) measure where the board SDRAM's read words can be sampled
-at 100 MHz (CAS 2 and 3) and at 112 and 126 MHz (CAS 3, the fastest SDRAM
+at 100 MHz (CAS 2 and 3) and at 112, 120 and 126 MHz (CAS 3, the fastest SDRAM
 rates of MiSTer cores), before they scan. `sweep_control.v` writes a 1 KiB
 block once, then moves the read-capture clock across three whole clocks after
 each READ in steps of one VCO period of the PLL (333 ps at 100 MHz, 357 ps at

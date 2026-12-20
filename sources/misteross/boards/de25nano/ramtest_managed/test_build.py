@@ -22,7 +22,7 @@ class ManagedRamtestBuildTests(unittest.TestCase):
         # the model's pll_outputs and the audio wrapper as one block; a sweep
         # model's pll_outputs carry the capture clock and its reconfiguration bus.
         spec = load('de25_ramtest_spec', HERE / 'build.py')
-        for model in ('sweep100c2', 'sweep100c3', 'sweep112c3', 'sweep126c3'):
+        for model in ('sweep100c2', 'sweep100c3', 'sweep112c3', 'sweep120c3', 'sweep126c3'):
             with self.subTest(model=model):
                 top = ' '.join(spec.board.top_after(spec, model).split())
                 block = ' '.join(('machine_pll fes_machine_pll ( .refclk(CLOCK1_50), .rst(!top_reset_n), '
