@@ -595,8 +595,10 @@ def _fes_hip_local_provision_hint(root: Path, lock_path: Path, configuration: st
     except (OSError, ValueError):
         return ""
     # Every core's lock has its own make target, named for its directory.
-    core = re.fullmatch(r"cores/(fes-[a-z0-9][a-z0-9-]*)/toolchain\.lock", relative)
-    target = "toolchain-fes" if relative == "toolchain.lock" else (core and "toolchain-" + core.group(1))
+    parts = relative.split("/")
+    core = (len(parts) == 3 and parts[0] == "cores" and parts[2] == "toolchain.lock"
+            and re.fullmatch(r"fes-[a-z0-9][a-z0-9-]*", parts[1]))
+    target = "toolchain-fes" if relative == "toolchain.lock" else (core and "toolchain-" + parts[1])
     return f"; run `make {target}` to provision the FES HIP local toolchain" if target else ""
 
 
