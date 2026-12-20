@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace mister { namespace native {
@@ -24,6 +25,19 @@ constexpr std::uint32_t kMisterNeoGeoSystemBytes = 128u << 10, kMisterNeoGeoLoBy
 	kMisterNeoGeoSfixBytes = 128u << 10;
 // The shell drives one SDRAM chip: sprites must end inside its 64 MiB.
 constexpr std::uint32_t kMisterNeoGeoSdramBytes = 64u << 20;
+// The Neo Geo port behind the DE25 MiSTer shell. A launch bound to a library
+// game streams its container past the stream's 32 MiB: P and sprites fill
+// the 64 MiB SDRAM and the ADPCM ROMs come on top, so 128 MiB holds every
+// set the plan can place. The binding carries no save: the core has none.
+constexpr const char* kMisterNeoGeoCoreId = "mister.neogeo";
+constexpr std::uint32_t kMisterNeoGeoMaximumBytes = 128u << 20;
+
+class Clock;
+// Reads a bound container whole from the agent's staged file. The 32 MiB
+// stream snapshot cannot hold one, so the bytes are checked against the
+// library media digest instead.
+Error MisterNeoGeoReadBound(const std::string& path, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* container);
 
 // How a section's bytes become the core's download words.
 enum class MisterNeoGeoKind : std::uint8_t {
