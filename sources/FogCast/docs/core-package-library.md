@@ -937,10 +937,10 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
-## Neo Geo .neo cartridges
+## Neo Geo cartridges
 
 On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
-at your `.neo` cartridges and at the folder holding your own Neo Geo BIOS
+at your `.neo` cartridges or MAME Neo Geo set zips, and at the folder holding your own Neo Geo BIOS
 files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
 (AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
 `neogeo.zip` serve, unpacked into one folder:
@@ -955,9 +955,17 @@ root = "/path/to/NeoGeo"
 neogeo_bios = "/path/to/NeoGeo BIOS"
 ```
 
+A MAME set zip keeps its MAME name (`mslug.zip`, `kof99.zip`). Non-merged
+and merged zips work on their own; a split clone zip needs its parent's zip
+in the same folder. FogCast decrypts encrypted sets (CMC graphics, NEO-PCM2
+sound, SMA and PVC programs) in memory at launch and never writes the
+result to disk. Bootleg, KOF2002-family and KOF98 sets are listed but
+refused, as is any set missing a ROM (the error names it).
+
 The game runs as an MVS when the folder has `sp-s2.sp1`, otherwise as an
-AES. Cartridge and BIOS together must fit one media stream (32 MiB), and
-the cartridge's ROMs one 64 MiB SDRAM chip. FES never ships or uploads the
+AES. The cartridge's P and sprite ROMs must fit one 64 MiB SDRAM chip, which
+rules out 26 of the largest sets, among them KOF '99 to 2003, Garou,
+Metal Slug 3 and 5 and SNK vs. Capcom; the library marks those too large. FES never ships or uploads the
 BIOS.
 
 ## PC Engine CD BIN/CUE and CHD

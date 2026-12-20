@@ -13,6 +13,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/third_party/mameneogeo"
 )
 
 // The Neo Geo BIOS files a user keeps in their firmware folder, as
@@ -26,25 +28,51 @@ const (
 	neoGeoHeaderSize = 4096
 )
 
-// IsNeoGeoCartridge identifies the cartridge format the Neo Geo launch path accepts.
-func IsNeoGeoCartridge(name string) bool {
-	return strings.EqualFold(path.Ext(name), ".neo")
+// neoGeoSDRAMBytes is the SDRAM the mister.neogeo runtime loads P and the
+// sprites into (libmister-runtime mister_neogeo.cpp, MisterNeoGeoPlan).
+const neoGeoSDRAMBytes = 64 << 20
+
+// NeoGeoCartridgeFits mirrors the runtime's SDRAM rule: P from 2 MiB, padded
+// to whole MiB, then the sprites from at least 3 MiB, all within
+// neoGeoSDRAMBytes.
+func NeoGeoCartridgeFits(p, c int64) bool {
+	padded := (p + 1<<20 - 1) &^ (1<<20 - 1)
+	return max(3<<20, 2<<20+padded)+c <= neoGeoSDRAMBytes
 }
 
-// OpenNeoGeo joins a .neo cartridge with the BIOS in biosDir into one
+// IsNeoGeoCartridge identifies the cartridge formats the Neo Geo launch path
+// accepts: a .neo file, or a zip named after a MAME Neo Geo set.
+func IsNeoGeoCartridge(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".neo":
+		return true
+	case ".zip":
+		return neoGeoSet(name) != nil
+	}
+	return false
+}
+
+// neoGeoSet is the MAME set a zip's file name names, or nil.
+func neoGeoSet(name string) *mameneogeo.Set {
+	base := path.Base(name)
+	return mameneogeo.Lookup(strings.ToLower(strings.TrimSuffix(base, path.Ext(base))))
+}
+
+// OpenNeoGeo joins a Neo Geo cartridge with the BIOS in biosDir into one
 // FESNEO1 stream for the mister.neogeo runtime (libmister-runtime
 // mister_neogeo.hpp): an 8-byte magic, then little-endian u32 flags (bit 0
 // MVS), the system ROM, LO, SFIX and .neo sizes and a zero word, then those
-// files in that order. The MVS system ROM is used when the folder has it,
-// otherwise the AES one. The BIOS is the user's own and never leaves this
-// stream.
-func OpenNeoGeo(ctx context.Context, libraryRoot, neoPath, biosDir string) (_ *PceCDImage, resultErr error) {
+// files in that order. The cartridge is a .neo file, or a MAME set zip that
+// openNeoGeoSet turns into the same .neo bytes in memory. The MVS system ROM
+// is used when the folder has it, otherwise the AES one. The BIOS is the
+// user's own and never leaves this stream.
+func OpenNeoGeo(ctx context.Context, libraryRoot, cartPath, biosDir string) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	dir, err := root.OpenRoot(path.Dir(neoPath))
+	dir, err := root.OpenRoot(path.Dir(cartPath))
 	if err != nil {
 		return nil, err
 	}
@@ -55,25 +83,50 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, neoPath, biosDir string) (_ *P
 			resultErr = errors.Join(resultErr, image.Close())
 		}
 	}()
-	neo, err := openPceRegular(dir, path.Base(neoPath))
-	if err != nil {
-		return nil, err
+	var neo func() io.Reader
+	var size int64
+	var header []byte
+	if strings.EqualFold(path.Ext(cartPath), ".zip") {
+		parts, err := openNeoGeoSet(ctx, dir, path.Base(cartPath))
+		if err != nil {
+			return nil, err
+		}
+		for _, part := range parts {
+			size += int64(len(part))
+		}
+		header = parts[0]
+		neo = func() io.Reader {
+			readers := make([]io.Reader, len(parts))
+			for i, part := range parts {
+				readers[i] = bytes.NewReader(part)
+			}
+			return io.MultiReader(readers...)
+		}
+	} else {
+		file, err := openPceRegular(dir, path.Base(cartPath))
+		if err != nil {
+			return nil, err
+		}
+		image.files = append(image.files, file)
+		info, err := file.Stat()
+		if err != nil {
+			return nil, err
+		}
+		header = make([]byte, 28)
+		if _, err := file.ReadAt(header, 0); err != nil || !bytes.Equal(header[:4], []byte("NEO\x01")) {
+			return nil, errors.New("not a .neo cartridge (version 1)")
+		}
+		size = neoGeoHeaderSize
+		for i := 4; i < 28; i += 4 {
+			size += int64(binary.LittleEndian.Uint32(header[i:]))
+		}
+		if info.Size() < size {
+			return nil, errors.New(".neo cartridge is shorter than its header says")
+		}
+		neo = func() io.Reader { return io.NewSectionReader(file, 0, size) }
 	}
-	image.files = append(image.files, neo)
-	info, err := neo.Stat()
-	if err != nil {
-		return nil, err
-	}
-	header := make([]byte, 28)
-	if _, err := neo.ReadAt(header, 0); err != nil || !bytes.Equal(header[:4], []byte("NEO\x01")) {
-		return nil, errors.New("not a .neo cartridge (version 1)")
-	}
-	need := int64(neoGeoHeaderSize)
-	for i := 4; i < 28; i += 4 {
-		need += int64(binary.LittleEndian.Uint32(header[i:]))
-	}
-	if info.Size() < need {
-		return nil, errors.New(".neo cartridge is shorter than its header says")
+	if !NeoGeoCartridgeFits(int64(binary.LittleEndian.Uint32(header[4:])), int64(binary.LittleEndian.Uint32(header[24:]))) {
+		return nil, fmt.Errorf("the cartridge's P and sprite ROMs do not fit the %d MiB SDRAM the Neo Geo core loads them into", neoGeoSDRAMBytes>>20)
 	}
 
 	mvs := true
@@ -110,11 +163,11 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, neoPath, biosDir string) (_ *P
 	binary.LittleEndian.PutUint32(head[12:], 128<<10)
 	binary.LittleEndian.PutUint32(head[16:], 64<<10)
 	binary.LittleEndian.PutUint32(head[20:], 128<<10)
-	binary.LittleEndian.PutUint32(head[24:], uint32(need))
-	image.Size = int64(len(head)) + (128+64+128)<<10 + need
+	binary.LittleEndian.PutUint32(head[24:], uint32(size))
+	image.Size = int64(len(head)) + (128+64+128)<<10 + size
 	reader := func() io.Reader {
 		return io.MultiReader(bytes.NewReader(head), io.NewSectionReader(system, 0, 128<<10),
-			io.NewSectionReader(lo, 0, 64<<10), io.NewSectionReader(sfix, 0, 128<<10), io.NewSectionReader(neo, 0, need))
+			io.NewSectionReader(lo, 0, 64<<10), io.NewSectionReader(sfix, 0, 128<<10), neo())
 	}
 	hash := sha256.New()
 	read, err := io.Copy(hash, contextReader{ctx, reader()})
