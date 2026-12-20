@@ -19,7 +19,7 @@ machine without its CPU in the development package `fes.pc386-diag`, with a
 bus master that runs commands from the DDR window in the CPU's place. Its
 nextpnr routes, the machine's first, miss both fixed clocks (about 40 of
 61.44 MHz system, 56 of 74.25 MHz pixel). Sealed with Quartus 17.0.2 instead
-([#1235](https://github.com/DeanoC/fes/issues/1235)), it passed every
+(archive DeanoC/fes#1235), it passed every
 diagnostic program on Kit B: the VGA pictures on HDMI, speaker, DSP and OPL2
 audio, and the counters at zero
 ([M4 record](../../../docs/validation/2026-10-28-pc386-m4-diagnostic/summary.md)).
@@ -245,7 +245,7 @@ rising edge of PIT channel 1's output, bit 5 PIT channel 2's output, and bits
 changes as 15 µs each. POST programs channel 1 as an AT BIOS does, mode 2 with
 count 18, so bit 4 changes every 15.09 µs
 ([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
-[#1150](https://github.com/DeanoC/fes/issues/1150)).
+archive DeanoC/fes#1150).
 
 **NMI.** No device raises NMI before the x87 milestone. The mask bit is stored.
 
@@ -387,7 +387,7 @@ plane, presenter and capture have priority on port 2; the ATA device takes
 the gaps. If Phase M2 measures underflows on port 2, capture packs three 18-bit
 pixels into each 64-bit word, a 25% cut.
 
-[DDR latency on Kit B](https://github.com/DeanoC/fes/pull/1076) with Linux
+DDR latency on Kit B (archive DeanoC/fes#1076) with Linux
 idle: port 1 first data at 17–18 cycles median at 100 MHz, 32–51 at the 99th
 percentile, 54–79 worst. The VGA read path below budgets against those numbers.
 
@@ -622,7 +622,7 @@ The aux device accumulates them and reports standard 3-byte PS/2 packets.
   locked BIOS now runs each call with the keyboard interface disabled (ADh)
   and enables it again (AEh) as it returns
   ([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
-  [#1330](https://github.com/DeanoC/fes/issues/1330)). A key pressed meanwhile
+  archive DeanoC/fes#1330). A key pressed meanwhile
   waits in the keyboard's FIFO.
 
 ### A20 and CPU reset
@@ -954,7 +954,7 @@ the same logic and the VGA BIOS but are not acceptance-gated.
 
 ### VBE
 
-VBE ([#2217](https://github.com/DeanoC/fes/issues/2217)) is Bochs's
+VBE (archive DeanoC/fes#2217) is Bochs's
 display interface (DISPI), the one the LGPL VGABios's VBE code drives, so
 the BIOS needs no new code and Bochs's `bx_vga_c` is the reference. It is
 a machine parameter, `VBE`: on for DE25, off for DE10 until a fit shows the
@@ -1057,7 +1057,7 @@ a rising gate reloads with the output still high, and a held gate gives the
 count's square wave. The 8254's power-on mode is undefined, and KF8253 resets
 to mode 0 with MSB-only counts, so POST programs channel 2 as an AT does
 ([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
-[#1457](https://github.com/DeanoC/fes/issues/1457)).
+archive DeanoC/fes#1457).
 
 ### OPL2
 
@@ -1312,8 +1312,8 @@ every archive's SHA-256. A later FreeDOS release is a deliberate lock change.
 
 The kernel and SHARE are the exceptions. Both are built from the source
 archive of the [FDOS/kernel ke2046 release](https://github.com/FDOS/kernel/releases/tag/ke2046)
-(`ke2046s.zip`, pinned by SHA-256; [#1729](https://github.com/DeanoC/fes/issues/1729),
-[#1777](https://github.com/DeanoC/fes/issues/1777)):
+(`ke2046s.zip`, pinned by SHA-256; archive DeanoC/fes#1729,
+archive DeanoC/fes#1777):
 - **Kernel.** Kernel 2046's 386 FAT12/FAT16 build, with Windows 3.x
   support, built with Open Watcom plus two patches
   (`cores/fes-pc386/sim/freedos-patches/`). One makes the 10A6h stub
@@ -1366,7 +1366,7 @@ a RETF in the BIOS ROM with mask 0 (INT 33h function 14h). CuteMouse starts
 with 0:0, where Microsoft's driver and DOSBox's start non-null, and Ultima
 VII's menu keeps a swapped-out handler only if it is not 0:0; without this
 it leaves its own handler armed for the next program
-([#1485](https://github.com/DeanoC/fes/issues/1485)). The sources of
+(archive DeanoC/fes#1485). The sources of
 `FESENV.COM` and `MOUSEDEF.COM` ship on the image beside them, under
 FogCast's licence. Binaries ship
 unmodified. If a component ever needs a patch, the source that ships is the
@@ -1666,13 +1666,13 @@ Alternatives not taken, kept as later options:
 | Service | Needed for | Bochs BIOS status |
 | --- | --- | --- |
 | POST | PIC, PIT, DMA and 8042 init; keyboard self-test; CMOS memory size; option ROM scan at C0000; ATA detect by IDENTIFY | Present |
-| POST A20 | A20 gated off through the 8042 and port 92h before INT 19h | Local patch ([#1386](https://github.com/DeanoC/fes/issues/1386)) |
-| INT 15h C2xx keyboard interface | Disabled (ADh) around each mouse exchange, the output buffer emptied first, enabled (AEh) on return | Local patch ([#1330](https://github.com/DeanoC/fes/issues/1330)) |
-| POST PIT channel 1 | Mode 2, count 18 (15.09 µs), the refresh rate the INT 15h AH=86h wait counts on port 61h bit 4 | Local patch ([#1150](https://github.com/DeanoC/fes/issues/1150)) |
-| POST PIT channel 2 | Mode 3, LSB then MSB, as an AT's POST beep leaves it, with the IBM BEEP count 0533h and the gate and speaker off; games write only a count | Local patch ([#1457](https://github.com/DeanoC/fes/issues/1457)) |
+| POST A20 | A20 gated off through the 8042 and port 92h before INT 19h | Local patch (archive DeanoC/fes#1386) |
+| INT 15h C2xx keyboard interface | Disabled (ADh) around each mouse exchange, the output buffer emptied first, enabled (AEh) on return | Local patch (archive DeanoC/fes#1330) |
+| POST PIT channel 1 | Mode 2, count 18 (15.09 µs), the refresh rate the INT 15h AH=86h wait counts on port 61h bit 4 | Local patch (archive DeanoC/fes#1150) |
+| POST PIT channel 2 | Mode 3, LSB then MSB, as an AT's POST beep leaves it, with the IBM BEEP count 0533h and the gate and speaker off; games write only a count | Local patch (archive DeanoC/fes#1457) |
 | INT 10h | Modes 03h and 13h, font load, DAC and palette calls, cursor, scrolling. Games then reprogram registers for mode Y themselves | VGABIOS |
-| INT 10h AH=00h registers | Changes only AL, as IBM's VGA BIOS does; upstream VGABIOS returned with DX changed, and Darklands's MGRAPHIC.EXE keeps the mode it asked for in DL | Local patch ([#1553](https://github.com/DeanoC/fes/issues/1553)) |
-| INT 10h AH=07h from row 0 in a graphics mode | Scrolls down and returns; upstream VGABIOS's graphics loops never ended with top row 0, which Ultima VII calls | Local patch ([#1493](https://github.com/DeanoC/fes/issues/1493)) |
+| INT 10h AH=00h registers | Changes only AL, as IBM's VGA BIOS does; upstream VGABIOS returned with DX changed, and Darklands's MGRAPHIC.EXE keeps the mode it asked for in DL | Local patch (archive DeanoC/fes#1553) |
+| INT 10h AH=07h from row 0 in a graphics mode | Scrolls down and returns; upstream VGABIOS's graphics loops never ended with top row 0, which Ultima VII calls | Local patch (archive DeanoC/fes#1493) |
 | INT 13h | AH=00h–08h, 0Ah–0Dh, 10h, 11h, 15h; EDD 41h–48h, which FreeDOS uses for LBA | Present (`int13_harddisk`, EDD cases) |
 | INT 15h | 24h A20 (through the 8042 and port 92h; local patch), 87h block move and 88h extended size for HIMEM, E801h and E820h, C0h configuration, C2h PS/2 pointing device for CuteMouse, 86h wait (counts port 61h bit 4), 83h event wait (RTC periodic interrupt), 4Fh keyboard intercept | Present |
 | INT 16h | AH=00h–02h, 05h, 10h–12h | Present |
@@ -1830,7 +1830,7 @@ has the field rules:
 Package: format 2 (firmware in the RBF), `core.id = fes.pc386`, built by the registered producer
 `cores/fes-pc386/tools/build_pc386_product.py` with Quartus 17.0.2 from the netlist of
 its own `toolchain.lock`'s Yosys, while nextpnr is parked
-([#1235](https://github.com/DeanoC/fes/issues/1235)). Until the M0 contracts
+(archive DeanoC/fes#1235). Until the M0 contracts
 land it declares `fes.computer` 1.0 and takes its disk and settings from the
 DDR window ([M5 as built](#phases)).
 
@@ -1886,7 +1886,7 @@ or exact-artifact hardware acceptance.
    choice, IRQ 2 arriving as IRQ 9. Imports keep their equivalence
    tests for local changes.
 2. **Oracle CPU in the machine.** Before the CPU RTL exists, the Phase 0
-   Bochs oracle ([#1071](https://github.com/DeanoC/fes/pull/1071)) drives the
+   Bochs oracle (archive DeanoC/fes#1071) drives the
    machine interface through a DPI shim: memory from a DDR model, I/O and MMIO
    into the RTL machine, interrupts back from the RTL PICs. The real BIOS, VGA
    BIOS and FreeDOS run on RTL devices this way.
@@ -1918,7 +1918,7 @@ the exact sealed package. Games are user-supplied.
 | DOOM | Sound Blaster selected in its setup for both sound effects and music, at 220h, IRQ 7 and DMA 1. DOS/4GW starts under HIMEMX with no EMM386, and DOOM runs with the 387 socket empty. Title, demo playback, and a level played with keyboard and mouse. Digitised effects and OPL music audible. At `max`: the `-timedemo demo3` result and the frame rate from captured frames, which DOOM caps at 35 fps, are recorded. A saved game loads after relaunch. |
 | Ultima VI | VGA and AdLib selected. Music plays; PC speaker effects play at the reference pitch under the 286-class preset; walking speed matches the reference. A saved game loads after relaunch. |
 | Ultima VII: The Black Gate | Voodoo memory manager starts: unreal mode, A20, 2 MiB XMS free with HIMEMX, no EMM386. Sound Blaster digitised speech and music. 386-class preset; NPC pace matches the reference. Save and load across relaunch. |
-| Ultima VII Part Two: Serpent Isle | As The Black Gate, at `max`. Its `INSTALL`, run from the game directory, changes only the sound setup: Sound Blaster, not Sound Blaster Pro, at 220h and IRQ 7, because the machine's card is a Sound Blaster 2.0 (the Pro is [#1441](https://github.com/DeanoC/fes/issues/1441)). eXoDOS's copy ships set up for the Sound Blaster Pro, with which the game exits as it starts ([#1426](https://github.com/DeanoC/fes/issues/1426)). |
+| Ultima VII Part Two: Serpent Isle | As The Black Gate, at `max`. Its `INSTALL`, run from the game directory, changes only the sound setup: Sound Blaster, not Sound Blaster Pro, at 220h and IRQ 7, because the machine's card is a Sound Blaster 2.0 (the Pro is archive DeanoC/fes#1441). eXoDOS's copy ships set up for the Sound Blaster Pro, with which the game exits as it starts (archive DeanoC/fes#1426). |
 
 "Reference" means recordings from period hardware or a configured emulator,
 named in the acceptance record, as the CPU design's speed presets are.

@@ -128,11 +128,37 @@ cores from its assembled tree:
   runs the kit's host and kit software at the nightly main, like a MiSTer
   port's.
 
-A family repository's CI
-does the same assembly against its own `fes_ref` and runs its smoke sims and
-Python tests (reusable `core-ci.yml`, at a `core-workflows-v1` tag). The fes
-nightly also runs every family's smoke sims against fes main. That run is
-the early warning for a `fes_ref` bump.
+## Family repository CI
+
+A family repository calls fes's reusable workflow from
+`.github/workflows/fes-core-ci.yml`, at a tag so that a change to the
+workflow never reruns every family at once:
+
+```yaml
+name: FES core CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  fes:
+    uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1
+```
+
+`core-ci.yml` runs three jobs:
+
+- `plan` runs `scripts/native_core.py ci-plan`, which checks `fes/core.toml`
+  and the family's paths.
+- `tests` runs the family's own Python tests (its `tests/test_*.py`), with
+  `unittest`, in the assembled tree's `sources/misteross`.
+- `simulation (<simulation>, <target>)` runs each smoke target on the
+  assembled tree, with the Verilator build that `fes_ref`'s
+  `scripts/ci_verilator.sh` pins.
+
+Each job assembles the commit against the family's own `fes_ref`, so the
+family is checked against the fes it builds against. Moving `fes_ref` is a
+PR in the family repository, and that PR's CI is the check that the family
+still works on the newer fes. The fes nightly runs each pinned family's full
+simulations at its pin (see Farm cells).
 
 ## Preparation in fes, before the Spectrum repository exists
 

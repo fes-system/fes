@@ -27,7 +27,7 @@ a dated record. A dated record is not the schedule.
 | Decide whether a PR needs a full image or DE25/DE10 kit HIL | [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
 | See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
 | Develop DE25-Nano Linux platform, board shells, video tiers and kernel DMA ownership | [DE25 Linux platform](design/de25-linux-platform.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25-Nano Linux](de25-linux.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
-| Develop DE25-Nano without Linux (opt-in TamaGo bare-metal stack) | [Embedded base](../platform/embedded/README.md), [architecture & flow diagrams](../platform/embedded/ARCHITECTURE.md), [TamaGo runtime and QEMU suites](../platform/embedded/tamago/README.md) |
+| Develop DE25-Nano TamaGo, the primary DE25 OS path (Linux is the backup) | [Embedded base](../platform/embedded/README.md), [architecture & flow diagrams](../platform/embedded/ARCHITECTURE.md), [TamaGo runtime and QEMU suites](../platform/embedded/tamago/README.md) |
 | Build, provision or verify a flashable disk or appliance release | [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
 | Work in misteross | [misteross README](../sources/misteross/README.md): OSS place-and-route experiments, or a described core |
 
@@ -65,28 +65,27 @@ Use these when the start-here page names the job and you need the steps.
 | Which outputs are versioned | [Artifact identities](artifacts.md) |
 | Read source, CI, build and hardware evidence | [Status](status.md) |
 | Run only the tests a change affects (including the TamaGo CI lane) | [Focused tests](test-changed.md) |
-| Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md) (Phase 2 execution brief archived in [archive/](archive/README.md)). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
+| Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
 | The kit as its own host: topology, remote sources & LAN security | [Mesh under kit-as-host](mesh-kit-host.md) (22 Oct 2026 decisions, #863) |
 | See when a soft restart asks for a board reboot | [Soft-restart Path B](soft-restart-path-b.md). The kit check in that note is on hold. |
 
 ## Not current instructions
 
-- **[archive/](archive/README.md)** holds superseded September–October 2026
-  mesh LAN drafts, execution briefs, and the idle-rooms Phase 2 brief kept for
-  design provenance only.
 - **[validation/](validation/)** records what a named artifact did on a named
   day. Dated validation records accept only the exact artifact they name;
   current core standing and active evidence links live in
   [core status](core-status.md), [core support matrix](support-matrix.md) and
   [DE25 Linux platform](design/de25-linux-platform.md).
-- **[superpowers/](superpowers/)** holds only the five historical September 2026
-  plans and specs still linked from dated validation records or their transitive
-  references; the other 62 `docs/superpowers/` files were archived in Git
-  history (#2124, #2129). Do not treat them as instructions for the tree you
-  have open. The root `.superpowers/sdd/` task working reports were removed from
-  the active tree and remain in Git at
-  `bb5f1bfc14026b55113202fbc88b730241da9ee1` (list with
-  `git ls-tree -r --name-only bb5f1bfc -- .superpowers/sdd/`).
-- **[Structure](fes-structure.md)** is a short pointer to
+- Accepted decisions live in [ADRs](adr/README.md). Git history holds
+  superseded September–October 2026 mesh drafts, idle-rooms execution briefs
+  and the former `docs/superpowers/` plans.
+- Two dated validation records still link
+  [`superpowers/specs/2026-09-10-appliance-first-boot-expand-design.md`](superpowers/specs/2026-09-10-appliance-first-boot-expand-design.md)
+  and
+  [`superpowers/plans/2026-09-27-apple2-next-iterations.md`](superpowers/plans/2026-09-27-apple2-next-iterations.md).
+  Those files stay until the validation cleanup drops the last links. They
+  are not current instructions.
+- [`fes-structure.md`](fes-structure.md) stays only because a dated
+  validation record still links it. Current ownership is
   [component boundaries](component-boundaries.md) and the
-  [project map](project-map.md), not a second roadmap.
+  [project map](project-map.md).

@@ -336,8 +336,8 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx81`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
-      "features": "Media: format-3 `machine-rom` plus `fes.media.zx81-tape` and tape-write (`.p`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts move into the shell in DeanoC/fes#1875. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx81`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until archive DeanoC/fes#1875.",
+      "features": "Media: format-3 `machine-rom` plus `fes.media.zx81-tape` and tape-write (`.p`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts move into the shell in archive DeanoC/fes#1875. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. Not in the bootstrap image. ZX80, TS1000 and TS1500 are other models of this shell.",
       "evidence": [
         "config/core-recipes.toml",
@@ -409,7 +409,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx80`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx80`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until archive DeanoC/fes#1875.",
       "features": "Media: format-3 linked `zx80-rom` firmware plus tape load (`fes.media.zx81-tape`); the producer omits tape-write for this model. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: PAL, 4 KiB ROM, 1 KiB RAM, no NMI. Not in the bootstrap image. No sealed package and no hardware acceptance are recorded in core alignment.",
       "evidence": [
@@ -479,7 +479,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1000`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1000`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until archive DeanoC/fes#1875.",
       "features": "Media: format-3 linked `ts1000-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 2 KiB RAM. Not in the bootstrap image.",
       "evidence": [
@@ -549,7 +549,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1500`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1500`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until archive DeanoC/fes#1875.",
       "features": "Media: format-3 linked `ts1500-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 16 KiB RAM. Not in the bootstrap image.",
       "evidence": [
@@ -2569,7 +2569,7 @@
   },
   "de25_tier1": {
     "note": [
-      "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier. Tracker: [#2329](https://github.com/DeanoC/fes/issues/2329).",
+      "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier. Tracker: archive DeanoC/fes#2329.",
       "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a Kit D25 board, J8G or CBL (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
     ],
     "states": [

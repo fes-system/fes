@@ -1,6 +1,6 @@
 # Shared memory controllers and RAM testers
 
-**Status:** proposed 29 November 2026 against `10e790ca8`; tracker [#2451](https://github.com/DeanoC/fes/issues/2451). Deano's decisions
+**Status:** proposed 29 November 2026 against `10e790ca8`; tracker archive DeanoC/fes#2451. Deano's decisions
 of 29 November 2026 are recorded in [Decisions](#decisions). This is a plan,
 not a record of shipped behaviour; each slice below lands as its own PR with
 its own evidence.
@@ -38,12 +38,12 @@ their last consumer moves.
 
 | Piece | Today | Users | Notes |
 | --- | --- | --- | --- |
-| DE10 addon SDRAM | `cores/fes-ramtest/rtl/sdram_addon_port.v`: BL1, auto-precharge, CAS 2/3, optional byte masks on A11/A12, optional IO output registers | DE10 `fes.ramtest`, `fes.pcxt-dos`, `fes.atari-st`; DE25 Atari ST and PC/XT through derived `sdram_addon_port_de25.v` copies (PC/XT also takes `sdram_cas3_capture.v`) | Lives in one core's tree but is shared. Memory clock passes 100 MHz by 0.02 MHz on nextpnr ([#1926](https://github.com/DeanoC/fes/issues/1926), [#529](https://github.com/DeanoC/fes/issues/529)). 100 MHz is the target; the remaining 130 MHz surface is [#1880](https://github.com/DeanoC/fes/issues/1880). |
-| DE25 board SDRAM | `boards/de25nano/ramtest/sdram.v` (`fes_de25_sdram`): fixed 50 MHz, `~clk` forwarding, falling-edge capture, BL1, explicit precharge, Avalon-MM | Managed and standalone DE25 RAM testers; DE25 Spectrum and C64 tops, whose `fes_media_sdram` is a client of its port | 2 × 64 MiB chip selects, 16-bit. The slow path contributes to [#2437](https://github.com/DeanoC/fes/issues/2437) (ST ROM reads; [PR #2444](https://github.com/DeanoC/fes/pull/2444) fixes the launch slot, not the controller). |
+| DE10 addon SDRAM | `cores/fes-ramtest/rtl/sdram_addon_port.v`: BL1, auto-precharge, CAS 2/3, optional byte masks on A11/A12, optional IO output registers | DE10 `fes.ramtest`, `fes.pcxt-dos`, `fes.atari-st`; DE25 Atari ST and PC/XT through derived `sdram_addon_port_de25.v` copies (PC/XT also takes `sdram_cas3_capture.v`) | Lives in one core's tree but is shared. Memory clock passes 100 MHz by 0.02 MHz on nextpnr (archive DeanoC/fes#1926, archive DeanoC/fes#529). 100 MHz is the target; the remaining 130 MHz surface is archive DeanoC/fes#1880. |
+| DE25 board SDRAM | `boards/de25nano/ramtest/sdram.v` (`fes_de25_sdram`): fixed 50 MHz, `~clk` forwarding, falling-edge capture, BL1, explicit precharge, Avalon-MM | Managed and standalone DE25 RAM testers; DE25 Spectrum and C64 tops, whose `fes_media_sdram` is a client of its port | 2 × 64 MiB chip selects, 16-bit. The slow path contributes to archive DeanoC/fes#2437 (ST ROM reads; PR #2444 (archive DeanoC/fes#2444) fixes the launch slot, not the controller). |
 | DE25 FPGA LPDDR4 B | Terasic RTL example's hard EMIF, `s0_axi4` user port driven from a 100 MHz fabric clock | Standalone JTAG diagnostic only | Memory 1066.667 MHz, PHY refclk 166.667 MHz, vendor parameters preserved ([diagnostic](../../sources/misteross/boards/de25nano/ramtest/README.md)). |
 | DE25 HPS LPDDR4 A | Shared with Linux | None as a tester | No tester master. The [integration boundary](../design/de25-ramtest.md) forbids a destructive HPS scan without a kernel grant; that does not change here. |
 | DE10 tester | `cores/fes-ramtest`: SDRAM + 3 HPS DDR ports, pattern table, receipts, byte lane, MB/s, latency | Catalog package | Quartus Lite and nextpnr builds. |
-| DE25 tester | Standalone 3-bank JTAG diagnostic; managed `fes.ramtest` tests board SDRAM only, 4-line status | Dev producer | DE25 RAM tester core for HIL is [#2250](https://github.com/DeanoC/fes/issues/2250). |
+| DE25 tester | Standalone 3-bank JTAG diagnostic; managed `fes.ramtest` tests board SDRAM only, 4-line status | Dev producer | DE25 RAM tester core for HIL is archive DeanoC/fes#2250. |
 
 Backends: DE10 builds on nextpnr (registered producer, HIP or CUDA through
 `gpu-run`) and on Quartus Lite (comparison oracle and the ZX81 family's

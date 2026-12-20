@@ -2,7 +2,7 @@
 
 A small, fast, vendor-neutral controller for 16-bit SDR SDRAM, shared by the
 boards: slice S1 of the shared memory controller plan,
-[#2451](https://github.com/DeanoC/fes/issues/2451). The DE10 RAM tester
+archive DeanoC/fes#2451. The DE10 RAM tester
 (`fes.ramtest`) uses it through the DE10 PHY since S2, and the managed DE25 RAM
 tester through the DE25 PHY since S3.
 

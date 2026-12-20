@@ -1,30 +1,72 @@
 # FES - Fogger Expandable System
 
-Fogger Expandable System is a OSS FPGA based on 'mister' (DE-10 Nano) that provides a different view on how a FPGA multiple system
-should be. Compared to mister it currently supports only a few system but builds them with a fully OSS toolchain by default (Yosys + nextpnr) and provide a
-closer analog to real expansion and cartridge buses that many system had.
+Fogger Expandable System is an open FPGA platform descended from MiSTer. It
+builds cores with an OSS toolchain where that route closes timing (Yosys +
+nextpnr) and uses Quartus where the accepted policy records Quartus as the
+product lane. The product is a kit that boots Tenfoot, installs cores from the
+catalog, and plays without a second computer.
 
-The default appliance and playable packages target DE10-Nano. DE25-Nano is a
-standard Quartus Pro 26.3 development kit (Kit D25 `de25-j8g`, serial
-`TRWU8J8G`; see [DE25 kit HIL](docs/de25-kit-hil.md) and
-[DE25 Linux platform](docs/design/de25-linux-platform.md)) with nine registered
-Quartus Pro recipes (`fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`,
-`fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386`, `fes.pcp5`), a [DE25-Nano Linux guide](docs/de25-linux.md),
-[board shells and diagnostics](sources/misteross/boards/de25nano/README.md),
-and [image export commands](docs/image-artifacts.md#de25-image-and-export-commands).
-Partial-persona loading remains unsupported and default-off pending
-[#1568](https://github.com/DeanoC/fes/issues/1568), and full normal-kit
-acceptance remains open. The separate
-[Linux-free TamaGo experiment](platform/embedded/README.md) remains an
-explicitly opted-in path through `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, with
-dedicated CI host/QEMU regressions and ongoing hardware qualification under
-[#1867](https://github.com/DeanoC/fes/issues/1867); Linux build and image
-defaults are unchanged.
+The live repository is [fes-system/fes](https://github.com/fes-system/fes).
+First-party source is GPL-3.0-or-later ([LICENSE](LICENSE)).
+
+## What FES is today
+
+**DE25-Nano is the primary board.** Bare-metal TamaGo is the intended primary
+DE25 OS ([ADR 0004](docs/adr/0004-de25-tamago-primary-linux-backup.md)). DE25
+Linux remains the backup path for recovery and hardware validation until
+TamaGo passes the OS-contract exit gate. TamaGo image builds still require the
+remaining Makefile gate `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; that flag is a
+build interlock, not a statement that TamaGo is a side experiment.
+
+**DE10-Nano remains supported.** Nightly qualification still builds and
+kit-tests DE10 cells. The parent `make` default is still the DE10
+`native-integration-dev` package-only image. DE10 is no longer the only
+supported board.
+
+Current pillars, verified against this tree:
+
+- **DE25 HDMI+PR shell personas.** `de25-hdmi-pr-shell-v1` keeps a persistent
+  HDMI static shell and hot-swaps core personas. The shell currently builds
+  idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT,
+  Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. Linux runtime and
+  TamaGo both drive persona switches. See the
+  [HDMI+PR shell](sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
+- **MiSTer ports on the DE25 MiSTer shell.** Ports are pinned forks
+  ([ADR 0011](docs/adr/0011-mister-ports-as-forks.md),
+  [config/cores.toml](config/cores.toml), [porter guide](docs/mister-ports.md)).
+  Main currently pins Template, NES, SNES and GBA. Runtime and FogCast also
+  launch PSX discs on that shell.
+- **Native cores moving to family repositories.** Spectrum already reads
+  recipes from its in-tree family file. [ADR 0013](docs/adr/0013-native-cores-in-family-repositories.md)
+  moves each family to `fes-system/fes-<family>`. [ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)
+  then makes fes a leaf and puts the ship list in a distribution repository.
+  See [native core repositories](docs/native-core-repos.md).
+- **Catalog, first-run setup, and firmware from the catalog.** The default
+  image carries the OS, kit software and MENU. Playable cores install from the
+  catalog. [ADR 0014](docs/adr/0014-firmware-from-the-catalog.md) moves free
+  firmware and disks onto catalog entries; kit software still stages the
+  current bundled set until every channel can read those entries.
+- **PCP5 and pc386 x86 cores.** `fes.pc386` is registered on DE10 (Quartus
+  Lite) and DE25 (Quartus Pro). `fes.pcp5` is a DE25 Quartus Pro recipe.
+  `fes.pc286` and `fes.pcxt-dos` are the rest of the PC family.
+- **FogCast.** Browser and Tenfoot UI, game library, host services and the
+  network-facing target agent. Tenfoot on the kit is the sole interactive UI
+  ([ADR 0003](docs/adr/0003-tenfoot-sole-interactive-ui.md)).
+
+DE25-Nano kits are interchangeable Quartus Pro 26.3 boards (J8G `TRWU8J8G`,
+CBL `TRWU8CBL`; see [DE25 kit HIL](docs/de25-kit-hil.md) and
+[DE25 Linux platform](docs/design/de25-linux-platform.md)). Registered DE25
+Quartus Pro recipes currently include `fes.menu`, the ZX81 family,
+`fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
+`fes.pc386` and `fes.pcp5`. Use the [recipe registry](config/core-recipes.toml)
+and the Spectrum [family file](sources/misteross/cores/fes-spectrum/fes/core.toml)
+for the exact set.
 
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
 the native Tenfoot SD card, or `make de25-dualboot-image` and
 `make verify-de25-dualboot-image` for the [Zero-QSPI dual-boot system](docs/de25-dualboot.md)
-fitting alongside Linux on one SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
+fitting alongside Linux on one SD card. Those image targets still require
+`FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
 lists the matched boot, SDK, recovery and staging inputs.
 
 Agents: read [AGENTS.md](AGENTS.md), then the
@@ -37,6 +79,7 @@ Start at the [documentation index](docs/README.md) and the single roadmap in
 the [forward plan](docs/plans/forward-plan.md). Core ABI, interfaces and
 standing are the [core status](docs/core-status.md) matrix. Boards, toolchains
 and support tiers are the [core support matrix](docs/support-matrix.md).
+Accepted decisions live in [docs/adr](docs/adr/README.md).
 
 - [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
@@ -57,15 +100,13 @@ Main_MiSTer is an original implementation and test reference, not a production
 dependency. The target agent talks to the runtime's local socket; only the
 runtime controls hardware. The normal FES package route uses misteross's
 authenticated HIP/nextpnr producer. FES policy also allows labelled
-Quartus-built core variants (accepted in #1163), and Quartus is used wherever
-nextpnr timing closure is hard. On DE10-Nano, playable recipes use OSS packages
+Quartus-built core variants, and Quartus is used wherever nextpnr timing
+closure is hard. On DE10-Nano, playable recipes use OSS packages
 except the ZX81 family (ZX81, ZX80, TS1000, TS1500), which selects its Quartus
 Lite producer with nextpnr as an advisory lane, and PC/XT (`fes.pcxt-dos`) and
 `fes.pc386`, which select their Quartus Lite producers (Yosys front end). On
 DE25-Nano, registered recipes select Quartus Pro 26.3.
-The general variant selector and OSS-only image option are rollout
-work described in the design. See
-[Quartus-built cores](docs/design/quartus-cores.md).
+See [Quartus-built cores](docs/design/quartus-cores.md).
 
 ## Start
 

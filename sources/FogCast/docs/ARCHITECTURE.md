@@ -182,7 +182,7 @@ and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and
 returned to the launcher, but the latest secure source-retirement candidate
 fails on return after tape loading. It is not a complete standalone appliance.
 The whole secure-system investigation remains open in
-[#1867](https://github.com/DeanoC/fes/issues/1867); current evidence and limits
+archive DeanoC/fes#1867; current evidence and limits
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 

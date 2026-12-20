@@ -59,8 +59,9 @@ to establish which board variants can actually be built.
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap
 software and MENU from selected bytes for DE10 ARMv7 or DE25 AArch64. The
 [kit software workflow](kit-software-releases.md) updates Linux target software,
-including Tenfoot, independently of the base OS. The [DE25 TamaGo experiment](../platform/embedded/README.md)
-builds Tenfoot into a separate bare-metal application.
+including Tenfoot, independently of the base OS. The [DE25 TamaGo base](../platform/embedded/README.md)
+builds Tenfoot into the primary DE25 bare-metal application; DE25 Linux is
+the backup path ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)).
 
 mister-packages definitions generate checked-in consumers used by the runtime
 and FPGA source, and describe upstream core sources. FogCast consumes the
@@ -82,7 +83,7 @@ the agent, runtime, libraries and ordered package set. FogCast remains an input
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Opt-in Linux-free base: native-Go Tenfoot, injected services and DE25 drivers | Explicit experimental builds; bounded hardware diagnostics, incomplete appliance support |
+| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)) | TamaGo image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; Linux remains the backup |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |

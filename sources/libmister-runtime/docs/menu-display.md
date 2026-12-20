@@ -1,7 +1,7 @@
 # Local menu frame presentation
 
 This is an explicit diagnostic/library presentation path, with host software
-coverage and a [Kit A diagnostic](https://github.com/DeanoC/fes/pull/959#issuecomment-6316246790)
+coverage and a Kit A diagnostic (archive DeanoC/fes#959)
 of granted-slot presentation; the earlier
 [exact-artifact kit diagnostic pass](../../../docs/validation/2026-09-28-native-menu-kit-presentation.md)
 covered the retired copy path. Product-image acceptance remains pending. The FES image now installs and selects

@@ -150,8 +150,8 @@ never infer persistence from a display name, package path or raw RBF.
   old path, its tests, build targets and docs in the same or the next PR. Don't
   add compatibility shims, fallbacks or "kept for older kits" branches: both kits
   are test kits and an SD reburn is pre-approved. Removal needs no special
-  justification. Keeping legacy code does. [#871](https://github.com/DeanoC/fes/issues/871)
-  tracks the current list. `make deadcode` fails CI on unused Go functions,
+  justification. Keeping legacy code does. The current list is tracked as
+  archive DeanoC/fes#871. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.
 
 

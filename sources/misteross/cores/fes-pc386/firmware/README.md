@@ -64,7 +64,7 @@ a modified library:
   Upstream drove port 92h alone, so on pc386 A20 stayed on through POST and
   through every BIOS disable.
 - `rombios.c`: INT 15h C2xx, the PS/2 pointing-device services, run with the
-  keyboard interface disabled ([#1330](https://github.com/DeanoC/fes/issues/1330)).
+  keyboard interface disabled (archive DeanoC/fes#1330).
   They exchange bytes with the aux device through the 8042 with interrupts
   off. Upstream, a key byte in the output buffer was read as the command
   byte, or held the device's reply behind it while `get_mouse_data` spun
@@ -87,7 +87,7 @@ a modified library:
   bit 4 toggles with its output, and INT 15h AH=86h counts those toggles as
   15 µs each. Bochs toggles the bit by itself, so upstream never set the
   counter, and on pc386 every AH=86h wait that needed a toggle never returned
-  ([#1150](https://github.com/DeanoC/fes/issues/1150)). `rombios.h` names port
+  (archive DeanoC/fes#1150). `rombios.h` names port
   41h `PORT_PIT_COUNTER1`.
 - `rombios.c`, `rombios.h`: POST programs PIT counter 2, the speaker timer, in
   the mode an AT BIOS's POST beep leaves it: binary, LSB then MSB, mode 3, with
@@ -95,7 +95,7 @@ a modified library:
   Ultima VI write only a count to port 42h and toggle port 61h bits 0 and 1,
   so they need that mode. Upstream never programs the counter, which then stays
   in KF8253's reset state (mode 0, MSB-only counts), and those games' speaker
-  effects played no tones ([#1457](https://github.com/DeanoC/fes/issues/1457)).
+  effects played no tones (archive DeanoC/fes#1457).
   `rombios.h` names port 42h `PORT_PIT_COUNTER2`.
 - `rombios.c`: after the copyright line the ROM carries a BIOS identification
   line, `Compatible: IBM PC/AT 1984, FES pc386 BIOS.`, in the shape of a period
@@ -104,7 +104,7 @@ a modified library:
   year. Programs find the BIOS vendor by such a year, and every AT BIOS of the
   time has one; the upstream ROM's only year is 2001-2026. SpeedSys 4.78's scan
   leaves DS at F000h when it finds no year, so its speed test then sorted the
-  VGA ROM for ever ([#1557](https://github.com/DeanoC/fes/issues/1557)).
+  VGA ROM for ever (archive DeanoC/fes#1557).
   `tests/test_pc386_machine.py` replays that scan on the line and on a built
   image.
 - `rombios.c`: INT 13h AH=08h reports the highest cylinder below the AT's
@@ -113,7 +113,7 @@ a modified library:
   left the diagnostic cylinder out of the disk's size. Windows' 32-bit disk
   driver, WDCTRL, compares AH=08h with the INT 41h table, allows for the AT's
   reserved cylinder, and refused the disk at "phase 03"
-  ([#1719](https://github.com/DeanoC/fes/issues/1719)). Partitions still reach
+  (archive DeanoC/fes#1719). Partitions still reach
   the last cylinder: reads and writes check the drive's own geometry. A
   one-cylinder disk reserves none, in AH=08h and AH=15h alike; upstream's
   AH=15h reported it as empty.
@@ -123,7 +123,7 @@ a modified library:
   value in AL. FreeDOS's interrupt-stack switcher keeps its stack size in AX
   across the handler it calls, so each IRQ 13 moved its stack pool by the
   difference, onto the MCB chain
-  ([#1768](https://github.com/DeanoC/fes/issues/1768)).
+  (archive DeanoC/fes#1768).
 - `vgabios.c`: INT 10h AH=00h, the mode set, keeps every register but AL, as
   IBM's VGA BIOS does: the dispatcher saves ES, DS and the general registers
   around `biosfn_set_video_mode`. Upstream saved only DS, BX, CX and AX, so the
@@ -131,10 +131,10 @@ a modified library:
   Darklands and its Art Gallery load, keeps the mode it asked for in DL and
   compares it with INT 10h AH=0Fh's AL, so it judged mode 13h unsupported and
   printed its message from the wrong offset
-  ([#1553](https://github.com/DeanoC/fes/issues/1553)). SCROLLT.COM's
+  (archive DeanoC/fes#1553). SCROLLT.COM's
   `modeset` check (`--suite scroll`) sets modes 13h, 93h and 03h and counts
   the registers kept.
-- VBE ([#2217](https://github.com/DeanoC/fes/issues/2217)): `vbe.c` and
+- VBE (archive DeanoC/fes#2217): `vbe.c` and
   `vbe.h` are vendored and the VGA BIOS is built with `-DVBE`, for the DISPI
   interface pc386's VGA has where its `VBE` parameter is on
   ([design](../../../docs/pc386-machine-design.md#vbe)). Where it is off,
@@ -150,7 +150,7 @@ a modified library:
 
 - `rombios.c`, `rombios.h`: the floppy change line, slice F2 of
   [removable media](../../../../../docs/design/pc386-removable-media.md)
-  ([#1694](https://github.com/DeanoC/fes/issues/1694)).
+  (archive DeanoC/fes#1694).
   - **INT 13h AH=15h** returns AH=02h, a drive with a change line, when the
     drive's CMOS 10h type is 2-5, as an AT BIOS reports a 1.2M, 720K, 1.44M
     or 2.88M drive. Type 1 (360K) keeps AH=01h and an absent drive AH=00h.

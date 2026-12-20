@@ -259,6 +259,25 @@ def simulation_matrix(pinned, ci_families, tier="full"):
     return rows
 
 
+def ci_plan(repo, commit):
+    """What a family repository's own CI runs: its smoke simulations and its Python tests.
+
+    Returns {"family", "fes_ref", "smoke": [{simulation, target}], "tests":
+    [unittest module names under sources/misteross]}.
+    """
+    with tempfile.TemporaryDirectory(prefix="native-ci-") as scratch:
+        work = Path(scratch) / "family"
+        work.mkdir()
+        _, family = read_family(repo, commit, work)
+    smoke = [{"simulation": name, "target": target}
+             for name, tiers in sorted(family["simulations"].items())
+             for target in tiers.get("smoke", tiers["full"])]
+    tests = sorted(PurePosixPath(dest).with_suffix("").as_posix().replace("/", ".")
+                   for dest in family["files"].values()
+                   if re.fullmatch(r"tests/test_[A-Za-z0-9_]+\.py", dest))
+    return {"family": family["family"], "fes_ref": family["fes_ref"], "smoke": smoke, "tests": tests}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -267,10 +286,16 @@ def main(argv=None):
     run.add_argument("--repo", required=True, help="family repository URL or path")
     run.add_argument("--commit", required=True, help="40-hex family commit")
     run.add_argument("--output", type=Path, required=True, help="absent or empty directory for the tree")
+    plan = sub.add_parser("ci-plan", help="a family repository's CI jobs at one commit (JSON)")
+    plan.add_argument("--repo", required=True, help="family repository URL or path")
+    plan.add_argument("--commit", required=True, help="40-hex family commit")
     sims = sub.add_parser("simulations", help="nightly simulation jobs for the pinned families (JSON)")
     sims.add_argument("--registry", type=Path, default=cores.REGISTRY, help="config/cores.toml")
     args = parser.parse_args(argv)
     try:
+        if args.command == "ci-plan":
+            print(json.dumps(ci_plan(args.repo, args.commit), sort_keys=True))
+            return 0
         if args.command == "simulations":
             sys.path.insert(0, str(cores.ROOT))
             from scripts.ci_simulations import TARGETS

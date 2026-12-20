@@ -120,10 +120,10 @@ setup:
     mov ah, 0x1f
     call cpu_name
     text 4,4,0x17,'Installed RAM  : '
-    mov ax, [ext_kib]
-    add ax, 1024
+    call ext_kib_total
+    add eax, 1024
     mov bl, 0x1f
-    call decimal
+    call decimal32
     mov al, 'K'
     stosw
     text 5,4,0x17,'Primary Master : '
