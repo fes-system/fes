@@ -774,7 +774,10 @@ module pcp5_exec #(
         commit_last <= !reset && mem_commit;
         fp_requesting <= !reset && !redirect_valid && fp_mem_valid && !fp_reply;
         store_announced <= !reset && !redirect_valid && store_announce;
-        if (reset || redirect_valid || queue_discard || store_commit || (fp_mem_valid && store_announced)) begin
+        // A store that missed its early promise also retires. Clear its PC-keyed
+        // marker so a later visit to the same instruction can retry the warm path.
+        if (reset || redirect_valid || queue_discard || store_commit || (fp_mem_valid && store_announced) ||
+            (fp_handshake && fp_write)) begin
             store_sent <= 0;
             store_promised <= 0;
         end else if (store_send) begin

@@ -1776,6 +1776,36 @@ void x87_instruction_clocks() {
     }
     check(exact,"warm x87 instructions did not take their pinned clocks");
 }
+void x87_store_retries_after_translation_miss() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa02c,0xb063); // map a cold writable page at B000h
+    m.put(start,{0xdb,0xe3,0xb9,2,0,0,0,
+                 0xd9,0x05,0x80,0x70,0,0,       // FLD dword [7080h]
+                 0xd9,0x1d,0,0xb0,0,0,          // FSTP dword [B000h]
+                 0x49,0x75,0xf1,0xf4});         // DEC ECX; repeat; HLT
+    m.put_dword(0x7080,0x40200000);
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    std::vector<unsigned> store_cycles;
+    unsigned retired=0, load_clock=0;
+    for (unsigned i=0;i<500 && !m.cpu.stopped;++i) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) {
+            if (retired==2 || retired==6) load_clock=m.clocks;
+            if (retired==3 || retired==7) store_cycles.push_back(m.clocks-load_clock);
+            ++retired;
+        }
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && store_cycles.size()==2,
+          "x87 store did not complete twice after a cold-page translation miss");
+    check(store_cycles[0]>2,"cold-page x87 store unexpectedly took the warm path");
+    check(store_cycles[1]==2,
+          "repeated x87 store did not retry its early promise after a cold-page miss");
+    check(m.dword(0xb000)==0x40200000,"x87 retry store wrote the wrong value");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4491,6 +4521,7 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
+        x87_store_retries_after_translation_miss();
         x87_fxch_pairs_unmasked();
         x87_fxch_pair_status();
         memory_alu_clocks();
