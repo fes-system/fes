@@ -24,6 +24,12 @@ constexpr std::uint32_t kMisterNeoGeoSystemBytes = 128u << 10, kMisterNeoGeoLoBy
 	kMisterNeoGeoSfixBytes = 128u << 10;
 // The shell drives one SDRAM chip: sprites must end inside its 64 MiB.
 constexpr std::uint32_t kMisterNeoGeoSdramBytes = 64u << 20;
+// The Neo Geo port behind the DE25 MiSTer shell. A launch bound to a library
+// game streams its container past the stream's 32 MiB: P and sprites fill
+// the 64 MiB SDRAM and the ADPCM ROMs come on top, so 128 MiB holds every
+// set the plan can place. The binding carries no save: the core has none.
+constexpr const char* kMisterNeoGeoCoreId = "mister.neogeo";
+constexpr std::uint32_t kMisterNeoGeoMaximumBytes = 128u << 20;
 
 // How a section's bytes become the core's download words.
 enum class MisterNeoGeoKind : std::uint8_t {
