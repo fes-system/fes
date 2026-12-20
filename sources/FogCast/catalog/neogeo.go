@@ -30,7 +30,7 @@ const (
 
 // neoGeoSDRAMBytes is the SDRAM the mister.neogeo runtime loads P and the
 // sprites into (libmister-runtime mister_neogeo.cpp, MisterNeoGeoPlan).
-const neoGeoSDRAMBytes = 64 << 20
+const neoGeoSDRAMBytes = 128 << 20
 
 // NeoGeoCartridgeFits mirrors the runtime's SDRAM rule: P from 2 MiB, padded
 // to whole MiB, then the sprites from at least 3 MiB, all within
