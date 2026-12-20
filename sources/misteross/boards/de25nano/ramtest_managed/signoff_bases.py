@@ -72,7 +72,47 @@ SWEEP_HANDOFF = ('Sweep models only (owner\'s decision, 2026-12-20): fes_sdram_d
                  'set_max_delay of half a clock and set_min_delay 0, which then hold at every phase. Both '
                  'clocks come from CLOCK1_50 through two PLLs, which the tool sees as unrelated.')
 
+HELD_SDC = ('    set_max_skew 10.000 -from $launches -to $captures',
+            '    set_max_delay 10.000 -from $launches -to $captures')
+SNAPSHOT_SDC = ('set_max_skew 10.000 -from $launch -to $captures',
+                'set_max_delay 10.000 -from $launch -to $captures')
+HELD_CE = ('Reviewed and approved by Deano on 2026-12-20. Quartus reports this held bundle as a CE-type '
+           'transfer under its handshake\'s synchronised control and lists some of its skew and delays as '
+           'unconstrained, in fits whose machine clock is not a whole ratio of the other clock (first seen '
+           'with the 112 MHz sweep). The bundle\'s own set_net_delay, set_data_delay, set_max_skew and '
+           'set_max_delay of 10 ns in ramtest-clocks.sdc cover every path, less than the two-stage control '
+           'delay, and the payload is held from its toggle until the acknowledgement returns, as the MiSTer '
+           'shell\'s gp-request basis. 0 or 1 rows per fit.')
+
+
+def held_ce(name, sources, sinks, clocks, sdc, note=''):
+    return {'rule': 'CDC-50003', 'name': name, 'count': 1, 'minimum': 0, 'sdc': sdc,
+            'qualifier': HELD_CE + note,
+            'match': {0: nodes(E + sources), 1: nodes(E + sinks),
+                      2: re.escape(clocks[0]), 3: re.escape(clocks[1])}}
+
+
 BASES = (
+    held_ce('held-display-command-argument', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_argument[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-command-index', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_index[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-command-opcode', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_opcode[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-reply-data', re.escape('display|crossing|returned_payload[*]'),
+            re.escape('display|crossing|response_data[*]'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-display-reply-error', re.escape('display|crossing|returned_payload[*]'),
+            re.escape('display|crossing|response_error'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-gp-reply', re.escape('gp_crossing|reply_payload[*]'),
+            re.escape('gp_crossing|gpi[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-gp-request', re.escape('gp_crossing|request_payload[*]'),
+            re.escape('gp_crossing|machine_gpo[*]'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-detail-snapshot', re.escape('scanner|detail_payload[*]'),
+            re.escape('status_video|detail[*]'), (MACHINE, PIXEL), SNAPSHOT_SDC),
+    held_ce('held-sweep-result', re.escape('sweep_result[*]'),
+            re.escape('status_video|sweep_view.sweep[*]'), (MACHINE, PIXEL), SWEEP_SDC + SNAPSHOT_SDC,
+            ' Sweep models only: the result is held from sweep_result_valid until reset; ramtest-sdram.sdc '
+            'bounds it the same way.'),
     {'rule': 'CDC-50001', 'name': 'sweep-read-inputs', 'count': 16, 'minimum': 0, 'sdc': SWEEP_SDC,
      'qualifier': SWEEP_READ_INPUTS,
      'match': {0: re.escape('DRAM_DQ[') + r'\d+\]', 1: nodes(SWEEP_PHY + r'dq_capture\[\d+\]'),
