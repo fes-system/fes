@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.5 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.6 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -18,7 +18,9 @@
 // scaling/CRT/overlay compositing, AUDIO_L/R (1.0), SDRAM_* on the board's
 // first SDRAM chip (1.1), UART_TXD received at 115200 baud into a FIFO the
 // host reads (1.2), and DDRAM_* in the granted HPS DDR window at upstream's
-// 0x30000000 (1.4, fes_mister_ddram and fes_mister_window). Not offered yet,
+// 0x30000000 (1.4, fes_mister_ddram and fes_mister_window), and file data
+// bursts the shell strobes into hps_io itself (1.6, fes_mister_file_burst).
+// Not offered yet,
 // and held idle: CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
 // framebuffer ports. A core that needs one of these waits for the minor that
 // adds it.
@@ -101,6 +103,7 @@ module fes_de25_mister_shell #(
     wire [11:0] picture_width, picture_height;
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
+    wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     fes_mister_uart_rx uart_rx (
         .clk(clk_sys), .reset_n(reset_n), .txd(uart_txd), .pop(uart_pop),
         .valid(uart_valid), .data(uart_data), .overflow(uart_overflow)
@@ -119,7 +122,9 @@ module fes_de25_mister_shell #(
         .display_response_data(display_response_data),
         .video_ready(video_ready_source), .picture_valid(picture_valid),
         .picture_width(picture_width), .picture_height(picture_height),
-        .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop)
+        .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop),
+        .file_data_write(file_data_write), .file_commit_write(file_commit_write),
+        .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault)
     );
 
     // The core is held in RESET until the host sets RUN and the HPS DDR
@@ -164,8 +169,19 @@ module fes_de25_mister_shell #(
     wire audio_s;
     wire [15:0] io_din;
     wire io_strobe, io_uio, io_fpga;
+    // A file transfer's data words (1.6), strobed on the core's I/O clock.
+    wire file_active, file_clk, file_selected, io_ack;
+    wire [15:0] file_din;
+    fes_mister_file_burst file_burst (
+        .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
+        .writedata(computer_writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
+        .core_clk(io_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .active(file_active), .file_clk(file_clk), .file_din(file_din)
+    );
     fes_mister_hps_link link (
         .clk(io_clk), .gp_out(core_gpo), .gp_in(core_gpi),
+        .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
+        .file_selected(file_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
         .out_vs(video_vs), .core_vs(vga_vs)

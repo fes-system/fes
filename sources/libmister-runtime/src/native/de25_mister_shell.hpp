@@ -60,6 +60,7 @@ public:
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;
 	Clock& clock_;

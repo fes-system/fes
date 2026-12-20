@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.5)
+# DE25 MiSTer shell (`fes.mister-shell` 1.6)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -27,9 +27,28 @@ records why ports are forks behind one versioned shell. The contract is
 - **Transport.** `fes_mister_transport.v` is the HPS's MMIO view at the
   board's computer offset (0x10300). It has ID, VERSION, CONTROL (RUN holds
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
-  registers, FAULT, PICTURE and UART. A GPO write while one is in flight is
-  dropped and recorded in FAULT, so the host polls `GPO_BUSY` first. Nothing
-  here can hold the bus.
+  registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
+  A GPO write while one is in flight is dropped and recorded in FAULT, so
+  the host polls `GPO_BUSY` first. Nothing here can hold the bus.
+- **File data burst (1.6).** Over GP each 16-bit word of a file costs the
+  host four GPO writes and two waits for the core's ack to cross back, about
+  0.4 MB/s. [`fes_mister_file_burst.v`](fes_mister_file_burst.v) moves the
+  handshake into the fabric instead. After sending the `0x54`
+  (`FIO_FILE_TX_DAT`) command word over GP, with the file target still
+  selected and its strobe low, the host writes the data words two at a time
+  (FILE_DATA, the first in bits 15:0) into one of two 1024-word banks in
+  M20K, then FILE_COMMIT with the bank's word count. The commit crosses to
+  the core's `clk_sys` as a toggle, and the core side strobes each word into
+  `hps_io` exactly as the host would: `io_din`, `io_clk` high until `io_ack`,
+  low until it falls. `io_wait` (the core's `ioctl_wait`) holds each strobe
+  as it holds the host's, so no core changes. One bank fills while the
+  other drains. STATUS `FILE_READY` says the bank being filled is free and
+  `FILE_BUSY` that a committed bank has not drained; the host waits for
+  `FILE_BUSY` to clear before it touches GPO again. A FILE_DATA or
+  FILE_COMMIT the shell cannot take (no free bank, a full bank, a count of
+  zero or past the words written) changes nothing and sets FAULT bit 4. A
+  word costs about seven core clocks, so the host's MMIO writes set the
+  pace. `sim.py --file` is its bench.
 - **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
   native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
   2-bank M20K line buffer) and streams lines in `machine_clk` into
@@ -241,7 +260,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.5 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.6 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
@@ -251,6 +270,15 @@ The shared FIFO reset derivation refuses any other parent, so an RTL or Qsys
 change that moves it needs a new review.
 
 ## Bench
+
+`sim.py --file` puts the transport, GP crossing, file burst and HPS link in
+front of the shell's `hps_io` (`sim/file_bench.v`, `sim/file_tb.cpp`), WIDE
+and 8-bit, with the core's clock at 21.48, 96 and 142.9 MHz against the
+transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
+them, a word a GP handshake and by burst, while the core's `ioctl_wait`
+stalls at random; every word must reach `ioctl_*` in order at the addresses
+`hps_io` counts. It also checks each burst refusal and that both banks wait
+until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It
 drives the host side the way the runtime does and checks the magic, the
@@ -282,4 +310,6 @@ core in reset, reads the magic and the CONF_STR, and sets status bit 0.
 Start sets RUN and clears that bit. Quiesce clears RUN. While the core
 runs, the runtime drains the UART register every 20 ms and emits each line
 as an `fpga` `core.uart` diagnostic event (`/run/mister-runtime.events.json`).
-The shell's session display, file I/O and OSD menus are not driven yet.
+On an image of 1.6 or later, the data words of each `0x54` file command
+go through the file burst; on an older image, a word a GP handshake. The
+shell's OSD menus are not driven yet.

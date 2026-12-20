@@ -164,8 +164,17 @@ core's OSD mask (user I/O 0x2E), finds that entry in the configuration string
 (its slot digit, else its place among its page's visible entries), and sends
 the index, the entry's first extension, and the bytes over file I/O 0x55, 0x56,
 0x53 and 0x54, as words when the core's `hps_io` is WIDE. The core decides what
-it accepts, as upstream. Host tests cover the driver, the display channel, the
-file path and admission; the support matrix lists the hardware evidence.
+it accepts, as upstream. On a shell image of `fes.mister-shell` 1.6 or later
+(its VERSION minor), the data words of each 0x54 command (up to 1 MiB) go
+through the shell's file burst: the driver writes them in pairs to FILE_DATA,
+commits each 1024-word bank with FILE_COMMIT, waits for FILE_READY and for
+FILE_BUSY to clear, and fails the transfer on FAULT's file bit. The shell
+strobes them into `hps_io` itself, holding for the core's `ioctl_wait` as the
+host would. An older image takes the words one GP handshake each. Host tests
+cover the driver, the display channel, the file path and admission. The 1.6
+burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
+Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
+10 to 15 s.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
