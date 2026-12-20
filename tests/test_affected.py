@@ -699,7 +699,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
@@ -1432,6 +1432,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
         for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
@@ -1450,7 +1452,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
         for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
-                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
                      'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
                      'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
             with self.subTest(path=path):
