@@ -193,6 +193,17 @@ def qualified_cells(store):
         nq.verify_evidence(store, qualification["receipt"])
         if qualification["receipt"].get("verdict") != "PASS":
             raise ValueError("qualified object without a PASS verdict: " + identity)
+        # Older DE10 pc386 objects were marked N/A without a kit run. They
+        # cannot become a new publication under the current tier-1 gate.
+        if board == "de10-nano" and core == "fes.pc386" and (
+                not nq.kit_matches(qualification["receipt"].get("kit"), [nq.DE10])
+                or qualification["receipt"].get("restored") is not True
+                or request.get("hil", {}).get("check") != nq.DE10_PC386_CHECK_PATH
+                or not isinstance(request.get("hil", {}).get("sha256"), str)
+                or len(request["hil"]["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in request["hil"]["sha256"])
+                or qualification["receipt"].get("hil_check_sha256") != request.get("hil", {}).get("sha256")):
+            raise ValueError("DE10 pc386 object needs FreeDOS kit acceptance and verified restore: " + identity)
         provenance = {}
         candidate_arguments(root / "prepared.json", provenance)
         if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
