@@ -77,7 +77,6 @@ void request(bool home) {
     for (i = 0; i < 100 && (dut->step_ack || dut->home_ack); ++i) tick();
     if (dut->step_ack || dut->home_ack) fail("acknowledgement held");
     if (regs[ADDR_CK2] != INITIAL) fail("the counter's word left changed");
-    if (dut->mismatch) fail("read-back mismatch");
 }
 }  // namespace
 

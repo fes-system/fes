@@ -202,9 +202,9 @@ set_max_delay -from $sdram_capture -to $sdram_handoff {half:.3f}
 set_min_delay -from $sdram_capture -to $sdram_handoff 0.000
 # The capture stepper (fes_de25_capture_step) runs on the capture clock, whose
 # phase against the machine clock moves at run time: the PLL's lock and the two
-# requests into it, and the four levels back, each cross through a two-stage
+# requests into it, and the three levels back, each cross through a two-stage
 # synchronizer whose first D pin alone is cut.
-foreach sync {{lock_sync step_sync home_sync step_ack_sync home_ack_sync ready_sync mismatch_sync}} {{
+foreach sync {{lock_sync step_sync home_sync step_ack_sync home_ack_sync ready_sync}} {{
     set first [get_pins -compatibility_mode -nocase "${{base}}|capture_phase|${{sync}}\\[0\\]|d"]
     if {{[get_collection_size $first] != 1}} {{error "DE25 RAM Tester capture stepper $sync changed"}}
     set_false_path -to $first

@@ -24,8 +24,10 @@
 // phase on by STEP; home_req steps until the phase is 0 again. A step, once
 // started, runs to the end whatever the requester does, and only the PLL's
 // lock resets this logic, so the phase the PLL holds and the phase this logic
-// counts never part. ready says the bus is set up; mismatch latches when the
-// counter's word reads back other than its own after a step.
+// counts never part. ready says the bus is set up. (A word read back after a
+// step need not match the one read before writes were enabled, so nothing
+// checks it: a counter left at C + 1 would run the capture clock slow and
+// leave the sweep no window.)
 //
 // The HVIO core_avl bus moves one word in 5 cycles (bytes [7:0] to [31:24], then
 // a commit cycle) and needs 5 idle cycles between transfers. A read's first
@@ -51,7 +53,7 @@ module fes_de25_capture_step #(
     // The requester's side, on the machine clock.
     input wire clk,
     input wire step_req, home_req,
-    output wire step_ack, home_ack, ready, mismatch
+    output wire step_ack, home_ack, ready
 );
     function integer gcd;
         input integer a, b;
@@ -98,29 +100,24 @@ module fes_de25_capture_step #(
     end
     wire locked = lock_sync[1];
 
-    // Out to the machine clock: four levels, each launched from a register.
+    // Out to the machine clock: three levels, each launched from a register.
     (* preserve, dont_merge *) reg step_done = 1'b0;
     (* preserve, dont_merge *) reg home_done = 1'b0;
     (* preserve, dont_merge *) reg set_up = 1'b0;
-    (* preserve, dont_merge *) reg read_wrong = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] step_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] home_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] ready_sync = 2'b00;
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] mismatch_sync = 2'b00;
     always @(posedge clk) begin
         step_ack_sync <= {step_ack_sync[0], step_done};
         home_ack_sync <= {home_ack_sync[0], home_done};
         ready_sync <= {ready_sync[0], set_up};
-        mismatch_sync <= {mismatch_sync[0], read_wrong};
     end
     assign step_ack = step_ack_sync[1];
     assign home_ack = home_ack_sync[1];
     assign ready = ready_sync[1];
-    assign mismatch = mismatch_sync[1];
 
     // The bus: one transfer at a time, then the idle gap.
     localparam [1:0] B_IDLE = 2'd0, B_WRITE = 2'd1, B_READ = 2'd2, B_GAP = 2'd3;
@@ -130,7 +127,7 @@ module fes_de25_capture_step #(
     wire bus_free = bus == B_IDLE;
 
     localparam [3:0] S_LOCK = 4'd0, S_POLL = 4'd1, S_ENABLE = 4'd2, S_READY = 4'd3, S_LONG = 4'd4,
-                     S_HOLD = 4'd5, S_SHORT = 4'd6, S_VERIFY = 4'd7, S_CHECK = 4'd8, S_RELEASE = 4'd9;
+                     S_HOLD = 4'd5, S_SHORT = 4'd6, S_NEXT = 4'd7, S_RELEASE = 4'd8;
     reg [3:0] state = S_LOCK;
     reg [31:0] wait_count = 32'd0;
     reg [31:0] word = 32'd0;          // the counter's own word, as the PLL locked
@@ -262,16 +259,9 @@ module fes_de25_capture_step #(
                 // The bus is free: the first write and its gap ended a cycle ago.
                 write_word(word);
                 phase <= moved;
-                state <= S_VERIFY;
+                state <= S_NEXT;
             end
-            S_VERIFY: if (bus_free) begin
-                core_avl_address <= ADDR_CK;
-                core_avl_read <= 1'b1;
-                bus <= B_READ;
-                state <= S_CHECK;
-            end
-            S_CHECK: if (bus_free) begin
-                if (rx != word) read_wrong <= 1'b1;
+            S_NEXT: if (bus_free) begin
                 if (homing && phase != 8'd0) state <= S_LONG;
                 else state <= S_RELEASE;
             end
@@ -296,7 +286,6 @@ module fes_de25_capture_step #(
             issued <= 1'b0;
             step_done <= 1'b0;
             home_done <= 1'b0;
-            read_wrong <= 1'b0;
             core_avl_read <= 1'b0;
             core_avl_write <= 1'b0;
         end

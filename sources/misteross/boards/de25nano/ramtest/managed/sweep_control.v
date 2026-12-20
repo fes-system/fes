@@ -55,9 +55,7 @@ module fes_de25_ramtest_sweep #(
     output reg [3:0] cap_clock = CLOCK_MIN,
     // The capture clock's moves, through fes_de25_capture_step: each request
     // a level held until its acknowledgement rises.
-    // pll_fault: the stepper read the counter's word back changed after a
-    // step; the sweep then reports no window.
-    input wire pll_ready, pll_fault,
+    input wire pll_ready,
     output reg step_req = 1'b0,
     output reg home_req = 1'b0,
     input wire step_ack, home_ack,
@@ -321,7 +319,7 @@ module fes_de25_ramtest_sweep #(
                 chosen <= best_start + best_length / 2;
                 cap_clock <= CLOCK_MIN + (best_start + best_length / 2) / PHASE_STEPS;
                 chosen_phase <= (best_start + best_length / 2) % PHASE_STEPS;
-                found <= best_length != 10'd0 && !pll_fault;
+                found <= best_length != 10'd0;
                 choosing <= 1'b1;
                 conv_index <= 2'd0;
                 conv_digit <= 3'd0;
