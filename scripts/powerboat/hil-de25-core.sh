@@ -871,7 +871,7 @@ for i in "${!PKGS[@]}"; do
         USE_NETWORK_VIDEO=0
         ;;
     esac
-    if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest || "$CORE_ID" = fes.pcp5 ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then
+    if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then
       USE_NETWORK_VIDEO=0
     fi
     if [ "$USE_NETWORK_VIDEO" = 1 ]; then

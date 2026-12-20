@@ -325,3 +325,7 @@ read-only network frame capture and streaming endpoints:
 
 Physical HDMI capture remains required for scanout timing/scaling checks,
 `fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
+use network frame capture and qualify Quake audio from the hardware
+`fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
+allowing them to run across multiple DE25 kits without a capture dongle.

@@ -23,7 +23,10 @@ it. Non-scanout video jobs can opt into network frame capture with
 `--needs-video network`: every DE25 kit advertises `network_video`, so
 `de25_pool.py` dispatches them to any free DE25 kit (preferring non-capture
 kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
-exports `DE25_VIDEO_MODE=network`.
+exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
+(`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
+`fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
+kits without physical HDMI capture.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
