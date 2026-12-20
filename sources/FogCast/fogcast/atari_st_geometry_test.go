@@ -44,7 +44,7 @@ func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.ReplaceLiveMedia(ctx, good.MediaID, "demo.st", b)
+		got, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, good.MediaID, "demo.st", b)
 		if err != nil || got.CorePackage == nil || !bytes.Equal(client.inserted, data) {
 			t.Fatal("valid demo replacement failed", err)
 		}
@@ -55,12 +55,12 @@ func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ReplaceLiveMedia(ctx, broken.MediaID, "demo.st", b); err == nil || client.inserts != calls {
+		if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, broken.MediaID, "demo.st", b); err == nil || client.inserts != calls {
 			t.Fatal("bad BPB reached target")
 		}
 		client.statusResult = status("ready")
 		client.statusResult.CorePackage.ActiveInterfaces = client.statusResult.CorePackage.ActiveInterfaces[:1]
-		if _, err := s.ReplaceLiveMedia(ctx, good.MediaID, "demo.st", b); err == nil || client.inserts != calls {
+		if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, good.MediaID, "demo.st", b); err == nil || client.inserts != calls {
 			t.Fatal("unnegotiated geometry reached target")
 		}
 		client.statusResult = status("ready")

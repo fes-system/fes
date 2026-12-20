@@ -62,7 +62,7 @@ func TestLiveMediaAdmissionBusyReportsNoChange(t *testing.T) {
 				handler.ServeHTTP(w, r)
 				return w
 			}
-			body := `{"media_id":"` + strings.Repeat("b", 64) + `","name":"prior.p"}`
+			body := `{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"prior.p"}`
 			if w := request("/api/v1/session/live-media", body); w.Code != http.StatusOK {
 				t.Fatalf("initial insert: %d %s", w.Code, w.Body)
 			}
@@ -87,7 +87,7 @@ func TestLiveMediaAdmissionBusyReportsNoChange(t *testing.T) {
 			}
 			path := "/api/v1/session/live-media"
 			if clear {
-				path, body = path+"/clear", ""
+				path, body = path+"/clear", `{"unit":0}`
 			}
 			rejected := request(path, body)
 			if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), `"no_change":true`) {
