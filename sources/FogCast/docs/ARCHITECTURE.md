@@ -392,6 +392,12 @@ The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
+The `neogeo` library launches `.neo` cartridges the same way, on the
+installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
+cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
+FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
 not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package

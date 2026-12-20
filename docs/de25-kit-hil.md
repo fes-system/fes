@@ -11,11 +11,13 @@ Any core is fine on any free DE25 kit. Each kit has its own ledger
 and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
 One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-DE25 kits share one physical HDMI capture switch. Capture defaults to J8G
-(`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
-use a non-capture kit (such as CBL or another discovered board) and video stays
-on J8G (Deano, 2026-12-15). Jobs that need video, and jobs that do not declare
-video, go to the kit with HDMI capture and wait for it.
+DE25 kits share one physical HDMI capture switch. Only J8G (`TRWU8J8G`) is
+connected to that switch. Capture defaults to J8G. CBL (`TRWU8CBL`) has a USB
+fault (since 2026-12-15), so its HDMI capture is unusable: CBL jobs use
+framebuffer capture and automated tests, and they never open the capture
+device. Video stays on J8G (Deano, 2026-12-15). Jobs that need video, and
+jobs that do not declare video, go to the kit with HDMI capture and wait for
+it.
 `de25_pool.py --kit <SHORT>` refuses a video job on any kit without capture.
 Non-video jobs (`--needs-video no`) prefer a free kit without capture so the
 capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
@@ -358,10 +360,13 @@ Keep HDMI for physical picture, scanout and audio tests.
 
 ## Restore baseline
 
-The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
-record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
-managed image, selected bundle, target id, boot identity, and last passing
-restore evidence. A run records a fresh pre-state, then verifies after Stop:
+The DE25 baseline is separate from the two-kit DE10 baseline. Each kit's
+machine record is
+`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`. J8G still accepts
+the legacy name `current-restore-de25.json` when the serial-bound file is
+absent (`de25_pool.py`). The record names the managed image, selected
+bundle, target id, boot identity, and last passing restore evidence. A run
+records a fresh pre-state, then verifies after Stop:
 
 - The target id matches the claim. A boot id that differs from the record,
   on its own, does not fail the restore: `scripts/de25_restore.py` accepts it
@@ -441,8 +446,8 @@ kernel SysRq console path rather than an assumed login.
 
 When network restore fails, keep the DE25 claim and both locks. Before using a
 serial reboot, verify that Stop completed and J8G returned to MENU. An HPS
-reset can leave an older HPS-window bitstream running and stall the next boot
-(archive DeanoC/fes#2245). If Stop fails or the
+reset can leave an older HPS-window bitstream running and stall the next boot.
+If Stop fails or the
 fabric state is unknown, use the receive-only probe and arrange the authorized
 J8G power cycle.
 
@@ -508,8 +513,8 @@ Under the DE25 claim and both ledger locks it runs, all through `fes-update`:
 
 1. G1: update from baseline image A to B, through reboot, trial and confirm.
 2. G2: rollback from B to A, through trial and confirm. The post-confirm
-   software refresh must settle without `fes-kit-software acknowledge`
-   (archive DeanoC/fes#1469). A blocked operation or
+   software refresh must settle without `fes-kit-software acknowledge`.
+   A blocked operation or
    a `recovery-required` lease fails the step at once.
 3. G3: update to B again, but the client is stopped once activation is
    accepted, so the trial is never confirmed. This is the hung-boot case: the
@@ -532,14 +537,12 @@ timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
 held.
 
 Both baseline image A and bundle must already carry the post-confirm refresh
-fix (archive DeanoC/fes#2541): it lives partly in the
-image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
-first pass is recorded in
+fix: it lives partly in the image (`fes-kit-software`) and partly in the
+bundle (`mister-agent`). The first pass is recorded in
 [validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
 
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
-the trial guard covers boot only
-(archive DeanoC/fes#2535).
+the trial guard covers boot only.
 
 ## Adding DE25 kits to the pool
 
