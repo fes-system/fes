@@ -16,6 +16,12 @@ ZX81, SMS, SG-1000, Apple II, C64, Spectrum and Atari ST use format 3 to seal
 one ROM map. The factory Coleco package and its MegaCart development producer
 use format 4 for two ordered ROM sources and one sealed map. ROM-less producers
 keep format 2.
+The DE10 pc386 package carries an optional format-2 `source` table for its
+FES AT and Super VGA BIOS. The notice identifies the build's exact source
+revision, links the full licence texts, and includes the required third-party
+notices within the runtime's 16 KiB JSON-escaped limit. It is part of the
+package identity, so a package with a changed notice needs its own seal and
+applicable exact-artifact hardware acceptance.
 The external `build-inputs.json` record is format 2. New source-closed producers
 set `parameters.identity_policy = "design-v1"` and record three validated full
 SHA256 digests under `identities`:

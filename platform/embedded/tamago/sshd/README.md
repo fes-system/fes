@@ -1,7 +1,7 @@
-# TamaGo SSH Server (`sshd/`)
+# FesOS SSH Server (`sshd/`)
 
 Lightweight, pure-Go SSH server built on `golang.org/x/crypto/ssh` over
-`network.Link.ListenTCP` for bare-metal TamaGo.
+`network.Link.ListenTCP` for bare-metal FesOS.
 
 - **Auth:** Password and/or authorized public keys (`FES/SSH.JSON`), with
   constant-time checks, brute-force failure delay, and value-free parsing errors.

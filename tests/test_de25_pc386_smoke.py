@@ -816,6 +816,28 @@ class QuakeBenchmarkTests(unittest.TestCase):
             self.assertIn("iw*0.147", smoke.doom_hud_crop_filter(raw_vga))
             self.assertIn("iw*0.11", smoke.doom_hud_crop_filter(scaled_16x9))
 
+    def test_dos_prompt_crop_filters_handles_raw_cropped_and_pillarboxed_frames(self):
+        import struct
+        def write_png_hdr(path, w, h):
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 16)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for w, h, expect_unpillarboxed in (
+                (720, 400, True),
+                (960, 720, True),
+                (1280, 720, False),
+                (1920, 1080, False),
+            ):
+                frame = Path(tmp) / f"f-{w}x{h}.png"
+                write_png_hdr(frame, w, h)
+                filters = smoke.dos_prompt_crop_filters(frame)
+                self.assertEqual(len(filters), 2)
+                if expect_unpillarboxed:
+                    self.assertTrue(all(":0:ih*0.88" in f for f in filters), (w, h, filters))
+                else:
+                    self.assertTrue(all(":iw*0.12" in f for f in filters), (w, h, filters))
+
     def test_no_hdmi_audio_skips_doom_recorder_and_refuses_quake_audio(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
@@ -835,5 +857,121 @@ class QuakeBenchmarkTests(unittest.TestCase):
                  mock.patch.object(smoke, "AudioRecorder", side_effect=AssertionError("should not record HDMI audio")):
                 runner.doom("doom", native=False)
             self.assertEqual(receipt["checks"]["doom_e1m1"]["audio"], "skipped_network_capture")
-            with self.assertRaisesRegex(RuntimeError, "physical HDMI audio capture"):
+            with self.assertRaisesRegex(RuntimeError, r"fes\.capture\.pc386-native"):
                 runner.sample_quake_audio("nosound", 0)
+
+    def test_native_quake_audio_uses_pc386_native_capture_and_stops_on_error(self):
+        for label, windows, expected_loud in (
+            ("sound_off", [(0.0, None)] * 80, 0),
+            ("sound_on", [(300.0, 220.0)] * 4 + [(0.0, None)] * 76, 4),
+        ):
+            with self.subTest(arm=label), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                wav = out / f"{label}_native-native.wav"
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.args = SimpleNamespace(out=out, kit="CBL", no_hdmi_audio=True)
+                run.receipt = {"model": "pcp5", "checks": {}}
+                run.native = True
+                run.record = Mock()
+                run.start_capture = Mock(return_value="a" * 64)
+                run.stop_capture = Mock(return_value=wav)
+                run.cli = Mock()
+                run.frame = Mock(side_effect=[out / "b.png", out / "m.png", out / "a.png"])
+                with patch.object(smoke, "AudioRecorder", side_effect=AssertionError("must not open HDMI audio")), \
+                     patch.object(smoke, "rgb", side_effect=[bytes(300), bytes([100]) * 300, bytes([200]) * 300]), \
+                     patch.object(smoke, "audio_windows", return_value=windows), \
+                     patch.object(smoke.time, "sleep"):
+                    loud = run.sample_quake_audio(label, 0)
+                self.assertEqual(loud, expected_loud)
+                run.start_capture.assert_called_once_with(f"{label}_native")
+                run.stop_capture.assert_called_once_with(f"{label}_native", "a" * 64, require_audible=False)
+                run.cli.assert_not_called()
+                recorded = run.record.call_args.args[1]
+                self.assertEqual(recorded["audio_source"], "pc386-native")
+                self.assertEqual(recorded["loud_windows"], expected_loud)
+
+        # If grabbing a frame fails mid-sample, the capture reader must be stopped.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(out=out, kit="CBL", no_hdmi_audio=True)
+            run.receipt = {"model": "486dx", "checks": {}}
+            run.native = True
+            run.record = Mock()
+            run.start_capture = Mock(return_value="b" * 64)
+            run.stop_capture = Mock()
+            run.cli = Mock()
+            run.frame = Mock(side_effect=RuntimeError("frame timeout"))
+            with patch.object(smoke.time, "sleep"), self.assertRaisesRegex(RuntimeError, "frame timeout"):
+                run.sample_quake_audio("sound_on", 0)
+            run.stop_capture.assert_not_called()
+            run.cli.assert_called_once_with("recording", "stop", "b" * 64)
+
+    def test_stop_capture_require_audible_controls_silent_pcm_gate(self):
+        import json as _json
+        probe = _json.dumps({
+            "streams": [
+                {"codec_name": "ffv1", "width": 320, "height": 400, "nb_read_frames": "120"},
+                {"codec_name": "pcm_s16le", "sample_rate": "48000", "channels": 1},
+            ]
+        })
+        for require_audible, should_pass in ((False, True), (True, False)):
+            with self.subTest(require_audible=require_audible), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                rec_dir = out / "recordings"
+                rec_dir.mkdir()
+                cap = "c" * 64
+                filename = f"pc386-{cap}.mkv"
+                (rec_dir / filename).write_bytes(b"mkv")
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.args = SimpleNamespace(out=out, recordings=rec_dir)
+                run.receipt = {"checks": {}}
+                run.record = Mock()
+                run.readers = Mock(return_value="")
+                run.cli = Mock(side_effect=[
+                    {"capture_id": cap},
+                    {"capture_id": cap, "state": "complete", "filename": filename},
+                ])
+                with patch.object(smoke.subprocess, "check_output", return_value=probe), \
+                     patch.object(smoke.subprocess, "run"), \
+                     patch.object(smoke, "audio_windows", return_value=[(0.0, None)] * 80):
+                    if should_pass:
+                        wav = run.stop_capture("arm_native", cap, require_audible=require_audible)
+                        self.assertEqual(wav, out / "arm_native-native.wav")
+                        run.record.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "native PCM was silent"):
+                            run.stop_capture("arm_native", cap, require_audible=require_audible)
+
+    def test_kit_cli_accepts_future_de25_alias_and_rejects_invalid_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            out = Path(temporary)
+            package = out / ("a" * 64 + ".fcore")
+            package.write_bytes(b"mock package")
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.package = package.stem
+            run.launched = False
+            run.run = Mock()
+            seen = {}
+
+            def make_run(args, receipt):
+                seen["kit"] = args.kit
+                run.args, run.receipt = args, receipt
+                return run
+
+            argv = ["smoke", "--package", str(package), "--head", "head", "--slug", "fes.pcp5",
+                    "--drives", str(out), "--api", "mock", "--fogcast", "mock", "--target-id", "mock",
+                    "--out", str(out), "--kit", "K3"]
+            with patch.object(sys, "argv", argv), \
+                 patch.object(smoke, "package_contract", return_value=("pcp5", False)), \
+                 patch.object(smoke, "Smoke", side_effect=make_run), \
+                 patch("builtins.print"):
+                smoke.main()
+            self.assertEqual(seen["kit"], "K3")
+
+            bad_argv = argv[:-1] + ["../bad"]
+            with patch.object(sys, "argv", bad_argv), \
+                 patch("sys.stderr", new=io.StringIO()), \
+                 self.assertRaises(SystemExit) as ctx:
+                smoke.main()
+            self.assertEqual(ctx.exception.code, 2)

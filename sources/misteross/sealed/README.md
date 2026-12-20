@@ -40,6 +40,6 @@ DE25 managed appliance media (`scripts/de25_appliance.py` / `scripts/appliance_m
 and Dual-Boot SD image assembly (`platform/embedded/nano/dualboot_image.py`) stage this
 core as `/splash.rbf` on FAT partition 1 by default so U-Boot (`boot.scr.uimg` or
 Dual-Boot Selector `FES_DUALBOOT_SMC_SPLASH`) displays early HDMI before Linux or
-TamaGo takes over. Rebuild with `sources/misteross/boards/de25nano/splash/build.py`,
+FesOS takes over. Rebuild with `sources/misteross/boards/de25nano/splash/build.py`,
 then copy `hps/linux-boot.core.rbf` here and update `fes-de25-splash.build-summary.json`
 and this table.

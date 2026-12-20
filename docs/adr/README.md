@@ -16,7 +16,7 @@ This directory records lasting architectural and project-structure decisions for
 | [0001](0001-architecture-decision-records.md) | Use Architecture Decision Records in `docs/adr/` | Accepted |
 | [0002](0002-validation-payload-archival-off-repo.md) | Archive Bulk Validation Payloads Off-Repo on Wizball | Accepted |
 | [0003](0003-tenfoot-sole-interactive-ui.md) | Standardize on Tenfoot as the Sole Interactive UI | Accepted |
-| [0004](0004-de25-tamago-primary-linux-backup.md) | Treat Bare-Metal TamaGo as Primary DE25 OS Path with Linux Backup | Accepted |
+| [0004](0004-de25-tamago-primary-linux-backup.md) | Treat Bare-Metal FesOS as Primary DE25 OS Path with Linux Backup | Accepted |
 | [0005](0005-new-org-fresh-repositories.md) | Publish FES from Fresh Repositories in a New GitHub Organization | Accepted |
 | [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted; native cores superseded by 0013 |
 | [0007](0007-core-release-is-a-signed-catalog-entry.md) | A Release Is a Signed Catalog Entry with a Readable Version | Accepted |

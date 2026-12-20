@@ -848,7 +848,7 @@ family_id = "fes.pc386"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v2"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 archive = "fcore/de10_nano/fes.pc386.fcore"
 
   [cores.media_profile]

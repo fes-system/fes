@@ -25,7 +25,7 @@ endif
 VERSION_DIRTY = $(shell test -z "$$(git status --porcelain --untracked-files=normal -- .)" || printf '%s' -dirty)
 MISTER_RUNTIME_VERSION ?= git-$(shell git rev-parse --short=12 HEAD)$(VERSION_DIRTY)
 
-CPPFLAGS := -D_FILE_OFFSET_BITS=64 -Iinclude -Isrc -isystem third_party/toml11/include
+CPPFLAGS := -D_FILE_OFFSET_BITS=64 -Iinclude -Isrc -isystem third_party/toml11/include -isystem third_party/tinysoundfont
 CPPFLAGS += -DMISTER_RUNTIME_ENABLE_DE25_STATIC=$(ENABLE_DE25_STATIC)
 TEST_CPPFLAGS := $(CPPFLAGS) -Itests/support
 CXXFLAGS ?= -O2 -std=c++14 -Wall -Wextra -Werror -pthread -MMD -MP
@@ -59,6 +59,9 @@ LIB_SOURCES := src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/
 	src/native/ata_disk.cpp \
 	src/native/atapi_cd.cpp \
 	src/native/atapi_cd_service.cpp \
+	src/native/mpu401.cpp \
+	src/native/mpu401_service.cpp \
+	src/native/mpu401_tsf.cpp \
 	src/native/core_driver.cpp \
 	src/native/fes_gp.cpp \
 	src/native/de25_computer.cpp \
@@ -122,6 +125,9 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/ata_disk_test \
 	$(BUILD_DIR)/tests/unit/atapi_cd_test \
 	$(BUILD_DIR)/tests/unit/atapi_cd_service_test \
+	$(BUILD_DIR)/tests/unit/mpu401_test \
+	$(BUILD_DIR)/tests/unit/mpu401_service_test \
+	$(BUILD_DIR)/tests/unit/mpu401_tsf_test \
 	$(BUILD_DIR)/tests/unit/media_data_test \
 	$(BUILD_DIR)/tests/unit/fes_gp_test \
 	$(BUILD_DIR)/tests/unit/de25_computer_test \
@@ -155,6 +161,7 @@ TEST_HEADERS := $(wildcard \
 	src/linux/*.hpp \
 	third_party/toml11/include/*.hpp \
 	third_party/toml11/include/toml/*.hpp \
+	third_party/tinysoundfont/*.h \
 	tests/support/*.hpp)
 
 .PHONY: all clean test test-routine run-tests incremental-build-test version-build-test \
@@ -293,6 +300,18 @@ $(BUILD_DIR)/tests/unit/atapi_cd_service_test: tests/unit/atapi_cd_service_test.
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/atapi_cd_service_test.cpp src/native/atapi_cd_service.cpp src/native/atapi_cd.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp -pthread -o "$@"
 
+$(BUILD_DIR)/tests/unit/mpu401_test: tests/unit/mpu401_test.cpp src/native/mpu401.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/mpu401_test.cpp src/native/mpu401.cpp -o "$@"
+
+$(BUILD_DIR)/tests/unit/mpu401_service_test: tests/unit/mpu401_service_test.cpp src/native/mpu401_service.cpp src/native/mpu401.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/mpu401_service_test.cpp src/native/mpu401_service.cpp src/native/mpu401.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp -pthread -o "$@"
+
+$(BUILD_DIR)/tests/unit/mpu401_tsf_test: tests/unit/mpu401_tsf_test.cpp src/native/mpu401_tsf.cpp src/native/mpu401.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/mpu401_tsf_test.cpp src/native/mpu401_tsf.cpp src/native/mpu401.cpp -o "$@"
+
 $(BUILD_DIR)/tests/unit/core_data_test: tests/unit/core_data_test.cpp src/native/core_data.cpp src/native/sha256.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/core_data_test.cpp src/native/core_data.cpp src/native/sha256.cpp -o "$@"
@@ -382,7 +401,7 @@ $(BUILD_DIR)/tests/unit/off_t_test: tests/unit/off_t_test.cpp
 $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cpp \
 		tests/support/capture_log.cpp tests/support/fake_input.cpp \
 		tests/support/fake_mmio.cpp \
-		src/native/artifacts.cpp src/native/core_package.cpp src/native/core_composition.cpp src/native/core_data.cpp src/native/media_data.cpp src/native/ata_disk.cpp src/native/atapi_cd.cpp src/native/atapi_cd_service.cpp src/native/sha256.cpp \
+		src/native/artifacts.cpp src/native/core_package.cpp src/native/core_composition.cpp src/native/core_data.cpp src/native/media_data.cpp src/native/ata_disk.cpp src/native/atapi_cd.cpp src/native/atapi_cd_service.cpp src/native/mpu401.cpp src/native/mpu401_service.cpp src/native/mpu401_tsf.cpp src/native/sha256.cpp \
 		src/native/core_driver.cpp  src/native/input.cpp \
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
@@ -397,7 +416,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		tests/unit/native_hardware_test.cpp \
 		tests/support/capture_log.cpp tests/support/fake_input.cpp \
 		tests/support/fake_mmio.cpp \
-		src/native/artifacts.cpp src/native/core_package.cpp src/native/core_composition.cpp src/native/core_data.cpp src/native/media_data.cpp src/native/ata_disk.cpp src/native/atapi_cd.cpp src/native/atapi_cd_service.cpp src/native/sha256.cpp \
+		src/native/artifacts.cpp src/native/core_package.cpp src/native/core_composition.cpp src/native/core_data.cpp src/native/media_data.cpp src/native/ata_disk.cpp src/native/atapi_cd.cpp src/native/atapi_cd_service.cpp src/native/mpu401.cpp src/native/mpu401_service.cpp src/native/mpu401_tsf.cpp src/native/sha256.cpp \
 		src/native/core_driver.cpp  src/native/input.cpp \
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
@@ -539,7 +558,7 @@ archive-audit: $(ARCHIVE)
 		else source="$${relative_object%.o}.cpp"; fi; \
 		[[ -f "$$source" ]] || { echo "object has no production source: $$relative_object" >&2; exit 1; }; \
 		case "$$source" in \
-			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
+			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mpu401.cpp|src/native/mpu401_service.cpp|src/native/mpu401_tsf.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
 			*) echo "archive contains non-production source: $$source" >&2; exit 1 ;; \
 		esac; \
 		compiled_sources+="$$source"$$'\n'; \

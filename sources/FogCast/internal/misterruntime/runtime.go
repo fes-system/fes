@@ -36,6 +36,7 @@ type Runtime struct {
 	developmentRBFPath     string
 	corePackageRoot        string
 	diskImageRoot          string
+	soundFontRoot          string
 	discStaging            func(context.Context) (string, error)
 	recoveryReboot         func(context.Context) error
 	packageMu              sync.Mutex
@@ -94,7 +95,7 @@ func WithDiscStaging(directory func(context.Context) (string, error)) RuntimeOpt
 }
 
 func NewRuntime(control Control, bootIDFile string, pollInterval, healthTimeout time.Duration, options ...RuntimeOption) *Runtime {
-	runtime := &Runtime{control: control, bootIDFile: bootIDFile, pollInterval: pollInterval, healthTimeout: healthTimeout, eventsPath: DefaultEventsPath, keyboardMatrix: 0xffffffffff, diskImageRoot: DiskImageRoot}
+	runtime := &Runtime{control: control, bootIDFile: bootIDFile, pollInterval: pollInterval, healthTimeout: healthTimeout, eventsPath: DefaultEventsPath, keyboardMatrix: 0xffffffffff, diskImageRoot: DiskImageRoot, soundFontRoot: SoundFontRoot}
 	for _, option := range options {
 		if option != nil {
 			option(runtime)

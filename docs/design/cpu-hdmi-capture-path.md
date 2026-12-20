@@ -322,11 +322,7 @@ read-only network frame capture and streaming endpoints:
    - `GET /api/v1/session/stream?target=<name>&source=...&format=...&fps=...&quality=...`
    - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
      (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
-
-Physical HDMI capture remains required for scanout timing/scaling checks,
-`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
-
-4. **Bare-Metal TamaGo DE25 (`platform/embedded/tamago/`)**:
+4. **Bare-Metal FesOS DE25 (`platform/embedded/tamago/`)**:
    - Mirrors the same wire contract on `agentapi`: Bearer-authenticated,
      no-kit-lease, non-`ReadOnly`-gated `GET /v1/display/frame` and
      `GET /v1/display/stream` (max 4 concurrent streams, per-frame
@@ -340,3 +336,10 @@ Physical HDMI capture remains required for scanout timing/scaling checks,
      and PR-shell personas without taking `s.state.operation`, rejects active
      non-CPU-HDMI cores, and falls back to `shell.FrameCapture.CaptureWithSequence`
      on idle `MENU` (`raw` refused). Live DE25 kit HIL remains pending.
+
+Physical HDMI capture remains required for scanout timing/scaling checks,
+`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
+use network frame capture and qualify Quake audio from the hardware
+`fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
+allowing them to run across multiple DE25 kits without a capture dongle.

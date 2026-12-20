@@ -8,6 +8,7 @@
 
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
+#include "native/mpu401_tsf.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
@@ -22,6 +23,7 @@
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/pcxt_machine.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -406,6 +408,8 @@ public:
 	std::vector<InitialComputerMedia> launch_floppies_;
 	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
 	std::string launch_cd_base_media_id_;
+	Pc386MidiConfig launch_midi_;
+	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -926,6 +930,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
 			StopAtapiCdService();
+			StopMpu401Service();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
@@ -943,6 +948,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// With no driver left, the owner itself must prove the window drained.
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
+			StopMpu401Service();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -977,6 +983,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		driver = active_driver_->Quiesce(active_context_, deadline);
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -2224,9 +2231,11 @@ Error NativeHardware::ClearPc386GuestMemory()
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
+	constexpr std::uint64_t kMpuCtlOffset = generated::FesPc386Mpu401WindowOffset;
+	constexpr std::uint64_t kMpuCtlBytes = generated::FesPc386Mpu401ControlBytes;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct { std::uint64_t offset, bytes; } regions[] = {
-		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}};
+		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}, {kMpuCtlOffset, kMpuCtlBytes}};
 	Error error;
 	for (const auto& region : regions)
 		for (std::uint64_t at = 0; at < region.bytes && error.ok(); at += kGrant) {
@@ -2927,6 +2936,84 @@ void NativeHardware::StopAtapiCdService()
 	cd_base_media_id_.clear();
 }
 
+void NativeHardware::StopMpu401Service()
+{
+	if (mpu401_service_) {
+		mpu401_service_->Stop();
+		mpu401_service_.reset();
+	}
+}
+
+Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
+	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
+	std::unique_ptr<Mpu401Sink> prepared_sink)
+{
+	if (mpu401_service) {
+		mpu401_service->Stop();
+		mpu401_service.reset();
+	}
+	if (!disk_window) {
+		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
+	}
+	std::unique_ptr<Mpu401Sink> sink = std::move(prepared_sink);
+	if (midi.enabled && !sink) {
+		std::string sf_error;
+		if (!midi.soundfont_path.empty()) {
+			sink = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+			if (!sink) {
+				return {ErrorCode::invalid_request,
+					"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "input"};
+			}
+		} else {
+			const std::string discovered = TsfMpu401Sink::DiscoverDefaultSoundFont();
+			if (!discovered.empty()) {
+				sink = TsfMpu401Sink::LoadFromFile(discovered, &sf_error);
+				if (!sink) {
+					log.Write({"load_core", "pc386", "fes.pc386", "mpu401_soundfont",
+						{ErrorCode::invalid_request, "auto-discovered SoundFont failed: " + sf_error, "input"}});
+				}
+			}
+		}
+	}
+	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
+	Error error = service->Start(disk_window, std::move(sink));
+	if (!error.ok()) {
+		return error;
+	}
+	mpu401_service = std::move(service);
+	return {};
+}
+
+Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) {
+			return i.id == generated::FesComputerInterfacePc386MachineID && i.required && i.major == 1 && i.minor == 0;
+		});
+	if (!declared)
+		return {ErrorCode::unsupported_interface, "package declares no pc386 machine", "admission"};
+	std::unique_ptr<Mpu401Sink> prepared;
+	if (midi.enabled && !midi.soundfont_path.empty()) {
+		std::string sf_error;
+		prepared = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+		if (!prepared) {
+			return {ErrorCode::invalid_request,
+				"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "admission"};
+		}
+	}
+	admitted->launch_midi_ = midi;
+	admitted->launch_midi_sink_ = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
+{
+	return StartMpu401WithSink(disk_window_, log_, mpu401_service_, midi, nullptr);
+}
+
 void NativeHardware::ForgetPc386Cd()
 {
 	StopAtapiCdService();
@@ -3584,6 +3671,13 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			identified.observed_core, "atapi_cd", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
+	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
+		error = StartMpu401WithSink(disk_window_, log_, mpu401_service_,
+			admitted->launch_midi_, std::move(admitted->launch_midi_sink_));
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "mpu401", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
 		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
@@ -3874,6 +3968,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -3886,6 +3981,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 	{
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
+		StopMpu401Service();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}

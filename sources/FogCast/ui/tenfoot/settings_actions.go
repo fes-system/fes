@@ -1,6 +1,7 @@
 package tenfoot
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -138,6 +139,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 					}
 				})
 			}
+		}
+	case "pc-midi-synth":
+		switch cmd {
+		case CmdLeft, CmdRight, CmdSelect:
+			a.setPcMidiSynthLocked(!a.pcMidiSynth, true)
 		}
 	case "cpu-hdmi-mode":
 		delta := 0
@@ -638,6 +644,55 @@ func (a *App) setSurroundLocked(on bool, persist bool) {
 	a.status = "TV surround off"
 }
 
+func (a *App) setPcMidiSynthLocked(on bool, persist bool) {
+	a.pcMidiSynth = on
+	if persist {
+		a.pcMidiSynthExplicit = true
+	}
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(on)
+	}
+	if !persist {
+		return
+	}
+	a.persistPrefsLocked("pc-midi-synth")
+	if on {
+		a.status = "PC MIDI synth on"
+		return
+	}
+	a.status = "PC MIDI synth off"
+}
+
+func (a *App) syncPcMidiSynthAsyncLocked(on bool) {
+	if a.client == nil || a.client.Client == nil || a.cancel == nil || a.ctx == nil {
+		return
+	}
+	a.pcMidiSyncDesired = on
+	if a.pcMidiSyncRunning {
+		return
+	}
+	a.pcMidiSyncRunning = true
+	client := a.client
+	ctx := a.ctx
+	go func() {
+		for {
+			a.mu.Lock()
+			target := a.pcMidiSyncDesired
+			a.mu.Unlock()
+			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, _ = client.SetMidiEnabled(reqCtx, target)
+			cancel()
+			a.mu.Lock()
+			if a.pcMidiSyncDesired == target || a.ctx != ctx {
+				a.pcMidiSyncRunning = false
+				a.mu.Unlock()
+				return
+			}
+			a.mu.Unlock()
+		}
+	}()
+}
+
 // setAllCoresLocked lists or hides held-back cores. The core
 // catalog view and Home recents follow it at once. A room keeps the list it
 // was opened with, so a change from Settings rebuilds Home when Settings closes.
@@ -667,6 +722,12 @@ func (a *App) SetSurround(on bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.setSurroundLocked(on, false)
+}
+
+func (a *App) SetPcMidiSynth(on bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.setPcMidiSynthLocked(on, false)
 }
 
 func (a *App) SetReducedMotion(on bool) {

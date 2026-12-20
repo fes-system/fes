@@ -4,9 +4,9 @@ Start here. The rest of `docs/` is either a procedure for that job or a dated
 record. A dated record is not the schedule.
 
 FES today is a two-board platform. **DE25-Nano** is the primary board.
-Bare-metal TamaGo is the intended primary DE25 OS
+Bare-metal FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)); DE25 Linux stays
-the backup for recovery and hardware validation until TamaGo passes the
+the backup for recovery and hardware validation until FesOS passes the
 OS-contract exit gate. **DE10-Nano** remains supported. The parent `make`
 default is still the DE10 `native-integration-dev` package-only image.
 
@@ -20,7 +20,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | You want to… | Read |
 | --- | --- |
 | Set up a checkout, choose a board, and run the host | [Getting started](getting-started.md) |
-| See what FES is today: DE25 + TamaGo, Linux backup, HDMI+PR personas, MiSTer ports, native families, catalog firmware, PCP5/pc386, FogCast | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
+| See what FES is today: DE25 + FesOS, Linux backup, HDMI+PR personas, MiSTer ports, native families, catalog firmware, PCP5/pc386, FogCast | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
 | Follow catalog v2, starter games, firmware from the catalog, and Tenfoot first-run | [Catalog and first-run](catalog-and-first-run.md) |
 | See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
 | Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
@@ -30,9 +30,10 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
 | Build, provision or verify a flashable disk or appliance release | [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
-| Develop DE25 TamaGo, the primary DE25 OS path | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [TamaGo runtime](../platform/embedded/tamago/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
+| Develop DE25 FesOS, the primary DE25 OS path | [FesOS on DE25-Nano](fesos-guide.md), [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [FesOS runtime](../platform/embedded/tamago/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
 | Develop DE25 Linux, the backup OS path | [DE25 Linux platform](design/de25-linux-platform.md), [DE25-Nano Linux](de25-linux.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
-| Build the Zero-QSPI Linux + TamaGo dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
+| Switch DE25 HDMI+PR personas on Linux or FesOS | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
+| Build the Zero-QSPI Linux + FesOS dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
 | Coordinate PR lanes, review, merge gate and HIL | [Agent workflow](agent-workflow.md#github-delivery-workflow), [AGENTS.md](../AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops), [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
 | Run shared kits, GPUs, Quartus leases or timing recovery | [Ops runbooks](ops/README.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md) |
 | Work in misteross | [misteross README](../sources/misteross/README.md): OSS place-and-route experiments, or a described core |
@@ -55,8 +56,8 @@ ADRs before treating older prose as current.
 
 | Topic | Current standing | Read |
 | --- | --- | --- |
-| DE25 OS | TamaGo is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
-| DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
+| DE25 OS | FesOS is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
+| DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | MiSTer ports | Pinned forks on the DE25 MiSTer shell. `config/cores.toml` currently pins Template, NES, SNES and GBA. Runtime and FogCast also launch PSX discs on that shell. | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
 | Native families | Spectrum already reads recipes from its in-tree family file. Families move to `fes-system/fes-<family>`. No family repository is pinned yet. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
 | Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
@@ -88,7 +89,9 @@ Use these when the start-here page names the job and you need the steps.
 | Who assembles `linux.img` and prebuilt image inputs | [Image assembly](image-assembly.md), [image artifacts](image-artifacts.md) |
 | Which outputs are versioned | [Artifact identities](artifacts.md) |
 | Read source, CI, build and hardware evidence | [Status](status.md) |
-| Run only the tests a change affects (including the TamaGo CI lane) | [Focused tests](test-changed.md) |
+| Run only the tests a change affects (including the FesOS CI lane) | [Focused tests](test-changed.md) |
+| Build, boot and use FesOS on DE25-Nano | [FesOS on DE25-Nano](fesos-guide.md) |
+| Switch HDMI+PR personas and follow CPU-HDMI capture | [DE25 PR-shell personas](de25-pr-shell-personas.md) |
 | Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
 | The kit as its own host: topology, remote sources and LAN security | [Mesh under kit-as-host](mesh-kit-host.md) |
 | Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |

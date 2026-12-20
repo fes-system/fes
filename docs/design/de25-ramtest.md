@@ -45,7 +45,7 @@ current dedicated definition remains classified as a standalone diagnostic.
 
 The separate `fes.ramtest` DE25 producer uses the managed computer shell and
 its existing kernel-owned display allocation. It runs the diagnostic scan
-engine over the 128 MiB board SDRAM, then renders the scoped result and
+engine over the 128 MiB board SDRAM four times (the first error ends the run), then renders the scoped result and
 marks both LPDDR banks untested. Host capture analysis reads the screen's text
 with the tester's own font and requires a RUNNING frame followed by two stable PASS
 frames on the same active host session, flight, target and runtime incarnation; it does not infer
@@ -54,5 +54,8 @@ for accepted SDRAM traffic to drain before the mailbox acknowledges it.
 A missing response does not prove drain. No new HPS DDR tester master, DMA
 grant, ABI, reset waiver or raw JTAG route is introduced. See the [managed
 test](../../sources/misteross/boards/de25nano/ramtest_managed/README.md).
-The producer still requires full timing and seal evidence and exact-artifact
-hardware testing. Full #2250 three-bank integration remains open.
+Its sweep models first measure the read window per kit. They move the capture
+clock through the PLL's reconfiguration bus and show the eye on the screen. By
+the owner's decision, they leave only the DQ read inputs untimed (see the
+managed test's README). The producer still requires full timing and seal
+evidence and exact-artifact hardware testing. Full #2250 three-bank integration remains open.
