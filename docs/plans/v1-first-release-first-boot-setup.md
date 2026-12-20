@@ -4,7 +4,7 @@
 > [FES v1 first release: first boot & setup proposal](https://cursor.com/canvas/store-69a21171-88eb-4513-a2c6-2ef67edd9c8f/264188bf-e444-4847-9e60-42e57fcded73)
 > (needs a Cursor login). **This repo copy is now the editable source for agents**; update it here rather than on the Page.
 >
-> Milestone: [v1: DE10 first release](https://github.com/DeanoC/fes/milestone/2), issues #1341–#1356.
+> Milestone: archive DeanoC/fes milestone "v1: DE10 first release", issues #1341–#1356.
 > Related: [GTM plan](de10-first-release-gtm.md), [support matrix](../support-matrix.md).
 
 DE10-Nano v1 with four core families. Deano decided the five design questions on 1 Nov 2026; the screens, settings and milestone below reflect his answers.
@@ -81,7 +81,7 @@ Out of v1: a Library destination, per-core remap overrides, themes, multiple use
 
 ## Milestone and issues
 
-Status refreshed on 23 November 2026 against GitHub milestone [v1: DE10 first release](https://github.com/DeanoC/fes/milestone/2) (8 closed, 17 open). Sizes: S = a few days, M = 1–2 weeks, L = 2–4 weeks. Follow the linked issues and milestone for live ownership.
+Status refreshed on 23 November 2026 against the archive DeanoC/fes milestone "v1: DE10 first release" (8 closed, 17 open). Those issue numbers belong to the private archive and do not map onto `fes-system/fes`. Sizes: S = a few days, M = 1–2 weeks, L = 2–4 weeks.
 
 | Item | Issue | Status | Title | One line | Size | Lane |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -112,9 +112,9 @@ Follow-up Settings issues added to milestone #2 after #1349 closed: #1415 (volum
 
 - [GTM plan: de10-first-release-gtm.md](de10-first-release-gtm.md)
 - [Support matrix](../support-matrix.md)
-- [#1182 family workbenches (merged)](https://github.com/DeanoC/fes/pull/1182)
-- [#1187 tenfoot names and navigation (merged)](https://github.com/DeanoC/fes/pull/1187)
-- [#770 FES UX tracker](https://github.com/DeanoC/fes/issues/770)
-- [#980 Input devices and Controllers page](https://github.com/DeanoC/fes/issues/980)
-- [#727 image never confirms on kit B](https://github.com/DeanoC/fes/issues/727)
-- [#917 release store prunes baseline image](https://github.com/DeanoC/fes/issues/917)
+- #1182 family workbenches (merged) (archive DeanoC/fes#1182)
+- #1187 tenfoot names and navigation (merged) (archive DeanoC/fes#1187)
+- #770 FES UX tracker (archive DeanoC/fes#770)
+- #980 Input devices and Controllers page (archive DeanoC/fes#980)
+- #727 image never confirms on kit B (archive DeanoC/fes#727)
+- #917 release store prunes baseline image (archive DeanoC/fes#917)

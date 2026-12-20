@@ -77,15 +77,15 @@ through the QEMU monitor; any PC emulator with an IDE disk works.
    and power off.
 
 On pc386 WDCTRL passes its validation
-([#1726](https://github.com/DeanoC/fes/pull/1726)), and Control Panel reads
+(archive DeanoC/fes#1726), and Control Panel reads
 "Disk Access: Using 32-bit Disk Access" with this permanent swap file
 ([kit record, `w3`](../../../docs/validation/2026-11-12-pc386-windows-kit/summary.md)).
 
 ### FreeDOS variant
 
 WfW 3.11's 386 enhanced mode needs FreeDOS kernel 2046 and SHARE
-([#1727](https://github.com/DeanoC/fes/pull/1727)); the FreeDOS fixture moves
-there in [#1729](https://github.com/DeanoC/fes/issues/1729). Once that lands, a
+(archive DeanoC/fes#1727); the FreeDOS fixture moves
+there in archive DeanoC/fes#1729. Once that lands, a
 `wfw-freedos` drive joins the manifest as an ordinary FreeDOS games-image drive:
 - a `[sources.wfw311]` tree source (`FES_PC386_WFW311`): the `C:\WINDOWS` tree
   of `wfw-msdos`, extracted with `mcopy -s`, pinned by its tree SHA-256;
@@ -135,7 +135,7 @@ An idle host takes well under that. Run it on a host with spare cores (chip-30x0
 **Threads.** `--threads N` builds `machine_tb` with Verilator `--threads N`, in
 `machine-tN/` beside the single-threaded `machine/`, so a running sim's binary is
 never rebuilt under it. It pays on long `--cpu rtl` runs: at 4 threads the
-Windows 95 run in [#2575](https://github.com/DeanoC/fes/pull/2575) took about
+Windows 95 run in archive DeanoC/fes#2575 took about
 15.5 wall minutes per simulated second against 24 single-threaded. It hurts
 oracle runs, where each clock has too little RTL work to split: about 7.4 against
 2.5 minutes. The default stays one thread.
@@ -198,7 +198,7 @@ A run takes about 3.5 minutes on the kit, a scrub boot included
 ## Windows 95
 
 `win95-osr2` is the drive for Windows 95 on the 486SX
-([#2548](https://github.com/DeanoC/fes/issues/2548)): Windows 95 OSR2.5
+(archive DeanoC/fes#2548): Windows 95 OSR2.5
 (4.00.950 C) on the same 260/16/63 geometry, an image drive in the manifest
 like `wfw-msdos`. Its title `win95` types `win` at `C:\>`. The same rule
 holds: no Windows bytes, frames or files enter the repository.

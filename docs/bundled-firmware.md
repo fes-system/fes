@@ -1,6 +1,6 @@
 # Bundled firmware
 
-**Status:** implemented for [#1344](https://github.com/DeanoC/fes/issues/1344).
+**Status:** implemented for archive DeanoC/fes#1344.
 No kit check has been run on it yet; see [Kit check](#kit-check).
 
 FES v1 ships the firmware it may redistribute as separate, replaceable files
@@ -12,9 +12,9 @@ below is in Git or in a sealed core package.
 ## What ships
 
 Deano chose the set on 1 November 2026, from the
-[firmware licensing research](https://github.com/DeanoC/fes/pull/1376)
+firmware licensing research (archive DeanoC/fes#1376)
 (`docs/plans/v1-firmware-licensing.md`, decisions in
-[this comment](https://github.com/DeanoC/fes/pull/1376#issuecomment-6558814543)).
+this comment (archive DeanoC/fes#1376)).
 
 | Object | Core and ROM | Image | SHA-256 | Licence |
 | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Caldera GEM files it contains do not. Its object carries the GPL text from the
 binary archive (`LICENSE.txt`) and names the corresponding source,
 `emutos-src-1.4.tar.gz` (SHA-256 `98977ab2…9702`, tag `VERSION_1_4`). GPL v2
 §3 needs that tarball to be offered from the same place as the binary, so the
-release page must carry it ([#1356](https://github.com/DeanoC/fes/issues/1356));
+release page must carry it (archive DeanoC/fes#1356);
 `scripts/bundled_firmware.py --sources DIR` fetches it.
 
 ## The PC/XT FreeDOS disk
@@ -60,7 +60,7 @@ FreeDOS 1.4 [`kernel.zip`](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/fi
 binaries are in it byte for byte. Each package also carries its complete
 source (`SOURCE/*/SOURCES.ZIP`), so the same two zips are its corresponding
 source, and they go on the release page beside the bundle as EmuTOS's
-tarball does ([#1356](https://github.com/DeanoC/fes/issues/1356)). The object
+tarball does (archive DeanoC/fes#1356). The object
 carries the GPL v2 text from `kernel.zip` (`DOC/KERNEL/COPYING`).
 
 Not bundled, and user-supplied in v1: the ZX81, ZX80, TS1000 and TS1500 ROMs,
@@ -235,9 +235,9 @@ the empty ID as no saved choice and can select a user ROM; newer clients use
 the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
-Settings › Firmware ([#1349](https://github.com/DeanoC/fes/issues/1349),
+Settings › Firmware (archive DeanoC/fes#1349,
 closed) lists each v1 family as Built in or Needs your files and opens the
-family's card. Home family tiles ([#1347](https://github.com/DeanoC/fes/issues/1347),
+family's card. Home family tiles (archive DeanoC/fes#1347,
 closed) route into each family's core screen, which also opens the first-use
 card on arrival and provides a **Firmware** button to reopen it. Returning an
 explicitly overridden title to the built-in image remains open.

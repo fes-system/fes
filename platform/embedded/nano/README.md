@@ -11,7 +11,7 @@ for the opt-in Linux-free DE25-Nano stack (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`).
   [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 - Historical hardware run records live under `docs/validation/*de25*`. Open
   whole-system qualification is tracked in
-  [Issue #1867](https://github.com/DeanoC/fes/issues/1867).
+  Issue #1867 (archive DeanoC/fes#1867).
 
 ## Host build pipeline
 
