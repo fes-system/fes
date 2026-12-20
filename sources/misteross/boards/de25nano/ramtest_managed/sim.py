@@ -66,6 +66,14 @@ def run():
           'fes_computer_mailbox.v'], 'hold_scan_tb.cpp'),
         ('video', 'fes_de25_ramtest_video', [], ['fes_de25_ramtest_video.v', 'ram_font.v'],
          'status_video_tb.cpp'),
+        # A 100 MHz sweep model's screen: three rows of 30 eye cells under the scan's text.
+        ('video-sweep', 'fes_de25_ramtest_video', ['-GSWEEP_CELLS=90', '-GSWEEP_ROW_CELLS=30', '-GSWEEP_CLOCK_MIN=2',
+                                                   '-CFLAGS', '-O2 -DSWEEP_CELLS=90'],
+         ['fes_de25_ramtest_video.v', 'ram_font.v'], 'status_video_tb.cpp'),
+        # The sweep's capture PLL: each phase set by relocking (capture_pll_phase.v).
+        ('capture-pll', 'fes_de25_capture_pll_phase', ['-GRST_PULSE_CYCLES=4', '-GLOCK_TIMEOUT=2000',
+                                                       '-GRETRY_CYCLES=20'],
+         [], 'capture_pll_phase_tb.cpp'),
         # The bench's SDRAM answers on the falling machine clock: the
         # 52.222 MHz CAS-2 timing with the capture on the inverted clock, at
         # any model.
@@ -79,11 +87,39 @@ def run():
         print('DE25 managed RAM test simulation:', name, flush=True)
         subprocess.run(base + ['--top-module', top, '--Mdir', str(mdir), *flags,
                               *([str(LOCAL / 'hold_scan_harness.v')] if name == 'hold-scan' else []),
+                              *([str(LOCAL / 'capture_pll_phase.v')] if name == 'capture-pll' else []),
                               *[str(staged / source) for source in inputs], str(LOCAL / bench)], check=True)
         subprocess.run([str(mdir / ('V' + top))], check=True, cwd=mdir)
         if name == 'video':
             check_frames(mdir)
+    sweep(base, output)
     print('Simulation outputs:', output, flush=True)
+
+
+# The read-window sweep against the board SDRAM model (sweep_bench.v): rate,
+# CAS latency, where the model's one-clock read window is centred after the
+# launching DRAM_CLK edge, and the PLL counter's starting phase in eighths.
+SWEEPS = (('sweep-100c2', 10000, 2, 17500, 21), ('sweep-100c3', 10000, 3, 14000, 0))
+
+
+def sweep(base, output):
+    common = ROOT / 'cores/fes-common'
+    sources = [LOCAL / 'sweep_bench.v', LOCAL / 'sweep_control.v',
+               *[common / 'rtl/sdram' / name for name in
+                 ('fes_sdram_de25_avalon.v', 'fes_sdram_de25_sweep.v', 'fes_sdram_de25.v', 'fes_sdram.v')],
+               common / 'sim/sdram/fes_sdram_chip.v', LOCAL / 'sweep_tb.cpp']
+    steps, cells = 64, 3 * 64 // 8
+    for name, clk_ps, cas, sample_ps, initial in SWEEPS:
+        mdir = output / name
+        print('DE25 managed RAM test simulation:', name, flush=True)
+        parameters = {'CLK_PS': clk_ps, 'CAS': cas, 'PHASE_STEPS': steps, 'CLOCK_MIN': cas,
+                      'CLOCK_MAX': cas + 2, 'READ_SAMPLE_PS': sample_ps, 'INITIAL': initial}
+        defines = ' '.join(f'-D{key}={parameters[key]}' for key in
+                           ('PHASE_STEPS', 'CLOCK_MIN', 'CLK_PS', 'CAS', 'READ_SAMPLE_PS'))
+        subprocess.run(base + ['--top-module', 'fes_de25_ramtest_sweep_bench', '--Mdir', str(mdir),
+                               *[f'-G{key}={value}' for key, value in parameters.items()],
+                               '-CFLAGS', f'-O2 {defines} -DCELLS={cells}', *map(str, sources)], check=True)
+        subprocess.run([str(mdir / 'Vfes_de25_ramtest_sweep_bench')], check=True, cwd=mdir)
 
 
 if __name__ == '__main__':

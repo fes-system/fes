@@ -54,5 +54,8 @@ for accepted SDRAM traffic to drain before the mailbox acknowledges it.
 A missing response does not prove drain. No new HPS DDR tester master, DMA
 grant, ABI, reset waiver or raw JTAG route is introduced. See the [managed
 test](../../sources/misteross/boards/de25nano/ramtest_managed/README.md).
-The producer still requires full timing and seal evidence and exact-artifact
-hardware testing. Full #2250 three-bank integration remains open.
+Its sweep models first measure the read window per kit. They move the capture
+clock through the PLL's reconfiguration bus and show the eye on the screen. By
+the owner's decision, they leave only the DQ read inputs untimed (see the
+managed test's README). The producer still requires full timing and seal
+evidence and exact-artifact hardware testing. Full #2250 three-bank integration remains open.

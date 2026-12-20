@@ -442,6 +442,7 @@ class AffectedTests(unittest.TestCase):
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
+                ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
@@ -468,6 +469,7 @@ class AffectedTests(unittest.TestCase):
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/managed/sweep_bench.v',
                      'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
                      'boards/de25nano/ramtest_managed/test_build.py',
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
