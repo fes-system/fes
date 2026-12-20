@@ -355,6 +355,28 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertTrue(any("exactly one instance" in problem for problem in problems))
         self.assertTrue(any("timing constraints" in problem for problem in problems))
 
+    def test_compiles_vhdl_to_the_standard_the_cores_project_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            self.assertEqual(build.port_spec(root, "mister.core").LANGUAGE_ASSIGNMENTS, ())
+            (root / "Core.qsf").write_text("set_global_assignment -name TOP_LEVEL_ENTITY sys_top\n"
+                                           "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
+            spec = build.port_spec(root, "mister.core")
+            self.assertEqual(spec.LANGUAGE_ASSIGNMENTS, (("VHDL_INPUT_VERSION", "VHDL_2008"),))
+            self.assertIn("port-project/VHDL_INPUT_VERSION", spec.EXTERNAL_SHA256)
+            for spelling in ('"VHDL_2008"', "{VHDL_2008}"):
+                (root / "Core.qsf").write_text(f"set_global_assignment -name VHDL_INPUT_VERSION {spelling}\n")
+                quoted = build.port_spec(root, "mister.core")
+                self.assertEqual(quoted.LANGUAGE_ASSIGNMENTS, (("VHDL_INPUT_VERSION", "VHDL_2008"),))
+                self.assertEqual(quoted.EXTERNAL_SHA256, spec.EXTERNAL_SHA256)
+            (root / "Core.qsf").write_text("set_global_assignment -name VHDL_INPUT_VERSION VHDL_2019\n")
+            problems = build.check_port(root)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("VHDL_INPUT_VERSION VHDL_2019", problems[0])
+            (root / "Core.qsf").write_text("set_global_assignment -name VHDL_INPUT_VERSION VHDL_1993\n"
+                                           "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
+            self.assertIn("more than one", build.check_port(root)[0])
+
     def test_refuses_a_core_that_uses_ddram(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)

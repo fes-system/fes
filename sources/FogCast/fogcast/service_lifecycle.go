@@ -236,6 +236,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
 		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
+		psxBIOS:                  config.Firmware.PsxBIOS,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {

@@ -219,7 +219,7 @@ void AppendUniqueInterface(std::vector<CoreInterface>* out, const CoreInterface&
 Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u;
-	constexpr std::uint64_t kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u;
 	constexpr std::uint64_t kVramBytes = 256u << 10;
 	constexpr std::size_t kGrant = 4u << 20;

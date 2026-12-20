@@ -168,6 +168,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			(prABI == rag.FesGpABIID && prCaps&rag.FesGpCapabilityGamepad != 0)
 		p.nativeMouse = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityMouseRelative != 0
 		p.prUseKeyEvents = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityKeyboardEvents != 0
+		if prDesc, prPkgID, _, prStatusGen, prOK := b.service.prShellCoreStatus(); prOK {
+			p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildPRShellCorePackageStatus(prDesc, prPkgID, prStatusGen))
+		} else {
+			p.sessionDisplayCapable = false
+		}
 		if boundaryChanged {
 			if err := b.service.PRShellNeutralizeInput(ctx); err != nil {
 				if isTransientPRShellInputErr(true, err) {
@@ -241,10 +246,13 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	p.pending = nil
 	var edgeBuf [28]usb.KeyEvent
 
-	focused := gameplay && !p.prActive && b.service.SessionDisplayFocused()
+	focused := gameplay && (!p.prActive || p.sessionDisplayCapable) && b.service.SessionDisplayFocused()
 	if focused != p.overlayFocused {
 		if focused {
 			if err := p.neutralizeCore(ctx); err != nil {
+				if isTransientPRShellInputErr(p.prActive, err) {
+					return events, nil
+				}
 				b.inputFault = err
 				return nil, err
 			}

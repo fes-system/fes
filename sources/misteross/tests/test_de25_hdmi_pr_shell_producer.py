@@ -227,9 +227,10 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-common/generated/fes_application.vh',
             'cores/fes-riscv/firmware/firmware.S',
             'cores/fes-riscv/firmware/firmware.lane0.hex',
-            'boards/de25nano/hdmi_pr_shell/spectrum_pr_tape_store.v',
-            'boards/de25nano/hdmi_pr_shell/persona_spectrum_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_spectrum_b2.sdc',
+            'boards/de25nano/spectrum/hdmi_pr_persona/spectrum_pr_tape_store.v',
+            'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_wrapper.v',
+            'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_b2.sdc',
+            'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py',
             'boards/de25nano/spectrum/derive.py',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
             'boards/de25nano/spectrum/fes_spectrum_firmware_rom.v',
@@ -538,13 +539,14 @@ class ProducerUnitTests(unittest.TestCase):
             self.skipTest('verilator unavailable')
         rtl_dir = MISTEROSS / producer.SHELL_DIR
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
-                     'personas_realcore.v', 'spectrum_pr_tape_store.v', 'c64_pr_disk_store.v',
-                     'pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v',
+                     'personas_realcore.v', '../spectrum/hdmi_pr_persona/spectrum_pr_tape_store.v',
+                     'c64_pr_disk_store.v', 'pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v',
                      'atari_st_pr_window_memory.v',
                      'apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v'):
-            with self.subTest(file=name):
+            with self.subTest(file=Path(name).name):
                 res = subprocess.run(
-                    ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
+                    ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                     str((rtl_dir / name).resolve())],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -3059,6 +3061,14 @@ int main(int argc, char** argv) {
 
         derive = load_mod('boards/de25nano/pc386/derive.py', 'test_pc386_derive_retarget')
         p486 = load_mod('boards/de25nano/producers/hdmi_pr_personas/persona_486sx.py', 'test_persona_486sx')
+        p486_roots = p486.source_roots()
+        for required in (
+            'cores/fes-pc386/firmware/fes_at/roms.lock',
+            'cores/fes-pc386/firmware/fes_at/bios.asm',
+            'cores/fes-pc386/firmware/fes_at/vga.asm',
+        ):
+            self.assertIn(required, p486_roots)
+        self.assertNotIn('scripts/build_pc386_firmware.py', p486_roots)
         machine_486 = p486._retarget_pr_machine(
             derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
         )

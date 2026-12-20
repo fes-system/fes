@@ -21,7 +21,7 @@ class NestedSourceGuardTests(unittest.TestCase):
             root.mkdir(parents=True)
             tracked = subprocess.check_output([
                 'git', 'ls-files', '-z', '--', 'scripts', 'cores/fes-ramtest',
-                'cores/fes-pong', 'cores/fes-common', 'cores/*/toolchain.lock', 'boards/de10nano',
+                'cores/fes-pong', 'cores/fes-common', 'cores/*/toolchain.lock', 'cores/*/fes/core.toml', 'boards/de10nano',
             ], cwd=ROOT).split(b'\0')
             for name in filter(None, tracked):
                 relative = os.fsdecode(name)

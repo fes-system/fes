@@ -475,11 +475,15 @@ def _registry() -> tuple[dict, dict[str, dict], dict[str, str]]:
         # source guard does not turn this parent-owned config into an implicit
         # producer source root.
         from scripts.functional_execution import read_execution_data
+        from scripts import core_family
         document = tomllib.loads(read_execution_data(REGISTRY).decode("utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        # In-tree native families keep their rows beside their cores (ADR 0013).
+        family_rows = core_family.recipes(document, FES_ROOT, reader=read_execution_data)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
         raise RecipeError(f"cannot read P&R recipe registry: {exc}") from exc
-    if set(document) != {"version", "recipes"} or document["version"] != 1:
+    if not {"version", "recipes"} <= set(document) <= {"version", "recipes", "families"} or document["version"] != 1:
         raise RecipeError("unsupported P&R recipe registry")
+    document = {"version": 1, "recipes": [*document["recipes"], *family_rows]}
     document = dict(document, recipes=_with_advisory(document["recipes"]))
     entries = document["recipes"]
     recipes = {}

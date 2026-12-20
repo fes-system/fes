@@ -2,6 +2,7 @@ import dataclasses
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -269,9 +270,115 @@ class PowerboatScriptTests(unittest.TestCase):
         self.assertIn("summary.get('core_id') == package_core", sealer)
         self.assertIn("exported manifest core id differs from plan", sealer)
         self.assertIn("exported package core id differs from plan", sealer)
+        self.assertNotIn('[ -n "${PACKAGE_CORE:-}" ]', sealer)
         self.assertIn('MODEL_CORE_IDS', sp.PROBE)
         self.assertIn('core_id_for', sp.PROBE)
         self.assertIn('package_core_ids', sp.PROBE)
+
+        fn_start = sealer.index('valid_plan_row() {')
+        fn_end = sealer.index('\n}\n', fn_start) + 3
+        valid_plan_row_fn = sealer[fn_start:fn_end]
+        with tempfile.TemporaryDirectory() as directory:
+            src_root = Path(directory)
+            producer = src_root / 'boards/de25nano/producers/build_menu_package.py'
+            producer.parent.mkdir(parents=True)
+            producer.write_text('# stub\n')
+
+            def check_row(row):
+                script = valid_plan_row_fn + f'''
+IFS=$'\\t' read -r SLUG SRC MODEL CORE PACKAGE_CORE <<< {shlex.quote(row)}
+if valid_plan_row {shlex.quote(str(src_root))}; then echo OK; else echo REJECT; fi
+'''
+                return subprocess.check_output(['bash', '-c', script], text=True).strip()
+
+            self.assertEqual(check_row('fes.menu\tboards/de25nano/producers/build_menu_package.py\t-\tfes.menu\tfes.menu'), 'OK')
+            self.assertEqual(check_row('fes.menu\tboards/de25nano/producers/build_menu_package.py\t-\tfes.menu'), 'REJECT')
+            self.assertEqual(check_row('fes.menu\tboards/de25nano/producers/build_menu_package.py\t-\tfes.menu\tbad_core'), 'REJECT')
+
+    def test_remote_sealer_requires_quartus_jobs_without_flock_fallback(self):
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        self.assertNotIn('flock', remote)
+        self.assertNotIn('LOCK_3090', remote)
+        self.assertNotIn('LOCK_POWERBOAT', remote)
+        fn_start = remote.index('acquire_and_fit(){')
+        fn_end = remote.index('\nhas_license_119013(){', fn_start)
+        acquire_fn = remote[fn_start:fn_end]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            b_dir = root / 'builds/1-aaaaaaaa'
+            (b_dir / 'wt-seal/sources/misteross/scripts').mkdir(parents=True)
+            (b_dir / 'job-record.json').write_text('{"probes": [], "producers": []}\n')
+            script = acquire_fn + f'''
+HOST=fes-build-3090
+PR=1
+H={'a' * 40}
+SELECTION=de25:pr
+K=core
+Q={json.dumps(str(root))}
+B={json.dumps(str(b_dir))}
+RW={json.dumps(str(root / 'remote'))}
+RB={json.dumps(str(root / 'remote/builds/1-aaaaaaaa'))}
+QUARTUS_PRO=/opt/quartus
+VENDOR=/opt/vendor.zip
+SEAL_CAP=60
+WAIT_CAP=60
+REMOTE_REPO=/opt/remote-repo
+LOCAL_REPO=/opt/local-repo
+stamp(){{ echo 2026-12-19T00:00:00+00:00; }}
+record_event(){{ :; }}
+fail(){{ echo "FAIL $1" > "$B/seal.result"; exit 1; }}
+ssh_stub(){{ shift; local cmd=$1; if [[ "$cmd" == test\\ -f* ]]; then return 1; fi; return 0; }}
+SSH=(ssh_stub)
+acquire_and_fit powerboat
+'''
+            proc = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn('missing sources/misteross/scripts/quartus_jobs.py', (b_dir / 'seal.result').read_text())
+
+            (b_dir / 'seal.result').unlink()
+            proc_remote = subprocess.run(['bash', '-c', script.replace('acquire_and_fit powerboat', 'acquire_and_fit "$HOST"')],
+                                         capture_output=True, text=True)
+            self.assertEqual(proc_remote.returncode, 1)
+            self.assertIn('missing sources/misteross/scripts/quartus_jobs.py', (b_dir / 'seal.result').read_text())
+
+    def test_local_license_check_scans_retained_compile_log(self):
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        fn_start = remote.index('has_license_119013(){')
+        fn_end = remote.index('\nDEADLINE=', fn_start)
+        license_fn = remote[fn_start:fn_end]
+        err = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device\n'
+        with tempfile.TemporaryDirectory() as directory:
+            logs = Path(directory) / 'logs'
+            remote_logs = logs / 'remote'
+            remote_logs.mkdir(parents=True)
+
+            def matches(host, result, log_dir):
+                script = license_fn + f'''
+HOST=fes-build-3090
+if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(log_dir))}; then echo YES; else echo NO; fi
+'''
+                return subprocess.check_output(['bash', '-c', script], text=True).strip()
+
+            # Remote failure in logs/remote/retained-compile.log must not trigger Powerboat check.
+            (remote_logs / 'retained-compile.log').write_text(err)
+            self.assertEqual(matches('powerboat', 'FAIL retained /tmp/compile.log', logs), 'NO')
+            self.assertEqual(matches('fes-build-3090', 'FAIL retained /tmp/compile.log', remote_logs), 'YES')
+
+            # Local failure in logs/retained-compile.log must trigger Powerboat check.
+            (logs / 'retained-compile.log').write_text(err)
+            self.assertEqual(matches('powerboat', 'FAIL retained /tmp/compile.log', logs), 'YES')
+
+            # Local failure in logs/de25-quartus-*.log must also trigger Powerboat check.
+            (logs / 'retained-compile.log').unlink()
+            (logs / 'de25-quartus-fes.menu.log').write_text(err)
+            self.assertEqual(matches('powerboat', 'FAIL producer failed', logs), 'YES')
+
+            # Remote script clears stale retained-compile.log, skips license retry on DONE*,
+            # and restores RUNNING before retrying from Powerboat to remote.
+            self.assertIn('rm -f "$B/logs/retained-compile.log"', remote)
+            self.assertIn('rm -f "$B/logs/remote/retained-compile.log"', remote)
+            self.assertIn('if [[ "$r" != DONE* ]] && has_license_119013 "$h" "$r" "$license_log_dir"; then', remote)
+            self.assertIn('cp "$B/seal.result" "$B/logs/local-pro-license-failure.result"', remote)
 
     def test_seal_start_keeps_core_sw_software_result(self):
         # core+sw: build.result holds the already-DONE kit-software build; the seal must not
@@ -339,7 +446,7 @@ class PowerboatScriptTests(unittest.TestCase):
         sealer = (self.dir / 'de25-seal-auto.sh').read_text()
         remote = (self.dir / 'de25-seal-remote.sh').read_text()
         self.assertLess(remote.index('echo RUNNING > "$B/seal.result"'),
-                        remote.index('bash "$Q/de25-seal-auto.sh"'))
+                        remote.index('bash "$QH/de25-seal-auto.sh"'))
         start = sealer.index('# BEGIN seal_result_is_complete')
         end = sealer.index('# END seal_result_is_complete')
         function = sealer[start:end]

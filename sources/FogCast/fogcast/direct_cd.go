@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -14,7 +15,9 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
-		core, profile, name, bios, media = "mister.neogeo", "de25-mister-shell-v1", "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+	case protocol.PsxPlatform:
+		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
 	}
 	if bios == "" {
 		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
@@ -34,7 +37,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 	for _, p := range packages {
 		d := p.Descriptor
 		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == profile &&
-			d.Format == 2 && protocol.RequiresCoreMedia(d) {
+			d.Format == 2 && directCDPackageTakesDisc(d) {
 			if entry.PackageID != "" {
 				return catalog.CoreEntry{}, directCDPackageError("install only one " + name + " package")
 			}
@@ -53,6 +56,20 @@ func directMediaFile(game catalog.Game) bool {
 		return catalog.IsNeoGeoCartridge(game.RelativePath)
 	}
 	return catalog.IsPceCDImage(game.RelativePath)
+}
+
+// directCDPackageTakesDisc accepts an application that requires its media,
+// or a MiSTer shell port that streams its files, as the PSX and Neo Geo ports do.
+func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
+	if d.ABI.ID == "fes.mister-shell" {
+		for _, capability := range protocol.DeclaredCoreMediaCapabilities(d) {
+			if capability.Interface == protocol.MediaStreamInterface() {
+				return true
+			}
+		}
+		return false
+	}
+	return protocol.RequiresCoreMedia(d)
 }
 
 func directCDPackageError(message string) error {
@@ -76,6 +93,8 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge"
+	case protocol.PsxPlatform:
+		open, bios = catalog.OpenPsxCD, s.psxBIOS
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {

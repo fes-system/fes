@@ -124,6 +124,7 @@ type programService struct {
 	workerPool         *smp.Pool
 	cpuHdmi                   programCpuHdmi
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
 	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
 	preferences    *ProgramPreferences

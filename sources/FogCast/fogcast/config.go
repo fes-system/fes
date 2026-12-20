@@ -187,6 +187,7 @@ type FirmwareConfig struct {
 	// NeoGeoBIOS is the user's own Neo Geo BIOS folder (sp-s2.sp1 or
 	// neo-epo.sp1, 000-lo.lo, sfix.sfx); empty offers no Neo Geo launch.
 	NeoGeoBIOS string
+	PsxBIOS    string
 }
 
 // FolderWatchConfig is [library] folder_watch_seconds. Off stops the watch:
@@ -258,6 +259,7 @@ type fileFirmware struct {
 	PceCDSystemCard string `toml:"pce_cd_system_card"`
 	MegaCDBIOS      string `toml:"mega_cd_bios"`
 	NeoGeoBIOS      string `toml:"neogeo_bios"`
+	PsxBIOS         string `toml:"psx_bios"`
 }
 
 type fileCorePackages struct {

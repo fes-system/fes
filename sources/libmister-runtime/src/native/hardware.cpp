@@ -1440,7 +1440,9 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     result.media_stream.max_bytes = generated::FesSimpleComputerMediaStreamMaxBytes;
+     // A bound PSX disc is a raw CD stream.
+     result.media_stream.max_bytes = active_package_->info().descriptor.core.id == kMisterPsxCoreId ?
+      kRawCdMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1769,6 +1771,8 @@ bool NativeHardware::ActiveMisterShell() const
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
+		return LoadMisterPsx(path, size, cartridge);
 	if (!cartridge.game_id.empty())
 		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -1943,6 +1947,39 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 		});
 	}, battery ? &record.bytes : nullptr, deadline);
 	if (error.ok() && file) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
+}
+
+// A bound PSX disc: the raw FESPSX1 stream and memory card 1 as the game's
+// persistent record, served by the MiSTer shell driver's disc worker.
+Error NativeHardware::LoadMisterPsx(const std::string& path, std::uint32_t size, const MediaDataQuery& binding)
+{
+	if (binding.game_id.empty())
+		return {ErrorCode::invalid_request, "PSX requires a bound library disc", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<RawCdFile> media;
+	auto error = RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, size,
+		binding.base_media_id, clock_, deadline, &bios, &media);
+	if (!error.ok()) return error;
+	if (!media || !media->tracks().front().data)
+		return {ErrorCode::invalid_request, "PSX requires a raw disc with a data track first", "request"};
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(binding.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (!error.ok()) return error;
+	if (record.revision == "absent") record.bytes = MisterPsxBlankMemcard();
+	if (record.bytes.size() != kPsxMemcardBytes)
+		return {ErrorCode::invalid_request, "PSX memory card record is not 128 KiB", "media_data"};
+	auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+	error = driver->LoadPsxDisc(bios, std::move(media), record.bytes, deadline);
+	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
 		cartridge_record_ = std::move(record);
 	}
@@ -2180,7 +2217,7 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 // memory (#1408). A guest reset never comes back here, so it keeps memory.
 Error NativeHardware::ClearPc386GuestMemory()
 {
-	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct { std::uint64_t offset, bytes; } regions[] = {

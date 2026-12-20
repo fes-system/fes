@@ -129,6 +129,19 @@ whose configuration string names SNES, `MisterSnesImage` first does what Main's
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
 mirrored up to a power of two. Like Main, it leaves the block empty for a
 Sufami Turbo cartridge loaded on its own at offset zero.
+The PSX core (`mister.psx`) takes a bound library disc instead: a raw
+`FESPSX1` stream (the shared raw-CD track table, the user's 512 KiB BIOS, then
+2352-byte sectors) of up to 900 MiB, checked against the bound media digest.
+`MisterPsxDisc` does what Main's `support/psx/psx.cpp` does when a disc is
+mounted: the BIOS as `cd_bios.rom` (file index 0xC0, so the core boots it for
+every region), the track table as Main's `disk_t` (file index 251, region from
+the disc's licence sector or game id prefix, reset requested), memory card 1
+mounted on SD slot 2, and the disc on SD slot 1. A worker then answers the
+core's SD requests (2352-byte CD sectors from LBA 150, 1 KiB card blocks) and
+sends the `hps_ext` heartbeat (user I/O 0x34) Main sends on every poll. The card
+is the game's persistent record (a formatted blank one the first time); a save
+pulses Main's "Save Memory Cards" (status bit 13) and waits for the core's
+menu mask to report the save done before reading the card back.
 Packages on `fes.mister-shell` 1.0–1.2 select the `allocated_scanout` overlay,
 and session display binds through the shell's own DISPLAY/REPLY command channel
 (`De25MisterShellDisplay`, one display-plane command in flight). Packages on

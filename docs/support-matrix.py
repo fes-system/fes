@@ -422,9 +422,18 @@ def de25_registered_ids(root: Path) -> set[str]:
     return registered | {core for base, ids in producers.items() if base in registered for core in ids}
 
 
+def registry_recipes(root: Path) -> list[dict]:
+    """The registry's recipe rows plus those of the in-tree family files it lists (ADR 0013)."""
+    registry = tomllib.loads((root / ROOT_FILES['recipes']).read_text())
+    rows = list(registry['recipes'])
+    for family in registry.get('families', []):
+        rows.extend(tomllib.loads((root / family).read_text())['recipes'])
+    return rows
+
+
 def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
     """Registered DE25 recipe IDs, and each machine producer's base and model IDs."""
-    recipes = tomllib.loads((root / ROOT_FILES['recipes']).read_text())['recipes']
+    recipes = registry_recipes(root)
     registered = {r['core_id'] for r in recipes if r.get('board') == 'de25-nano'}
     scripts = {r.get('producer_script'): r['core_id'] for r in recipes if r.get('board') == 'de25-nano'}
     producers: dict[str, set[str]] = {}
@@ -841,7 +850,7 @@ def validate(root: Path, data: dict) -> list[str]:
     errors = []
     recipes = {
         row['core_id']: row
-        for row in tomllib.loads((root / ROOT_FILES['recipes']).read_text())['recipes']
+        for row in registry_recipes(root)
         if row.get('board', 'de10-nano') == 'de10-nano'
     }
     library = {

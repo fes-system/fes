@@ -7,10 +7,14 @@
 #include "native/linux/mmio.hpp"
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
+#include "native/mister_psx.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -53,6 +57,7 @@ public:
 	// FIFO was full, so the loss is after the bytes the FIFO kept. An image
 	// older than 1.2 has no UART register and yields none.
 	Error ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow);
+	std::uint64_t NowMs() const { return clock_.NowMs(); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
@@ -124,6 +129,7 @@ class De25MisterShellCoreDriver final : public CoreDriver {
 public:
 	explicit De25MisterShellCoreDriver(De25MisterShellSpi& shell, De25MisterShellDisplay* display = nullptr)
 		: shell_(shell), display_(display) {}
+	~De25MisterShellCoreDriver() override;
 	void BeginSession() override;
 	Error WaitVideoReady(std::uint64_t deadline) override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
@@ -138,12 +144,23 @@ public:
 	// core's first file entry with that entry's first extension, over the
 	// shell's file I/O. The core runs it as upstream does.
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
+	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
+	// psx_mount_cd does, then serves its SD and heartbeat requests from a
+	// worker until the core is held or the session ends.
+	Error LoadPsxDisc(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t> memcard, std::uint64_t deadline);
+	// Memory card 1 after the core's own save: Main's "Save Memory Cards"
+	// (status bit 13), then wait until the core reports none pending.
+	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);
+	Error StatusWord(std::uint16_t low, std::uint64_t deadline);
 	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
 	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
 	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
+	void RunDisc();
+	void StopDisc();
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
@@ -160,6 +177,9 @@ private:
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;
+	std::unique_ptr<MisterPsxDisc> psx_;
+	std::thread disc_thread_;
+	std::atomic<bool> poll_disc_{false};
 };
 
 } } // namespace mister::native
