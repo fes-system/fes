@@ -16,7 +16,7 @@ import tempfile
 import time
 import tomllib
 
-from de25_conformance import Host, TEXT_KEYS, audio_windows, frame_delta, grab, judge_audio, rgb, tesseract
+from de25_conformance import Host, TEXT_KEYS, audio_windows, frame_delta, grab, judge_audio, png_dimensions, rgb, tesseract
 from pcxt_game_audio_capture import AudioRecorder
 import de25_quake_benchmark as benchmark
 
@@ -128,6 +128,14 @@ def preflight(drives, model, pair=False):
     if not pair:
         for tool in ("mformat", "mcopy", "mtype"):
             require(shutil.which(tool), f"required floppy tool missing: {tool}")
+
+
+def doom_hud_crop_filter(frame: Path) -> str:
+    """Select the Doom E1M1 HUD crop for raw VGA (<= 1.55) vs 16:9 pillarboxed frames."""
+    dims = png_dimensions(frame)
+    if dims is not None and dims[1] > 0 and (dims[0] / dims[1]) <= 1.55:
+        return "crop=iw*0.147:ih*0.041:iw*0.160:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
+    return "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
 
 
 def quake_console_ready(text):
@@ -473,26 +481,33 @@ class Smoke:
             time.sleep(1)
         time.sleep(5)
         before = self.frame(f"{name}-e1m1-before")
-        hud = read_region(before, "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor", 7)
+        hud = read_region(before, doom_hud_crop_filter(before), 7)
         (self.args.out / f"{name}-e1m1-ocr.txt").write_text(hud)
         require(re.search(r"\bhealth\b", hud, re.I), "Doom gameplay HUD not detected")
 
         # Start capture after gameplay is visible. Fire in the level so
         # title music and menu sound effects cannot satisfy this check.
         capture = self.start_capture(name + "_native") if native else None
-        audio_out = self.args.out if name == "doom" else self.args.out / f"{name}-audio"
-        audio_out.mkdir(exist_ok=True)
-        recorder = AudioRecorder(audio_out, self.args.kit)
-        recorder.start()
-        try:
+        if getattr(self.args, "no_hdmi_audio", False):
             self.keys("up", "up", "up", "left", "left", "leftctrl", "leftctrl")
             after = self.frame(f"{name}-e1m1-after")
-        finally:
-            recorder.stop()
-        delta = frame_delta(rgb(before), rgb(after))
-        require(delta is not None and delta >= 0.008, f"Doom movement not visible: {delta}")
-        audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": 450})
-        require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
+            delta = frame_delta(rgb(before), rgb(after))
+            require(delta is not None and delta >= 0.008, f"Doom movement not visible: {delta}")
+            audio_note = "skipped_network_capture"
+        else:
+            audio_out = self.args.out if name == "doom" else self.args.out / f"{name}-audio"
+            audio_out.mkdir(exist_ok=True)
+            recorder = AudioRecorder(audio_out, self.args.kit)
+            recorder.start()
+            try:
+                self.keys("up", "up", "up", "left", "left", "leftctrl", "leftctrl")
+                after = self.frame(f"{name}-e1m1-after")
+            finally:
+                recorder.stop()
+            delta = frame_delta(rgb(before), rgb(after))
+            require(delta is not None and delta >= 0.008, f"Doom movement not visible: {delta}")
+            audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": 450})
+            require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
         self.record(name + "_e1m1", {"before": before.name, "after": after.name,
                     "frame_delta": delta, "audio": audio_note, "native_capture_running": native})
         if native:
@@ -508,6 +523,8 @@ class Smoke:
             self.record(name + "_hdmi_after_recording_stop", {"frame": responsive.name, "frame_delta": motion})
 
     def sample_quake_audio(self, prefix, delay):
+        require(not getattr(self.args, "no_hdmi_audio", False),
+                "Quake audio comparison requires physical HDMI audio capture")
         # The sample opens during the demo, well before its completion on
         # both the control and the sound-on runs. Each arm owns a fresh WAV.
         time.sleep(delay)
@@ -932,6 +949,8 @@ def main():
     parser.add_argument("--target-id")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
+    parser.add_argument("--no-hdmi-audio", action="store_true",
+                        help="skip HDMI audio capture checks when using network frame capture")
     parser.add_argument("--recordings", type=Path)
     parser.add_argument("--kssh", default="/home/deano/lander-hilq/kits/kssh")
     parser.add_argument("--kit", choices=("D25", "CBL"), default="D25", help="claimed DE25 kit")

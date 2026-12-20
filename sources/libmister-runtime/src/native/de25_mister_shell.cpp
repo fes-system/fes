@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
 #include "native/diagnostic.hpp"
+#include "native/mister_neogeo.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -613,6 +614,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = wide_ = false;
+	status_ = 0;
 	config_.clear();
 	joystick_.clear();
 	uart_line_.clear();
@@ -628,7 +630,7 @@ Error De25MisterShellCoreDriver::StatusWord(std::uint16_t low, std::uint64_t dea
 
 Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
 {
-	return StatusWord(std::uint16_t(reset), deadline);
+	return StatusWord(std::uint16_t(status_ | std::uint16_t(reset)), deadline);
 }
 
 Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
@@ -732,6 +734,7 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
 	std::vector<std::uint16_t> mask;
 	Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
@@ -768,6 +771,58 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::Download(std::uint8_t index, const std::vector<std::uint16_t>& words,
+	std::uint64_t deadline)
+{
+	// user_io_set_index, then one transfer between user_io_set_download(1)
+	// and (0), as Main_MiSTer's Neo Geo loader sends each part.
+	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	if (error.ok()) {
+		std::vector<std::uint16_t> request{0x54};
+		request.insert(request.end(), words.begin(), words.end());
+		error = shell_.Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline)
+{
+	if (!wide_) return {ErrorCode::core_mismatch, "the NEOGEO core's file port is not WIDE", "identity"};
+	MisterNeoGeoLoad load;
+	Error error = MisterNeoGeoPlan(container, &load);
+	if (!error.ok()) return error;
+	// Main_MiSTer holds the core in reset through the load, and the core
+	// latches its system type (bit 1, MVS) there.
+	status_ = load.mvs ? 0x2 : 0;
+	error = Status(true, deadline);
+	// neogeo_romset_tx: a first record with only cd_en (off), the parts, then
+	// the cartridge's configuration.
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(0), deadline);
+	constexpr std::size_t kStep = 4096;
+	std::vector<std::uint16_t> words;
+	for (const MisterNeoGeoSection& section : load.sections) {
+		if (!error.ok()) break;
+		error = shell_.Exchange(kFileIoTarget, {0x55, section.index}, nullptr, deadline);
+		if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+		// The LO ROM takes a byte a word, so half a step's bytes.
+		const std::size_t step = section.kind == MisterNeoGeoKind::bytes ? kStep / 2 : kStep;
+		for (std::size_t at = 0; error.ok() && at < section.padded; at += step) {
+			MisterNeoGeoWords(container, section, at, std::min(step, section.padded - at), &words);
+			words.insert(words.begin(), 0x54);
+			error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+		}
+		// End the download even after a failed word, so the core leaves it.
+		const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+		if (error.ok()) error = ended;
+	}
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(load.config), deadline);
+	// The core runs once the load is whole, as after neogeo_romset_tx.
+	if (error.ok()) error = Status(false, deadline);
+	return error;
 }
 
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,

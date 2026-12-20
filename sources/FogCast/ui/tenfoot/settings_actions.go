@@ -64,6 +64,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.toggleReducedMotionLocked()
 		}
+	case "menu-sounds":
+		switch cmd {
+		case CmdLeft, CmdRight, CmdSelect:
+			a.toggleMenuSoundsLocked()
+		}
 	case "resolution":
 		if !a.displayModesEnabled {
 			return

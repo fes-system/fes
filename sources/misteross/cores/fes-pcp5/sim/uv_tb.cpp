@@ -28,6 +28,10 @@ static void issue_and_flags() {
     check(!divide.cpu.stopped && !divide.cpu.retire_count, "scalar divide needs the second opcode byte");
     divide.step(2);
     check(divide.cpu.stopped && divide.cpu.pc==0 && !divide.cpu.retire_count, "scalar divide lost its restart address");
+    // 16-bit LEA must preserve the destination register's upper half, not its base's.
+    Machine lea16({0xb8,0x00,0x00,0x34,0x12, 0xbb,0x10,0x00,0x78,0x56, 0x66,0x8d,0x03, 0xf4});
+    lea16.run();
+    check(lea16.reg(0)==0x12340010 && lea16.reg(3)==0x56780010, "word-sized LEA preserves destination upper half");
 }
 
 static void addressing_and_faults() {

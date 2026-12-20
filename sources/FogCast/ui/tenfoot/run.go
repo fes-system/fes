@@ -91,6 +91,10 @@ type Options struct {
 	// tenfoot.json reduced_motion.
 	ReducedMotion    bool
 	ReducedMotionSet bool
+	// MenuSounds plays short move, confirm, and back blips through HDMI menu
+	// audio (off by default). Empty falls back to tenfoot.json menu_sounds.
+	MenuSounds    bool
+	MenuSoundsSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
 	Surround          bool
@@ -259,6 +263,9 @@ func (o Options) normalized() Options {
 	}
 	if !o.ReducedMotionSet && prefsErr == nil {
 		o.ReducedMotion = prefs.ReducedMotion
+	}
+	if !o.MenuSoundsSet && prefsErr == nil {
+		o.MenuSounds = prefs.MenuSounds
 	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
 	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
@@ -431,6 +438,7 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetLayout(parseLayout(opts.Layout))
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
+	app.SetMenuSounds(opts.MenuSounds)
 	app.SetSurround(opts.Surround)
 	app.SetDisplayModesEnabled(opts.DisplayModes)
 	app.SetDisplayResolution(opts.DisplayResolution)

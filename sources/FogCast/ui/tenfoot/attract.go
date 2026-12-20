@@ -133,6 +133,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Home = homePrefValue(a.homeRooms)
 	case "reduced-motion":
 		existing.ReducedMotion = a.reducedMotion
+	case "menu-sounds":
+		existing.MenuSounds = a.menuSounds
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
 	case "display-resolution":

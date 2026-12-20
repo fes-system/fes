@@ -484,7 +484,14 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
 
 
 def de25_cell(rows: list[dict], core_ids: set[str]) -> str:
-    available = [row['id'] for row in rows if row['id'] in core_ids]
+    # The PCP5 matrix row is still keyed `pcp5`; the registered DE25 recipe is
+    # `fes.pcp5`. Treat those as the same cell so the human table matches the
+    # recipe registry.
+    aliases = {'pcp5': 'fes.pcp5'}
+    available = [
+        row['id'] for row in rows
+        if row['id'] in core_ids or aliases.get(row['id']) in core_ids
+    ]
     if not available:
         return '—'
     if len(available) == len(rows):
@@ -505,7 +512,9 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md).',
+        'Native recipes come from `config/core-recipes.toml` and the Spectrum family file `sources/misteross/cores/fes-spectrum/fes/core.toml`. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; TamaGo is the primary DE25 OS and Linux is the backup.',
+        '',
+        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
         '',
         '## Legend',
         '',

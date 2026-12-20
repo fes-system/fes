@@ -144,6 +144,7 @@ public:
  }
  Error SetSessionDisplay(bool visible,bool launcher_focus) override;
  Error ShareMenuWindow(int*) override;
+ Error CaptureMenuFrame(CapturedFrame*) override;
  Error DuplicateNativeCaptureWindow(int*) override;
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;

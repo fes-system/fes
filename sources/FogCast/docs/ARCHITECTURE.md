@@ -392,6 +392,12 @@ The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
+The `neogeo` library launches `.neo` cartridges the same way, on the
+installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
+cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
+FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
 not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package
@@ -5554,6 +5560,35 @@ under kit-lease and maintenance guards) and `POST /api/v1/session/cpu-hdmi`
 capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 on
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
+
+Read-only network frame capture and streaming share the same DE25 capture path
+without requiring physical HDMI capture, a kit lease, or the coordinator
+transition lock:
+- **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
+  over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
+  count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).
+  `protocol_v2_validate.go` accepts the `"capture"` error phase emitted by
+  `libmister-runtime` capture endpoints.
+- **Target agent (`internal/agent`, `internal/httpapi`)**:
+  `GET /v1/display/frame?source=auto|raw|display&format=png|jpeg|raw&quality=N`
+  and `GET /v1/display/stream?source=auto|raw|display&format=mjpeg|raw&fps=N&quality=N`
+  are Bearer-authenticated and intentionally outside `guardKitLease` and
+  `Coordinator.beginContext`. Single frames return `image/png` (`png.BestSpeed`),
+  `image/jpeg`, or raw RGB24 with `X-FES-Frame-*` headers. Streams cap at 4
+  concurrent clients per handler, override `mister-agent`'s global
+  `WriteTimeout` with a per-frame `SetWriteDeadline(10s)`, and emit either
+  `multipart/x-mixed-replace; boundary=fes-frame` JPEG parts or raw frames
+  prefixed by the 32-byte little-endian `FESF` header (`protocol/display_frame.go`).
+- **Host & CLI (`targetclient`, `fogcast`, `internal/hostapi`, `internal/fogcastcli`)**:
+  `targetclient.Client.CaptureFrame` / `OpenDisplayStream` (no kit lease,
+  `Timeout: 0` for streams) back `fogcast.Service.CaptureFrame` /
+  `OpenDisplayStream` (no lifecycle lock), proxied at
+  `GET /api/v1/session/frame` and `GET /api/v1/session/stream` (loopback-guarded
+  by `hostapi` with per-write deadline and flushing) and exposed by
+  `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`.
+  Host unit/race tests cover this path; live DE25 kit HIL remains pending.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires

@@ -377,15 +377,14 @@ proc set_false_path {args} {lappend ::cuts $args}
                                            "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
             self.assertIn("more than one", build.check_port(root)[0])
 
-    def test_refuses_a_core_that_uses_ddram(self):
+    def test_accepts_a_core_that_uses_ddram(self):
+        # 1.4 connects DDRAM_* to the HPS window: a core may drive them.
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
             core = root / "Core.sv"
             core.write_text(core.read_text().replace("DDRAM_CLK, ", "").replace(
-                "endmodule", "assign DDRAM_CLK = clk; // assign DDRAM_CLK = 0;\nendmodule"))
-            problems = build.check_port(root)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("Core.sv: the core uses DDRAM (DDRAM_CLK not tied off)", problems[0])
+                "endmodule", "assign DDRAM_CLK = clk;\nendmodule"))
+            self.assertEqual(build.check_port(root), [])
 
     def test_accepts_sdram_through_upstreams_clock_cell(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -436,8 +435,7 @@ proc set_false_path {args} {lappend ::cuts $args}
                 TIE_OFFS, "`ifdef UNUSED_MEMORY\n" + TIE_OFFS + "`else\nddram ddram (.*);\n`endif\n"))
             problems = build.check_port(root)
         self.assertEqual([p.split(" (")[0] for p in problems],
-                         ["Core.sv: the core uses DDRAM",
-                          "the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
+                         ["the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
                           "fes.mister-shell 1.1 times the pins against that cell"])
 
     def test_check_action_reports_problems_and_builds_nothing(self):
@@ -449,7 +447,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.3 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.4 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
