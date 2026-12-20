@@ -279,11 +279,11 @@ class RegistryTest(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=bad):
                     cores.load(self.registry(tmp, bad))
 
-    def test_native_rows_wait_for_the_first_family_repository(self):
+    def test_native_rows_need_the_native_shape(self):
         native = self.ROW.replace('"mister-port"', '"native"').replace("mister.nes", "fes.spectrum").replace(
             "NES_MiSTer", "fes-spectrum")
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, "first family repository"):
+            with self.assertRaisesRegex(ValueError, "each native row has exactly"):
                 cores.load(self.registry(tmp, native))
 
     def test_port_becomes_a_de25_recipe_and_its_pin_is_in_the_digest(self):

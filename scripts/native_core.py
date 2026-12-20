@@ -165,6 +165,41 @@ def _list_family(registry_path, listed):
     registry_path.write_text(text, encoding="utf-8")
 
 
+def read_family(repo, commit, work):
+    """Fetch the family repository at commit into work and check it.
+
+    Returns (tree, family): the repository's {path: mode} and the checked
+    contract from fes/core.toml, with ``family["files"]`` mapping each copied
+    repository path to its sources/misteross path.
+    """
+    tree = _family_tree(_repository(repo), commit, work)
+    if CONTRACT not in tree:
+        raise AssemblyError(f"family repository has no {CONTRACT}")
+    contract = _blob(work, commit, CONTRACT)
+    family_name = tomllib.loads(contract.decode("utf-8")).get("family")
+    if not isinstance(family_name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", family_name):
+        raise AssemblyError(f"{CONTRACT}: family must be a lower-case name")
+    target = f"cores/fes-{family_name}/fes/core.toml"
+    try:
+        family = core_family.load(Path(MISTEROSS) / target, contract)
+    except core_family.FamilyError as error:
+        raise AssemblyError(str(error)) from error
+    if family["fes_ref"] is None:
+        raise AssemblyError(f"{CONTRACT}: a family repository must pin fes_ref")
+
+    files = {}
+    for path in sorted(tree):
+        if path in (CONTRACT, MAKEFILE) or IGNORED.fullmatch(path):
+            continue
+        if not owned(path, family_name):
+            raise AssemblyError(f"{path}: outside the {family_name} family's roots (docs/native-core-repos.md)")
+        files[path] = path
+    files[CONTRACT] = target
+    if MAKEFILE in tree:
+        files[MAKEFILE] = f"cores/fes-{family_name}/core.mk"
+    return tree, dict(family, family=family_name, target=target, files=files)
+
+
 def assemble(fes, repo, commit, output):
     """Assemble the family repository at commit into a fresh fes tree at output."""
     fes, output, repo = Path(fes).resolve(), Path(output).resolve(), _repository(repo)
@@ -173,31 +208,8 @@ def assemble(fes, repo, commit, output):
     with tempfile.TemporaryDirectory(prefix="native-core-") as scratch:
         work = Path(scratch) / "family"
         work.mkdir()
-        tree = _family_tree(repo, commit, work)
-        if CONTRACT not in tree:
-            raise AssemblyError(f"family repository has no {CONTRACT}")
-        contract = _blob(work, commit, CONTRACT)
-        family_name = tomllib.loads(contract.decode("utf-8")).get("family")
-        if not isinstance(family_name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", family_name):
-            raise AssemblyError(f"{CONTRACT}: family must be a lower-case name")
-        target = f"cores/fes-{family_name}/fes/core.toml"
-        try:
-            family = core_family.load(Path(MISTEROSS) / target, contract)
-        except core_family.FamilyError as error:
-            raise AssemblyError(str(error)) from error
-        if family["fes_ref"] is None:
-            raise AssemblyError(f"{CONTRACT}: a family repository must pin fes_ref")
-
-        files = {}
-        for path in sorted(tree):
-            if path in (CONTRACT, MAKEFILE) or IGNORED.fullmatch(path):
-                continue
-            if not owned(path, family_name):
-                raise AssemblyError(f"{path}: outside the {family_name} family's roots (docs/native-core-repos.md)")
-            files[path] = path
-        files[CONTRACT] = target
-        if MAKEFILE in tree:
-            files[MAKEFILE] = f"cores/fes-{family_name}/core.mk"
+        tree, family = read_family(repo, commit, work)
+        family_name, target, files = family["family"], family["target"], family["files"]
 
         output.mkdir(parents=True, exist_ok=True)
         _export_fes(fes, family["fes_ref"], output)
