@@ -199,6 +199,11 @@ set sdram_handoff [get_registers "${{base}}|sdram|*phy|rise_q\\[*\\] ${{base}}|s
 if {{[get_collection_size $sdram_handoff] != 32}} {{error "DE25 RAM Tester SDRAM handoff registers changed"}}
 set_max_delay -from $sdram_capture -to $sdram_handoff {half:.3f}
 set_min_delay -from $sdram_capture -to $sdram_handoff 0.000
+# The capture PLL's lock: a level into fes_de25_capture_pll_phase's two-stage
+# machine-clock synchronizer whose first D pin alone is cut.
+set first [get_pins -compatibility_mode -nocase "${{base}}|capture_phase|lock_sync\\[0\\]|d"]
+if {{[get_collection_size $first] != 1}} {{error "DE25 RAM Tester capture PLL lock synchronizer changed"}}
+set_false_path -to $first
 # The sweep's result: a level into a two-stage pixel-clock synchronizer whose
 # first D pin alone is cut, and a {2 * cells + 61}-bit result held from that level's
 # rise until reset, kept to the held-bundle bounds of ramtest-clocks.sdc.
