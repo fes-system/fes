@@ -151,3 +151,77 @@ func TestProgramServiceCaptureFrameStates(t *testing.T) {
 		t.Fatalf("unexpected active cpuhdmi frame: meta=%+v data=%x", got.Meta, got.Data)
 	}
 }
+
+func TestProgramServiceCaptureFrameRejectsBindingChange(t *testing.T) {
+	svc := &ProgramService{state: &programService{}}
+	setView := func(v ProgramServiceStatus) {
+		svc.state.viewMu.Lock()
+		svc.state.view = v
+		svc.state.viewMu.Unlock()
+	}
+	origWorker := cpuhdmi.NewWorker(nil, newTestCaptureBackend(t))
+	newWorker := cpuhdmi.NewWorker(nil, newTestCaptureBackend(t))
+	before := displayFrameIdentity{
+		coreID:     "fes.c64",
+		packageID:  "pkg-c64",
+		generation: 9,
+		valid:      true,
+	}
+	sampleFrame := cpuhdmi.CapturedFrame{
+		Source:        "raw",
+		CaptureFormat: "fvc1",
+		Width:         1,
+		Height:        1,
+		Stride:        3,
+		Sequence:      1,
+		RGB24:         []byte{0x01, 0x02, 0x03},
+	}
+
+	// (a) Core returns to MENU during capture -> reject instead of returning unbound frame.
+	setView(ProgramServiceStatus{
+		State:      ProgramRunning,
+		Generation: 9,
+		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
+	})
+	svc.state.cpuHdmi.worker = origWorker
+	_, apiErr := svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+		svc.state.cpuHdmi.mu.Lock()
+		svc.state.cpuHdmi.worker = nil
+		svc.state.cpuHdmi.mu.Unlock()
+		setView(ProgramServiceStatus{State: ProgramReady})
+		return sampleFrame, nil
+	})
+	if apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected busy when core returned to MENU during capture, got %+v", apiErr)
+	}
+
+	// (b) Core replaced by a different core/generation during capture -> reject stale frame.
+	setView(ProgramServiceStatus{
+		State:      ProgramRunning,
+		Generation: 9,
+		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
+	})
+	svc.state.cpuHdmi.worker = origWorker
+	_, apiErr = svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+		svc.state.cpuHdmi.mu.Lock()
+		svc.state.cpuHdmi.worker = newWorker
+		svc.state.cpuHdmi.mu.Unlock()
+		setView(ProgramServiceStatus{
+			State:      ProgramRunning,
+			Generation: 10,
+			Identity:   fabricmodel.PackageIdentity{CoreID: "fes.pc386", PackageID: "pkg-pc386"},
+		})
+		return sampleFrame, nil
+	})
+	if apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected busy when core replaced during capture, got %+v", apiErr)
+	}
+
+	// (c) Worker cleared before capture begins while returning -> busy.
+	svc.state.cpuHdmi.worker = nil
+	setView(ProgramServiceStatus{State: ProgramReturning})
+	_, apiErr = svc.CaptureFrame(context.Background(), protocol.DisplayFrameSourceRaw, nil)
+	if apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected busy while ProgramReturning with cleared worker, got %+v", apiErr)
+	}
+}

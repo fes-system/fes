@@ -206,3 +206,90 @@ func TestCaptureFrameStoppedAndOverlayUncropped(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 }
+
+type hookPublishBackend struct {
+	*fakeWorkerBackend
+	onPublish func(slot uint8)
+}
+
+func (b *hookPublishBackend) PublishScanoutSlot(slot uint8) (ScanoutInfo, error) {
+	if b.onPublish != nil {
+		b.onPublish(slot)
+	}
+	return b.fakeWorkerBackend.PublishScanoutSlot(slot)
+}
+
+func TestCaptureFrameDisplaySequenceMatchesPublishedFrame(t *testing.T) {
+	for _, mode := range []PresentMode{ModeFrame, ModeStripe} {
+		t.Run(mode.String(), func(t *testing.T) {
+			fb := newFakeWorkerBackend(t)
+			var w *Worker
+			capRes := make(chan CapturedFrame, 1)
+			capErr := make(chan error, 1)
+			hooked := false
+
+			hb := &hookPublishBackend{
+				fakeWorkerBackend: fb,
+				onPublish: func(slot uint8) {
+					if hooked {
+						return
+					}
+					hooked = true
+					go func() {
+						f, err := w.CaptureFrame(context.Background(), "display")
+						if err == nil {
+							capRes <- f
+						}
+						capErr <- err
+					}()
+					deadline := time.Now().Add(2 * time.Second)
+					for time.Now().Before(deadline) {
+						w.capMu.Lock()
+						queued := len(w.displayWaiters)
+						w.capMu.Unlock()
+						if queued > 0 {
+							return
+						}
+						time.Sleep(100 * time.Microsecond)
+					}
+				},
+			}
+
+			w = NewWorker(nil, hb)
+			cfg := DefaultConfig()
+			cfg.Mode = mode
+			cfg.Scale = ScaleNearest
+			cfg.PollUS = 500
+			if err := w.Start(context.Background(), cfg); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = w.Stop(stopCtx)
+			}()
+
+			publishFakeSlot(fb, 0, 7, 4, 2, FormatBGRX8888, func(s []uint32) {
+				s[0] = 0x00112233
+			})
+
+			select {
+			case err := <-capErr:
+				if err != nil {
+					t.Fatalf("display capture failed: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for display capture")
+			}
+
+			disp := <-capRes
+			if disp.Source != "display" || disp.Sequence != 1 {
+				t.Fatalf("expected display frame with sequence 1, got source=%q seq=%d", disp.Source, disp.Sequence)
+			}
+			centerOff := PictureLeft * 3
+			if disp.RGB24[centerOff] != 0x11 || disp.RGB24[centerOff+1] != 0x22 || disp.RGB24[centerOff+2] != 0x33 {
+				t.Fatalf("expected pixel 112233 at x=%d, got %x", PictureLeft, disp.RGB24[centerOff:centerOff+3])
+			}
+		})
+	}
+}

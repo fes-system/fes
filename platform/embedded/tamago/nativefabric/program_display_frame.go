@@ -19,6 +19,95 @@ func (p programDisplayFrame) CaptureFrame(ctx context.Context, source string) (p
 	return p.service.CaptureFrame(ctx, source, p.menuCapture)
 }
 
+type displayFrameIdentity struct {
+	coreID     string
+	packageID  string
+	generation uint64
+	prShell    bool
+	valid      bool
+}
+
+func (s *ProgramService) activeCpuHdmiWorker() *cpuhdmi.Worker {
+	p := s.state
+	p.cpuHdmi.mu.Lock()
+	w := p.cpuHdmi.worker
+	p.cpuHdmi.mu.Unlock()
+	return w
+}
+
+func (s *ProgramService) currentCpuHdmiIdentity() displayFrameIdentity {
+	view := s.Status()
+	if view.State == ProgramRunning {
+		return displayFrameIdentity{
+			coreID:     view.Identity.CoreID,
+			packageID:  view.Identity.PackageID,
+			generation: view.Generation,
+			valid:      true,
+		}
+	}
+	if view.State == ProgramReady {
+		if desc, pkgID, _, gen, ok := s.prShellCoreStatus(); ok {
+			return displayFrameIdentity{
+				coreID:     desc.Core.ID,
+				packageID:  pkgID,
+				generation: gen,
+				prShell:    true,
+				valid:      true,
+			}
+		}
+	}
+	return displayFrameIdentity{}
+}
+
+func (s *ProgramService) captureFrameFromWorker(
+	ctx context.Context,
+	source string,
+	w *cpuhdmi.Worker,
+	before displayFrameIdentity,
+	capture func(context.Context, string) (cpuhdmi.CapturedFrame, error),
+) (protocol.CapturedFrame, *protocol.APIError) {
+	cf, err := capture(ctx, source)
+	if err != nil {
+		code := protocol.CodeUnavailable
+		switch {
+		case errors.Is(err, cpuhdmi.ErrCaptureBusy):
+			code = protocol.CodeBusy
+		case errors.Is(err, cpuhdmi.ErrCaptureInvalidSource):
+			return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError(err.Error())
+		}
+		return protocol.CapturedFrame{}, &protocol.APIError{
+			Code:    code,
+			Message: err.Error(),
+			Phase:   "capture",
+		}
+	}
+	afterID := s.currentCpuHdmiIdentity()
+	afterW := s.activeCpuHdmiWorker()
+	if afterW != w || !afterID.valid || afterID != before {
+		return protocol.CapturedFrame{}, &protocol.APIError{
+			Code:    protocol.CodeBusy,
+			Message: "active core changed during frame capture",
+			Phase:   "capture",
+		}
+	}
+	return protocol.CapturedFrame{
+		Meta: protocol.DisplayFrameMetadata{
+			Source:        cf.Source,
+			CaptureFormat: cf.CaptureFormat,
+			PixelFormat:   protocol.DisplayFramePixelFormatRGB24,
+			Width:         cf.Width,
+			Height:        cf.Height,
+			Stride:        cf.Stride,
+			Sequence:      cf.Sequence,
+			CoreID:        before.coreID,
+			PackageID:     before.packageID,
+			Generation:    before.generation,
+		},
+		Data:        cf.RGB24,
+		ContentType: "application/octet-stream",
+	}, nil
+}
+
 // CaptureFrame returns a read-only raw, display, or idle MENU RGB24 snapshot
 // without taking the program lifecycle mutex (s.state.operation).
 func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCapture agentapi.MenuFrameCapturer) (protocol.CapturedFrame, *protocol.APIError) {
@@ -38,50 +127,17 @@ func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCa
 		return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError("frame source must be auto, raw, or display")
 	}
 
-	p := s.state
-	p.cpuHdmi.mu.Lock()
-	w := p.cpuHdmi.worker
-	p.cpuHdmi.mu.Unlock()
+	w := s.activeCpuHdmiWorker()
 	if w != nil && w.Status().State == "running" {
-		cf, err := w.CaptureFrame(ctx, source)
-		if err != nil {
-			code := protocol.CodeUnavailable
-			switch {
-			case errors.Is(err, cpuhdmi.ErrCaptureBusy):
-				code = protocol.CodeBusy
-			case errors.Is(err, cpuhdmi.ErrCaptureInvalidSource):
-				return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError(err.Error())
-			}
+		beforeID := s.currentCpuHdmiIdentity()
+		if !beforeID.valid || s.activeCpuHdmiWorker() != w {
 			return protocol.CapturedFrame{}, &protocol.APIError{
-				Code:    code,
-				Message: err.Error(),
+				Code:    protocol.CodeBusy,
+				Message: "core transition in progress",
 				Phase:   "capture",
 			}
 		}
-		out := protocol.CapturedFrame{
-			Meta: protocol.DisplayFrameMetadata{
-				Source:        cf.Source,
-				CaptureFormat: cf.CaptureFormat,
-				PixelFormat:   protocol.DisplayFramePixelFormatRGB24,
-				Width:         cf.Width,
-				Height:        cf.Height,
-				Stride:        cf.Stride,
-				Sequence:      cf.Sequence,
-			},
-			Data:        cf.RGB24,
-			ContentType: "application/octet-stream",
-		}
-		view := s.Status()
-		if view.State == ProgramRunning {
-			out.Meta.CoreID = view.Identity.CoreID
-			out.Meta.PackageID = view.Identity.PackageID
-			out.Meta.Generation = view.Generation
-		} else if desc, pkgID, _, gen, ok := s.prShellCoreStatus(); ok {
-			out.Meta.CoreID = desc.Core.ID
-			out.Meta.PackageID = pkgID
-			out.Meta.Generation = gen
-		}
-		return out, nil
+		return s.captureFrameFromWorker(ctx, source, w, beforeID, w.CaptureFrame)
 	}
 
 	view := s.Status()

@@ -657,6 +657,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				w.mu.Lock()
 				w.status.LastDisplayedSequence = info.DisplayedSequence
 				w.mu.Unlock()
+				serviceFrameWaiters(true)
 				continue
 			} else {
 				lastRenderedOvGen = overlayGenSeen
@@ -759,12 +760,12 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			if frame.format == FormatIndex8 {
 				lastFramePalette = framePalette
 			}
-			serviceFrameWaiters(true)
 
 			if overlayOnlyRefresh {
 				w.mu.Lock()
 				w.status.LastDisplayedSequence = info.DisplayedSequence
 				w.mu.Unlock()
+				serviceFrameWaiters(true)
 				continue
 			}
 
@@ -805,6 +806,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.status.LastSourceSequence = frame.sequence
 			w.status.LastDisplayedSequence = info.DisplayedSequence
 			w.mu.Unlock()
+			serviceFrameWaiters(true)
 			waitStartNS = afterPresentNS
 			continue
 		}
@@ -1010,7 +1012,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if frame.format == FormatIndex8 {
 			lastFramePalette = framePalette
 		}
-		serviceFrameWaiters(true)
 
 		var dist uint64 = 1
 		if lastPresented != 0 {
@@ -1045,6 +1046,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		w.status.LastSourceSequence = frame.sequence
 		w.status.LastDisplayedSequence = info.DisplayedSequence
 		w.mu.Unlock()
+		serviceFrameWaiters(true)
 		waitStartNS = afterPresentNS
 	}
 
