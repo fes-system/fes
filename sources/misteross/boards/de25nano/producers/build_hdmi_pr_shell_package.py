@@ -97,6 +97,7 @@ STATIC_SOURCE_ROOTS = (
     'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
     'cores/fes-common/rtl/fes_audio_output.v',
     'cores/fes-common/rtl/fes_audio_i2s.v',
+    'cores/fes-common/rtl/fes_menu_audio_fifo.v',
     'boards/de25nano/scanout',
     'boards/de25nano/hps',
     'boards/de25nano/package/core_package.py',

@@ -611,6 +611,15 @@ class NightlyTest(unittest.TestCase):
             de10_adapter.write_text("old")
             de10 = nightly.hil_requirements(nightly.recipes.recipe_for("fes.pong"))
             self.assertEqual(de10["kits"], ["DE10"])
+            for path in (nightly.DE10_PC386_CHECK_PATH, *nightly.DE10_PC386_CHECK_INPUTS):
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("pc386 checker " + path)
+            pc386 = nightly.hil_requirements(nightly.recipes.recipe_for("fes.pc386"))
+            self.assertEqual(pc386["kits"], ["DE10"])
+            self.assertEqual(pc386["check"], nightly.DE10_PC386_CHECK_PATH)
+            self.assertIn(nightly.DE10_SMOKE_ADAPTER_PATH, pc386["smoke_adapters"])
+            self.assertTrue(set(nightly.DE10_PC386_CHECK_INPUTS) <= set(pc386["smoke_adapters"]))
             self.assertTrue(nightly.kit_matches("A", de10["kits"]))
             self.assertTrue(nightly.kit_matches("B", de10["kits"]))
             self.assertFalse(nightly.kit_matches("TRWU8CBL", de10["kits"]))

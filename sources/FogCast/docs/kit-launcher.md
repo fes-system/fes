@@ -108,7 +108,7 @@ data: each installed core's saved catalog entry (`internal/coreinfo`) carries
 `release_scope`, set by the official catalog spec
 (`config/catalog-v2/official.toml`). A core with no saved entry (sideloaded, or
 installed while the catalog was unreachable) is held back. A build with no
-catalog store, such as TamaGo, lists every installed core. PC 386 remains in
+catalog store, such as FesOS, lists every installed core. PC 386 remains in
 development. Settings › About & help › Diagnostics › Show all cores,
 `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1` lists every core for development and HIL.

@@ -22,7 +22,7 @@ receipt before an SD or QSPI image is emitted:
 flowchart LR
   Export["Sealed core + menu\nexports (CORESEL.JSN)"]
   Stage["cmd/stage-installer\n(MENU.*, PREFS.JSON)"]
-  SDK["tamago/run.py fpgaload\n(EL1 TamaGo ELF)"]
+  SDK["tamago/run.py fpgaload\n(EL1 FesOS ELF)"]
   Entry["entry/build.py\n(EL2->EL1 gzip stub)"]
   BL31["firmware/build_terasic.py\n(EL3 BL31 + cold profile)"]
   UBoot["build_terasic_uboot.py\n(SPL + U-Boot fesboot FIT)"]
@@ -108,7 +108,7 @@ linking per-core admission records into BL31:
 - **BL31** admits fresh owned configuration publications for the fixed shell
   role while retaining full source, digest, range, bridge, and retirement
   checks.
-- **TamaGo** binds the retained FAT package, FPGA payload, and firmware receipt
+- **FesOS** binds the retained FAT package, FPGA payload, and firmware receipt
   to the boot's shell maps; upload size comes from the package manifest, and
   launch checks the compiled driver inventory against the package's profile,
   ABI, and required interfaces (assumes a trusted local package producer).

@@ -18,7 +18,9 @@ module fes_de25_ramtest_standard #(
     parameter integer SDRAM_POWERUP_CYCLES = `FES_RAMTEST_SDRAM_POWERUP_CYCLES,
     // The screen's rate and CAS latency, 14 characters.
     parameter [8*14-1:0] SDRAM_LABEL = `FES_RAMTEST_SDRAM_LABEL,
-    parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000
+    parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000,
+    // Whole scans in one run: enough that the screen shows RUNNING for a while.
+    parameter integer SDRAM_SCANS = 4
 ) (
     // Board-owned releases are qualified independently in their clock domains.
     input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n, scanout_reset_n,
@@ -152,7 +154,7 @@ module fes_de25_ramtest_standard #(
     wire [31:0] mailbox_gpo;
     wire hold_requested, scan_drained;
     wire [4:0] scan_flags;
-    wire [178:0] scan_detail;
+    wire [182:0] scan_detail;
     wire scan_detail_toggle, scan_detail_ack;
     wire scan_calibrated, scan_only_drained;
     // The scan sees the controller's responses only once it owns the controller:
@@ -196,7 +198,7 @@ module fes_de25_ramtest_standard #(
         .storage_index(), .storage_argument(), .storage_response_valid(1'b0),
         .storage_response_error(1'b0), .storage_response_data(16'd0), .execution_accepted()
     );
-    fes_de25_managed_ram_scan #(.TEST_BYTES(SDRAM_TEST_BYTES)) scanner (
+    fes_de25_managed_ram_scan #(.TEST_BYTES(SDRAM_TEST_BYTES), .SCANS(SDRAM_SCANS)) scanner (
         .clk(machine_clk), .reset_n(machine_reset_n),
         .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
         .calibrated(scan_calibrated), .drained(scan_only_drained), .result(), .result_flags(scan_flags),
@@ -273,7 +275,7 @@ module fes_de25_ramtest_standard #(
     assign cap_phase = 8'd0;
     assign cap_clock = 4'd0;
 `endif
-    fes_de25_ramtest_video #(.LABEL(SDRAM_LABEL)
+    fes_de25_ramtest_video #(.LABEL(SDRAM_LABEL), .SCANS(SDRAM_SCANS)
 `ifdef FES_RAMTEST_SDRAM_SWEEP
         , .SWEEP_CELLS(SWEEP_CELLS), .SWEEP_ROW_CELLS(`FES_RAMTEST_SWEEP_PHASE_STEPS / 8),
         .SWEEP_CLOCK_MIN(`FES_RAMTEST_SWEEP_CLOCK_MIN)

@@ -1,6 +1,6 @@
 # osimage
 
-`osimage` keeps a DE25 TamaGo kit on its update channel's dual-boot FIT
+`osimage` keeps a DE25 FesOS kit on its update channel's dual-boot FIT
 ([ADR 0012](../../../../docs/adr/0012-os-images-follow-update-channels.md)).
 
 `cmd/fpgaload` starts a `Follower` once the startup trial is finalized. It

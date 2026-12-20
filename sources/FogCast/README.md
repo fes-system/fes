@@ -368,7 +368,7 @@ disarm. A non-trial boot, including factory fallback, republishes the running
 image's splash when FAT does not already match. The assembler still ships the
 fixed 1 GiB image; expanding leftover card capacity is an explicit live-card
 mutation (`fes-kit-data expand`, Tenfoot Settings → Storage → Data partition via
-`POST /api/v1/library/storage/expand`, or on bare-metal DE25 TamaGo
+`POST /api/v1/library/storage/expand`, or on bare-metal DE25 FesOS
 `POST /v1/storage/data-partition/expand` and `POST /api/v1/library/storage/expand`)
 gated on the update gate and never run automatically at boot. Build the operator
 client with `make build-fes-update`, then use `bin/fes-update --action status`

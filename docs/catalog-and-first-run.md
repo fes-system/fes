@@ -135,7 +135,7 @@ What is still pending:
   objects stay until kits on every channel read the catalog's.
 - User-supplied in v1, and not bundled: ZX81, ZX80, TS1000 and TS1500
   ROMs, the 48 KiB Pentagon image, and the C64 36 KiB image.
-- TamaGo has no catalog firmware store and keeps its bundled files
+- FesOS has no catalog firmware store and keeps its bundled files
   until it does.
 
 The first-use firmware card still shows once per family. See
