@@ -59,6 +59,12 @@ cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"
 # optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
+# optional: what the DE25 seal gate needs, for every listed core (ADR 0015)
+[de25]
+producer = "boards/de25nano/producers/build_spectrum_package.py"
+input_profile = "computer"                              # or "scanout"
+signoff_bases = "boards/de25nano/spectrum/signoff_bases.py"   # optional
+
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
 board = "de25-nano"
