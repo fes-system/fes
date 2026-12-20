@@ -1781,6 +1781,8 @@ selection_filename = "fes-pc386.package-selection.toml"
 package_dir_env = "FES_PC386_PACKAGE_DIR"
 package_selection_env = "FES_PC386_PACKAGE_SELECTION"
 quartus_role = "pc386 machine package producer"
+hil_check = "scripts/powerboat/nightly-pc386-smoke.py"
+hil_kits = ["DE10"]
 
 [recipes.quartus]
 version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"

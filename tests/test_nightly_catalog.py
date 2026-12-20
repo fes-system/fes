@@ -81,8 +81,9 @@ class NightlySpecTest(unittest.TestCase):
         obj.mkdir(parents=True)
         (store / "state.json").write_text(json.dumps({"cells": {"de10-nano/fes.pc386": {"object": identity}}}))
         request = {"board": "de10-nano", "core": "fes.pc386", "package_id": "p",
-                   "prepared_sha256": "d", "main": "m"}
-        receipt = {"verdict": "PASS", "kit": "N/A", "restored": False}
+                   "prepared_sha256": "d", "main": "m",
+                   "hil": {"check": nightly_catalog.nq.DE10_PC386_CHECK_PATH, "sha256": "f" * 64}}
+        receipt = {"verdict": "PASS", "kit": "N/A", "restored": False, "hil_check_sha256": "f" * 64}
         (obj / "prepared.json").write_text(json.dumps({"archive": {"path": "core.fcore", "sha256": "s"}}))
 
         def candidate(_path, provenance):
@@ -95,12 +96,17 @@ class NightlySpecTest(unittest.TestCase):
                 receipt.update(kit=kit, restored=restored)
                 (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
                 with self.subTest(kit=kit, restored=restored), self.assertRaisesRegex(
-                        ValueError, "needs kit acceptance and verified restore"):
+                        ValueError, "needs FreeDOS kit acceptance and verified restore"):
                     nightly_catalog.qualified_cells(store)
             receipt.update(kit="A", restored=True)
             (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
             cells = nightly_catalog.qualified_cells(store)
             self.assertEqual(cells[("de10_nano", "fes.pc386")]["object"], identity)
+            for value in (None, "e" * 64):
+                receipt["hil_check_sha256"] = value
+                (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+                with self.subTest(checker=value), self.assertRaisesRegex(ValueError, "needs FreeDOS"):
+                    nightly_catalog.qualified_cells(store)
 
 
 class KitSoftwareHistoryTest(unittest.TestCase):

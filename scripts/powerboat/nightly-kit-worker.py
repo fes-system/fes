@@ -131,6 +131,20 @@ def fetch(relative):
 def stage_hil_check(head, policy_head, hil, root):
     if not hil["check"]:
         return None
+    pc386_check = "scripts/powerboat/nightly-pc386-smoke.py"
+    if hil["check"] == pc386_check:
+        names = (pc386_check, "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py",
+                 "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
+                 "scripts/de25_quake_benchmark.py")
+        for name in names:
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(subprocess.check_output(["git", "-C", REPO, "show", policy_head + ":" + name]))
+            expected = hil["sha256"] if name == pc386_check else hil.get("smoke_adapters", {}).get(name)
+            if sha(dest.read_bytes()) != expected:
+                raise ValueError("registered pc386 HIL input differs from request: " + name)
+        checker = root / pc386_check
+        return checker
     if hil["check"] != "scripts/pcxt_dos_hil_acceptance.py":
         raise ValueError("no capture adapter for registered HIL check " + hil["check"])
     # Run the checker with the CGA font lock and bytes from the same main tree.
@@ -155,6 +169,9 @@ def accept(binding):
     head, board, core = req["main"], req["board"], req["core"]
     if not re.fullmatch("[a-f0-9]{40}", head) or board not in ("de10-nano", "de25-nano"):
         raise ValueError("invalid main SHA or board")
+    if board == "de10-nano" and core == "fes.pc386" and (
+            req["hil"].get("check") != "scripts/powerboat/nightly-pc386-smoke.py"):
+        raise ValueError("DE10 pc386 needs its registered FreeDOS boot check")
     subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", "main"], check=True)
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
     # A reused byte-identical package records the main that first sealed it;
@@ -226,6 +243,8 @@ def accept(binding):
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
         checker = stage_hil_check(kit_head, req.get("policy_main", head), req["hil"], run / "checker")
+        if board == "de10-nano" and core == "fes.pc386":
+            subprocess.run([sys.executable, checker, "--preflight"], check=True, timeout=120)
         wait_seconds, poll_seconds = kit_wait_settings()
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
@@ -300,6 +319,10 @@ def accept(binding):
                     raise ValueError(f"kit result identity mismatch in {evidence}")
                 if checker:
                     smoke["hil_check"] = json.loads((evidence / "out/hil-check.json").read_bytes())
+                    if board == "de10-nano" and core == "fes.pc386" and (
+                            smoke["hil_check"].get("verdict") != "PASS"
+                            or smoke["hil_check"].get("package_id") != req["package_id"]):
+                        raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
                     smoke["hil_check_sha256"] = req["hil"]["sha256"]
                 observed = evidence / "out/release-software.txt"
                 raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,

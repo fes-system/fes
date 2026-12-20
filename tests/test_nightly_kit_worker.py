@@ -53,6 +53,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_envs = []
         self.driver_builds = []
         self.driver_effect = self.pass_driver
+        self.checker_result = None
         self.request = None
         self.binding = None
         self.config_count = 0
@@ -153,6 +154,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
     def subprocess_run(self, argv, **kwargs):
         if argv[0] == "git":
             return subprocess.CompletedProcess(argv, 0)
+        if argv[0] == sys.executable and argv[-1] == "--preflight":
+            return subprocess.CompletedProcess(argv, 0)
         self.assertIn("hil-", str(argv[0] if argv[0] != "bash" else argv[1]))
         kit_index = 2 if argv[0] == "bash" else 1
         kit = argv[kit_index]
@@ -163,7 +166,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_calls.append(kit)
         returncode = self.driver_effect(kit, evidence, len(self.driver_calls))
         if env.get("FES_NIGHTLY_CHECKER") and returncode == 0:
-            (evidence / "out/hil-check.json").write_text('{"verdict":"PASS"}\n')
+            result = self.checker_result or {"verdict": "PASS", "package_id": self.request["package_id"]}
+            (evidence / "out/hil-check.json").write_text(json.dumps(result))
         return subprocess.CompletedProcess(argv, returncode)
 
     def write_driver_result(self, evidence, verdict="PASS", returncode=0, identity=None):
@@ -716,8 +720,36 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.configure(board="de10-nano", kits=("N/A",), core="fes.pc386")
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
-        self.assertIn("registered kit incompatible with board", str(error))
+        self.assertIn("needs its registered FreeDOS boot check", str(error))
         self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_requires_the_checker_result_for_the_exact_package(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("did not pass for this package", str(error))
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_checker_stages_and_verifies_each_frozen_input(self):
+        names = (nq.DE10_PC386_CHECK_PATH, *nq.DE10_PC386_CHECK_INPUTS)
+        files = {name: ("frozen " + name).encode() for name in names}
+        hil = {"check": names[0], "sha256": worker.sha(files[names[0]]),
+               "smoke_adapters": {name: worker.sha(files[name]) for name in names[1:]}}
+        with patch.object(worker.subprocess, "check_output",
+                          side_effect=lambda argv: files[argv[-1].split(":", 1)[1]]):
+            root = self.base / "checker"
+            path = worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+            self.assertEqual(path.read_bytes(), files[names[0]])
+            self.assertEqual((root / names[-1]).read_bytes(), files[names[-1]])
+            files[names[-1]] = b"changed"
+            with self.assertRaisesRegex(ValueError, "input differs from request"):
+                worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
 
     def test_no_video_de25_cell_can_fall_back_to_j8g_without_opt_in(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
