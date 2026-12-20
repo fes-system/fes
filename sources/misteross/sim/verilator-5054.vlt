@@ -76,6 +76,7 @@ lint_off -rule UNUSEDPARAM -file "*fes_sh4_bram_system.sv" -match "*'COMBINE_ISP
 lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram.v"
 lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram_bench.v"
 lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram_chip.v"
+lint_off -rule PROCASSINIT -file "*/sdram/fes_sdram_de25_sweep.v"
 lint_off -rule PROCASSINIT -file "*/fes-common/sim/display_plane_top.v"
 lint_off -rule PROCASSINIT -file "*/fes-menu/rtl/fes_menu_blend.v"
 lint_off -rule PROCASSINIT -file "*/fes-menu/rtl/fes_menu_blit_alpha.v"
