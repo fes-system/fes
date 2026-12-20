@@ -228,8 +228,10 @@ module fes_de25_cdi_standard #(
     always @(posedge machine_clk) machine_clocks <= machine_clocks + 64'd1;
 
     // pc386's window takes the DE10 window's addresses (FES_APPLICATION_HPS_DDR_WINDOW_BASE on).
-    fes_cdi_core #(.BUILD_ID(BUILD_ID),
-                   .CD_BASE(32'(`FES_APPLICATION_HPS_DDR_WINDOW_BASE) + 32'(`FES_PC386_ATAPI_CD_CONTROL_OFFSET))) core (
+    // This file is plain Verilog (the component adds it as VERILOG): no casts.
+    localparam [31:0] CD_BASE = `FES_APPLICATION_HPS_DDR_WINDOW_BASE + `FES_PC386_ATAPI_CD_CONTROL_OFFSET;
+    localparam [27:0] WINDOW_BASE_BEAT = `FES_APPLICATION_HPS_DDR_WINDOW_BASE >> 4;
+    fes_cdi_core #(.BUILD_ID(BUILD_ID), .CD_BASE(CD_BASE)) core (
         .clk(machine_clk), .mem_clk(mem_clk), .cap_clk(cap_clk),
         .cold_reset(!machine_reset_n), .reset_hold(core_reset_hold),
         .gpo(machine_gpo), .gpi(machine_gpi), .exec_reset(mailbox_exec_reset),
@@ -301,7 +303,7 @@ module fes_de25_cdi_standard #(
         .fault_clear(fault_clear), .fault_port(fault_port), .fault_no_grant(fault_no_grant),
         .fault_outside(fault_outside),
         .p0_clk(machine_clk), .p0_reset(p0_reset), .p0_drained(p0_drained),
-        .p0_address(p0_address + 28'(`FES_APPLICATION_HPS_DDR_WINDOW_BASE >> 4)),
+        .p0_address(p0_address + WINDOW_BASE_BEAT),
         .p0_burstcount(p0_burstcount), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(), .p0_readdatavalid(), .p0_read(1'b0),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_write(p0_write),

@@ -61,6 +61,31 @@ def includes(output):
             BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386"]
 
 
+def plain_verilog(sources, output):
+    """Parse each file the component adds as VERILOG as Verilog-2005, as Quartus
+    compiles it: the bench builds everything as SystemVerilog, which would pass
+    a SystemVerilog cast that Quartus refuses."""
+    tcl = (HERE / "fes_de25_cdi_standard_hw.tcl").read_text()
+    names = {"fes_de25_cdi_standard.v"}
+    for block in re.findall(r"foreach file \{([^}]*)\} \{\s*add_fileset_file \$file VERILOG PATH", tcl):
+        names |= set(block.split())
+    by_name = {Path(path).name: Path(path) for path in sources}
+    missing = names - set(by_name)
+    if missing:
+        raise SystemExit("de25 cd-i standard: VERILOG files the sim does not build: " + ", ".join(sorted(missing)))
+    for name in sorted(names):
+        result = subprocess.run(["verilator", "--lint-only", "--language", "1364-2005", "-Wno-fatal",
+                                 *("-I" + str(path) for path in includes(output)), str(by_name[name])],
+                                capture_output=True, text=True)
+        # The include path also finds the modules it instances, some of them
+        # SystemVerilog: only this file's own errors count.
+        errors = [line for line in result.stderr.splitlines()
+                  if line.startswith("%Error: " + str(by_name[name]) + ":")
+                  and "Cannot find file containing module" not in line]
+        if errors:
+            raise SystemExit("de25 cd-i standard: " + name + " is not Verilog-2005:\n" + "\n".join(errors))
+
+
 def run():
     parts, boards = sdram.load_parts()
     capture = ((2 * 3 - 1) * cdi.CORE_CLK_PS // 2 + cdi.CORE_READ_SAMPLE_PS) % cdi.CORE_CLK_PS
@@ -74,6 +99,8 @@ def run():
     parent = ROOT / "build/sim/de25-cdi"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="standard-", dir=parent))
+    files = sources(output)
+    plain_verilog(files, output)
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "8", "-O3",
                     *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
                     "--no-assert-case", "--top-module", "cdi_standard_bench", "--Mdir", str(output),
@@ -82,7 +109,7 @@ def run():
                     *["-I" + str(path) for path in includes(output)],
                     "-CFLAGS", f"-O2 -std=c++17 -DSTEPS={cdi.CORE_STEPS} -DCAP_STEP={cap_step} "
                     f"-I{cdi.RUNTIME} -D_FILE_OFFSET_BITS=64",
-                    *map(str, sources(output))], check=True, cwd=ROOT)
+                    *map(str, files)], check=True, cwd=ROOT)
     subprocess.run([str(output / "Vcdi_standard_bench")], check=True, cwd=output)
 
 
