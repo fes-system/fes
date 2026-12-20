@@ -86,6 +86,9 @@ module fes_mister_file_burst #(
     (* preserve, dont_merge *) reg [BANK_BITS:0] held_a = {(BANK_BITS + 1){1'b0}};
     (* preserve, dont_merge *) reg [BANK_BITS:0] held_b = {(BANK_BITS + 1){1'b0}};
     reg [BANK_BITS:0] drain_count = {(BANK_BITS + 1){1'b0}};
+    // Cleared in logic, not by a synchronous clear: state.LOAD would
+    // otherwise drive this clear and file_din's enable (LNT-30010).
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *)
     reg [BANK_BITS:0] next_word = {(BANK_BITS + 1){1'b0}};
     reg [31:0] pair = 32'd0;
 
