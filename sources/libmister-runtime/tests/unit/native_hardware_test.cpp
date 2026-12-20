@@ -4435,17 +4435,19 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 	bool cleared_held = true;
 	fixture.native.disk_operations.on_guest_revoke = [&] { cleared_held = cleared_held && endpoint.held; };
 	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "ultima-vi").ok());
-	// Every launch zeroes guest RAM and VRAM while held (#1408).
+	// Every launch zeroes guest RAM, VRAM, and the MPU-401 control page while held (#1408).
 	const auto AssertGuestCleared = [&](std::size_t launches) {
 		const auto& cleared = fixture.native.disk_operations.guest_grants;
-		assert(cleared.size() == 9 * launches && cleared_held);
+		assert(cleared.size() == 10 * launches && cleared_held);
 		for (std::size_t launch = 0; launch < launches; ++launch) {
 			for (std::size_t at = 0; at < 8; ++at) {
-				const auto& grant = cleared[9 * launch + at];
+				const auto& grant = cleared[10 * launch + at];
 				assert(grant.offset == 0x04000000u + (at << 22) && grant.bytes == 4u << 20 && grant.zeroed);
 			}
-			const auto& vram = cleared[9 * launch + 8];
+			const auto& vram = cleared[10 * launch + 8];
 			assert(vram.offset == 0x00800000u && vram.bytes == 256u << 10 && vram.zeroed);
+			const auto& mpu = cleared[10 * launch + 9];
+			assert(mpu.offset == 0x02500000u && mpu.bytes == 4u << 10 && mpu.zeroed);
 		}
 	};
 	AssertGuestCleared(1);
