@@ -5,6 +5,33 @@ takes the event's main SHA after the full-tier plan and FPGA producer checks
 pass. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
+## Native family builds
+
+Pinned native family repositories ([ADR 0013](adr/0013-native-cores-in-family-repositories.md),
+[native core repositories](native-core-repos.md)) run their own full
+simulations on assembled trees (#669) and the farm builds their cores from
+those trees (#668).
+
+- `native-plan` runs `python3 scripts/native_core.py simulations`. It reads
+  each family's `fes/core.toml` at its pin in `config/cores.toml`
+  (`origin = "native"`). A plan failure leaves the families out of the
+  receipt, which holds their cells back.
+- `native-simulation (<simulation>, <target>)` needs `regression` and
+  `native-plan`. It runs only when the plan succeeds and the matrix is not
+  `[]`. Each job assembles the family at its pin
+  (`scripts/native_core.py assemble`) and runs the full target in the
+  assembled tree with the pinned Verilator from the regression.
+- `qualification` needs `regression`, `pcxt-com`, `native-plan` and
+  `native-simulation`. It passes the plan matrix as `NATIVE_MATRIX` into
+  `scripts.nightly_simulations --native-matrix`.
+- `report` treats a `native-plan` or `native-simulation` failure as a
+  nightly regression.
+
+No native family is pinned in `config/cores.toml` yet. Spectrum remains
+in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+`native-plan` writes `matrix=[]` and the `native-simulation` jobs are
+skipped.
+
 ## When a core is rebuilt
 
 Cores are applications on the FES OS (Deano, 2026-12-06). A cell's built
