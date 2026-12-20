@@ -98,6 +98,16 @@ AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_le
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
+FILE_COUNT = ('Transport to core: the file burst\'s bank word counts (fes.mister-shell 1.6). '
+              'fes_mister_file_burst.v writes count_a or count_b in clk_sys with the bank\'s FILE_COMMIT and '
+              'flips that bank\'s commit toggle in the same write; the transport refuses FILE_DATA and '
+              'FILE_COMMIT to a bank until its done toggle has returned, so the count stays held from the '
+              'commit until the bank has drained. The core clock copies each count every clock into held_a '
+              'and held_b with no logic between, which Quartus lists as a bus of unsynchronised registers, '
+              'but the drain reads held_a/held_b only after the two-stage commit_a_sync/commit_b_sync has '
+              'seen the toggle, more than two core clocks after the count settled. Bounded to 10 ns '
+              'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree arrives 3-5 ns '
+              'after CLOCK1_50.')
 WINDOW_BASE = ('Peripheral to machine: the grant base. fes_de25_hps_window_control.v writes base_lo only '
                'while granted is clear, so base_lo is settled long before granted crosses granted_sync '
                'and base_machine copies it. Bounded to 10 ns of flight and skew.')
@@ -192,6 +202,10 @@ BASES = (
              '(?:%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]')),
              '(?:%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]')),
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
+    crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
+             (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
+    crossing('CDC-50006', 'file-count-b', reg('file_burst|count_b[*]'), reg('file_burst|held_b[*]'),
+             (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
     crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
              WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
     crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
@@ -252,6 +266,11 @@ BASES = (
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': GP_HOLD,
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20019', 'name': 'file-count-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': FILE_COUNT,
+     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|file_burst|')
+               + r'count_a\[\*\]\} .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
     {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,

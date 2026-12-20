@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.2 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.6 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -10,17 +10,24 @@
 //   0x0c GPO       rw  upstream gp_out; a write while GPO_BUSY is dropped
 //   0x10 GPI       ro  upstream gp_in (the core magic while gp_out[31] = 0)
 //   0x14 STATUS    ro  bit 0 GPO_BUSY, bit 1 VIDEO_READY, bit 2 DISPLAY_BUSY,
-//                      bit 3 PICTURE_VALID, bit 4 FAULT
+//                      bit 3 PICTURE_VALID, bit 4 FAULT, bit 5 FILE_READY,
+//                      bit 6 FILE_BUSY (1.6)
 //   0x18 DISPLAY   rw  write {opcode[30:24], index[23:16], argument[15:0]}
 //                      to the session display; dropped while DISPLAY_BUSY
 //   0x1c REPLY     ro  bit 31 DISPLAY_BUSY, bit 30 the reply toggle, bit 16
 //                      error, [15:0] data of the last display reply
 //   0x20 FAULT     rw1c bit 0 GPO write while busy, bit 1 partial write,
-//                      bit 2 unknown address, bit 3 DISPLAY write while busy
+//                      bit 2 unknown address, bit 3 DISPLAY write while busy,
+//                      bit 4 FILE_DATA or FILE_COMMIT refused (1.6)
 //   0x24 PICTURE   ro  [27:16] shown width, [11:0] shown height
 //   0x28 UART      ro  bit 31 VALID, bit 30 OVERFLOW, [7:0] the oldest byte
 //                      the core sent on UART_TXD; a read with VALID set
 //                      takes that byte and clears OVERFLOW (1.2)
+//   0x2c FILE_DATA wo  two file data words, [15:0] first, into the bank being
+//                      filled; refused unless FILE_READY and the bank has room
+//   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
+//                      the shell strobes them into hps_io (fes_mister_file_burst)
+//                      while the host holds the file target selected (1.6)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
@@ -61,7 +68,13 @@ module fes_mister_transport (
     input  wire        uart_valid,
     input  wire        uart_overflow,
     input  wire [7:0]  uart_data,
-    output wire        uart_pop
+    output wire        uart_pop,
+    // File burst (1.6), this clock.
+    output wire        file_data_write,
+    output wire        file_commit_write,
+    input  wire        file_ready,
+    input  wire        file_busy,
+    input  wire        file_fault
 );
     // Register offsets, from the contract's 32-bit values.
     localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
@@ -74,7 +87,9 @@ module fes_mister_transport (
                       O_REPLY = `FES_MISTER_SHELL_REPLY_OFFSET,
                       O_FAULT = `FES_MISTER_SHELL_FAULT_OFFSET,
                       O_PICTURE = `FES_MISTER_SHELL_PICTURE_OFFSET,
-                      O_UART = `FES_MISTER_SHELL_UART_OFFSET;
+                      O_UART = `FES_MISTER_SHELL_UART_OFFSET,
+                      O_FILE_DATA = `FES_MISTER_SHELL_FILE_DATA_OFFSET,
+                      O_FILE_COMMIT = `FES_MISTER_SHELL_FILE_COMMIT_OFFSET;
     localparam [5:0] A_ID = O_ID[5:0],
                      A_VERSION = O_VERSION[5:0],
                      A_CONTROL = O_CONTROL[5:0],
@@ -85,7 +100,9 @@ module fes_mister_transport (
                      A_REPLY = O_REPLY[5:0],
                      A_FAULT = O_FAULT[5:0],
                      A_PICTURE = O_PICTURE[5:0],
-                     A_UART = O_UART[5:0];
+                     A_UART = O_UART[5:0],
+                     A_FILE_DATA = O_FILE_DATA[5:0],
+                     A_FILE_COMMIT = O_FILE_COMMIT[5:0];
     assign waitrequest = 1'b0;
 
     reg [31:0] gpo_shadow = 32'd0;
@@ -93,7 +110,7 @@ module fes_mister_transport (
     reg display_busy = 1'b0;
     reg reply_toggle = 1'b0, reply_error = 1'b0;
     reg [15:0] reply_data = 16'd0;
-    reg [3:0] faults = 4'd0;
+    reg [4:0] faults = 5'd0;
 
     // Board-owned HDMI completion and the picture geometry cross as levels.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] video_ready_sync = 2'b00;
@@ -111,9 +128,11 @@ module fes_mister_transport (
     assign gpo_write = gpo_accept;
     assign gpo_data = writedata;
     assign uart_pop = read && address == A_UART;
+    assign file_data_write = write && full && address == A_FILE_DATA;
+    assign file_commit_write = write && full && address == A_FILE_COMMIT;
     wire display_accept = write && full && address == A_DISPLAY && !display_busy;
-    wire [31:0] status = {27'd0, faults != 4'd0, picture_valid_sync[1], display_busy,
-                          video_ready_sync[1], gpo_busy};
+    wire [31:0] status = {25'd0, file_busy, file_ready, faults != 5'd0, picture_valid_sync[1],
+                          display_busy, video_ready_sync[1], gpo_busy};
     reg [31:0] value;
     reg known;
     always @* begin
@@ -127,9 +146,10 @@ module fes_mister_transport (
             A_STATUS:  value = status;
             A_DISPLAY: value = display_word;
             A_REPLY:   value = {display_busy, reply_toggle, 13'd0, reply_error, reply_data};
-            A_FAULT:   value = {28'd0, faults};
+            A_FAULT:   value = {27'd0, faults};
             A_PICTURE: value = {4'd0, picture_q[23:12], 4'd0, picture_q[11:0]};
             A_UART:    value = {uart_valid, uart_overflow, 22'd0, uart_data};
+            A_FILE_DATA, A_FILE_COMMIT: value = 32'd0;
             default: begin value = 32'd0; known = 1'b0; end
         endcase
     end
@@ -143,7 +163,7 @@ module fes_mister_transport (
             run <= 1'b0;
             display_request <= 1'b0;
             display_busy <= 1'b0;
-            faults <= 4'd0;
+            faults <= 5'd0;
         end else begin
             readdatavalid <= read;
             writeresponsevalid <= write;
@@ -157,10 +177,12 @@ module fes_mister_transport (
                     A_CONTROL: run <= writedata[0];
                     A_GPO: if (gpo_busy) faults[0] <= 1'b1; else gpo_shadow <= writedata;
                     A_DISPLAY: if (display_busy) faults[3] <= 1'b1;
-                    A_FAULT: faults <= faults & ~writedata[3:0];
+                    A_FAULT: faults <= faults & ~writedata[4:0];
                     default: ;
                 endcase
             end
+            // The burst judges FILE_DATA and FILE_COMMIT; it reports a refusal a clock later.
+            if (file_fault) faults[4] <= 1'b1;
             if (display_accept) begin
                 display_word <= writedata;
                 {display_opcode, display_index, display_argument} <= writedata[30:0];

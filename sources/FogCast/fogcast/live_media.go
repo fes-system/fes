@@ -14,61 +14,80 @@ type liveMediaClient interface {
 	ClearLiveMedia(context.Context, protocol.DevelopmentMediaBinding) (protocol.Status, error)
 }
 
-// ReplaceLiveMedia arms a household core-media id into the active generation
-// via the mid-session live path. It does not inject LOAD "" keys.
-// A .dsk/.do, .d64, .st or PC floppy .img/.ima name selects the fes.computer disk unit instead; see
-// replaceLiveDisk. A .trd or .scl name, or a .dsk on a package with a
-// Spectrum disk drive, selects the Spectrum disk unit; see
-// replaceLiveSpectrumDisk. A Spectrum tape or snapshot name selects the
-// cassette unit; see replaceLiveCassette. So does no name: a Spectrum cassette
-// inserted by digest, whose content decides between tape and snapshot.
-func (s *Service) ReplaceLiveMedia(parent context.Context, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	if protocol.AdmitSpectrumDiskName(name) && (!protocol.AdmitComputerDiskName(name) || s.spectrumDiskPackage(parent, b)) {
-		return s.replaceLiveSpectrumDisk(parent, mediaID, name, b)
+func liveMediaIdentityErrFor(prior protocol.Status) error {
+	if prior.CorePackage != nil && protocol.ComputerMediaABI(prior.CorePackage.ABI.ID, int64(prior.CorePackage.ABI.Major), int64(prior.CorePackage.ABI.Minor)) {
+		return protocol.MediaUnitIdentityError()
 	}
-	if protocol.AdmitComputerDiskName(name) {
-		return s.replaceLiveDisk(parent, mediaID, name, b)
-	}
-	if name == "" || protocol.AdmitSpectrumCassetteName(name) {
-		return s.replaceLiveCassette(parent, mediaID, name, b)
-	}
-	if !b.Valid() || b.Target == "" || protocol.ValidateDigest(mediaID) != nil || !protocol.AdmitTapeMediaName(name) {
-		return protocol.Status{}, protocol.LiveMediaRequestError()
+	return protocol.LiveMediaIdentityError()
+}
+
+// ReplaceLiveMedia arms a household core-media id into one explicit media unit
+// of the active generation. Unit dispatch is driven solely by the runtime's
+// observed interface for that unit (or legacy unit 0 fes.media.blob); the file
+// extension only selects the converter within that interface.
+func (s *Service) ReplaceLiveMedia(parent context.Context, unit uint8, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	if !b.Valid() || b.Target == "" || protocol.ValidateDigest(mediaID) != nil || !protocol.ValidMediaUnit(unit) {
+		return protocol.Status{}, mediaUnchanged(protocol.LiveMediaRequestError())
 	}
 	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, 150*time.Second))
 	defer cancel()
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
-		return protocol.Status{}, err
+		return protocol.Status{}, mediaUnchanged(err)
 	}
 	defer release()
-	zx81, err := s.zx81TapeUnitActive(ctx, b)
+	prior, err := s.observeLiveMediaPrior(ctx, b)
 	if err != nil {
-		return protocol.Status{}, err
+		return protocol.Status{}, mediaUnchanged(err)
 	}
-	if zx81 {
-		return s.replaceLiveZx81TapeLocked(ctx, mediaID, b)
+	if observed, ok := protocol.MediaUnit(prior.CorePackage, unit); ok {
+		return s.replaceComputerUnitLocked(ctx, parent, prior, observed, mediaID, name, b)
 	}
-	media, err := s.readLiveTapeMedia(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, err
+	if unit == 0 && b.MatchesLive(prior) {
+		if !protocol.AdmitTapeMediaName(name) {
+			return prior, mediaUnchanged(protocol.LiveMediaRequestError())
+		}
+		media, err := s.readLiveTapeMedia(ctx, mediaID)
+		if err != nil {
+			return prior, mediaUnchanged(err)
+		}
+		defer media.Close()
+		return s.replaceLegacyLiveMediaLocked(ctx, prior, media.size, media.ReadCloser, b)
 	}
-	defer media.Close()
-	return s.replaceLiveMediaLocked(ctx, media.size, media.ReadCloser, b)
+	return prior, mediaUnchanged(liveMediaIdentityErrFor(prior))
 }
 
-func (s *Service) ClearLiveMedia(parent context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	if !b.Valid() || b.Target == "" {
-		return protocol.Status{}, protocol.LiveMediaRequestError()
+// ClearLiveMedia ejects one explicit media unit of the active generation.
+func (s *Service) ClearLiveMedia(parent context.Context, unit uint8, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	if !b.Valid() || b.Target == "" || !protocol.ValidMediaUnit(unit) {
+		return protocol.Status{}, mediaUnchanged(protocol.LiveMediaRequestError())
 	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
-		return protocol.Status{}, err
+		return protocol.Status{}, mediaUnchanged(err)
 	}
 	defer release()
-	return s.clearLiveMediaLocked(ctx, parent, b)
+	return s.clearLiveMediaLocked(ctx, parent, unit, b)
+}
+
+func (s *Service) observeLiveMediaPrior(ctx context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	scoped := WithSessionTarget(ctx, b.Target)
+	if err := s.prepareLiveMediaClient(scoped, b); err != nil {
+		return protocol.Status{}, err
+	}
+	s.targetMu.RLock()
+	defer s.targetMu.RUnlock()
+	client, ok := s.clientForSessionContextLocked(scoped)
+	if !ok {
+		return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+	}
+	prior, err := client.Status(scoped)
+	if err != nil {
+		return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	return prior, nil
 }
 
 func (s *Service) readLiveTapeMedia(ctx context.Context, mediaID string) (*coreEntryMedia, error) {
@@ -94,32 +113,25 @@ func (s *Service) readLiveTapeMedia(ctx context.Context, mediaID string) (*coreE
 	return &coreEntryMedia{ReadCloser: reader, size: info.Size}, nil
 }
 
-func (s *Service) replaceLiveMediaLocked(ctx context.Context, size int64, body io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	ctx = WithSessionTarget(ctx, b.Target)
-	if err := s.prepareLiveMediaClient(ctx, b); err != nil {
-		return protocol.Status{}, err
-	}
+func (s *Service) replaceLegacyLiveMediaLocked(ctx context.Context, prior protocol.Status, size int64, body io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	scoped := WithSessionTarget(ctx, b.Target)
 	s.targetMu.RLock()
 	defer s.targetMu.RUnlock()
-	client, ok := s.clientForSessionContextLocked(ctx)
+	client, ok := s.clientForSessionContextLocked(scoped)
 	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+		return protocol.Status{}, mediaUnchanged(canonicalError(protocol.CodeMiSTerUnavailable, nil))
 	}
 	loader, ok := client.(liveMediaClient)
 	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
-	}
-	prior, err := client.Status(ctx)
-	if err != nil {
-		return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		return protocol.Status{}, mediaUnchanged(canonicalError(protocol.CodeUnsupportedOperation, nil))
 	}
 	if !b.MatchesLive(prior) {
-		return prior, protocol.LiveMediaIdentityError()
+		return prior, mediaUnchanged(protocol.LiveMediaIdentityError())
 	}
 	if !protocol.AdmitTapeMediaSize(size) {
-		return prior, protocol.LiveMediaRequestError()
+		return prior, mediaUnchanged(protocol.LiveMediaRequestError())
 	}
-	status, err := loader.ReplaceLiveMedia(ctx, size, body, b)
+	status, err := loader.ReplaceLiveMedia(scoped, size, body, b)
 	if err != nil {
 		return status, preserveCorePackageError(err)
 	}
@@ -129,87 +141,89 @@ func (s *Service) replaceLiveMediaLocked(ctx context.Context, size int64, body i
 	return s.retainLiveSessionIdentity(status, b), nil
 }
 
-// ejectComputerUnit empties one fes.computer media unit when the active
-// generation's observed interface is that unit. ZX81 tape clearing is unchanged.
-func (s *Service) ejectComputerUnit(ctx context.Context, client interface{}, prior protocol.Status, b protocol.DevelopmentMediaBinding, unit protocol.MediaUnitBinding, want protocol.RuntimeContract) (protocol.Status, bool, error) {
-	observed, ok := protocol.MediaUnit(prior.CorePackage, unit.Unit)
-	if !ok || observed.Interface != want || !unit.Matches(prior) {
-		return protocol.Status{}, false, nil
+func removableEjectInterface(iface protocol.RuntimeContract) bool {
+	switch iface {
+	case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(),
+		protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface(),
+		protocol.SpectrumTapeInterface(), protocol.Zx81TapeInterface(),
+		protocol.SpectrumDiskInterface(), protocol.PcFloppyInterface(),
+		protocol.AtapiCdInterface():
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) ejectComputerUnitLocked(ctx, owner context.Context, client interface{}, prior protocol.Status, b protocol.DevelopmentMediaBinding, observed protocol.MediaUnitStatus) (protocol.Status, error) {
+	if !removableEjectInterface(observed.Interface) {
+		return prior, mediaUnchanged(protocol.MediaUnitRequestError())
+	}
+	unit := protocol.MediaUnitBinding{
+		PackageID: b.PackageID, Generation: b.Generation, Unit: observed.Unit,
+		Target: b.Target, TargetID: b.TargetID,
+	}
+	if !unit.Matches(prior) {
+		return prior, mediaUnchanged(protocol.MediaUnitIdentityError())
 	}
 	units, ok := client.(mediaUnitClient)
 	if !ok {
-		return protocol.Status{}, true, canonicalError(protocol.CodeUnsupportedOperation, nil)
+		return prior, mediaUnchanged(canonicalError(protocol.CodeUnsupportedOperation, nil))
+	}
+	needsSaveBudget := protocol.MediaDataBound(prior.CorePackage) || observed.Interface == protocol.PcFloppyInterface()
+	if needsSaveBudget {
+		operation, cancel := serviceTimeout(owner, 150*time.Second)
+		defer cancel()
+		ctx = WithSessionTarget(operation, b.Target)
 	}
 	var status protocol.Status
 	var err error
-	if saved, ok := client.(savedMediaUnitClient); ok && protocol.MediaDataBound(prior.CorePackage) {
+	if saved, ok := client.(savedMediaUnitClient); ok && needsSaveBudget {
 		status, err = saved.EjectMediaWithSave(ctx, unit)
 	} else {
 		status, err = units.EjectMedia(ctx, unit)
 	}
 	if err != nil {
-		return status, true, preserveCorePackageError(err)
-	}
-	if state, ok := protocol.MediaUnit(status.CorePackage, unit.Unit); !unit.Matches(status) || !ok || state.State != protocol.MediaUnitEmpty {
-		return protocol.Status{}, true, canonicalError(protocol.CodeMiSTerUnavailable, nil)
-	}
-	return s.retainLiveSessionIdentity(status, b), true, nil
-}
-
-func (s *Service) clearLiveMediaLocked(ctx, owner context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	ctx = WithSessionTarget(ctx, b.Target)
-	if err := s.prepareLiveMediaClient(ctx, b); err != nil {
-		return protocol.Status{}, err
-	}
-	s.targetMu.RLock()
-	defer s.targetMu.RUnlock()
-	client, ok := s.clientForSessionContextLocked(ctx)
-	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
-	}
-	prior, err := client.Status(ctx)
-	if err != nil {
-		return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
-	}
-	if protocol.MediaDataBound(prior.CorePackage) {
-		operation, cancel := serviceTimeout(owner, 150*time.Second)
-		defer cancel()
-		ctx = operation
-	}
-	unit := diskUnitBinding("", b)
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, unit, protocol.Apple2FloppyInterface()); handled || err != nil {
-		return status, err
-	}
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, unit, protocol.C64DiskInterface()); handled || err != nil {
-		return status, err
-	}
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, unit, protocol.AtariStFloppyInterface()); handled || err != nil {
-		return status, err
-	}
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, unit, protocol.PcxtFloppyInterface()); handled || err != nil {
-		return status, err
-	}
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, cassetteUnitBinding(b), protocol.SpectrumTapeInterface()); handled || err != nil {
-		return status, err
-	}
-	if status, handled, err := s.ejectComputerUnit(ctx, client, prior, b, zx81TapeUnitBinding(b), protocol.Zx81TapeInterface()); handled || err != nil {
-		return status, err
-	}
-	loader, ok := client.(liveMediaClient)
-	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
-	}
-	if !b.MatchesLive(prior) {
-		return prior, protocol.LiveMediaIdentityError()
-	}
-	status, err := clearLiveMediaRetry(ctx, loader, b)
-	if err != nil {
 		return status, preserveCorePackageError(err)
 	}
-	if !b.MatchesLive(status) {
+	if state, ok := protocol.MediaUnit(status.CorePackage, unit.Unit); !unit.Matches(status) || !ok || state.State != protocol.MediaUnitEmpty {
 		return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
 	}
 	return s.retainLiveSessionIdentity(status, b), nil
+}
+
+func (s *Service) clearLiveMediaLocked(ctx, owner context.Context, unit uint8, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	scoped := WithSessionTarget(ctx, b.Target)
+	if err := s.prepareLiveMediaClient(scoped, b); err != nil {
+		return protocol.Status{}, mediaUnchanged(err)
+	}
+	s.targetMu.RLock()
+	defer s.targetMu.RUnlock()
+	client, ok := s.clientForSessionContextLocked(scoped)
+	if !ok {
+		return protocol.Status{}, mediaUnchanged(canonicalError(protocol.CodeMiSTerUnavailable, nil))
+	}
+	prior, err := client.Status(scoped)
+	if err != nil {
+		return protocol.Status{}, mediaUnchanged(canonicalRemoteError(err, protocol.CodeMiSTerUnavailable))
+	}
+	if observed, ok := protocol.MediaUnit(prior.CorePackage, unit); ok {
+		return s.ejectComputerUnitLocked(scoped, owner, client, prior, b, observed)
+	}
+	if unit == 0 && b.MatchesLive(prior) {
+		loader, ok := client.(liveMediaClient)
+		if !ok {
+			return protocol.Status{}, mediaUnchanged(canonicalError(protocol.CodeUnsupportedOperation, nil))
+		}
+		status, err := clearLiveMediaRetry(scoped, loader, b)
+		if err != nil {
+			return status, preserveCorePackageError(err)
+		}
+		if !b.MatchesLive(status) {
+			return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+		}
+		return s.retainLiveSessionIdentity(status, b), nil
+	}
+	return prior, mediaUnchanged(liveMediaIdentityErrFor(prior))
 }
 
 func clearLiveMediaRetry(ctx context.Context, loader liveMediaClient, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
@@ -288,20 +302,4 @@ func (s *Service) retainLiveSessionIdentity(status protocol.Status, b protocol.D
 		status.System = systemPtr(play.system)
 	}
 	return status
-}
-
-// spectrumDiskPackage reports whether the bound package has a Spectrum disk
-// drive, which takes a .dsk name that would otherwise be an Apple II disk.
-func (s *Service) spectrumDiskPackage(parent context.Context, b protocol.DevelopmentMediaBinding) bool {
-	if !b.Valid() {
-		return false
-	}
-	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
-	defer cancel()
-	inspection, err := s.installedCoreInspection(ctx, b.PackageID)
-	if err != nil {
-		return false
-	}
-	_, ok := protocol.SpectrumDiskSystem(inspection.Descriptor)
-	return ok
 }
