@@ -99,6 +99,12 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	for _, data := range roms {
 		prefix = append(prefix, data...)
 	}
+	// The boot ROMs travel inside the shell's one media stream, so they
+	// count against its limit: a file that fills it cannot also carry them.
+	if int64(len(prefix))+media.size > protocol.MaxMediaStreamBytes {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			Message: fmt.Sprintf("%s with firmware.mister boot ROMs exceeds the %d-byte media stream; remove them to launch this file", descriptor.Core.ID, protocol.MaxMediaStreamBytes)}
+	}
 	return &coreEntryMedia{ReadCloser: prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), media.ReadCloser), Closer: media.ReadCloser},
 		size: int64(len(prefix)) + media.size, stream: true, unit: media.unit}, nil
 }

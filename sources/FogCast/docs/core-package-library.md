@@ -957,7 +957,8 @@ gba_bios = "/path/to/gba_bios.bin"
 At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
 (`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
 download index first. A file of another size is refused at launch. The file
-stays on your host.
+stays on your host. The boot ROM shares the 32 MiB media stream with the game,
+so a 32 MiB GBA cartridge launches only without `gba_bios`.
 
 ## Neo Geo .neo cartridges
 

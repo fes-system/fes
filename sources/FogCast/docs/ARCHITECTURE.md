@@ -398,6 +398,16 @@ cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
 FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
 Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
 
+A MiSTer port's library launch can also carry the user's own boot ROMs,
+named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
+declares (`mister.gba`: `gba_bios`). `readCoreEntryMedia` puts them ahead
+of the streamed file as one FESBOOT1 stream, and the runtime's
+`MisterBootPlan` sends each to its download index before the file, as
+Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
+is the file alone and the core keeps its built-in firmware. The ROMs count
+against the stream's 32 MiB limit, so a file that fills it is refused with
+them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
 not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package

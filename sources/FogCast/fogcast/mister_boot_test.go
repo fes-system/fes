@@ -3,12 +3,14 @@ package fogcast
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func streamedFile(data []byte) *coreEntryMedia {
@@ -82,5 +84,23 @@ func TestARequiredBootROMMustBeConfigured(t *testing.T) {
 	port := misterShellPort("p", "mister.test", true).Descriptor
 	if _, err := withMisterBootROMs(port, nil, streamedFile([]byte("disc"))); err == nil {
 		t.Fatal("launched without its required boot ROM")
+	}
+}
+
+func TestABootROMThatWouldOverfillTheStreamIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gba_bios.bin")
+	if err := os.WriteFile(path, make([]byte, 16<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gba := misterShellPort("p", "mister.gba", true).Descriptor
+	full := &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: protocol.MaxMediaStreamBytes, stream: true}
+	_, err := withMisterBootROMs(gba, map[string]string{"gba_bios": path}, full)
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("a 32 MiB cartridge with a BIOS: %v", err)
+	}
+	// Without the BIOS the same cartridge is untouched.
+	if got, err := withMisterBootROMs(gba, nil, full); err != nil || got != full {
+		t.Fatalf("a 32 MiB cartridge alone: %v", err)
 	}
 }
