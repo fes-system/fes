@@ -12,7 +12,9 @@
 //   - Tracks one write response per accepted write burst (matching
 //     fes_de25_pr_core_bridge) in a 32-entry 1-bit FIFO so
 //     win_writeresponsevalid routes back to Port A or Port B in issue order.
-module fes_pr_window_capture_arbiter (
+module fes_pr_window_capture_arbiter #(
+    parameter bit A_PRIORITY = 1'b0
+) (
     input  wire         clk,
     input  wire         reset,
 
@@ -68,10 +70,10 @@ module fes_pr_window_capture_arbiter (
     wire b_elig = b_active || (b_win_write && !wresp_full);
 
     wire sel_b = b_active ? 1'b1 :
-                 (a_elig && b_elig) ? ~last_grant :
+                 (a_elig && b_elig) ? (A_PRIORITY ? 1'b0 : ~last_grant) :
                  b_elig;
     wire sel_a = b_active ? 1'b0 :
-                 (a_elig && b_elig) ? last_grant :
+                 (a_elig && b_elig) ? (A_PRIORITY ? 1'b1 : last_grant) :
                  a_elig;
 
     wire [7:0] b_eff_burst = (b_win_burstcount == 8'd0) ? 8'd1 : b_win_burstcount;

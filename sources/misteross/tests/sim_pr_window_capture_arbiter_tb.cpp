@@ -372,6 +372,49 @@ int main(int argc, char** argv) {
         die("Test 2 accepted wrong count", env.cycle);
     }
 
+#ifdef TEST_A_PRIORITY
+    // Test 3 (A_PRIORITY=1): Port A wins every simultaneous contention when !b_active,
+    // while an active multi-beat Port B burst still finishes uninterrupted.
+    uint32_t prio_a = env.seen_a_writes;
+    uint32_t prio_b = env.seen_b_bursts;
+    env.dut.a_win_read = 0;
+    env.dut.a_win_write = 1;
+    env.dut.b_win_write = 1;
+    env.dut.b_win_burstcount = 4;
+    for (int i = 0; i < 20; ++i) {
+        env.step(0, 1, 2);
+    }
+    if (env.seen_a_writes - prio_a != 20 || env.seen_b_bursts - prio_b != 0) {
+        die("A_PRIORITY=1 did not prioritize Port A on simultaneous contention", env.cycle);
+    }
+    // Start a 4-beat Port B burst while A is idle, then assert A on beats 2..4.
+    env.dut.a_win_write = 0;
+    env.dut.b_win_write = 1;
+    env.dut.b_win_burstcount = 4;
+    env.dut.b_win_address = 0x00B00000u;
+    env.dut.b_win_byteenable = 0xFFFFu;
+    env.step(0, 1, 2); // Beat 1 accepted, b_burst_rem = 3
+    if (env.seen_b_bursts - prio_b != 1) die("Port B burst did not start when A idle", env.cycle);
+    uint32_t mid_a = env.seen_a_writes;
+    env.dut.a_win_write = 1;
+    env.dut.a_win_address = 0x2000u;
+    env.dut.a_win_byteenable = 0xFFFFu;
+    for (int beat = 1; beat < 4; ++beat) {
+        env.step(0, 1, 2);
+        if (env.seen_a_writes != mid_a) die("Port A preempted active Port B burst", env.cycle);
+    }
+    // Immediately after the burst completes, Port A must win the very next cycle.
+    env.step(0, 1, 2);
+    if (env.seen_a_writes != mid_a + 1 || env.seen_b_bursts - prio_b != 1) {
+        die("Port A did not reclaim priority after Port B burst completed", env.cycle);
+    }
+    env.dut.a_win_write = 0;
+    env.dut.b_win_write = 0;
+    for (int i = 0; i < 20 && !env.wresp_q.empty(); ++i) env.step(0, 1, 1);
+    if (!env.wresp_q.empty()) die("responses did not drain in A_PRIORITY Test 3", env.cycle);
+    if (env.got_a_wresp != env.seen_a_writes) die("A write response mismatch in A_PRIORITY Test 3", env.cycle);
+    if (env.got_b_wresp != env.seen_b_bursts) die("B write response mismatch in A_PRIORITY Test 3", env.cycle);
+#else
     // Test 3: Fairness — continuous 1-beat A writes and B writes must alternate cleanly.
     uint32_t fair_a = env.seen_a_writes;
     uint32_t fair_b = env.seen_b_bursts;
@@ -388,6 +431,7 @@ int main(int argc, char** argv) {
     if (env.seen_a_writes - fair_a != 10 || env.seen_b_bursts - fair_b != 10) {
         die("fairness test did not alternate 10/10", env.cycle);
     }
+#endif
 
     std::printf(
         "PASS fes_pr_window_capture_arbiter: a_reads=%u a_writes=%u b_bursts=%u cycles=%llu\n",
