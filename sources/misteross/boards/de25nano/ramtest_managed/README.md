@@ -4,7 +4,7 @@ This development producer adds a `fes.ramtest` package for the managed DE25
 computer profile. It destructively tests the **128 MiB board SDRAM**; it does not test either LPDDR bank. The text
 screen names the build's SDRAM rate and CAS latency, then says `SDRAM 128M PASS`,
 `FAIL`, `RUNNING`, `WAIT` or `STOPPED` in green, red, amber, blue or white. Below
-that, in hexadecimal: the pattern (of eight) and address being tested, the error
+that, in hexadecimal: the scan being run (of four), the pattern (of eight) and address being tested, the error
 count, the first error's address with the expected and read words, the bits that
 have failed anywhere, and the shortest and longest read latency in controller
 clocks. FPGA and HPS LPDDR are marked `NOT TESTED`. A quiet tone accompanies failure. This is a board-SDRAM test,
@@ -15,7 +15,10 @@ The existing scan engine performs eight write/read/byte-enable patterns and
 latency samples through the shared SDRAM controller, `fes_sdram`, behind the
 DE25 PHY and the old controller's Avalon port (`fes_sdram_de25_avalon`, #2451 S3). It starts fresh on each
 normal computer Execution release and the controller is
-ready. A Hold request stops the scan and is forwarded to the ordinary mailbox
+ready. One run is four whole scans (`SDRAM_SCANS`): the screen says `RUNNING`
+until the fourth passes, and the first error ends the run as `FAIL`. The repeat
+keeps `RUNNING` on screen long enough for the HIL capture to see it, even after
+a sweep build's read-window sweep. A Hold request stops the scan and is forwarded to the ordinary mailbox
 only after accepted traffic drains. Missing memory responses keep Hold pending;
 a timeout does not create drain. The existing kernel-owned display allocation,
 F2SDRAM topology, and reset/epoch checks are unchanged. The package never
