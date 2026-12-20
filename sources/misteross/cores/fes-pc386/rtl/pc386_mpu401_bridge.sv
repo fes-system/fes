@@ -35,7 +35,7 @@ module pc386_mpu401_bridge #(
     output wire [7:0]         mem_burstcount,
     output wire               mem_read,
     output wire               mem_write,
-    output wire [63:0]        mem_writedata,
+    output reg  [63:0]        mem_writedata,
     output wire [7:0]         mem_byteenable,
     input  wire               mem_waitrequest,
     input  wire               mem_readdatavalid,
@@ -183,30 +183,6 @@ module pc386_mpu401_bridge #(
     end
     assign mem_address = {WIN_BASE[31:19], addr_off + WIN_BASE[18:3]};
 
-    reg [31:0] stat_lo;
-    reg [15:0] stat_hi;
-    always @* begin
-        case (op)
-            WOP_TXP: begin
-                stat_lo = tx_produced;
-                stat_hi = {15'd0, uart_mode};
-            end
-            WOP_RXC: begin
-                stat_lo = rx_consumed;
-                stat_hi = 16'd0;
-            end
-            WOP_PCMC: begin
-                stat_lo = pcm_consumed;
-                stat_hi = 16'd0;
-            end
-            default: begin
-                stat_lo = {16'd0, pcm_underruns};
-                stat_hi = {14'd0, primed, tx_overflow};
-            end
-        endcase
-    end
-    assign mem_writedata = (op == WOP_TXD) ? {system_clocks, tx_data} : {stat_hi, active_gen, stat_lo};
-
     // Inactive host drains guest TX immediately so the guest never stalls.
     assign tx_pop = (!host_active && tx_valid) || tx_pop_bridge;
 
@@ -353,6 +329,7 @@ module pc386_mpu401_bridge #(
             pcmc_dirty     <= 1'b0;
             stat_dirty     <= 1'b0;
             rx_data        <= 8'd0;
+            mem_writedata  <= 64'd0;
         end else begin
             // Track uart_mode transitions for CoreTxProduced publication
             if (host_active && (uart_mode != last_uart_mode)) begin
@@ -389,21 +366,25 @@ module pc386_mpu401_bridge #(
                 S_IDLE: begin
                     if (!hold) begin
                         if (txp_dirty && host_active) begin
-                            txp_dirty <= 1'b0;
-                            op        <= WOP_TXP;
-                            state     <= S_WRITE_REQ;
+                            txp_dirty     <= 1'b0;
+                            op            <= WOP_TXP;
+                            mem_writedata <= {15'd0, uart_mode, active_gen, tx_produced};
+                            state         <= S_WRITE_REQ;
                         end else if (rxc_dirty && host_active) begin
-                            rxc_dirty <= 1'b0;
-                            op        <= WOP_RXC;
-                            state     <= S_WRITE_REQ;
+                            rxc_dirty     <= 1'b0;
+                            op            <= WOP_RXC;
+                            mem_writedata <= {16'd0, active_gen, rx_consumed};
+                            state         <= S_WRITE_REQ;
                         end else if (pcmc_dirty && host_active) begin
-                            pcmc_dirty <= 1'b0;
-                            op         <= WOP_PCMC;
-                            state      <= S_WRITE_REQ;
+                            pcmc_dirty    <= 1'b0;
+                            op            <= WOP_PCMC;
+                            mem_writedata <= {16'd0, active_gen, pcm_consumed};
+                            state         <= S_WRITE_REQ;
                         end else if (stat_dirty && host_active) begin
-                            stat_dirty <= 1'b0;
-                            op         <= WOP_STAT;
-                            state      <= S_WRITE_REQ;
+                            stat_dirty    <= 1'b0;
+                            op            <= WOP_STAT;
+                            mem_writedata <= {14'd0, primed, tx_overflow, active_gen, 16'd0, pcm_underruns};
+                            state         <= S_WRITE_REQ;
                         end else if (host_active && tx_valid && !tx_pop_bridge) begin
                             if (tx_ring_full) begin
                                 // Drop byte so guest never wedges on a full ring.
@@ -411,8 +392,10 @@ module pc386_mpu401_bridge #(
                                 if (!tx_overflow)
                                     stat_dirty <= 1'b1;
                             end else begin
-                                op    <= WOP_TXD;
-                                state <= S_WRITE_REQ;
+                                op            <= WOP_TXD;
+                                mem_writedata <= {system_clocks, tx_data};
+                                tx_pop_bridge <= 1'b1;
+                                state         <= S_WRITE_REQ;
                             end
                         end else if (pcm_can_fetch) begin
                             burst_rem <= next_burst_5;
@@ -440,10 +423,8 @@ module pc386_mpu401_bridge #(
 
                 S_WRITE_REQ: begin
                     if (!mem_waitrequest) begin
-                        if (op == WOP_TXD) begin
-                            tx_pop_bridge <= 1'b1;
-                            txp_dirty     <= 1'b1;
-                        end
+                        if (op == WOP_TXD)
+                            txp_dirty <= 1'b1;
                         state <= S_IDLE;
                     end
                 end
