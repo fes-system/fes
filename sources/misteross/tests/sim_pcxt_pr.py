@@ -41,14 +41,13 @@ MACHINE_FILES = (
     "rtl/pcxt_sector_writer.sv", "rtl/pcxt_media_arbiter.sv",
     "rtl/pcxt_media_writer.sv", "rtl/pcxt_media.sv", "rtl/pcxt_boot_media_gate.sv",
     "rtl/pcxt_hid_keyboard.sv", "rtl/pcxt_xt_keyboard_bat.sv",
-    "rtl/pcxt_video_dynamic.sv",
 )
 COMMON_FILES = (
     "vendor/kf8259/KF8259.sv", "vendor/kf8259/KF8259_Bus_Control_Logic.sv",
     "vendor/kf8259/KF8259_Control_Logic.sv", "vendor/kf8259/KF8259_In_Service.sv",
     "vendor/kf8259/KF8259_Interrupt_Request.sv", "vendor/kf8259/KF8259_Priority_Resolver.sv",
     "vendor/kf8253/KF8253.sv", "vendor/kf8253/KF8253_Control_Logic.sv", "vendor/kf8253/KF8253_Counter.sv",
-    "rtl/fes_dma8237.sv", "rtl/fes_video_part_direct.v",
+    "rtl/fes_dma8237.sv", "rtl/fes_hps_ddr_guard.v",
 )
 
 
@@ -73,10 +72,12 @@ def main():
         sources = [
             SHELL / "persona_pcxt_wrapper.v",
             SHELL / "pcxt_pr_window_memory.v",
-            SHELL / "pcxt_pr_video_dpram.v",
+            SHELL / "fes_pr_window_capture_arbiter.v",
             SHELL / "fes_pr_firmware_upload.v",
             SHELL / "fes_pr_computer_mailbox.v",
             SHARED / "fes_pcxt_firmware.v",
+            SHARED / "fes_de25_raw_capture_dyn.v",
+            SHARED / "fes_de25_hps_window_capture.v",
             *(CORE / path for path in MACHINE_FILES),
             *(COMMON / path for path in COMMON_FILES),
         ]

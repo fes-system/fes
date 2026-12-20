@@ -31,40 +31,33 @@ SPEC = {
     "core_id": "fes.pc286",
     "revision": "persona_pc286_b2",
     "entity": "hdmi_pr_realcore_slot_pc286",
+    "capture": "de25-native",
 }
-SHELL_FILES = ("persona_pc286_wrapper.v", "persona_pc286_b2.sdc")
+SHELL_FILES = ("persona_pc286_wrapper.v",)
 
 _PC286_DIR = "cores/fes-pc286"
 _PC386_DIR = "cores/fes-pc386"
 _COMMON_DIR = "cores/fes-common"
 
-_PRESENTER_UPSTREAM_SHA256 = "aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3"
-_LOADED_REARM_CYCLES = 8
-_PRESENTER_LOADED = (
-    (b"    reg loaded_flag;",
-     b"    reg loaded_flag;\n    reg [2:0] loaded_report_gap;"),
-    (b"            loaded_flag <= 0;",
-     b"            loaded_report_gap <= 3'd0;\n            loaded_flag <= 0;"),
-    (b"            request_sync <= {request_sync[1:0], request_toggle};",
-     b"            if (loaded_report_gap != 0) loaded_report_gap <= loaded_report_gap - 3'd1;\n"
-     b"            request_sync <= {request_sync[1:0], request_toggle};"),
-    (b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read) begin",
-     b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read &&\n"
-     b"                loaded_report_gap == 0) begin\n"
-     + f"                loaded_report_gap <= 3'd{_LOADED_REARM_CYCLES - 1};".encode()),
-)
-
-_SYSTEM_PLANE_START = b"    wire plane_hold, plane_ddr_reset,"
+_SYSTEM_PLANE_START = b"    wire [27:0] presenter_video;\n"
 _SYSTEM_PLANE_END = b"    pc386_port2 port2 (\n"
 _SYSTEM_PLANE_REPLACEMENT = (
-    b"    // DE25 PR shell: machine_video drives PR slot video output directly.\n"
-    b"    assign video = presenter_video;\n"
+    b"    // DE25 PR shell CPU-HDMI: raw capture owns DDR port 2; no fabric presenter or plane.\n"
+    b"    assign video = 28'd0;\n"
+    b"    assign present_buffer = (frame_buffer == 2'd0) ? 2'd2 :\n"
+    b"                            (frame_buffer == 2'd1) ? 2'd0 : 2'd1;\n"
+    b"    wire [28:0] present_address = 29'd0;\n"
+    b"    wire [7:0] present_burstcount = 8'd0;\n"
+    b"    wire present_read = 1'b0;\n"
+    b"    wire present_waitrequest, present_readdatavalid;\n"
     b"    wire [28:0] bridge_address = 29'd0;\n"
     b"    wire [7:0] bridge_burstcount = 8'd0;\n"
     b"    wire bridge_read = 1'b0;\n"
     b"    wire bridge_waitrequest, bridge_readdatavalid;\n"
     b"    /* verilator lint_off UNUSEDSIGNAL */\n"
-    b"    wire unused_plane = ^{bridge_waitrequest, bridge_readdatavalid};\n"
+    b"    wire unused_plane = ^{pixel_clk, pixel_locked, frame_width, frame_height, frame_sequence,\n"
+    b"                          present_waitrequest, present_readdatavalid,\n"
+    b"                          bridge_waitrequest, bridge_readdatavalid};\n"
     b"    /* verilator lint_on UNUSEDSIGNAL */\n\n"
 )
 
@@ -173,7 +166,7 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
         (b"    input wire clk, pixel_clk, pixel_locked,\n",
          b"    input wire clk, slot_reset, pixel_clk, pixel_locked,\n", 1),
         (b"    fes_computer_mailbox_core #(\n",
-         b"    fes_computer_mailbox_core_resettable #(\n", 1),
+         b"    fes_computer_mailbox_core_resettable #(\n        .ENABLE_HPS_DDR_WINDOW(1),\n", 1),
         (b"        .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),\n",
          b"        .clk(clk), .reset(slot_reset), .gpo(gpo), .build_id(build_id), .gpi(gpi),\n", 1),
         (b"    // The plane's output, in pixel_clk\n    output wire [27:0] video,\n",
@@ -281,16 +274,34 @@ def _machine_program(machine_srcs: tuple[str, ...]) -> str:
     )
 
 
-def _retarget_presenter_loaded(derive, source: bytes) -> bytes:
-    """Hold the completed presenter fetch until its LOADED report can safely cross clocks."""
-    if derive.sha(source) != _PRESENTER_UPSTREAM_SHA256:
-        raise ValueError("pc386 presenter upstream changed; review the LOADED re-arm")
-    result = source
-    for before, after in _PRESENTER_LOADED:
-        if result.count(before) != 1:
-            raise ValueError(f"pc386 presenter LOADED completion anchor changed: {before!r}")
-        result = result.replace(before, after)
-    return result
+def retarget_pc286_vga(source: bytes) -> bytes:
+    """Enable DE25 native raw-frame capture on pc286_vga with a local 64-bit clock counter."""
+    replacements = (
+        (b"    always_ff @(posedge clk) begin\n"
+         b"        if (reset || rvalid) read_pending <= 0;\n"
+         b"        else if (request && ready && !mem_write) read_pending <= 1;\n"
+         b"    end\n",
+         b"    reg [63:0] system_clocks;\n"
+         b"    always_ff @(posedge clk) begin\n"
+         b"        if (reset) system_clocks <= 64'd0;\n"
+         b"        else system_clocks <= system_clocks + 64'd1;\n"
+         b"        if (reset || rvalid) read_pending <= 0;\n"
+         b"        else if (request && ready && !mem_write) read_pending <= 1;\n"
+         b"    end\n", 1),
+        (b"    pc386_vga #(.VBE(0)) vga (\n"
+         b"        .clk(clk), .reset(reset), .system_clocks(64'd0),\n",
+         b"    pc386_vga #(.NATIVE_CAPTURE(1), .VBE(0)) vga (\n"
+         b"        .clk(clk), .reset(reset), .system_clocks(system_clocks),\n", 1),
+        (b"        .cap_writedata(p2_writedata), .cap_waitrequest(p2_waitrequest),\n",
+         b"        .cap_writedata(p2_writedata), .cap_waitrequest(p2_waitrequest),\n"
+         b"        .compact_index8(1'b0), .beacon_valid(1'b0), .beacon_word(32'd0),\n", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"pc286_vga adaptation anchor changed: {before!r}")
+        out = out.replace(before, after)
+    return out
 
 
 def stage_sources(project: Path, output: Path) -> str:
@@ -321,8 +332,9 @@ def stage_sources(project: Path, output: Path) -> str:
     storage_derived, _ = derive.retarget_storage((misteross_root / _COMMON_DIR / "rtl/fes_computer_storage.v").read_bytes())
     ata_derived, _ = derive.retarget_ata((misteross_root / _PC386_DIR / "rtl/pc386_ata.sv").read_bytes())
     rtc_derived, _ = derive.retarget_rtc((misteross_root / _PC386_DIR / "rtl/pc386_rtc.sv").read_bytes())
-    presenter_derived = _retarget_presenter_loaded(
-        derive, (misteross_root / _PC386_DIR / "rtl/pc386_presenter.sv").read_bytes()
+    vga_derived, _ = derive.retarget_vga((misteross_root / _PC386_DIR / "rtl/pc386_vga.sv").read_bytes())
+    vga_scanout_derived, _ = derive.retarget_vga_scanout(
+        (misteross_root / _PC386_DIR / "rtl/pc386_vga_scanout.sv").read_bytes()
     )
 
     derived_map = {
@@ -332,8 +344,10 @@ def stage_sources(project: Path, output: Path) -> str:
         f"{_COMMON_DIR}/rtl/fes_computer_storage.v": storage_derived,
         f"{_PC386_DIR}/rtl/pc386_ata.sv": ata_derived,
         f"{_PC386_DIR}/rtl/pc386_rtc.sv": rtc_derived,
-        f"{_PC386_DIR}/rtl/pc386_presenter.sv": presenter_derived,
+        f"{_PC386_DIR}/rtl/pc386_vga.sv": vga_derived,
+        f"{_PC386_DIR}/rtl/pc386_vga_scanout.sv": vga_scanout_derived,
         f"{_PC286_DIR}/rtl/pc286_at.sv": retarget_pc286_at((misteross_root / _PC286_DIR / "rtl/pc286_at.sv").read_bytes()),
+        f"{_PC286_DIR}/rtl/pc286_vga.sv": retarget_pc286_vga((misteross_root / _PC286_DIR / "rtl/pc286_vga.sv").read_bytes()),
         f"{_PC286_DIR}/rtl/pc286_machine.sv": retarget_pc286_machine((misteross_root / _PC286_DIR / "rtl/pc286_machine.sv").read_bytes()),
         f"{_PC286_DIR}/rtl/pc286_system.sv": retarget_pc286_system(
             (misteross_root / _PC286_DIR / "rtl/pc286_system.sv").read_bytes(),
@@ -342,6 +356,7 @@ def stage_sources(project: Path, output: Path) -> str:
     }
 
     drop = {
+        f"{_PC386_DIR}/rtl/pc386_presenter.sv",
         f"{_PC386_DIR}/rtl/pc386_plane_bridge.sv",
         f"{_PC386_DIR}/rtl/pc386_disk.sv",
         f"{_COMMON_DIR}/rtl/fes_display_plane.v",
@@ -388,7 +403,6 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / _COMMON_DIR / "generated/fes_application.vh",
         SHELL_RTL / "persona_pc286_wrapper.v",
-        SHELL_RTL / "persona_pc286_b2.sdc",
     ):
         shutil.copyfile(src_path, dst / src_path.name)
 
@@ -402,15 +416,4 @@ def stage_sources(project: Path, output: Path) -> str:
         "persona_pc286_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pc286/{v}')
-    for sync_pat in (
-        "presenter_sequence_sync[*]",
-        "presenter_request_sync[*]",
-        "presenter_loaded_sync[*]",
-        "pixel_reset_sync[*]",
-        "timing_reset_sync[*]",
-    ):
-        qsf_lines.append(
-            f'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "slot_inst|system|{sync_pat}"'
-        )
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_pc286/persona_pc286_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

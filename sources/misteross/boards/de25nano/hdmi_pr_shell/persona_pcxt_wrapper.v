@@ -4,7 +4,8 @@
 // (`de25-hdmi-pr-shell-v1`, persona ID 0xc0030008). Uses the 256 MiB HPS DDR
 // window (`pcxt_pr_window_memory`) for guest 1 MiB RAM/ROM + 360 KiB floppy
 // storage, uploaded 72 KiB BIOS+font firmware (`fes.fabric.firmware-upload`),
-// and direct 720p60 dynamic CGA/MDA/Hercules raster via `pcxt_video_dynamic`.
+// and dynamic raw-frame FVI1 (INDEX8) CGA/MDA/Hercules capture arbitrated with
+// guest memory onto `slot_win_*` for Cortex-A76 CPU-HDMI scanout.
 module hdmi_pr_realcore_slot_pcxt (
     input  wire         clk,
     input  wire         reset,
@@ -39,11 +40,11 @@ module hdmi_pr_realcore_slot_pcxt (
     (* preserve, dont_merge *) reg [7:0]  addr_q;
     (* preserve, dont_merge *) reg [31:0] gpo_q;
     (* preserve, dont_merge *) reg        video_hold_src;
-    (* preserve, dont_merge *) reg        pix_reset_n_q;
 
     reg        pipe1_valid;
     reg [7:0]  pipe1_addr;
     reg [31:0] counter;
+    reg [63:0] machine_clocks;
     reg        display_rsp_valid;
 
     wire [31:0] firmware_gpi, mailbox_gpo, mailbox_gpi;
@@ -106,7 +107,7 @@ module hdmi_pr_realcore_slot_pcxt (
         .ENABLE_PCXT_MACHINE(1),
         .ENABLE_MEDIA_BACKPRESSURE(1),
         .MEDIA_AW(19),
-        .ENABLE_SESSION_DISPLAY(0),
+        .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_HPS_DDR_WINDOW(1),
         .UNIT0_MIN(`FES_COMPUTER_PCXT_FLOPPY_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_PCXT_FLOPPY_BYTES)
@@ -447,7 +448,14 @@ module hdmi_pr_realcore_slot_pcxt (
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    wire window_idle;
+    wire         window_idle;
+    wire [27:0]  mem_win_address;
+    wire [7:0]   mem_win_burstcount;
+    wire         mem_win_read, mem_win_write;
+    wire [127:0] mem_win_writedata, mem_win_readdata;
+    wire [15:0]  mem_win_byteenable;
+    wire         mem_win_waitrequest, mem_win_readdatavalid, mem_win_writeresponsevalid;
+
     pcxt_pr_window_memory memory (
         .clk(clk),
         .cold_reset(machine_cold),
@@ -477,6 +485,257 @@ module hdmi_pr_realcore_slot_pcxt (
         .media_read_addr(shared_read_address),
         .media_read_ready(shared_read_ready),
         .media_read_data(shared_read_data),
+        .win_address(mem_win_address),
+        .win_burstcount(mem_win_burstcount),
+        .win_read(mem_win_read),
+        .win_write(mem_win_write),
+        .win_writedata(mem_win_writedata),
+        .win_byteenable(mem_win_byteenable),
+        .win_waitrequest(mem_win_waitrequest),
+        .win_readdata(mem_win_readdata),
+        .win_readdatavalid(mem_win_readdatavalid),
+        .win_writeresponsevalid(mem_win_writeresponsevalid)
+    );
+
+    wire select_mono = (video_card == 2'd1 || video_card == 2'd2);
+    wire raw_pixel_ce = display_pixel_ce[select_mono];
+    wire raw_source_de = display_de[select_mono];
+    wire raw_source_sof = display_sof[select_mono];
+    wire raw_source_eol = display_eol[select_mono];
+    wire [3:0] raw_rgbi = select_mono ? display_rgbi[7:4] : display_rgbi[3:0];
+    wire [1:0] raw_source_mode = !select_mono ? 2'd0 : (hercules_graphics_mode ? 2'd2 : 2'd1);
+
+    function automatic [31:0] pcxt_palette_entry(
+        input [3:0] c,
+        input [1:0] mode,
+        input [1:0] tint
+    );
+        reg [7:0] r, g, b;
+        begin
+            if (mode == 2'd0) begin
+                r = (c[2] ? 8'hAA : 8'h00) + (c[3] ? 8'h55 : 8'h00);
+                g = (c == 4'd6) ? 8'h55 : ((c[1] ? 8'hAA : 8'h00) + (c[3] ? 8'h55 : 8'h00));
+                b = (c[0] ? 8'hAA : 8'h00) + (c[3] ? 8'h55 : 8'h00);
+                pcxt_palette_entry = {8'h00, r, g, b};
+            end else if (c == 4'd0) begin
+                pcxt_palette_entry = 32'h00000000;
+            end else if (tint == 2'd1) begin
+                pcxt_palette_entry = c[3] ? 32'h0055FF55 : 32'h0000AA00;
+            end else if (tint == 2'd2) begin
+                pcxt_palette_entry = c[3] ? 32'h00FFBB33 : 32'h00CC7700;
+            end else begin
+                pcxt_palette_entry = c[3] ? 32'h00FFFFFF : 32'h00AAAAAA;
+            end
+        end
+    endfunction
+
+    wire p0_reset, p0_drained;
+    reg [1:0]   cap_mode;
+    reg [1:0]   cap_tint;
+    reg [10:0]  cap_sx;
+    reg [9:0]   cap_sy;
+    reg         cap_active;
+    reg         cap_bad;
+    reg [7:0]   cap_beat_pix [0:14];
+    reg         cap_line_we;
+    reg [9:0]   cap_line_y;
+    reg [5:0]   cap_line_beat;
+    reg [127:0] cap_line_data;
+    reg [9:0]   cap_frame_width;
+    reg [9:0]   cap_frame_height;
+    reg [5:0]   cap_frame_beats;
+    reg [3:0]   cap_frame_meta;
+    reg         cap_frame_done;
+
+    wire [1:0]  safe_mode = (raw_source_mode == 2'd3) ? 2'd0 : raw_source_mode;
+    wire [1:0]  cur_mode = raw_source_sof ? safe_mode : cap_mode;
+    wire [1:0]  cur_tint = raw_source_sof ? mono_tint : cap_tint;
+    wire        cur_mono = (cur_mode != 2'd0);
+    wire [10:0] cur_width = cur_mono ? 11'd720 : 11'd640;
+    wire [9:0]  cur_height = (cur_mode == 2'd2) ? 10'd348 : (cur_mono ? 10'd350 : 10'd200);
+    wire [5:0]  cur_beats = cur_mono ? 6'd45 : 6'd40;
+    wire [10:0] sx = raw_source_sof ? 11'd0 : cap_sx;
+    wire [9:0]  sy = raw_source_sof ? 10'd0 : cap_sy;
+    wire        expected_de = (sx < cur_width) && (sy < cur_height);
+    wire        running = raw_source_sof ? 1'b1 : cap_active;
+    wire        good = raw_source_sof || !cap_bad;
+
+    always @(posedge clk) begin
+        cap_line_we    <= 1'b0;
+        cap_frame_done <= 1'b0;
+        if (reset_q) begin
+            cap_mode         <= 2'd0;
+            cap_tint         <= 2'd0;
+            cap_sx           <= 11'd0;
+            cap_sy           <= 10'd0;
+            cap_active       <= 1'b0;
+            cap_bad          <= 1'b0;
+            cap_line_y       <= 10'd0;
+            cap_line_beat    <= 6'd0;
+            cap_line_data    <= 128'd0;
+            cap_frame_width  <= 10'd640;
+            cap_frame_height <= 10'd200;
+            cap_frame_beats  <= 6'd40;
+            cap_frame_meta   <= 4'd0;
+        end else if (p0_reset || video_hold_src) begin
+            cap_active <= 1'b0;
+            cap_bad    <= 1'b0;
+        end else if (raw_pixel_ce) begin
+            if (raw_source_sof) begin
+                cap_active <= 1'b1;
+                cap_bad    <= 1'b0;
+                cap_mode   <= safe_mode;
+                cap_tint   <= mono_tint;
+            end
+            if (raw_source_eol) begin
+                cap_sx <= 11'd0;
+                cap_sy <= (sy == 10'd1023) ? sy : (sy + 10'd1);
+            end else begin
+                cap_sx <= (sx == 11'd2047) ? sx : (sx + 11'd1);
+                cap_sy <= sy;
+            end
+            if (running && good) begin
+                if ((raw_source_de != expected_de) || (raw_source_eol && sx < (cur_width - 11'd1))) begin
+                    cap_bad    <= 1'b1;
+                    cap_active <= 1'b0;
+                end else begin
+                    if (raw_source_de) begin
+                        if (sx[3:0] == 4'd15) begin
+                            cap_line_we   <= 1'b1;
+                            cap_line_y    <= sy;
+                            cap_line_beat <= sx[9:4];
+                            cap_line_data <= {
+                                {4'd0, raw_rgbi},
+                                cap_beat_pix[14], cap_beat_pix[13], cap_beat_pix[12], cap_beat_pix[11],
+                                cap_beat_pix[10], cap_beat_pix[9],  cap_beat_pix[8],  cap_beat_pix[7],
+                                cap_beat_pix[6],  cap_beat_pix[5],  cap_beat_pix[4],  cap_beat_pix[3],
+                                cap_beat_pix[2],  cap_beat_pix[1],  cap_beat_pix[0]
+                            };
+                            cap_frame_width  <= cur_width[9:0];
+                            cap_frame_height <= cur_height;
+                            cap_frame_beats  <= cur_beats;
+                            cap_frame_meta   <= {cur_mode, cur_tint};
+                        end else begin
+                            cap_beat_pix[sx[3:0]] <= {4'd0, raw_rgbi};
+                        end
+                    end
+                    if (raw_source_eol && (sy == (cur_height - 10'd1)) &&
+                        (sx >= cur_width || (raw_source_de && sx == (cur_width - 11'd1)))) begin
+                        cap_frame_done <= 1'b1;
+                        cap_active     <= 1'b0;
+                    end
+                end
+            end
+        end
+    end
+
+    wire [5:0] pal_beat;
+    wire [3:0] active_meta;
+    wire [1:0] active_mode = active_meta[3:2];
+    wire [1:0] active_tint = active_meta[1:0];
+    wire [127:0] pal_data = {
+        pcxt_palette_entry({pal_beat[1:0], 2'd3}, active_mode, active_tint),
+        pcxt_palette_entry({pal_beat[1:0], 2'd2}, active_mode, active_tint),
+        pcxt_palette_entry({pal_beat[1:0], 2'd1}, active_mode, active_tint),
+        pcxt_palette_entry({pal_beat[1:0], 2'd0}, active_mode, active_tint)
+    };
+
+    wire [27:0]  p0_address;
+    wire [7:0]   p0_burstcount;
+    wire         p0_write, p0_waitrequest;
+    wire [127:0] p0_writedata;
+    wire [15:0]  p0_byteenable;
+
+    fes_de25_raw_capture_dyn #(
+        .CAPTURE_BASE(28'h000A0000),
+        .SLOT_WORDS(28'h00020000),
+        .STRIDE_WORDS(16'd50),
+        .PALETTE_WORDS(7'd4),
+        .LINE_BEAT_BITS(6),
+        .META_BITS(4)
+    ) raw_capture (
+        .clk(clk),
+        .reset(p0_reset),
+        .line_we(cap_line_we),
+        .line_y(cap_line_y),
+        .line_beat(cap_line_beat),
+        .line_data(cap_line_data),
+        .frame_done(cap_frame_done),
+        .frame_width(cap_frame_width),
+        .frame_height(cap_frame_height),
+        .frame_beats(cap_frame_beats),
+        .frame_meta(cap_frame_meta),
+        .active_meta(active_meta),
+        .pal_beat(pal_beat),
+        .pal_data(pal_data),
+        .beacon_valid(1'b0),
+        .beacon_word(32'd0),
+        .clocks(machine_clocks),
+        .avm_address(p0_address),
+        .avm_burstcount(p0_burstcount),
+        .avm_write(p0_write),
+        .avm_writedata(p0_writedata),
+        .avm_byteenable(p0_byteenable),
+        .avm_waitrequest(p0_waitrequest)
+    );
+
+    wire [31:0]  cap_win_address;
+    wire [7:0]   cap_win_burstcount;
+    wire         cap_win_read_unused, cap_win_write, cap_win_waitrequest, cap_win_writeresponsevalid;
+    wire [127:0] cap_win_writedata;
+    wire [15:0]  cap_win_byteenable;
+    wire [2:0]   cap_fault_port;
+    wire         cap_fault_no_grant, cap_fault_outside, cap_window_idle;
+
+    fes_de25_hps_window_capture cap_window (
+        .reset_n(!reset_q),
+        .hold(video_hold_src),
+        .grant_valid(grant_q),
+        .grant_base(32'd0),
+        .fault_clear(reset_q),
+        .fault_port(cap_fault_port),
+        .fault_no_grant(cap_fault_no_grant),
+        .fault_outside(cap_fault_outside),
+        .p0_clk(clk),
+        .p0_reset(p0_reset),
+        .p0_drained(p0_drained),
+        .p0_address(p0_address),
+        .p0_burstcount(p0_burstcount),
+        .p0_waitrequest(p0_waitrequest),
+        .p0_write(p0_write),
+        .p0_writedata(p0_writedata),
+        .p0_byteenable(p0_byteenable),
+        .win_address(cap_win_address),
+        .win_burstcount(cap_win_burstcount),
+        .win_read(cap_win_read_unused),
+        .win_write(cap_win_write),
+        .win_writedata(cap_win_writedata),
+        .win_byteenable(cap_win_byteenable),
+        .win_waitrequest(cap_win_waitrequest),
+        .win_writeresponsevalid(cap_win_writeresponsevalid),
+        .window_idle(cap_window_idle)
+    );
+
+    fes_pr_window_capture_arbiter win_arbiter (
+        .clk(clk),
+        .reset(reset_q),
+        .a_win_address(mem_win_address),
+        .a_win_burstcount(mem_win_burstcount),
+        .a_win_read(mem_win_read),
+        .a_win_write(mem_win_write),
+        .a_win_writedata(mem_win_writedata),
+        .a_win_byteenable(mem_win_byteenable),
+        .a_win_waitrequest(mem_win_waitrequest),
+        .a_win_readdata(mem_win_readdata),
+        .a_win_readdatavalid(mem_win_readdatavalid),
+        .a_win_writeresponsevalid(mem_win_writeresponsevalid),
+        .b_win_address(cap_win_address[27:0]),
+        .b_win_burstcount(cap_win_burstcount),
+        .b_win_write(cap_win_write),
+        .b_win_writedata(cap_win_writedata),
+        .b_win_byteenable(cap_win_byteenable),
+        .b_win_waitrequest(cap_win_waitrequest),
+        .b_win_writeresponsevalid(cap_win_writeresponsevalid),
         .win_address(win_address),
         .win_burstcount(win_burstcount),
         .win_read(win_read),
@@ -489,40 +748,11 @@ module hdmi_pr_realcore_slot_pcxt (
         .win_writeresponsevalid(win_writeresponsevalid)
     );
 
-    wire select_mono = (video_card == 2'd1 || video_card == 2'd2);
-    wire raw_pixel_ce = display_pixel_ce[select_mono];
-    wire raw_source_de = display_de[select_mono];
-    wire raw_source_sof = display_sof[select_mono];
-    wire raw_source_eol = display_eol[select_mono];
-    wire [3:0] raw_rgbi = select_mono ? display_rgbi[7:4] : display_rgbi[3:0];
-    wire [1:0] raw_source_mode = !select_mono ? 2'd0 : (hercules_graphics_mode ? 2'd2 : 2'd1);
-
-    wire [31:0] video_request;
-    reg  [31:0] video_request_q;
-    wire [27:0] video_response;
-
-    pcxt_video_dynamic video (
-        .clk_sys(clk),
-        .clk_pixel(pixel_clk),
-        .reset_sys(machine_cold),
-        .reset_pixel(!pix_reset_n_q),
-        .hold(video_hold_src),
-        .pixel_ce(raw_pixel_ce),
-        .source_de(raw_source_de),
-        .source_sof(raw_source_sof),
-        .source_eol(raw_source_eol),
-        .rgbi(raw_rgbi),
-        .source_mode(raw_source_mode),
-        .mono_tint(mono_tint),
-        .video_request(video_request)
-    );
-
-    fes_video_part_direct video_part (
-        .video_request(video_request_q),
-        .video_response(video_response)
-    );
-
-    wire unused_pcxt = ^{display_opcode, display_index, display_argument, speaker_valid};
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_pcxt = ^{pixel_reset_n, display_opcode, display_index, display_argument, speaker_valid,
+                         cap_win_address[31:28], cap_win_read_unused, p0_drained,
+                         cap_fault_port, cap_fault_no_grant, cap_fault_outside, cap_window_idle};
+    /* verilator lint_on UNUSEDSIGNAL */
 
     always @(posedge clk) begin
         req_q             <= pr_req;
@@ -534,23 +764,26 @@ module hdmi_pr_realcore_slot_pcxt (
         display_rsp_valid <= !reset_q && display_request;
 
         if (reset_q) begin
-            counter      <= 32'd0;
-            pipe1_valid  <= 1'b0;
-            pipe1_addr   <= 8'd0;
-            pr_rsp_valid <= 1'b0;
-            pr_rsp_data  <= 32'd0;
-            gpi          <= 32'd0;
-            audio_sample <= 16'd0;
+            counter        <= 32'd0;
+            machine_clocks <= 64'd0;
+            pipe1_valid    <= 1'b0;
+            pipe1_addr     <= 8'd0;
+            pr_rsp_valid   <= 1'b0;
+            pr_rsp_data    <= 32'd0;
+            gpi            <= 32'd0;
+            audio_sample   <= 16'd0;
         end else begin
-            pipe1_valid  <= req_q;
-            pipe1_addr   <= addr_q;
-            pr_rsp_valid <= pipe1_valid;
+            machine_clocks <= machine_clocks + 64'd1;
+            pipe1_valid    <= req_q;
+            pipe1_addr     <= addr_q;
+            pr_rsp_valid   <= pipe1_valid;
             if (req_q) counter <= counter + 32'd1;
             if (pipe1_valid) begin
                 case (pipe1_addr)
                     8'd0:    pr_rsp_data <= PERSONA_ID;
                     8'd1:    pr_rsp_data <= {22'd0, window_idle, initialized, firmware_loaded, disk_loaded,
                                              machine_reset, halted, fault, video_card};
+                    8'd2:    pr_rsp_data <= {26'd0, cap_window_idle, cap_fault_no_grant, cap_fault_outside, cap_fault_port};
                     default: pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_pcxt ? 32'd0 : 32'd0);
                 endcase
             end
@@ -560,15 +793,7 @@ module hdmi_pr_realcore_slot_pcxt (
     end
 
     always @(posedge pixel_clk) begin
-        pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            video_request_q <= 32'd0;
-            machine_video   <= 28'd0;
-            video_active    <= 1'b0;
-        end else begin
-            video_request_q <= video_request;
-            machine_video   <= video_response;
-            video_active    <= 1'b1;
-        end
+        machine_video <= 28'd0;
+        video_active  <= 1'b0;
     end
 endmodule

@@ -33,6 +33,7 @@ SPEC = {
     "core_id": "fes.spectrum",
     "revision": "persona_spectrum_b2",
     "entity": "hdmi_pr_realcore_slot_spectrum",
+    "capture": "de25-native",
 }
 SHELL_FILES = (
     "fes_pr_computer_mailbox.v",
@@ -46,69 +47,15 @@ def source_roots() -> set[str]:
         "boards/de25nano/spectrum/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/spectrum/fes_spectrum_firmware_rom.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/z80",
         "cores/fes-spectrum/rtl",
         "cores/fes-common/rtl/ay/zonx_ay.v",
     }
-
-
-def retarget_spectrum_video_m20k(source: bytes) -> bytes:
-    """Retarget spectrum_video.v RAM hints to M20K and apply held-bank CDC crossing."""
-    replacements = (
-        (b'ramstyle = "M10K"', b'ramstyle = "M20K"', 1),
-        (b"    reg [1:0] shown_bank = 2'd2;\n"
-         b'    (* async_reg = "true" *) reg [1:0] shown_meta = 2\'d2;\n'
-         b'    (* async_reg = "true" *) reg [1:0] shown_sync = 2\'d2;\n',
-         b"    (* preserve, dont_merge *) reg [1:0] ready_code = 2'd0;\n"
-         b"    (* preserve, dont_merge *) reg [1:0] shown_code = 2'd0;\n"
-         b"    reg shown_loaded = 1'b0;\n"
-         b"    wire [1:0] shown_bank = shown_code ^ {~shown_loaded, shown_loaded};\n"
-         b'    (* async_reg = "true" *) reg shown_meta = 1\'b0;\n'
-         b'    (* async_reg = "true" *) reg shown_arrived = 1\'b0;\n'
-         b"    reg shown_taken = 1'b0;\n"
-         b"    (* preserve, dont_merge *) reg [1:0] shown_code_sys = 2'd0;\n"
-         b"    reg shown_loaded_sys = 1'b0;\n"
-         b"    wire [1:0] shown_sync = shown_code_sys ^ {~shown_loaded_sys, shown_loaded_sys};\n", 1),
-        (b"        shown_meta <= shown_bank;\n"
-         b"        shown_sync <= shown_meta;\n",
-         b"        shown_meta <= ready_seen;\n"
-         b"        shown_arrived <= shown_meta;\n"
-         b"        shown_taken <= shown_arrived;\n"
-         b"        if (shown_arrived != shown_taken) begin\n"
-         b"            shown_code_sys <= shown_code;\n"
-         b"            shown_loaded_sys <= 1'b1;\n"
-         b"        end\n", 1),
-        (b"            ready_bank <= target_bank;\n",
-         b"            ready_bank <= target_bank;\n"
-         b"            ready_code <= target_bank ^ 2'd1;\n", 1),
-        (b'    (* async_reg = "true" *) reg [2:0] ready_meta = 3\'b001;\n'
-         b'    (* async_reg = "true" *) reg [2:0] ready_sync = 3\'b001;\n',
-         b'    (* async_reg = "true" *) reg ready_meta = 1\'b0;\n'
-         b'    (* async_reg = "true" *) reg ready_sync = 1\'b0;\n'
-         b"    reg frame_last = 1'b0;\n", 1),
-        (b"        ready_meta <= {ready_toggle, ready_bank};\n"
-         b"        ready_sync <= ready_meta;\n",
-         b"        ready_meta <= ready_toggle;\n"
-         b"        ready_sync <= ready_meta;\n"
-         b"        frame_last <= h == H_TOTAL - 2'd2 && v == V_TOTAL - 1'b1;\n"
-         b"        if (ready_sync != ready_seen && frame_last) begin\n"
-         b"            ready_seen <= ready_sync;\n"
-         b"            shown_code <= ready_code;\n"
-         b"            shown_loaded <= 1'b1;\n"
-         b"        end\n", 1),
-        (b"                if (ready_sync[2] != ready_seen) begin\n"
-         b"                    ready_seen <= ready_sync[2];\n"
-         b"                    shown_bank <= ready_sync[1:0];\n"
-         b"                end\n", b"", 1),
-    )
-    out = source
-    for before, after, count in replacements:
-        if out.count(before) != count:
-            raise ValueError(f"spectrum_video PR retarget contract changed near {before!r}")
-        out = out.replace(before, after)
-    return out
 
 
 def retarget_spectrum_ula_100mhz(source: bytes) -> bytes:
@@ -153,9 +100,6 @@ def stage_sources(project: Path, output: Path) -> str:
     for name in ("spectrum_ram.v", "spectrum_tape.v"):
         derived, _ = spec_derive.retarget_ram(name, (spec_rtl / name).read_bytes())
         (dst / name).write_bytes(derived)
-    (dst / "spectrum_video.v").write_bytes(
-        retarget_spectrum_video_m20k((spec_rtl / "spectrum_video.v").read_bytes())
-    )
     (dst / "spectrum_ula.sv").write_bytes(retarget_spectrum_ula_100mhz((spec_rtl / "spectrum_ula.sv").read_bytes()))
 
     for rel in (
@@ -166,8 +110,11 @@ def stage_sources(project: Path, output: Path) -> str:
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_de25_raw_capture.v",
+        BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         BOARD / "spectrum/fes_spectrum_firmware_rom.v",
         spec_rtl / "spectrum_bus.vh",
         spec_rtl / "spectrum_model.vh",
@@ -182,7 +129,6 @@ def stage_sources(project: Path, output: Path) -> str:
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
         HERE / "persona_spectrum_wrapper.v",
-        HERE / "persona_spectrum_b2.sdc",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
@@ -209,14 +155,15 @@ def stage_sources(project: Path, output: Path) -> str:
         "spectrum_snapshot.v",
         "spectrum_keyboard.v",
         "spectrum_audio.v",
-        "spectrum_video.v",
         "zonx_ay.v",
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_spectrum/{sv}')
     for v in (
         "spectrum_pr_tape_store.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "persona_spectrum_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_spectrum/{v}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_spectrum/persona_spectrum_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

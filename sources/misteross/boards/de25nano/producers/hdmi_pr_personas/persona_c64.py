@@ -26,11 +26,11 @@ SPEC = {
     "core_id": "fes.c64",
     "revision": "persona_c64_b2",
     "entity": "hdmi_pr_realcore_slot_c64",
+    "capture": "de25-native",
 }
 SHELL_FILES = (
     "c64_pr_disk_store.v",
     "persona_c64_wrapper.v",
-    "persona_c64_b2.sdc",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -41,55 +41,28 @@ def source_roots() -> set[str]:
         "boards/de25nano/c64/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/fes_c64_firmware_rom.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-common/generated/fes_computer.vh",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/cpu6502",
         "cores/fes-c64/rtl",
     }
 
 
 def retarget_c64_drive_100mhz(source: bytes) -> bytes:
-    """Propagate SYSTEM_CLOCK_HZ to c64_drive1541 and strip native raw-capture ports."""
-    replacements = (
-        (b"    c64_drive1541 drive (\n",
-         b"    c64_drive1541 #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ)) drive (\n", 1),
-        (b"    input  wire [1:0]  firmware_write_enable,\n"
-         b"    // Direct raw-frame pixel capture (fes_de25_raw_capture).\n"
-         b"    output wire        raw_pixel_valid,\n"
-         b"    output wire [8:0]  raw_pixel_x,\n"
-         b"    output wire [8:0]  raw_pixel_y,\n"
-         b"    output wire [3:0]  raw_pixel_color,\n"
-         b"    output wire        raw_frame_done\n);\n",
-         b"    input  wire [1:0]  firmware_write_enable\n);\n", 1),
-        (b"        .raster(), .irq(vic_irq),\n"
-         b"        .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),\n"
-         b"        .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),\n"
-         b"        .raw_frame_done(raw_frame_done)\n    );\n",
-         b"        .raster(), .irq(vic_irq)\n    );\n", 1),
-    )
-    out = source
-    for before, after, count in replacements:
-        if out.count(before) != count:
-            raise ValueError(f"c64_machine PR retarget contract changed near {before!r}")
-        out = out.replace(before, after)
-    return out
-
-
-def retarget_c64_frame_store_held_capture(source: bytes) -> bytes:
-    """Mark c64_frame_store.read_code as held CDC data (SYNCHRONIZER_IDENTIFICATION OFF)."""
-    before = b"    (* preserve, dont_merge *) reg [1:0] read_code = 2'd0;\n"
-    after = (
-        b'    (* preserve, dont_merge, altera_attribute="-name SYNCHRONIZER_IDENTIFICATION OFF" *)\n'
-        b"    reg [1:0] read_code = 2'd0;\n"
-    )
+    """Propagate SYSTEM_CLOCK_HZ to c64_drive1541 while keeping native raw-capture ports."""
+    before = b"    c64_drive1541 drive (\n"
+    after = b"    c64_drive1541 #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ)) drive (\n"
     if source.count(before) != 1:
-        raise ValueError(f"c64_frame_store PR retarget contract changed near {before!r}")
+        raise ValueError("c64_machine PR drive 100 MHz retarget contract changed")
     return source.replace(before, after)
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived C64 PAL RTL (100 MHz machine + M20K D64/frame store) into project/fes_c64/."""
+    """Stage derived C64 PAL RTL (100 MHz machine + raw FVI1 capture + M20K D64) into project/fes_c64/."""
     del output
     dst = project / "fes_c64"
     dst.mkdir(parents=True, exist_ok=True)
@@ -104,16 +77,19 @@ def stage_sources(project: Path, output: Path) -> str:
         (dst / name).write_bytes(derived)
     derived_medium, _ = c64_derive.retarget_medium((c64_rtl / "c64_d64_medium.sv").read_bytes())
     (dst / "c64_d64_medium.sv").write_bytes(derived_medium)
-    derived_frame, _ = c64_derive.retarget_frame_store((c64_rtl / "c64_frame_store.sv").read_bytes())
-    (dst / "c64_frame_store.sv").write_bytes(retarget_c64_frame_store_held_capture(derived_frame))
+    derived_vic, _ = c64_derive.retarget_vic((c64_rtl / "c64_vic.v").read_bytes())
+    (dst / "c64_vic.v").write_bytes(derived_vic)
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
         BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
         cpu_dir / "cpu6502.v",
         cpu_dir / "cpu6502_alu.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_de25_raw_capture.v",
+        BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         BOARD / "shared-rtl/fes_c64_firmware_rom.v",
         c64_rtl / "c64_bus.vh",
         c64_rtl / "c64_timing.vh",
@@ -125,7 +101,6 @@ def stage_sources(project: Path, output: Path) -> str:
         c64_rtl / "c64_vic_collisions.sv",
         c64_rtl / "c64_vic_fetch.sv",
         c64_rtl / "c64_vic_sprite_fetch.sv",
-        c64_rtl / "c64_vic.v",
         c64_rtl / "c64_sid.v",
         c64_rtl / "c64_sid_envelope.sv",
         c64_rtl / "c64_sid_oscillator.sv",
@@ -140,7 +115,6 @@ def stage_sources(project: Path, output: Path) -> str:
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
         SHELL_RTL / "persona_c64_wrapper.v",
-        SHELL_RTL / "persona_c64_b2.sdc",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
@@ -157,7 +131,6 @@ def stage_sources(project: Path, output: Path) -> str:
         "c64_vic_collisions.sv",
         "c64_vic_fetch.sv",
         "c64_vic_sprite_fetch.sv",
-        "c64_frame_store.sv",
         "c64_vic.v",
         "c64_sid_envelope.sv",
         "c64_sid_oscillator.sv",
@@ -177,8 +150,10 @@ def stage_sources(project: Path, output: Path) -> str:
         "fes_c64_firmware_rom.v",
         "c64_machine.sv",
         "c64_pr_disk_store.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "persona_c64_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_c64/{sv}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_c64/persona_c64_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

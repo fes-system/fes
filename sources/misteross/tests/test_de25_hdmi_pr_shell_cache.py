@@ -539,7 +539,11 @@ print(json.dumps({
 
     def test_zx81_roots_cover_the_files_its_staging_copies(self):
         roots = producer.persona_source_roots('zx81')
-        for path in ('boards/de25nano/shared-rtl/fes_zx81_core.v', 'cores/fes-zx81/rtl/zx81_video_720p.v'):
+        for path in ('boards/de25nano/shared-rtl/fes_zx81_min_core.v',
+                     'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+                     'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
+                     'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
+                     'cores/fes-common/rtl/fes_hps_ddr_guard.v'):
             self.assertTrue(producer._under(path, roots), path)
 
     def test_every_record_input_is_static_or_owned_by_a_persona(self):
