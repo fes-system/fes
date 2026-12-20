@@ -746,7 +746,8 @@ public:
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const DreamcastLaunchFiles* dreamcast = nullptr,
-		const Pc386CdImage* cd_image = nullptr)
+		const Pc386CdImage* cd_image = nullptr,
+		const Pc386MidiConfig* midi = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -854,6 +855,8 @@ public:
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
 			if (prepared.ok() && cd_image != nullptr)
 				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
+			if (prepared.ok() && midi != nullptr)
+				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3120,12 +3123,13 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const std::string& root, const std::string& game_id, const AtaDiskImage* disk,
 	const InitialComputerMedia* initial_media,
 	const std::vector<InitialComputerMedia>* floppies,
-	const Pc386CdImage* cd_image)
+	const Pc386CdImage* cd_image,
+	const Pc386MidiConfig* midi)
 {
 	if (!ValidAbsolutePath(root) || (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) ||
 		!ValidAbsolutePath(disk->data_root))))
 		return Invalid("invalid core-data root or ATA disk");
-	if (initial_media && (disk || floppies || cd_image || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	if (floppies)
 		for (const auto& floppy : *floppies)
@@ -3136,7 +3140,9 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
 		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
 		return Invalid("invalid launch CD image");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image);
+	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))
+		return Invalid("invalid SoundFont path");
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)

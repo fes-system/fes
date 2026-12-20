@@ -31,6 +31,7 @@ TAMAGO_CI_ROOTS = (
     'sources/libmister-runtime/include',
     'sources/libmister-runtime/src/native',
     'sources/libmister-runtime/third_party/toml11',
+    'sources/libmister-runtime/third_party/tinysoundfont',
 )
 TAMAGO_CI_INPUTS = frozenset({
     'platform/embedded/experiment.py',

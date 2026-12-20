@@ -5079,6 +5079,59 @@ void TestPc386CdLaunchAndLiveSwap()
 	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
+void TestPc386MidiLaunch()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine |
+		FesComputerCapabilityRtcWallClock;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.verify_reads = 0;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.native.clock.has_local = true;
+	fixture.native.clock.local.tm_year = 126;
+	fixture.native.clock.local.tm_mday = 1;
+	fixture.native.clock.local.tm_wday = 4;
+	fixture.native.disk_operations.region.assign(4u << 20, 0xee);
+	endpoint.window = &fixture.native.disk_operations.region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data, sf_dir;
+	auto manifest = Pc386Manifest();
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+
+	// Minimal valid SoundFont file is rejected when invalid, accepted when disabled.
+	mister::Pc386MidiConfig disabled;
+	disabled.enabled = false;
+	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &disabled).ok());
+	assert(fixture.runtime.Stop().ok());
+
+	mister::Pc386MidiConfig missing;
+	missing.enabled = true;
+	missing.soundfont_path = sf_dir.path + "/missing.sf2";
+	const mister::Error err = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &missing);
+	assert(!err.ok());
+	assert(err.code == mister::ErrorCode::invalid_request);
+
+	const std::string games = data.path + "/games/";
+	const std::string game = games + GameDataNamespace("fes.pc386", "doom");
+	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
+}
+
 // An input fault, or an execution release lost at launch, leaves the
 // computer mailbox poisoned. The fault save realigns it before freezing the
 // ATA disk, stores the dirty chunks and the machine record, and reaches idle.
@@ -8375,6 +8428,7 @@ int main(int argc,char** argv)
 	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
 	TestPc386CdLaunchAndLiveSwap();
+	TestPc386MidiLaunch();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
 	TestPc386DiskFaultSaveRealignsMailbox();

@@ -8,6 +8,7 @@
 
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
+#include "native/mpu401_tsf.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
@@ -407,6 +408,7 @@ public:
 	std::vector<InitialComputerMedia> launch_floppies_;
 	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
 	std::string launch_cd_base_media_id_;
+	Pc386MidiConfig launch_midi_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -2941,14 +2943,49 @@ void NativeHardware::StopMpu401Service()
 	}
 }
 
-Error NativeHardware::StartPc386Mpu401()
+Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) {
+			return i.id == generated::FesComputerInterfacePc386MachineID && i.required && i.major == 1 && i.minor == 0;
+		});
+	if (!declared)
+		return {ErrorCode::unsupported_interface, "package declares no pc386 machine", "admission"};
+	admitted->launch_midi_ = midi;
+	return {};
+}
+
+Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
 {
 	StopMpu401Service();
 	if (!disk_window_) {
 		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
 	}
+	std::unique_ptr<Mpu401Sink> sink;
+	if (midi.enabled) {
+		std::string sf_error;
+		if (!midi.soundfont_path.empty()) {
+			sink = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+			if (!sink) {
+				return {ErrorCode::invalid_request,
+					"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "input"};
+			}
+		} else {
+			const std::string discovered = TsfMpu401Sink::DiscoverDefaultSoundFont();
+			if (!discovered.empty()) {
+				sink = TsfMpu401Sink::LoadFromFile(discovered, &sf_error);
+				if (!sink) {
+					log_.Write({"load_core", "pc386", "fes.pc386", "mpu401_soundfont",
+						{ErrorCode::invalid_request, "auto-discovered SoundFont failed: " + sf_error, "input"}});
+				}
+			}
+		}
+	}
 	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
-	Error error = service->Start(disk_window_, nullptr);
+	Error error = service->Start(disk_window_, std::move(sink));
 	if (!error.ok()) {
 		return error;
 	}
@@ -3614,7 +3651,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
-		error = StartPc386Mpu401();
+		error = StartPc386Mpu401(admitted->launch_midi_);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "mpu401", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};

@@ -505,6 +505,31 @@ void TestPc386CoreDataProtocol()
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game + ",\"floppies\":[" +
 		Floppy(1, 1474560, "") + "]}", &request).ok());
 
+	// load_library_core optional MIDI synth configuration.
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":true,\"soundfont_path\":\"/media/fat/fogcast/soundfonts/default.sf2\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled &&
+		request.midi.soundfont_path == "/media/fat/fogcast/soundfonts/default.sf2");
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(request.has_midi && !request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{\"soundfont_path\":\"\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	for (const std::string& bad : {
+		std::string("\"midi\":true"),
+		std::string("\"midi\":{\"enabled\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":\"relative.sf2\"}"),
+		std::string("\"midi\":{\"extra\":true}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"midi\":{\"enabled\":false}}", &request).ok());
+
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
 	assert(Parse(pcxt_update + "{\"video_card\":2,\"mono_tint\":2}}", &request).ok());
