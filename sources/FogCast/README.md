@@ -334,6 +334,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   keeps presents parked; they resume after Stop.
   See
   [docs/native-tenfoot-launcher/README.md](docs/native-tenfoot-launcher/README.md).
+  Optional Tenfoot menu UI sounds (`tenfoot.MenuAudioPlayer`,
+  `App.SetMenuAudio`, pre-synthesized 48 kHz stereo signed 16-bit PCM blips for
+  `move`, `confirm`, and `back`) are controlled by the default-off
+  `menu_sounds` preference (`Settings › Display › Menu sounds`). Command-triggered
+  sounds are queued under `App.mu` across both `HandleCommand` and Linux
+  delegated native keyboard UI dispatch (`handleNativeKeyboardUIOnly`) and
+  invoked after releasing `App.mu`. Hardware HDMI menu-audio playback wiring on
+  DE25/DE10 MENU cores is still pending (#211); without an injected player,
+  playback is a no-op.
 - A reproducible target image toolchain with a development image containing
   SSH and curl.
 - A separate reproducible `native-dev` image that packages the native runtime,

@@ -12,26 +12,26 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 	if cmd == CmdNone {
 		return
 	}
-	var soundKind MenuSoundKind
-	var player MenuAudioPlayer
 	a.mu.Lock()
+	a.handleCommandLocked(cmd, now)
+	kind, player := a.takePendingMenuSoundLocked()
+	a.mu.Unlock()
+	playMenuSound(player, kind)
+}
+
+func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
 	wasAttract := a.attractActive
 	wasMenuActive := a.menuAudioActiveLocked()
-	a.handleCommandLocked(cmd, now)
+	a.applyCommandLocked(cmd, now)
 	if !blocked && !wasAttract && (wasMenuActive || a.menuAudioActiveLocked()) && a.menuSounds && a.menuAudio != nil {
-		soundKind = menuSoundForCommand(cmd)
-		player = a.menuAudio
-	}
-	a.mu.Unlock()
-	if player != nil && soundKind != MenuSoundNone {
-		if pcm := MenuSoundPCM(soundKind); len(pcm) > 0 {
-			player.PlayMenuSound(soundKind, pcm)
+		if kind := menuSoundForCommand(cmd); kind != MenuSoundNone {
+			a.pendingMenuSound = kind
 		}
 	}
 }
 
-func (a *App) handleCommandLocked(cmd Command, now time.Time) {
+func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	a.lastTickAt = now
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return

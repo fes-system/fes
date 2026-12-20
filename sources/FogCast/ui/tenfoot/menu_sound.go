@@ -196,6 +196,24 @@ func (a *App) toggleMenuSoundsLocked() {
 	}
 }
 
+func (a *App) takePendingMenuSoundLocked() (MenuSoundKind, MenuAudioPlayer) {
+	kind := a.pendingMenuSound
+	a.pendingMenuSound = MenuSoundNone
+	if kind == MenuSoundNone || !a.menuSounds || a.menuAudio == nil {
+		return MenuSoundNone, nil
+	}
+	return kind, a.menuAudio
+}
+
+func playMenuSound(player MenuAudioPlayer, kind MenuSoundKind) {
+	if player == nil || kind == MenuSoundNone {
+		return
+	}
+	if pcm := MenuSoundPCM(kind); len(pcm) > 0 {
+		player.PlayMenuSound(kind, pcm)
+	}
+}
+
 func (a *App) menuAudioActiveLocked() bool {
 	return !a.sessionStopOfferedLocked() ||
 		a.settingsOpen ||

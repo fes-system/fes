@@ -399,9 +399,10 @@ type App struct {
 	homeRoom      string
 	gfxBackend    string
 	pinnedRooms   []string
-	reducedMotion bool
-	menuSounds    bool
-	menuAudio     MenuAudioPlayer
+	reducedMotion    bool
+	menuSounds       bool
+	menuAudio        MenuAudioPlayer
+	pendingMenuSound MenuSoundKind
 	allCores      bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
