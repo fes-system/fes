@@ -21,6 +21,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_pc386_atapi_cd.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -766,6 +767,7 @@ public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
 	static constexpr int kCdFd = 1 << 22;
+	static constexpr int kMpuFd = 1 << 23;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
@@ -778,6 +780,16 @@ public:
 			cd_granted = true;
 			++cd_grant_calls;
 			*fd = kCdFd;
+			return {};
+		}
+		const std::uint64_t mpu_base = mister::native::generated::FesPc386Mpu401WindowOffset;
+		const std::size_t mpu_bytes = mister::native::generated::FesPc386Mpu401WindowBytes;
+		if (offset == mpu_base && bytes == mpu_bytes) {
+			if (mpu_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			if (mpu.size() != mpu_bytes) mpu.assign(mpu_bytes, 0);
+			mpu_granted = true;
+			++mpu_grant_calls;
+			*fd = kMpuFd;
 			return {};
 		}
 		return {mister::ErrorCode::io_failed, "unexpected RW-NC grant"};
@@ -807,7 +819,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kCdFd ? cd.data() :
+		*mapping = fd == kMpuFd ? mpu.data() :
+			fd == kCdFd ? cd.data() :
 			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
 			region.data() + grants[static_cast<std::size_t>(fd - 1)].first;
@@ -817,6 +830,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kMpuFd) { mpu_granted = false; return {}; }
 		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
@@ -831,7 +845,7 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy, cd;
+	std::vector<std::uint8_t> region, guest, floppy, cd, mpu;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
@@ -840,6 +854,8 @@ public:
 	unsigned revokes = 0, closes = 0;
 	unsigned cd_grant_calls = 0;
 	bool cd_granted = false;
+	unsigned mpu_grant_calls = 0;
+	bool mpu_granted = false;
 };
 
 struct Fixture {
@@ -4435,17 +4451,19 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 	bool cleared_held = true;
 	fixture.native.disk_operations.on_guest_revoke = [&] { cleared_held = cleared_held && endpoint.held; };
 	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "ultima-vi").ok());
-	// Every launch zeroes guest RAM and VRAM while held (#1408).
+	// Every launch zeroes guest RAM, VRAM, and the MPU-401 control page while held (#1408).
 	const auto AssertGuestCleared = [&](std::size_t launches) {
 		const auto& cleared = fixture.native.disk_operations.guest_grants;
-		assert(cleared.size() == 9 * launches && cleared_held);
+		assert(cleared.size() == 10 * launches && cleared_held);
 		for (std::size_t launch = 0; launch < launches; ++launch) {
 			for (std::size_t at = 0; at < 8; ++at) {
-				const auto& grant = cleared[9 * launch + at];
+				const auto& grant = cleared[10 * launch + at];
 				assert(grant.offset == 0x04000000u + (at << 22) && grant.bytes == 4u << 20 && grant.zeroed);
 			}
-			const auto& vram = cleared[9 * launch + 8];
+			const auto& vram = cleared[10 * launch + 8];
 			assert(vram.offset == 0x00800000u && vram.bytes == 256u << 10 && vram.zeroed);
+			const auto& mpu = cleared[10 * launch + 9];
+			assert(mpu.offset == 0x02500000u && mpu.bytes == 4u << 10 && mpu.zeroed);
 		}
 	};
 	AssertGuestCleared(1);
@@ -5058,6 +5076,72 @@ void TestPc386CdLaunchAndLiveSwap()
 
 	const std::string games = data.path + "/games/";
 	const std::string game = games + GameDataNamespace("fes.pc386", "descent");
+	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
+}
+
+void TestPc386MidiLaunch()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine |
+		FesComputerCapabilityRtcWallClock;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.verify_reads = 0;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.native.clock.has_local = true;
+	fixture.native.clock.local.tm_year = 126;
+	fixture.native.clock.local.tm_mday = 1;
+	fixture.native.clock.local.tm_wday = 4;
+	fixture.native.disk_operations.region.assign(4u << 20, 0xee);
+	endpoint.window = &fixture.native.disk_operations.region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data, sf_dir;
+	auto manifest = Pc386Manifest();
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+
+	// Minimal valid SoundFont file is rejected when invalid, accepted when disabled.
+	mister::Pc386MidiConfig disabled;
+	disabled.enabled = false;
+	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &disabled).ok());
+	assert(fixture.runtime.Stop().ok());
+
+	mister::Pc386MidiConfig missing;
+	missing.enabled = true;
+	missing.soundfont_path = sf_dir.path + "/missing.sf2";
+	const mister::Error err = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &missing);
+	assert(!err.ok());
+	assert(err.code == mister::ErrorCode::invalid_request);
+	assert(err.phase == "admission");
+
+	// A file with a valid RIFF/sfbk signature but corrupt SoundFont tables must
+	// also fail during admission, before replacing any running core.
+	const std::string corrupt_sf2 = sf_dir.File("corrupt.sf2", std::string("RIFF\x10\x00\x00\x00sfbk", 12) + std::string(16, 'X'));
+	mister::Pc386MidiConfig corrupt;
+	corrupt.enabled = true;
+	corrupt.soundfont_path = corrupt_sf2;
+	const mister::Error cerr = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &corrupt);
+	assert(!cerr.ok());
+	assert(cerr.code == mister::ErrorCode::invalid_request);
+	assert(cerr.phase == "admission");
+
+	const std::string games = data.path + "/games/";
+	const std::string game = games + GameDataNamespace("fes.pc386", "doom");
 	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
@@ -8357,6 +8441,7 @@ int main(int argc,char** argv)
 	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
 	TestPc386CdLaunchAndLiveSwap();
+	TestPc386MidiLaunch();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
 	TestPc386DiskFaultSaveRealignsMailbox();

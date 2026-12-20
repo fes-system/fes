@@ -1410,7 +1410,7 @@ func printBootStatus(stdout io.Writer, st BootStatus) {
 }
 
 func validBootTarget(t string) bool {
-	return t == "linux" || t == "tamago"
+	return t == "linux" || t == "fesos"
 }
 
 func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -1441,7 +1441,7 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 		return 0
 	case "next":
 		if len(args) != 2 {
-			fmt.Fprintln(stderr, "usage: boot next <linux|tamago|clear>")
+			fmt.Fprintln(stderr, "usage: boot next <linux|fesos|clear>")
 			return 1
 		}
 		if args[1] == "clear" {
@@ -1458,7 +1458,7 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 			return 0
 		}
 		if !validBootTarget(args[1]) {
-			fmt.Fprintf(stderr, "boot: invalid target %q (expected linux, tamago, or clear)\n", args[1])
+			fmt.Fprintf(stderr, "boot: invalid target %q (expected linux, fesos, or clear)\n", args[1])
 			return 1
 		}
 		if s.cfg.Tools.Boot.Set == nil {
@@ -1474,7 +1474,7 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 		return 0
 	case "default":
 		if len(args) != 2 || !validBootTarget(args[1]) {
-			fmt.Fprintln(stderr, "usage: boot default <linux|tamago>")
+			fmt.Fprintln(stderr, "usage: boot default <linux|fesos>")
 			return 1
 		}
 		if s.cfg.Tools.Boot.Set == nil {
@@ -1490,7 +1490,7 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 		return 0
 	case "switch":
 		if len(args) < 2 || len(args) > 3 || !validBootTarget(args[1]) {
-			fmt.Fprintln(stderr, "usage: boot switch <linux|tamago> [--persist]")
+			fmt.Fprintln(stderr, "usage: boot switch <linux|fesos> [--persist]")
 			return 1
 		}
 		persist := false
@@ -1512,7 +1512,7 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 		}
 		return 0
 	default:
-		fmt.Fprintln(stderr, "usage: boot [status | next <linux|tamago|clear> | default <linux|tamago> | switch <linux|tamago> [--persist]]")
+		fmt.Fprintln(stderr, "usage: boot [status | next <linux|fesos|clear> | default <linux|fesos> | switch <linux|fesos> [--persist]]")
 		return 1
 	}
 }

@@ -39,7 +39,7 @@ func TestFindGrepDUAndUnzip(t *testing.T) {
 	fs := newMemFS(true)
 	ctx := context.Background()
 	_ = fs.MkdirAll(ctx, "FES/ROMS")
-	_ = fs.ReplaceFile(ctx, "FES/BOOT.CFG", []byte("default=linux\nnext=tamago\n"))
+	_ = fs.ReplaceFile(ctx, "FES/BOOT.CFG", []byte("default=linux\nnext=fesos\n"))
 	_ = fs.ReplaceFile(ctx, "FES/ROMS/GAME.TXT", []byte("hello retro world\nsecond line\n"))
 	_ = fs.ReplaceFile(ctx, "FES/PACK.ZIP", buildTestZip(t, map[string]string{
 		"sub/hello.txt": "inside zip\n",

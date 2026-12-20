@@ -126,7 +126,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if flushErr := programWritableVol.Flush(); flushErr != nil {
 				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
 			} else {
-				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)

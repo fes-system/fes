@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "4bba4139f06fd83ec786515b7d4a8545f527bd18",
+    "runtime_base_commit": "26416f9617fdf76c9bf278aa3c76e74262fea718",
     "note": "Reviewed fes.mister-shell 1.6 ABI contract (file data burst: FILE_DATA/FILE_COMMIT banks strobed into hps_io by the shell) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
     "header_sha256": "7c117ee48662ac8ed1967e7122da5ec8e6f79fcbc1527e049fee77f946dff23a"
   },

@@ -442,6 +442,7 @@ class AffectedTests(unittest.TestCase):
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
+                ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
@@ -468,6 +469,7 @@ class AffectedTests(unittest.TestCase):
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/managed/sweep_bench.v',
                      'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
                      'boards/de25nano/ramtest_managed/test_build.py',
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
@@ -699,7 +701,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
@@ -1432,6 +1434,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
         for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
@@ -1450,7 +1454,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
         for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
-                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
                      'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
                      'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
             with self.subTest(path=path):

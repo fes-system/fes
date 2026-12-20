@@ -230,6 +230,7 @@ func (a *App) factoryResetLocked() {
 	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
+	a.setPcMidiSynthLocked(true, false)
 	a.setDisplayResolutionLocked("auto", false)
 	a.setDisplayRefreshLocked("auto", false)
 	a.setCpuHdmiModeLocked("beam", false)

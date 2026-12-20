@@ -89,8 +89,7 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 	}
 }
 
-// The paired rows share names, family, scope and presentation across kits.
-// The DE25 pc386 row also reflects its distinct firmware licence.
+// The paired rows share names, family, scope, licence and presentation across kits.
 func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
 	if _, err := os.Stat(path); err != nil {
@@ -122,11 +121,8 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 			continue
 		}
 		base.Archive, base.Compatibility = c.Archive, c.Compatibility
-		if c.CoreID == "fes.pc386" {
-			if base.License != "GPL-3.0-or-later" || c.License != "GPL-3.0-only" {
-				t.Errorf("pc386 licences: DE10 %q, DE25 %q", base.License, c.License)
-			}
-			base.License = c.License
+		if c.CoreID == "fes.pc386" && c.License != "GPL-3.0-only" {
+			t.Errorf("pc386 licence = %q, want GPL-3.0-only", c.License)
 		}
 		if !reflect.DeepEqual(base, c) {
 			t.Errorf("%s DE25 row differs from its DE10 row beyond the expected platform-specific fields", c.CoreID)

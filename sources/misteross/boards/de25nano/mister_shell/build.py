@@ -364,6 +364,16 @@ def _constraint_problems(tree):
             if not SDC_ALLOWED.match(line)]
 
 
+class ReconfigProfiles(list):
+    """A retuned PLL module's K profiles, and whether a fixed first IOPLL may
+    make its reference (`"first_stage": false` in the file's object form keeps
+    one HVIO IOPLL on CLK_50M: PSX has no IOPLL left for it beside its cascade)."""
+
+    def __init__(self, entries=(), first_stage=True):
+        super().__init__(entries)
+        self.first_stage = first_stage
+
+
 def load_reconfig_profiles(tree, path=None):
     """Load Cyclone V K -> target Hz profiles from fes/pll_reconfig_profiles.json or explicit path."""
     source = Path(path) if path is not None else (Path(tree) / RECONFIG_PROFILES_FILE)
@@ -379,6 +389,11 @@ def load_reconfig_profiles(tree, path=None):
     entries = raw.get("profiles") if isinstance(raw, dict) else raw
     if not isinstance(entries, list):
         raise PortSpecError(f"reconfig profiles in {source} must be a list or {{\"profiles\": [...]}}")
+    first_stage = raw.get("first_stage", True) if isinstance(raw, dict) else True
+    if not isinstance(first_stage, bool):
+        raise PortSpecError(f"first_stage in {source} must be true or false")
+    if isinstance(raw, dict) and set(raw) - {"profiles", "first_stage"}:
+        raise PortSpecError(f"reconfig profiles in {source} name unknown keys: {sorted(set(raw) - {'profiles', 'first_stage'})}")
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict) or "k" not in entry or "targets_hz" not in entry:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must define 'k' and 'targets_hz'")
@@ -386,7 +401,7 @@ def load_reconfig_profiles(tree, path=None):
             raise PortSpecError(f"reconfig profile #{idx} in {source} has non-integer k")
         if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
-    return entries
+    return ReconfigProfiles(entries, first_stage)
 
 
 def _inspect(tree, *, reconfig_profiles=None):
@@ -530,7 +545,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         sols = [pll_calc.best_single_multi(t, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
                 for t in target_sets]
         stage1 = None
-        if max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
+        first_stage = getattr(reconfig_profiles, "first_stage", True)
+        if first_stage and max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
             cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
                                                    vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
                                                    mid_divider=MID_DIVIDER)
@@ -559,7 +575,22 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         }
     if mode == "hvio-reconfig":
         raise PortSpecError("pll_mode='hvio-reconfig' requires reconfig_to_pll and reconfig_from_pll on module pll")
-    return pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
+    plan = pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
+    if plan["mode"] == "cascade":
+        plan["cascade"] = fabric_cascade(targets)
+    return plan
+
+
+def fabric_cascade(targets):
+    """Two integer IOPLLs whose first stage is halved in fabric (mid_div) to make
+    the second's reference over the core clock network. The DE25 has one IOPLL
+    location that drives another through the dedicated cascade path, and the
+    GHRD's own PLL holds it, so the shell cascades as an HVIO first stage does."""
+    cascade = pll_calc.best_retune_cascade([targets], ref_hz=50_000_000.0,
+                                           vco_max_hz=pll_calc.VCO_MAX_SG4_HZ, mid_divider=MID_DIVIDER)
+    stage1, (stage2,) = cascade["stage1"], cascade["stages"]
+    return {**stage1, "n2": stage2["n"], "m2": stage2["m"], "c_divs": list(stage2["c_divs"]),
+            "vco2_hz": stage2["vco_hz"], "max_err_ppm": stage2["max_err_ppm"]}
 
 
 def _plan_lines(label, targets, sol):
@@ -597,8 +628,8 @@ def _clock_report(clock, profiles):
         worst = sol["max_err_ppm"]
     elif mode == "cascade":
         sol = plan["cascade"]
-        lines.append(f"  first IOPLL N={sol['n1']} M={sol['m1']} C={sol['c_mid']} -> {sol['mid_hz'] / 1e6:.6f} MHz; "
-                     f"second N={sol['n2']} M={sol['m2']} VCO {sol['vco2_hz'] / 1e6:.3f} MHz")
+        lines.append(f"  first IOPLL N={sol['n1']} M={sol['m1']} C={sol['c_mid'] // MID_DIVIDER}, halved in fabric -> "
+                     f"{sol['mid_hz'] / 1e6:.6f} MHz; second N={sol['n2']} M={sol['m2']} VCO {sol['vco2_hz'] / 1e6:.3f} MHz")
         lines += _plan_lines("setting 0", targets, {"vco_hz": sol["vco2_hz"], "c_divs": sol["c_divs"]})
         worst = sol["max_err_ppm"]
     elif mode == "hvio-cdiv":
@@ -636,14 +667,15 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
             "gui_reference_clock_frequency": "50.0",
             "gui_use_coreclk": "true",
             "gui_pll_mode": "Integer-N PLL",
-            "gui_operation_mode": "direct",
+            # As an HVIO first stage: this one compensates its clock network and
+            # the second, fed over the core clock network, runs direct.
+            "gui_operation_mode": "normal",
             "gui_number_of_clocks": "1",
             "gui_use_locked": "true",
-            "gui_enable_upstream_out_clk": "true",
             "gui_en_adv_params": "true",
             "gui_divide_factor_n": str(c["n1"]),
             "gui_multiply_factor": str(c["m1"]),
-            "gui_divide_factor_c0": str(c["c_mid"]),
+            "gui_divide_factor_c0": str(c["c_mid"] // MID_DIVIDER),
         }
         s2 = {
             "gui_reference_clock_frequency": f"{c['mid_hz'] / 1e6:.6f}",
@@ -652,7 +684,10 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
             "gui_operation_mode": "direct",
             "gui_number_of_clocks": str(len(pll.outputs)),
             "gui_use_locked": "true",
-            "gui_enable_permit_cal": "true",
+            # Its reference crosses the core clock network from the first
+            # stage, so it is an HVIO IOPLL that u_reconfig recalibrates once
+            # that reference runs; permit_cal leaves it unplaceable (PSX).
+            "gui_en_hvio_reconf": "true",
             "gui_en_adv_params": "true",
             "gui_divide_factor_n": str(c["n2"]),
             "gui_multiply_factor": str(c["m2"]),
@@ -760,21 +795,44 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
     if mode == "cascade":
         s2_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
         return (
-            "// Generated by fes.mister-shell: cascaded integer Agilex 5 IOPLLs\n"
+            "// Generated by fes.mister-shell: cascaded integer Agilex 5 IOPLLs, the\n"
+            + "// first halved by mid_div to make the second's reference over the core\n"
+            + "// clock network. The second, an HVIO IOPLL, leaves configuration before\n"
+            + "// mid_div runs: u_reconfig (RECAL_ON_INIT=1) resets and recalibrates it\n"
+            + "// once the first has settled, and holds locked until init_done.\n"
             + header
-            + "    wire mid_clk, s1_locked, s2_locked, s1_rst, s2_rst, casc_locked;\n"
+            + "    wire s1_clk, s1_locked, s1_rst, s2_rst, s1_ready, s2_locked, init_done;\n"
+            + "    wire [8:0] avl_addr;\n"
+            + "    wire       avl_rd, avl_wr;\n"
+            + "    wire [7:0] avl_wdata, avl_rdata;\n"
+            + "    reg  mid_div = 1'b0;\n"
+            + '    (* preserve, dont_merge *) reg ready_q = 1\'b0;\n'
             + f"    {module}_s1 u_s1 (\n"
-            + "        .refclk(refclk), .rst(s1_rst), .outclk_0(mid_clk), .locked(s1_locked)\n"
+            + "        .refclk(refclk), .rst(s1_rst), .outclk_0(s1_clk), .locked(s1_locked)\n"
             + "    );\n"
+            + "    always @(posedge s1_clk) mid_div <= ~mid_div;\n"
+            + "    always @(posedge refclk) ready_q <= s1_ready & init_done;\n"
             + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
-            + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(s2_locked),\n"
+            + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(1'b1),\n"
             + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(s2_rst),\n"
-            + "        .cascade_locked(casc_locked), .lock_loss_count()\n"
+            + "        .cascade_locked(s1_ready), .lock_loss_count()\n"
             + "    );\n"
             + f"    {module}_s2 u_s2 (\n"
-            + f"        .refclk(mid_clk), .rst(s2_rst), .permit_cal(s1_locked), .locked(s2_locked), {s2_outs}\n"
+            + "        .refclk(mid_div), .rst(s2_rst), .locked(s2_locked),\n"
+            + "        .core_avl_clk(refclk), .core_avl_read(avl_rd), .core_avl_write(avl_wr),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata),\n"
+            + f"        {s2_outs}\n"
             + "    );\n"
-            + locked_sync_block("s2_locked", "casc_locked")
+            + f"    fes_pll_reconfig_hvio #(.PRODUCTION_WORD_ADDR(1'b1), .RECAL_ON_INIT(1'b1), .NUM_OUTPUTS({len(pll.outputs)}), .NUM_PROFILES(0)) u_reconfig (\n"
+            + "        .mgmt_clk(refclk), .mgmt_reset(rst), .mgmt_waitrequest(), .mgmt_read(1'b0), .mgmt_write(1'b0),\n"
+            + "        .mgmt_readdata(), .mgmt_address(6'd0), .mgmt_writedata(32'd0),\n"
+            + "        .pll_locked(s2_locked), .ref_ready(s1_ready),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_read(avl_rd), .core_avl_write(avl_wr),\n"
+            + "        .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata),\n"
+            + "        .init_done(init_done), .reconfig_busy(), .active_profile(), .cdiv_enable(),\n"
+            + "        .cdiv_pulse_num(), .cdiv_pulse_den(), .reconfig_count(), .unmapped_k(), .lock_timeout()\n"
+            + "    );\n"
+            + locked_sync_block("s2_locked", "ready_q")
             + "endmodule\n"
         ).encode("utf-8")
     if mode == "hvio-cdiv":
@@ -1284,7 +1342,7 @@ def component_files(spec, sources):
     for clock in spec.clocks:
         helpers = ()
         if clock.mode == "cascade":
-            helpers = ("fes_clock_cascade_ctrl.v",)
+            helpers = ("fes_clock_cascade_ctrl.v", "fes_pll_reconfig_hvio.v")
         elif clock.mode == "hvio-cdiv":
             helpers = ("fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v")
         elif clock.mode == "hvio-reconfig":

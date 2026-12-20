@@ -1,7 +1,7 @@
 # Embedded Low-Latency Bluetooth Input Stack (`bt`)
 
 Lean, input-only Classic Bluetooth (BR/EDR) stack for bare-metal DE25-Nano
-TamaGo over `usb.BusHost` (`dwc2.MultiHost`), with zero Linux/BlueZ/audio/SCO
+FesOS over `usb.BusHost` (`dwc2.MultiHost`), with zero Linux/BlueZ/audio/SCO
 dependencies and zero steady-state heap allocations on the gameplay hot path.
 
 ## Packages

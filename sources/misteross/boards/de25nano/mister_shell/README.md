@@ -170,6 +170,15 @@ A port must meet all of these:
   50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
+  The DE25 has one IOPLL location that drives another over the dedicated
+  cascade path, and the GHRD's own PLL holds it, so a cascade's first stage
+  runs at twice the second's reference and `mid_div` halves it onto the core
+  clock network, as for an HVIO first stage below. The second stage is an
+  HVIO IOPLL too: with `permit_cal` it has no placement that takes a core
+  reference (PSX), so it leaves configuration uncalibrated, and
+  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets and
+  recalibrates it once the first has locked, holding `locked` until then.
+  PSX's 1x/2x/3x clocks come to 1.1 ppm.
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
@@ -190,7 +199,11 @@ A port must meet all of these:
   stage uses normal compensation and the HVIO IOPLL direct, which keeps the
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
-  refused.
+  refused. A port whose IOPLLs would not all fit with that first stage writes
+  `"first_stage": false` in the object form of its profiles file and keeps one
+  HVIO IOPLL on `CLK_50M`: PSX's cascade already takes the IOPLLs the core
+  clock network can feed, and its video clock comes to -167 ppm (NTSC) and
+  +32 ppm (PAL).
 - A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
   `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
   renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own

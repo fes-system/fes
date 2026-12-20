@@ -1092,7 +1092,7 @@ func TestProductionBindNamesStayOnMutableData(t *testing.T) {
 	if err := validateConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(cfg.BindNames, ","); got != "cache,saves,core-data,launcher-cache,evidence,disk-images" {
+	if got := strings.Join(cfg.BindNames, ","); got != "cache,saves,core-data,launcher-cache,evidence,disk-images,soundfonts" {
 		t.Fatalf("bind names = %s", got)
 	}
 	if cfg.FATRoot != DefaultFATRoot || cfg.Label != DefaultLabel {
