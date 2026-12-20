@@ -35,7 +35,8 @@
 // REFRESH_POSTPONE are owed it takes priority whatever refresh_allow is. A refresh, with the
 // precharge before it, runs to the end once started, so the client keeps
 // refresh_allow low from tRP + tRFC (and the pipeline) before it needs the
-// memory. With REFRESH_WINDOW=0 refresh_allow is not looked at.
+// memory. With REFRESH_WINDOW=0 refresh_allow is not looked at. refresh_owed
+// is the count owed, for a client that must make room for refreshes in time.
 //
 // stop refuses new requests; anything already accepted completes. busy is
 // high while any accepted request or its data is still in flight, including
@@ -111,6 +112,7 @@ module fes_sdram #(
     output reg                   wr_ack = 1'b0,
     input  wire                  stop,
     input  wire                  refresh_allow,
+    output wire [3:0]            refresh_owed,
     output wire                  busy,
     output reg                   sd_cke = 1'b0,
     output reg  [CS_COUNT-1:0]   sd_cs_n = {CS_COUNT{1'b1}},
@@ -258,6 +260,7 @@ module fes_sdram #(
             if (ref_banks[i] && act_wait[i*CW +: CW] != 0) ref_act_ok = 1'b0;
         end
     end
+    assign refresh_owed = owed;
     wire want_refresh = owed >= REFRESH_POSTPONE ||
                         (owed != 0 && !q0_v && (REFRESH_WINDOW == 0 || refresh_allow));
 

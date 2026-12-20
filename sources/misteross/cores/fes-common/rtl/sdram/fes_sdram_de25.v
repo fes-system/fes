@@ -84,6 +84,7 @@ module fes_sdram_de25 #(
     output wire              wr_ack,
     input  wire              stop,
     input  wire              refresh_allow,
+    output wire [3:0]        refresh_owed,
     output wire              busy,
     output wire              dram_clk,
     output wire              dram_cke,
@@ -133,7 +134,7 @@ module fes_sdram_de25 #(
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be),
         .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(wr_ack),
-        .stop(stop), .refresh_allow(refresh_allow), .busy(busy),
+        .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(refresh_owed), .busy(busy),
         .sd_cke(dram_cke), .sd_cs_n(dram_cs_n), .sd_ras_n(dram_ras_n), .sd_cas_n(dram_cas_n),
         .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_addr), .sd_dqm(dram_dqm),
         .sd_dq_out(dq_o), .sd_dq_oe(dq_oe), .sd_dq_in(dq_sample)

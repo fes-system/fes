@@ -136,14 +136,13 @@ module fes_sdram_bench #(
                 .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
                 .req_be(req_be[2*BURST-1:0]),
                 .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
-                .stop(stop), .refresh_allow(refresh_allow), .busy(busy),
+                .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(owed), .busy(busy),
                 .dram_clk(chip_clk), .dram_cke(cke), .dram_addr(a), .dram_ba(ba),
                 .dram_cs_n(phy_cs_n), .dram_dqm(dqm), .dram_ras_n(ras_n), .dram_cas_n(cas_n),
                 .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
             );
             assign cs_n = phy_cs_n[CS_COUNT-1:0];
             assign ref_active = phy.controller.ref_active;
-            assign owed = phy.controller.owed;
         end else begin : direct
             assign chip_clk = clk;
             fes_sdram #(
@@ -162,13 +161,12 @@ module fes_sdram_bench #(
                 .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
                 .req_be(req_be[2*BURST-1:0]),
                 .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
-                .stop(stop), .refresh_allow(refresh_allow), .busy(busy),
+                .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(owed), .busy(busy),
                 .sd_cke(cke), .sd_cs_n(cs_n), .sd_ras_n(ras_n), .sd_cas_n(cas_n), .sd_we_n(we_n),
                 .sd_ba(ba), .sd_a(a), .sd_dqm(dqm), .sd_dq_out(dq_out), .sd_dq_oe(dq_oe),
                 .sd_dq_in(dq_in)
             );
             assign ref_active = dut.ref_active;
-            assign owed = dut.owed;
         end
     endgenerate
 
