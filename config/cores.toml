@@ -69,3 +69,11 @@ repo = "https://github.com/fes-system/GBA_MiSTer"
 commit = "fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.neogeo"
+origin = "mister-port"
+repo = "https://github.com/fes-system/NeoGeo_MiSTer"
+commit = "c01abd94886723c5b473e692d0b4a7582bb30d44"
+boards = ["de25-nano"]
+release_scope = "held-back"
