@@ -13,7 +13,7 @@
 //     fes_de25_pr_core_bridge) in a 32-entry 1-bit FIFO so
 //     win_writeresponsevalid routes back to Port A or Port B in issue order.
 module fes_pr_window_capture_arbiter #(
-    parameter bit A_PRIORITY = 1'b0
+    parameter [0:0] A_PRIORITY = 1'b0
 ) (
     input  wire         clk,
     input  wire         reset,
