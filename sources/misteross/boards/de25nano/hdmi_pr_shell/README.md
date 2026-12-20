@@ -222,6 +222,37 @@ HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) insi
 - `idle`: `39` windows (3 s); after window 0's MS2109 stream startup click (`851.1` RMS), windows `1..38` are all `0.0` RMS (`silent: true`, `mean_db=-47.7`, `max_db=-10.2`).
 - `spectrum` (`440.92 Hz` Z80 beeper ROM): `49` windows (4 s); `judge_audio` **PASS** (`440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, RMS `5257.1–5270.9`, mean `5262.9`, `mean_db=-15.9`, `max_db=-12.3`), distinct HDMI frame, clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `syssmoke` **11/11**).
 
+### 14-Persona MENU Audio FIFO Sealed Build (`7adcc011e7576443cdf0df221c787d9e`)
+Adding the 2048-deep M20K stereo 48 kHz PCM FIFO (`fes_menu_audio_fifo`, `USE_EXT_POP=1'b1` paced by a 2-FF `async_reg` rising-edge detector on `pr_audio_lrclk` with a 3-frame `drain_cnt` before asserting `hold`, exposed at `fes_pr_bridge.computer` offset `0x0c` / clear `0x08[0]`, commit `5b70058746f0484d852459ae24fb2feb6aabfc27`), sealed with Quartus Prime Pro `26.3.0 Build 114` (`package_timing_admission: true`, `control_build_id=855a89aa3f0a65bd28f4c0ee944927a8`, `package_id=2a2ba1eb44269f61f96bae0bd7d15e48d9cff104dedadfcdf6af4906c80c6770`, `root_qdb_sha256=29366c3860e84a033b6c6d9d301e68802ae8e055642c249af80543df2f94777a`, `pof0=0x01000000` / `067947014fd195b3e48e57feede1b861b6766bbe4bd1169299b1133849398b61`, `100.00%` static `root_partition` reuse, `integrity: OK` on all 14 personas, `0/24` negative STA rows across all 15 revisions):
+
+| Revision | Persona ID | Artifact (`bytes`) | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | `shell.core.rbf` (`1,372,160` B) | `24` | `0` | `0` | `+0.002 ns` |
+| `persona_idle_b2` | `0xc0030001` | `persona_idle.rbf` (`716,800` B) | `24` | `0` | `0` | `+0.002 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `persona_zx81.rbf` (`1,052,672` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `persona_486sx.rbf` (`3,371,008` B) | `24` | `0` | `6` | `+0.002 ns` |
+| `persona_pong_b2` | `0xc0030004` | `persona_pong.rbf` (`757,760` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `persona_riscv.rbf` (`872,448` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `persona_spectrum.rbf` (`1,105,920` B) | `24` | `0` | `1` | `+0.000 ns` |
+| `persona_c64_b2` | `0xc0030007` | `persona_c64.rbf` (`1,429,504` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `persona_pcxt.rbf` (`1,404,928` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `persona_atari_st.rbf` (`1,392,640` B) | `24` | `0` | `2` | `+0.001 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `persona_apple2.rbf` (`978,944` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_pc286_b2` | `0xc003000b` | `persona_pc286.rbf` (`2,027,520` B) | `24` | `0` | `2` | `+0.001 ns` |
+| `persona_sg1000_b2` | `0xc003000c` | `persona_sg1000.rbf` (`966,656` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_coleco_b2` | `0xc003000d` | `persona_coleco.rbf` (`958,464` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_sms_b2` | `0xc003000e` | `persona_sms.rbf` (`1,011,712` B) | `24` | `0` | `1` | `+0.002 ns` |
+
+MENU audio FIFO acceptance (`#211` / `#691`) verified live on `de25-j8g` (`TRWU8J8G`) at commit `5b70058746f0484d852459ae24fb2feb6aabfc27` (`shell.core.rbf` sha256 `4714afbf9852f2ca40a14ad086f18f6fe3012372ac39b5a30e742b5c0ed4b578`, `.fhshell` sha256 `dc4dd66d025a4fcdb549b7589175ca3fe603d9026cc8c5bfab4d19fe40bafe95`, `AudioRecorder("D25")`):
+- Pre-boot Linux `0x1030c` probe (with `/dev/fes-de25-scanout` active 720p60 frame `1920x1080`, `luma=31.92`, `pr_frozen=1`):
+  - CSR identity/idle: `BUILD_ID=855a89aa3f0a65bd28f4c0ee944927a8`, `0x10308=4`, `0x1030c=0x4d411000` (`magic=0x4d41`, `empty=1`, `level=0`).
+  - Idle silence: `34` windows, `tail_max_rms=0.00` (`mean_db=-91.0`, `max_db=-90.3`).
+  - `440.0 Hz` stereo sine (`168,000` samples): drained in `3.500785 s` (**`47,989.2 Hz`**, matching `12.288136 MHz / 256`), `judge_audio` **PASS** (`peak_rms=9899`, `440.0 Hz` held `3.4 s`, `median_loud_hz=440`, `36` sustained windows / `60` total, `mean_db=-12.7`, `max_db=-7.4`), trailing 5 windows `0.00` RMS (`drain_cnt` + `hold` reassert verified).
+  - Clear (`0x10308[0]=1`): `0x4d4101f1` (level `497`, `empty=0`) -> `0x4d411000` (level `0`, `empty=1`).
+- TamaGo `--pr-shell` regression (`de25-hdmi-pr-shell-14p.fhshell`, `u-boot.itb` `865be3480e047ff252a270f70478f16995be6e8cfc5524f7b1515f2384a3734a`):
+  - `idle`: `1920x1080` (`luma=78.96`), `39` windows all `0.0` RMS (`mean_db=-91.0`, `max_db=-91.0`).
+  - `spectrum` (`440.92 Hz` Z80 beeper ROM): distinct `1920x1080` frame (`luma=20.18`), `49` windows, `judge_audio` **PASS** (`peak_rms=5268`, `440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, `mean_db=-15.9`, `max_db=-12.3`), clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `de25_boot_rerecord`, `syssmoke` **11/11**).
+
 ## Sealed Producer & Verifier
 Build and verify sealed `HPS FIRST` static base + `slot0` persona bundles using
 Quartus Prime Pro `26.3.0 Build 114`:
