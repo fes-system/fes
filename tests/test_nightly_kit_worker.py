@@ -751,7 +751,9 @@ class NightlyKitWorkerTest(unittest.TestCase):
         menu = nq.recipes.recipe_for("fes.menu", board="de25-nano")
         with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": menu.core_id, "hil": {"video": True}}), "hdmi")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.ramtest", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
 

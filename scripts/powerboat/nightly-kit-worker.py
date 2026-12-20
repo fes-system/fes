@@ -126,8 +126,8 @@ def cell_video_mode(req):
     if video == "network":
         return "network"
     core = req.get("core", "")
-    # fes.menu/fes.ramtest check scanout; fes.pcp5 always runs Quake HDMI audio qualification.
-    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest", "fes.pcp5"):
+    # fes.menu/fes.ramtest check physical scanout; pc386/pcp5 use native capture in network mode.
+    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest"):
         return "network"
     return "hdmi"
 

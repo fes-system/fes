@@ -58,6 +58,14 @@ QUAKE_MOTION_MIN_DELTA = 0.008
 # in window 0); sustained SB16 game audio produces >= 3 loud windows.
 QUAKE_NOSOUND_MAX_LOUD_WINDOWS = 1
 QUAKE_SOUND_MIN_LOUD_WINDOWS = 3
+HDMI_AUDIO_MIN_RMS = 450
+NATIVE_AUDIO_MIN_RMS = 250
+
+
+def kit_name(value):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}", value):
+        raise argparse.ArgumentTypeError(f"invalid DE25 kit name: {value!r}")
+    return value
 
 
 def require(condition, message):
@@ -136,6 +144,24 @@ def doom_hud_crop_filter(frame: Path) -> str:
     if dims is not None and dims[1] > 0 and (dims[0] / dims[1]) <= 1.55:
         return "crop=iw*0.147:ih*0.041:iw*0.160:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
     return "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
+
+
+def dos_prompt_crop_filters(frame: Path) -> tuple[str, ...]:
+    """Select DOS prompt OCR crops for unpillarboxed raw/960x720 vs 16:9 HDMI frames."""
+    dims = png_dimensions(frame)
+    if dims is not None and dims[0] < 1280:
+        # Raw VGA text (720x400 / 640x400) and cropped 960x720 frames have no 16:9 left pillarbox.
+        # Check width rather than aspect ratio because 720/400 = 1.80 > 1.55.
+        return (
+            "crop=iw*0.31:ih*0.04:0:ih*0.88,extractplanes=r,negate,scale=900:-1",
+            "crop=iw*0.22:ih*0.04:0:ih*0.88,extractplanes=r,eq=contrast=3:brightness=0.3,"
+            "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+        )
+    return (
+        "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1",
+        "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+        "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+    )
 
 
 def quake_console_ready(text):
@@ -291,6 +317,7 @@ class Smoke:
         self.launched = False
         self.run_id = secrets.token_hex(6)
         self.generation = 0
+        self.native = False
 
     def record(self, check, evidence):
         self.receipt["checks"][check] = evidence
@@ -434,7 +461,7 @@ class Smoke:
         self.record(name, {"capture_id": capture, "generation": self.generation, **reader})
         return capture
 
-    def stop_capture(self, name, capture):
+    def stop_capture(self, name, capture, *, require_audible=True):
         stopped = self.cli("recording", "stop", capture)
         require(stopped.get("capture_id") == capture, "recording Stop selected another capture")
         deadline = time.monotonic() + 120
@@ -465,11 +492,13 @@ class Smoke:
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0",
                         "-af", "pan=stereo|c0=c0|c1=c0", str(wave)],
                        stdin=subprocess.DEVNULL, check=True, timeout=20)
-        audio_ok, note = judge_audio(audio_windows(wave), {"min_rms": 250})
-        require(audio_ok, f"native PCM was silent: {note}")
+        audio_ok, note = judge_audio(audio_windows(wave), {"min_rms": NATIVE_AUDIO_MIN_RMS})
+        if require_audible:
+            require(audio_ok, f"native PCM was silent: {note}")
         self.record(name + "_published", {"filename": filename, "sha256": digest, "audio": note,
                     "frames": int(video["nb_read_frames"]), "width": 320, "height": 400, "sample_rate": 48000,
                     "strict_fogcast_completion": True})
+        return wave
 
     def doom(self, name, native=False):
         self.dos_command("cd doom")
@@ -506,7 +535,7 @@ class Smoke:
                 recorder.stop()
             delta = frame_delta(rgb(before), rgb(after))
             require(delta is not None and delta >= 0.008, f"Doom movement not visible: {delta}")
-            audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": 450})
+            audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": HDMI_AUDIO_MIN_RMS})
             require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
         self.record(name + "_e1m1", {"before": before.name, "after": after.name,
                     "frame_delta": delta, "audio": audio_note, "native_capture_running": native})
@@ -523,33 +552,58 @@ class Smoke:
             self.record(name + "_hdmi_after_recording_stop", {"frame": responsive.name, "frame_delta": motion})
 
     def sample_quake_audio(self, prefix, delay):
-        require(not getattr(self.args, "no_hdmi_audio", False),
-                "Quake audio comparison requires physical HDMI audio capture")
-        # The sample opens during the demo, well before its completion on
-        # both the control and the sound-on runs. Each arm owns a fresh WAV.
-        time.sleep(delay)
-        audio_dir = self.args.out / prefix
-        audio_dir.mkdir()
-        recorder = AudioRecorder(audio_dir, self.args.kit)
-        recorder.start()
-        try:
-            before = self.frame(f"{prefix}-demo-before")
-            time.sleep(4)
-            mid = self.frame(f"{prefix}-demo-mid")
-            time.sleep(4)
-            after = self.frame(f"{prefix}-demo-after")
-        finally:
-            recorder.stop()
+        if getattr(self.args, "no_hdmi_audio", False):
+            require(getattr(self, "native", False),
+                    "Quake audio comparison without physical HDMI capture requires fes.capture.pc386-native")
+            time.sleep(delay)
+            capture = self.start_capture(f"{prefix}_native")
+            stopped = False
+            try:
+                before = self.frame(f"{prefix}-demo-before")
+                time.sleep(4)
+                mid = self.frame(f"{prefix}-demo-mid")
+                time.sleep(4)
+                after = self.frame(f"{prefix}-demo-after")
+                wav_path = self.stop_capture(f"{prefix}_native", capture, require_audible=False)
+                stopped = True
+            finally:
+                if not stopped:
+                    try:
+                        self.cli("recording", "stop", capture)
+                    except Exception:
+                        pass
+            min_rms = NATIVE_AUDIO_MIN_RMS
+            audio_source = "pc386-native"
+        else:
+            # The sample opens during the demo, well before its completion on
+            # both the control and the sound-on runs. Each arm owns a fresh WAV.
+            time.sleep(delay)
+            audio_dir = self.args.out / prefix
+            audio_dir.mkdir()
+            recorder = AudioRecorder(audio_dir, self.args.kit)
+            recorder.start()
+            try:
+                before = self.frame(f"{prefix}-demo-before")
+                time.sleep(4)
+                mid = self.frame(f"{prefix}-demo-mid")
+                time.sleep(4)
+                after = self.frame(f"{prefix}-demo-after")
+            finally:
+                recorder.stop()
+            wav_path = recorder.path
+            min_rms = HDMI_AUDIO_MIN_RMS
+            audio_source = "hdmi"
         before_rgb, mid_rgb, after_rgb = rgb(before), rgb(mid), rgb(after)
         movement = frame_delta(before_rgb, after_rgb, threshold=QUAKE_MOTION_RGB_THRESHOLD)
         mid_movement = frame_delta(mid_rgb, after_rgb, threshold=QUAKE_MOTION_RGB_THRESHOLD)
         require(movement is not None and mid_movement is not None
                 and movement >= QUAKE_MOTION_MIN_DELTA and mid_movement >= QUAKE_MOTION_MIN_DELTA,
                 "Quake demo frames did not change")
-        windows = audio_windows(recorder.path)
+        windows = audio_windows(wav_path)
         require(len(windows) >= 60, "Quake audio sample too short")
-        loud = sum(rms >= 450 for rms, _ in windows)
-        self.record(f"{prefix}_audio", {"wav": str(recorder.path.relative_to(self.args.out)),
+        loud = sum(rms >= min_rms for rms, _ in windows)
+        self.record(f"{prefix}_audio", {"wav": str(wav_path.relative_to(self.args.out)),
+                    "audio_source": audio_source,
                     "windows": len(windows), "loud_windows": loud,
                     "frame_delta": movement, "mid_frame_delta": mid_movement})
         return loud
@@ -606,12 +660,13 @@ class Smoke:
             extra["guest_console_command"] = benchmark.CONSOLE_DEMO
         else:
             extra["host_launch_to_result_upper_bound_seconds"] = wall_upper
+        audio_kind = "native PCM" if getattr(self.args, "no_hdmi_audio", False) else "HDMI"
         if sound_on:
             extra["soundinfo"] = benchmark.sound_info(log)
             require(loud >= QUAKE_SOUND_MIN_LOUD_WINDOWS,
-                    "Quake sound enabled but no sustained HDMI game audio was recorded")
+                    f"Quake sound enabled but no sustained {audio_kind} game audio was recorded")
         else:
-            require(loud <= QUAKE_NOSOUND_MAX_LOUD_WINDOWS, "Quake -nosound control produced HDMI audio")
+            require(loud <= QUAKE_NOSOUND_MAX_LOUD_WINDOWS, f"Quake -nosound control produced {audio_kind} audio")
         self.record(f"{prefix}_demo1", {**score, **extra, "command": command, "game_id": game, "loud_windows": loud,
                     "log_sha256": benchmark.digest(raw), "delta_sha256": delta,
                     "clock_calibration": benchmark.clock_calibration(first_clock, last_clock, clock_end - clock_start)})
@@ -665,11 +720,7 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            for video_filter in (
-                "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1",
-                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
-                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
-            ):
+            for video_filter in dos_prompt_crop_filters(frame):
                 text = read_region(frame, video_filter, 7)
                 if re.search(r"c[:!i1]\\marks\\quakes[>)}\]_»]", "".join(text.lower().split())):
                     return {"prompt": "C:\\MARKS\\QUAKES>"}
@@ -878,6 +929,7 @@ class Smoke:
         self.record("floppy_live_ejected", {"A": True, "B": True})
 
     def run(self, model, native=False):
+        self.native = native
         installed = self.cli("core-install", str(self.args.package))
         require(installed.get("package_id") == self.package, "installed pc386 package ID mismatch")
         if self.args.quake_pair or model == "pcp5":
@@ -950,10 +1002,10 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
     parser.add_argument("--no-hdmi-audio", action="store_true",
-                        help="skip HDMI audio capture checks when using network frame capture")
+                        help="skip HDMI audio capture checks when using network frame capture; use fes.capture.pc386-native PCM audio for Quake when available")
     parser.add_argument("--recordings", type=Path)
     parser.add_argument("--kssh", default="/home/deano/lander-hilq/kits/kssh")
-    parser.add_argument("--kit", choices=("D25", "CBL"), default="D25", help="claimed DE25 kit")
+    parser.add_argument("--kit", type=kit_name, default="D25", help="claimed DE25 kit")
     args = parser.parse_args()
     model, native = package_contract(args.package, args.head, args.slug)
     if args.console_timing and not args.quake_pair and model != "pcp5":
