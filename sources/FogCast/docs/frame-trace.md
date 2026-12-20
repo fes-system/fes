@@ -170,7 +170,7 @@ image or boot file.
 - **`rt_copy`, `rt_clean`, `stage` or `frame_copy` dominate:** moving pixels is the cost.
   Check `transport`: if few presents are damaged, find why the shortcut is
   refused. With the menu blitter
-  ([#949](https://github.com/DeanoC/fes/issues/949) step 2) the CPU writes no
+  (archive DeanoC/fes#949 step 2) the CPU writes no
   slot pixels; check the `blitter` line for how many frames it drew.
 - **`raster` dominates:** the CPU is drawing. On a blitter grant it only
   records commands, so check that the frames were `blitted`.

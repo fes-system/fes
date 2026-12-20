@@ -29,7 +29,7 @@ their matching Direct/Scanlines video parts; firmware remains user-supplied.
 Their package builds and timing results no longer gate the default OS image.
 `fes.pcxt-dos` is the sole installable PC/XT package, built with Quartus. Its producer gates reported
 internal timing and repeat RBF identity; physical interface/reset and hardware
-acceptance remain separate. Nextpnr is advisory under issue [#840](https://github.com/DeanoC/fes/issues/840).
+acceptance remain separate. Nextpnr is advisory under issue archive DeanoC/fes#840.
 For a deliberately expanded image selection, optional-core omission still uses
 `unavailable-cores.json`; `FES_REQUIRE_ALL_CORES=1` requires every selected core.
 See [core status](core-status.md) for package evidence.

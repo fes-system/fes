@@ -1,16 +1,10 @@
 # Mesh under kit-as-host
 
 **Status:** approved target architecture, 22 October 2026. Kit-host routing is
-merged in #1490; the first remote cassette source path is implemented below.
-[#863](https://github.com/DeanoC/fes/issues/863) tracks acceptance and the
-remaining migration and cleanup. This page supersedes the kit-side
-placement, pairing and
-paired-listener designs in [`archive/mesh-lan.md`](archive/mesh-lan.md),
-[`archive/mesh-node-protocol.md`](archive/mesh-node-protocol.md),
-[`archive/mesh-phase2.md`](archive/mesh-phase2.md),
-[`archive/mesh-phase3.md`](archive/mesh-phase3.md) and
-[`archive/mesh-vnext.md`](archive/mesh-vnext.md) §3–§4. Deano owns FES parent
-merges. Items marked *proposed* are not yet decided.
+merged; the first remote cassette source path is implemented below.
+This page supersedes the kit-side placement, pairing and paired-listener
+designs drafted in September–October 2026; those drafts remain in Git history.
+Deano owns FES parent merges. Items marked *proposed* are not yet decided.
 
 ## Topology
 

@@ -22,15 +22,18 @@ returning cleanly to MENU, and restoring/updating through supported interfaces.
 | Production runtime & managed software | `libmister-runtime`; `FogCast` | AArch64 `NativeHardware`, bundle install/activate/rollback, `mister-agent`, target discovery, and runtime-loss recovery | **Active on Kit D25**; SIGKILL recovery, bundle rollback/restore, and `de25:auto` HILQ exact-head software runs verified |
 | MENU display & scanout | `misteross` scanout; kernel/runtime | Coherent 8 MiB two-slot 1280×720 BGRX8888 `fes.fabric.de25-scanout` DMA, bounded stop/drain, captured HDMI | **Active on Kit D25**; captured via `/dev/v4l/by-id/fes-ms2109-hil`; `boot_screen` + `core_video` automated checks in `hil-de25-core.sh` |
 | Core launch, input, media & persistence | `FogCast`; `libmister-runtime` | Catalog install, Play, keyboard/media delivery, SAVE persistence, Stop back to MENU, and relaunch | **Verified for MENU + ZX81 baseline, DE25 `fes.zx80` / `fes.ts1500` (#2539), and `fes.pc386` (`486sx`) acceptance** (`de25:auto` seals only registered recipes whose design identity or toolchain selection moved, or MENU alone for software/runtime/image-only PRs; `core:de25-all` selects all eight); data-driven per-core HIL conformance (keys, mouse, audio, media) active; DE25 `fes.pc386` (`486sx`) passed exact-package DOS/WfW 3.11 hardware acceptance, conformance, HID/mouse, HDMI audio, RTC, ATA write-back, and `fes.persistence.words` round-trip while remaining cores stay in progress |
-| Static expansions / PR personas | `misteross`; `libmister-runtime`; `image/kernel/de25-platform/` | Static base + persona composition before core start | **Deferred** (Deano, 8 Nov 2026; hang tracked in [#1568](https://github.com/DeanoC/fes/issues/1568)); normal kit software keeps expansions disabled |
+| Static expansions / PR personas | `misteross`; `libmister-runtime`; `image/kernel/de25-platform/` | Static base + persona composition before core start | Linux static expansion stays **deferred** (Deano, 8 Nov 2026; hang tracked in archive DeanoC/fes#1568); normal kit software keeps that expansion path disabled. HDMI+PR personas on `de25-hdmi-pr-shell-v1` are a separate shell path. |
 | Shared kit operations | FES (`scripts/powerboat/de25_hilq.py`) | Claim ledger (`de25-TRWU8J8G-STATUS.md`), exact-head HIL, serial-verified restore, and recovery without manual intervention | **Active on Kit D25 (`de25-j8g`)**; top board `TRWU8CBL` remains separate and excluded |
 
 ## Standing policies
 
-- **Static expansion deferral:** Physical partial-persona acceptance is
-  deferred from the ordinary DE25 development-kit milestone ([#1568](https://github.com/DeanoC/fes/issues/1568),
+- **Static expansion deferral:** Physical partial-persona acceptance on the
+  older Linux static-expansion path is deferred from the ordinary DE25
+  development-kit milestone (archive DeanoC/fes#1568,
   [8 Nov waiver](../validation/2026-11-08-de25-ordinary-dev-kit/README.md)).
-  Normal development software keeps expansions disabled.
+  Normal development software keeps that expansion path disabled. HDMI+PR
+  persona loading is documented on the
+  [HDMI+PR shell](../../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
 - **Quartus Pro 26.3 only:** DE25 packages build exclusively with Quartus Pro
   26.3 under the shared [Quartus lease](quartus-hosts.md) on Powerboat or
   `fes-build-3090`.

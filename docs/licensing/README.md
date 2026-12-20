@@ -7,7 +7,7 @@ own `SPDX-License-Identifier`; many first-party RTL files say
 Linux kernel modules under `image/kernel/` are `GPL-2.0` / `GPL-2.0-only`, as the
 kernel requires. Third-party code keeps its own licence.
 
-This page is the [#387](https://github.com/DeanoC/fes/issues/387) audit: what
+This page is the archive DeanoC/fes#387 audit: what
 FES ships, under which licence, whether the licence text travels with it, and
 where its corresponding source comes from. It was taken on 5 December 2026
 against `main` `c160aebc`. [Gaps](#gaps) lists what is not yet compliant.
@@ -135,4 +135,4 @@ package that is compliant.
    open: the static capture reader needs an LGPL-2.1 §6 relink or source
    provision for glibc.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
-   from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).
+   from the release page (archive DeanoC/fes#1356).

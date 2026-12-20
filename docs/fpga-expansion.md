@@ -13,7 +13,7 @@ synthesis, placement or routing.
 
 The registered ZX81-family packages are built by the Quartus Lite producer
 (`cores/fes-zx81/quartus.lock`) and have no expansion socket, so no library
-entry can select a ZX81 bus cart for them. DeanoC/fes#1875 builds the 16K RAM
+entry can select a ZX81 bus cart for them. archive DeanoC/fes#1875 builds the 16K RAM
 and Zon X carts into that shell, selected at launch.
 
 The [ZX81 expansion-bus guide](zx81-expansion-bus.md) describes the Z80-like
