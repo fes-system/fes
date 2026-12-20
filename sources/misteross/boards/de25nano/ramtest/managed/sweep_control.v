@@ -23,6 +23,13 @@
 // chosen sample are also given in decimal picoseconds (5 digits each), the
 // start and the sample after the DRAM_CLK edge that launches the word
 // (CAS - 0.5 clocks after the READ is registered).
+//
+// It starts only while run_permitted is high and hold_requested low. Either
+// one changing mid-sweep stops it: it finishes the write burst it has open,
+// takes back every read word and write response already accepted, drops any
+// pending PLL step and then sits quiet. It runs again from the start only
+// after run_permitted has gone low (the next execution release), as the scan
+// does.
 module fes_de25_ramtest_sweep #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
@@ -37,10 +44,10 @@ module fes_de25_ramtest_sweep #(
     parameter integer POSITIONS = CLOCKS * PHASE_STEPS,
     parameter integer CELLS = POSITIONS / 8
 ) (
-    input wire clk, reset_n, calibrated,
+    input wire clk, reset_n, calibrated, run_permitted, hold_requested,
     output reg done = 1'b0,
     output reg found = 1'b0,
-    // Low while traffic of the sweep may be outstanding.
+    // Low while traffic or a PLL step of the sweep may be outstanding.
     output wire quiet,
     output reg [7:0] cap_phase = 8'd0,
     output reg [3:0] cap_clock = CLOCK_MIN,
@@ -88,8 +95,11 @@ module fes_de25_ramtest_sweep #(
 
     localparam [3:0] S_IDLE = 4'd0, S_WRITE = 4'd1, S_WRITE_WAIT = 4'd2, S_STEP = 4'd3,
                      S_SETTLE = 4'd4, S_READ = 4'd5, S_READ_WAIT = 4'd6, S_NEXT = 4'd7,
-                     S_CHOOSE = 4'd8, S_DECIMAL = 4'd9, S_DONE = 4'd10;
+                     S_CHOOSE = 4'd8, S_DECIMAL = 4'd9, S_DONE = 4'd10, S_DRAIN = 4'd11,
+                     S_HELD = 4'd12;
     reg [3:0] state = S_IDLE;
+    wire stopping = hold_requested || !run_permitted;
+    reg drain_writes = 1'b0;          // S_DRAIN waits for write responses, else read words
     reg choosing = 1'b0;
     reg [11:0] issued = 12'd0;        // words issued in this pass
     reg [11:0] returned = 12'd0;      // words back in this pass
@@ -103,7 +113,7 @@ module fes_de25_ramtest_sweep #(
     reg [9:0] run_start = 10'd0, run_length = 10'd0;
     reg [9:0] best_start = 10'd0, best_length = 10'd0;
     reg [9:0] chosen = 10'd0;
-    assign quiet = state == S_IDLE || state == S_DONE;
+    assign quiet = state == S_IDLE || state == S_DONE || state == S_HELD;
 
     // The PLL setting for a phase: the counter's initial phase plus the step,
     // wrapped to one clock that starts at the initial preset, so the preset
@@ -154,7 +164,7 @@ module fes_de25_ramtest_sweep #(
     // also drives asynchronous clears elsewhere (Design Assistant LNT-30010).
     always @(posedge clk) begin
         case (state)
-            S_IDLE: if (calibrated && pll_ready && !done) begin
+            S_IDLE: if (calibrated && pll_ready && !done && !stopping) begin
                 issued <= 12'd0;
                 responses <= 9'd0;
                 beat <= 5'd0;
@@ -164,12 +174,19 @@ module fes_de25_ramtest_sweep #(
                 cell_all <= 1'b1;
                 cell_any <= 1'b0;
                 eye <= 0;
+                found <= 1'b0;
+                choosing <= 1'b0;
                 go_to(10'd0);
                 state <= S_WRITE;
             end
             S_WRITE: begin
                 if (!write || !waitrequest) begin
-                    if (issued == WORDS) begin
+                    // Stop only between bursts: a write burst must get all its beats.
+                    if (stopping && beat == 5'd0) begin
+                        write <= 1'b0;
+                        drain_writes <= 1'b1;
+                        state <= S_DRAIN;
+                    end else if (issued == WORDS) begin
                         write <= 1'b0;
                         state <= S_WRITE_WAIT;
                     end else begin
@@ -187,11 +204,17 @@ module fes_de25_ramtest_sweep #(
             end
             S_WRITE_WAIT: begin
                 if (writeresponsevalid) responses <= responses + 1'b1;
-                if (responses == BURSTS) state <= S_STEP;
+                if (stopping) begin
+                    drain_writes <= 1'b1;
+                    state <= S_DRAIN;
+                end else if (responses == BURSTS) state <= S_STEP;
             end
             S_STEP: begin
                 // Hold the request until the controller acknowledges it.
-                if (step_ack) begin
+                if (stopping) begin
+                    step_req <= 1'b0;
+                    state <= S_HELD;
+                end else if (step_ack) begin
                     step_req <= 1'b0;
                     settle <= SETTLE;
                     state <= S_SETTLE;
@@ -202,7 +225,8 @@ module fes_de25_ramtest_sweep #(
                 end
             end
             S_SETTLE: begin
-                if (settle == 16'd0) begin
+                if (stopping) state <= S_HELD;
+                else if (settle == 16'd0) begin
                     issued <= 12'd0;
                     returned <= 12'd0;
                     pass <= 5'd0;
@@ -212,7 +236,11 @@ module fes_de25_ramtest_sweep #(
             end
             S_READ: begin
                 if (!read || !waitrequest) begin
-                    if (issued == WORDS) begin
+                    if (stopping) begin
+                        read <= 1'b0;
+                        drain_writes <= 1'b0;
+                        state <= S_DRAIN;
+                    end else if (issued == WORDS) begin
                         read <= 1'b0;
                         state <= S_READ_WAIT;
                     end else begin
@@ -232,7 +260,10 @@ module fes_de25_ramtest_sweep #(
                     if (readdata != pattern(returned)) ok <= 1'b0;
                     returned <= returned + 1'b1;
                 end
-                if (returned == WORDS) begin
+                if (stopping) begin
+                    drain_writes <= 1'b0;
+                    state <= S_DRAIN;
+                end else if (returned == WORDS) begin
                     if (pass == PASSES - 1 || !ok) state <= S_NEXT;
                     else begin
                         pass <= pass + 1'b1;
@@ -303,6 +334,13 @@ module fes_de25_ramtest_sweep #(
                     end else conv_digit <= conv_digit + 1'b1;
                 end
             end
+            S_DRAIN: begin
+                // Every accepted request is answered before the sweep is quiet.
+                if (readdatavalid) returned <= returned + 1'b1;
+                if (writeresponsevalid) responses <= responses + 1'b1;
+                if (drain_writes ? responses == issued / BURST : returned == issued) state <= S_HELD;
+            end
+            S_HELD: if (!run_permitted) state <= S_IDLE;
             default: ;
         endcase
         if (!reset_n) begin

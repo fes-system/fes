@@ -236,6 +236,7 @@ module fes_de25_ramtest_standard #(
         .PHASE_STEPS(`FES_RAMTEST_SWEEP_PHASE_STEPS), .CLOCK_MIN(`FES_RAMTEST_SWEEP_CLOCK_MIN),
         .CLOCK_MAX(`FES_RAMTEST_SWEEP_CLOCK_MAX)) sweep (
         .clk(machine_clk), .reset_n(machine_reset_n), .calibrated(sdram_initialized),
+        .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
         .done(sweep_done), .found(sweep_found), .quiet(sweep_quiet),
         .cap_phase(cap_phase), .cap_clock(cap_clock), .pll_ready(pll_ready), .pll_initial(pll_initial),
         .step_req(step_req), .phase_mux(phase_mux), .counter_preset(counter_preset), .step_ack(step_ack),

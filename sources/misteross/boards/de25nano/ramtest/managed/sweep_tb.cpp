@@ -2,7 +2,10 @@
 // Drives fes_de25_ramtest_sweep_bench: clk, and cap_clk wherever the PLL
 // model's C counter puts it, on a grid of PHASE_STEPS steps per clock. Checks
 // that the sweep finds the model's one-clock read window, centres the sample
-// in it, reports it in picoseconds and breaks no chip timing.
+// in it, reports it in picoseconds and breaks no chip timing. First, a hold
+// arrives in the middle of a write burst, a read and a PLL step: each time the
+// sweep must drain, go quiet, ask for nothing more, and run again only after
+// the next execution release.
 //
 // Build-time defines: PHASE_STEPS, CLOCK_MIN, CLK_PS, CAS, READ_SAMPLE_PS, CELLS.
 #include "Vfes_de25_ramtest_sweep_bench.h"
@@ -34,8 +37,46 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     top = new Vfes_de25_ramtest_sweep_bench;
     top->reset_n = 0;
+    top->run_permitted = 1;
+    top->hold_requested = 0;
     for (int i = 0; i < 8 * PHASE_STEPS; ++i) advance();
     top->reset_n = 1;
+    const char *names[] = {"write burst", "read", "PLL step"};
+    for (int kind = 0; kind < 3; ++kind) {
+        // Hold on the third clock of asking (mid-burst for writes).
+        int seen = 0;
+        long waited = 0;
+        while (seen < 3) {
+            for (int i = 0; i < PHASE_STEPS; ++i) advance();
+            if ((top->asking >> kind) & 1) ++seen;
+            if (top->done || ++waited > 4000000) {
+                std::printf("FAIL no %s to hold in\n", names[kind]);
+                return 1;
+            }
+        }
+        top->hold_requested = 1;
+        long drain = 0;
+        while (!top->quiet) {
+            for (int i = 0; i < PHASE_STEPS; ++i) advance();
+            if (++drain > 5000) {
+                std::printf("FAIL hold during a %s never went quiet\n", names[kind]);
+                return 1;
+            }
+        }
+        for (int c = 0; c < 400; ++c) {
+            for (int i = 0; i < PHASE_STEPS; ++i) advance();
+            if (!top->quiet || top->asking || top->done) {
+                std::printf("FAIL sweep held during a %s still asks (0x%x)\n", names[kind], top->asking);
+                return 1;
+            }
+        }
+        // The next execution release: run_permitted drops, then both clear.
+        top->run_permitted = 0;
+        for (int c = 0; c < 4; ++c) for (int i = 0; i < PHASE_STEPS; ++i) advance();
+        top->hold_requested = 0;
+        top->run_permitted = 1;
+        std::printf("PASS hold during a %s: quiet after %ld clocks, nothing asked after\n", names[kind], drain);
+    }
     long cycles = 0;
     while (!top->done) {
         for (int i = 0; i < PHASE_STEPS; ++i) advance();

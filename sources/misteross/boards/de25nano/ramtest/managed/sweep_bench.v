@@ -27,8 +27,9 @@ module fes_de25_ramtest_sweep_bench #(
     parameter integer POWERUP_CYCLES = 64,
     parameter integer CELLS = (CLOCK_MAX - CLOCK_MIN + 1) * PHASE_STEPS / 8
 ) (
-    input wire clk, cap_clk, step_clk, reset_n,
-    output wire done, found,
+    input wire clk, cap_clk, step_clk, reset_n, run_permitted, hold_requested,
+    output wire done, found, quiet,
+    output wire [2:0] asking,
     output wire [7:0] cap_phase,
     output wire [3:0] cap_clock,
     output reg [7:0] cap_step = 8'd0,
@@ -62,12 +63,15 @@ module fes_de25_ramtest_sweep_bench #(
     wire read, write, waitrequest, readdatavalid, writeresponsevalid, initialized;
     wire [15:0] writedata, readdata;
     wire [1:0] byteenable;
+    // What the sweep is asking for: {PLL step, read, write}.
+    assign asking = {step_req, read, write};
     fes_de25_ramtest_sweep #(
         .CLK_PS(CLK_PS), .CAS(CAS), .PHASE_STEPS(PHASE_STEPS), .CLOCK_MIN(CLOCK_MIN),
         .CLOCK_MAX(CLOCK_MAX), .WORDS(WORDS), .PASSES(PASSES), .SETTLE(SETTLE)
     ) sweep (
-        .clk(clk), .reset_n(reset_n), .calibrated(initialized), .done(done), .found(found),
-        .quiet(), .cap_phase(cap_phase), .cap_clock(cap_clock),
+        .clk(clk), .reset_n(reset_n), .calibrated(initialized), .run_permitted(run_permitted),
+        .hold_requested(hold_requested), .done(done), .found(found),
+        .quiet(quiet), .cap_phase(cap_phase), .cap_clock(cap_clock),
         .pll_ready(1'b1), .pll_initial({10'd0, initial_eighths[2:0], initial_eighths[10:3], 11'd0}),
         .step_req(step_req), .phase_mux(phase_mux), .counter_preset(counter_preset), .step_ack(step_ack),
         .eye(eye), .window_start_ps(window_start_ps), .window_width_ps(window_width_ps),
