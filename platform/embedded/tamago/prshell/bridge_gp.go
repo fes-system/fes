@@ -690,11 +690,18 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 		caps |= uint32(hi) << 16
 	}
 
+	wantsCapture := p.Capture != ""
 	requiresWindow := (abiTag == cg.FesComputerABITag && caps&cg.FesComputerCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesApplicationABITag && caps&rag.FesApplicationCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesSimpleComputerABITag && caps&rag.FesSimpleComputerCapabilityMemoryHpsDdr != 0)
 	if requiresWindow && !windowOpen {
 		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: persona %q declares fes.memory.hps-ddr without an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && !windowOpen {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q requires an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && abiTag != rag.FesGpABITag && !requiresWindow {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q missing HPS DDR memory capability", ErrInvalidRequest, p.ID)
 	}
 
 	desc := corepackage.Descriptor{
@@ -793,8 +800,50 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 			{rag.FesSimpleComputerCapabilityMemoryHpsDdr, rag.FesSimpleComputerInterfaceMemoryHpsDdrID, rag.FesSimpleComputerInterfaceMemoryHpsDdrMajor, rag.FesSimpleComputerInterfaceMemoryHpsDdrMinor},
 		}, desc.Interfaces)
 	}
+	if wantsCapture && abiTag == rag.FesGpABITag {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true})
+	}
+	if requiresWindow || wantsCapture {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0, Required: true})
+	}
+	if wantsCapture {
+		switch p.Capture {
+		case "pc386-native":
+			if abiTag != cg.FesComputerABITag || abiMajor != 1 || abiMinor != 1 || caps&cg.FesComputerCapabilityPc386Machine == 0 {
+				return corepackage.Descriptor{}, 0, fmt.Errorf("%w: pc386-native capture persona %q requires fes.computer 1.1 with fes.pc386.machine", ErrInvalidRequest, p.ID)
+			}
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.pc386-native", Major: 1, Minor: 0, Required: false})
+		case "de25-native":
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.de25-native", Major: 1, Minor: 0, Required: false})
+		default:
+			return corepackage.Descriptor{}, 0, fmt.Errorf("%w: unsupported PR persona capture value %q", ErrInvalidRequest, p.Capture)
+		}
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true})
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true})
+	}
 	sort.Slice(desc.Interfaces, func(i, j int) bool {
 		return desc.Interfaces[i].ID < desc.Interfaces[j].ID
 	})
 	return desc, caps, nil
+}
+
+// DescriptorHasRawCapture reports whether a PR persona descriptor declares a
+// supported DE25 CPU-HDMI raw capture interface (v1.0).
+func DescriptorHasRawCapture(desc corepackage.Descriptor) bool {
+	for _, it := range desc.Interfaces {
+		if (it.ID == "fes.capture.de25-native" || it.ID == "fes.capture.pc386-native") &&
+			it.Major == 1 && it.Minor == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func appendInterfaceUnique(ifaces []corepackage.Interface, next corepackage.Interface) []corepackage.Interface {
+	for _, it := range ifaces {
+		if it.ID == next.ID {
+			return ifaces
+		}
+	}
+	return append(ifaces, next)
 }

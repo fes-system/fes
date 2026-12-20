@@ -301,10 +301,8 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	}
 	defer p.operation.Unlock()
 
-	cps := buildCorePackageStatus(s, view)
-	if view.State != ProgramRunning || cps == nil ||
-		view.Identity.PackageID != binding.PackageID || view.Generation != binding.Generation ||
-		!protocol.SessionDisplayCapable(cps) {
+	cps, isPRShell, ok := s.activeCpuHdmiTarget(view, binding)
+	if !ok || !protocol.SessionDisplayCapable(cps) {
 		return protocol.SessionDisplayIdentityError()
 	}
 
@@ -314,7 +312,7 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	cpuHdmiRunning := w != nil && w.Status().State == "running"
 	p.sessionDisplay.mu.Lock()
 	if cpuHdmiRunning {
-		if p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
+		if !isPRShell && p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
 			if sd := p.computer.SessionDisplay(); sd != nil {
 				if info, iErr := sd.ReadSessionDisplayInfo(ctx); iErr == nil {
 					p.sessionDisplay.picture = sessionDisplayPictureRect(info)
@@ -327,6 +325,28 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 			p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
 			clearWorker = w
 		}
+		p.sessionDisplay.mu.Unlock()
+		p.cpuHdmi.mu.Unlock()
+		if clearWorker != nil {
+			clearWorker.SetOverlay(nil)
+		}
+		return nil
+	}
+
+	if isPRShell {
+		if target.Visible {
+			p.sessionDisplay.mu.Unlock()
+			p.cpuHdmi.mu.Unlock()
+			return &protocol.APIError{
+				Code:    protocol.CodeUnavailable,
+				Message: "PR-shell session display requires active CPU-HDMI worker",
+				Phase:   "display",
+			}
+		}
+		p.sessionDisplay.state = protocol.SessionDisplayClosed
+		p.cpuHdmi.hasOverlay = false
+		p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
+		clearWorker = w
 		p.sessionDisplay.mu.Unlock()
 		p.cpuHdmi.mu.Unlock()
 		if clearWorker != nil {
@@ -413,6 +433,13 @@ func (s *ProgramService) PresentSessionDisplay(ctx context.Context, frame *stdim
 		return nil
 	}
 	return p.sessionDisplay.direct.Present(ctx, frame, p.workerPool)
+}
+
+func (p *programService) resetSessionDisplayState() {
+	p.sessionDisplay.mu.Lock()
+	p.sessionDisplay.state = protocol.SessionDisplayClosed
+	p.sessionDisplay.picture = stdimage.Rectangle{}
+	p.sessionDisplay.mu.Unlock()
 }
 
 // SessionDisplay returns the current launcher session-display plane state.
