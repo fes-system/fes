@@ -458,8 +458,17 @@ class GpuRouterTest(unittest.TestCase):
                     changed = toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
                     self.assertNotEqual(keys['nextpnr'], toolchain_cache.tool_keys(changed)['nextpnr'])
                     selected.unlink()
-                    with self.assertRaisesRegex(toolchain_cache.CacheError, 'required host command is missing'):
-                        toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
+                    # The cache also probes well-known host GPU paths. Hide
+                    # those for this missing-compiler case so an installed
+                    # ROCm or CUDA compiler cannot replace the fake one.
+                    isfile = os.path.isfile
+                    def fixture_isfile(path):
+                        if str(path) in ('/opt/rocm/bin/hipcc', '/usr/local/cuda/bin/nvcc'):
+                            return False
+                        return isfile(path)
+                    with mock.patch.object(toolchain_cache.os.path, 'isfile', side_effect=fixture_isfile):
+                        with self.assertRaisesRegex(toolchain_cache.CacheError, 'required host command is missing'):
+                            toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
                     selected.write_text(body)
                     selected.chmod(0o755)
                     (fake / 'cmake').unlink()
