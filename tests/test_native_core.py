@@ -246,5 +246,36 @@ class NativeRowTest(unittest.TestCase):
             case.tearDown()
 
 
+class FarmAssemblyTest(unittest.TestCase):
+    """The nightly farm assembles each pinned family once and keeps the tree."""
+
+    def test_assembled_tree_is_made_once_and_checked(self):
+        import nightly_qualification as nightly
+        from unittest import mock
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            store = case.root / "store"
+            (store / nightly.ASSEMBLIES).mkdir(parents=True)
+            native = native_core.cores.Native("demo", str(repo), commit)
+            with mock.patch.object(nightly, "ROOT", case.root / "fes"):
+                tree, record = nightly.assembled_tree(store, native)
+                self.assertEqual((record["family"], record["fes_ref"]), ("demo", case.fes_ref))
+                with mock.patch.object(nightly.native_core, "assemble", side_effect=AssertionError("again")):
+                    self.assertEqual(nightly.assembled_tree(store, native), (tree, record))
+                (tree / "sources/misteross/cores/fes-demo/rtl/demo.sv").write_text("// edited\n")
+                with self.assertRaisesRegex(ValueError, "changed since assembly"):
+                    nightly.assembled_tree(store, native)
+                other_store = case.root / "store2"
+                (other_store / nightly.ASSEMBLIES).mkdir(parents=True)
+                other = native_core.cores.Native("other", str(repo), commit)
+                with self.assertRaisesRegex(ValueError, "declares family 'demo', not 'other'"):
+                    nightly.assembled_tree(other_store, other)
+                self.assertEqual(list((other_store / nightly.ASSEMBLIES).iterdir()), [])
+        finally:
+            case.tearDown()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -99,8 +99,32 @@ describes what fes publishes, not how a core is built.
 Assembling today's in-tree Spectrum files as a family repository against a fes
 commit without them gives back the same `sources/misteross` tree.
 
-The farm builds a native cell from that tree. The cell identity names the
-family repository, the pinned commit and `fes_ref`. A family repository's CI
+## Farm cells
+
+The nightly farm (`scripts/nightly_qualification.py`) builds a pinned family's
+cores from its assembled tree:
+
+- It assembles each pinned family commit once, against the farm's fes clone,
+  and keeps the tree in the qualification store. `fes_ref` must be on the
+  nightly main.
+- The family's recipes come from that tree's registry. A core that fes main
+  also builds is refused, and so is a family recipe with its own HIL check
+  (not supported yet).
+- The cell is prepared by the tree's own `scripts/core_dev.py`, so the
+  producers at `fes_ref` build it. The package records the family repository
+  and the assembled commit. The assembled commit can be reproduced exactly
+  from the family commit, which names its `fes_ref`.
+- The cell rebuilds when the pin moves. A change on fes main does not rebuild
+  it.
+- The cell waits for its family's simulations (the keys of `[simulations]` in
+  `fes/core.toml`) to pass in the nightly simulation receipt. Until the
+  nightly runs them on the assembled tree, native cells are held back.
+- The kit request names `native` (repo, commit, `fes_ref`, assembled commit).
+  The kit worker checks the prepared package against the assembled commit and
+  runs the kit's host and kit software at the nightly main, like a MiSTer
+  port's.
+
+A family repository's CI
 does the same assembly against its own `fes_ref` and runs its smoke sims and
 Python tests (reusable `core-ci.yml`, at a `core-workflows-v1` tag). The fes
 nightly also runs every family's smoke sims against fes main. That run is
