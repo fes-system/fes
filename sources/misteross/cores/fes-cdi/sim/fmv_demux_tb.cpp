@@ -93,7 +93,7 @@ std::vector<uint8_t> write_stream(Want &w, uint8_t chosen, long &cut, long &both
     return o;
 }
 
-struct Got { std::vector<uint8_t> es; std::vector<std::pair<size_t, uint64_t>> pts; std::vector<uint64_t> scr; bool ended = false; };
+struct Got { std::vector<uint8_t> es; std::vector<std::pair<size_t, uint64_t>> pts; std::vector<uint64_t> scr; bool ended = false; int ends = 0; };
 
 Got run(const std::vector<uint8_t> &in, uint8_t chosen, bool slow) {
     Vcdi_fmv_demux top; Got g;
@@ -112,6 +112,7 @@ Got run(const std::vector<uint8_t> &in, uint8_t chosen, bool slow) {
         }
         if (top.pack) g.scr.push_back(top.scr);
         clock();
+        if (top.end_code) ++g.ends;
         if (took) ++at;
     }
     if (top.pack) g.scr.push_back(top.scr);
@@ -146,7 +147,7 @@ int main(int argc, char **argv) {
         check("the chosen stream's bytes" + how, g.es == w.es, "first difference at " + std::to_string(first) + " of " + std::to_string(w.es.size()) + ", got " + std::to_string(g.es.size()));
         check("each PTS with its packet's first byte" + how, g.pts == w.pts, std::to_string(g.pts.size()) + " of " + std::to_string(w.pts.size()));
         check("each pack's SCR" + how, g.scr == w.scr, std::to_string(g.scr.size()) + " of " + std::to_string(w.scr.size()));
-        check("the end code" + how, g.ended);
+        check("the end code" + how, g.ended && g.ends == 1, std::to_string(g.ends) + " end pulses");
     }
     std::printf("     %zu bytes in, %zu of the stream, %zu PTS (%ld with a DTS), %ld packets cut in their header, %ld stuffed\n", in.size(), w.es.size(), w.pts.size(), both, cut, stuffed);
     check("the stream covered every kind", cut && both && stuffed);

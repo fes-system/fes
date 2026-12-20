@@ -17,7 +17,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
 #include <map>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -43,6 +46,7 @@ void equal(const std::string &name, uint32_t got, uint32_t want) {
 
 constexpr uint32_t ROM = 0x400000, ENTRY = 0x400400, DCR1 = 0x4ffff2;
 constexpr unsigned RATIO = 3;              // mem_clk clocks a machine clock
+constexpr uint32_t BORDER = 0x20c060;      // the FMV board's border colour the player bench sets
 
 using Words = std::vector<uint16_t>;
 Words operator+(Words a, const Words &b) {
@@ -65,9 +69,13 @@ struct Core {
     std::map<uint32_t, uint64_t> wrote_at; // and the clock of each
     uint64_t de_clock = 0, stop_clock = 0, waits = 0, rom_waits = 0, ready_clock = 0;
     unsigned shown = 0, other = 0;          // active pixels plane A's red, and not
+    unsigned bordered = 0;                  // with PLAYER: active pixels the FMV board's border (BORDER)
+    std::vector<uint64_t> vtim_ticks;      // with PLAYER: the clocks the board's VISR bit 8 rose on
+    bool vtim_was = false;
     std::vector<uint8_t> image;            // the ROM loaded
     unsigned rom_reads = 0, rom_wrong = 0; // ROM reads answered, and with a word not the ROM's
     unsigned latest = 0;                   // the latest clock of a channel slot its words were all in by
+    uint64_t in_by[16] = {};               // channel slots by the clock their words were all in by
     bool slot_counted = false;
     int field = -1;                        // vertical blanks begun since DE; pixels counted from the first
     bool was_vblank = false;
@@ -76,6 +84,24 @@ struct Core {
     std::vector<uint16_t> board_writes, board_dma;
     std::map<uint32_t, uint16_t> board_mem;   // its memory at hE80000, words
     unsigned iack_level = 0;
+    // The FMV board's port driven flat out, when `traffic` is set, as its
+    // decoder and window ask: a request every clock one is taken, in runs of
+    // 1-15 halfwords read or written from a place at random in the region
+    // (or, with `scattered`, each a run of one: every request a row change),
+    // with what each read must give (when it is known) checked in order.
+    bool traffic = false, scattered = false, asked = false;
+    // What the machine's flops take at its rising edge, as seen just before it (the memory
+    // side's outputs change a memory clock after each machine edge, and hold to the next).
+    bool ready_seen = false, rvalid_seen = false, load_taken = false;
+    uint16_t rdata_seen = 0;
+    uint32_t run_at = 0;
+    unsigned run_left = 0;
+    bool run_we = false;
+    std::mt19937 rng{std::getenv("CDI_SEED") ? unsigned(std::strtoul(std::getenv("CDI_SEED"), nullptr, 0)) : 1234u};   // the traffic's, CDI_SEED to vary it
+    std::map<uint32_t, uint16_t> region;    // halfwords known
+    std::deque<int> expect;                 // each read's word, or -1 when not known
+    uint64_t board_taken = 0, board_reads = 0, board_checked = 0, board_wrong = 0, board_stray = 0;
+    uint64_t shown_clocks = 0, shown_taken = 0;   // in the lines shown, from DE on
 
     Core() {
         top.pal = 1;
@@ -96,7 +122,9 @@ struct Core {
         const uint64_t end = (steps / (RATIO * STEPS) + 1) * RATIO * STEPS + 1;
         // Watch the processor's bus once the machine's outputs have settled.
         bool seen = false;
+        if (traffic) board_port();       // just past the edge: the last clock's request settled, this clock's put
         while (steps < end) {
+            if (steps % (RATIO * STEPS) == 0) edge();
             step();
             if (!seen && steps % (RATIO * STEPS) == STEPS) {
                 seen = true;
@@ -107,6 +135,8 @@ struct Core {
         ++clocks;
     }
     void observe() {
+        if (top.fmv_vtim && !vtim_was) vtim_ticks.push_back(clocks);
+        vtim_was = top.fmv_vtim;
         if (top.bus_req && top.bus_rom && top.bus_done) {
             const uint32_t a = top.rom_addr % image.size();
             const unsigned want = top.bus_word ? unsigned(image[a & ~1u] << 8 | image[a | 1u]) : image[a];
@@ -130,14 +160,17 @@ struct Core {
         if (top.channel_slot && top.slot_words_in && !slot_counted) {
             slot_counted = true;
             latest = std::max(latest, unsigned(top.slot_clock));
+            ++in_by[top.slot_clock & 15];
         }
         if (top.mem_ready && !ready_clock) ready_clock = clocks;
         // The field on the screen when DE is written keeps the backdrop it
         // had; the ICA sets it in the next vertical blank.
         if (field >= 0 && top.vblank && !was_vblank) ++field;
         was_vblank = top.vblank;
-        if (field >= 1 && top.pixel_ce && !top.hblank && !top.vblank)
-            ++(top.red == 0xf8 && top.green == 0 && top.blue == 0 ? shown : other);
+        if (field >= 1 && top.pixel_ce && !top.hblank && !top.vblank) {
+            const uint32_t rgb = uint32_t(top.red) << 16 | top.green << 8 | top.blue;
+            ++(rgb == 0xf80000 ? shown : rgb == BORDER ? bordered : other);
+        }
     }
     // The bench's board: h1A2B3C4D at hE40000, its register at hE04000
     // written, IN4 raised by a write of h1357 there until its acknowledge
@@ -174,24 +207,78 @@ struct Core {
         top.eval();
         if (top.dv_dack && top.dv_dtc) operand();
     }
+    void edge() {
+        load_taken = top.load_valid && top.load_ready;
+        ready_seen = top.brd_ready;
+        rvalid_seen = top.brd_rvalid;
+        rdata_seen = top.brd_rdata;
+    }
+    void board_port() {
+        if (rvalid_seen) {
+            ++board_reads;
+            if (expect.empty()) ++board_stray;
+            else {
+                const int want = expect.front();
+                expect.pop_front();
+                if (want >= 0) { ++board_checked; board_wrong += rdata_seen != want; }
+            }
+        }
+        const bool in_shown = field >= 1 && !top.vblank;
+        shown_clocks += in_shown;
+        if (asked && ready_seen) {        // taken at the edge just past
+            ++board_taken;
+            shown_taken += in_shown;
+            const uint32_t a = top.brd_addr;
+            if (top.brd_we) {
+                uint16_t old = region.count(a) ? region[a] : 0;
+                const bool known = region.count(a) || top.brd_be == 3;
+                const uint16_t mask = (top.brd_be & 2 ? 0xff00 : 0) | (top.brd_be & 1 ? 0x00ff : 0);
+                if (known) region[a] = uint16_t((old & ~mask) | (top.brd_wdata & mask));
+                else region.erase(a);
+            } else expect.push_back(region.count(a) ? region[a] : -1);
+        }
+        if (!asked || ready_seen) {       // a new request
+            if (run_left == 0) {
+                const unsigned kind = rng() % 8;
+                if (kind < 2) run_at = 0x0C0000 + rng() % 240;               // the board's ROM, as loaded
+                else if (kind < 4) run_at = 0x080000 + rng() % 4096;          // the board's RAM
+                else run_at = rng() % 0x2C0000;                               // anywhere, the stores too
+                run_we = kind >= 2 && (rng() & 1);
+                run_left = scattered ? 1 : 1 + rng() % 15;
+            }
+            top.brd_valid = 1;
+            top.brd_we = run_we;
+            top.brd_addr = run_at++ & 0x3fffff;
+            --run_left;
+            top.brd_be = top.brd_we ? (rng() % 4 ? 3 : 1 + rng() % 2) : 3;
+            top.brd_wdata = uint16_t(rng());
+            asked = true;
+        }
+    }
     void operand() {
         board_dma.push_back(top.dv_ddata);
         top.dv_dreq = board_dma.size() < 4 || (dreq_again && board_dma.size() < 8);
     }
-    bool load(const std::vector<uint8_t> &rom) {
+    // The system ROM, then (when given) halfwords of the FMV board's ROM from h40000.
+    bool load(const std::vector<uint8_t> &rom, const std::vector<uint16_t> &board_rom = {}) {
         image = rom;
         top.reset = top.mem_reset = 1;
         clock();
         top.mem_reset = 0;
-        uint64_t limit = clocks + 100000 + 4 * rom.size();
-        for (uint32_t hw = 0; hw < rom.size() / 2;) {
+        uint64_t limit = clocks + 100000 + 4 * rom.size() + 4 * board_rom.size();
+        const uint32_t total = uint32_t(rom.size() / 2 + board_rom.size());
+        for (uint32_t n = 0; n < total;) {
             if (clocks > limit) return false;
+            const bool sys = n < rom.size() / 2;
+            const uint32_t k = sys ? n : n - uint32_t(rom.size() / 2);
             top.load_valid = 1;
-            top.load_addr = hw;
-            top.load_data = uint16_t(rom[2 * hw] << 8 | rom[2 * hw + 1]);
-            const bool taken = top.load_ready;
+            top.load_addr = sys ? n : 0x40000 + k;
+            top.load_data = sys ? uint16_t(rom[2 * n] << 8 | rom[2 * n + 1]) : board_rom[k];
             clock();
-            if (taken) ++hw;
+            if (load_taken) {
+                if (!sys) region[0x0C0000 + k] = board_rom[k];
+                ++n;
+            }
         }
         top.load_valid = 0;
         return true;
@@ -204,8 +291,13 @@ struct Core {
     }
 };
 
-void boot() {
+// With `busy`, the FMV board's port is driven flat out all the while, in
+// runs, or with `scattered` a row change every request.
+void boot(bool busy, bool scattered = false) {
+    const std::string p = !busy ? "" : scattered ? "board busy, scattered: " : "board busy: ";
     Core m;
+    std::vector<uint16_t> board_rom(256);
+    for (unsigned k = 0; k < board_rom.size(); ++k) board_rom[k] = uint16_t(0xb000 + k * 0x0101);
     std::vector<uint8_t> rom(0x10000, 0xff);
     auto put = [&](uint32_t at, const Words &words) {
         for (uint16_t w : words) {
@@ -261,37 +353,55 @@ void boot() {
         else if (k < 7) put(at, read + Words{0x4ef9} + address(at + 0x2000));
         else put(at, read + Words{0x51c8, 0x0008, 0x4ef9} + address(done) + Words{0x4ef9} + address(BLOCK));   // DBF D0,again; JMP done; again: JMP block 0
     }
-    equal("load: the ROM went in", m.load(rom), 1);
-    equal("load: the controller was ready", m.top.mem_ready, 1);
-    equal("boot: the program ran to its STOP", m.run_to_stop(3000000), 1);
-    equal("DRAM: bank 1, lower half", m.wrote[0x2000], 0x1234);
-    equal("DRAM: bank 2, lower half", m.wrote[0x2002], 0x5678);
-    equal("DRAM: bank 1, upper half", m.wrote[0x2004], 0x9abc);
-    equal("DRAM: bank 2, upper half", m.wrote[0x2006], 0xdef0);
-    equal("DRAM: a byte written into a word", m.wrote[0x2008], 0x55a7);
-    equal("DRAM: bytes read back, even and odd", uint32_t(m.wrote[0x200a]) << 8 | m.wrote[0x200b], 0x3ca7);
-    equal("ROM: a word", m.wrote[0x200c], uint16_t(ENTRY >> 16));
-    equal("ROM: bytes, even and odd", uint32_t(m.wrote[0x200e]) << 8 | m.wrote[0x200f], ENTRY & 0xffff);
-    equal("DRAM busy through the display: every count kept", m.wrote[0x2010], LOOPS);
-    equal("DRAM busy through the display: the copies right", m.wrote[0x2012], 0x1234);
-    equal("ROM and DRAM changing rows through the display: the sum of the words read", m.wrote[0x2014], (8 * STRESS * 0x0101) & 0xffff);
+    equal(p + "load: the ROM went in", m.load(rom, busy ? board_rom : std::vector<uint16_t>{}), 1);
+    equal(p + "load: the controller was ready", m.top.mem_ready, 1);
+    m.traffic = busy;
+    m.scattered = scattered;
+    equal(p + "boot: the program ran to its STOP", m.run_to_stop(3000000), 1);
+    equal(p + "DRAM: bank 1, lower half", m.wrote[0x2000], 0x1234);
+    equal(p + "DRAM: bank 2, lower half", m.wrote[0x2002], 0x5678);
+    equal(p + "DRAM: bank 1, upper half", m.wrote[0x2004], 0x9abc);
+    equal(p + "DRAM: bank 2, upper half", m.wrote[0x2006], 0xdef0);
+    equal(p + "DRAM: a byte written into a word", m.wrote[0x2008], 0x55a7);
+    equal(p + "DRAM: bytes read back, even and odd", uint32_t(m.wrote[0x200a]) << 8 | m.wrote[0x200b], 0x3ca7);
+    equal(p + "ROM: a word", m.wrote[0x200c], uint16_t(ENTRY >> 16));
+    equal(p + "ROM: bytes, even and odd", uint32_t(m.wrote[0x200e]) << 8 | m.wrote[0x200f], ENTRY & 0xffff);
+    equal(p + "DRAM busy through the display: every count kept", m.wrote[0x2010], LOOPS);
+    equal(p + "DRAM busy through the display: the copies right", m.wrote[0x2012], 0x1234);
+    equal(p + "ROM and DRAM changing rows through the display: the sum of the words read", m.wrote[0x2014], (8 * STRESS * 0x0101) & 0xffff);
     for (unsigned n = 0; n < 2 * 312 * 1920; ++n) m.clock();
     std::printf("     %llu clocks from DE to STOP, processor waited %llu clocks for the DRAM and %llu for the ROM, %u refreshes in %llu clocks, pixels %u red %u other\n",
                 (unsigned long long)(m.stop_clock - m.de_clock), (unsigned long long)m.waits, (unsigned long long)m.rom_waits, m.top.refreshes,
                 (unsigned long long)m.clocks, m.shown, m.other);
-    equal("picture: plane A's red, and nothing else", m.shown > 300000 && m.other == 0, 1);
-    equal("no channel slot's words were late", m.top.ram_late, 0);
-    equal("every ROM read was answered with the ROM's word", m.rom_reads > 10000 && m.rom_wrong == 0, 1);
+    equal(p + "picture: plane A's red, and nothing else", m.shown > 300000 && m.other == 0, 1);
+    equal(p + "no channel slot's words were late", m.top.ram_late, 0);
+    equal(p + "every ROM read was answered with the ROM's word", m.rom_reads > 10000 && m.rom_wrong == 0, 1);
     // They are due on the slot's 10th clock; a clock to spare.
-    std::printf("     the latest channel slot had its words in on its clock %u\n", m.latest);
-    equal("every channel slot's words were in by its 9th clock", m.latest <= 9, 1);
-    equal("the queue never overran", m.top.queue_full, 0);
-    equal("the SDRAM saw no timing violation", m.top.violations, 0);
-    equal("refresh started only in the MCD212's windows", m.top.refresh_outside, 0);
-    equal("and the windows were open often enough that none had to start outside them", m.top.refresh_forced, 0);
+    if (busy) {
+        std::printf("     the board's port: %llu requests taken, %llu reads back, %llu of them checked\n",
+                    (unsigned long long)m.board_taken, (unsigned long long)m.board_reads, (unsigned long long)m.board_checked);
+        std::printf("     in the lines shown: %llu requests taken in %llu clocks (%.3f a clock)\n",
+                    (unsigned long long)m.shown_taken, (unsigned long long)m.shown_clocks, double(m.shown_taken) / double(m.shown_clocks));
+        equal(p + "the board's port was busy throughout", m.board_taken > m.clocks / 20, 1);
+        equal(p + "every read of the board's that could be checked gave the word written or loaded", m.board_checked > 1000 && m.board_wrong == 0, 1);
+        equal(p + "and no word came back unasked", m.board_stray, 0);
+    }
+    std::printf("     the latest channel slot had its words in on its clock %u; slots by that clock:", m.latest);
+    for (unsigned k = 0; k < 16; ++k) if (m.in_by[k]) std::printf(" %u:%llu", k, (unsigned long long)m.in_by[k]);
+    std::printf("\n");
+    equal(p + "every channel slot's words were in by its 9th clock", m.latest <= 9, 1);
+    equal(p + "the queue never overran", m.top.queue_full, 0);
+    equal(p + "the SDRAM saw no timing violation", m.top.violations, 0);
+    equal(p + "refresh started only in the MCD212's windows", m.top.refresh_outside, 0);
+    std::printf("     the controller was owed at most %u refreshes\n", unsigned(m.top.owed_most));
+    equal(p + "and the windows were open often enough that none had to start outside them", m.top.refresh_forced, 0);
+    // A display line is more than seven of tREFI, and the controller refreshes regardless at eight:
+    // refreshes must come in display time too, not only in the blanking (cdi_memory holds the
+    // board while five are owed).
+    equal(p + "refreshes came in display time: never more than five owed", m.top.owed_most <= 5, 1);
     // tREFI is 7.8 us, 234 machine clocks, owed from when the controller is
     // ready; it may be 8 behind.
-    equal("refresh kept up", (m.top.refreshes + 9) * 234 >= m.clocks - m.ready_clock, 1);
+    equal(p + "refresh kept up", (m.top.refreshes + 9) * 234 >= m.clocks - m.ready_clock, 1);
 }
 
 // The digital-video slot, with a board in it and empty.
@@ -369,11 +479,105 @@ void slot(bool fitted) {
     }
 }
 
+#ifdef PLAYER
+// The CDI 490 (cdi_490): the board's memories through it, its arbiter and
+// the player's SDRAM, and the 490's switch: plane A red on its upper half
+// and transparent (its colour key) on its lower, plane B transparent, VSD
+// on (EV), the board's border set; with no picture decoded the board's
+// plane is the border everywhere, so the lower half is the border.
+void player() {
+    Core m;
+    std::vector<uint8_t> rom(0x10000, 0xff);
+    auto put = [&](uint32_t at, const Words &words) {
+        for (uint16_t w : words) {
+            rom[at - ROM] = uint8_t(w >> 8);
+            rom[at - ROM + 1] = uint8_t(w);
+            at += 2;
+        }
+    };
+    std::vector<uint16_t> fmv_rom(0x10000);
+    for (unsigned k = 0; k < fmv_rom.size(); ++k) fmv_rom[k] = uint16_t(k * 0x3b1d ^ 0x5a00);
+    constexpr uint32_t PLANE_A = 0x010000, PLANE_B = 0x210000, EXT = 0xd00000, BRAM = 0xe80000, FROM = 0xe40000, REGS = 0xe04000;
+    Words ica;
+    uint32_t at = 0x400;
+    // As boot's, but EV set with CLUT8 on both planes; no mixing, plane B always transparent, plane A where its key (entry 0's colour).
+    for (uint32_t instr : {0x78000000u, 0xc0040303u, 0xc1000001u, 0xc2000000u, 0xc3000000u, 0x80101010u, 0x81fc0000u,
+                           0xc4101010u, 0xc7000000u, 0xd800000cu, 0xdb00003fu, 0xcd00200au, 0xce000000u, 0xcf008001u,
+                           0xcf01ffffu, 0x10000000u, 0x50000000u | PLANE_A}) {
+        ica = ica + long_to(instr, at);
+        at += 4;
+    }
+    put(ROM, address(0x00008000) + address(ENTRY));
+    Words vtim_reads;
+    for (unsigned k = 0; k < 48; ++k) vtim_reads = vtim_reads + copy_word(REGS + 0x62, 0x002012);
+    const Words lines = Words{0x303c, uint16_t(384 * 140 / 4 - 1), 0x20c1, 0x51c8, 0xfffc};    // MOVE.W #n,D0; MOVE.L D1,(A0)+; DBF
+    put(ENTRY,
+        // The board's memories: the extension RAM, its RAM (once GCR is written), its ROM.
+        word_to(0x1234, EXT + 0x100) + word_to(0x5678, EXT + 0xf8002) + byte_to(0x9a, EXT + 0x101) +
+        copy_word(EXT + 0x100, 0x002000) + copy_word(EXT + 0xf8002, 0x002002) + copy_byte(EXT + 0x101, 0x002004) +
+        word_to(0x0001, REGS + 0xda) +
+        word_to(0xbeef, BRAM + 0x40) + word_to(0xcafe, BRAM + 0x7fffe) + byte_to(0x11, BRAM + 0x40) +
+        copy_word(BRAM + 0x40, 0x002006) + copy_word(BRAM + 0x7fffe, 0x002008) +
+        copy_word(FROM, 0x00200a) + copy_word(FROM + 0x1fffe, 0x00200c) + copy_byte(FROM + 0x777, 0x00200e) +
+        word_to(0x0000, FROM + 0x10) + copy_word(FROM + 0x10, 0x002010) +
+        // The border, as the drivers write it (the low bytes of h66, h68, h6A).
+        word_to(BORDER >> 16, REGS + 0x66) + word_to((BORDER >> 8) & 0xff, REGS + 0x68) + word_to(BORDER & 0xff, REGS + 0x6a) +
+        // VTIM at one tick of 56.25 kHz, its VISR bit read (and so cleared) far more often than it sets, then stopped.
+        word_to(0x0001, REGS + 0x64) + vtim_reads + word_to(0x0000, REGS + 0x64) +
+        // Plane A: its upper 140 lines CLUT entry 1 (red), its lower 140 entry 0 (the key).
+        Words{0x41f9} + address(PLANE_A) + Words{0x223c} + address(0x01010101) + lines +
+        Words{0x7200} + lines +                                                                      // MOVEQ #0,D1
+        ica + long_to(0x50000000 | PLANE_B, 0x200400) +
+        word_to(0x0200, 0x4fffe2) + word_to(0xc200, DCR1) + STOP);
+    equal("player: the ROMs went in", m.load(rom, fmv_rom), 1);
+    equal("player: the program ran to its STOP", m.run_to_stop(3000000), 1);
+    equal("player: the extension RAM, a word", m.wrote[0x2000], 0x129a);
+    equal("player: the extension RAM, a word at its far end", m.wrote[0x2002], 0x5678);
+    equal("player: the extension RAM, an odd byte", m.wrote[0x2004], 0x9a);
+    equal("player: the board's RAM, a word with its even byte written", m.wrote[0x2006], 0x11ef);
+    equal("player: the board's RAM, at its far end", m.wrote[0x2008], 0xcafe);
+    equal("player: the board's ROM, its first word", m.wrote[0x200a], fmv_rom[0]);
+    equal("player: the board's ROM, its last word", m.wrote[0x200c], fmv_rom[0xffff]);
+    equal("player: the board's ROM, an odd byte", m.wrote[0x200e], fmv_rom[0x777 / 2] & 0xff);
+    equal("player: the board's ROM, a write dropped", m.wrote[0x2010], fmv_rom[8]);
+    // VTIM's period at this clock's rate (30 MHz): 30e6 / 56250 = 533 1/3 clocks.
+    bool periods = m.vtim_ticks.size() >= 3;
+    for (size_t k = 1; k < m.vtim_ticks.size(); ++k) {
+        const uint64_t gap = m.vtim_ticks[k] - m.vtim_ticks[k - 1];
+        periods = periods && (gap == 533 || gap == 534);
+    }
+    std::printf("     VTIM ticked %zu times\n", m.vtim_ticks.size());
+    equal("player: VTIM ticks once each 533 or 534 clocks (the board timed at the clock's rate)", periods, 1);
+    for (unsigned n = 0; n < 3 * 312 * 1920; ++n) m.clock();
+    std::printf("     pixels %u red, %u the border, %u other; %u refreshes in %llu clocks\n", m.shown, m.bordered, m.other,
+                m.top.refreshes, (unsigned long long)m.clocks);
+    // Two whole fields at least (DE's own field not counted), each 280 lines of 768 shown pixels, half each.
+    equal("player: the picture, red over the plane's upper half", m.shown >= 2 * 140 * 768, 1);
+    equal("player: the board's border under its lower half (VSD), and nothing else", m.bordered >= 2 * 140 * 768 && m.other == 0, 1);
+    equal("player: the window was never late", m.top.fmv_late, 0);
+    equal("player: no stream word dropped, no register cycle given up, no stream error",
+          m.top.fmv_overrun == 0 && m.top.fmv_gave_up == 0 && m.top.fmv_error == 0, 1);
+    equal("player: no channel slot's words were late", m.top.ram_late, 0);
+    equal("player: the queue never overran", m.top.queue_full, 0);
+    equal("player: the SDRAM saw no timing violation", m.top.violations, 0);
+    std::printf("     the controller was owed at most %u refreshes\n", unsigned(m.top.owed_most));
+    equal("player: and no refresh had to start outside the windows", m.top.refresh_forced, 0);
+    equal("player: refreshes came in display time: never more than five owed", m.top.owed_most <= 5, 1);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    boot();
+#ifdef PLAYER
+    player();
+    std::printf(failures ? "cdi_490: %d failures\n" : "cdi_490: PASS\n", failures);
+    return failures ? 1 : 0;
+#endif
+    boot(false);
+    boot(true);
+    boot(true, true);
     slot(true);
     slot(false);
     std::printf(failures ? "cdi_core: %d failures\n" : "cdi_core: PASS\n", failures);

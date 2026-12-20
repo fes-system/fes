@@ -42,9 +42,10 @@ module cdi_core #(
     input  logic        mem_clk,
     input  logic        reset,
 
-    // Loading the system ROM, while `reset` is up.
+    // Loading the system ROM (halfwords h00000-h3FFFF) and the FMV board's
+    // (from h40000), while `reset` is up.
     input  logic        load_valid,
-    input  logic [18:0] load_addr,             // halfwords
+    input  logic [19:0] load_addr,             // halfwords
     input  logic [15:0] load_data,
     output logic        load_ready,
 
@@ -59,6 +60,7 @@ module cdi_core #(
     input  logic        rd_valid,
     input  logic [15:0] rd_data,
     output logic        refresh_allow,
+    input  logic [3:0]  refresh_owed,
 
     input  logic        pal,
     input  logic [31:0] pointer_x, pointer_y,
@@ -90,6 +92,17 @@ module cdi_core #(
     output logic        slot_dack, slot_dtc, slot_dlast,
     output logic [15:0] slot_ddata,
 
+    // The FMV board's memories, in its region of the SDRAM (cdi_memory's
+    // board port, for cdi_fmv_memory); tie brd_valid low with no board.
+    input  logic        brd_valid,
+    output logic        brd_ready,
+    input  logic        brd_we,
+    input  logic [21:0] brd_addr,
+    input  logic [1:0]  brd_be,
+    input  logic [15:0] brd_wdata,
+    output logic        brd_rvalid,
+    output logic [15:0] brd_rdata,
+
     // What went wrong, until reset: a channel's words late (the picture may
     // be wrong), the MCD212's queue overrun. ram_wait and rom_wait: the
     // processor waits for a word this clock.
@@ -99,7 +112,7 @@ module cdi_core #(
 );
     wire machine_reset = reset || !mem_ready;
 
-    logic        ram_req, ram_bank, ram_we, ram_word, ram_ack, ram_rvalid, ram_refresh, ram_soon;
+    logic        ram_req, ram_bank, ram_we, ram_word, ram_ack, ram_rvalid, ram_refresh, ram_soon, ram_near, ram_channel;
     logic [20:0] ram_addr;
     logic [2:0]  ram_count;
     logic [15:0] ram_rdata, rom_rdata, bus_wdata;
@@ -132,7 +145,7 @@ module cdi_core #(
     cdi_machine #(.CD_FRAME_CLOCKS(CD_FRAME_CLOCKS)) machine (
         .clk, .reset(machine_reset),
         .ram_req, .ram_bank, .ram_addr, .ram_count, .ram_we, .ram_word, .ram_ack, .ram_rvalid, .ram_rdata,
-        .ram_late, .ram_wait, .ram_refresh, .ram_soon,
+        .ram_late, .ram_wait, .ram_refresh, .ram_soon, .ram_near, .ram_channel,
         .rom_cs, .rom_addr, .rom_rdata, .rom_ready, .rom_wait,
         .io_cs(), .io_ack(1'b0), .io_rdata(16'h0000),
         .bank1(1'b1), .bank2(1'b1),
@@ -162,11 +175,12 @@ module cdi_core #(
     cdi_memory memory (
         .clk, .mem_clk, .reset(machine_reset),
         .ram_req, .ram_bank, .ram_addr, .ram_count, .ram_we, .ram_word, .ram_wdata(bus_wdata),
-        .ram_ack, .ram_rvalid, .ram_rdata, .ram_refresh, .ram_soon,
+        .ram_ack, .ram_rvalid, .ram_rdata, .ram_refresh, .ram_soon, .ram_near, .ram_channel,
         .rom_cs, .rom_addr, .bus_req, .bus_we, .bus_word, .rom_rdata, .rom_ready,
         .load_valid, .load_addr, .load_data, .load_ready,
         .queue_full,
+        .brd_valid, .brd_ready, .brd_we, .brd_addr, .brd_be, .brd_wdata, .brd_rvalid, .brd_rdata,
         .mem_ready, .req_valid, .req_ready, .req_write, .req_addr, .req_wdata, .req_be,
-        .rd_valid, .rd_data, .refresh_allow
+        .rd_valid, .rd_data, .refresh_allow, .refresh_owed
     );
 endmodule

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "fes_computer.vh"
 // The CD-i 490 player for a board without linked ROM lanes (fes.computer 1.0
-// with fes.fabric.firmware-upload). The machine is cores/fes-cdi's cdi_core;
-// this is its shell: the upload, the mailbox, the board SDRAM controller, the
-// picture as capture lines and the sound as held samples.
+// with fes.fabric.firmware-upload). The machine is cores/fes-cdi's cdi_490
+// (cdi_core with the FMV board in its digital-video slot); this is its shell:
+// the upload, the mailbox, the board SDRAM controller, the picture as capture
+// lines and the sound as held samples.
 //
 // Clocks. clk is the machine's 30 MHz. mem_clk is the SDRAM controller's 90
 // MHz, from the same PLL with its rising edges on clk's; cap_clk reads the
@@ -14,22 +15,27 @@
 // controller; nothing else does. A hold, a guest reset or a missing image
 // holds the machine only, so the ROM in SDRAM and its refresh survive it.
 //
-// The 512 KiB system ROM arrives through the mailbox front end while the
-// machine is held, each pair a halfword write through cdi_core's load port,
-// the even byte in the upper half as the 68070 reads it.
+// The ROMs arrive as one 640 KiB image through the mailbox front end while
+// the machine is held: the 512 KiB system ROM, then the FMV board's 128 KiB
+// ROM; each pair a halfword write through cdi_490's load port (whose
+// halfword addresses are the image's), the even byte in the upper half as
+// the 68070 reads it.
 //
-// The picture. Every pixel the MCD212 shows (768 or 720 to a line, two
+// The picture. Every pixel the MCD212 shows, through the 490's switch (the
+// FMV board's plane where the MCD212's VSD asks) (768 or 720 to a line, two
 // for each normal-resolution pixel) is sent as BGRX8888 (FVC1), four to a
 // 128-bit beat, pixel 0 in the low word. Each field is a frame of its own:
 // its width and height are the previous field's, so the first field after a
 // change is not sent. Interlaced pictures are sent a field at a time.
 //
-// The sound. cdi_core's two channels are held between its samples; the board
-// serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM are repeated, not
-// resampled.
+// The sound. cdi_490's two channels are held between its samples; the board
+// serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM and the board's
+// MPEG audio (44.1, 48 or 32 kHz, on the machine's clock) are repeated or
+// dropped, not resampled.
 //
-// Not connected yet: the disc (the tray is shut on an empty drive), the
-// pointers (both held off the picture), and the digital-video slot (empty).
+// Not connected yet: the disc (the tray is shut on an empty drive) and the
+// pointers (both held off the picture). The FMV board's MPEG audio comes
+// in cdi_490's two channels, summed there with the MCD221's.
 // No FPGA-family primitive belongs here.
 module fes_cdi_core #(
     parameter [127:0] BUILD_ID = 128'd0,
@@ -81,14 +87,14 @@ module fes_cdi_core #(
     output wire [15:0]  dq_o,
     output wire         dq_oe
 );
-    localparam integer ROM_BYTES = 524288;
+    localparam integer ROM_BYTES = 655360;
 
     wire [31:0] mailbox_gpo, mailbox_gpi;
-    wire [18:0] firmware_write_addr;
+    wire [19:0] firmware_write_addr;
     wire [15:0] firmware_write_data;
     wire [1:0]  firmware_write_enable;
     wire        firmware_write_ready;
-    fes_firmware_upload #(.AW(19), .BYTES(ROM_BYTES)) firmware (
+    fes_firmware_upload #(.AW(20), .BYTES(ROM_BYTES)) firmware (
         .clk(clk), .gpo(gpo), .gpi(gpi),
         .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
         .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
@@ -138,27 +144,26 @@ module fes_cdi_core #(
 
     wire        mem_ready, req_valid, req_ready, req_write, rd_valid, refresh_allow;
     wire [25:0] req_addr;
+    wire [3:0]  refresh_owed;
     wire [15:0] req_wdata, rd_data;
     wire [1:0]  req_be;
     wire [7:0]  red, green, blue;
     wire        hblank, vblank, pixel_ce;
     /* verilator lint_off PINCONNECTEMPTY */
-    cdi_core core (
+    cdi_490 player (
         .clk(clk), .mem_clk(mem_clk), .reset(machine_reset),
-        .load_valid(firmware_write_enable[0]), .load_addr({1'b0, firmware_write_addr[18:1]}),
+        .load_valid(firmware_write_enable[0]), .load_addr({1'b0, firmware_write_addr[19:1]}),
         .load_data({firmware_write_data[7:0], firmware_write_data[15:8]}), .load_ready(firmware_write_ready),
         .mem_ready(mem_ready), .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be), .rd_valid(rd_valid), .rd_data(rd_data),
-        .refresh_allow(refresh_allow),
+        .refresh_allow(refresh_allow), .refresh_owed(refresh_owed),
         .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
         .disc_present(1'b0), .disc_frames(20'd0), .disc_leadout(24'd0),
         .media_req(), .media_frame(), .media_valid(1'b0), .media_data(8'd0), .tray_open(),
-        .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank), .ext_video(),
+        .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank),
         .pixel_ce(pixel_ce), .audio_ce(), .audio_left(audio_left), .audio_right(audio_right),
-        .slot_fitted(1'b0), .slot_req(), .slot_iack(), .slot_we(), .slot_word(), .slot_addr(), .slot_wdata(),
-        .slot_ack(1'b0), .slot_err(1'b0), .slot_rdata(16'h0000), .slot_irq(1'b0), .slot_dreq(1'b0),
-        .slot_done(1'b0), .slot_dack(), .slot_dtc(), .slot_dlast(), .slot_ddata(),
-        .ram_late(), .queue_full(), .ram_wait(), .rom_wait(), .halted(), .stopped()
+        .ram_late(), .queue_full(), .ram_wait(), .rom_wait(), .halted(), .stopped(),
+        .fmv_late(), .fmv_overrun(), .fmv_gave_up(), .fmv_error()
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -170,7 +175,7 @@ module fes_cdi_core #(
         .clk(mem_clk), .cap_clk(cap_clk), .reset(mem_reset), .ready(mem_ready),
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write), .req_addr(req_addr),
         .req_wdata(req_wdata), .req_be(req_be), .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(),
-        .stop(1'b0), .refresh_allow(refresh_allow), .busy(),
+        .stop(1'b0), .refresh_allow(refresh_allow), .refresh_owed(refresh_owed), .busy(),
         .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
         .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n), .dram_cas_n(dram_cas_n),
         .dram_we_n(dram_we_n), .dq_i(dq_i), .dq_o(dq_o), .dq_oe(dq_oe)

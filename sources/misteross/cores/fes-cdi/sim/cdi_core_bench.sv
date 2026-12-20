@@ -4,7 +4,8 @@
 // and two timing-checking chip models) stands for the board. The timing
 // parameters come from the part tables, through scripts/sim_fes_cdi.py.
 // The processor's bus is brought out so the bench can read what the program
-// writes, and the digital-video slot so a bench can fit a board in it; the
+// writes, the digital-video slot so a bench can fit a board in it, and the
+// port for the board's memories; the
 // player's other connections are the bench's.
 module cdi_core_bench #(
     parameter integer CLK_PS = 11111,
@@ -30,7 +31,7 @@ module cdi_core_bench #(
     input  logic        reset,             // the machine's
     input  logic        mem_reset,         // the board's: the controller starts once it falls
     input  logic        load_valid,
-    input  logic [18:0] load_addr,
+    input  logic [19:0] load_addr,
     input  logic [15:0] load_data,
     output logic        load_ready,
     output logic        mem_ready,
@@ -60,6 +61,7 @@ module cdi_core_bench #(
     output logic [15:0] bus_wdata,
     output logic [31:0] violations, refreshes, refresh_outside,
     output logic [31:0] refresh_forced,    // refreshes the controller started outside the window, as it was owed too many
+    output logic [3:0]  owed_most,         // the most refreshes the controller was ever owed
     // A channel slot under way, its clock, and whether its words are all in.
     output logic        channel_slot,
     output logic [3:0]  slot_clock,
@@ -73,7 +75,19 @@ module cdi_core_bench #(
     input  logic [15:0] dv_rdata,
     input  logic        dv_irq, dv_dreq, dv_done,
     output logic        dv_dack, dv_dtc, dv_dlast,
-    output logic [15:0] dv_ddata
+    output logic [15:0] dv_ddata,
+    // cdi_memory's port for the FMV board's memories.
+    input  logic        brd_valid,
+    output logic        brd_ready,
+    input  logic        brd_we,
+    input  logic [21:0] brd_addr,
+    input  logic [1:0]  brd_be,
+    input  logic [15:0] brd_wdata,
+    output logic        brd_rvalid,
+    output logic [15:0] brd_rdata,
+    // With PLAYER: the board's flags (cdi_490's).
+    output logic        fmv_late, fmv_overrun, fmv_gave_up, fmv_error,
+    output logic        fmv_vtim            // the board's VISR bit 8 (its VTIM timer)
 );
     logic        req_valid, req_ready, req_write, rd_valid, refresh_allow;
     logic [25:0] req_addr;
@@ -82,11 +96,34 @@ module cdi_core_bench #(
     logic [127:0] rd_data;
 
     /* verilator lint_off PINCONNECTEMPTY */
+`ifdef PLAYER
+    // The CDI 490 (cdi_490): the core with the FMV board in its slot; the
+    // bench's slot and board port are not used.
+    cdi_490 #(.CLOCK_HZ(CLOCK_HZ)) player (
+        .clk, .mem_clk, .reset,
+        .load_valid, .load_addr, .load_data, .load_ready,
+        .mem_ready, .req_valid, .req_ready, .req_write, .req_addr, .req_wdata, .req_be,
+        .rd_valid, .rd_data(rd_data[15:0]), .refresh_allow, .refresh_owed(board.owed),
+        .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
+        .disc_present, .disc_frames, .disc_leadout,
+        .media_req, .media_frame, .media_valid, .media_data, .tray_open,
+        .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .pixel_ce,
+        .audio_ce, .audio_left, .audio_right,
+        .ram_late, .queue_full, .ram_wait, .rom_wait, .halted, .stopped,
+        .fmv_late, .fmv_overrun, .fmv_gave_up, .fmv_error
+    );
+    assign ext_video = player.ext_video;
+    assign fmv_vtim = player.board.regs.visr[8];
+    assign {dv_req, dv_iack, dv_we, dv_word, dv_addr, dv_wdata, dv_dack, dv_dtc, dv_dlast, dv_ddata} = '0;
+    assign {brd_ready, brd_rvalid, brd_rdata} = '0;
+`define CORE player.core
+`else
+    assign {fmv_late, fmv_overrun, fmv_gave_up, fmv_error, fmv_vtim} = '0;
     cdi_core #(.CLOCK_HZ(CLOCK_HZ)) core (
         .clk, .mem_clk, .reset,
         .load_valid, .load_addr, .load_data, .load_ready,
         .mem_ready, .req_valid, .req_ready, .req_write, .req_addr, .req_wdata, .req_be,
-        .rd_valid, .rd_data(rd_data[15:0]), .refresh_allow,
+        .rd_valid, .rd_data(rd_data[15:0]), .refresh_allow, .refresh_owed(board.owed),
         .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
         .disc_present, .disc_frames, .disc_leadout,
         .media_req, .media_frame, .media_valid, .media_data, .tray_open,
@@ -96,8 +133,11 @@ module cdi_core_bench #(
         .slot_addr(dv_addr), .slot_wdata(dv_wdata), .slot_ack(dv_ack), .slot_err(dv_err), .slot_rdata(dv_rdata),
         .slot_irq(dv_irq), .slot_dreq(dv_dreq), .slot_done(dv_done),
         .slot_dack(dv_dack), .slot_dtc(dv_dtc), .slot_dlast(dv_dlast), .slot_ddata(dv_ddata),
+        .brd_valid, .brd_ready, .brd_we, .brd_addr, .brd_be, .brd_wdata, .brd_rvalid, .brd_rdata,
         .ram_late, .queue_full, .ram_wait, .rom_wait, .halted, .stopped
     );
+`define CORE core
+`endif
 
     fes_sdram_bench #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(1), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
@@ -123,27 +163,29 @@ module cdi_core_bench #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    assign bus_req = core.machine.bus_req;
-    assign bus_we = core.machine.bus_we;
-    assign bus_word = core.machine.bus_word;
-    assign bus_done = core.machine.bus_ack || core.machine.bus_err;
-    assign bus_addr = core.machine.bus_addr;
-    assign bus_fc = core.machine.bus_fc;
-    assign bus_rom = core.machine.rom_cs && !core.machine.bus_we;
-    assign rom_addr = core.machine.rom_addr;
-    assign bus_rdata = core.machine.bus_rdata;
+    assign bus_req = `CORE.machine.bus_req;
+    assign bus_we = `CORE.machine.bus_we;
+    assign bus_word = `CORE.machine.bus_word;
+    assign bus_done = `CORE.machine.bus_ack || `CORE.machine.bus_err;
+    assign bus_addr = `CORE.machine.bus_addr;
+    assign bus_fc = `CORE.machine.bus_fc;
+    assign bus_rom = `CORE.machine.rom_cs && !`CORE.machine.bus_we;
+    assign rom_addr = `CORE.machine.rom_addr;
+    assign bus_rdata = `CORE.machine.bus_rdata;
     // As the shared bench counts refresh_outside: the refresh starting while
     // the window was shut, on the clock before.
     logic ref_active_q = 1'b0, allow_q = 1'b0;
     initial refresh_forced = 32'd0;
+    initial owed_most = 4'd0;
     always_ff @(posedge mem_clk) begin
         ref_active_q <= board.ref_active;
         allow_q <= refresh_allow;
         if (board.ref_active && !ref_active_q && !allow_q) refresh_forced <= refresh_forced + 32'd1;
+        if (board.owed > owed_most) owed_most <= board.owed;
     end
 
-    assign channel_slot = core.machine.video.slot == 2'd1;
-    assign slot_clock = core.machine.video.slot_clock;
-    assign slot_words_in = core.machine.video.got == core.machine.video.want;
-    assign bus_wdata = core.machine.bus_wdata;
+    assign channel_slot = `CORE.machine.video.slot == 2'd1;
+    assign slot_clock = `CORE.machine.video.slot_clock;
+    assign slot_words_in = `CORE.machine.video.got == `CORE.machine.video.want;
+    assign bus_wdata = `CORE.machine.bus_wdata;
 endmodule

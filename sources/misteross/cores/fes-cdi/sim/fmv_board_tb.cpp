@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     Vcdi_fmv_board top;
     auto tick = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
     top.reset = 1; top.slot_req = 0; top.mem_ack = 0; top.rd_ack = 0; top.rd_valid = 0; top.wr_ack = 0;
-    top.a_in_ready = 1; top.a_set = 0; top.a_avr = 0; top.slot_dack = 0; top.slot_dtc = 0;
+    top.a_in_ready = 1; top.a_set = 0; top.a_avr = 0; top.a_drained = 1; top.slot_dack = 0; top.slot_dtc = 0;
     top.pixel_ce = 0; top.hblank = 1; top.vblank = 1; top.vsync = 0; top.ext_video = 0; top.win_rd_ack = 0; top.win_rd_valid = 0;
     for (int k = 0; k < 3; ++k) tick();
     top.reset = 0; top.eval();

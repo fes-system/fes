@@ -1,11 +1,13 @@
 # DE25 CD-i
 
-This lane puts the [FES CD-i](../../../cores/fes-cdi/README.md) (`cdi_core`,
-a 490 with its memories in one SDRAM) behind the DE25-Nano's standard shell,
+This lane puts the [FES CD-i](../../../cores/fes-cdi/README.md) (`cdi_490`,
+a 490 with its FMV board and its memories in one SDRAM) behind the DE25-Nano's standard shell,
 as the [Atari ST](../atari-st/README.md) has it. It provides:
 
 - the managed board recipe's computer transport;
-- a launch-time upload of the 490's 512 KiB system ROM;
+- a launch-time upload of the 490's ROMs as one 640 KiB image: the 512 KiB
+  system ROM, then the FMV board's 128 KiB ROM (a dump of the board's ROM
+  that is 256 KiB is two copies of it: its first half);
 - the board SDRAM at 90 MHz;
 - frames written into HPS DDR for CPU-HDMI;
 - the session display;
@@ -18,7 +20,7 @@ has no producer or recipe yet. It has never run on a kit.
 
 | Part | Where |
 | --- | --- |
-| Shell | `../shared-rtl/fes_cdi_core.sv`. It does five things: the firmware-upload endpoint, writing the ROM through `cdi_core`'s load port while the machine is held; the mailbox with the session display and audio; resets; `fes_sdram_de25` for both chips; and a packer that writes the MCD212's picture as `FVC1` (BGRX8888) beats, four pixels a beat. |
+| Shell | `../shared-rtl/fes_cdi_core.sv`. It does five things: the firmware-upload endpoint, writing the ROMs through `cdi_490`'s load port while the machine is held; the mailbox with the session display and audio; resets; `fes_sdram_de25` for both chips; and a packer that writes the picture (the MCD212's, the FMV board's where VSD asks) as `FVC1` (BGRX8888) beats, four pixels a beat. |
 | Component | `fes_de25_cdi_standard.v` and `_hw.tcl`. They come from the ST's: the same transport, HPS window, capture writer and session display, with `fes_de25_raw_capture_dyn` given a 768-pixel stride and `FVC1`. |
 | Clocks | `machine_pll.ip`, from `CLOCK1_50` through one 3060 MHz VCO: 30 MHz for the machine, 12.289156 MHz for the audio master (48.0045 kHz, 94 ppm fast), 90 MHz for the SDRAM controller (rising edges on the machine's), and 90 MHz 10.008 ns later for the read capture. `cdi-clocks.sdc` is the ST's, with DRAM_CLK from output 2 and the capture multicycle on `dq_capture`. |
 | Spec | `build.py`, for `../machine/board.py`; `STEREO` gives the right channel a wire of its own. |
@@ -27,7 +29,8 @@ has no producer or recipe yet. It has never run on a kit.
 
 ## What the bench shows
 
-The bench runs its own 512 KiB program, not the 490's ROM, and checks five
+The bench runs its own 640 KiB image (a program, then an FMV ROM of `hFF`
+bytes), not the 490's ROMs, and checks five
 things:
 
 - The mailbox: capabilities, the upload's Info, and a release refused before
@@ -70,6 +73,14 @@ Mutations it catches:
   shows six more pixel slots on that line after its first blanking edge. The
   packer counts that line twice, which happened once in the bench. What the
   MCD212 does in that case is not known.
+- **The FMV board has not been fitted.** No FMV unit has been through
+  Quartus yet. Its stream buffer alone is 1 Mbit of block RAM, and the
+  diagnostic build below predates the board. Its SDRAM rules (in `cdi_memory`) are proven
+  only in the core and player benches and simulated runs of the 490's ROMs.
+  In one, Mad Dog McCree's intro clip plays to its end: every picture equal
+  to the board model's and in its order, every sample equal to the audio
+  decoder's twin, the clip's start and end within a tenth of a picture
+  period of the model's, no channel word late and no refresh forced.
 - **Timing, one diagnostic build.** The whole board at `c06641968` (Quartus
   Pro 26.3, the builder's seed) used 13,608 ALMs (29%), 49 M20Ks and 11
   DSPs. Every one of its 40 setup, hold, recovery and removal rows met

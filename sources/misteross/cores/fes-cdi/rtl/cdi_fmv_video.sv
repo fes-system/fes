@@ -64,7 +64,9 @@ module cdi_fmv_video #(
     output logic        tc_drop,
     output logic        room,
     output logic        drained,            // the bytes given are all in the registers' state (see cdi_fmv_regs)
-    output logic        mapped,
+    output logic        mapped,             // the driver's clock tied to a pack (cdi_fmv_ctrl), for the audio
+    output logic [32:0] map_scr,
+    output logic [14:0] map_clock,
     input  logic        run_req,
     output logic        run_done,
     output logic        run_any,
@@ -79,12 +81,14 @@ module cdi_fmv_video #(
     logic dm_valid, dm_ready, dm_pts_valid, pack;
     logic [7:0] dm_data;
     logic [32:0] dm_pts, scr;
+    /* verilator lint_off PINCONNECTEMPTY */
     cdi_fmv_demux demux (
         .clk, .reset(reset || flush), .stream_id,
         .in_valid, .in_ready, .in_data,
         .out_valid(dm_valid), .out_ready(dm_ready), .out_data(dm_data), .out_pts_valid(dm_pts_valid), .out_pts(dm_pts),
-        .pack, .scr, .ended
+        .pack, .scr, .ended, .end_code()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     // Control to the stream buffer to the parser.
     logic fi_valid, fi_ready, fo_valid, fo_ready;
     logic [7:0] fi_data, fo_data;
@@ -145,7 +149,7 @@ module cdi_fmv_video #(
         .cur_store, .fwd_store, .bwd_store,
         .shown_valid, .shown_store, .plane_valid, .plane_store, .show, .show_type, .empty,
         .have_seq, .seq_event, .width, .height, .aspect, .rate, .period90, .tc_h, .tc_m, .tc_s, .tc_p, .tc_drop,
-        .room, .settled, .mapped, .run_req, .run_done, .run_any, .run_a0, .run_a4,
+        .room, .settled, .mapped, .map_scr, .map_clock, .run_req, .run_done, .run_any, .run_a0, .run_a4,
         .stalls_table, .stalls_store, .pairing_error
     );
     // Drained: no byte held in the demux, none taken in the last two clocks (a pack header's last byte gives

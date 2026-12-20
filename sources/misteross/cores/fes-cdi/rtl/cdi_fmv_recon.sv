@@ -39,9 +39,11 @@
 // The stores: seven, each a whole picture of luminance rows, then the Cb
 // rows, then the Cr rows, one byte a pel, two pels a 16-bit word with the
 // left one in the low byte (CHOICE). A store starts at store_base (in
-// words). Reads are bursts along a row, one at a time: rd_addr and rd_len
-// held with rd_req until rd_ack, then rd_len words on rd_valid, whatever the
-// latency, the first in the clock after rd_ack at the earliest. Writes are
+// words). Reads are bursts along a row: rd_addr and rd_len held with rd_req
+// until rd_ack, then rd_len words on rd_valid, whatever the latency, the
+// first in the clock after rd_ack at the earliest, and in the order asked.
+// The next burst may be asked before the last's words are in: the rows are
+// asked ahead, as long as their words have room in a queue of RQ. Writes are
 // single words, held until wr_ack. A picture is at most 31 macroblocks each
 // way and 1023 in all (the widths of pw, ph and a store's size).
 // A record whose prediction names a store with no picture in it is the
@@ -49,9 +51,11 @@
 //
 // Speed: the residual of each coded block (intake, 64 into the inverse DCT,
 // about 130 there, 64 out) and the prediction's reads run at the same time,
-// then 32 rows are added and 192 words written. Room to overlap more if the
-// memory is slow: blocks one after another through the inverse DCT, and
-// one read burst at a time.
+// then 32 rows are added and 192 words written. The reads are asked ahead
+// (three luminance rows' words at once), so a slow memory's latency is paid
+// about once a pass, not once a row. Room to overlap more: blocks one after
+// another through the inverse DCT, and the writes after the next macroblock's
+// reads.
 module cdi_fmv_recon (
     input  logic        clk,
     input  logic        reset,
@@ -135,9 +139,10 @@ module cdi_fmv_recon (
     logic [4:0] row;                         // ADD and WRITE
     logic [2:0] word;
 
-    logic aborting;                          // a read burst to finish after a drop
+    logic [6:0] coming;                      // words asked and not yet in (at most RQ, and RQ more of a dropped macroblock)
+    logic [6:0] discard;                     // of those, the first so many are a dropped macroblock's
     assign mb_ready = top == IDLE && ps == P_IDLE;
-    assign busy = top != IDLE || ps != P_IDLE;
+    assign busy = top != IDLE || ps != P_IDLE || coming != 7'd0;
 
     // ------------------------------------------------------------------
     // The residual: coefficients in, dequantised, through the inverse DCT.
@@ -222,23 +227,25 @@ module cdi_fmv_recon (
 
     // ------------------------------------------------------------------
     // The prediction: for each plane, the forward then the backward store.
-    typedef enum logic [2:0] {P_IDLE, P_SETUP, P_ASK, P_ROW, P_NEXT} pred_t;
+    typedef enum logic [2:0] {P_IDLE, P_SETUP, P_ROW, P_NEXT} pred_t;
     pred_t ps;
     logic [1:0] plane;                       // 0 Y, 1 Cb, 2 Cr
     logic       back;                        // the backward pass
     logic       second;                      // a pass after a forward one: average
     logic [4:0] size;                        // 16 or 8
-    logic [8:0] pw, ph;                      // the plane in pels
-    logic signed [13:0] ix, iy;
+    logic [8:0] pw;                          // the plane's width in pels
+    logic signed [13:0] ix;
     logic       hx, hy;
     logic [7:0] lo, hi;                      // the words of the row's first and last pels, on the store
     logic [4:0] r;                           // the row being read (0 .. size - 1 + hy)
     logic [3:0] got;                         // words of it received
     logic [7:0] cur_row [18], prev_row [18];
-    logic [23:0] plane_base;
 
     // The vector for this pass and plane: chrominance / 2 toward zero.
-    logic signed [12:0] vx, vy, cvx, cvy;
+    logic signed [12:0] vx, vy, cvx;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic signed [12:0] cvy;                 // (only its half pel is used here: the asker reads the rows)
+    /* verilator lint_on UNUSEDSIGNAL */
     always_comb begin
         vx = back ? bx : fx;
         vy = back ? by : fy;
@@ -279,8 +286,38 @@ module cdi_fmv_recon (
     assign ysize = 17'(mbw) * 17'(mbh) * 17'd128;
     logic [4:0] base_row;                    // the first buffer row of the plane
     assign base_row = plane == 2'd0 ? 5'd0 : plane == 2'd1 ? 5'd16 : 5'd24;
-    logic [8:0] yy;
-    assign yy = clampx(iy + 14'(r), ph);
+    // ---- The words read, in order, for the rows to take.
+    localparam int RQ = 32;
+    logic [15:0] rq [RQ];
+    logic [4:0]  rq_in, rq_out;
+    logic [5:0]  rq_n;
+    wire         rq_pop = ps == P_ROW && rq_n != 6'd0;
+    wire         rq_push = rd_valid && coming != 7'd0 && discard == 7'd0;
+
+    // ---- The rows asked for: the passes and rows the prediction takes, in its order, ahead of it.
+    logic        a_on;
+    logic [1:0]  a_plane;
+    logic        a_back;
+    logic [4:0]  a_r;
+    logic signed [12:0] a_vx, a_vy, a_cvx, a_cvy;
+    always_comb begin
+        a_vx = a_back ? bx : fx;
+        a_vy = a_back ? by : fy;
+        a_cvx = a_plane == 2'd0 ? a_vx : a_vx < 0 ? -((-a_vx) >>> 1) : a_vx >>> 1;
+        a_cvy = a_plane == 2'd0 ? a_vy : a_vy < 0 ? -((-a_vy) >>> 1) : a_vy >>> 1;
+    end
+    wire  [4:0]  a_size = a_plane == 2'd0 ? 5'd16 : 5'd8;
+    wire  [8:0]  a_pw = a_plane == 2'd0 ? 9'({mbw, 4'd0}) : 9'({mbw, 3'd0});
+    wire  [8:0]  a_ph = a_plane == 2'd0 ? 9'({mbh, 4'd0}) : 9'({mbh, 3'd0});
+    wire signed [13:0] a_ix = 14'(a_plane == 2'd0 ? {x_mb, 4'd0} : {x_mb, 3'd0}) + 14'(a_cvx >>> 1);
+    wire signed [13:0] a_iy = 14'(a_plane == 2'd0 ? {y_mb, 4'd0} : {y_mb, 3'd0}) + 14'(a_cvy >>> 1);
+    wire  [7:0]  a_lo = 8'(clampx(a_ix, a_pw) >> 1);
+    wire  [7:0]  a_hi = 8'(clampx(a_ix + 14'(a_size) - 14'sd1 + 14'(a_cvx[0]), a_pw) >> 1);
+    wire  [3:0]  a_n = 4'(a_hi - a_lo + 8'd1);
+    wire  [8:0]  a_yy = clampx(a_iy + 14'(a_r), a_ph);
+    wire  [23:0] a_base = store_base[a_back ? bwd_store : fwd_store]
+                          + (a_plane == 2'd0 ? 24'd0 : a_plane == 2'd1 ? 24'(ysize) : 24'(ysize) + 24'(ysize >> 2));
+    wire  [6:0]  owed = 7'(rq_n) + coming - discard;   // words asked, not yet taken (at most RQ)
     logic       pred_write;
     logic [4:0] pred_row;
     logic [7:0] pred_val [16];
@@ -299,49 +336,60 @@ module cdi_fmv_recon (
                 ps <= P_SETUP;
             end
             P_SETUP: begin
-                // ix, iy: the pel the block's top left comes from.
+                // ix: the column of the pel the block's top left comes from.
                 size <= plane == 2'd0 ? 5'd16 : 5'd8;
                 pw <= plane == 2'd0 ? 9'({mbw, 4'd0}) : 9'({mbw, 3'd0});
-                ph <= plane == 2'd0 ? 9'({mbh, 4'd0}) : 9'({mbh, 3'd0});
                 ix <= 14'(plane == 2'd0 ? {x_mb, 4'd0} : {x_mb, 3'd0}) + 14'(cvx >>> 1);
-                iy <= 14'(plane == 2'd0 ? {y_mb, 4'd0} : {y_mb, 3'd0}) + 14'(cvy >>> 1);
                 hx <= cvx[0]; hy <= cvy[0];
-                plane_base <= store_base[back ? bwd_store : fwd_store]
-                              + (plane == 2'd0 ? 24'd0 : plane == 2'd1 ? 24'(ysize) : 24'(ysize) + 24'(ysize >> 2));
-                r <= '0;
-                ps <= P_ASK;
+                r <= '0; got <= '0;
+                ps <= P_ROW;
             end
-            P_ASK: begin
-                got <= '0;
-                if (rd_ack) ps <= P_ROW;
-            end
-            P_ROW: if (rd_valid) begin
-                cur_row[{got, 1'b0}] <= rd_data[7:0];
-                cur_row[{got, 1'b1}] <= rd_data[15:8];
+            P_ROW: if (rq_pop) begin
+                cur_row[{got, 1'b0}] <= rq[rq_out][7:0];
+                cur_row[{got, 1'b1}] <= rq[rq_out][15:8];
                 got <= got + 4'd1;
-                if (got + 4'd1 == nwords) begin ps <= aborting ? P_IDLE : P_NEXT; aborting <= 1'b0; end
+                if (got + 4'd1 == nwords) ps <= P_NEXT;
             end
             P_NEXT: begin
                 // The row just read finishes output row r - hy (written
                 // into the buffer by the macroblock's own process).
                 prev_row <= cur_row;
-                if (r != size - 5'd1 + 5'(hy)) begin r <= r + 5'd1; ps <= P_ASK; end
+                if (r != size - 5'd1 + 5'(hy)) begin r <= r + 5'd1; got <= '0; ps <= P_ROW; end
                 else if (!back && use_b) begin back <= 1'b1; second <= 1'b1; ps <= P_SETUP; end
                 else if (plane != 2'd2) begin plane <= plane + 2'd1; back <= !use_f; second <= 1'b0; ps <= P_SETUP; end
                 else begin pred_done <= 1'b1; ps <= P_IDLE; end
             end
             default: ps <= P_IDLE;
         endcase
-        if (drop) begin
-            if (ps == P_ROW) aborting <= 1'b1;
-            else ps <= P_IDLE;
-        end
-        if (reset) begin ps <= P_IDLE; aborting <= 1'b0; end
+        if (drop) ps <= P_IDLE;
+        if (reset) ps <= P_IDLE;
     end
 
-    assign rd_req = ps == P_ASK;
-    assign rd_addr = plane_base + 24'(yy) * 24'(pw >> 1) + 24'(lo);
-    assign rd_len = nwords;
+    // The asking, and the queue.
+    assign rd_req = a_on && owed + 7'(a_n) <= 7'(RQ);
+    assign rd_addr = a_base + 24'(a_yy) * 24'(a_pw >> 1) + 24'(a_lo);
+    assign rd_len = a_n;
+    wire [6:0] coming_next = coming + (rd_ack ? 7'(rd_len) : 7'd0) - (rd_valid && coming != 7'd0 ? 7'd1 : 7'd0);
+    always_ff @(posedge clk) begin
+        if (ps == P_IDLE && pred_go) begin a_on <= 1'b1; a_plane <= 2'd0; a_back <= !use_f; a_r <= '0; end
+        else if (rd_ack) begin
+            if (a_r != a_size - 5'd1 + 5'(a_cvy[0])) a_r <= a_r + 5'd1;
+            else begin
+                a_r <= '0;
+                if (!a_back && use_b) a_back <= 1'b1;
+                else if (a_plane != 2'd2) begin a_plane <= a_plane + 2'd1; a_back <= !use_f; end
+                else a_on <= 1'b0;
+            end
+        end
+        coming <= coming_next;
+        if (rq_push) begin rq[rq_in] <= rd_data; rq_in <= rq_in + 5'd1; end
+        if (rd_valid && discard != 7'd0) discard <= discard - 7'd1;
+        rq_n <= rq_n + (rq_push ? 6'd1 : 6'd0) - (rq_pop ? 6'd1 : 6'd0);
+        if (rq_pop) rq_out <= rq_out + 5'd1;
+        // A drop: the rows not asked are not, and the words still to come are let go.
+        if (drop) begin a_on <= 1'b0; discard <= coming_next; rq_n <= '0; rq_out <= rq_in + (rq_push ? 5'd1 : 5'd0); end
+        if (reset) begin a_on <= 1'b0; coming <= '0; discard <= '0; rq_in <= '0; rq_out <= '0; rq_n <= '0; end
+    end
 
     // ------------------------------------------------------------------
     // The macroblock: take a record, wait for both halves, add, write.

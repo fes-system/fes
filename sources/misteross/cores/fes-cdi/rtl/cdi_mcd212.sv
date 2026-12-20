@@ -116,6 +116,8 @@ module cdi_mcd212 (
     input  logic        ram_rvalid,        // a read's next word
     input  logic [15:0] ram_rdata,
     output logic        ram_soon,          // a channel slot may start within four clocks: hold other reads
+    output logic        ram_near,          // a channel slot may start within eight clocks
+    output logic        ram_channel,       // or one is asking for its words
     output logic        ram_late,          // the memory once missed a channel slot's time
     output logic        ram_wait,          // the processor waits for a late word this clock
     output logic        ram_refresh,       // the memory may start a refresh now
@@ -230,6 +232,10 @@ module cdi_mcd212 (
     // the next system slot all the same, as the one under way was decided
     // on clock 10.
     assign ram_soon = grid && sixteenth >= 4'd12;
+    // For the FMV board's requests (cdi_memory): one that changes rows must be
+    // done before a channel slot, so only those that do not go once it is near.
+    assign ram_near = grid && sixteenth >= 4'd8;
+    assign ram_channel = slot == CHANNEL && asking;
     wire         cpu_asks = cpu_read && !cpu_asking && !cpu_coming && !cpu_in && !asking &&
                             !(slot == CHANNEL && got != want) && !ram_soon;
     assign ram_wait = cpu_read && (slot_answers || cpu_slot_passed) && !cpu_in;   // the answer is held back

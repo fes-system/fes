@@ -4,12 +4,15 @@
 // intra, forward, backward, both, neither), vectors with half pels in every
 // combination and past the picture's edges, full-range levels, abandoned
 // blocks and reloaded matrices, over three stores of random pels behind a
-// memory of random latency. Every store is compared after every macroblock.
+// memory that answers at once, then one 25 clocks away (about the board's
+// port), then one of random latency; each takes a burst whenever asked, its
+// words coming back in order. Every store is compared after every macroblock.
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
 #include "Vcdi_fmv_recon.h"
 #include "verilated.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -130,8 +133,10 @@ struct Part {
     Vcdi_fmv_recon top;
     std::vector<uint8_t> mem = std::vector<uint8_t>(size_t(MEM_WORDS) * 2);
     bool slow = false;
-    std::deque<uint16_t> burst;              // words owed
-    int delay = 0;
+    int latency = 1;                         // clocks from a burst's grant to its first word
+    struct Owed { uint16_t word; uint64_t due; };
+    std::deque<Owed> burst;                  // words owed, in order
+    unsigned most = 0;                       // the most words owed at once
     uint64_t clocks = 0;
     long outside = 0;                        // reads or writes past the memory
     void clock() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); ++clocks; }
@@ -148,17 +153,20 @@ struct Part {
     void memory() {
         top.rd_ack = 0; top.rd_valid = 0; top.wr_ack = 0;
         top.eval();
-        if (top.rd_req && burst.empty() && delay == 0 && !(slow && rnd() % 3 == 0)) {
+        if (!burst.empty() && burst.front().due <= clocks && !(slow && rnd() % 4 == 0)) {
+            top.rd_valid = 1; top.rd_data = burst.front().word; burst.pop_front();
+        }
+        if (top.rd_req && !(slow && rnd() % 3 == 0)) {
             top.rd_ack = 1;
+            const uint64_t due = clocks + uint64_t(slow ? range(1, 30) : latency);
             for (unsigned k = 0; k < top.rd_len; ++k) {
                 const size_t a = size_t(top.rd_addr + k) * 2;
-                if (a + 1 >= mem.size()) { ++outside; burst.push_back(0); continue; }
-                burst.push_back(uint16_t(mem[a] | mem[a + 1] << 8));
+                uint16_t w = 0;
+                if (a + 1 >= mem.size()) ++outside;
+                else w = uint16_t(mem[a] | mem[a + 1] << 8);
+                burst.push_back({w, std::max(due + k, burst.empty() ? 0 : burst.back().due)});
             }
-            delay = slow ? range(1, 12) : 1;
-        } else if (!burst.empty()) {
-            if (delay) --delay;
-            else if (!(slow && rnd() % 4 == 0)) { top.rd_valid = 1; top.rd_data = burst.front(); burst.pop_front(); }
+            most = std::max(most, unsigned(burst.size()));
         }
         if (top.wr_req && !(slow && rnd() % 3 == 0)) {
             top.wr_ack = 1;
@@ -219,9 +227,10 @@ int main(int argc, char **argv) {
     auto vector = [&](bool far) { return far ? range(-160, 160) : range(-12, 12); };
     long drops = 0;
     long wrong = 0, stuck = 0, blank = 0, intra = 0, none = 0, both = 0, abandoned = 0, clipped = 0, edges = 0;
-    uint64_t worst = 0;
+    uint64_t worst = 0, worst_far = 0;
     for (int n = 0; n < 6000; ++n) {
-        if (n == 3000) { matrices(); part.slow = true; }
+        if (n == 2000) { matrices(); part.latency = 25; }
+        if (n == 4000) { matrices(); part.slow = true; }
         Record m{};
         m.x = range(0, MBW - 1); m.y = range(0, MBH - 1);
         m.cur = range(0, 6); m.fs = (m.cur + range(1, 6)) % 7; m.bs = (m.cur + range(1, 6)) % 7;
@@ -259,7 +268,7 @@ int main(int argc, char **argv) {
         }
         const uint64_t took = part.run(m);
         if (!took) { ++stuck; break; }
-        if (m.fwd && m.bwd && m.pattern == 63 && !part.slow && took > worst) worst = took;
+        if (m.fwd && m.bwd && m.pattern == 63 && !part.slow) (part.latency == 1 ? worst : worst_far) = std::max(part.latency == 1 ? worst : worst_far, took);
         if (part.mem != ref.mem) {
             ++wrong;
             if (wrong == 1) {
@@ -274,11 +283,13 @@ int main(int argc, char **argv) {
                 blank, intra, none, both, abandoned, edges, clipped);
     std::printf("     worst clocks for a coded macroblock with both predictions, memory answering at once: %llu (a block's budget is ~510, a macroblock's ~3070)\n",
                 (unsigned long long)worst);
+    std::printf("     the same, the memory 25 clocks away: %llu; the most words asked and not in: %u\n", (unsigned long long)worst_far, part.most);
     std::printf("     %ld macroblocks dropped part way\n", drops);
     check("every macroblock finished, the dropped ones too", stuck == 0);
     check("no read or write outside the memory", part.outside == 0, std::to_string(part.outside));
     check("every store equals the reference after every macroblock", wrong == 0, std::to_string(wrong) + " macroblocks wrong");
     check("every kind of macroblock was made", blank && intra && none && both && abandoned && edges && clipped);
     check("a coded macroblock with both predictions, memory answering at once, takes under 3070 clocks", worst > 0 && worst < 3070, std::to_string(worst) + " clocks");
+    check("and with the memory 25 clocks away, within 100 clocks of that (the rows asked ahead)", worst_far > 0 && worst_far <= worst + 100, std::to_string(worst_far) + " clocks");
     return failures ? 1 : 0;
 }

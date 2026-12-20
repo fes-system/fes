@@ -100,7 +100,9 @@ module cdi_fmv_ctrl #(
     output logic        tc_drop,
     output logic        room,
     output logic        settled,             // the bytes taken are all in the registers (no header or picture end in hand)
-    output logic        mapped,
+    output logic        mapped,              // the driver's clock is tied to a pack's SCR:
+    output logic [32:0] map_scr,             //   that SCR
+    output logic [14:0] map_clock,           //   and the clock given for it
     input  logic        run_req,
     output logic        run_done,            // one clock, with the run
     output logic        run_any,
@@ -169,9 +171,8 @@ module cdi_fmv_ctrl #(
     logic [31:0] cur_start;
     logic signed [35:0] gop_base;
     logic [21:0] vbv;                        // bytes
-    logic [32:0] pack_scr, map_scr;
+    logic [32:0] pack_scr;
     logic        pack_open;
-    logic [14:0] map_clock;
 
     // Work the scanner hands to the sequencer (the stream waits meanwhile):
     // a header (its code, its bytes, where its start code was), a picture ended.

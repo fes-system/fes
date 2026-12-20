@@ -20,8 +20,9 @@ MODELS = {"cdi490": None}
 WINDOW = True
 MINIMAL_SCANOUT = True
 STEREO = True
-# The 490's system ROM, the exact size the upload endpoint takes.
-FIRMWARE_BYTES = {"cdi490": 524288}
+# The 490's ROMs, as one image of the exact size the upload endpoint takes:
+# its 512 KiB system ROM, then its FMV board's 128 KiB ROM.
+FIRMWARE_BYTES = {"cdi490": 655360}
 # One PLL on CLOCK1_50: the player's 30 MHz (output 0), the audio master
 # (output 1), the SDRAM controller's 90 MHz (output 2, rising edges on output
 # 0's) and its read-capture clock (output 3), all from one VCO.
@@ -38,9 +39,12 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // on DRAM_CLK) and its read-capture clock 10.008 ns after it (output 3).
 """
 ASSIGNMENTS = ()
-MACHINE_FILES = ("cdi_core.sv", "cdi_memory.sv", "cdi_machine.sv", "cdi_mcd212.sv", "cdi_mcd212_control.sv",
+MACHINE_FILES = ("cdi_490.sv", "cdi_core.sv", "cdi_memory.sv", "cdi_machine.sv", "cdi_mcd212.sv", "cdi_mcd212_control.sv",
                  "cdi_mcd212_picture.sv", "cdi_slave.sv", "cdi_hc05i8_host.sv", "cdi_m48t08.sv",
-                 "cdi_drive.sv", "cdi_mcd221.sv", "cdi_adpcm.sv")
+                 "cdi_drive.sv", "cdi_mcd221.sv", "cdi_adpcm.sv",
+                 "cdi_fmv_memory.sv", "cdi_fmv_board.sv", "cdi_fmv_regs.sv", "cdi_fmv_wordq.sv", "cdi_fmv_video.sv",
+                 "cdi_fmv_demux.sv", "cdi_fmv_ctrl.sv", "cdi_fmv_fifo.sv", "cdi_fmv_parse.sv", "cdi_fmv_recon.sv",
+                 "cdi_fmv_idct.sv", "cdi_fmv_window.sv", "cdi_fmv_audio.sv", "cdi_fmv_mp2.sv")
 CPU_FILES = ("fes_68070.sv", "fes_68070_onchip.sv", "fes_68070_dma.sv", "fes_68070_i2c.sv",
              "fes_68070_uart.sv", "fes_68070_timer.sv", "fes_68070_cpu.sv")
 SDRAM_FILES = ("fes_sdram.v", "fes_sdram_de25.v")

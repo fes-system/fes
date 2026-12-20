@@ -22,7 +22,9 @@ foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
 # The mailbox and display sources use SystemVerilog sized casts and typed
 # parameters under a .v name too.
 foreach file {fes_firmware_upload.v fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
-    fes_cdi_core.sv cdi_core.sv cdi_memory.sv cdi_machine.sv cdi_mcd212.sv cdi_mcd212_control.sv
+    fes_cdi_core.sv cdi_490.sv cdi_fmv_memory.sv cdi_fmv_board.sv cdi_fmv_regs.sv cdi_fmv_wordq.sv
+    cdi_fmv_video.sv cdi_fmv_demux.sv cdi_fmv_ctrl.sv cdi_fmv_fifo.sv cdi_fmv_parse.sv cdi_fmv_recon.sv
+    cdi_fmv_idct.sv cdi_fmv_window.sv cdi_fmv_audio.sv cdi_fmv_mp2.sv cdi_core.sv cdi_memory.sv cdi_machine.sv cdi_mcd212.sv cdi_mcd212_control.sv
     cdi_mcd212_picture.sv cdi_slave.sv cdi_hc05i8_host.sv cdi_m48t08.sv cdi_drive.sv cdi_mcd221.sv
     cdi_adpcm.sv fes_68070.sv fes_68070_onchip.sv fes_68070_dma.sv fes_68070_i2c.sv fes_68070_uart.sv
     fes_68070_timer.sv fes_68070_cpu.sv} {

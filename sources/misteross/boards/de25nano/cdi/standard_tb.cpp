@@ -3,8 +3,9 @@
 // the GP crossing, the firmware front end, the mailbox, the player and the
 // board SDRAM controller against two timing-checking SDRAM chip models
 // (cdi_standard_bench). Execution cannot be released before the ROM is
-// committed. This bench's own 512 KiB ROM is then uploaded into SDRAM and
-// run: it fills a plane with one colour, shows it and stops. The FVC1 frames
+// committed. This bench's own 640 KiB image (its 512 KiB system ROM, then
+// an FMV board ROM of hFF bytes) is then uploaded into SDRAM and run: it
+// fills a plane with one colour, shows it and stops. The FVC1 frames
 // the capture writes into the HPS window must be that colour at every pixel,
 // in BGRX order. A hold keeps the ROM, the SDRAM keeps its refresh through
 // it, and the player starts again from the same ROM.
@@ -46,7 +47,7 @@ constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
 constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
 constexpr uint32_t kFvc1Magic = 0x31435646u;
 constexpr uint32_t kLineBytes = 192u * 16u;
-constexpr uint32_t kRomBytes = 524288;
+constexpr uint32_t kRomBytes = 655360;     // the system ROM and the FMV board's
 // The colour shown: CLUT entry 1 is red f8, green 40, blue 10; at plane A's
 // weight 63 the mix gives ((v - 16) * 63 >> 6) + 16 of each, f4, 3f, 10
 // (cdi_mcd212_picture); as BGRX.
@@ -380,12 +381,12 @@ int main(int argc, char** argv) {
     require((capabilities & 0x3008) == 0x3008, "capability word");
 
     require(board.ok(kInfo, 0, 0, "bytes") == 0, "ROM size");
-    require(board.ok(kInfo, 1, 0, "bytes high") == 8, "ROM size high");
+    require(board.ok(kInfo, 1, 0, "bytes high") == kRomBytes >> 16, "ROM size high");
     require(board.ok(kInfo, 2, 0, "state") == 0, "the ROM starts empty");
     board.refused(2, 0, 1, kErrorState, "release without a ROM");
     const uint32_t crc = crc32(rom);
     board.ok(kBegin, 0, 0, "ROM total");
-    board.ok(kBegin, 1, 8, "ROM total high");
+    board.ok(kBegin, 1, kRomBytes >> 16, "ROM total high");
     board.ok(kBegin, 2, crc & 0xffff, "ROM crc");
     board.ok(kBegin, 3, crc >> 16, "ROM crc high");
     for (size_t i = 0; i < rom.size(); i += 2)

@@ -42,7 +42,7 @@ def sources(output):
             BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
-            *cdi.MACHINE, cdi.RTL / "cdi_memory.sv", cdi.RTL / "cdi_core.sv",
+            *cdi.MACHINE, cdi.RTL / "cdi_memory.sv", cdi.RTL / "cdi_core.sv", *cdi.FMV,
             cdi.SDRAM_RTL / "fes_sdram.v", cdi.SDRAM_RTL / "fes_sdram_de25.v",
             cdi.SDRAM_SIM / "fes_sdram_chip.v", HERE / "standard_tb.cpp"]
 

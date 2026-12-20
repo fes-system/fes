@@ -85,7 +85,8 @@ module cdi_fmv_board #(
     output logic [7:0]  green,
     output logic [7:0]  blue,
     output logic        late,
-    // The audio decoder (not here yet): its stream, its register writes, its status.
+    // The audio (cdi_fmv_audio, beside the board): its stream, its register writes, its status,
+    // and the video's map of the driver's clock, which it times its start by.
     output logic        a_in_valid,
     input  logic        a_in_ready,
     output logic [7:0]  a_in_data,
@@ -94,12 +95,21 @@ module cdi_fmv_board #(
     output logic [15:0] a_value,
     input  logic [15:0] a_set,
     input  logic [31:0] a_avr,
+    input  logic        a_drained,
+    output logic        mapped,
+    output logic [32:0] map_scr,
+    output logic [14:0] map_clock,
     // Counts and faults, for a bench.
     output logic [15:0] stalls_table,
     output logic [15:0] stalls_store,
     output logic        pairing_error,
     output logic        error
 );
+    // HZ is the clock's rate: with none, every timer would tick each clock.
+    if (HZ <= 0) begin : hz_given
+        $error("cdi_fmv_board: HZ must be the clock's rate in Hz");
+    end
+
     // ---- The decode.
     wire is_regs  = slot_addr >= 24'hE04000 && slot_addr <= 24'hE07FFF;
     wire is_latch = slot_addr >= 24'hE01000 && slot_addr <= 24'hE01007;
@@ -138,12 +148,12 @@ module cdi_fmv_board #(
         .v_show, .v_show_type, .v_empty, .v_seq_event, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
         .v_tc_h, .v_tc_m, .v_tc_s, .v_tc_p, .v_tc_drop, .v_room,
         .v_run_req, .v_run_done, .v_run_any, .v_run_a0, .v_run_a4,
-        .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr
+        .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr, .a_drained
     );
 
     // ---- The video decoder.
     /* verilator lint_off UNUSEDSIGNAL */
-    logic shown_valid, have_seq, mapped, ended;
+    logic shown_valid, have_seq, ended;
     logic [2:0] shown_store;
     /* verilator lint_on UNUSEDSIGNAL */
     logic field_start, plane_valid;
@@ -159,7 +169,7 @@ module cdi_fmv_board #(
         .show(v_show), .show_type(v_show_type), .empty(v_empty),
         .have_seq, .seq_event(v_seq_event), .width(v_width), .height(v_height), .aspect(v_aspect), .rate(v_rate),
         .period90(v_period90), .tc_h(v_tc_h), .tc_m(v_tc_m), .tc_s(v_tc_s), .tc_p(v_tc_p), .tc_drop(v_tc_drop),
-        .room(v_room), .drained(v_drained), .mapped, .run_req(v_run_req), .run_done(v_run_done), .run_any(v_run_any),
+        .room(v_room), .drained(v_drained), .mapped, .map_scr, .map_clock, .run_req(v_run_req), .run_done(v_run_done), .run_any(v_run_any),
         .run_a0(v_run_a0), .run_a4(v_run_a4),
         .stalls_table, .stalls_store, .pairing_error, .error
     );

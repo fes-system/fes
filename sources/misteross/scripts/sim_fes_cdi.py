@@ -24,7 +24,11 @@ BENCHES = {
     'fmv_board': ('cdi_fmv_board', tuple(RTL / f for f in ('cdi_fmv_board.sv', 'cdi_fmv_regs.sv', 'cdi_fmv_wordq.sv', 'cdi_fmv_video.sv',
                   'cdi_fmv_demux.sv', 'cdi_fmv_ctrl.sv', 'cdi_fmv_fifo.sv', 'cdi_fmv_parse.sv', 'cdi_fmv_recon.sv', 'cdi_fmv_idct.sv',
                   'cdi_fmv_window.sv')), 'fmv_board_tb.cpp'),
+    'fmv_mp2': ('cdi_fmv_mp2', (RTL / 'cdi_fmv_mp2.sv',), 'fmv_mp2_tb.cpp'),
+    'fmv_audio': ('cdi_fmv_audio', (RTL / 'cdi_fmv_audio.sv', RTL / 'cdi_fmv_demux.sv', RTL / 'cdi_fmv_fifo.sv', RTL / 'cdi_fmv_mp2.sv'), 'fmv_audio_tb.cpp'),
+    'fmv_sound': ('cdi_fmv_audio', (RTL / 'cdi_fmv_audio.sv', RTL / 'cdi_fmv_demux.sv', RTL / 'cdi_fmv_fifo.sv', RTL / 'cdi_fmv_mp2.sv'), 'fmv_audio_tb.cpp'),
     'fmv_window': ('cdi_fmv_window', (RTL / 'cdi_fmv_window.sv',), 'fmv_window_tb.cpp'),
+    'fmv_memory': ('cdi_fmv_memory', (RTL / 'cdi_fmv_memory.sv',), 'fmv_memory_tb.cpp'),
     'fmv_parse': ('cdi_fmv_parse', (RTL / 'cdi_fmv_parse.sv',), 'fmv_parse_tb.cpp'),
     'fmv_recon': ('cdi_fmv_recon', (RTL / 'cdi_fmv_recon.sv', RTL / 'cdi_fmv_idct.sv'), 'fmv_recon_tb.cpp'),
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
@@ -36,7 +40,10 @@ BENCHES = {
                 'machine_tb.cpp'),
 }
 # Parameters a unit bench sets (the control unit's clock: a million, for short periods).
-PARAMS = {'fmv_ctrl': {'HZ': 1000000}, 'fmv_regs': {'HZ': 1000000}}
+PARAMS = {'fmv_ctrl': {'HZ': 1000000}, 'fmv_regs': {'HZ': 1000000}, 'fmv_audio': {'HZ': 1000000}, 'fmv_sound': {'HZ': 30000000}}
+# Arguments a unit bench is run with (the decoder's benches read the window from its RTL; the audio's
+# bench checks its sound at the player's clock).
+ARGS = {'fmv_mp2': (str(RTL / 'cdi_fmv_mp2.sv'),), 'fmv_sound': ('sound', '30000000', str(RTL / 'cdi_fmv_mp2.sv'))}
 MACHINE = BENCHES['machine'][1]
 SDRAM_RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SDRAM_SIM = ROOT / 'cores/fes-common/sim/sdram'
@@ -49,7 +56,13 @@ CORE_READ_SAMPLE_PS = 15564
 CORE_STEPS = 8
 
 
-def core_build(verilator, output):
+# The CDI 490's FMV board, in the player bench (cdi_490 in place of cdi_core).
+FMV = tuple(RTL / f for f in ('cdi_490.sv', 'cdi_fmv_memory.sv', 'cdi_fmv_board.sv', 'cdi_fmv_regs.sv', 'cdi_fmv_wordq.sv',
+                              'cdi_fmv_video.sv', 'cdi_fmv_demux.sv', 'cdi_fmv_ctrl.sv', 'cdi_fmv_fifo.sv', 'cdi_fmv_parse.sv',
+                              'cdi_fmv_recon.sv', 'cdi_fmv_idct.sv', 'cdi_fmv_window.sv', 'cdi_fmv_audio.sv', 'cdi_fmv_mp2.sv'))
+
+
+def core_build(verilator, output, player=False):
     sys.path.insert(0, str(ROOT))
     import scripts.sim_fes_sdram as sdram
     from scripts.verilator_waivers import lint_config
@@ -67,13 +80,14 @@ def core_build(verilator, output):
         *((str(SDRAM_SIM / 'verilator.vlt'),) if lint_config(verilator) else ()),
         '--cc', '--exe', '--build', '-j', '4', '-Wall', '-Wno-WIDTHEXPAND', '-Wno-WIDTHTRUNC',
         '-Wno-BLKSEQ', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM', '-Wno-DECLFILENAME', '-Wno-VARHIDDEN',
-        '--top-module', 'cdi_core_bench', '--Mdir', str(output),
+        '--top-module', 'cdi_core_bench', '--Mdir', str(output), *(('+define+PLAYER',) if player else ()),
         *(f'-G{k}={v}' for k, v in params.items() if k in declared),
         *(str(path) for path in MACHINE), str(RTL / 'cdi_memory.sv'), str(RTL / 'cdi_core.sv'),
+        *((str(path) for path in FMV) if player else ()),
         str(SDRAM_RTL / 'fes_sdram.v'), str(SDRAM_RTL / 'fes_sdram_de25.v'),
         str(SDRAM_SIM / 'fes_sdram_chip.v'), str(SDRAM_SIM / 'fes_sdram_bench.v'),
         str(SIM / 'cdi_core_bench.sv'), str(SIM / 'core_tb.cpp'),
-        '-CFLAGS', f'-O2 -std=c++17 -DSTEPS={CORE_STEPS} -DCAP_STEP={cap_step}',
+        '-CFLAGS', f'-O2 -std=c++17 -DSTEPS={CORE_STEPS} -DCAP_STEP={cap_step}' + (' -DPLAYER' if player else ''),
     ], check=True)
     return output / 'Vcdi_core_bench'
 
@@ -81,14 +95,14 @@ def core_build(verilator, output):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verilator', default='verilator')
-    parser.add_argument('--case', choices=(*BENCHES, 'core'), action='append')
+    parser.add_argument('--case', choices=(*BENCHES, 'core', 'player'), action='append')
     args = parser.parse_args(argv)
-    for case in args.case or (*BENCHES, 'core'):
+    for case in args.case or (*BENCHES, 'core', 'player'):
         output = ROOT / 'build/sim/fes-cdi' / case
         output.mkdir(parents=True, exist_ok=True)
-        if case == 'core':
-            print('CD-i core bench:', flush=True)
-            subprocess.run([str(core_build(args.verilator, output))], check=True)
+        if case in ('core', 'player'):
+            print('CD-i ' + ('core' if case == 'core' else 'player (cdi_490)') + ' bench:', flush=True)
+            subprocess.run([str(core_build(args.verilator, output, player=case == 'player'))], check=True)
             continue
         top, rtl, bench = BENCHES[case]
         print('CD-i ' + case + ' bench:', flush=True)
@@ -99,7 +113,7 @@ def main(argv=None):
             *(str(path) for path in rtl), str(SIM / bench),
             '-CFLAGS', '-O2 -std=c++17',
         ], check=True)
-        subprocess.run([str(output / ('V' + top))], check=True)
+        subprocess.run([str(output / ('V' + top)), *ARGS.get(case, ())], check=True)
     return 0
 
 

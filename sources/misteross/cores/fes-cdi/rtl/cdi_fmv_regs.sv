@@ -50,7 +50,8 @@
 // rules (and the drivers) has it taken at once. So a cycle that reads what
 // the stream sets (h52-h5E, h62, h8C, hA0, hA4, hA8, hAA) or acts on the
 // stream (h98, hC4, hC0 without a flush) waits until every byte before it
-// is in the decoder's state (`v_drained`). A run read then asks the
+// is in the decoder's state (`v_drained`), and a write of h200 until every
+// audio byte before it is in the audio's (`a_drained`). A run read then asks the
 // decoder for the run and waits for it. A flush does not wait: the stream
 // queued here is dropped with it. A stream word waits for room in its queue.
 // CHOICE: a cycle waits at most WAIT_LIMIT clocks (well under a line, the
@@ -143,7 +144,8 @@ module cdi_fmv_regs #(
     output logic [13:0] a_off,
     output logic [15:0] a_value,
     input  logic [15:0] a_set,              // AISR bits to set
-    input  logic [31:0] a_avr
+    input  logic [31:0] a_avr,
+    input  logic        a_drained           // the audio's bytes given are all in its state (cdi_fmv_audio)
 );
     localparam logic [12:0] W_WIDTH = 13'h29, W_HEIGHT = 13'h2A, W_ASPECT = 13'h2B, W_TC0 = 13'h2C, W_TC1 = 13'h2D,
                             W_ROOM = 13'h2F, W_VIER = 13'h30, W_VISR = 13'h31, W_VTIM = 13'h32, W_RUN = 13'h46,
@@ -216,7 +218,8 @@ module cdi_fmv_regs #(
     // (drained: nothing in this queue, none being put in it, and nothing in the decoder still to settle)
     assign ready_to_answer = (!waits_stream || (v_drained && !v_in_valid && !vq_push)) &&
                              !(c_we && c_w == W_VDATA && vq_free == '0) &&
-                             !(c_we && c_w == W_ADATA && aq_free == '0);
+                             !(c_we && c_w == W_ADATA && aq_free == '0) &&
+                             !(c_we && !c_odd && c_w == W_ACMD && !(a_drained && !a_in_valid && !aq_push));
 
     // The value a read gives (the word; the byte is chosen from it).
     logic [15:0] value;

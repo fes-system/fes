@@ -31,7 +31,8 @@ module cdi_fmv_demux (
     // Packs.
     output logic        pack,                // one clock: a pack header read
     output logic [32:0] scr,
-    output logic        ended                // the end code has come
+    output logic        ended,               // the end code has come
+    output logic        end_code             // one clock: an end code read
 );
     typedef enum logic [3:0] {SCAN, CODE, PACKH, LEN1, LEN2, SKIP, HEAD, STD2, HEAD2, PTS, PAY} st_t;
     st_t st;
@@ -57,7 +58,7 @@ module cdi_fmv_demux (
     /* verilator lint_on UNUSEDSIGNAL */
 
     always_ff @(posedge clk) begin
-        pack <= 1'b0;
+        pack <= 1'b0; end_code <= 1'b0;
         if (hold && out_ready) begin hold <= 1'b0; out_pts_valid <= 1'b0; end
         if (in_valid && in_ready) begin
             unique case (st)
@@ -67,7 +68,7 @@ module cdi_fmv_demux (
                 end
                 CODE: begin
                     code <= in_data; zeros <= '0; k <= '0;
-                    if (in_data == 8'hB9) begin ended <= 1'b1; st <= SCAN; end
+                    if (in_data == 8'hB9) begin ended <= 1'b1; end_code <= 1'b1; st <= SCAN; end
                     else if (in_data == 8'hBA) st <= PACKH;
                     else st <= LEN1;
                 end
@@ -131,7 +132,7 @@ module cdi_fmv_demux (
             endcase
         end
         if (reset) begin
-            st <= SCAN; zeros <= '0; hold <= 1'b0; out_pts_valid <= 1'b0; ended <= 1'b0; scr <= '0;
+            st <= SCAN; zeros <= '0; hold <= 1'b0; out_pts_valid <= 1'b0; ended <= 1'b0; end_code <= 1'b0; scr <= '0;
         end
     end
 endmodule
