@@ -608,6 +608,15 @@ public:
   condition_.notify_all();return {};
  }
 
+ Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo)
+ {
+  if (pcm48k_stereo.size() < 2u) return {};
+  std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) return {};
+  if (!started_ || stopping_ || busy_) return {};
+  return hardware_.PlayMenuAudio(pcm48k_stereo.data(), pcm48k_stereo.size() / 2u);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -3097,6 +3106,7 @@ Error Runtime::ShareMenuWindow(std::uint64_t generation,int* fd,bool* blitter,st
 Error Runtime::BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame>* output) {return impl_->BeginMenuFrame(generation,output);}
 Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus) {return impl_->SetSessionDisplay(package_id,generation,visible,launcher_focus);}
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
+Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
