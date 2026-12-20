@@ -128,7 +128,8 @@ module fes_de25_ramtest_sweep #(
     reg [1:0] conv_index = 2'd0;
     reg [2:0] conv_digit = 3'd0;
     reg [31:0] conv_value = 32'd0;
-    reg [19:0] conv_bcd = 20'd0;
+    // The digits so far; four shifts replace all of it, so it needs no clear.
+    reg [15:0] conv_bcd = 16'd0;
     reg [3:0] conv_count = 4'd0;
     reg conv_load = 1'b0;
     function [31:0] power;
@@ -302,7 +303,6 @@ module fes_de25_ramtest_sweep #(
                 conv_index <= 2'd0;
                 conv_digit <= 3'd0;
                 conv_count <= 4'd0;
-                conv_bcd <= 20'd0;
                 conv_load <= 1'b1;
                 state <= S_STEP;
             end
@@ -316,16 +316,15 @@ module fes_de25_ramtest_sweep #(
                     conv_value <= conv_value - power(conv_digit);
                     conv_count <= conv_count + 1'b1;
                 end else begin
-                    conv_bcd <= {conv_bcd[15:0], conv_count};
+                    conv_bcd <= {conv_bcd[11:0], conv_count};
                     conv_count <= 4'd0;
                     if (conv_digit == 3'd4) begin
                         case (conv_index)
-                            2'd0: window_start_ps <= {conv_bcd[15:0], conv_count};
-                            2'd1: window_width_ps <= {conv_bcd[15:0], conv_count};
-                            default: sample_ps <= {conv_bcd[15:0], conv_count};
+                            2'd0: window_start_ps <= {conv_bcd, conv_count};
+                            2'd1: window_width_ps <= {conv_bcd, conv_count};
+                            default: sample_ps <= {conv_bcd, conv_count};
                         endcase
                         conv_digit <= 3'd0;
-                        conv_bcd <= 20'd0;
                         conv_load <= 1'b1;
                         if (conv_index == 2'd2) begin
                             done <= 1'b1;
