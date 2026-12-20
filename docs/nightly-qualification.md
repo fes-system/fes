@@ -343,9 +343,10 @@ retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
 change the wait (`0` disables waiting) and `FES_NIGHTLY_KIT_POLL_SECONDS` to
 change the interval; progress is logged to stderr. A timeout still fails the
-nightly attempt with `designated kits unavailable`. Reinstall
-`nightly-kit-worker.py` under Powerboat's
-`~/.local/share/fes-qualification/bin/` for source changes to take effect.
+nightly attempt with `designated kits unavailable`. The launcher loads worker
+and adapter changes from the requested main or policy revision for each run.
+Only launcher changes require reinstalling `nightly-kit-launch.py` at the SSH
+entry point; preserve Powerboat's site-specific configuration when doing so.
 Two failed attempts hold the candidate for investigation.
 
 For the configured DE10 MENU and ZX81 development release, place the checked
