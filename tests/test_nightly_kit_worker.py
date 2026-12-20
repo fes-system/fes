@@ -22,6 +22,7 @@ with patch.object(Path, "home", return_value=Path(_IMPORT_HOME.name)):
 CANDIDATE_ARGUMENTS_SOURCE = Path(worker.candidate_arguments.__code__.co_filename).resolve()
 REAL_SUBPROCESS_RUN = subprocess.run
 REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
+REAL_PATH = os.environ.get("PATH", os.defpath)
 
 
 class SimulatedClock:
@@ -793,7 +794,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         expansion = self.repo / "sources/misteross/expansion"
         expansion.mkdir(parents=True)
         (expansion / "go.mod").write_text("module example.test/expansion\n\ngo 1.24\n")
-        with patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+        with patch.dict(os.environ, {"PATH": REAL_PATH}), \
+             patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
              patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
             subprocess.run(["git", "init", "-q", self.repo], check=True)
             subprocess.run(["git", "-C", self.repo, "add", "."], check=True)
