@@ -1,6 +1,6 @@
-# FES - Fogger Expandable System
+# FES - FPGA Emulation System
 
-Fogger Expandable System is an open FPGA platform descended from MiSTer. It
+FPGA Emulation System is an open FPGA platform descended from MiSTer. It
 builds cores with an OSS toolchain where that route closes timing (Yosys +
 nextpnr) and uses Quartus where the accepted policy records Quartus as the
 product lane. The product is a kit that boots Tenfoot, installs cores from the

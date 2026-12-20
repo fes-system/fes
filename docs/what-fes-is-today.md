@@ -1,6 +1,6 @@
 # What FES is today
 
-This page is the public overview of Fogger Expandable System (FES) as the
+This page is the public overview of FPGA Emulation System (FES) as the
 live tree actually stands. Use it for the website, videos and social posts.
 Every claim below was checked against this repository on 20 December 2026:
 the product [README](../README.md), [config/cores.toml](../config/cores.toml),
