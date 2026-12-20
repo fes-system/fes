@@ -48,7 +48,7 @@ identities constrain which assets may be linked. Apple II titles can select
 multiple independently named slot cards. Video parts likewise belong to their
 compatible shells and the selected output must be available before launch.
 The registered (Quartus Lite) ZX81-family packages have no expansion socket,
-so no bus cart links to them until DeanoC/fes#1875 builds the carts into the
+so no bus cart links to them until archive DeanoC/fes#1875 builds the carts into the
 shell. The advisory nextpnr ZX81 shell keeps 1 KiB internal RAM and a vacant
 expansion bus, and its bus carts, including the 16 KiB RAM cart, still link
 at load time there as a diagnostic path.

@@ -182,7 +182,7 @@ and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and
 returned to the launcher, but the latest secure source-retirement candidate
 fails on return after tape loading. It is not a complete standalone appliance.
 The whole secure-system investigation remains open in
-[#1867](https://github.com/DeanoC/fes/issues/1867); current evidence and limits
+archive DeanoC/fes#1867; current evidence and limits
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 
@@ -388,6 +388,15 @@ The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 The runtime selects the Mega-CD drive and backup protocol for this package.
+The `psx` library does the same for the `mister.psx` port behind the DE25
+MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
+The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
+
+The `neogeo` library launches `.neo` cartridges the same way, on the
+installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
+cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
+FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is

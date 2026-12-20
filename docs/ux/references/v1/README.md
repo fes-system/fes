@@ -1,6 +1,6 @@
 # v1 first boot, Home and Settings references
 
-**Status:** design references for [#1342](https://github.com/DeanoC/fes/issues/1342),
+**Status:** design references for archive DeanoC/fes#1342,
 made on 1 November 2026 from `bdc7839e3` (main, while #1371 was still an open PR). They
 draw Deano's 1 November decisions in the
 [v1 first boot & setup plan](../../../plans/v1-first-release-first-boot-setup.md)
@@ -67,17 +67,17 @@ harness.
 
 - **Family marks are placeholders.** The coloured plate, monogram and
   keyboard reuse the Home fallback motif. Original icons are
-  [#1351](https://github.com/DeanoC/fes/issues/1351). The family name is
+  archive DeanoC/fes#1351. The family name is
   always text outside the mark. The monogram is decoration: it reaches only
   2.4–3.1:1 on its plate and carries no information the name doesn't.
 - **Firmware states are examples.** ZX81 and Spectrum built in, Atari ST built
   in as EmuTOS and C64 needing the user's ROMs follow the plan's examples.
   What actually ships is decided by
-  [#1343](https://github.com/DeanoC/fes/issues/1343). If an open C64
+  archive DeanoC/fes#1343. If an open C64
   replacement ships, the C64 takes the built-in states below.
 - **Games, counts, folders and pads are fictional.** Lunar Courier, Bit
   Garden and Pixel Post are made-up titles. "USB gamepad", "Wireless gamepad"
-  and "Travel pad", and which of them carry a Tested badge, stand in for the list [#1348](https://github.com/DeanoC/fes/issues/1348)
+  and "Travel pad", and which of them carry a Tested badge, stand in for the list archive DeanoC/fes#1348
   picks.
 
 ## The flow
@@ -120,7 +120,7 @@ green outline, so focus and readiness never share a shape.
 | States | One. |
 | Reused | The pinned splash/idle RBF and menu firmware already show a picture at boot. |
 | New | The first-run marker and the routing on it; this tenfoot splash for the gap between menu start and the first room. |
-| Builds it | [#1345](https://github.com/DeanoC/fes/issues/1345); the clean image is [#727](https://github.com/DeanoC/fes/issues/727) |
+| Builds it | archive DeanoC/fes#1345; the clean image is archive DeanoC/fes#727 |
 
 ![Boot splash](0-splash-1280x720.png)
 
@@ -137,7 +137,7 @@ green outline, so focus and readiness never share a shape.
 | Footer | "D-pad move · A continue · Keyboard: arrows and Enter" |
 | Reused | Tenfoot room renderer, paper/green chrome and header (#1187). |
 | New | The welcome room and its copy; the step tracker. |
-| Builds it | [#1345](https://github.com/DeanoC/fes/issues/1345) |
+| Builds it | archive DeanoC/fes#1345 |
 
 ![Welcome with Continue focused](1-welcome-1280x720.png)
 
@@ -155,7 +155,7 @@ green outline, so focus and readiness never share a shape.
 | States | Waiting for a button; pad found (Tested); a second pad slot; Bluetooth searching with a pad not yet on the Tested list. A pad not on the list still works; it only lacks the badge. |
 | Reused | GameControllerDB identification (`ui/controller/gamecontrollerdb.go`, #981), player ports (#990), GUID profiles (#995), the BT agent (#1058). |
 | New | This step, the button test, the pairing screen and the Tested badge (#980 slice 4). |
-| Builds it | [#980](https://github.com/DeanoC/fes/issues/980); the Tested list is [#1348](https://github.com/DeanoC/fes/issues/1348) |
+| Builds it | archive DeanoC/fes#980; the Tested list is archive DeanoC/fes#1348 |
 
 ![Waiting for a pad](2-controllers-waiting-1280x720.png)
 
@@ -176,7 +176,7 @@ green outline, so focus and readiness never share a shape.
 | Picker | The native picker: title "Spectrum games folder", the drive and path, folders with the match marked "suggested", "Use this folder", the read-only promise, and "LB / RB change drive" across USB, SD card data and network shares. |
 | Reused | The drive browser (`ui/tenfoot/storage_settings.go`), library roots and the scanner; the native picker dialog shown. |
 | New | Per-family folders with suggestions (existing `games/<System>` matches), the in-UI scan with progress, and the results. |
-| Builds it | [#1346](https://github.com/DeanoC/fes/issues/1346) |
+| Builds it | archive DeanoC/fes#1346 |
 
 ![Suggested folders](3-folders-suggested-1280x720.png)
 
@@ -198,7 +198,7 @@ green outline, so focus and readiness never share a shape.
 | States | Everything set; pad and folders skipped. Each row carries the same chip Home will show: Ready, No games yet or Needs firmware. |
 | Reused | Readiness reasons (`ui/tenfoot/library_detail.go`). |
 | New | The summary room. |
-| Builds it | [#1345](https://github.com/DeanoC/fes/issues/1345) |
+| Builds it | archive DeanoC/fes#1345 |
 
 ![Ready summary](4-ready-1280x720.png)
 
@@ -217,7 +217,7 @@ green outline, so focus and readiness never share a shape.
 | Footer | The production hero hint: "D-pad move · A select · Y details · B back · GUIDE settings". |
 | Reused | The fes-cores Home: header, hero card geometry, shelf, focus outline, motif art, Up to hero actions and Settings, and saved selection. Family workbenches with a Variant selector (#1182) are where Open goes. Plain names (#1187). The release filter in open PR #1371. |
 | New | The Recently played row; family tiles instead of the installed-core shelf; a family destination and its hero copy; Library and Systems out of the header; the setup banner. |
-| Builds it | [#1347](https://github.com/DeanoC/fes/issues/1347); icons and every not-ready state's copy at both sizes are [#1351](https://github.com/DeanoC/fes/issues/1351) |
+| Builds it | archive DeanoC/fes#1347; icons and every not-ready state's copy at both sizes are archive DeanoC/fes#1351 |
 
 Family states. The plan's tile states map onto the shared room states:
 
@@ -269,7 +269,7 @@ elements remain visible in the 1024×600 pictures.
 | States | Built in; user-supplied. Shown once per family; re-opened from the family's Details. The C64 card also opens from Add firmware on Home. |
 | Reused | Readiness and Needs BIOS states; the firmware picker for importing a chosen file. |
 | New | The card, its once-per-family record, and bundled-firmware packaging with licences. |
-| Builds it | [#1344](https://github.com/DeanoC/fes/issues/1344), after [#1343](https://github.com/DeanoC/fes/issues/1343) decides what ships; empty and error copy with [#1351](https://github.com/DeanoC/fes/issues/1351) |
+| Builds it | archive DeanoC/fes#1344, after archive DeanoC/fes#1343 decides what ships; empty and error copy with archive DeanoC/fes#1351 |
 
 The card is a FES paper dialog over a dimmed Home. The older dark/amber
 native choice panel is not used. Licence and file wording is placeholder
@@ -295,14 +295,14 @@ the rows and their order are the map.
 
 | Section | Rows | Today | Builds it |
 | --- | --- | --- | --- |
-| Controllers | Player 1, Player 2 (pad name, Tested); Remap buttons (press to bind); Swap A / B; Pair a Bluetooth pad; Reset controller settings | Backend yes (#981, #990, #995, #1058); no page | [#980](https://github.com/DeanoC/fes/issues/980) slice 4 |
-| Games folders | One row per family with its folder and count; Rescan all folders; Firmware folder (user ROMs) | Partly: the BIOS & media drives browser and typed library roots | [#1346](https://github.com/DeanoC/fes/issues/1346) |
-| Firmware | Per family: Built in (with name) or Needs your files; Licences | No | [#1344](https://github.com/DeanoC/fes/issues/1344), [#1349](https://github.com/DeanoC/fes/issues/1349) |
-| Display & sound | Resolution (1280×720 default); Safe area; Volume | Partly: Safe area and the video preference row | [#1349](https://github.com/DeanoC/fes/issues/1349) |
-| Network | Wired status; Wi-Fi; Pair with a computer (optional, off) | Partly, developer-facing (targets, Prepare target) | [#1349](https://github.com/DeanoC/fes/issues/1349) |
-| Updates | System image; FES software; Cores; Check for updates; Roll back (previous version kept) | Backend yes; no UI | [#1350](https://github.com/DeanoC/fes/issues/1350) |
+| Controllers | Player 1, Player 2 (pad name, Tested); Remap buttons (press to bind); Swap A / B; Pair a Bluetooth pad; Reset controller settings | Backend yes (#981, #990, #995, #1058); no page | archive DeanoC/fes#980 slice 4 |
+| Games folders | One row per family with its folder and count; Rescan all folders; Firmware folder (user ROMs) | Partly: the BIOS & media drives browser and typed library roots | archive DeanoC/fes#1346 |
+| Firmware | Per family: Built in (with name) or Needs your files; Licences | No | archive DeanoC/fes#1344, archive DeanoC/fes#1349 |
+| Display & sound | Resolution (1280×720 default); Safe area; Volume | Partly: Safe area and the video preference row | archive DeanoC/fes#1349 |
+| Network | Wired status; Wi-Fi; Pair with a computer (optional, off) | Partly, developer-facing (targets, Prepare target) | archive DeanoC/fes#1349 |
+| Updates | System image; FES software; Cores; Check for updates; Roll back (previous version kept) | Backend yes; no UI | archive DeanoC/fes#1350 |
 | Storage | Card space; Library media; Unused media (A twice removes media no title uses) | Yes | Kit storage manager |
-| About & help | Versions; Kit ID; Run setup again; Quickstart link; Diagnostics (RAM tester, logs); Factory reset (erases settings, not the user's files) | No | [#1349](https://github.com/DeanoC/fes/issues/1349); Run setup again with [#1345](https://github.com/DeanoC/fes/issues/1345) |
+| About & help | Versions; Kit ID; Run setup again; Quickstart link; Diagnostics (RAM tester, logs); Factory reset (erases settings, not the user's files) | No | archive DeanoC/fes#1349; Run setup again with archive DeanoC/fes#1345 |
 
 ![Controllers](settings-1-controllers-1280x720.png)
 
@@ -345,15 +345,15 @@ themes, multiple users and mesh settings.
 
 | Screen or surface | Issue |
 | --- | --- |
-| 0 Boot routing, 1 Welcome, 4 Ready, the first-run marker, Run setup again | [#1345](https://github.com/DeanoC/fes/issues/1345) |
-| 2 Controllers, Settings › Controllers | [#980](https://github.com/DeanoC/fes/issues/980); Tested list [#1348](https://github.com/DeanoC/fes/issues/1348) |
-| 3 Games folders, Settings › Games folders | [#1346](https://github.com/DeanoC/fes/issues/1346) |
-| 5 Home | [#1347](https://github.com/DeanoC/fes/issues/1347) |
-| 6 Firmware card, Settings › Firmware | [#1344](https://github.com/DeanoC/fes/issues/1344) after [#1343](https://github.com/DeanoC/fes/issues/1343) |
-| Settings surface: Display & sound, Network, About & help | [#1349](https://github.com/DeanoC/fes/issues/1349) |
-| Settings › Updates | [#1350](https://github.com/DeanoC/fes/issues/1350) |
-| Family icons; empty and error copy at both sizes | [#1351](https://github.com/DeanoC/fes/issues/1351) |
-| Clean image first boot | [#727](https://github.com/DeanoC/fes/issues/727) |
+| 0 Boot routing, 1 Welcome, 4 Ready, the first-run marker, Run setup again | archive DeanoC/fes#1345 |
+| 2 Controllers, Settings › Controllers | archive DeanoC/fes#980; Tested list archive DeanoC/fes#1348 |
+| 3 Games folders, Settings › Games folders | archive DeanoC/fes#1346 |
+| 5 Home | archive DeanoC/fes#1347 |
+| 6 Firmware card, Settings › Firmware | archive DeanoC/fes#1344 after archive DeanoC/fes#1343 |
+| Settings surface: Display & sound, Network, About & help | archive DeanoC/fes#1349 |
+| Settings › Updates | archive DeanoC/fes#1350 |
+| Family icons; empty and error copy at both sizes | archive DeanoC/fes#1351 |
+| Clean image first boot | archive DeanoC/fes#727 |
 
 ## Contrast of the new pairs
 

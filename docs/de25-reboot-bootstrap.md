@@ -16,7 +16,7 @@ software-replacement or arbitrary failed-FPGA-load recovery acceptance.
 
 The [cold-reset investigation](validation/2026-10-30-de25-reboot/README.md)
 records working factory-QSPI reboot and stalled temporary JTAG reboot.
-[The HPS-first proof](https://github.com/DeanoC/fes/pull/1303) then boots the
+The HPS-first proof (archive DeanoC/fes#1303) then boots the
 matching HPS-only RBF through JTAG and loads ZX81 from Linux, running BASIC
 through the actual board CPU. Those exact files establish a useful candidate;
 the later explicitly approved trial establishes QSPI startup and repeat
