@@ -1097,6 +1097,35 @@ class De25PoolQueueTests(unittest.TestCase):
                 self.assertEqual(pool.available_boards(), ())
                 self.assertIsNone(pool.choose_board(False))
 
+    def test_network_video_uses_any_kit_and_exports_mode(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-net-") as tmp:
+            root = Path(tmp)
+            sdir, ldir, bdir, qdir = root / "status", root / "locks", root / "base", root / "queue"
+            for d in (sdir, ldir, bdir, qdir):
+                d.mkdir()
+            for serial in ("TRWU8J8G", "TRWU8CBL"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            picked = root / "mode.txt"
+            env = {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_QUEUE_DIR": str(qdir),
+            }
+            with patch.dict(os.environ, env):
+                self.assertEqual(pool.choose_board("network", ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
+                self.assertEqual(pool.choose_board("network", ("TRWU8J8G",), "TRWU8J8G"), "TRWU8J8G")
+                self.assertEqual(pool.refusal("network", ("TRWU8CBL",), "TRWU8J8G"), "")
+                self.assertEqual(pool._ticket_candidates("network", "CBL", "TRWU8J8G"), ("TRWU8CBL",))
+                self.assertIsNone(pool.choose_board("hdmi", ("TRWU8CBL",), "TRWU8J8G"))
+                rc = pool.main([
+                    "--needs-video", "network", "--run", "--",
+                    sys.executable, "-c",
+                    f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + ':' + os.environ['DE25_VIDEO_MODE'])",
+                ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(picked.read_text(), "TRWU8CBL:network")
+
 
 if __name__ == "__main__":
     unittest.main()

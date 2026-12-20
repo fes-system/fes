@@ -305,7 +305,29 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if path := raw.MegaCDBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware mega_cd_bios must be a clean absolute path")
 	}
-	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
+	if path := raw.NeoGeoBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware neogeo_bios must be a clean absolute path")
+	}
+	if path := raw.PsxBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware psx_bios must be a clean absolute path")
+	}
+	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard,
+		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS}, nil
+}
+
+func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
+	if raw == nil {
+		return MidiConfig{Enabled: true}, nil
+	}
+	enabled := true
+	if raw.Enabled != nil {
+		enabled = *raw.Enabled
+	}
+	path := strings.TrimSpace(raw.SoundFont)
+	if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return MidiConfig{}, fmt.Errorf("midi soundfont must be a clean absolute path")
+	}
+	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
 }
 
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {

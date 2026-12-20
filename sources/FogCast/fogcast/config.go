@@ -69,6 +69,7 @@ type Config struct {
 	ZX81MachineROM      ZX81MachineROMConfig
 	Media               MediaConfig
 	Firmware            FirmwareConfig
+	Midi                MidiConfig
 	CorePackages        CorePackagesConfig
 	FolderWatch         FolderWatchConfig
 	Metadata            MetadataConfig
@@ -184,6 +185,10 @@ type FirmwareConfig struct {
 	CatalogDir      string
 	PceCDSystemCard string
 	MegaCDBIOS      string
+	// NeoGeoBIOS is the user's own Neo Geo BIOS folder (sp-s2.sp1 or
+	// neo-epo.sp1, 000-lo.lo, sfix.sfx); empty offers no Neo Geo launch.
+	NeoGeoBIOS string
+	PsxBIOS    string
 }
 
 // FolderWatchConfig is [library] folder_watch_seconds. Off stops the watch:
@@ -242,6 +247,7 @@ type fileConfig struct {
 	ZX81MachineROM     fileZX81MachineROM    `toml:"zx81_machine_rom"`
 	Media              fileMedia             `toml:"media"`
 	Firmware           *fileFirmware         `toml:"firmware"`
+	Midi               *fileMidi             `toml:"midi"`
 	CorePackages       *fileCorePackages     `toml:"core_packages"`
 	Metadata           *fileMetadata         `toml:"metadata"`
 	LibraryMedia       []fileLibraryMedia    `toml:"library_media"`
@@ -254,6 +260,21 @@ type fileFirmware struct {
 	CatalogDir      string `toml:"catalog_dir"`
 	PceCDSystemCard string `toml:"pce_cd_system_card"`
 	MegaCDBIOS      string `toml:"mega_cd_bios"`
+	NeoGeoBIOS      string `toml:"neogeo_bios"`
+	PsxBIOS         string `toml:"psx_bios"`
+}
+
+// MidiConfig is the optional [midi] section for pc386 MPU-401 General MIDI.
+// SoundFont is an optional clean absolute host path to a .sf2 file; empty lets
+// the kit auto-discover /media/fat/fogcast/soundfonts/. Enabled defaults true.
+type MidiConfig struct {
+	SoundFont string
+	Enabled   bool
+}
+
+type fileMidi struct {
+	SoundFont string `toml:"soundfont"`
+	Enabled   *bool  `toml:"enabled"`
 }
 
 type fileCorePackages struct {
@@ -377,6 +398,10 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	midi, err := normalizeMidi(raw.Midi)
+	if err != nil {
+		return Config{}, err
+	}
 	if (raw.RemoteInput.Enabled || media.Enabled) && !selected.Enabled {
 		return Config{}, fmt.Errorf("selected target %q must be enabled when remote input or media is enabled", selectedTarget)
 	}
@@ -435,6 +460,7 @@ func LoadConfig(path string) (Config, error) {
 		ZX81MachineROM:      machineROM,
 		Media:               media,
 		Firmware:            firmware,
+		Midi:                midi,
 		CorePackages:        corePackagesFrom(raw.CorePackages),
 		FolderWatch:         folderWatch,
 		Metadata:            metadata,

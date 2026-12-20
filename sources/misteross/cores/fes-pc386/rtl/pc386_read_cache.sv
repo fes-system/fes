@@ -6,6 +6,7 @@ module pc386_read_cache #(
     parameter integer INDEX_BITS = 10, // 2^INDEX_BITS sets of 32 bytes per way
     parameter integer WAYS = 1,        // 1 = direct-mapped, 2 = 2-way LRU
     parameter [31:0] RAM_BASE = 32'h3400_0000,
+    parameter integer RAM_MIB = 16,    // power-of-two guest RAM size: 16, 32, or 64 MiB
     parameter integer MAX_BURST = 255,
     parameter bit BANK_HIGH_INDEX = 1'b0
 ) (
@@ -28,13 +29,15 @@ module pc386_read_cache #(
     input wire m_readdatavalid,
     output wire idle
 );
+    localparam integer RAM_ADDR_BITS = $clog2(RAM_MIB) + 20;
+    localparam integer LINE_BITS = RAM_ADDR_BITS - 5;
     localparam integer LINES = 1 << INDEX_BITS;
-    localparam integer TAG_BITS = 19 - INDEX_BITS;
+    localparam integer TAG_BITS = LINE_BITS - INDEX_BITS;
     localparam [2:0] IDLE = 0, LOOKUP = 1, MEMORY = 2, HIT_LOW = 3, HIT_HIGH = 4;
     reg [2:0] state;
-    reg [18:0] line_address;
+    reg [LINE_BITS-1:0] line_address;
     wire [INDEX_BITS-1:0] line_index = line_address[INDEX_BITS-1:0];
-    wire [TAG_BITS-1:0] line_tag = line_address[18:INDEX_BITS];
+    wire [TAG_BITS-1:0] line_tag = line_address[LINE_BITS-1:INDEX_BITS];
     reg allow_fill;
     // Extra beats after the current beat. The BIU emits one or two only;
     // the generic default covers the entire nonzero Avalon burst range.
@@ -42,10 +45,10 @@ module pc386_read_cache #(
     reg [COUNT_BITS-1:0] extra_beats;
     wire more_beats = |extra_beats;
 
-    // The bottom 16 MiB is guest RAM, with VGA, EMS and firmware holes in
-    // the first MiB. Keep that entire 384 KiB region on the original path.
-    wire guest = address[27:20] == RAM_BASE[31:24];
-    wire upper_memory = address[19:16] == 0 && address[15:12] >= 4'ha;
+    // Guest RAM spans RAM_MIB starting at RAM_BASE, with VGA, EMS and firmware
+    // holes in the first MiB. Keep only that 384 KiB region on the uncached path.
+    wire guest = address[27:RAM_ADDR_BITS-4] == RAM_BASE[31:RAM_ADDR_BITS];
+    wire upper_memory = address[RAM_ADDR_BITS-5:16] == '0 && address[15:12] >= 4'ha;
     wire line_read = guest && !upper_memory && !address[0] && burstcount == 8'd2;
 
     reg sweeping;
@@ -199,7 +202,7 @@ module pc386_read_cache #(
             store_way <= 0;
         end else begin
             if (check_store) begin
-                line_address <= address[19:1];
+                line_address <= address[LINE_BITS:1];
                 first_store_half <= address[0];
                 checking_store <= 1;
                 allow_store_update <= !sweeping && !invalidate;
@@ -218,7 +221,7 @@ module pc386_read_cache #(
             if (invalidate) allow_fill <= 0;
             case (state)
                 IDLE: if (lookup_start) begin
-                    line_address <= address[19:1];
+                    line_address <= address[LINE_BITS:1];
                     allow_fill <= line_read && !sweeping && !invalidate;
                     state <= LOOKUP;
                 end

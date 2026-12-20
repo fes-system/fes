@@ -937,6 +937,29 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
+## Neo Geo .neo cartridges
+
+On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
+at your `.neo` cartridges and at the folder holding your own Neo Geo BIOS
+files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
+(AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
+`neogeo.zip` serve, unpacked into one folder:
+
+```toml
+[[libraries]]
+id = "neogeo"
+system = "neogeo"
+root = "/path/to/NeoGeo"
+
+[firmware]
+neogeo_bios = "/path/to/NeoGeo BIOS"
+```
+
+The game runs as an MVS when the folder has `sp-s2.sp1`, otherwise as an
+AES. Cartridge and BIOS together must fit one media stream (32 MiB), and
+the cartridge's ROMs one 64 MiB SDRAM chip. FES never ships or uploads the
+BIOS.
+
 ## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
@@ -963,6 +986,28 @@ System Card. Press Run at its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
+
+## PlayStation BIN/CUE and CHD
+
+On DE25-Nano, install one `mister.psx` package built for the
+`de25-mister-shell-v1` profile. Point a FogCast library at the disc directory
+and configure your own 512 KiB PlayStation BIOS. FogCast never supplies one.
+
+```toml
+[[libraries]]
+id = "psx-discs"
+system = "psx"
+root = "/path/to/PSX"
+
+[firmware]
+psx_bios = "/path/to/your-psx-bios.bin"
+```
+
+A CUE or a standalone CD CHD launches, prepared as for PC Engine CD. The
+adapter takes raw 2352-byte Mode 2 data tracks and CD audio tracks. Other
+PlayStation formats in the library (ISO, IMG, PBP) list but do not launch.
+The PSX core reads the disc from the kit's FESDATA3 storage, and its memory
+card 1 is saved per game on the kit and written back when the game stops.
 
 ## Disk sets
 

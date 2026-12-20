@@ -1,0 +1,346 @@
+"""scripts/native_core.py assembles a family repository into a fes tree (ADR 0013)."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import native_core  # noqa: E402
+
+GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+def commit_tree(root, files, links=()):
+    root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for path, text in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    for path, dest in links:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).symlink_to(dest)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "x"], cwd=root, check=True, env=GIT_ENV)
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
+CONTRACT = """version = 1
+family = "demo"
+fes_ref = "{ref}"
+cores = ["fes.demo"]
+
+[simulations.demo]
+full = ["sim-fes-demo"]
+smoke = ["sim-fes-demo-smoke"]
+
+[[recipes]]
+core_id = "fes.demo"
+producer_script = "scripts/build_fes_demo_oss.py"
+"""
+
+
+class NativeCoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.fes_ref = commit_tree(self.root / "fes", {
+            "config/core-recipes.toml": 'version = 1\nfamilies = ["sources/misteross/cores/fes-spectrum/fes/core.toml"]\n\n[[recipes]]\ncore_id = "fes.menu"\n',
+            "sources/misteross/Makefile": "include $(sort $(wildcard cores/*/core.mk))\n",
+            "sources/misteross/cores/fes-common/rtl/z80.sv": "// shared\n",
+            "sources/misteross/cores/fes-spectrum/fes/core.toml": "# in-tree family\n",
+        })
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def family(self, extra=None, contract=None, links=()):
+        files = {
+            "fes/core.toml": contract if contract is not None else CONTRACT.format(ref=self.fes_ref),
+            "fes/core.mk": "sim-fes-demo:\n\t@true\n",
+            "README.md": "# demo\n",
+            "cores/fes-demo/rtl/demo.sv": "module demo; endmodule\n",
+            "boards/de25nano/demo/derive.py": "# derive\n",
+            "boards/de25nano/producers/build_demo_package.py": "# producer\n",
+            "scripts/build_fes_demo_oss.py": "# oss producer\n",
+            "tests/test_demo_build.py": "# test\n",
+        }
+        files.update(extra or {})
+        repo = self.root / f"family-{len(list(self.root.iterdir()))}"
+        return repo, commit_tree(repo, files, links)
+
+    def assemble(self, repo, commit, output=None):
+        output = output or self.root / "out"
+        return native_core.assemble(self.root / "fes", repo, commit, output), output
+
+    def test_assembles_family_into_fes_tree(self):
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        tree = out / "sources/misteross"
+        self.assertEqual((tree / "cores/fes-demo/rtl/demo.sv").read_text(), "module demo; endmodule\n")
+        self.assertTrue((tree / "cores/fes-common/rtl/z80.sv").is_file())
+        self.assertIn('fes_ref = "' + self.fes_ref, (tree / "cores/fes-demo/fes/core.toml").read_text())
+        self.assertTrue((tree / "cores/fes-demo/core.mk").read_text().startswith("sim-fes-demo:"))
+        self.assertFalse((tree / "README.md").exists())
+        self.assertFalse((tree / "fes").exists())
+        registry = tomllib.loads((out / "config/core-recipes.toml").read_text())
+        self.assertEqual(registry["families"], ["sources/misteross/cores/fes-spectrum/fes/core.toml",
+                                                "sources/misteross/cores/fes-demo/fes/core.toml"])
+        self.assertEqual(registry["recipes"], [{"core_id": "fes.menu"}])
+        rows = native_core.core_family.recipes({"families": registry["families"][1:]}, out)
+        self.assertEqual(rows, [{"core_id": "fes.demo", "producer_script": "scripts/build_fes_demo_oss.py"}])
+        written = json.loads((out / native_core.RECORD).read_text())
+        self.assertEqual({**written, "assembled_commit": record["assembled_commit"]}, record)
+        self.assertEqual((record["commit"], record["fes_ref"], record["family"]), (commit, self.fes_ref, "demo"))
+
+    def test_output_is_a_clean_deterministic_checkout(self):
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        git = lambda *args, cwd=out: subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+        self.assertEqual(git("status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(git("rev-parse", "HEAD"), record["assembled_commit"])
+        self.assertEqual(git("remote", "get-url", "--all", "origin"), str(repo.resolve()))
+        self.assertTrue(git("ls-tree", "HEAD", "--", "sources/misteross").startswith("040000 tree "))
+        self.assertIn(native_core.RECORD, git("ls-files"))
+        self.assertIn(commit, git("log", "-1", "--format=%s"))
+        # A relative repository path is the caller's, and the same inputs give the same commit.
+        here = os.getcwd()
+        os.chdir(repo.parent)
+        try:
+            again, _ = self.assemble(Path(repo.name), commit, self.root / "out-again")
+        finally:
+            os.chdir(here)
+        self.assertEqual(again["assembled_commit"], record["assembled_commit"])
+
+    def test_registry_without_families_gains_the_list(self):
+        fes = self.root / "fes"
+        (fes / "config/core-recipes.toml").write_text('version = 1\n\n[[recipes]]\ncore_id = "fes.menu"\n')
+        subprocess.run(["git", "commit", "-qam", "y"], cwd=fes, check=True, env=GIT_ENV)
+        self.fes_ref = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=fes, text=True).strip()
+        repo, commit = self.family()
+        _, out = self.assemble(repo, commit)
+        self.assertEqual(tomllib.loads((out / "config/core-recipes.toml").read_text())["families"],
+                         ["sources/misteross/cores/fes-demo/fes/core.toml"])
+
+    def test_refusals(self):
+        cases = {
+            "outside roots": ({"cores/fes-other/rtl/x.sv": "x"}, None, (), "outside the demo family"),
+            "shared rtl": ({"cores/fes-common/rtl/new.sv": "x"}, None, (), "outside the demo family"),
+            "unnamed script": ({"scripts/helper.py": "x"}, None, (), "outside the demo family"),
+            "contract twice": ({"cores/fes-demo/fes/core.toml": "x"}, None, (), "outside the demo family"),
+            "no fes_ref": ({}, CONTRACT.replace('fes_ref = "{ref}"\n', ""), (), "must pin fes_ref"),
+            "bad contract": ({}, CONTRACT.replace("cores =", "kernels ="), (), "fields must be"),
+            "link": ({}, None, (("cores/fes-demo/rtl/link.sv", "demo.sv"),), "links and submodules"),
+        }
+        for name, (extra, contract, links, message) in cases.items():
+            with self.subTest(name):
+                if contract is not None:
+                    contract = contract.format(ref=self.fes_ref)
+                repo, commit = self.family(extra, contract, links)
+                with self.assertRaisesRegex(native_core.AssemblyError, message):
+                    self.assemble(repo, commit, self.root / f"out-{name.replace(' ', '-')}")
+
+    def test_refuses_paths_fes_already_has(self):
+        fes = self.root / "fes"
+        (fes / "sources/misteross/cores/fes-demo/rtl").mkdir(parents=True)
+        (fes / "sources/misteross/cores/fes-demo/rtl/demo.sv").write_text("// fes copy\n")
+        self.fes_ref = commit_tree(fes, {})
+        repo, commit = self.family()
+        with self.assertRaisesRegex(native_core.AssemblyError, "already has: cores/fes-demo/rtl/demo.sv"):
+            self.assemble(repo, commit)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_refuses_nonempty_output_and_short_commit(self):
+        repo, commit = self.family()
+        out = self.root / "busy"
+        out.mkdir()
+        (out / "x").write_text("x")
+        with self.assertRaisesRegex(native_core.AssemblyError, "absent or empty"):
+            self.assemble(repo, commit, out)
+        with self.assertRaisesRegex(native_core.AssemblyError, "40-hex"):
+            self.assemble(repo, commit[:12])
+
+    def test_owned_roots(self):
+        for path, expected in (
+                ("cores/fes-atari-st/rtl/st.sv", True),
+                ("boards/de25nano/atari-st/derive.py", True),
+                ("boards/de25nano/producers/build_atari_st_package.py", True),
+                ("scripts/build_fes_atari_st_oss.py", True),
+                ("tests/test_atari_st_media.py", True),
+                ("scripts/build_fes_atari_stx.py", False),
+                ("boards/de25nano/producers/hdmi_pr_shell_personas.py", False),
+                ("boards/de25nano/atari-st", False),
+                ("Makefile", False)):
+            with self.subTest(path):
+                self.assertEqual(native_core.owned(path, "atari-st"), expected)
+
+
+class NativeRowTest(unittest.TestCase):
+    """config/cores.toml native rows (scripts/cores.py)."""
+    HEAD = ('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0", edition = "pro", '
+            'device_family = "agilex5", seeds = [1], threads = 2 }\n')
+    ROW = ('[[cores]]\nfamily = "demo"\norigin = "native"\n'
+           'repo = "https://github.com/fes-system/fes-demo"\ncommit = "' + "a" * 40 + '"\n')
+
+    def files(self, tmp, rows, families=()):
+        registry, recipes = Path(tmp) / "cores.toml", Path(tmp) / "core-recipes.toml"
+        registry.write_text(self.HEAD + rows)
+        listed = ", ".join(f'"sources/misteross/cores/fes-{f}/fes/core.toml"' for f in families)
+        recipes.write_text(f"version = 1\nfamilies = [{listed}]\n")
+        return registry, recipes
+
+    def test_native_rows_load_beside_ports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry, recipes = self.files(tmp, self.ROW, families=("spectrum",))
+            self.assertEqual(native_core.cores.natives(registry, recipes),
+                             [native_core.cores.Native("demo", "https://github.com/fes-system/fes-demo", "a" * 40)])
+            self.assertEqual(native_core.cores.load(registry)[0], [])
+            self.assertTrue(native_core.cores.move_pin("https://github.com/fes-system/fes-demo", "b" * 40, registry))
+            self.assertEqual(native_core.cores.natives(registry, recipes)[0].commit, "b" * 40)
+
+    def test_native_rows_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in (self.ROW.replace("fes-system/fes-demo", "fes-system/fes-other"),
+                        self.ROW.replace("fes-system/fes-demo", "someone/fes-demo"),
+                        self.ROW.replace('"demo"', '"Demo"').replace("fes-demo", "fes-Demo"),
+                        self.ROW.replace("a" * 40, "main"),
+                        self.ROW + 'release_scope = "v1"\n',
+                        self.ROW.replace('family = "demo"\n', ''),
+                        self.ROW + self.ROW):
+                registry, recipes = self.files(tmp, bad)
+                with self.assertRaises(ValueError, msg=bad):
+                    native_core.cores.natives(registry, recipes)
+            registry, recipes = self.files(tmp, self.ROW, families=("demo",))
+            with self.assertRaisesRegex(ValueError, "still in-tree"):
+                native_core.cores.natives(registry, recipes)
+
+    def test_committed_registry_has_no_pinned_in_tree_family(self):
+        native_core.cores.natives()
+
+    def test_check_reads_the_family_contract_at_the_pin(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "w"
+                work.mkdir()
+                family = native_core.cores.check_native(native_core.cores.Native("demo", str(repo), commit), work)
+                self.assertEqual((family["fes_ref"], family["cores"]), (case.fes_ref, ("fes.demo",)))
+                other = Path(tmp) / "o"
+                other.mkdir()
+                with self.assertRaisesRegex(ValueError, "declares family 'demo', not 'other'"):
+                    native_core.cores.check_native(native_core.cores.Native("other", str(repo), commit), other)
+                outside, commit = case.family({"scripts/shared.py": "# not the family's\n"})
+                bad = Path(tmp) / "b"
+                bad.mkdir()
+                with self.assertRaisesRegex(ValueError, "outside the demo family"):
+                    native_core.cores.check_native(native_core.cores.Native("demo", str(outside), commit), bad)
+        finally:
+            case.tearDown()
+
+
+class FarmAssemblyTest(unittest.TestCase):
+    """The nightly farm assembles each pinned family once and keeps the tree."""
+
+    def test_assembled_tree_is_made_once_and_checked(self):
+        import nightly_qualification as nightly
+        from unittest import mock
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            store = case.root / "store"
+            (store / nightly.ASSEMBLIES).mkdir(parents=True)
+            native = native_core.cores.Native("demo", str(repo), commit)
+            with mock.patch.object(nightly, "ROOT", case.root / "fes"):
+                tree, record = nightly.assembled_tree(store, native)
+                self.assertEqual((record["family"], record["fes_ref"]), ("demo", case.fes_ref))
+                with mock.patch.object(nightly.native_core, "assemble", side_effect=AssertionError("again")):
+                    self.assertEqual(nightly.assembled_tree(store, native), (tree, record))
+                (tree / "sources/misteross/cores/fes-demo/rtl/demo.sv").write_text("// edited\n")
+                with self.assertRaisesRegex(ValueError, "changed since assembly"):
+                    nightly.assembled_tree(store, native)
+                other_store = case.root / "store2"
+                (other_store / nightly.ASSEMBLIES).mkdir(parents=True)
+                other = native_core.cores.Native("other", str(repo), commit)
+                with self.assertRaisesRegex(ValueError, "declares family 'demo', not 'other'"):
+                    nightly.assembled_tree(other_store, other)
+                self.assertEqual(list((other_store / nightly.ASSEMBLIES).iterdir()), [])
+        finally:
+            case.tearDown()
+
+
+class SimulationMatrixTest(unittest.TestCase):
+    def test_rows_name_each_pinned_target_and_refuse_shared_names(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            native = native_core.cores.Native("demo", str(repo), commit)
+            rows = native_core.simulation_matrix([native], {"zx81"})
+            self.assertEqual(rows, [{"family": "demo", "repo": str(repo), "commit": commit,
+                                     "simulation": "demo", "target": "sim-fes-demo"}])
+            self.assertEqual([r["target"] for r in native_core.simulation_matrix([native], set(), tier="smoke")],
+                             ["sim-fes-demo-smoke"])
+            with self.assertRaisesRegex(native_core.AssemblyError, "also declared by fes"):
+                native_core.simulation_matrix([native], {"demo"})
+            with self.assertRaisesRegex(native_core.AssemblyError, "declares family 'demo'"):
+                native_core.simulation_matrix([native_core.cores.Native("other", str(repo), commit)], set())
+        finally:
+            case.tearDown()
+
+    def test_committed_registry_plans_no_rows_yet(self):
+        result = subprocess.run([sys.executable, str(Path(native_core.__file__)), "simulations"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), [])
+
+
+class CorePlanTest(unittest.TestCase):
+    """What a family repository's CI (.github/workflows/core-ci.yml) runs."""
+
+    def test_plan_lists_smoke_targets_and_family_tests(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family({"tests/test_demo_state.py": "# state\n"})
+            plan = native_core.ci_plan(str(repo), commit)
+            self.assertEqual(plan, {"family": "demo", "fes_ref": case.fes_ref,
+                                    "smoke": [{"simulation": "demo", "target": "sim-fes-demo-smoke"}],
+                                    "tests": ["tests.test_demo_build", "tests.test_demo_state"]})
+            result = subprocess.run([sys.executable, str(Path(native_core.__file__)), "ci-plan",
+                                     "--repo", str(repo), "--commit", commit], capture_output=True, text=True)
+            self.assertEqual(json.loads(result.stdout), plan)
+            outside, commit = case.family({"scripts/shared.py": "# not the family's\n"})
+            with self.assertRaisesRegex(native_core.AssemblyError, "outside the demo family"):
+                native_core.ci_plan(str(outside), commit)
+        finally:
+            case.tearDown()
+
+    def test_reusable_workflow_assembles_at_fes_ref_and_runs_the_plan(self):
+        workflow = (Path(native_core.__file__).resolve().parents[1] / ".github/workflows/core-ci.yml").read_text()
+        import yaml
+        document = yaml.safe_load(workflow)
+        self.assertEqual(set(document[True]), {"workflow_call"})
+        self.assertEqual(document[True]["workflow_call"]["inputs"]["tools_ref"]["default"], "core-workflows-v1")
+        self.assertEqual(document["permissions"], {"contents": "read"})
+        self.assertEqual(set(document["jobs"]), {"plan", "tests", "simulation"})
+        self.assertIn("native_core.py ci-plan --repo family", workflow)
+        for job in ("tests", "simulation"):
+            steps = "\n".join(str(step) for step in document["jobs"][job]["steps"])
+            self.assertIn("native_core.py assemble --fes .fes-tools --repo family", steps)
+            self.assertIn("'fetch-depth': 0", steps)
+        self.assertIn("make -C .fes-assembled/sources/misteross $TARGETS", workflow)
+        self.assertIn("hashFiles('.fes-assembled/scripts/ci_verilator.sh')", workflow)
+        self.assertNotIn("persist-credentials: true", workflow)
+        self.assertEqual(workflow.count("persist-credentials: false"), workflow.count("actions/checkout@"))
+
+
+if __name__ == "__main__":
+    unittest.main()

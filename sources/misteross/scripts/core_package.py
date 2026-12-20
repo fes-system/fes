@@ -27,6 +27,7 @@ MAX_PAYLOAD_SIZE = 33_554_432
 MAX_ARCHIVE_SIZE = 33 * 1024 * 1024
 MAX_ARCHIVE_SIZE_V3 = 65 * 1024 * 1024
 MAX_ROM_MAP_SIZE = 33_554_432
+MAX_SOURCE_NOTICE = 16 * 1024
 PACKAGE_DOMAIN = b"FES-CORE-PACKAGE-2\n"
 ID_RE = re.compile(r"[a-z][a-z0-9_.-]{0,95}\Z")
 HEX32_RE = re.compile(r"[0-9a-f]{32}\Z")
@@ -143,7 +144,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         fields,
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else set()),
-        set(),
+        {"source"},
         "manifest",
     )
 
@@ -249,6 +250,26 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     if HEX64_RE.fullmatch(recipe_digest) is None:
         raise PackageError("build.recipe_sha256 must be 64 lowercase hexadecimal characters")
     _string(build["toolchain"], "build.toolchain", nonempty=True, max_bytes=1_024)
+    if "source" in root:
+        source = _exact_dict(root["source"], {"license", "repository", "revision", "notice"},
+                             {"upstream_repository", "upstream_revision"}, "source")
+        _string(source["license"], "source.license", nonempty=True, max_bytes=512)
+        _repository(source["repository"])
+        if HEX40_RE.fullmatch(_string(source["revision"], "source.revision")) is None:
+            raise PackageError("source.revision must be a full 40-hex Git commit")
+        if ("upstream_repository" in source) != ("upstream_revision" in source):
+            raise PackageError("source.upstream_repository and upstream_revision go together")
+        if "upstream_repository" in source:
+            _repository(source["upstream_repository"])
+            if HEX40_RE.fullmatch(_string(source["upstream_revision"], "source.upstream_revision")) is None:
+                raise PackageError("source.upstream_revision must be a full 40-hex Git commit")
+        notice = source["notice"]
+        if not isinstance(notice, str) or not notice:
+            raise PackageError("source.notice must not be empty")
+        if any((ord(char) < 32 and char not in "\n\t") or 127 <= ord(char) <= 159 for char in notice):
+            raise PackageError("source.notice contains a control character")
+        if len(json.dumps(notice, ensure_ascii=False).encode("utf-8")) - 2 > MAX_SOURCE_NOTICE:
+            raise PackageError(f"source.notice exceeds {MAX_SOURCE_NOTICE} JSON-escaped bytes")
     if nano and format_version == 3:
         if root['rom']['role'] != 'firmware' or root['rom']['size'] > 1024:
             raise PackageError('Nano requires a bounded firmware ROM map')
@@ -425,6 +446,11 @@ def encode_manifest(fields: dict) -> bytes:
         for key in ("file", "size", "sha256"):
             value = root["rom_map"][key]
             lines.append(f"{key} = {_toml_string(value) if isinstance(value, str) else value}")
+    if "source" in root:
+        lines.extend(["", "[source]"])
+        for key in ("license", "repository", "revision", "upstream_repository", "upstream_revision", "notice"):
+            if key in root["source"]:
+                lines.append(f"{key} = {_toml_string(root['source'][key])}")
     encoded = ("\n".join(lines) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_SIZE:
         raise PackageError(f"encoded manifest exceeds {MAX_MANIFEST_SIZE} bytes")

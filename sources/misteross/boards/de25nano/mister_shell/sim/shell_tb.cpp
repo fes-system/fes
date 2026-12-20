@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.3 bench: an upstream MiSTer emu (Template_MiSTer)
+// fes.mister-shell 1.5 bench: an upstream MiSTer emu (Template_MiSTer)
 // behind fes_de25_mister_shell. The host side grants the HPS DDR capture window
 // through window_*, releases RUN, verifies the core magic, CONF_STR over UIO 0x14,
 // UIO 0x1E red-noise selection, raw FV56 (RGB565) frames + RAST beacons written
@@ -286,7 +286,7 @@ int main(int argc, char** argv)
 	Verilated::commandArgs(argc, argv);
 	Bench b;
 	check(b.read(kId) == 0x44324d53, "wrong transport identity");
-	check(b.read(kVersion) == 0x00010003, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x00010005, "wrong fes.mister-shell version");
 
 	// Release the core, then read the core magic as Main's first handshake does.
 	b.write(kControl, 1);

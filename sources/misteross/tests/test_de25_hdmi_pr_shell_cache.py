@@ -431,19 +431,19 @@ class PersonaInputAttributionTests(unittest.TestCase):
         staging = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(staging)
 
-        modules_dir = MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas'
         for pid in producer.PERSONAS:
             if pid == 'idle':
                 self.assertEqual(producer.persona_source_roots(pid), set())
                 continue
             with self.subTest(persona=pid):
-                mod_path = modules_dir / f'persona_{pid}.py'
-                self.assertTrue(mod_path.is_file(), f'missing {mod_path}')
+                mod_path = registry._MODULE_PATHS[pid]
+                self.assertTrue((MISTEROSS / mod_path).is_file(), f'missing {mod_path}')
+                self.assertEqual(Path(mod_path).name, f'persona_{pid}.py')
                 stage_fn = getattr(staging, f'stage_{pid}_sources')
                 self.assertTrue(callable(stage_fn))
                 roots = producer.persona_source_roots(pid)
                 self.assertTrue(roots)
-                self.assertIn(f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py', roots)
+                self.assertIn(mod_path, roots)
                 self.assertIn('boards/de25nano/producers/hdmi_pr_personas/_common.py', roots)
         unclassified = dict(producer.PERSONAS, c99={'hardware_id': 0, 'core_id': 'fes.c99',
                                                     'revision': 'persona_c99_b2', 'entity': 'x'})
@@ -458,6 +458,8 @@ class PersonaInputAttributionTests(unittest.TestCase):
             repo = Path(tmp)
             root = repo / 'sources/misteross'
             shutil.copytree(MISTEROSS, root, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            (repo / 'config').mkdir()
+            shutil.copyfile(MISTEROSS.parents[1] / 'config/core-recipes.toml', repo / 'config/core-recipes.toml')
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
             subprocess.run(['git', 'add', '-f', 'sources/misteross'], cwd=repo, check=True)
             script = """
@@ -537,7 +539,12 @@ print(json.dumps({
 
     def test_zx81_roots_cover_the_files_its_staging_copies(self):
         roots = producer.persona_source_roots('zx81')
-        for path in ('boards/de25nano/shared-rtl/fes_zx81_core.v', 'cores/fes-zx81/rtl/zx81_video_720p.v'):
+        for path in ('boards/de25nano/pc386/derive.py',
+                     'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
+                     'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+                     'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
+                     'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
+                     'cores/fes-common/rtl/fes_hps_ddr_guard.v'):
             self.assertTrue(producer._under(path, roots), path)
 
     def test_every_record_input_is_static_or_owned_by_a_persona(self):

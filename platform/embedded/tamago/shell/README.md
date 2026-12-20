@@ -1,6 +1,6 @@
-# TamaGo Simple Shell (`shell/`)
+# FesOS Simple Shell (`shell/`)
 
-Minimal, pure-Go, transport-independent command shell for bare-metal TamaGo.
+Minimal, pure-Go, transport-independent command shell for bare-metal FesOS.
 Intentionally supports single commands with basic quoting, filesystem access,
 SCP transfer (`-t`/`-f`, `-r`, `-p`), and built-in diagnostic tools — no pipes,
 subshells, globs, or scripting.

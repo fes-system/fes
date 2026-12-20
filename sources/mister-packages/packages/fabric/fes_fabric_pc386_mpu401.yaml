@@ -1,0 +1,71 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.pc386-mpu401
+description: >-
+  MPU-401 MIDI (UART mode, 330h-331h, IRQ 2/9) and 48 kHz stereo PCM audio
+  return transport for pc386 cores over the fixed HPS DDR window region
+  0x02500000..0x0257FFFF (512 KiB). The FPGA implements the MPU-401 register
+  file, logic-only 16-byte TX/RX FIFOs, DDR ring bridge, and a 256 x 64-bit
+  M10K PCM return buffer mixed into pc386_mixer while the runtime drives MIDI
+  synthesis and populates the PCM ring.
+
+  Control-page words (64-bit aligned, relative to FesPc386Mpu401ControlOffset):
+    Host-written cacheline (0x0000..0x003F):
+      0x0000 (HostCtl):
+        [31:0] magic (0x4D505531 "MPU1"), [47:32] gen,
+        [48] pcm_enable, [49] midi_enable
+      0x0008 (HostTxConsumed):
+        [31:0] tx_consumed, [47:32] gen
+      0x0010 (HostRxProduced):
+        [31:0] rx_produced, [47:32] gen
+      0x0018 (HostPcmProduced):
+        [31:0] pcm_produced_words, [47:32] gen
+
+    Core-written cacheline (0x0040..0x007F):
+      0x0040 (CoreTxProduced):
+        [31:0] tx_produced, [47:32] gen, [48] uart_mode
+      0x0048 (CoreRxConsumed):
+        [31:0] rx_consumed, [47:32] gen
+      0x0050 (CorePcmConsumed):
+        [31:0] pcm_consumed_words, [47:32] gen
+      0x0058 (CoreStatus):
+        [31:0] pcm_underruns, [47:32] gen,
+        [48] tx_overflow, [49] pcm_active
+
+  Rings (relative to FesPc386Mpu401WindowOffset):
+    0x00001000 TxRing: 2048 x 64-bit slots ({system_clocks[55:0], tx_byte[7:0]})
+    0x00005000 RxRing: 1024 x 64-bit slots ({56'd0, rx_byte[7:0]})
+    0x00008000 PcmRing: 32768 x 64-bit words (2 stereo 48 kHz frames/word:
+      {R1[15:0], L1[15:0], R0[15:0], L0[15:0]} little-endian)
+major: 1
+minor: 0
+constants:
+  - {name: FesPc386Mpu401Magic, value: 0x4d505531}
+  - {name: FesPc386Mpu401Version, value: 0x00010000}
+  - {name: FesPc386Mpu401WindowOffset, value: 0x02500000}
+  - {name: FesPc386Mpu401WindowBytes, value: 0x00080000}
+  - {name: FesPc386Mpu401ControlOffset, value: 0x00000000}
+  - {name: FesPc386Mpu401ControlBytes, value: 0x00001000}
+  - {name: FesPc386Mpu401HostCtlOffset, value: 0x0000}
+  - {name: FesPc386Mpu401HostTxConsumedOffset, value: 0x0008}
+  - {name: FesPc386Mpu401HostRxProducedOffset, value: 0x0010}
+  - {name: FesPc386Mpu401HostPcmProducedOffset, value: 0x0018}
+  - {name: FesPc386Mpu401CoreTxProducedOffset, value: 0x0040}
+  - {name: FesPc386Mpu401CoreRxConsumedOffset, value: 0x0048}
+  - {name: FesPc386Mpu401CorePcmConsumedOffset, value: 0x0050}
+  - {name: FesPc386Mpu401CoreStatusOffset, value: 0x0058}
+  - {name: FesPc386Mpu401HostCtlPcmEnableBit, value: 1}
+  - {name: FesPc386Mpu401HostCtlMidiEnableBit, value: 2}
+  - {name: FesPc386Mpu401CoreTxProducedUartModeBit, value: 1}
+  - {name: FesPc386Mpu401CoreStatusTxOverflowBit, value: 1}
+  - {name: FesPc386Mpu401CoreStatusPcmActiveBit, value: 2}
+  - {name: FesPc386Mpu401TxRingOffset, value: 0x00001000}
+  - {name: FesPc386Mpu401TxRingSlots, value: 2048}
+  - {name: FesPc386Mpu401TxRingBytes, value: 0x00004000}
+  - {name: FesPc386Mpu401RxRingOffset, value: 0x00005000}
+  - {name: FesPc386Mpu401RxRingSlots, value: 1024}
+  - {name: FesPc386Mpu401RxRingBytes, value: 0x00002000}
+  - {name: FesPc386Mpu401PcmRingOffset, value: 0x00008000}
+  - {name: FesPc386Mpu401PcmRingWords, value: 32768}
+  - {name: FesPc386Mpu401PcmRingBytes, value: 0x00040000}
+  - {name: FesPc386Mpu401PcmStartWatermarkWords, value: 64}

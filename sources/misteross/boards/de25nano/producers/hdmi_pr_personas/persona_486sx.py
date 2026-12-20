@@ -31,6 +31,7 @@ SPEC = {
     "core_id": "fes.pc386",
     "revision": "persona_486sx_b2",
     "entity": "hdmi_pr_realcore_slot_486sx",
+    "capture": "pc386-native",
 }
 SHELL_FILES = ("persona_486sx_wrapper.v", "persona_486sx_b2.sdc")
 
@@ -55,87 +56,12 @@ def source_roots() -> set[str]:
         "scripts/pc386_quartus.py",
         "scripts/yosys_netlist.py",
         "scripts/fit_i386_device.py",
-        "scripts/build_pc386_firmware.py",
+        "scripts/test_fes_i386_test386.py",
     }
     roots.update(pc386_quartus.MACHINE_SOURCES)
     roots.update(_common.repo_rel(path) for path in pc386_build.SOURCES)
+    roots.update(_common.repo_rel(path) for path in pc386_build.fes_bios_sources())
     return roots
-
-
-_PRESENTER_UPSTREAM_SHA256 = "aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3"
-_LOADED_REARM_CYCLES = 8
-_PRESENTER_LOADED = (
-    (b"    input wire pixel_clk, pixel_reset, timing_reset,\n",
-     b"    input wire pixel_clk, pixel_reset, timing_reset,\n"
-     b"    input wire suppress_ddr,\n"),
-    (b"            if (frame_setup) begin\n"
-     b"                showing <= frame_ok;\n"
-     b"                if (frame_ok) begin\n",
-     b"            if (frame_setup) begin\n"
-     b"                showing <= frame_ok && !suppress_ddr;\n"
-     b"                if (frame_ok && !suppress_ddr) begin\n"),
-    (b"            if (frame_setup) begin\n"
-     b"                ry <= 0; sy <= 0;\n"
-     b"                request_limit <= 10'd3;\n"
-     b"                request_toggle <= !request_toggle;\n"
-     b"            end else if (row_setup) begin\n",
-     b"            if (frame_setup) begin\n"
-     b"                ry <= 0; sy <= 0;\n"
-     b"                if (frame_ok && !suppress_ddr) begin\n"
-     b"                    request_limit <= 10'd3;\n"
-     b"                    request_toggle <= !request_toggle;\n"
-     b"                end\n"
-     b"            end else if (row_setup) begin\n"),
-    (b"    reg loaded_flag;",
-     b"    reg loaded_flag;\n    reg [2:0] loaded_report_gap;"),
-    (b"            loaded_flag <= 0;",
-     b"            loaded_report_gap <= 3'd0;\n            loaded_flag <= 0;"),
-    (b"            request_sync <= {request_sync[1:0], request_toggle};",
-     b"            if (loaded_report_gap != 0) loaded_report_gap <= loaded_report_gap - 3'd1;\n"
-     b"            request_sync <= {request_sync[1:0], request_toggle};"),
-    (b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read) begin",
-     b"            if (f_busy && f_received == f_beats && f_issued == f_beats && !ddr_read &&\n"
-     b"                loaded_report_gap == 0) begin\n"
-     + f"                loaded_report_gap <= 3'd{_LOADED_REARM_CYCLES - 1};".encode()),
-)
-_MACHINE_PRESENTER_SUPPRESS = (
-    b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
-    b"        .ddr_address(present_address),",
-    b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
-    b"        .suppress_ddr(suppress_presenter),\n"
-    b"        .ddr_address(present_address),",
-    1,
-)
-
-
-def _retarget_pr_machine(derive, source: bytes) -> bytes:
-    """Apply PR-shell pc386_machine derivations while preserving pc386_presenter for 720p60 output."""
-    result = source
-    for start, end, pinned, after in derive.MACHINE:
-        if result.count(start) != 1 or result.count(end) != 1:
-            raise ValueError("pc386 machine boundary changed")
-        first, last = result.index(start), result.index(end)
-        removed = result[first:last]
-        if first > last or derive.sha(removed) != pinned:
-            raise ValueError("pc386 machine block changed")
-        result = result[:first] + after + result[last:]
-    for before, after, count in (*derive.MACHINE_PAGED, *derive.MACHINE_EXTRA, _MACHINE_PRESENTER_SUPPRESS):
-        if result.count(before) != count:
-            raise ValueError(f"pc386 machine anchor changed: {before!r}")
-        result = result.replace(before, after)
-    return result
-
-
-def _retarget_presenter_loaded(derive, source: bytes) -> bytes:
-    """Hold the completed presenter fetch until its LOADED report and allow DDR suppression."""
-    if derive.sha(source) != _PRESENTER_UPSTREAM_SHA256:
-        raise ValueError("pc386 presenter upstream changed; review the LOADED re-arm")
-    result = source
-    for before, after in _PRESENTER_LOADED:
-        if result.count(before) != 1:
-            raise ValueError(f"pc386 presenter LOADED completion anchor changed: {before!r}")
-        result = result.replace(before, after)
-    return result
 
 
 def stage_sources(project: Path, output: Path) -> str:
@@ -146,11 +72,14 @@ def stage_sources(project: Path, output: Path) -> str:
     from scripts import yosys_netlist
     from scripts import fit_i386_device as fit
 
-    rom_hex = misteross_root / sealer.ROM_HEX
-    if not rom_hex.is_file():
-        subprocess.run([sys.executable, "scripts/build_pc386_firmware.py", "--download"],
+    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
+    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+
+    fes_rom_hex = misteross_root / pc386_bld.FES_BIOS_OUTPUT / pc386_bld.FES_BIOS_IMAGES["rom_hex"]
+    if not fes_rom_hex.is_file():
+        subprocess.run([sys.executable, pc386_bld.FES_BIOS_SOURCE + "build.py", "--rom", "--download"],
                        cwd=misteross_root, check=True)
-    sealer.check_rom(misteross_root)
+    rom_hex_bytes = pc386_bld.checked_fes_bios(misteross_root)
 
     cache_root = os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
     if not cache_root:
@@ -159,16 +88,8 @@ def stage_sources(project: Path, output: Path) -> str:
         misteross_root, cache_root=Path(cache_root), gpu_router="OFF", lock=sealer.LOCK
     )
 
-    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
-    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
     sources = {path: (ROOT / path).read_bytes() for path in pc386_bld.SOURCES}
     machine_files, _, _ = pc386_bld.elaboration(sources, model="486sx")
-    machine_files["pc386_machine.sv"] = _retarget_pr_machine(
-        derive, sources["sources/misteross/cores/fes-pc386/rtl/pc386_machine.sv"]
-    )
-    machine_files["pc386_presenter.sv"] = _retarget_presenter_loaded(
-        derive, (misteross_root / "cores/fes-pc386/rtl/pc386_presenter.sv").read_bytes()
-    )
 
     clk_hz = Fraction(100_000_000)
     params_100mhz = {}
@@ -189,6 +110,15 @@ def stage_sources(project: Path, output: Path) -> str:
     work = output / "yosys-486sx-work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
+    hex_file = work / pc386_bld.FES_BIOS_IMAGES["rom_hex"]
+    hex_file.write_bytes(rom_hex_bytes)
+    default = f'parameter ROM_HEX = "{sealer.ROM_HEX}"'.encode()
+    for reader in sealer.ROM_HEX_READERS:
+        name = Path(reader).name
+        reader_source = machine_files.get(name, (misteross_root / reader).read_bytes())
+        if reader_source.count(default) != 1:
+            raise ValueError(f"{reader} is missing the expected ROM_HEX default")
+        machine_files[name] = reader_source.replace(default, f'parameter ROM_HEX = "{hex_file.as_posix()}"'.encode())
     by_name = {Path(p).name: p for p in sealer.MACHINE_SOURCES}
     swap = {}
     added = []
@@ -240,15 +170,6 @@ def stage_sources(project: Path, output: Path) -> str:
         "persona_486sx_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_486sx/{v}')
-    for sync_pat in (
-        "machine_presenter_sequence_sync[*]",
-        "machine_presenter_request_sync[*]",
-        "machine_presenter_loaded_sync[*]",
-        "machine_pixel_reset_sync[*]",
-    ):
-        qsf_lines.append(
-            f'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "slot_inst|system|{sync_pat}"'
-        )
     qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|cpu_q16"')
     qsf_lines.append('set_global_assignment -name SDC_FILE fes_486sx/persona_486sx_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

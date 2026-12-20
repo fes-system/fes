@@ -49,6 +49,36 @@ void ExpectError(const std::string& text, ErrorCode code)
 	assert(Parse(text, &request).code == code);
 }
 
+void TestCaptureFrameProtocol()
+{
+	Request parsed;
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame"})", &parsed).ok());
+	assert(parsed.operation == Operation::capture_frame &&
+		parsed.capture_source == mister::FrameCaptureSource::auto_select);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"raw"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::raw);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"display"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::display);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"auto"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::auto_select);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","source":"menu"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","source":1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","extra":true})", ErrorCode::invalid_request);
+
+	Status current;
+	mister::daemon::FrameCaptureReply reply;
+	reply.source = "raw";
+	reply.capture_format = "fvi1";
+	reply.width = 320;
+	reply.height = 200;
+	reply.stride = 960;
+	reply.byte_count = 192000;
+	reply.sequence = 42;
+	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42})") != std::string::npos);
+}
+
 void TestNativeCaptureProtocol()
 {
 	const std::string id(64,'a'), package(64,'b'), ticket(64,'c');
@@ -474,6 +504,31 @@ void TestPc386CoreDataProtocol()
 	// A launch field only.
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game + ",\"floppies\":[" +
 		Floppy(1, 1474560, "") + "]}", &request).ok());
+
+	// load_library_core optional MIDI synth configuration.
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":true,\"soundfont_path\":\"/media/fat/fogcast/soundfonts/default.sf2\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled &&
+		request.midi.soundfont_path == "/media/fat/fogcast/soundfonts/default.sf2");
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(request.has_midi && !request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{\"soundfont_path\":\"\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	for (const std::string& bad : {
+		std::string("\"midi\":true"),
+		std::string("\"midi\":{\"enabled\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":\"relative.sf2\"}"),
+		std::string("\"midi\":{\"extra\":true}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"midi\":{\"enabled\":false}}", &request).ok());
 
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
@@ -2040,6 +2095,7 @@ int main(int argc, char** argv)
 {
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
+ TestCaptureFrameProtocol();
  TestCpuHdmiProtocolParsingAndEncoding();
  TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();

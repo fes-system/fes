@@ -1517,7 +1517,7 @@ entry to drain).
 
 ## Paging
 
-Phase 5's first slice ([#1548](https://github.com/DeanoC/fes/issues/1548)),
+Phase 5's first slice (archive DeanoC/fes#1548),
 the design's [Paging](../../../../docs/i386-cpu-design.md#paging): CR0.PG,
 CR3 and CR2, two-level 4 KiB paging without INVLPG, global or 4 MiB pages,
 as Bochs's `translate_linear_legacy` at CPU level 3.

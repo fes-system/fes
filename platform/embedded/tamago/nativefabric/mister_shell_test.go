@@ -492,7 +492,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	defer func() { _ = lease.Close(context.Background()) }()
 	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
 
-	// 1. Capabilities advertises de25-mister-shell-v1 + fes.mister-shell 1.3.
+	// 1. Capabilities advertises de25-mister-shell-v1 + fes.mister-shell at the generated minor.
 	capReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/v1/capabilities", nil)
 	capReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	capResp, err := httpCli.Do(capReq)
@@ -507,12 +507,12 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 	hasShellABI := false
 	for _, abi := range caps.ABIs {
-		if abi.ID == runtimeadmission.DE25MisterShellABIID && abi.Major == 1 && abi.Minor == 3 {
+		if abi.ID == runtimeadmission.DE25MisterShellABIID && abi.Major == 1 && abi.Minor == cg.FesMisterShellABIMinor {
 			hasShellABI = true
 		}
 	}
 	if !hasShellABI {
-		t.Fatalf("missing fes.mister-shell 1.3 in ABIs: %+v", caps.ABIs)
+		t.Fatalf("missing fes.mister-shell 1.%d in ABIs: %+v", cg.FesMisterShellABIMinor, caps.ABIs)
 	}
 
 	// 2. InspectCore + LoadCore for fes.mister-shell 1.3 mister.nes.

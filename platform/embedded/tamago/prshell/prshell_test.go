@@ -22,6 +22,7 @@ import (
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type fakePrIO struct {
@@ -1711,4 +1712,364 @@ func TestSessionInputRoutingAndNeutralize(t *testing.T) {
 			t.Fatalf("simple-computer neutral[%d]=%v", i, ex)
 		}
 	}
+}
+
+func TestBundleManifestCaptureValidation(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateManifestPersona := func(members map[string][]byte, id string, key string, val any) {
+		t.Helper()
+		var man map[string]any
+		if err := json.Unmarshal(members["manifest.json"], &man); err != nil {
+			t.Fatal(err)
+		}
+		personas := man["personas"].([]any)
+		for _, entry := range personas {
+			m := entry.(map[string]any)
+			if m["id"] == id {
+				m[key] = val
+			}
+		}
+		delete(man, "package_id")
+		rawNoPkg, _ := json.Marshal(man)
+		mv, err := parseStrictJSONObject(rawNoPkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mc, err := canonicalJSON(mv, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		man["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+		manRaw, _ := json.Marshal(man)
+		members["manifest.json"] = manRaw
+		delete(members, "manifest.sig")
+		delete(members, "signature.json")
+	}
+	verifyMembers := func(members map[string][]byte) (*Bundle, error) {
+		digests := make(map[string]memberDigest, len(members))
+		for k, v := range members {
+			digests[k] = memberDigest{
+				size:   uint64(len(v)),
+				sha256: sha256Hex(v),
+				data:   v,
+			}
+		}
+		return verifyMemberMap(digests, VerifyOptions{}, "test", true)
+	}
+
+	// Valid de25-native and pc386-native capture fields.
+	members := makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", "de25-native")
+	updateManifestPersona(members, "486sx", "capture", "pc386-native")
+	bundle, err := verifyMembers(members)
+	if err != nil {
+		t.Fatalf("expected valid capture manifest, got: %v", err)
+	}
+	zx, ok := bundle.FindPersona("zx81")
+	if !ok || zx.Capture != "de25-native" {
+		t.Fatalf("zx81 capture = %q (ok=%t), want de25-native", zx.Capture, ok)
+	}
+	sx, ok := bundle.FindPersona("486sx")
+	if !ok || sx.Capture != "pc386-native" {
+		t.Fatalf("486sx capture = %q (ok=%t), want pc386-native", sx.Capture, ok)
+	}
+
+	// Unknown capture value rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", "bogus")
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for bogus capture, got %v", err)
+	}
+
+	// Non-string capture value rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", 123)
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for non-string capture, got %v", err)
+	}
+
+	// Idle persona declaring capture rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "idle", "capture", "de25-native")
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for idle capture, got %v", err)
+	}
+}
+
+func TestDiscoverPersonaCaptureAcrossABIs(t *testing.T) {
+	ctx := context.Background()
+	hasIface := func(ifaces []corepackage.Interface, id string, maj, min int64, req bool) bool {
+		for _, it := range ifaces {
+			if it.ID == id && it.Major == maj && it.Minor == min && it.Required == req {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name      string
+		abiTag    uint16
+		caps      uint32
+		capture   string
+		window    bool
+		wantErr   bool
+		wantCapID string
+		wantDDR   bool
+	}{
+		{
+			name:      "computer de25-native",
+			abiTag:    uint16(cg.FesComputerABITag),
+			caps:      cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "computer pc386-native",
+			abiTag:    uint16(cg.FesComputerABITag),
+			caps:      cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine,
+			capture:   "pc386-native",
+			window:    true,
+			wantCapID: "fes.capture.pc386-native",
+			wantDDR:   true,
+		},
+		{
+			name:    "computer pc386-native missing machine cap",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityMemoryHpsDdr,
+			capture: "pc386-native",
+			window:  true,
+			wantErr: true,
+		},
+		{
+			name:    "computer capture without window open",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityMemoryHpsDdr,
+			capture: "de25-native",
+			window:  false,
+			wantErr: true,
+		},
+		{
+			name:    "computer capture missing hps-ddr cap",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityKeyboardHid,
+			capture: "de25-native",
+			window:  true,
+			wantErr: true,
+		},
+		{
+			name:      "application de25-native",
+			abiTag:    uint16(rag.FesApplicationABITag),
+			caps:      rag.FesApplicationCapabilityMemoryHpsDdr | rag.FesApplicationCapabilityGamepad,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "simple-computer de25-native",
+			abiTag:    uint16(rag.FesSimpleComputerABITag),
+			caps:      rag.FesSimpleComputerCapabilityMemoryHpsDdr | rag.FesSimpleComputerCapabilityKeyboard,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "simple-game de25-native synthesizes hps-ddr",
+			abiTag:    uint16(rag.FesGpABITag),
+			caps:      rag.FesGpCapabilityGamepad,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:    "legacy computer omits capture and session-display",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid,
+			capture: "",
+			window:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Persona{
+				ID:         "core",
+				CoreID:     "fes.zx81",
+				File:       "persona_core.rbf",
+				SHA256:     strings.Repeat("1", 64),
+				Size:       16,
+				HardwareID: 0xc0030002,
+				Capture:    tc.capture,
+			}
+			pr := newFakePrIO(hex32(p.HardwareID))
+			pr.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusRunning
+			io := &fakeBridgeIO{
+				pr:      pr,
+				gpi:     cg.FesComputerSignature,
+				abiTag:  tc.abiTag,
+				caps:    tc.caps,
+				persona: p.HardwareID,
+			}
+			gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			desc, _, err := DiscoverPersona(ctx, gp, p, tc.window)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DiscoverPersona: %v", err)
+			}
+			if tc.capture == "" {
+				if DescriptorHasRawCapture(desc) {
+					t.Fatalf("unexpected raw capture on legacy descriptor: %+v", desc.Interfaces)
+				}
+				if hasIface(desc.Interfaces, "fes.video.session-display", 1, 0, true) {
+					t.Fatalf("unexpected session-display on legacy descriptor: %+v", desc.Interfaces)
+				}
+				return
+			}
+			if !DescriptorHasRawCapture(desc) {
+				t.Fatalf("DescriptorHasRawCapture=false, interfaces=%+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, tc.wantCapID, 1, 0, false) {
+				t.Fatalf("missing %s in %+v", tc.wantCapID, desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.fabric.de25-hps-window", 1, 0, true) {
+				t.Fatalf("missing fes.fabric.de25-hps-window in %+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.fabric.de25-scanout", 1, 3, true) {
+				t.Fatalf("missing fes.fabric.de25-scanout 1.3 in %+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.video.session-display", 1, 0, true) {
+				t.Fatalf("missing fes.video.session-display in %+v", desc.Interfaces)
+			}
+			if tc.wantDDR && !hasIface(desc.Interfaces, "fes.memory.hps-ddr", 1, 0, true) {
+				t.Fatalf("missing fes.memory.hps-ddr in %+v", desc.Interfaces)
+			}
+		})
+	}
+}
+
+func TestSwitchPersonaAutoOpensWindowForCaptureAndExposesBackends(t *testing.T) {
+	ctx := context.Background()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := makeSyntheticBundleMembers(t, priv)
+	var man map[string]any
+	if err := json.Unmarshal(members["manifest.json"], &man); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range man["personas"].([]any) {
+		m := entry.(map[string]any)
+		if m["id"] == "zx81" {
+			m["capture"] = "de25-native"
+		}
+	}
+	delete(man, "package_id")
+	rawNoPkg, _ := json.Marshal(man)
+	mv, err := parseStrictJSONObject(rawNoPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc, err := canonicalJSON(mv, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+	manRaw, _ := json.Marshal(man)
+	members["manifest.json"] = manRaw
+	delete(members, "manifest.sig")
+	delete(members, "signature.json")
+
+	digests := make(map[string]memberDigest, len(members))
+	for k, v := range members {
+		digests[k] = memberDigest{size: uint64(len(v)), sha256: sha256Hex(v), data: v}
+	}
+	bundle, err := verifyMemberMap(digests, VerifyOptions{}, "test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prIO := newFakePrIO(bundle.ControlBuildID)
+	prCtrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bIO := &fakeBridgeIO{
+		pr:      prIO,
+		gpi:     cg.FesComputerSignature,
+		persona: 0xc0030002,
+		caps:    cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid,
+	}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: bIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := &fakeSessionHardware{pr: prIO, bridge: bIO}
+	sess, err := NewSession(SessionConfig{
+		FPGA:      hw,
+		PRControl: prCtrl,
+		Scanout:   hw,
+		HPSWindow: hw,
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Start(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := sess.CpuHdmiBackends(); ok {
+		t.Fatal("CpuHdmiBackends must be false while idle")
+	}
+	// Pass requiresHPSWindow=false; Target.Capture="de25-native" must auto-open it.
+	// Override caps after ProgramPersona runs via a small wrapper? Instead check
+	// via hw directly using a capture-aware fake FPGA below.
+	hw.bridge.persona = 0xc0030002
+	var capFPGA captureFakeFPGA
+	capFPGA.fakeSessionHardware = hw
+	sess.fpga = &capFPGA
+	st, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, nil)
+	if err != nil {
+		t.Fatalf("SwitchPersonaWithFirmware(zx81): %v", err)
+	}
+	if !st.WindowOpen || !hw.IsOpen() {
+		t.Fatalf("expected HPS window auto-opened for capture persona, st=%+v winOpen=%t", st, hw.IsOpen())
+	}
+	gotScan, gotWin, ok := sess.CpuHdmiBackends()
+	if !ok || gotScan != hw || gotWin != hw {
+		t.Fatalf("CpuHdmiBackends = (%v, %v, %t)", gotScan, gotWin, ok)
+	}
+	if _, err := sess.StopToIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := sess.CpuHdmiBackends(); ok {
+		t.Fatal("CpuHdmiBackends must be false after StopToIdle")
+	}
+}
+
+type captureFakeFPGA struct {
+	*fakeSessionHardware
+}
+
+func (c *captureFakeFPGA) ProgramPersona(_ context.Context, p Persona) error {
+	c.partialLoads++
+	c.bridge.persona = p.HardwareID
+	c.bridge.caps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid
+	return nil
 }

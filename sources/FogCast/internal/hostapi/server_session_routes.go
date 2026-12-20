@@ -148,6 +148,7 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 	registerDevelopmentMediaRoute(mux, session)
 	registerLiveMediaSessionRoutes(mux, session)
 	registerSessionDisplayRoute(mux, session)
+	registerDisplayFrameRoutes(mux, service)
 	registerCpuHdmiRoute(mux, session)
 	registerHdmiPrShellRoute(mux, service, session)
 	registerCartridgeSessionRoute(mux, session)

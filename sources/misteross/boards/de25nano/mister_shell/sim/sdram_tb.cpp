@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.3 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.5 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it

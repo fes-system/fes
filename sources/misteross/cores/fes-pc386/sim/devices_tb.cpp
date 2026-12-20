@@ -1788,6 +1788,48 @@ void uart(Bench &b) {
     b.in(RBR);
 }
 
+void mpu401(Bench &b) {
+    // Ports 330h (data) and 331h (status/command), AT IRQ 2/9 (slave IR1 -> vector 71h).
+    const uint16_t DATA = 0x330, CMD = 0x331;
+    b.top.mpu_tx_pop = 0;
+    b.top.mpu_rx_push = 0;
+    b.top.mpu_rx_data = 0;
+
+    pic_init(b);
+    b.out(0x21, 0xfb);  // unmask cascade IR2 only
+    b.out(0xa1, 0xfd);  // unmask slave IR1 (IRQ 9) only
+
+    // Reset (FFh) in command mode queues FEh ACK and raises IRQ 9 -> vector 71h.
+    b.out(CMD, 0xff);
+    b.run(4);
+    bool intr_before = b.top.intr;
+    uint8_t vec = intr_before ? b.inta() : 0x00;
+    uint8_t status_ack = b.in(CMD);
+    uint8_t ack_ff = b.in(DATA);
+    b.out(0xa0, 0x20);
+    b.out(0x20, 0x20);
+    check("MPU-401 reset FFh returns FEh ACK and raises PIC IRQ 9 (vector 71h)",
+          intr_before && vec == 0x71 && (status_ack & 0x80) == 0 && ack_ff == 0xfe,
+          hex(vec) + " " + hex(status_ack) + " " + hex(ack_ff));
+
+    // Enter UART mode (3Fh) -> FEh ACK; write data byte to 330h -> mpu_tx_valid with exact byte.
+    b.out(CMD, 0x3f);
+    uint8_t ack_3f = b.in(DATA);
+    b.out(DATA, 0x90);
+    b.run(2);
+    bool tx_ok = b.top.mpu_tx_valid && b.top.mpu_tx_data == 0x90 && b.top.mpu_uart_mode;
+    b.top.mpu_tx_pop = 1;
+    b.run(1);
+    b.top.mpu_tx_pop = 0;
+    check("MPU-401 UART mode 3Fh ACKs FEh and TX data 90h appears on bridge",
+          ack_3f == 0xfe && tx_ok && !b.top.mpu_tx_valid,
+          hex(ack_3f) + " " + hex(b.top.mpu_tx_data));
+
+    // Return to command mode so bench leaves device idle.
+    b.out(CMD, 0xff);
+    b.run(2);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1806,6 +1848,7 @@ int main(int argc, char **argv) {
         gameport(b);
         atapi(b);
         uart(b);
+        mpu401(b);
     }
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

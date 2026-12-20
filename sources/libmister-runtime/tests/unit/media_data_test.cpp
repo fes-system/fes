@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/media_data.hpp"
+#include "native/mister_psx.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/sha256.hpp"
 #include "daemon/json.hpp"
@@ -280,6 +281,23 @@ int main()
     assert(DecodeMediaData(backup, cartridge.identity, &restored).ok());
     assert(restored.bytes == cartridge.bytes && restored.layout == cartridge.layout);
     assert(!DecodeMediaData(backup, nes, &restored).ok());
+    cartridge.bytes.pop_back();
+    assert(!EncodeMediaData(cartridge, &backup).ok());
+    const auto pce = cartridge.identity;
+    // The PSX memory card: 128 KiB, bound to the core, game and disc.
+    cartridge.identity.core_id = "mister.psx";
+    cartridge.layout = MediaDataLayout::psx_memcard;
+    cartridge.bytes.assign(kPsxMemcardBytes, 0);
+    cartridge.bytes[0] = 'M';
+    cartridge.bytes.back() = 0x5a;
+    assert(EncodeMediaData(cartridge, &backup).ok());
+    assert(std::string(backup.begin(), backup.begin() + 8) == "FESPSMC1");
+    assert(DecodeMediaData(backup, cartridge.identity, &restored).ok());
+    assert(restored.bytes == cartridge.bytes && restored.layout == MediaDataLayout::psx_memcard);
+    assert(!DecodeMediaData(backup, pce, &restored).ok());
+    cartridge.layout = MediaDataLayout::atari_st;
+    assert(EncodeMediaData(cartridge, &backup).code == ErrorCode::incompatible_data);
+    cartridge.layout = MediaDataLayout::psx_memcard;
     cartridge.bytes.pop_back();
     assert(!EncodeMediaData(cartridge, &backup).ok());
 

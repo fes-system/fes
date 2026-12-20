@@ -48,7 +48,7 @@ func tamagoDescriptor() OSImageDescriptor {
 	fit := strings.Repeat("c", 64)
 	return OSImageDescriptor{
 		Format: OSImageDescriptorFormat, FormatVersion: "1.0",
-		Platform: "de25-nano.tamago", Board: "de25-nano", OS: OSTamaGo,
+		Platform: "de25-nano.fesos", Board: "de25-nano", OS: OSTamaGo,
 		Version: "2026.12.15-1", FESRevision: testRev,
 		Payload:  OSImagePayload{Kind: PayloadDualBootFIT, URL: "blobs/sha256/cc/" + fit + ".itb", SHA256: fit, Size: 9 << 20},
 		Requires: OSImageRequires{DualBootABI: DualBootABIV1},
@@ -107,7 +107,7 @@ func TestOSImageDescriptorRefusesInconsistentRecords(t *testing.T) {
 		"linux on tamago":   func(d *OSImageDescriptor) { d.Linux = linuxDescriptor(t).Linux },
 		"rootfs on tamago":  func(d *OSImageDescriptor) { d.Payload.Kind = PayloadApplianceRootfs },
 		"unknown os":        func(d *OSImageDescriptor) { d.OS, d.Platform = "zephyr", "de25-nano.zephyr" },
-		"dotted board name": func(d *OSImageDescriptor) { d.Board, d.Platform = "de25.nano", "de25.nano.tamago" },
+		"dotted board name": func(d *OSImageDescriptor) { d.Board, d.Platform = "de25.nano", "de25.nano.fesos" },
 	}
 	for name, mutate := range tamago {
 		d := tamagoDescriptor()
@@ -165,7 +165,7 @@ func TestFetchOSImageIntoMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	dsum := sha256.Sum256(raw)
-	entry := OSImageV2{ID: "de25-nano.tamago-1", Version: d.Version, Platform: d.Platform, PublishedAt: "2026-12-15T00:00:00Z",
+	entry := OSImageV2{ID: "de25-nano.fesos-1", Version: d.Version, Platform: d.Platform, PublishedAt: "2026-12-15T00:00:00Z",
 		URL: "blobs/d.json", SHA256: hex.EncodeToString(dsum[:]), Size: int64(len(raw))}
 	payload := fit
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +203,7 @@ func TestFetchOSImageIntoMemory(t *testing.T) {
 	}
 
 	older := entry
-	older.ID, older.PublishedAt = "de25-nano.tamago-0", "2026-12-01T00:00:00Z"
+	older.ID, older.PublishedAt = "de25-nano.fesos-0", "2026-12-01T00:00:00Z"
 	other := entry
 	other.Platform = "de10-nano.linux"
 	list := OSImagesFor(IndexV2{OSImages: []OSImageV2{older, other, entry}}, d.Platform)

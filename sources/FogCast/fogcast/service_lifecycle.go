@@ -235,6 +235,10 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		kitHost:                  config.CorePackages.Kit,
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
+		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
+		psxBIOS:                  config.Firmware.PsxBIOS,
+		midiEnabled:              config.Midi.Enabled,
+		midiSoundFont:            config.Midi.SoundFont,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {

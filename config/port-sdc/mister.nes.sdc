@@ -15,13 +15,15 @@ set_multicycle_path -from $nes_sdram -to $nes_clk -start -hold 1
 set_multicycle_path -from $nes_clk -to $nes_sdram -setup 2
 set_multicycle_path -from $nes_clk -to $nes_sdram -hold 1
 
-# The SDRAM controller's reset: the PLL lock enters clk through init_sync,
-# whose first register is the synchroniser's (the fork's rtl/sdram.sv). The
-# backslashes keep Tcl from reading [0] as a command; the name pattern gets
-# the bus index as written.
+# The SDRAM controller's reset: init is !locked, and the shell's locked_sync
+# already registers the PLL lock in outclk_0, which is clk85, the controller's
+# clock. Its asynchronous drop on lock loss is the shell's own cut (the
+# locked_sync clears). So the path into the fork's init_sync is a same-clock
+# path and is timed, not cut: a cut there is Design Assistant's CDC-50101
+# (intra-clock false path synchroniser). The backslashes keep Tcl from reading
+# [0] as a command; the name pattern gets the bus index as written.
 set nes_init_sync [get_registers -nowarn "${base}|emu|sdram|init_sync\[0\]"]
 if {[get_collection_size $nes_init_sync] != 1} {error "mister.nes SDRAM init synchroniser changed"}
-set_false_path -to $nes_init_sync
 
 # The PAL switch: cfg_block samples effective_sys_type (clk) on CLK_50M into
 # pald, then pald2, before it drives pll_cfg; pald is the synchroniser's first

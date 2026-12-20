@@ -1230,7 +1230,9 @@ FES_Z80_NMOS_RTL := cores/fes-common/rtl/z80/fes_z80_alu.sv \
 	cores/fes-common/rtl/z80/fes_z80_engine.sv cores/fes-common/rtl/z80/fes_z80_bus.sv \
 	cores/fes-common/rtl/z80/fes_z80_nmos.sv
 
-include cores/fes-spectrum/core.mk
+# Native core families' targets (ADR 0013): in-tree or assembled by
+# scripts/native_core.py from a family repository's fes/core.mk.
+include $(sort $(wildcard cores/*/core.mk))
 
 C64_SID_AUDIO_SOURCES := cores/fes-c64/rtl/c64_sid_8580_lookup.sv cores/fes-c64/rtl/c64_sid_8580_audio.sv cores/fes-c64/rtl/c64_sid_svf.sv cores/fes-c64/rtl/c64_sid_filter_rom.sv cores/fes-c64/rtl/c64_sid_filter_table.sv cores/fes-c64/rtl/c64_sid_vcr_shared.sv cores/fes-c64/rtl/c64_sid_integrator.sv cores/fes-c64/rtl/c64_sid_filter.sv cores/fes-c64/rtl/c64_sid_output_filter.sv cores/fes-c64/rtl/c64_sid_dac.sv cores/fes-c64/rtl/c64_sid_audio.sv
 C64_DIAGNOSTIC := build/diagnostics/fes-c64

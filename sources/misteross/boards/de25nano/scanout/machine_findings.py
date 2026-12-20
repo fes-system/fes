@@ -145,9 +145,9 @@ def port_bases(core_id):
     result, names = [], set()
     for item in data.get('basis', []):
         fields = {'rule', 'name', 'count', 'match', 'qualifier'}
-        require(isinstance(item, dict) and (set(item) == fields or
+        require(isinstance(item, dict) and (set(item) - {'minimum'} == fields or
                                             (set(item) == fields - {'count'} and item.get('rule') in UNCOUNTED)),
-                core_id + ' basis fields are rule, name, count, match and qualifier')
+                core_id + ' basis fields are rule, name, count, match and qualifier (and minimum)')
         require(isinstance(item['rule'], str) and re.fullmatch(r'[A-Z]+-\d+', item['rule']) is not None,
                 core_id + ' basis rule')
         require(isinstance(item['name'], str) and re.fullmatch(r'[a-z0-9][a-z0-9-]*', item['name']) is not None and
@@ -155,12 +155,18 @@ def port_bases(core_id):
         names.add(item['name'])
         require('count' not in item or (type(item['count']) is int and item['count'] > 0),
                 core_id + ' basis count is exact and positive')
+        # As in the shell's table: a crossing some fits report and others do
+        # not (a bounded bus Quartus forms in one fit and not the next) may
+        # name the fewest rows it covers. It never covers more than its count.
+        require('minimum' not in item or (type(item['minimum']) is int and 0 < item['minimum'] < item['count']),
+                core_id + ' basis minimum is positive and below its count')
         require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
         require(isinstance(item['match'], dict) and item['match'] and
                 all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),
                 core_id + ' basis match maps column numbers to patterns')
         inside = {int(k) for k, v in item['match'].items() if v.startswith(EMU_TOKEN)}
-        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item.get('count'), 'sdc': (),
+        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item.get('count'),
+                       **({'minimum': item['minimum']} if 'minimum' in item else {}), 'sdc': (),
                        'qualifier': item['qualifier'], 'emu_columns': inside,
                        'match': {int(k): (emu + v[len(EMU_TOKEN):] if v.startswith(EMU_TOKEN) else v)
                                  for k, v in item['match'].items()}})

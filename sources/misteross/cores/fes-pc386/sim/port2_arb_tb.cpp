@@ -73,6 +73,8 @@ int main(int argc, char **argv) {
     top.fdc_read = 0; top.fdc_write = 0; top.fdc_byteenable = 0xff; top.fdc_writedata = 0;
     top.atapi_read = 0; top.atapi_write = 0; top.atapi_byteenable = 0xff; top.atapi_writedata = 0;
     top.cdda_read = 0; top.cdda_write = 0; top.cdda_byteenable = 0xff; top.cdda_writedata = 0;
+    top.mpu_read = 0; top.mpu_write = 0; top.mpu_address = 0; top.mpu_burstcount = 1;
+    top.mpu_byteenable = 0xff; top.mpu_writedata = 0;
     top.waitrequest = 0; top.readdatavalid = 0;
 
     for (int i = 0; i < 8; ++i) {

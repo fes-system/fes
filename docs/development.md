@@ -447,7 +447,7 @@ One lease holder owns the kit for the duration of a test. The lease is sufficien
 for ordinary diagnostics; coordinate disruptive deployment, service replacement
 or reboot separately.
 
-Route DE25 package, runtime, board, image and TamaGo changes to any DE25 kit
+Route DE25 package, runtime, board, image and FesOS changes to any DE25 kit
 using the [DE25 kit HIL guide](de25-kit-hil.md). Video jobs default to CBL.
 Route DE10 paths to any DE10 kit. DE25 remains Quartus Pro 26.3 only, running on either
 Powerboat or `fes-build-3090` under the shared

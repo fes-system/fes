@@ -241,6 +241,7 @@ new_frames = old_frames + """
         deadline = ramtest_deadline
         identity, end_identity = None, None
         stable, count, running_seen, continuity = 0, 0, False, False
+        last_detail, settled = "", 0
         observations = []
         def observe_ramtest(frame):
             bs = subprocess.run([sys.executable, tool, "--core", core_id, str(frame)],
@@ -260,6 +261,8 @@ new_frames = old_frames + """
             advance = ramtest_helpers["ramtest_transition"]
             session_bound = ramtest_helpers["ramtest_session_bound"]
             session_identity = ramtest_helpers["ramtest_session_identity"]
+            settle = ramtest_helpers["ramtest_settled"]
+            settled_frames = ramtest_helpers["RAMTEST_SETTLED_FRAMES"]
             identity = session_identity(ss)
             initial_after = req("/api/v1/session", "ramtest-session-initial-after")
             continuity = session_bound(ss, initial_after, game, pid, TARGET, os.environ.get("C_TARGET_ID", ""))
@@ -272,7 +275,10 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0, detail)
-            while continuity and time.monotonic() < deadline and stable < 2:
+                last_detail, settled = settle(last_detail, settled, detail)
+            # Stop once two passing frames follow RUNNING, or once the tester's
+            # result has settled (it has finished; waiting changes nothing).
+            while continuity and time.monotonic() < deadline and stable < 2 and settled < settled_frames:
                 name = f"ramtest-{count:03d}"
                 count += 1
                 before_frame = req("/api/v1/session", name + "-session-before")
@@ -293,6 +299,7 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0 and time.monotonic() < deadline, detail)
+                last_detail, settled = settle(last_detail, settled, detail)
         end = req("/api/v1/session", "ramtest-session-after")
         if tool and os.path.isfile(tool):
             end_identity = session_identity(end)
@@ -300,10 +307,19 @@ new_frames = old_frames + """
                      time.monotonic() < deadline)
         (OUT / "ramtest-screen.json").write_text(json.dumps({"observations": observations,
             "identity": identity, "final_identity": end_identity, "running_seen": running_seen,
-            "stable_pass": stable >= 2, "bound": bound}, indent=2))
-        check("ramtest_sdram", bound and running_seen and stable >= 2,
-              "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested" if bound and running_seen and stable >= 2
-              else "no bound RUNNING to stable PASS transition before deadline")
+            "stable_pass": stable >= 2, "bound": bound, "settled": settled >= settled_frames,
+            "final_detail": last_detail}, indent=2))
+        passed = bound and running_seen and stable >= 2
+        if passed:
+            why = "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested"
+        elif settled >= settled_frames and not running_seen:
+            why = ("tester finished before the first captured frame (no RUNNING seen), so the result is "
+                   "not proven to be this launch's; final screen: " + last_detail)
+        elif settled >= settled_frames:
+            why = "tester finished without two PASS frames; final screen: " + last_detail
+        else:
+            why = "no bound RUNNING to stable PASS transition before deadline"
+        check("ramtest_sdram", passed, why)
     elif tool and os.path.isfile(tool):
         frames = [str(FR / (n + ".png")) for n in ("10-core", "11-core") if (FR / (n + ".png")).is_file()]
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *frames], capture_output=True, text=True, timeout=180)
@@ -321,9 +337,12 @@ new_video = """
     # covers are recorded as pending rather than passed.
     tool = os.environ.get("C_CONFORMANCE_TOOL", "")
     if tool and os.path.isfile(tool):
-        cf = subprocess.run([sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
+        cf_cmd = [sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
             "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
-            "--kit", os.environ["C_KIT"], "--package-id", str(pid)],
+            "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
+        if os.environ.get("C_SKIP_HDMI_AUDIO") == "1":
+            cf_cmd.append("--skip-hdmi-audio")
+        cf = subprocess.run(cf_cmd,
             capture_output=True, text=True, timeout=1200)
         (OUT / "conformance.log").write_text(cf.stdout + cf.stderr)
         if cf.returncode != 3:
@@ -343,6 +362,53 @@ new_video = """
         check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")"""
 if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
+http_grab_wrapper = """
+_fes_orig_grab = grab
+def grab(name, attempts=1, settle_bad_shas=None):
+    if not str(VID).startswith(("http://", "https://")):
+        return _fes_orig_grab(name, attempts=attempts, settle_bad_shas=settle_bad_shas)
+    import hashlib, struct, urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    png_path = FR / (name + ".png")
+    last = None
+    for attempt in range(max(1, attempts)):
+        try:
+            with opener.open(urllib.request.Request(VID), timeout=15) as resp:
+                data = resp.read(16 * 1024 * 1024)
+            if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n" or data[12:16] != b"IHDR":
+                raise ValueError("invalid PNG response")
+            w, h = struct.unpack(">II", data[16:24])
+            png_path.write_bytes(data)
+            raw = subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(png_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=15).stdout
+            if w <= 0 or h <= 0 or len(raw) < w * h * 3:
+                raise ValueError("short RGB frame")
+            bright = 0
+            total = 0
+            for i in range(0, w * h * 3, 12):
+                total += 1
+                if raw[i] + raw[i + 1] + raw[i + 2] > 90:
+                    bright += 1
+            x0, x1 = w // 4, (w * 3) // 4
+            y0, y1 = h // 4, (h * 3) // 4
+            hsh = hashlib.sha256()
+            for y in range(y0, y1):
+                row_start = (y * w + x0) * 3
+                hsh.update(raw[row_start:(y * w + x1) * 3])
+            last = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                    "bright_frac": (bright / total) if total else 0.0}
+            if not settle_bad_shas or last["center_sha"] not in settle_bad_shas:
+                return last
+        except Exception:
+            pass
+        if attempt + 1 < attempts:
+            time.sleep(1.5)
+    return last
+"""
+anchor_run = "\ndef run("
+if anchor_run in s:
+    s = s.replace(anchor_run, "\n" + http_grab_wrapper + anchor_run, 1)
 compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
@@ -792,30 +858,56 @@ for i in "${!PKGS[@]}"; do
       C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
-  elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
-    if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
-      CBL_SSH=$TMPDIR_PATH/cbl-ssh
-      printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
-      chmod 700 "$CBL_SSH"
-      OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
-        "$COMPANION_CHECKER" --package "$PKG" \
-        --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
-        --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
-      SMOKE_RC=$?
-      if [ -f "$OUT/private-wfw/result.json" ]; then
-        cp "$OUT/private-wfw/result.json" "$OUT/result.json"
+  else
+    EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
+    case "$EFFECTIVE_VIDEO_MODE" in
+      network)
+        USE_NETWORK_VIDEO=1
+        ;;
+      hdmi)
+        USE_NETWORK_VIDEO=0
+        ;;
+      *)
+        USE_NETWORK_VIDEO=0
+        ;;
+    esac
+    if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then
+      USE_NETWORK_VIDEO=0
+    fi
+    if [ "$USE_NETWORK_VIDEO" = 1 ]; then
+      SMOKE_VIDEO="http://$API/api/v1/session/frame?source=auto&format=png"
+      SKIP_HDMI_AUDIO=1
+    else
+      SMOKE_VIDEO="/dev/v4l/by-id/fes-ms2109-hil"
+      SKIP_HDMI_AUDIO=0
+    fi
+    if [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
+      if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
+        CBL_SSH=$TMPDIR_PATH/cbl-ssh
+        printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
+        chmod 700 "$CBL_SSH"
+        OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
+          "$COMPANION_CHECKER" --package "$PKG" \
+          --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
+          --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
+        SMOKE_RC=$?
+        if [ -f "$OUT/private-wfw/result.json" ]; then
+          cp "$OUT/private-wfw/result.json" "$OUT/result.json"
+        fi
+      else
+        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+          --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
+          --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
+          --video "$SMOKE_VIDEO" \
+          $([ "$SKIP_HDMI_AUDIO" = 1 ] && printf -- '--no-hdmi-audio') \
+          $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
+        SMOKE_RC=$?
       fi
     else
-      OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
-        --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-        --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
-        $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
+      C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+        timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi
-  else
-    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
-      timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
-    SMOKE_RC=$?
   fi
   set -e
   [ "$SMOKE_RC" -eq 0 ] || { fail "$SLUG package lifecycle smoke rc=$SMOKE_RC"; ALL_PASS=0; }

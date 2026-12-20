@@ -14,7 +14,7 @@ and DE25-Nano (Agilex 5 GIC-600).
 - **Direct hardware access:** fixed `[640]func()` handler table indexed by
   `INTID`, direct MMIO helpers, and named board IRQ constants (`board/de25nano`
   and `board/qemuvirt`). No ITS/LPIs, IRQ domains, or capability layers.
-- **TamaGo vector integration:** TamaGo's `arm64.CPU.Init()` installs `VBAR_EL1`
+- **FesOS vector integration:** TamaGo's `arm64.CPU.Init()` installs `VBAR_EL1`
   jump trampolines; `InitCPU` and `(*Controller).Serve` patch the EL1t/EL1h
   IRQ/FIQ slots to `handleIRQ` (which switches to a dedicated 4 KiB static
   stack via `TPIDR_EL1` instead of writing below the interrupted goroutine's

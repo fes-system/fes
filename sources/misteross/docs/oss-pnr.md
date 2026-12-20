@@ -232,7 +232,7 @@ with strobes low, then pulse. Do not apply `0x13579BDF` (it is an I/O write
 to xxDF). This is a development-RBF diagnostic, not image acceptance, and it
 does not seal `fes.zx81`.
 
-## First-pass route ladders are a stopgap (DeanoC/fes#436)
+## First-pass route ladders are a stopgap (archive DeanoC/fes#436)
 
 Each package's functional key covers the `scripts/` source closure. Its 128-bit
 `BUILD_ID` is chparam'd into the netlist, so an unrelated script edit changes
@@ -248,4 +248,4 @@ passes the producer's full timing, resource, and package evidence checks.
 The bounded ladders are a stopgap. Timing closure margin is tracked in
 [DeanoC/nextpnr#112](https://github.com/DeanoC/nextpnr/issues/112); narrowing
 the functional source closure is tracked in
-[DeanoC/fes#447](https://github.com/DeanoC/fes/issues/447).
+archive DeanoC/fes#447.
