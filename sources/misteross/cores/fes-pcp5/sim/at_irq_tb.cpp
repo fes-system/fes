@@ -1708,7 +1708,7 @@ void put_code(Guest& m, unsigned address, const std::vector<uint8_t>& code) {
 // 7080h; results go to 7090h and up.
 struct X87Step { std::vector<uint8_t> code; unsigned clocks; const char *name; };
 struct X87Run { std::vector<unsigned> clocks; std::array<unsigned,13> stored; unsigned eax; };
-X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
+X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080, void (*setup)(Guest&)=nullptr) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000;
@@ -1726,6 +1726,7 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
     memcpy(&bits,&a,4); m.put_dword(operands,bits);
     memcpy(&bits,&b,4); m.put_dword(operands+4,bits);
     memcpy(&wide,&c,8); m.put_dword(operands+8,uint32_t(wide)); m.put_dword(operands+12,uint32_t(wide>>32));
+    if (setup) setup(m);
     m.until([&]{return m.cpu.pc==start;});
     m.free_bus=true;
     std::vector<unsigned> retired_at;
@@ -1791,9 +1792,13 @@ void x87_store_forwarding() {
         {{0xdb,0x43,0x30},any,"FILD m32 after a byte store"}, {{0xdb,0x5b,0x34},any,"FISTP m32"},
         {{0xc7,0x43,0x38,0x00,0x00,0x80,0x3f},any,"MOV [EBX+38],1.0"}, {{0xc7,0x43,0x3c,0,0,0,0},any,"MOV [EBX+3C],0"},
         {{0xd9,0x43,0x38},any,"FLD m32 behind a store elsewhere"}, {{0xde,0xc1},any,"FADDP"},
-        {{0xd9,0x5b,0x10},any,"FSTP m32"}};
-    const auto run=x87_run(body);
-    check(run.stored[0]==float_bits(21.0f) && run.stored[7]==float_bits(10.0f) && run.stored[9]==0x01020310,
+        {{0xd9,0x5b,0x10},any,"FSTP m32"},
+        {{0xc7,0x05,0x40,0x80,0,0,0x56,0x04,0,0},any,"MOV [8040h],456h (ROM)"},
+        {{0xdb,0x05,0x40,0x80,0,0},any,"FILD m32 just stored to ROM"}, {{0xdb,0x5b,0x40},any,"FISTP m32"}};
+    // Linear page 8000h is ROM at F0000h, which ignores the store.
+    const auto run=x87_run(body,0x7080,[](Guest& m){ m.put_dword(0xa020,0xf0063); m.put_dword(0xf0040,0x123); });
+    check(run.stored[0]==float_bits(21.0f) && run.stored[7]==float_bits(10.0f) && run.stored[9]==0x01020310 &&
+          run.stored[12]==0x123,
           "x87 loads behind stores to their dword read the wrong values");
 }
 // Quake's runtime unmasks invalid operations and zero divides, so an x87

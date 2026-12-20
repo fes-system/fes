@@ -811,15 +811,18 @@ module pcp5_exec #(
             page_promised <= 1;
             promised_page <= sent_page;
         end
-        if (mem_valid && mem_write && (mem_commit || mem_ready)) begin
+        // Only a committed store arms the forward: the memory unit promises
+        // a store only to RAM, so ROM, open bus and VGA writes never do. Any
+        // other store that completes clears it.
+        if (mem_valid && mem_write && mem_commit) begin
             fwd_addr <= mem_addr;
             fwd_data <= mem_wdata;
             fwd_age <= 0;
         end else if (fwd_age != 4'hf) fwd_age <= fwd_age + 4'd1;
-        if (reset || scalar_active || mem_early_void || fwd_age == 4'he || (mem_valid && mem_write && mem_ready && mem_fault))
+        if (reset || scalar_active || mem_early_void || fwd_age == 4'he)
             fwd_valid <= 0;
         else if (mem_valid && mem_write && (mem_commit || mem_ready))
-            fwd_valid <= mem_be == 4'hf && mem_addr[1:0] == 2'd0;
+            fwd_valid <= mem_commit && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
         store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
                      store_age != 0 ? store_age - 3'd1 : 3'd0;
         early_slot[0] <= send_slot ? unsent_slot : ring_tail;
