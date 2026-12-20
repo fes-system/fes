@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -285,6 +286,15 @@ func (p *programService) hdmiPrShellSwitchLocked(
 			return session.Status(), prShellSessionAPIError(err)
 		}
 	}
+	p.viewMu.Lock()
+	prevRunning := p.prShellRunning
+	p.viewMu.Unlock()
+	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
+
 	st, err := session.SwitchPersonaWithFirmware(ctx, req.Persona, requiresWindow, firmware)
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
@@ -294,6 +304,7 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	if st.PackageID == "" {
 		st.PackageID = p.prShellPackageID
 	}
+	pkgID := p.prShellPackageID
 	changed := err == nil || p.prShellRunning != nowRunning || (nowRunning && (p.prShellDesc.Build.ID != desc.Build.ID || p.prShellCaps != caps32))
 	if nowRunning {
 		p.prShellRunning = true
@@ -307,9 +318,21 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	if changed {
 		p.prShellGen++
 	}
+	gen := p.prShellGen
 	p.viewMu.Unlock()
 	if err != nil {
+		if nowRunning && !changed && prevRunning && prevCpuHdmi {
+			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
+		}
 		return st, prShellSessionAPIError(err)
+	}
+	if nowRunning {
+		if cps := buildPRShellCorePackageStatus(desc, pkgID, gen); protocol.CpuHdmiCapable(cps) {
+			if startErr := p.startPRShellCpuHdmiLocked(ctx, cpuhdmi.DefaultConfig()); startErr != nil {
+				fmt.Printf("FES_NATIVE_PR_SHELL_CPU_HDMI_ERR persona=%s err=%v\n", req.Persona, startErr)
+				return st, &protocol.APIError{Code: protocol.CodeUnavailable, Message: startErr.Error(), Phase: "display"}
+			}
+		}
 	}
 	return st, nil
 }
@@ -318,6 +341,12 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 	if !p.prShellActive {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
+	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
+
 	st, err := session.StopToIdle(ctx)
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
@@ -342,6 +371,9 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 	}
 	p.viewMu.Unlock()
 	if err != nil {
+		if nowRunning && !changed && prevCpuHdmi {
+			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
+		}
 		return st, prShellSessionAPIError(err)
 	}
 	return st, nil
@@ -351,6 +383,10 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	if !p.prShellActive {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
 	if err := p.pauseNetwork(ctx); err != nil {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 	}

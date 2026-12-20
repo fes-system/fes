@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,8 +27,9 @@ import (
 	"testing"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
@@ -862,7 +864,7 @@ func TestProgramServicePRShellStatusStopAndMultiInput(t *testing.T) {
 
 	progStatic, relStatic := f.s.PRShellStaticCallbacks()
 	hw := &fakePRShellHardware{
-		s:          f.s,
+		s:           f.s,
 		progStatic:  progStatic,
 		relStatic:   relStatic,
 		personaCaps: cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMouseRelative,
@@ -1172,6 +1174,388 @@ func TestProgramServicePRShellContentionAndRejectedSwitch(t *testing.T) {
 	}
 	if st, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil || st.Active {
 		t.Fatalf("shutdown st=%+v err=%v", st, apiErr)
+	}
+}
+
+func buildTestFHShellArchiveWithCapture(t *testing.T, shellBytes []byte, captureByPersona map[string]string) []byte {
+	t.Helper()
+	rawArchive := buildTestFHShellArchive(t, shellBytes)
+	tr := tar.NewReader(bytes.NewReader(rawArchive))
+	members := make(map[string][]byte)
+	var order []string
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		var b bytes.Buffer
+		if _, err := b.ReadFrom(tr); err != nil {
+			t.Fatal(err)
+		}
+		members[hdr.Name] = b.Bytes()
+		order = append(order, hdr.Name)
+	}
+	var man map[string]any
+	if err := json.Unmarshal(members["manifest.json"], &man); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range man["personas"].([]any) {
+		m := entry.(map[string]any)
+		if capVal, ok := captureByPersona[m["id"].(string)]; ok {
+			m["capture"] = capVal
+		}
+	}
+	delete(man, "package_id")
+	canon, err := canonicalProgramRecord(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	h.Write([]byte("fes-hdmi-pr-shell-bundle-v1"))
+	h.Write([]byte{0})
+	h.Write(bytes.TrimSpace(canon))
+	man["package_id"] = hex.EncodeToString(h.Sum(nil))
+	manRaw, _ := json.Marshal(man)
+	members["manifest.json"] = manRaw
+
+	var out bytes.Buffer
+	tw := tar.NewWriter(&out)
+	for _, name := range order {
+		data := members[name]
+		hdr := &tar.Header{Name: name, Mode: 0o444, Size: int64(len(data))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
+	f, _, _ := newSharedMenuFixture(t)
+	ctx := context.Background()
+
+	prDecoder := buildPRShellDecoder(t)
+	f.r.cpu.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.decoder = prDecoder
+	f.cpu.selectedMenuCPU.configuration.sharedShell = true
+
+	shellPayload := make([]byte, f.r.f.loader.configuration.CoreSize)
+	copy(shellPayload, []byte("pr-shell-capture"))
+	archive := buildTestFHShellArchiveWithCapture(t, shellPayload, map[string]string{
+		"zx81": "de25-native",
+	})
+
+	memFS := newPrShellMemFS()
+	store, err := prshell.OpenStore(memFS, prshell.StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, created, err := store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created {
+		t.Fatalf("Install: created=%t err=%v", created, err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	progStatic, relStatic := f.s.PRShellStaticCallbacks()
+	hw := &fakePRShellHardware{s: f.s, progStatic: progStatic, relStatic: relStatic}
+	prCtrl, err := prshell.NewController(prshell.ControllerConfig{IO: fakePRCtrlIO{hw}, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp, err := prshell.NewBridgeGP(prshell.BridgeGPConfig{IO: fakePRBridgeIO{hw}, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := prshell.NewSession(prshell.SessionConfig{
+		FPGA:      fakePRFPGA{hw},
+		PRControl: prCtrl,
+		Scanout:   fakePRScanout{hw},
+		HPSWindow: fakePRWindow{hw},
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
+	frame.Pix[0], frame.Pix[3] = 255, 255
+	menuPlatform, err := NewProgramMenuPlatform(f.s, &programInputBase{}, func() *stdimage.RGBA { return frame })
+	if err != nil {
+		t.Fatalf("NewProgramMenuPlatform: %v", err)
+	}
+
+	cpuBackend := newTestCpuHdmiBackend(t)
+	openCalls := 0
+	f.s.state.prShellCpuHdmiBackendOpen = func(context.Context, *programService) (cpuhdmi.Backend, error) {
+		openCalls++
+		return cpuBackend, nil
+	}
+
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "start", PackageID: info.PackageID}); apiErr != nil {
+		t.Fatalf("start: %v", apiErr)
+	}
+
+	// Switch to capture-capable zx81: requires HPS window auto-open (not requested explicitly).
+	hw.mu.Lock()
+	hw.personaCaps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid
+	hw.mu.Unlock()
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil {
+		t.Fatalf("switch zx81: %v", apiErr)
+	}
+	if openCalls != 1 {
+		t.Fatalf("expected CPU-HDMI backend opened once on switch, got %d", openCalls)
+	}
+
+	target := programTarget{f.s, f.s.Status().Owner, "de25-test"}
+	st := target.Status()
+	if st.State != protocol.StateActive || st.CorePackage == nil {
+		t.Fatalf("expected active core package status, got %+v", st)
+	}
+	if !protocol.CpuHdmiCapable(st.CorePackage) || !protocol.SessionDisplayCapable(st.CorePackage) {
+		t.Fatalf("expected CpuHdmiCapable and SessionDisplayCapable true, got %+v", st.CorePackage)
+	}
+
+	binding := protocol.DevelopmentMediaBinding{
+		PackageID:  st.CorePackage.PackageID,
+		Generation: st.CorePackage.Generation,
+	}
+	cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, binding)
+	if apiErr != nil || cSt.State != "running" {
+		t.Fatalf("CpuHdmi(status) = (%+v, %v), want running", cSt, apiErr)
+	}
+
+	// Wrong generation must be rejected.
+	wrongBinding := binding
+	wrongBinding.Generation++
+	if _, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, wrongBinding); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy for wrong generation, got %v", apiErr)
+	}
+
+	// Session display focus + ProgramMenuPlatform.Present routes Tenfoot frames into CPU-HDMI overlay.
+	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, binding); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(focused): %v", apiErr)
+	}
+	if !f.s.SessionDisplayFocused() {
+		t.Fatal("expected SessionDisplayFocused true")
+	}
+	if err := menuPlatform.Present(ctx, tenfoot.Snapshot{}); err != nil {
+		t.Fatalf("menuPlatform.Present: %v", err)
+	}
+	f.s.state.cpuHdmi.mu.Lock()
+	hasOverlay := f.s.state.cpuHdmi.hasOverlay
+	f.s.state.cpuHdmi.mu.Unlock()
+	if !hasOverlay {
+		t.Fatal("expected ProgramMenuPlatform.Present to push Tenfoot frame to CPU-HDMI overlay")
+	}
+	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, binding); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(closed): %v", apiErr)
+	}
+	if f.s.SessionDisplayFocused() {
+		t.Fatal("expected SessionDisplayFocused false")
+	}
+
+	// Custom CpuHdmi stop + start with scale/crt works.
+	if cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "stop"}, binding); apiErr != nil || cSt.State != "stopped" {
+		t.Fatalf("CpuHdmi(stop) = (%+v, %v)", cSt, apiErr)
+	}
+	// While stopped, SetSessionDisplay(visible) is rejected cleanly.
+	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, binding); apiErr == nil || apiErr.Code != protocol.CodeUnavailable {
+		t.Fatalf("expected CodeUnavailable when CPU-HDMI stopped, got %v", apiErr)
+	}
+	if cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "start", Mode: "frame", Scale: "nearest", CRT: "scanlines"}, binding); apiErr != nil || cSt.State != "running" || cSt.Scale != "nearest" || cSt.CRT != "scanlines" {
+		t.Fatalf("CpuHdmi(start custom) = (%+v, %v)", cSt, apiErr)
+	}
+
+	// Rejected precheck switch (atari_st missing firmware) restores CPU-HDMI with custom config.
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st"}); apiErr == nil {
+		t.Fatal("expected rejected switch to atari_st without firmware")
+	}
+	if cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, binding); apiErr != nil || cSt.State != "running" || cSt.Scale != "nearest" || cSt.CRT != "scanlines" {
+		t.Fatalf("expected CPU-HDMI restored with custom config after rejected switch, got (%+v, %v)", cSt, apiErr)
+	}
+
+	// If stopCpuHdmi fails (e.g. canceled context before worker confirms exit),
+	// switch/stop_to_idle/shutdown must fail closed and retain worker ownership.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	f.s.state.cpuHdmi.mu.Lock()
+	origWorker := f.s.state.cpuHdmi.worker
+	f.s.state.cpuHdmi.mu.Unlock()
+	if stopErr := f.s.state.stopCpuHdmi(cancelCtx); stopErr == nil {
+		// In case the loop exited before observing cancelCtx, skip the negative check.
+		t.Log("worker stopped before observing pre-canceled context")
+	} else {
+		f.s.state.cpuHdmi.mu.Lock()
+		kept := f.s.state.cpuHdmi.worker
+		f.s.state.cpuHdmi.mu.Unlock()
+		if kept != origWorker || kept == nil {
+			t.Fatalf("stopCpuHdmi cleared worker on error: got %v, want %v", kept, origWorker)
+		}
+	}
+	if _, apiErr := f.s.HdmiPrShell(cancelCtx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr == nil {
+		t.Fatal("expected stop_to_idle error with canceled context")
+	}
+
+	// StopToIdle stops CPU-HDMI without revoking persistent shell scanout.
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr != nil {
+		t.Fatalf("stop_to_idle: %v", apiErr)
+	}
+	hw.mu.Lock()
+	scanoutStillOn := hw.scanoutOn
+	hw.mu.Unlock()
+	if !scanoutStillOn {
+		t.Fatal("StopToIdle unexpectedly stopped persistent scanout")
+	}
+	if f.s.state.cpuHdmi.worker != nil {
+		t.Fatal("expected CPU-HDMI worker nil after StopToIdle")
+	}
+
+	// Legacy (non-capture) persona: switch to 486sx (no "capture" field in manifest).
+	hw.mu.Lock()
+	hw.personaCaps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine | cg.FesComputerCapabilityVideoFixed720p60
+	hw.mu.Unlock()
+	openBefore := openCalls
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx"}); apiErr != nil {
+		t.Fatalf("switch legacy 486sx: %v", apiErr)
+	}
+	if openCalls != openBefore {
+		t.Fatalf("legacy persona unexpectedly opened CPU-HDMI backend")
+	}
+	legacySt := target.Status()
+	if legacySt.CorePackage == nil || protocol.CpuHdmiCapable(legacySt.CorePackage) || protocol.SessionDisplayCapable(legacySt.CorePackage) {
+		t.Fatalf("expected legacy persona not CPU-HDMI/session-display capable, got %+v", legacySt.CorePackage)
+	}
+	legacyBind := protocol.DevelopmentMediaBinding{
+		PackageID:  legacySt.CorePackage.PackageID,
+		Generation: legacySt.CorePackage.Generation,
+	}
+	if _, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, legacyBind); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy for CpuHdmi on legacy persona, got %v", apiErr)
+	}
+	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, legacyBind); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("expected CodeBusy for SetSessionDisplay on legacy persona, got %v", apiErr)
+	}
+
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil {
+		t.Fatalf("shutdown: %v", apiErr)
+	}
+}
+
+type fakePRCpuHdmiScanoutProvider struct {
+	arena     []byte
+	orders    int
+	backSlot  uint8
+	published []uint8
+	polled    int
+	revoked   int
+}
+
+func (s *fakePRCpuHdmiScanoutProvider) Start(context.Context, [4]uint32) error { return nil }
+func (s *fakePRCpuHdmiScanoutProvider) PollScanout(context.Context) (scanout.SessionScanoutInfo, error) {
+	s.polled++
+	return scanout.SessionScanoutInfo{DisplayedSequence: 42, Underflows: 1}, nil
+}
+func (s *fakePRCpuHdmiScanoutProvider) PublishSlot(_ context.Context, slot uint8) (scanout.SessionScanoutInfo, error) {
+	s.published = append(s.published, slot)
+	return scanout.SessionScanoutInfo{DisplayedSequence: 43, SubmitUS: 100}, nil
+}
+func (s *fakePRCpuHdmiScanoutProvider) Revoke(context.Context) error {
+	s.revoked++
+	return nil
+}
+func (s *fakePRCpuHdmiScanoutProvider) CpuHdmiScanoutArena() ([]byte, func(), bool) {
+	return s.arena, func() { s.orders++ }, true
+}
+func (s *fakePRCpuHdmiScanoutProvider) BackSlot() (uint8, error) {
+	return s.backSlot, nil
+}
+
+type fakePRCpuHdmiCaptureProvider struct {
+	slice []byte
+}
+
+func (w *fakePRCpuHdmiCaptureProvider) IsOpen() bool                               { return true }
+func (w *fakePRCpuHdmiCaptureProvider) Open(context.Context, [4]uint32) error      { return nil }
+func (w *fakePRCpuHdmiCaptureProvider) ZeroPc386GuestMemory(context.Context) error { return nil }
+func (w *fakePRCpuHdmiCaptureProvider) ReleaseAfterQuiesce(context.Context) error {
+	return nil
+}
+func (w *fakePRCpuHdmiCaptureProvider) CpuHdmiCaptureSlice(_, length uint64) ([]byte, error) {
+	if uint64(len(w.slice)) < length {
+		return nil, errors.New("capture slice too small")
+	}
+	return w.slice[:length], nil
+}
+
+func TestPRShellCpuHdmiBackendNonDestructiveClose(t *testing.T) {
+	scan := &fakePRCpuHdmiScanoutProvider{
+		arena:    make([]byte, cg.FesDe25ScanoutAllocationBytes),
+		backSlot: 1,
+	}
+	capBuf := make([]byte, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)
+	// Write a known trailer word and palette entry in slot 0.
+	trailerOff := cpuhdmi.CaptureTrailerOffset + 4
+	binary.LittleEndian.PutUint32(capBuf[trailerOff:trailerOff+4], 0xdeadbeef)
+	palOff := cpuhdmi.CapturePaletteByteOffset + 3*4
+	binary.LittleEndian.PutUint32(capBuf[palOff:palOff+4], 0x00112233)
+	win := &fakePRCpuHdmiCaptureProvider{slice: capBuf}
+
+	b := &prShellCpuHdmiBackend{
+		scanout:      scan,
+		scanProvider: scan,
+		capProvider:  win,
+	}
+	m, err := b.Open()
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if m.CaptureSlots[0] == 0 || m.ScanoutSlots[0] == 0 {
+		t.Fatalf("expected non-zero mapping pointers: %+v", m)
+	}
+	if got := b.ReadTrailerWord(0, 1); got != 0xdeadbeef {
+		t.Fatalf("ReadTrailerWord = %#x, want 0xdeadbeef", got)
+	}
+	var pal [256]uint32
+	b.ReadPalette(0, &pal)
+	if pal[3] != 0x00112233 {
+		t.Fatalf("ReadPalette[3] = %#x, want 0x00112233", pal[3])
+	}
+	slot, err := b.BackSlot()
+	if err != nil || slot != 1 {
+		t.Fatalf("BackSlot = (%d, %v), want (1, nil)", slot, err)
+	}
+	pub, err := b.PublishScanoutSlot(1)
+	if err != nil || pub.DisplayedSequence != 43 || len(scan.published) != 1 || scan.published[0] != 1 {
+		t.Fatalf("PublishScanoutSlot = (%+v, %v), published=%v", pub, err, scan.published)
+	}
+	poll, err := b.PollScanout()
+	if err != nil || poll.DisplayedSequence != 42 || poll.Underflows != 1 {
+		t.Fatalf("PollScanout = (%+v, %v)", poll, err)
+	}
+	if err := b.SetScanoutCrop(true); !errors.Is(err, cpuhdmi.ErrCropUnsupported) {
+		t.Fatalf("SetScanoutCrop = %v, want ErrCropUnsupported", err)
+	}
+	if err := b.SetPresenterSuppressed(true); err != nil {
+		t.Fatalf("SetPresenterSuppressed = %v, want nil", err)
+	}
+	b.CleanScanoutRange(0, 64)
+	b.WriteFence()
+	if scan.orders < 2 {
+		t.Fatalf("expected order barriers called, got %d", scan.orders)
+	}
+	b.Close()
+	if scan.revoked != 0 {
+		t.Fatalf("prShellCpuHdmiBackend.Close() must NOT revoke persistent scanout, revoked=%d", scan.revoked)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -256,8 +257,9 @@ func (b *ProgramBackend) snapshot() map[string]any {
 				Generation: gen,
 				ABI:        hostclient.SessionCoreABI{ID: desc.ABI.ID, Major: uint16(desc.ABI.Major), Minor: uint16(desc.ABI.Minor)},
 			}
+			hasCapture := prshell.DescriptorHasRawCapture(desc)
 			for _, it := range desc.Interfaces {
-				if it.ID == "fes.video.session-display" {
+				if it.ID == "fes.video.session-display" && !hasCapture {
 					continue
 				}
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
@@ -677,8 +679,12 @@ func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, 
 	defer b.publish()
 
 	v := b.service.Status()
-	if v.State != ProgramRunning || sessionIDs[0] != b.play.ID ||
-		binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
+	_, _, _, _, prActive := b.service.prShellCoreStatus()
+	if v.State == ProgramRunning {
+		if sessionIDs[0] != b.play.ID || binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
+			return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
+		}
+	} else if !(v.State == ProgramReady && prActive) {
 		return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
 	}
 	if apiErr := b.service.SetSessionDisplay(r.Context(), display, binding); apiErr != nil {
