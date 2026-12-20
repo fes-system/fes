@@ -126,7 +126,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if flushErr := programWritableVol.Flush(); flushErr != nil {
 				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
 			} else {
-				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
@@ -486,6 +486,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
+	if firmwarePRSession != nil {
+		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
+	}
 	if paired && expectedTenfootUARTOnly != "1" {
 		if len(startup.Themes) > 0 {
 			app.SetInstalledThemes(startup.Themes)
@@ -970,4 +973,15 @@ func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObserva
 	_, err = fmt.Printf("FES_NATIVE_MENU_STATE %s\n", raw)
 	e.lastEmit = time.Now()
 	return err
+}
+
+type prShellMenuAudioPlayer struct {
+	session *prshell.Session
+}
+
+func (p prShellMenuAudioPlayer) PlayMenuSound(_ tenfoot.MenuSoundKind, pcm48kStereo []int16) {
+	if p.session == nil {
+		return
+	}
+	p.session.PlayMenuAudioPCM(pcm48kStereo)
 }

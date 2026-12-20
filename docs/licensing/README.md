@@ -72,6 +72,7 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 | Path or source | Component | Licence | Shipped in |
 | --- | --- | --- | --- |
 | `sources/libmister-runtime/third_party/toml11` | toml11 | MIT | runtime |
+| `sources/libmister-runtime/third_party/tinysoundfont` | TinySoundFont | MIT | runtime |
 | `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | FesOS entry |
 | `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
 | `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
@@ -119,7 +120,7 @@ package that is compliant.
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
    module the kit binaries link on DE10 and DE25 with its licence files, the Go
    standard library, the Go fonts' licence (nested in `golang.org/x/image`),
-   toml11 (compiled into `mister-runtime`), the GNU C Library 2.32 statically
+   toml11 and TinySoundFont (compiled into `mister-runtime`), the GNU C Library 2.32 statically
    linked into `pc386-native-capture-reader` (texts copied verbatim from the
    Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
    third-party data embedded in the Go binaries (SDL GameControllerDB and the

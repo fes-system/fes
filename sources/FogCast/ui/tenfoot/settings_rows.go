@@ -262,6 +262,10 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 	if eff.Surround {
 		surround = "On"
 	}
+	pcMidi := "Off"
+	if a.pcMidiSynth {
+		pcMidi = "On"
+	}
 	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
 	var rows []SettingsRow
 	if a.displayModesEnabled {
@@ -282,6 +286,7 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
 		SettingsRow{ID: "menu-sounds", Label: "Menu sounds", Value: menuSounds, Description: settingsRowDescription("menu-sounds")},
 		SettingsRow{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+		SettingsRow{ID: "pc-midi-synth", Label: "PC MIDI synth", Value: pcMidi, Description: settingsRowDescription("pc-midi-synth")},
 	)
 	if a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked(), Description: settingsRowDescription("video-profile")})

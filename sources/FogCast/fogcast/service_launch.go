@@ -484,6 +484,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
+			if selected.pc386 {
+				if err := s.prepareLaunchMidi(ctx, client, selected.machine); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			status, err = machine.LoadLibraryMachineCore(ctx, size, content, selected.entry.PackageID, *selected.machine)
 		} else {
 			status, err = library.LoadLibraryCore(ctx, size, content, selected.entry.PackageID)

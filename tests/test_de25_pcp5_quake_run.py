@@ -282,7 +282,7 @@ class Guard(Fixture):
     def test_forbidden_commands_are_refused_on_every_kit_facing_path(self):
         session = run.Session(self.args())
         commands = ("reboot", "echo b > /proc/sysrq-trigger", "fes-software --action install --bundle b.tar",
-                    "fes-software --action activate --candidate x", "fes-update stage image", "fes-os-select tamago",
+                    "fes-software --action activate --candidate x", "fes-update stage image", "fes-os-select fesos",
                     "dd if=/dev/zero of=/dev/mmcblk0", "quartus_pgm -c 1 -m jtag -o p;x.jic", "flashcp x /dev/mtd0",
                     "curl -X POST http://127.0.0.1:8182/v1/update/stage", "curl -X POST http://127.0.0.1:8182/v1/boot/os",
                     "POST http://127.0.0.1:19847/api/v1/kit/software/activate", "rm -rf /media/fat/fogcast",

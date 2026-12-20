@@ -62,12 +62,15 @@ if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vs
 set_false_path -to $out_vs_head
 
 # The core's own vertical sync (VGA_VS, on CLK_VIDEO) enters clk_sys for the
-# UIO 0x42 frame counter. CLK_VIDEO is clk_sys's own clock in a one-PLL core
-# and a pll2 clock in a two-PLL core (1.5); only the first stage's D pin is
-# asynchronous ingress either way.
+# UIO 0x42 frame counter. In a two-PLL core (1.5) CLK_VIDEO is a pll2 clock and
+# only the first stage's D pin is asynchronous ingress. In a one-PLL core
+# CLK_VIDEO is clk_sys's own clock: the path is synchronous and timed, as in
+# 1.4, and a cut there would be a false path within one clock (CDC-50101).
 set core_vs_head [get_pins -compatibility_mode -nocase "${base}|link|core_vs_sync[0]|d"]
 if {[get_collection_size $core_vs_head] != 1} {error "DE25 MiSTer shell core vsync synchronizer changed"}
-set_false_path -to $core_vs_head
+if {[get_collection_size [get_clocks -nowarn "${base}|emu|pll2|*"]] > 0} {
+    set_false_path -to $core_vs_head
+}
 
 # hps_io's video_calc measures the core's raster and the output raster on
 # HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
@@ -294,14 +297,17 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
 }
 
-# A retunable core whose clocks need a first IOPLL: that IOPLL's output, halved
-# by mid_div, is the HVIO IOPLL's reference (build.py MID_DIVIDER). A core
-# retunes one PLL module at most, so there is one mid_div at most.
-set mid_div [get_registers -nowarn "${base}|emu|*|mid_div"]
-if {[get_collection_size $mid_div] > 0} {
-    create_generated_clock -name fes_mister_core_pll_mid -divide_by 2 \
-        -source [get_pins -compatibility_mode -nocase "${base}|emu|*|mid_div|clk"] $mid_div
+# A core PLL of two IOPLLs (a cascade, or a first stage before a retunable HVIO
+# IOPLL): the first IOPLL's output, halved by mid_div, is the second's
+# reference (build.py MID_DIVIDER). Each PLL module has one mid_div at most.
+set mid_index 0
+foreach_in_collection mid_div [get_registers -nowarn "${base}|emu|*|mid_div"] {
+    set mid_name [get_object_info -name $mid_div]
+    create_generated_clock -name fes_mister_core_pll_mid${mid_index} -divide_by 2 \
+        -source [get_pins -compatibility_mode -nocase "${mid_name}|clk"] $mid_div
+    incr mid_index
 }
+unset mid_index
 
 # Fractional-clock and dynamic-reconfig wrapper CDC paths: each IOPLL lock
 # enters its first synchronizer stage. The captures are named as registers so
@@ -310,7 +316,7 @@ if {[get_collection_size $mid_div] > 0} {
 set hvio_lock_cut 0
 foreach {src dst} {
     u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
-    u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync[0]}
+    u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
     u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
     u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
 } {
@@ -338,25 +344,29 @@ foreach pat {
         set_false_path -to $clr
     }
 }
+# Each PLL module's wrapper (two modules may each have one) releases its
+# locked_sync from one ready register, as build.py generates it: ready_q (a
+# cascade, or a first stage before an HVIO IOPLL), else the HVIO Avalon init.
+# A first stage's u_casc|cascade_locked feeds ready_q, not locked_sync, and a
+# false path from it would cover no paths (TMC-20025).
 set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
-if {[get_collection_size $locked_first_d] > 0} {
-    set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
-    set casc_launch [get_registers -nowarn "${base}|emu|*|u_casc|cascade_locked"]
-    set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
-    # Each PLL module's wrapper has one of these (two modules may each have one).
-    foreach launch [list $ready_launch $casc_launch $avl_launch] {
-        if {[get_collection_size $launch] > 0} {
-            set_false_path -from $launch -to $locked_first_d
-        }
+set locked_suffix "|locked_sync\[0\]|d"
+foreach_in_collection locked_d $locked_first_d {
+    set locked_name [get_object_info -name $locked_d]
+    if {[string range $locked_name end-[expr {[string length $locked_suffix] - 1}] end] ne $locked_suffix} {
+        error "DE25 MiSTer shell core PLL locked_sync pin $locked_name changed"
+    }
+    set wrapper [string map {[ \\[ ] \\]} [string range $locked_name 0 end-[string length $locked_suffix]]]
+    set locked_launch {}
+    foreach ready {ready_q u_avl|init_done} {
+        set locked_launch [get_registers -nowarn "${wrapper}|${ready}"]
+        if {[get_collection_size $locked_launch] > 0} {break}
+    }
+    if {[get_collection_size $locked_launch] > 0} {
+        set_false_path -from $locked_launch -to $locked_d
     }
 }
-set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg"]
-set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll|permit_cal"]
-set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg"]
-if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_pin] > 0 &&
-    [get_collection_size $casc_permit_dst] > 0} {
-    set_false_path -from $casc_permit_src -through $casc_permit_pin -to $casc_permit_dst
-}
+unset locked_suffix
 
 # A core's two PLL modules (1.5) are its two clock sources, as in upstream
 # MiSTer, where pll and pll2 run from separate oscillator inputs and the core

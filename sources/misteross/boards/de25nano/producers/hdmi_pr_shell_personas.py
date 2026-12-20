@@ -26,6 +26,8 @@ _PERSONAS_DIR = Path(__file__).resolve().parent / 'hdmi_pr_personas'
 _FES_ROOT = Path(_MISTEROSS).parents[1]
 _REGISTRY = 'config/core-recipes.toml'
 _SPEC_KEYS = frozenset(('hardware_id', 'core_id', 'revision', 'entity'))
+_OPTIONAL_SPEC_KEYS = frozenset(('capture',))
+_CAPTURE_MODES = frozenset(('', 'de25-native', 'pc386-native'))
 
 _IDLE_SPEC = {
     'hardware_id': 0xc0030001,
@@ -77,8 +79,18 @@ def _discover_personas():
             raise BuildError(f'duplicate HDMI+PR persona id: {declared_id}')
 
         spec = getattr(mod, 'SPEC', None)
-        if not isinstance(spec, dict) or set(spec) != _SPEC_KEYS:
-            raise BuildError(f'{path.name}: SPEC must define exact keys {sorted(_SPEC_KEYS)}')
+        if not isinstance(spec, dict) or not (_SPEC_KEYS <= set(spec) <= (_SPEC_KEYS | _OPTIONAL_SPEC_KEYS)):
+            raise BuildError(
+                f'{path.name}: SPEC must define keys {sorted(_SPEC_KEYS)} '
+                f'(optional: {sorted(_OPTIONAL_SPEC_KEYS)})'
+            )
+        capture = spec.get('capture', '')
+        if not isinstance(capture, str) or capture not in _CAPTURE_MODES:
+            raise BuildError(
+                f'{path.name}: invalid capture {capture!r}; expected one of {sorted(_CAPTURE_MODES)}'
+            )
+        if 'capture' in spec and not capture:
+            raise BuildError(f'{path.name}: capture must be omitted or non-empty')
         hw_id = spec['hardware_id']
         if type(hw_id) is not int or hw_id in seen_hw_ids:
             raise BuildError(f'{path.name}: invalid or duplicate hardware_id {hw_id!r}')

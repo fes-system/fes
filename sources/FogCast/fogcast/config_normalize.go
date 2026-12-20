@@ -328,6 +328,21 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS, Mister: mister}, nil
 }
 
+func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
+	if raw == nil {
+		return MidiConfig{Enabled: true}, nil
+	}
+	enabled := true
+	if raw.Enabled != nil {
+		enabled = *raw.Enabled
+	}
+	path := strings.TrimSpace(raw.SoundFont)
+	if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return MidiConfig{}, fmt.Errorf("midi soundfont must be a clean absolute path")
+	}
+	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
+}
+
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {
 	roots := make([]librarymedia.Root, 0, len(raw))
 	ids := make(map[string]struct{}, len(raw))

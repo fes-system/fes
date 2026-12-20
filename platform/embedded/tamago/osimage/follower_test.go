@@ -64,7 +64,7 @@ func channel(versions ...string) (*fakeCatalog, []string) {
 	var shas []string
 	for i, v := range versions {
 		sha := strings.Repeat(string(rune('a'+i)), 64)
-		id := "de25-nano.tamago-" + v
+		id := "de25-nano.fesos-" + v
 		c.entries = append(c.entries, corecatalog.OSImageV2{ID: id, Version: v, Platform: Platform,
 			PublishedAt: time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)})
 		c.descriptors[id] = corecatalog.OSImageDescriptor{Board: "de25-nano", OS: corecatalog.OSTamaGo, Version: v,

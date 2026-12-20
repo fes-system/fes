@@ -45,7 +45,7 @@ type BootOSStatus struct {
 	Trial           *BootTrialStatus `json:"trial,omitempty"`
 }
 
-// BootOSRequest selects linux or tamago for the next reboot or persistently.
+// BootOSRequest selects linux or fesos for the next reboot or persistently.
 type BootOSRequest struct {
 	Target  string `json:"target"`
 	Persist bool   `json:"persist"`
@@ -212,7 +212,7 @@ func (h *bootOSHandler) handleSelect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !hasBody || !bootconfig.ValidTarget(req.Target) {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "target must be linux or tamago")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "target must be linux or fesos")
 		return
 	}
 	res, err := h.switcher.SelectBootOS(r.Context(), req)

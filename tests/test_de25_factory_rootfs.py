@@ -134,7 +134,7 @@ class DE25FactoryRootfsTests(unittest.TestCase):
             # Inert when board is not de25-nano or BOOT.CFG is absent.
             identity.write_text('de10-nano\n')
             mounts.write_text(f'/dev/mmcblk0p1 {fat} vfat rw 0 0\n')
-            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=tamago\nnext=linux\n')
+            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=fesos\nnext=linux\n')
             self.assertEqual(run_init('start').returncode, 0)
             self.assertFalse(calls.exists())
             identity.write_text('de25-nano\n')
@@ -148,7 +148,7 @@ class DE25FactoryRootfsTests(unittest.TestCase):
             self.assertEqual(run_init('start').returncode, 0)
             self.assertFalse(calls.exists())
             (fat/'FES/BOOT.CFG').unlink()
-            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=tamago\nnext=linux\n')
+            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=fesos\nnext=linux\n')
             for device, kind, options in [('/dev/mmcblk0p1', 'vfat', 'ro'), ('/dev/mmcblk0p2', 'vfat', 'rw'), ('/dev/mmcblk0p1', 'ext4', 'rw')]:
                 mounts.write_text(f'{device} {fat} {kind} {options} 0 0\n')
                 self.assertEqual(run_init('start').returncode, 0)
