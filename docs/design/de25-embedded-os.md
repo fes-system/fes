@@ -7,7 +7,9 @@ OS-contract exit gate. The implementation lives in
 [`platform/embedded/tamago/`](../../platform/embedded/tamago/README.md).
 Boot-chain wiring is in
 [ARCHITECTURE.md](../../platform/embedded/ARCHITECTURE.md). Dual-boot with
-Linux is [de25-dualboot.md](../de25-dualboot.md).
+Linux is [de25-dualboot.md](../de25-dualboot.md). Day-to-day build,
+boot, UART and HDMI System Shell, kit lease, catalog, content cache and
+USB-fault behaviour are in [TamaGo on DE25-Nano](../tamago-guide.md).
 
 Building native Go, the CPU entry, BL31, SPL/U-Boot or flash images still
 requires the build interlock `FES_EXPERIMENTAL_DE25_EMBEDDED=1`

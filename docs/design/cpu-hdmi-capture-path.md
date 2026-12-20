@@ -1,5 +1,10 @@
 # DE25 CPU-Driven HDMI Capture-to-Scanout Path
 
+Persona switching, the live `de25-hdmi-pr-shell-v1` persona list, the
+optional manifest `capture` field, and the current FPGA-mux video path
+on PR-shell personas are in
+[DE25 PR-shell personas](../de25-pr-shell-personas.md).
+
 ## Overview and Motivation
 
 FES moves guest video scaling, pixel processing, and CRT simulation off FPGA logic onto Cortex-A76 cores on the DE25-Nano. On both DE10-Nano and DE25-Nano, the ADV7513 HDMI transmitter pins connect physically to the FPGA fabric, so "taking video out of the FPGA" means removing `pc386_presenter`, FPGA scaling line buffers, DSP blenders, and future CRT video-part IP while retaining a minimal FPGA DDR-to-HDMI scanout engine (`fes_de25_scanout` / `fes_de25_session_display`).

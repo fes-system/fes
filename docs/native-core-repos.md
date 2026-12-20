@@ -201,3 +201,98 @@ Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `spectrumdisks` FogCast packages and their commands, and the TamaGo
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
+
+## Contributor how-to
+
+No native family repository is pinned in `config/cores.toml` yet.
+`scripts/native_core.py simulations` prints `[]` on current `main`.
+Spectrum is the in-tree family: `config/core-recipes.toml` lists
+`sources/misteross/cores/fes-spectrum/fes/core.toml` under `families`.
+That file has no `fes_ref`. A family repository must pin `fes_ref`;
+`native_core.py` refuses a repository contract without it.
+
+Creating `fes-system/fes-<family>` needs Deano's word
+([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). The PR
+that pins the repository deletes the in-tree copy.
+
+### Work in the in-tree Spectrum family
+
+Edit files under the Spectrum roots named above. Recipes and
+simulations stay in `fes/core.toml`. The HDMI+PR persona module stays
+at `boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
+Catalog rows stay in `config/catalog-v2/official.toml`. After a change,
+run the family's smoke target (`sim-fes-spectrum-smoke`) and its Python
+tests. The farm rebuilds Spectrum from the in-tree recipes until a pin
+lands.
+
+### Assemble a family repository
+
+Once a family repository exists, assemble it into a fes tree:
+
+```sh
+python3 scripts/native_core.py assemble \
+  --repo /path/to/fes-spectrum \
+  --commit <40-hex family commit> \
+  --output /tmp/fes-spectrum-assembled
+```
+
+`--fes` defaults to this repository and must contain the family's
+`fes_ref`. `--output` must be absent or empty. Assembly writes
+`native-core-assembly.json` at the top of the output.
+
+Plan that repository's CI jobs, and the nightly matrix for whatever
+`config/cores.toml` currently pins:
+
+```sh
+python3 scripts/native_core.py ci-plan \
+  --repo /path/to/fes-spectrum --commit <40-hex family commit>
+python3 scripts/native_core.py simulations
+```
+
+`ci-plan` prints JSON with `family`, `fes_ref`, `smoke` and `tests`.
+`simulations` reads `config/cores.toml` (`--registry` overrides the
+path) and prints one row per pinned family's full simulation target.
+
+### Pin a family
+
+A native row is `family`, `origin = "native"`, `repo` and `commit`.
+The repository URL is always `https://github.com/fes-system/fes-<family>`.
+The cores.toml comment records the commit as one on the repository's
+`main` branch. `scripts/cores.py pin --repo <url> --commit <sha>`
+rewrites the commit field; its `--commit` help text still says `fes`
+because the same command moves a MiSTer port pin.
+
+```sh
+python3 scripts/cores.py check
+```
+
+`check` fetches each pinned family commit and runs assembly's checks:
+valid `fes/core.toml`, a `fes_ref`, the row's family name, and every
+file inside the family's roots. A family that `config/core-recipes.toml`
+already lists in `families` cannot also be pinned.
+
+### Family repository CI
+
+The family repository's `.github/workflows/fes-core-ci.yml` calls
+`fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1`.
+`tools_ref` defaults to `core-workflows-v1` and should stay equal to
+that tag. The workflow runs `plan` (`native_core.py ci-plan`), `tests`
+(the family's `tests/test_*.py` in the assembled tree) and
+`simulation (<simulation>, <target>)` for each smoke target, using the
+Verilator build that `fes_ref`'s `scripts/ci_verilator.sh` pins. No
+Quartus or nextpnr runs there. Moving `fes_ref` is a PR in the family
+repository.
+
+### Nightly
+
+`.github/workflows/nightly.yml` runs `native-plan`
+(`python3 scripts/native_core.py simulations`) and, when that matrix is
+non-empty, one `native-simulation (<simulation>, <target>)` job per
+full target. Each job assembles the family at its pin and runs
+`make -C <assembled>/sources/misteross <target>`. Qualification then
+builds the family's cores from the assembled tree. `fes_ref` must be
+on the nightly main. A family recipe with its own HIL check is refused.
+A core that fes main also builds is refused. If `native-plan` fails,
+the families are missing from the receipt and their cells are held
+back.
+
