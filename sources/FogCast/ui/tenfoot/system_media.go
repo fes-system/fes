@@ -83,10 +83,14 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 	s := &a.coreLibrary
 	s.HardwareMode = "system-media"
 	s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID = action.GameID, action.PackageID, action.ExpectedMediaID
+	s.ExpectedMediaUnit = 0
+	s.ExpectedMediaByUnit = nil
 	s.AddDisk = addDisk
 	s.Status = "Checking this machine's media…"
 	var setup hostclient.CoreSetup
 	var role string
+	var primaryUnit uint8
+	var mediaByUnit map[uint8]string
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		entry, err := a.client.CoreEntry(ctx, action.GameID)
 		if err != nil {
@@ -95,6 +99,11 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 		primary, hasPrimary := entry.PrimaryMedia()
 		if entry.PackageID != action.PackageID || entry.CoreID != action.CoreID || primary.MediaID != action.ExpectedMediaID {
 			return fmt.Errorf("Machine setup changed. Close the picker and refresh the room.")
+		}
+		primaryUnit = primary.Unit
+		mediaByUnit = make(map[uint8]string, len(entry.Media))
+		for _, m := range entry.Media {
+			mediaByUnit[m.Unit] = m.MediaID
 		}
 		if addDisk {
 			if !hasPrimary || (primary.Role != protocol.DiskRole && primary.Role != protocol.CassetteRole) {
@@ -110,6 +119,8 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 	}, func() {
 		s.Setup = &setup
 		s.Online = true
+		s.ExpectedMediaUnit = primaryUnit
+		s.ExpectedMediaByUnit = mediaByUnit
 		s.AddDiskRole = role
 		s.Status = "Choose media for the next start. The running machine is unchanged."
 		if addDisk {
@@ -137,9 +148,19 @@ func (a *App) systemMediaRowsLocked() []FirmwarePickerRow {
 	return rows
 }
 
+func (s *coreLibraryState) expectedMediaForUnit(unit uint8) string {
+	if s.ExpectedMediaByUnit != nil {
+		return s.ExpectedMediaByUnit[unit]
+	}
+	if unit == s.ExpectedMediaUnit {
+		return s.ExpectedMediaID
+	}
+	return ""
+}
+
 func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 	if row.Kind == "clear-media" {
-		a.saveSystemMediaLocked(0, "", "")
+		a.saveSystemMediaLocked(a.coreLibrary.ExpectedMediaUnit, "", "")
 		return
 	}
 	if !strings.HasPrefix(row.Kind, "media:") {
@@ -156,7 +177,7 @@ func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 
 func (a *App) saveSystemMediaLocked(unit uint8, role, id string) {
 	s := &a.coreLibrary
-	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
+	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	var entry hostclient.CoreEntry
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		var err error
@@ -169,6 +190,12 @@ func (a *App) systemMediaSavedLocked(entry hostclient.CoreEntry) {
 	s := &a.coreLibrary
 	primary, _ := entry.PrimaryMedia()
 	s.ExpectedMediaID = primary.MediaID
+	s.ExpectedMediaUnit = primary.Unit
+	byUnit := make(map[uint8]string, len(entry.Media))
+	for _, m := range entry.Media {
+		byUnit[m.Unit] = m.MediaID
+	}
+	s.ExpectedMediaByUnit = byUnit
 	s.PickID, s.Path = "", ""
 	s.Files = nil
 	s.Index = 0
@@ -200,7 +227,8 @@ func (a *App) importSystemMediaLocked(path string) {
 		a.addDiskFileLocked(path, role, *capability)
 		return
 	}
-	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
+	unit := mediaCapUnit(*capability)
+	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
 	// A file named as one disk of a set brings the rest of its folder's set.
@@ -219,11 +247,10 @@ func (a *App) importSystemMediaLocked(path string) {
 			if err != nil {
 				return err
 			}
-			unit := mediaCapUnit(*capability)
 			if entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, disks[0].MediaID); err != nil {
 				return err
 			}
-			entry, err = a.keepDiskSet(ctx, entry, disks)
+			entry, err = a.keepDiskSet(ctx, entry, unit, disks)
 			return err
 		}, func() {
 			a.systemMediaSavedLocked(entry)
@@ -245,7 +272,6 @@ func (a *App) importSystemMediaLocked(path string) {
 		if err != nil {
 			return err
 		}
-		unit := mediaCapUnit(*capability)
 		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, media.MediaID)
 		if err != nil {
 			return err

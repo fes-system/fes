@@ -28,6 +28,8 @@ type coreLibraryState struct {
 	FilterCoreID, HardwareMode                             string
 	HardwareGameID, HardwarePackageID, HardwareCoreID      string
 	ExpectedMediaID                                        string
+	ExpectedMediaUnit                                      uint8
+	ExpectedMediaByUnit                                    map[uint8]string
 	// SetDisks is the media chosen for a new game, disk by disk, with the
 	// file names: one disk, or a whole set found in the picked folder.
 	SetDisks []importedDisk
@@ -730,7 +732,11 @@ func (a *App) createCoreLibraryGameLocked() {
 			}
 			return nil
 		}
-		if _, err := a.keepDiskSet(ctx, entry, disks); err != nil {
+		if len(media) == 0 {
+			return nil
+		}
+		unit := media[0].Unit
+		if _, err := a.keepDiskSet(ctx, entry, unit, disks); err != nil {
 			setNote = " Its other " + setWord(mediaRole) + "s were not kept: " + err.Error()
 		}
 		return nil

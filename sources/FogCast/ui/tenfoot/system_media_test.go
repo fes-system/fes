@@ -136,3 +136,173 @@ func TestSetupMediaRowsIncludeDeclaredCassetteAndDisk(t *testing.T) {
 		t.Fatal("wrong media format offered")
 	}
 }
+
+func TestSystemMediaClearAndImportUseDestinationUnit(t *testing.T) {
+	pkg := strings.Repeat("a", 64)
+	tapeID := strings.Repeat("1", 64)
+	diskID := strings.Repeat("2", 64)
+	disk2ID := strings.Repeat("3", 64)
+	unit0, unit1 := uint8(0), uint8(1)
+	type selReq struct {
+		Unit              uint8  `json:"unit"`
+		ExpectedPackageID string `json:"expected_package_id"`
+		ExpectedMediaID   string `json:"expected_media_id"`
+		MediaRole         string `json:"media_role"`
+		MediaID           string `json:"media_id"`
+	}
+
+	t.Run("clear disk-only spectrum setup clears unit 1", func(t *testing.T) {
+		var got selReq
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/library/core-entries/spec-disk":
+				if r.Method == http.MethodGet {
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{
+						GameID: "spec-disk", CoreID: "fes.spectrum-plus3", PackageID: pkg,
+						Media: []hostclient.SlotMedia{{Unit: 1, Role: protocol.DiskRole, MediaID: diskID}},
+					})
+					return
+				}
+			case "/api/v1/core-packages":
+				io.WriteString(w, `{"packages":[]}`)
+			case "/api/v1/library/core-entries":
+				io.WriteString(w, `{"entries":[]}`)
+			case "/api/v1/core-packages/" + pkg:
+				json.NewEncoder(w).Encode(map[string]any{"package_id": pkg, "descriptor": map[string]any{"core": map[string]any{"id": "fes.spectrum-plus3"}, "abi": map[string]any{"id": "fes.computer", "major": 1}}})
+			case "/api/v1/core-packages/" + pkg + "/media-capabilities":
+				json.NewEncoder(w).Encode(protocol.CoreMediaCapabilities{PackageID: pkg, Media: []protocol.CoreMediaCapability{
+					{Unit: &unit0, Role: protocol.CassetteRole, MinBytes: 1, MaxBytes: 1024, Extensions: []string{".tap"}},
+					{Unit: &unit1, Role: protocol.DiskRole, MinBytes: 1, MaxBytes: 1024, Extensions: []string{".dsk"}},
+				}})
+			case "/api/v1/library/core-entries/spec-disk/media":
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Error(err)
+				}
+				json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "spec-disk", CoreID: "fes.spectrum-plus3", PackageID: pkg})
+			case "/api/v1/games":
+				io.WriteString(w, `{"games":[]}`)
+			default:
+				http.Error(w, "unexpected "+r.URL.Path, http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a.ctx = context.Background()
+		a.mu.Lock()
+		a.openSystemMediaLocked(rooms.Action{GameID: "spec-disk", CoreID: "fes.spectrum-plus3", PackageID: pkg, ExpectedMediaID: diskID})
+		a.mu.Unlock()
+		waitCoreLibrary(t, a)
+		a.mu.Lock()
+		a.handleSystemMediaLocked(FirmwarePickerRow{Kind: "clear-media", Selectable: true})
+		a.mu.Unlock()
+		waitCoreLibrary(t, a)
+		if got.Unit != 1 || got.ExpectedMediaID != diskID || got.MediaID != "" || got.MediaRole != "" {
+			t.Fatalf("clear request = %+v, want unit=1 expected=%s cleared", got, diskID)
+		}
+	})
+
+	t.Run("import disk on unit 1 when tape occupies unit 0 uses empty expected digest", func(t *testing.T) {
+		var gotSel selReq
+		var gotNameUnit uint8
+		var gotSetUnit uint8
+		imports := 0
+		entry := hostclient.CoreEntry{
+			GameID: "spec-combo", CoreID: "fes.spectrum-plus3", PackageID: pkg,
+			Media: []hostclient.SlotMedia{{Unit: 0, Role: protocol.CassetteRole, MediaID: tapeID}},
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/library/core-entries/spec-combo":
+				json.NewEncoder(w).Encode(entry)
+			case "/api/v1/core-packages":
+				io.WriteString(w, `{"packages":[]}`)
+			case "/api/v1/library/core-entries":
+				io.WriteString(w, `{"entries":[]}`)
+			case "/api/v1/core-packages/" + pkg:
+				json.NewEncoder(w).Encode(map[string]any{"package_id": pkg, "descriptor": map[string]any{"core": map[string]any{"id": "fes.spectrum-plus3"}, "abi": map[string]any{"id": "fes.computer", "major": 1}}})
+			case "/api/v1/core-packages/" + pkg + "/media-capabilities":
+				json.NewEncoder(w).Encode(protocol.CoreMediaCapabilities{PackageID: pkg, Media: []protocol.CoreMediaCapability{
+					{Unit: &unit0, Role: protocol.CassetteRole, MinBytes: 1, MaxBytes: 1024, Extensions: []string{".tap"}},
+					{Unit: &unit1, Role: protocol.DiskRole, MinBytes: 1, MaxBytes: 1024, Extensions: []string{".dsk"}},
+				}})
+			case "/api/v1/core-media":
+				io.Copy(io.Discard, r.Body)
+				id := diskID
+				if imports > 0 {
+					id = disk2ID
+				}
+				imports++
+				json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: id, Size: 16})
+			case "/api/v1/library/core-entries/spec-combo/media":
+				if err := json.NewDecoder(r.Body).Decode(&gotSel); err != nil {
+					t.Error(err)
+				}
+				entry.Media = append(entry.Media, hostclient.SlotMedia{Unit: gotSel.Unit, Role: gotSel.MediaRole, MediaID: gotSel.MediaID})
+				json.NewEncoder(w).Encode(entry)
+			case "/api/v1/library/core-entries/spec-combo/media-name":
+				var body struct {
+					Unit      uint8  `json:"unit"`
+					MediaName string `json:"media_name"`
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				gotNameUnit = body.Unit
+				for i := range entry.Media {
+					if entry.Media[i].Unit == body.Unit {
+						entry.Media[i].Name = body.MediaName
+					}
+				}
+				json.NewEncoder(w).Encode(entry)
+			case "/api/v1/library/core-entries/spec-combo/media-set":
+				var body struct {
+					Unit uint8                 `json:"unit"`
+					More []hostclient.SetMedia `json:"more_media"`
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				gotSetUnit = body.Unit
+				for i := range entry.Media {
+					if entry.Media[i].Unit == body.Unit {
+						entry.Media[i].More = body.More
+					}
+				}
+				json.NewEncoder(w).Encode(entry)
+			case "/api/v1/games":
+				io.WriteString(w, `{"games":[]}`)
+			default:
+				http.Error(w, "unexpected "+r.URL.Path, http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		dir := t.TempDir()
+		p1 := filepath.Join(dir, "Game (Disk 1 of 2).dsk")
+		p2 := filepath.Join(dir, "Game (Disk 2 of 2).dsk")
+		if err := os.WriteFile(p1, make([]byte, 16), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p2, make([]byte, 16), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a.ctx = context.Background()
+		a.mu.Lock()
+		a.openSystemMediaLocked(rooms.Action{GameID: "spec-combo", CoreID: "fes.spectrum-plus3", PackageID: pkg, ExpectedMediaID: tapeID})
+		a.mu.Unlock()
+		waitCoreLibrary(t, a)
+		a.mu.Lock()
+		a.coreLibrary.PickID = "media:disk"
+		a.coreLibrary.Files = []FirmwarePickerRow{
+			{Name: filepath.Base(p1), Path: p1, Kind: firmwarePickerKindFile, Selectable: true},
+			{Name: filepath.Base(p2), Path: p2, Kind: firmwarePickerKindFile, Selectable: true},
+		}
+		a.importSystemMediaLocked(p1)
+		a.mu.Unlock()
+		waitCoreLibrary(t, a)
+		if gotSel.Unit != 1 || gotSel.ExpectedMediaID != "" || gotSel.MediaID != diskID || gotSel.MediaRole != protocol.DiskRole {
+			t.Fatalf("disk set select = %+v, want unit=1 expected=\"\" media=%s", gotSel, diskID)
+		}
+		if gotNameUnit != 1 || gotSetUnit != 1 {
+			t.Fatalf("disk set name/set units = %d/%d, want 1/1", gotNameUnit, gotSetUnit)
+		}
+	})
+}

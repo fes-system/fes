@@ -147,21 +147,21 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 
 // keepDiskSet records disk 1's file name and disks 2 to N on a title whose
 // disk 1 is already selected.
-func (a *App) keepDiskSet(ctx context.Context, entry hostclient.CoreEntry, disks []importedDisk) (hostclient.CoreEntry, error) {
-	primary, ok := entry.PrimaryMedia()
-	if len(disks) == 0 || !ok || primary.MediaID != disks[0].MediaID {
-		return entry, fmt.Errorf("the game's first %s changed", setWord(primary.Role))
+func (a *App) keepDiskSet(ctx context.Context, entry hostclient.CoreEntry, unit uint8, disks []importedDisk) (hostclient.CoreEntry, error) {
+	slot, ok := entry.Slot(unit)
+	if len(disks) == 0 || !ok || slot.MediaID != disks[0].MediaID {
+		return entry, fmt.Errorf("the game's first %s changed", setWord(slot.Role))
 	}
-	named, err := a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, primary.Unit, primary.MediaID, disks[0].Name)
+	named, err := a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, slot.Unit, slot.MediaID, disks[0].Name)
 	if err != nil {
 		return entry, err
 	}
-	namedPrimary, _ := named.Slot(primary.Unit)
+	namedSlot, _ := named.Slot(slot.Unit)
 	more := make([]hostclient.SetMedia, 0, len(disks)-1)
 	for _, d := range disks[1:] {
 		more = append(more, hostclient.SetMedia{MediaID: d.MediaID, MediaName: d.Name})
 	}
-	return a.client.SetCoreEntryMediaSet(ctx, named.GameID, named.PackageID, namedPrimary.Unit, namedPrimary.MediaID, setIDs(namedPrimary.More), more)
+	return a.client.SetCoreEntryMediaSet(ctx, named.GameID, named.PackageID, namedSlot.Unit, namedSlot.MediaID, setIDs(namedSlot.More), more)
 }
 
 func setIDs(more []hostclient.SetMedia) []string {
