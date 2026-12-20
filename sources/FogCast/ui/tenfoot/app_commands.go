@@ -12,9 +12,23 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 	if cmd == CmdNone {
 		return
 	}
+	var soundKind MenuSoundKind
+	var player MenuAudioPlayer
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
+	wasAttract := a.attractActive
+	wasMenuActive := a.menuAudioActiveLocked()
 	a.handleCommandLocked(cmd, now)
+	if !blocked && !wasAttract && (wasMenuActive || a.menuAudioActiveLocked()) && a.menuSounds && a.menuAudio != nil {
+		soundKind = menuSoundForCommand(cmd)
+		player = a.menuAudio
+	}
+	a.mu.Unlock()
+	if player != nil && soundKind != MenuSoundNone {
+		if pcm := MenuSoundPCM(soundKind); len(pcm) > 0 {
+			player.PlayMenuSound(soundKind, pcm)
+		}
+	}
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
