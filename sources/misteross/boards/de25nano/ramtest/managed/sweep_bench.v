@@ -75,7 +75,7 @@ module fes_de25_ramtest_sweep_bench #(
         .clk(clk), .reset_n(reset_n), .calibrated(initialized), .run_permitted(run_permitted),
         .hold_requested(hold_requested), .done(done), .found(found),
         .quiet(quiet), .cap_phase(cap_phase), .cap_clock(cap_clock),
-        .pll_ready(1'b1), .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
+        .pll_ready(1'b1), .pll_fault(1'b0), .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
         .eye(eye), .window_start_ps(window_start_ps), .window_width_ps(window_width_ps),
         .sample_ps(sample_ps), .address(address), .burstcount(burstcount), .read(read),
         .write(write), .writedata(writedata), .byteenable(byteenable), .waitrequest(waitrequest),

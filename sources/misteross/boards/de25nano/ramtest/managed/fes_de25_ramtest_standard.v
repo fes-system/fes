@@ -212,7 +212,7 @@ module fes_de25_ramtest_standard #(
 `ifdef FES_RAMTEST_SDRAM_SWEEP
     localparam integer SWEEP_CELLS = (`FES_RAMTEST_SWEEP_CLOCK_MAX - `FES_RAMTEST_SWEEP_CLOCK_MIN + 1) *
                                      `FES_RAMTEST_SWEEP_PHASE_STEPS;
-    wire sweep_done, sweep_found, sweep_quiet, pll_ready, step_req, step_ack, home_req, home_ack;
+    wire sweep_done, sweep_found, sweep_quiet, pll_ready, pll_fault, step_req, step_ack, home_req, home_ack;
     wire [2*SWEEP_CELLS-1:0] sweep_eye;
     wire [19:0] window_start_ps, window_width_ps, sample_ps;
     wire [31:0] sweep_address;
@@ -225,7 +225,7 @@ module fes_de25_ramtest_standard #(
     fes_de25_capture_step #(.COUNTER_INDEX(2), .PHASES(`FES_RAMTEST_SWEEP_PHASE_STEPS)) capture_phase (
         .cap_clk(dram_cap_clk), .pll_locked(pll_locked), .clk(machine_clk),
         .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
-        .ready(pll_ready), .mismatch(),
+        .ready(pll_ready), .mismatch(pll_fault),
         .core_avl_address(pll_avl_address), .core_avl_read(pll_avl_read),
         .core_avl_write(pll_avl_write), .core_avl_writedata(pll_avl_writedata),
         .core_avl_readdata(pll_avl_readdata)
@@ -236,7 +236,7 @@ module fes_de25_ramtest_standard #(
         .clk(machine_clk), .reset_n(machine_reset_n), .calibrated(sdram_initialized),
         .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
         .done(sweep_done), .found(sweep_found), .quiet(sweep_quiet),
-        .cap_phase(cap_phase), .cap_clock(cap_clock), .pll_ready(pll_ready),
+        .cap_phase(cap_phase), .cap_clock(cap_clock), .pll_ready(pll_ready), .pll_fault(pll_fault),
         .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
         .eye(sweep_eye), .window_start_ps(window_start_ps), .window_width_ps(window_width_ps),
         .sample_ps(sample_ps), .address(sweep_address), .burstcount(sweep_burstcount),
