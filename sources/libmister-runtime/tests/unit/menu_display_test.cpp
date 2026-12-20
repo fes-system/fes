@@ -50,8 +50,8 @@ public:
   if(op==22&&index==4)data=blit_completed;
   if(op==23){
    if(index==0){if(arg){data=3;error=true;}else data=audio_magic;}
-   else if(index==1){if(arg){data=3;error=true;}}
-   else if(index>4){data=2;error=true;}
+   else if(index==1||index==5){if(arg){data=3;error=true;}}
+   else if(index>5){data=2;error=true;}
   }
   response=0xf5000000u|unsigned(toggle)*0x800000u|unsigned(error)*0x400000u|data;return {};
  }
@@ -145,18 +145,19 @@ void TestMenuAudio()
  assert(display.PlayMenuAudio(nullptr,0,1000).ok());
  const std::int16_t mixed[4]={100,100,-200,300};
  assert(display.PlayMenuAudio(mixed,2,1000).ok());
- // INFO, CLEAR, PUSH_MONO(100), LEFT(-200), PUSH_RIGHT(300)
- assert(e.commands.size()==5);
+ // INFO, CLEAR, PUSH_MONO(100), LEFT(-200), PUSH_RIGHT(300), COMMIT
+ assert(e.commands.size()==6);
  assert(e.commands[0]==(std::array<unsigned,3>{{23,0,0}}));
  assert(e.commands[1]==(std::array<unsigned,3>{{23,1,0}}));
  assert(e.commands[2]==(std::array<unsigned,3>{{23,2,100}}));
  assert(e.commands[3]==(std::array<unsigned,3>{{23,3,static_cast<std::uint16_t>(-200)}}));
  assert(e.commands[4]==(std::array<unsigned,3>{{23,4,300}}));
+ assert(e.commands[5]==(std::array<unsigned,3>{{23,5,0}}));
  // Clamp to 2048 frames.
  e.commands.clear();
  std::vector<std::int16_t> big(2100*2,42);
  assert(display.PlayMenuAudio(big.data(),2100,100000).ok());
- assert(e.commands.size()==2+2048);
+ assert(e.commands.size()==2+2048+1);
  // Wrong magic returns unsupported_interface without pushing.
  clock.now=0;e.commands.clear();e.audio_magic=0x1234u;
  assert(display.PlayMenuAudio(mixed,2,1000).code==ErrorCode::unsupported_interface);

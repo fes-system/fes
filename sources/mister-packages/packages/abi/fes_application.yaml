@@ -340,6 +340,8 @@ constants:
     value: 3
   - name: FesApplicationMenuAudioPushRightIndex
     value: 4
+  - name: FesApplicationMenuAudioCommitIndex
+    value: 5
   - name: FesApplicationMenuAudioMagic
     value: 0x4d41
   - name: FesApplicationMenuAudioDepth

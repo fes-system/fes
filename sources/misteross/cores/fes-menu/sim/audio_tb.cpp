@@ -55,13 +55,15 @@ int main(int argc, char** argv) {
 
     // INFO works before enable; errors match contract.
     check(command(23, 0, 0) == 0x4d41u, "INFO returns magic while disabled");
-    check(command(23, 5, 0) == 0x400002u, "bad index -> INVALID_INDEX");
+    check(command(23, 6, 0) == 0x400002u, "bad index -> INVALID_INDEX");
     check(command(23, 0, 1) == 0x400003u, "INFO nonzero arg -> INVALID_ARGUMENT");
     check(command(23, 1, 1) == 0x400003u, "CLEAR nonzero arg -> INVALID_ARGUMENT");
+    check(command(23, 5, 1) == 0x400003u, "COMMIT nonzero arg -> INVALID_ARGUMENT");
     check(command(23, 1, 0) == 0x400004u, "CLEAR disabled -> INVALID_STATE");
     check(command(23, 2, 0x1234) == 0x400004u, "PUSH_MONO disabled -> INVALID_STATE");
     check(command(23, 3, 0x1234) == 0x400004u, "LEFT disabled -> INVALID_STATE");
     check(command(23, 4, 0x5678) == 0x400004u, "PUSH_RIGHT disabled -> INVALID_STATE");
+    check(command(23, 5, 0) == 0x400004u, "COMMIT disabled -> INVALID_STATE");
 
     // Configure, release, enable menu.
     check(command(19, 0, 1) == 0, "configure");
@@ -69,7 +71,7 @@ int main(int argc, char** argv) {
     check(command(20, 0, 1) == 0, "enable");
     check(t.audio_hold == 1, "silent when FIFO empty");
 
-    // Push 8 samples (4 mono, 4 stereo) and check exact 48 kHz cadence (8 frames = 12375 cycles @ 74.25 MHz).
+    // Push 8 samples (4 mono, 4 stereo) and verify output stays silent until COMMIT.
     const std::vector<std::pair<uint16_t, uint16_t>> expected = {
         {0x1111, 0x1111}, {0x2222, 0x2222}, {0x3333, 0x3333}, {0x4444, 0x4444},
         {0x1234, 0x5678}, {0xaaaa, 0x5555}, {0x7fff, 0x8000}, {0x0102, 0xfefe},
@@ -77,12 +79,17 @@ int main(int argc, char** argv) {
     check(command(23, 1, 0) == 0, "clear before batch");
     for (size_t i = 0; i < 4; ++i) {
         check(command(23, 2, expected[i].first) == 0, "push mono");
+        check(t.audio_hold == 1 && t.audio_left == 0 && t.audio_right == 0, "buffered before COMMIT");
     }
     for (size_t i = 4; i < expected.size(); ++i) {
         check(command(23, 3, expected[i].first) == 0, "stage left");
         check(command(23, 4, expected[i].second) == 0, "push right");
+        // Wait >1 sample period to confirm slow stereo pushes never underrun before COMMIT.
+        for (unsigned w = 0; w < 2000; ++w) tick();
+        check(t.audio_hold == 1 && t.audio_left == 0 && t.audio_right == 0, "no drain during slow stereo upload");
     }
-    check(t.audio_hold == 0, "audio_hold deasserts when FIFO non-empty");
+    check(command(23, 5, 0) == 0, "commit starts drain");
+    check(t.audio_hold == 0, "audio_hold deasserts after COMMIT");
 
     std::vector<std::pair<uint16_t, uint16_t>> observed;
     std::vector<uint64_t> transition_cycles;
@@ -104,14 +111,19 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < expected.size(); ++i) {
         check(observed[i] == expected[i], "sample order and L/R values match");
     }
-    // Check 7-interval span between sample 0 and sample 7: 7 * 12375 / 8 = 10828.125 cycles.
-    uint64_t span = transition_cycles.back() - transition_cycles.front();
-    check(span >= 10827 && span <= 10830, "48 kHz sample cadence matches 8/12375 @ 74.25 MHz");
+    // Check exact 48 kHz cadence across samples 1..7 (sample 0 is already emitted during command()'s post-ACK ticks).
+    for (size_t i = 2; i < transition_cycles.size(); ++i) {
+        uint64_t dt = transition_cycles[i] - transition_cycles[i - 1];
+        check(dt == 1546 || dt == 1547, "per-sample interval is 1546 or 1547 cycles @ 74.25 MHz");
+    }
+    uint64_t span = transition_cycles.back() - transition_cycles[1];
+    check(span >= 9280 && span <= 9283, "48 kHz sample cadence matches 8/12375 @ 74.25 MHz");
     check(t.audio_hold == 1 && t.audio_left == 0 && t.audio_right == 0, "3-frame drain returns to hold and 0/0");
 
-    // Verify CLEAR drops queued samples immediately.
+    // Verify CLEAR drops queued samples immediately even after COMMIT.
     check(command(23, 2, 0x7777) == 0, "push before clear");
     check(command(23, 2, 0x6666) == 0, "push 2 before clear");
+    check(command(23, 5, 0) == 0, "commit before clear");
     check(command(23, 1, 0) == 0, "clear drops queued samples");
     for (unsigned i = 0; i < 4000; ++i) {
         tick();
@@ -120,12 +132,13 @@ int main(int argc, char** argv) {
 
     // Verify quiesce silences queued samples and rejects subsequent pushes.
     check(command(23, 2, 0x5555) == 0, "push before quiesce");
+    check(command(23, 5, 0) == 0, "commit before quiesce");
     check(t.audio_hold == 0, "active before quiesce");
     check(command(20, 0, 0) == 0, "quiesce");
     check(t.audio_hold == 1 && t.audio_left == 0 && t.audio_right == 0, "quiesce mutes immediately");
     check(command(23, 0, 0) == 0x4d41u, "INFO still works after quiesce");
     check(command(23, 2, 0x1111) == 0x400004u, "PUSH_MONO rejected after quiesce");
 
-    std::puts("PASS menu audio GP endpoint/FIFO/48kHz cadence/drain/clear/quiesce");
+    std::puts("PASS menu audio GP endpoint/FIFO/COMMIT/48kHz cadence/drain/clear/quiesce");
     return 0;
 }

@@ -43,6 +43,7 @@ int main(int argc,char**argv){
  for(unsigned s=0;s<4;++s) check(command(23,2,0x35a5)==0,"audio push mono locked");
  check(command(23,3,0x2aa5)==0,"audio stage left");
  check(command(23,4,0x155a)==0,"audio push right");
+ check(command(23,5,0)==0,"audio commit");
  bool saw_i2s_high=false;
  for(unsigned frame=0;frame<16;++frame){
   for(unsigned p=0;p<1547;++p){

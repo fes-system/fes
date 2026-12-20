@@ -175,6 +175,7 @@ constexpr std::uint32_t FesApplicationMenuAudioClearIndex = 0x1u;
 constexpr std::uint32_t FesApplicationMenuAudioPushMonoIndex = 0x2u;
 constexpr std::uint32_t FesApplicationMenuAudioLeftIndex = 0x3u;
 constexpr std::uint32_t FesApplicationMenuAudioPushRightIndex = 0x4u;
+constexpr std::uint32_t FesApplicationMenuAudioCommitIndex = 0x5u;
 constexpr std::uint32_t FesApplicationMenuAudioMagic = 0x4d41u;
 constexpr std::uint32_t FesApplicationMenuAudioDepth = 0x800u;
 constexpr const char* FesApplicationInterfaceGamepadID = "fes.gamepad";

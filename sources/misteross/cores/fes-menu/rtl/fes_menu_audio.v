@@ -20,19 +20,25 @@ module fes_menu_audio (
     reg        fifo_clear = 1'b0;
     reg        fifo_push = 1'b0;
     reg [31:0] fifo_push_data = 32'd0;
+    reg        draining = 1'b0;
+    reg [15:0] phase_acc = 16'd0;
     wire       fifo_active;
     wire       fifo_reset = reset_hold || !enable;
+    // Exact 48,000.000 Hz from 74.25 MHz: 8 / 12375.
+    localparam [15:0] SAMPLE_INC = 16'd8;
+    localparam [15:0] SAMPLE_MOD = 16'd12375;
+    localparam [15:0] SAMPLE_THRESH = SAMPLE_MOD - SAMPLE_INC;
+    wire       sample_tick = draining && (phase_acc >= SAMPLE_THRESH);
 
     /* verilator lint_off PINCONNECTEMPTY */
     fes_menu_audio_fifo #(
         .DEPTH(`FES_APPLICATION_MENU_AUDIO_DEPTH),
-        .SAMPLE_INC(8),
-        .SAMPLE_MOD(12375)
+        .USE_EXT_POP(1'b1)
     ) fifo (
         .clk(clk),
         .rst(fifo_reset),
         .clear(fifo_clear),
-        .ext_pop(1'b0),
+        .ext_pop(sample_tick),
         .push_valid(fifo_push),
         .push_data(fifo_push_data),
         .left_sample(left_sample),
@@ -44,7 +50,7 @@ module fes_menu_audio (
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    assign audio_hold = fifo_reset || !fifo_active;
+    assign audio_hold = fifo_reset || !draining || !fifo_active;
 
     task reject;
         input [15:0] code;
@@ -60,6 +66,20 @@ module fes_menu_audio (
         fifo_push  <= 1'b0;
         if (fifo_reset) begin
             staged_left <= 16'd0;
+            draining    <= 1'b0;
+            phase_acc   <= 16'd0;
+        end else if (fifo_clear) begin
+            draining  <= 1'b0;
+            phase_acc <= 16'd0;
+        end else if (draining) begin
+            if (!fifo_active && !fifo_push) begin
+                draining  <= 1'b0;
+                phase_acc <= 16'd0;
+            end else if (sample_tick) begin
+                phase_acc <= phase_acc + SAMPLE_INC - SAMPLE_MOD;
+            end else begin
+                phase_acc <= phase_acc + SAMPLE_INC;
+            end
         end
         if (response_valid) begin
             if (!request) response_valid <= 1'b0;
@@ -67,7 +87,7 @@ module fes_menu_audio (
             response_valid <= 1'b1;
             response_error <= 1'b0;
             response_data  <= 16'd0;
-            if (index > 8'(`FES_APPLICATION_MENU_AUDIO_PUSH_RIGHT_INDEX))
+            if (index > 8'(`FES_APPLICATION_MENU_AUDIO_COMMIT_INDEX))
                 reject(16'(`FES_APPLICATION_ERROR_INVALID_INDEX));
             else if (index == 8'(`FES_APPLICATION_MENU_AUDIO_INFO_INDEX)) begin
                 if (argument != 16'd0)
@@ -82,6 +102,17 @@ module fes_menu_audio (
                 else begin
                     fifo_clear  <= 1'b1;
                     staged_left <= 16'd0;
+                    draining    <= 1'b0;
+                    phase_acc   <= 16'd0;
+                end
+            end else if (index == 8'(`FES_APPLICATION_MENU_AUDIO_COMMIT_INDEX)) begin
+                if (argument != 16'd0)
+                    reject(16'(`FES_APPLICATION_ERROR_INVALID_ARGUMENT));
+                else if (fifo_reset)
+                    reject(16'(`FES_APPLICATION_ERROR_INVALID_STATE));
+                else begin
+                    draining  <= 1'b1;
+                    phase_acc <= SAMPLE_THRESH;
                 end
             end else if (fifo_reset) begin
                 reject(16'(`FES_APPLICATION_ERROR_INVALID_STATE));

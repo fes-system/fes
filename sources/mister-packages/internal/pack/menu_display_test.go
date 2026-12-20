@@ -113,7 +113,7 @@ func TestMenuAudioContract(t *testing.T) {
 	want := map[string]uint32{
 		"OpcodeMenuAudio": 23, "MenuAudioInfoIndex": 0, "MenuAudioClearIndex": 1,
 		"MenuAudioPushMonoIndex": 2, "MenuAudioLeftIndex": 3, "MenuAudioPushRightIndex": 4,
-		"MenuAudioMagic": 0x4d41, "MenuAudioDepth": 2048,
+		"MenuAudioCommitIndex": 5, "MenuAudioMagic": 0x4d41, "MenuAudioDepth": 2048,
 	}
 	for suffix, value := range want {
 		got, ok := app.Constant("FesApplication" + suffix)

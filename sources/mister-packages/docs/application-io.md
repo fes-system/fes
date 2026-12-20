@@ -364,9 +364,12 @@ FIFO for short UI sound effects.
 | MenuAudio 23 | Index 2, signed 16-bit sample | Push mono frame `{sample, sample}`; returns `0` |
 | MenuAudio 23 | Index 3, signed 16-bit left | Stage left sample for the next stereo push; returns `0` |
 | MenuAudio 23 | Index 4, signed 16-bit right | Push stereo frame `{staged_left, right}`; returns `0` |
+| MenuAudio 23 | Index 5, argument 0 | Commit buffered burst and start draining at 48 kHz; returns `0` |
 
-Indices 1–4 require an enabled, non-quiesced, non-faulted menu; otherwise they
-reject with error 4 (`INVALID_STATE`). Quiesce, disable, or reset clears the
-FIFO and staged left sample and holds the I2S output silent. Unknown opcodes
-(when audio is absent), indices outside 0–4, and nonzero arguments on indices
-0–1 reject with existing errors 1/2/3 respectively.
+Indices 1–5 require an enabled, non-quiesced, non-faulted menu; otherwise they
+reject with error 4 (`INVALID_STATE`). The FIFO stays silent and holds all
+buffered frames between `Clear` (1) and `Commit` (5), so stereo uploads cannot
+underrun during slow GP bursts. Quiesce, disable, or reset clears the FIFO and
+staged left sample and holds the I2S output silent. Unknown opcodes (when audio
+is absent), indices outside 0–5, and nonzero arguments on indices 0, 1, or 5
+reject with existing errors 1/2/3 respectively.

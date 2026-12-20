@@ -303,8 +303,9 @@ frames, up to 8192 bytes) and forwards them best-effort via
 probe + packed `{L, R}` push, `0x08` W1S bit 0 clear), and on DE10 idle
 `fes.menu` packages declaring `fes.audio.pcm-s16-stereo-48k` through
 `NativeHardware::PlayMenuAudio` -> `MenuDisplayDriver::PlayMenuAudio` using
-`OpcodeMenuAudio` (23: `INFO` `0x4d41` probe, `CLEAR`, 1-exchange mono push,
-or 2-exchange stereo push). `menu_audio` leaves `status_.error` unchanged;
+`OpcodeMenuAudio` (23: `INFO` `0x4d41` probe, `CLEAR`, 1-exchange mono push
+or 2-exchange stereo push, then `COMMIT` to start 48 kHz drain). `menu_audio`
+leaves `status_.error` unchanged;
 legacy 4-interface DE10 `fes.menu`, active game sessions, and `de25_computer`
 return `unsupported_interface` (#211).
 Partial, failed or late programming poisons the context and retains the

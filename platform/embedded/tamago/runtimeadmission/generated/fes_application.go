@@ -167,6 +167,7 @@ const (
 	FesApplicationMenuAudioPushMonoIndex             uint32 = 0x2
 	FesApplicationMenuAudioLeftIndex                 uint32 = 0x3
 	FesApplicationMenuAudioPushRightIndex            uint32 = 0x4
+	FesApplicationMenuAudioCommitIndex               uint32 = 0x5
 	FesApplicationMenuAudioMagic                     uint32 = 0x4d41
 	FesApplicationMenuAudioDepth                     uint32 = 0x800
 	FesApplicationInterfaceGamepadID                        = "fes.gamepad"

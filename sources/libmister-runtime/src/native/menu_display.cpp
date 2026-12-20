@@ -163,6 +163,6 @@ Error MenuDisplayDriver::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::si
   }
   if(!error.ok())return error;
  }
- return {};
+ return Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioCommitIndex,0,deadline);
 }
 } }
