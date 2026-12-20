@@ -13,6 +13,7 @@ import secrets
 import select
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import termios
@@ -20,6 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import wave
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_KSSH = "/home/deano/lander-hilq/kits/kssh"
@@ -162,6 +164,98 @@ def parse_agent_base_url(uart_text: str) -> str | None:
     return f"http://{addr}" if ":" in addr else f"http://{addr}:8182"
 
 
+def _default_audio_recorder_cls():
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pcxt_game_audio_capture import AudioRecorder
+
+    return AudioRecorder
+
+
+def audio_windows(path: Path, window: int = 4800) -> list[tuple[float, float | None]]:
+    """Return (rms, zero_crossing_hz_or_None) per 100 ms window of a 48 kHz stereo s16 WAV."""
+    with wave.open(str(path), "rb") as f:
+        if (f.getnchannels(), f.getsampwidth()) != (2, 2):
+            raise ValueError("expected 16-bit stereo audio")
+        rate = f.getframerate()
+        raw = f.readframes(f.getnframes())
+    samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+    mono = [(samples[i] + samples[i + 1]) / 2 for i in range(0, len(samples) - 1, 2)]
+    out: list[tuple[float, float | None]] = []
+    for start in range(0, len(mono) - window + 1, window):
+        chunk = mono[start:start + window]
+        mean = sum(chunk) / window
+        centred = [x - mean for x in chunk]
+        rms = (sum(x * x for x in centred) / window) ** 0.5
+        crossings = sum(1 for a, b in zip(centred, centred[1:]) if (a < 0) != (b < 0))
+        out.append((rms, crossings * rate / (2 * window) if rms >= 50 else None))
+    return out
+
+
+def evaluate_hdmi_audio_wav(
+    path: Path,
+    *,
+    min_rms: float,
+    tone_hz: float | None = None,
+    tolerance: float = 0.05,
+    skip_first_windows: int = 1,
+) -> tuple[bool, dict]:
+    """Check that a captured HDMI WAV contains non-silent audio after window-0 startup click."""
+    all_windows = audio_windows(path)
+    windows = all_windows[skip_first_windows:]
+    if not windows:
+        return False, {"total_windows": 0, "skipped_windows": skip_first_windows, "reason": "no post-startup windows"}
+    peak_rms = max(w[0] for w in windows)
+    mean_rms = sum(w[0] for w in windows) / len(windows)
+    loud = [w for w in windows if w[0] >= min_rms]
+    info: dict = {
+        "total_windows": len(windows),
+        "skipped_windows": skip_first_windows,
+        "peak_rms": round(peak_rms, 2),
+        "mean_rms": round(mean_rms, 2),
+        "loud_windows": len(loud),
+        "min_rms": min_rms,
+    }
+    if tone_hz is None:
+        return len(loud) >= 1, info
+    best = run = 0
+    for rms, freq in windows:
+        if rms >= min_rms and freq is not None and abs(freq - tone_hz) <= tone_hz * tolerance:
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    freqs = sorted(round(f, 2) for rms, f in windows if f is not None and rms >= min_rms)
+    median_hz = freqs[len(freqs) // 2] if freqs else None
+    info["tone_hz"] = tone_hz
+    info["tolerance"] = tolerance
+    info["held_windows"] = best
+    info["median_loud_hz"] = median_hz
+    return best >= 5, info
+
+
+def evaluate_hdmi_silence_wav(
+    path: Path,
+    *,
+    max_rms: float = 50.0,
+    skip_first_windows: int = 1,
+) -> tuple[bool, dict]:
+    """Check that a captured HDMI WAV is silent after skipping the MS2109 startup-click window."""
+    all_windows = audio_windows(path)
+    windows = all_windows[skip_first_windows:]
+    if not windows:
+        return False, {"total_windows": 0, "skipped_windows": skip_first_windows, "reason": "no post-startup windows"}
+    peak_rms = max(w[0] for w in windows)
+    info = {
+        "total_windows": len(windows),
+        "skipped_windows": skip_first_windows,
+        "peak_rms": round(peak_rms, 2),
+        "max_rms": max_rms,
+    }
+    return peak_rms < max_rms, info
+
+
 def build_verdict_payload(
     *,
     profile: dict,
@@ -222,6 +316,12 @@ class Runner:
         host_bin: Path | None = None,
         restore_py: Path = DEFAULT_RESTORE_PY,
         rerecord_py: Path = DEFAULT_RERECORD_PY,
+        audio_fcore: Path | None = None,
+        audio_min_rms: float = 500.0,
+        audio_tone_hz: float | None = None,
+        audio_tolerance: float = 0.05,
+        audio_duration_s: float = 3.0,
+        audio_recorder_cls=None,
     ) -> None:
         self.D = run_dir
         self.artifact = artifact
@@ -232,6 +332,12 @@ class Runner:
         self.host_bin = host_bin or resolve_host_bin()
         self.restore_py = restore_py
         self.rerecord_py = rerecord_py
+        self.audio_fcore = audio_fcore
+        self.audio_min_rms = audio_min_rms
+        self.audio_tone_hz = audio_tone_hz
+        self.audio_tolerance = audio_tolerance
+        self.audio_duration_s = audio_duration_s
+        self.audio_recorder_cls = audio_recorder_cls
         self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
         for sub in ("logs", "kit", "private"):
@@ -655,7 +761,15 @@ class Runner:
             self.stop_lease_renewal()
             self._lease_token = ""
 
-    def exercise_tamago_http(self, base_url: str, tok: str, fcore_bytes: bytes, expected_pkg_id: str) -> dict:
+    def exercise_tamago_http(
+        self,
+        base_url: str,
+        tok: str,
+        fcore_bytes: bytes,
+        expected_pkg_id: str,
+        *,
+        audio_fcore_bytes: bytes | None = None,
+    ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-tamago-2b")
         lease_hdr = {"X-FogCast-Kit-Lease": lease_tok}
@@ -871,6 +985,73 @@ class Runner:
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
+        if audio_fcore_bytes is not None:
+            recorder_cls = self.audio_recorder_cls or _default_audio_recorder_cls()
+            kit_alias = self.profile["alias"]
+
+            st_al, _, raw_al = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=audio_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_al == 200, f"audio core POST /v1/development/core status={st_al} body={raw_al[:400]!r}"
+            al_st = json.loads(raw_al)
+            assert al_st.get("state") == "active", f"audio core did not become active: {al_st}"
+
+            active_dir = self.D / "audio-active"
+            active_dir.mkdir(parents=True, exist_ok=True)
+            active_rec = recorder_cls(active_dir, kit_alias)
+            active_started = False
+            try:
+                active_rec.start()
+                active_started = True
+                if self.audio_duration_s > 0:
+                    time.sleep(self.audio_duration_s)
+                active_rec.check()
+            finally:
+                if active_started:
+                    active_rec.stop()
+            active_ok, active_info = evaluate_hdmi_audio_wav(
+                active_rec.path,
+                min_rms=self.audio_min_rms,
+                tone_hz=self.audio_tone_hz,
+                tolerance=self.audio_tolerance,
+            )
+            assert active_ok, f"active HDMI core audio check failed: {active_info}"
+
+            st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+            assert st_as == 200, f"audio core POST /v1/stop status={st_as} body={raw_as[:300]!r}"
+            as_st = json.loads(raw_as)
+            assert as_st.get("state") == "idle", f"audio core POST /v1/stop did not return idle: {as_st}"
+
+            idle_dir = self.D / "audio-idle"
+            idle_dir.mkdir(parents=True, exist_ok=True)
+            idle_rec = recorder_cls(idle_dir, kit_alias)
+            idle_started = False
+            try:
+                idle_rec.start()
+                idle_started = True
+                idle_wait = min(self.audio_duration_s, 2.0)
+                if idle_wait > 0:
+                    time.sleep(idle_wait)
+                idle_rec.check()
+            finally:
+                if idle_started:
+                    idle_rec.stop()
+            idle_ok, idle_info = evaluate_hdmi_silence_wav(idle_rec.path)
+            assert idle_ok, f"post-stop HDMI silence check failed: {idle_info}"
+
+            res["checks"]["hdmi_audio"] = {
+                "kit_alias": kit_alias,
+                "active": active_info,
+                "idle": idle_info,
+            }
+            self.log(f"HDMI core audio check PASS active={active_info} idle={idle_info}")
+
         st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
         assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
         self.stop_lease_renewal()
@@ -896,6 +1077,10 @@ class Runner:
             "u-boot.itb": art_sha,
             self.fcore.name: fcore_sha,
         }
+        audio_fcore_bytes: bytes | None = None
+        if self.audio_fcore is not None:
+            audio_fcore_bytes = self.audio_fcore.read_bytes()
+            images[self.audio_fcore.name] = sha_bytes(audio_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -1034,7 +1219,13 @@ class Runner:
                 raise RuntimeError("could not parse TamaGo agent addr from UART")
             self.log(f"Discovered TamaGo base URL: {tamago_base_url} (boot_cfg_cleared_by={cleared_by})")
 
-            results = self.exercise_tamago_http(tamago_base_url, tamago_tok, fcore_bytes, self.fcore.stem)
+            results = self.exercise_tamago_http(
+                tamago_base_url,
+                tamago_tok,
+                fcore_bytes,
+                self.fcore.stem,
+                audio_fcore_bytes=audio_fcore_bytes,
+            )
             results["boot_cfg_cleared_by"] = cleared_by
 
             m_sw = self.wait_for(r"FES_NATIVE_(?:DEV_REBOOT|BOOT_SWITCH_REBOOT target=linux)", boot_off, 90)
@@ -1170,6 +1361,11 @@ def main() -> int:
     ap.add_argument("--pr", default="")
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
+    ap.add_argument("--audio-fcore", default="")
+    ap.add_argument("--audio-min-rms", type=float, default=500.0)
+    ap.add_argument("--audio-tone-hz", type=float, default=None)
+    ap.add_argument("--audio-tolerance", type=float, default=0.05)
+    ap.add_argument("--audio-duration-s", type=float, default=3.0)
     args = ap.parse_args()
 
     profile = select_kit_profile(args.serial or None)
@@ -1181,6 +1377,11 @@ def main() -> int:
         pr=args.pr,
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
+        audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
+        audio_min_rms=args.audio_min_rms,
+        audio_tone_hz=args.audio_tone_hz,
+        audio_tolerance=args.audio_tolerance,
+        audio_duration_s=args.audio_duration_s,
     )
     try:
         return runner.run()

@@ -4,13 +4,16 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 import tempfile
 import threading
 import unittest
+import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 POWERBOAT_DIR = ROOT / "scripts/powerboat"
@@ -371,6 +374,161 @@ class VerifyTamago2BTests(unittest.TestCase):
                             ("/v1/boot/os", "mock-lease-2b"),
                         ],
                     )
+                finally:
+                    runner.logf.close()
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            thread2.join(timeout=2)
+
+
+def _write_stereo_wav(path: Path, samples: list[int], rate: int = 48000) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        frames = bytearray()
+        for s in samples:
+            clamped = max(-32768, min(32767, int(s)))
+            frames.extend(struct.pack("<hh", clamped, clamped))
+        wf.writeframes(bytes(frames))
+
+
+def _tone_samples(hz: float, amplitude: float, duration_s: float, rate: int = 48000) -> list[int]:
+    count = int(duration_s * rate)
+    return [int(amplitude * math.sin(2.0 * math.pi * hz * i / rate)) for i in range(count)]
+
+
+def _click_then_silence_samples(click: int = 14282, duration_s: float = 1.0, rate: int = 48000) -> list[int]:
+    samples = [0] * int(duration_s * rate)
+    # Single-window MS2109 ALSA startup transient inside window 0 (< 100 ms).
+    for i in range(min(130, len(samples))):
+        samples[i] = click if i % 2 == 0 else -click
+    return samples
+
+
+class VerifyTamago2BAudioTests(unittest.TestCase):
+    def test_audio_wav_skips_window0_startup_click_for_silence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "click.wav"
+            _write_stereo_wav(wav_path, _click_then_silence_samples())
+            ok_sil, info_sil = v2b.evaluate_hdmi_silence_wav(wav_path)
+            self.assertTrue(ok_sil, info_sil)
+            self.assertEqual(info_sil["peak_rms"], 0.0)
+            self.assertEqual(info_sil["skipped_windows"], 1)
+
+            ok_act, info_act = v2b.evaluate_hdmi_audio_wav(wav_path, min_rms=500.0)
+            self.assertFalse(ok_act, info_act)
+            self.assertEqual(info_act["peak_rms"], 0.0)
+
+    def test_audio_wav_detects_440hz_tone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "tone440.wav"
+            _write_stereo_wav(wav_path, _tone_samples(440.0, 8000.0, 1.5))
+            ok, info = v2b.evaluate_hdmi_audio_wav(wav_path, min_rms=500.0, tone_hz=440.0, tolerance=0.05)
+            self.assertTrue(ok, info)
+            self.assertGreaterEqual(info["held_windows"], 5)
+            self.assertIsNotNone(info["median_loud_hz"])
+            self.assertAlmostEqual(info["median_loud_hz"], 440.0, delta=22.0)
+
+    def test_exercise_tamago_http_with_audio_fcore_passes_and_rejects_silence(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+
+        def make_recorder(active_samples: list[int], idle_samples: list[int], seen_kits: list[str]):
+            class FakeRecorder:
+                def __init__(self, evidence: Path, kit: str) -> None:
+                    seen_kits.append(kit)
+                    self.evidence = Path(evidence)
+                    self.path = self.evidence / "hdmi-audio.wav"
+                    self.stopped = False
+
+                def start(self) -> None:
+                    samples = active_samples if self.evidence.name == "audio-active" else idle_samples
+                    _write_stereo_wav(self.path, samples)
+
+                def check(self) -> None:
+                    return
+
+                def stop(self) -> None:
+                    self.stopped = True
+
+            return FakeRecorder
+
+        # 1. Passing run: 440 Hz tone while active, MS2109 click-then-silence after stop.
+        srv, thread, token, _ = _mock_tamago_server(boot_next="")
+        seen_kits: list[str] = []
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(
+                    tmp_path / "run",
+                    art,
+                    fcore,
+                    profile=v2b.select_kit_profile("TRWU8J8G"),
+                    audio_min_rms=500.0,
+                    audio_tone_hz=440.0,
+                    audio_tolerance=0.05,
+                    audio_duration_s=0.0,
+                    audio_recorder_cls=make_recorder(
+                        _tone_samples(440.0, 8000.0, 1.0),
+                        _click_then_silence_samples(),
+                        seen_kits,
+                    ),
+                )
+                try:
+                    res = runner.exercise_tamago_http(
+                        f"http://127.0.0.1:{srv.server_port}",
+                        token,
+                        b"fcore",
+                        pkg_id,
+                        audio_fcore_bytes=b"fake-audio-core",
+                    )
+                    self.assertEqual(seen_kits, ["D25", "D25"])
+                    ha = res["checks"]["hdmi_audio"]
+                    self.assertEqual(ha["kit_alias"], "D25")
+                    self.assertGreaterEqual(ha["active"]["held_windows"], 5)
+                    self.assertEqual(ha["idle"]["peak_rms"], 0.0)
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+        # 2. Failing run: pure zeros while active must fail the audio assertion.
+        srv2, thread2, token2, _ = _mock_tamago_server(boot_next="")
+        seen_kits2: list[str] = []
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(
+                    tmp_path / "run",
+                    art,
+                    fcore,
+                    profile=v2b.select_kit_profile("TRWU8J8G"),
+                    audio_min_rms=500.0,
+                    audio_tone_hz=440.0,
+                    audio_duration_s=0.0,
+                    audio_recorder_cls=make_recorder([0] * 48000, [0] * 48000, seen_kits2),
+                )
+                try:
+                    with self.assertRaises(AssertionError):
+                        runner.exercise_tamago_http(
+                            f"http://127.0.0.1:{srv2.server_port}",
+                            token2,
+                            b"fcore",
+                            pkg_id,
+                            audio_fcore_bytes=b"fake-audio-core",
+                        )
                 finally:
                     runner.logf.close()
         finally:
