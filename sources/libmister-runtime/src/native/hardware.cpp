@@ -43,6 +43,11 @@
 
 #include <algorithm>
 #include <cstring>
+#if defined(__linux__)
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include "native/linux/de25_dma.h"
+#endif
 #include <array>
 #include <atomic>
 #include <cctype>
@@ -4220,6 +4225,93 @@ Error NativeHardware::ShareMenuWindow(int* fd)
   }
  }
  return error;
+}
+Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
+{
+ if(!result) return {ErrorCode::invalid_request,"missing MENU frame output","capture"};
+ *result={};
+#if defined(__linux__)
+ if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
+  return {ErrorCode::unsupported_target,"idle DE25 MENU display unavailable","capture"};
+ if(menu_status_.displayed_sequence==0||
+    menu_status_.geometry.width==0||menu_status_.geometry.height==0)
+  return {ErrorCode::busy,"DE25 MENU has no displayed frame","capture"};
+ int fd=-1;
+ Error err=ShareMenuWindow(&fd);
+ if(!err.ok()) return err;
+ if(fd<0) return {ErrorCode::io_failed,"DE25 MENU descriptor missing","capture"};
+ struct FdGuard {
+  int fd;
+  ~FdGuard(){ if(fd>=0) close(fd); }
+ } guard{fd};
+
+ for(unsigned attempt=0;attempt<3;++attempt) {
+  fes_de25_dma_info info{};
+  if(ioctl(fd,FES_DE25_DMA_INFO,&info)<0)
+   return {ErrorCode::io_failed,"DE25 MENU info failed","capture"};
+  if(info.version!=FES_DE25_DMA_ABI_VERSION||info.state!=FES_DE25_DMA_EXPOSED||
+     info.displayed_sequence==0||info.displayed_slot>=info.slots||
+     info.width==0||info.width>1280||info.height==0||info.height>720||
+     info.stride<info.width*4u)
+   return {ErrorCode::busy,"DE25 MENU has no healthy displayed frame","capture"};
+  const std::uint64_t slot_offset=std::uint64_t(info.displayed_slot)*std::uint64_t(info.slot_bytes);
+  const std::uint64_t frame_span=std::uint64_t(info.height-1u)*std::uint64_t(info.stride)+
+                                 std::uint64_t(info.width)*4u;
+  if(info.slot_bytes<frame_span||slot_offset+frame_span>info.allocation_bytes)
+   return {ErrorCode::io_failed,"DE25 MENU slot geometry out of range","capture"};
+
+  fes_de25_dma_info before{};
+  before.version=info.version;
+  before.generation=info.generation;
+  if(ioctl(fd,FES_DE25_DMA_POLL,&before)<0)
+   return {ErrorCode::io_failed,"DE25 MENU poll before copy failed","capture"};
+  if(before.displayed_sequence!=info.displayed_sequence||
+     before.displayed_slot!=info.displayed_slot)
+   continue;
+
+  void* mapping=mmap(nullptr,info.allocation_bytes,PROT_READ,MAP_SHARED,fd,0);
+  if(mapping==MAP_FAILED)
+   return {ErrorCode::io_failed,"cannot map DE25 MENU for readback","capture"};
+  const auto* base=static_cast<const unsigned char*>(mapping)+slot_offset;
+  std::string rgb24(std::size_t(info.width)*std::size_t(info.height)*3u,'\0');
+  for(std::uint32_t y=0;y<info.height;++y) {
+   const unsigned char* src=base+std::size_t(y)*info.stride;
+   char* dst=&rgb24[std::size_t(y)*info.width*3u];
+   for(std::uint32_t x=0;x<info.width;++x) {
+    dst[0]=static_cast<char>(src[2]);
+    dst[1]=static_cast<char>(src[1]);
+    dst[2]=static_cast<char>(src[0]);
+    src+=4;
+    dst+=3;
+   }
+  }
+  const int unmapped=munmap(mapping,info.allocation_bytes);
+  if(unmapped!=0)
+   return {ErrorCode::io_failed,"could not unmap DE25 MENU","capture"};
+
+  fes_de25_dma_info after{};
+  after.version=info.version;
+  after.generation=info.generation;
+  if(ioctl(fd,FES_DE25_DMA_POLL,&after)<0)
+   return {ErrorCode::io_failed,"DE25 MENU poll after copy failed","capture"};
+  if(after.generation!=info.generation||
+     after.displayed_slot!=info.displayed_slot||
+     after.displayed_sequence!=info.displayed_sequence)
+   continue;
+
+  result->source="menu";
+  result->capture_format="bgrx8888";
+  result->width=info.width;
+  result->height=info.height;
+  result->stride=info.width*3u;
+  result->sequence=info.displayed_sequence;
+  result->rgb24=std::move(rgb24);
+  return {};
+ }
+ return {ErrorCode::busy,"displayed DE25 MENU frame changed during readback","capture"};
+#else
+ return {ErrorCode::unsupported_target,"DE25 MENU frame capture requires Linux","capture"};
+#endif
 }
 Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 {

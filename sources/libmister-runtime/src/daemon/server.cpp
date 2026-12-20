@@ -272,9 +272,10 @@ void Server::HandleConnection(int descriptor)
  else if(ExtraBytes(descriptor))response=controller_.InvalidRequest("unexpected bytes after request newline");
  else {
   Request request;error=ParseRequest(incoming.line,&request);
-  if(error.ok()&&(request.operation==Operation::menu_frame_grant||request.operation==Operation::dreamcast_framebuffer)) {
+  if(error.ok()&&(request.operation==Operation::menu_frame_grant||request.operation==Operation::dreamcast_framebuffer||request.operation==Operation::capture_frame)) {
    int fd=-1;
    response=request.operation==Operation::menu_frame_grant ? controller_.GrantMenuWindow(request,&fd)
+            : request.operation==Operation::capture_frame ? controller_.CaptureFrame(request,&fd)
                                                           : controller_.CaptureDreamcastFrame(request,&fd);
    (void)SendFrame(descriptor,response,fd,Deadline());
    if(fd>=0)(void)close(fd);
