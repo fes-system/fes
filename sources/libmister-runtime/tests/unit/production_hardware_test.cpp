@@ -39,6 +39,10 @@ void TestKnownDe10PreservesDriverLoadPolicy()
 					"injected driver load failure"} : mister::Error{};
 			});
 		assert(result.ok() && hardware && loads == 1);
+		// Verify PreparePc386Midi delegates to NativeHardware (invalid_request)
+		// rather than inheriting the base Hardware stub (unsupported_interface).
+		const auto midi_res = hardware->PreparePc386Midi(nullptr, mister::Pc386MidiConfig{});
+		assert(midi_res.code == mister::ErrorCode::invalid_request && midi_res.phase == "admission");
 		assert(!mister::RequiresProductionShutdown(*hardware));
 		assert(mister::ShutdownProductionHardware(*hardware).ok());
 		assert(log.records.size() == (load_fails ? 1u : 0u));

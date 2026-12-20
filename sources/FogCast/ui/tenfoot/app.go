@@ -457,6 +457,10 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	pcMidiSynth              bool
+	pcMidiSynthExplicit      bool
+	pcMidiSyncRunning        bool
+	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string
@@ -982,6 +986,7 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",
+		pcMidiSynth:        true,
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,
@@ -1009,6 +1014,9 @@ func (a *App) Start(parent context.Context) {
 	gen := a.loadGen
 	loadCtx := a.replaceLoadContextLocked()
 	a.loadPinnedRoomsLocked()
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
+	}
 	if !a.roomDuringPlay {
 		a.showHomeLocked()
 	}

@@ -93,7 +93,7 @@ func (c *machineLoadControl) LoadCore(context.Context, string, string) (Protocol
 func (c *machineLoadControl) LoadCoreWithInitialMedia(context.Context, string, string, *InitialMediaRequest) (Protocol2Response, error) {
 	return Protocol2Response{}, io.ErrUnexpectedEOF
 }
-func (c *machineLoadControl) LoadLibraryMachineCore(_ context.Context, _, _, _, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, _ []floppyRequest, _ *cdImageRequest) (Protocol2Response, error) {
+func (c *machineLoadControl) LoadLibraryMachineCore(_ context.Context, _, _, _, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, _ []floppyRequest, _ *cdImageRequest, _ *midiRequest) (Protocol2Response, error) {
 	c.loads++
 	c.loadGame = gameID
 	c.loadDisk = disk
