@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -100,28 +99,6 @@ func SetAudioStreamHeaders(h http.Header, meta AudioChunkMetadata) {
 	if meta.Generation > 0 {
 		h.Set(DisplayFrameGenerationHeader, strconv.FormatUint(meta.Generation, 10))
 	}
-}
-
-// ParseAudioStreamHeaders reads audio metadata headers from h.
-func ParseAudioStreamHeaders(h http.Header) AudioChunkMetadata {
-	var meta AudioChunkMetadata
-	meta.Source = strings.TrimSpace(h.Get(AudioStreamSourceHeader))
-	meta.SampleFormat = strings.TrimSpace(h.Get(AudioStreamSampleFormatHeader))
-	meta.CoreID = strings.TrimSpace(h.Get(DisplayFrameCoreIDHeader))
-	meta.PackageID = strings.TrimSpace(h.Get(DisplayFramePackageIDHeader))
-	if v, err := strconv.ParseUint(strings.TrimSpace(h.Get(AudioStreamSampleRateHeader)), 10, 32); err == nil {
-		meta.SampleRate = uint32(v)
-	}
-	if v, err := strconv.ParseUint(strings.TrimSpace(h.Get(AudioStreamChannelsHeader)), 10, 16); err == nil {
-		meta.Channels = uint16(v)
-	}
-	if v, err := strconv.ParseUint(strings.TrimSpace(h.Get(AudioStreamSequenceHeader)), 10, 32); err == nil {
-		meta.Sequence = uint32(v)
-	}
-	if v, err := strconv.ParseUint(strings.TrimSpace(h.Get(DisplayFrameGenerationHeader)), 10, 64); err == nil {
-		meta.Generation = v
-	}
-	return meta
 }
 
 // RawAudioStreamHeader describes the 32-byte little-endian FESA header
