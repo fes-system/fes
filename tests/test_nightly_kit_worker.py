@@ -20,6 +20,8 @@ _IMPORT_HOME = tempfile.TemporaryDirectory()
 with patch.object(Path, "home", return_value=Path(_IMPORT_HOME.name)):
     spec.loader.exec_module(worker)
 CANDIDATE_ARGUMENTS_SOURCE = Path(worker.candidate_arguments.__code__.co_filename).resolve()
+REAL_SUBPROCESS_RUN = subprocess.run
+REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
 
 
 class SimulatedClock:
@@ -54,6 +56,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_builds = []
         self.driver_effect = self.pass_driver
         self.checker_result = None
+        self.client_inspected_package = None
         self.request = None
         self.binding = None
         self.config_count = 0
@@ -142,6 +145,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
                            ("package_id", "prepared_sha256", "archive_sha256")})
 
     def check_output(self, argv, **kwargs):
+        if "core-inspect" in argv:
+            package_id = (self.request["package_id"] if self.client_inspected_package is None
+                          else self.client_inspected_package)
+            return json.dumps({"package_id": package_id}).encode()
         if "--paginate" in argv:
             return b"completed"
         return json.dumps({
@@ -188,6 +195,13 @@ class NightlyKitWorkerTest(unittest.TestCase):
 
     def pass_driver(self, kit, evidence, call_number):
         return self.write_driver_result(evidence, identity=kit)
+
+    def stage_client(self, revision, root):
+        root.mkdir(parents=True)
+        client = root / "fogcast"
+        client.write_bytes(b"a source-bound pc386 client")
+        client.chmod(0o755)
+        return client
 
     def invoke(self):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -730,11 +744,66 @@ class NightlyKitWorkerTest(unittest.TestCase):
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
         self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
         self.assertIn("did not pass for this package", str(error))
         self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_uses_policy_client_and_records_its_identity(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.request["policy_main"] = "b" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        staged = self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        result = json.loads(raw)
+        client = Path(self.driver_envs[0]["HILQ_FOGCAST_BIN"])
+        self.assertEqual(staged.call_args.args[0], "b" * 40)
+        self.assertEqual(result["smoke"]["fogcast_client"],
+                         {"revision": "b" * 40, "sha256": worker.sha(client.read_bytes())})
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_client_rejects_another_package_before_claim(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self.client_inspected_package = "0" * 64
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("inspected a different package", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_client_build_uses_committed_policy_source(self):
+        self.repo.mkdir()
+        app = self.repo / "sources/FogCast"
+        command = app / "cmd/fogcast/main.go"
+        command.parent.mkdir(parents=True)
+        (app / "go.mod").write_text("module example.test/cli\n\ngo 1.24\n")
+        command.write_text('package main\nfunc main() { println("committed") }\n')
+        expansion = self.repo / "sources/misteross/expansion"
+        expansion.mkdir(parents=True)
+        (expansion / "go.mod").write_text("module example.test/expansion\n\ngo 1.24\n")
+        with patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+             patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
+            subprocess.run(["git", "init", "-q", self.repo], check=True)
+            subprocess.run(["git", "-C", self.repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", self.repo, "-c", "user.name=FES test", "-c",
+                            "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
+            revision = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"]).decode().strip()
+            command.write_text('package main\nfunc main() { println("uncommitted") }\n')
+            client = worker.stage_pc386_client(revision, self.base / "client")
+            result = subprocess.run([client], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stderr.strip(), "committed")
 
     def test_pc386_checker_stages_and_verifies_each_frozen_input(self):
         names = (nq.DE10_PC386_CHECK_PATH, *nq.DE10_PC386_CHECK_INPUTS)

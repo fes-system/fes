@@ -234,6 +234,9 @@ held back.
 An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.
 The registered DE10 pc386 checker boots a pinned FreeDOS disk to its prompt
 on the requested package and requires a verified restore before staging.
+The worker builds a private FogCast client from the recorded policy revision,
+checks that it accepts the exact package before claiming a kit, and records
+the client revision and digest with the smoke evidence.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate

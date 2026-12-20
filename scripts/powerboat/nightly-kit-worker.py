@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -160,6 +161,46 @@ def stage_hil_check(head, policy_head, hil, root):
     return checker
 
 
+def stage_pc386_client(policy_head, root):
+    """Build the pc386 HIL client from the same frozen policy revision."""
+    if not re.fullmatch("[a-f0-9]{40}", policy_head):
+        raise ValueError("invalid pc386 client source revision")
+    root.mkdir(parents=True, exist_ok=True)
+    client = root / "fogcast"
+    with tempfile.TemporaryDirectory(dir=root, prefix="source-") as temporary:
+        source = Path(temporary)
+        archive = source / "source.tar"
+        subprocess.run(["git", "-C", REPO, "archive", "--format=tar", "--output", archive,
+                        policy_head, "sources/FogCast", "sources/misteross/expansion"],
+                       check=True, timeout=120)
+        with tarfile.open(archive, "r:") as source_archive:
+            for member in source_archive:
+                name = Path(member.name)
+                if name.is_absolute() or ".." in name.parts or not name.parts or name.parts[0] != "sources":
+                    raise ValueError("unsafe pc386 client source path")
+                destination = source / name
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                elif member.isfile():
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with source_archive.extractfile(member) as src, destination.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    destination.chmod(member.mode & 0o777)
+                else:
+                    raise ValueError("pc386 client source contains a link or special file")
+        env = dict(os.environ, GOWORK="off")
+        for name in ("GOFLAGS", "GOOS", "GOARCH", "GOARM", "GO386", "GOAMD64"):
+            env.pop(name, None)
+        with (root / "build.log").open("wb") as log:
+            subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
+                            "-o", client, "./cmd/fogcast"],
+                           cwd=source / "sources/FogCast", env=env, stdout=log,
+                           stderr=subprocess.STDOUT, check=True, timeout=900)
+    if not client.is_file() or not os.access(client, os.X_OK):
+        raise ValueError("pc386 FogCast client build did not produce an executable")
+    return client
+
+
 def accept(binding):
     if not re.fullmatch("[a-f0-9]{64}", binding):
         raise ValueError("invalid request digest")
@@ -180,6 +221,11 @@ def accept(binding):
     if not re.fullmatch("[a-f0-9]{40}", kit_head):
         raise ValueError("invalid package revision")
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", kit_head, head], check=True)
+    policy_head = req.get("policy_main", head)
+    if board == "de10-nano" and core == "fes.pc386":
+        if not re.fullmatch("[a-f0-9]{40}", policy_head):
+            raise ValueError("invalid policy revision")
+        subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
     folder = BASE / "runs" / binding
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "lock").open("a") as lock:
@@ -242,9 +288,16 @@ def accept(binding):
         (build / "build.result").write_text(line)
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
-        checker = stage_hil_check(kit_head, req.get("policy_main", head), req["hil"], run / "checker")
+        checker = stage_hil_check(kit_head, policy_head, req["hil"], run / "checker")
+        client = None
         if board == "de10-nano" and core == "fes.pc386":
             subprocess.run([sys.executable, checker, "--preflight"], check=True, timeout=120)
+            client = stage_pc386_client(policy_head, run / "client")
+            inspected = json.loads(subprocess.check_output(
+                [client, "--json", "core-inspect", archive], timeout=30))
+            if inspected.get("package_id") != req["package_id"]:
+                raise ValueError("pc386 FogCast client inspected a different package")
+            (run / "client/inspection.json").write_bytes(canonical(inspected))
         wait_seconds, poll_seconds = kit_wait_settings()
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
@@ -291,6 +344,8 @@ def accept(binding):
                     (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
                     env["HILQ_HOME"] = str(overlay)
                     env["FES_NIGHTLY_CORE"] = core
+                    if client:
+                        env["HILQ_FOGCAST_BIN"] = str(client)
                 else:
                     # Keep the DE25 kit claim, exact-head package smoke and verified
                     # restore in HILQ. The source watcher selects the exact
@@ -324,6 +379,8 @@ def accept(binding):
                             or smoke["hil_check"].get("package_id") != req["package_id"]):
                         raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
                     smoke["hil_check_sha256"] = req["hil"]["sha256"]
+                if client:
+                    smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
                 observed = evidence / "out/release-software.txt"
                 raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,
                                      kit=DE25_SERIALS.get(kit, kit),
