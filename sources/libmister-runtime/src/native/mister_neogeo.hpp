@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace mister { namespace native {
@@ -30,6 +31,13 @@ constexpr std::uint32_t kMisterNeoGeoSdramBytes = 64u << 20;
 // set the plan can place. The binding carries no save: the core has none.
 constexpr const char* kMisterNeoGeoCoreId = "mister.neogeo";
 constexpr std::uint32_t kMisterNeoGeoMaximumBytes = 128u << 20;
+
+class Clock;
+// Reads a bound container whole from the agent's staged file. The 32 MiB
+// stream snapshot cannot hold one, so the bytes are checked against the
+// library media digest instead.
+Error MisterNeoGeoReadBound(const std::string& path, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* container);
 
 // How a section's bytes become the core's download words.
 enum class MisterNeoGeoKind : std::uint8_t {

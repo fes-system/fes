@@ -1781,17 +1781,20 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
-	const bool neogeo = active_package_ && active_package_->info().descriptor.core.id == kMisterNeoGeoCoreId;
-	if (!cartridge.game_id.empty() && !neogeo)
-		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
-	const std::uint32_t maximum = neogeo && !cartridge.game_id.empty() ? kMisterNeoGeoMaximumBytes :
-		generated::FesSimpleComputerMediaStreamMaxBytes;
-	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	if (!cartridge.game_id.empty()) {
+		if (!active_package_ || active_package_->info().descriptor.core.id != kMisterNeoGeoCoreId)
+			return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+		std::vector<std::uint8_t> container;
+		const Error error = MisterNeoGeoReadBound(path, size, cartridge.base_media_id, clock_, deadline, &container);
+		if (!error.ok()) return error;
+		return active_driver_->LoadMedia(container, deadline);
+	}
 	ComputerMediaSnapshot snapshot;
 	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		maximum, clock_, deadline);
+		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
