@@ -73,6 +73,7 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 | --- | --- | --- | --- |
 | `sources/libmister-runtime/third_party/toml11` | toml11 | MIT | runtime |
 | `sources/libmister-runtime/third_party/tinysoundfont` | TinySoundFont | MIT | runtime |
+| `sources/FogCast/third_party/mameneogeo` | MAME Neo Geo set table and CMC, NEO-PCM2, SMA and PVC decryption ([mamedev/mame](https://github.com/mamedev/mame) `mame0289` `f34f0250`) | BSD-3-Clause | FogCast host and kit software |
 | `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | FesOS entry |
 | `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
 | `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
