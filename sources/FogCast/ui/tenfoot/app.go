@@ -458,6 +458,7 @@ type App struct {
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
 	pcMidiSynth              bool
+	pcMidiSynthExplicit      bool
 	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string
@@ -1011,7 +1012,9 @@ func (a *App) Start(parent context.Context) {
 	gen := a.loadGen
 	loadCtx := a.replaceLoadContextLocked()
 	a.loadPinnedRoomsLocked()
-	a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
+	}
 	if !a.roomDuringPlay {
 		a.showHomeLocked()
 	}

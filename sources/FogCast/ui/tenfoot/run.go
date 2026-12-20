@@ -97,8 +97,9 @@ type Options struct {
 	MenuSoundsSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
-	Surround          bool
-	PcMidiSynth       bool
+	Surround            bool
+	PcMidiSynth         bool
+	PcMidiSynthExplicit bool
 	DisplayModes      bool
 	DisplayResolution string
 	DisplayRefresh    string
@@ -269,6 +270,7 @@ func (o Options) normalized() Options {
 		o.MenuSounds = prefs.MenuSounds
 	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	o.PcMidiSynthExplicit = prefsErr == nil && prefs.PcMidiSynth != nil
 	o.PcMidiSynth = prefsErr != nil || prefs.PcMidiSynth == nil || *prefs.PcMidiSynth
 	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
@@ -443,6 +445,9 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetMenuSounds(opts.MenuSounds)
 	app.SetSurround(opts.Surround)
 	app.SetPcMidiSynth(opts.PcMidiSynth)
+	app.mu.Lock()
+	app.pcMidiSynthExplicit = opts.PcMidiSynthExplicit
+	app.mu.Unlock()
 	app.SetDisplayModesEnabled(opts.DisplayModes)
 	app.SetDisplayResolution(opts.DisplayResolution)
 	app.SetDisplayRefresh(opts.DisplayRefresh)

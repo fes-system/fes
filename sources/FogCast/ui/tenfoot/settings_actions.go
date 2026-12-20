@@ -646,7 +646,12 @@ func (a *App) setSurroundLocked(on bool, persist bool) {
 
 func (a *App) setPcMidiSynthLocked(on bool, persist bool) {
 	a.pcMidiSynth = on
-	a.syncPcMidiSynthAsyncLocked(on)
+	if persist {
+		a.pcMidiSynthExplicit = true
+	}
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(on)
+	}
 	if !persist {
 		return
 	}
