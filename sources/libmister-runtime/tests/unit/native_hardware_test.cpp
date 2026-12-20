@@ -21,6 +21,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_pc386_atapi_cd.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -766,6 +767,7 @@ public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
 	static constexpr int kCdFd = 1 << 22;
+	static constexpr int kMpuFd = 1 << 23;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
@@ -778,6 +780,16 @@ public:
 			cd_granted = true;
 			++cd_grant_calls;
 			*fd = kCdFd;
+			return {};
+		}
+		const std::uint64_t mpu_base = mister::native::generated::FesPc386Mpu401WindowOffset;
+		const std::size_t mpu_bytes = mister::native::generated::FesPc386Mpu401WindowBytes;
+		if (offset == mpu_base && bytes == mpu_bytes) {
+			if (mpu_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			if (mpu.size() != mpu_bytes) mpu.assign(mpu_bytes, 0);
+			mpu_granted = true;
+			++mpu_grant_calls;
+			*fd = kMpuFd;
 			return {};
 		}
 		return {mister::ErrorCode::io_failed, "unexpected RW-NC grant"};
@@ -807,7 +819,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kCdFd ? cd.data() :
+		*mapping = fd == kMpuFd ? mpu.data() :
+			fd == kCdFd ? cd.data() :
 			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
 			region.data() + grants[static_cast<std::size_t>(fd - 1)].first;
@@ -817,6 +830,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kMpuFd) { mpu_granted = false; return {}; }
 		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
@@ -831,7 +845,7 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy, cd;
+	std::vector<std::uint8_t> region, guest, floppy, cd, mpu;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
@@ -840,6 +854,8 @@ public:
 	unsigned revokes = 0, closes = 0;
 	unsigned cd_grant_calls = 0;
 	bool cd_granted = false;
+	unsigned mpu_grant_calls = 0;
+	bool mpu_granted = false;
 };
 
 struct Fixture {

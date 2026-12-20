@@ -55,6 +55,10 @@ class Mpu401WindowService {
 public:
 	static constexpr std::size_t kRequiredRegionBytes = generated::FesPc386Mpu401WindowBytes;
 	static constexpr std::size_t kFramesPerWord = 2u;
+	// Keep ~21 ms of rendered audio queued ahead of the FPGA playback cursor
+	// (8x the 64-word start watermark) so MIDI note changes stay responsive.
+	static constexpr std::size_t kDefaultTargetPcmFrames = 1024u;
+	static constexpr std::size_t kDefaultMaxPcmFrames = 512u;
 
 	Mpu401WindowService() = default;
 
@@ -81,9 +85,10 @@ public:
 	// down to 64-bit word pairs). Returns number of frames actually pushed.
 	std::size_t PushPcmFrames(const std::int16_t* lr_frames, std::size_t frame_count);
 
-	// Polls TX events into sink, refreshes core status, and tops up PCM ring if
-	// pcm_enable && sink->HasAudio().
-	void Step(Mpu401Sink* sink, std::size_t max_pcm_frames = 512);
+	// Polls TX events into sink, refreshes core status, and tops up PCM ring up to
+	// target_pcm_frames queued ahead of playback if pcm_enable && sink->HasAudio().
+	void Step(Mpu401Sink* sink, std::size_t max_pcm_frames = kDefaultMaxPcmFrames,
+		std::size_t target_pcm_frames = kDefaultTargetPcmFrames);
 
 	Mpu401Stats Stats() const;
 
@@ -92,6 +97,7 @@ private:
 	void WriteWord64(std::size_t byte_offset, std::uint64_t value);
 	void WriteHostCtl();
 	void RefreshCoreStatus() const;
+	std::uint32_t PcmUsedWords() const;
 
 	std::uint8_t* base_ = nullptr;
 	std::size_t bytes_ = 0;

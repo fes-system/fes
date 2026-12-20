@@ -2940,7 +2940,7 @@ Error NativeHardware::StartPc386Mpu401()
 {
 	StopMpu401Service();
 	if (!disk_window_) {
-		return {};
+		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
 	}
 	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
 	Error error = service->Start(disk_window_, nullptr);
@@ -3609,10 +3609,10 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
-		const Error mpu_error = StartPc386Mpu401();
+		error = StartPc386Mpu401();
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
-			identified.observed_core, "mpu401", mpu_error});
-		// Best-effort: older kernels/test doubles without RW-NC grants keep booting pc386.
+			identified.observed_core, "mpu401", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);

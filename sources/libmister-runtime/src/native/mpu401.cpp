@@ -39,19 +39,37 @@ inline std::uint64_t PackStereoWord(std::int16_t l0, std::int16_t r0,
 		(static_cast<std::uint64_t>(static_cast<std::uint16_t>(r1)) << 48);
 }
 
+inline void DmaReadBarrier()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	asm volatile("dsb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_acquire);
+#endif
+}
+
+inline void DmaWriteBarrier()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	asm volatile("dsb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_release);
+#endif
+}
+
 } // namespace
 
 std::uint64_t Mpu401WindowService::ReadWord64(std::size_t byte_offset) const
 {
 	const auto* ptr = reinterpret_cast<const volatile std::uint64_t*>(base_ + byte_offset);
 	const std::uint64_t val = *ptr;
-	std::atomic_thread_fence(std::memory_order_acquire);
+	DmaReadBarrier();
 	return val;
 }
 
 void Mpu401WindowService::WriteWord64(std::size_t byte_offset, std::uint64_t value)
 {
-	std::atomic_thread_fence(std::memory_order_release);
+	DmaWriteBarrier();
 	auto* ptr = reinterpret_cast<volatile std::uint64_t*>(base_ + byte_offset);
 	*ptr = value;
 }
@@ -217,11 +235,8 @@ std::size_t Mpu401WindowService::PushMidiRx(const std::uint8_t* data, std::size_
 	return put;
 }
 
-std::size_t Mpu401WindowService::PcmFreeFrames() const
+std::uint32_t Mpu401WindowService::PcmUsedWords() const
 {
-	if (!base_ || !active_) {
-		return 0;
-	}
 	const std::uint64_t pcmc = ReadWord64(
 		generated::FesPc386Mpu401ControlOffset + generated::FesPc386Mpu401CorePcmConsumedOffset);
 	if (static_cast<std::uint16_t>(pcmc >> 32) == gen_) {
@@ -229,8 +244,17 @@ std::size_t Mpu401WindowService::PcmFreeFrames() const
 	}
 	const std::uint32_t used_words = pcm_produced_words_ - cached_core_pcm_consumed_;
 	if (used_words >= generated::FesPc386Mpu401PcmRingWords) {
+		return generated::FesPc386Mpu401PcmRingWords;
+	}
+	return used_words;
+}
+
+std::size_t Mpu401WindowService::PcmFreeFrames() const
+{
+	if (!base_ || !active_) {
 		return 0;
 	}
+	const std::uint32_t used_words = PcmUsedWords();
 	return static_cast<std::size_t>(generated::FesPc386Mpu401PcmRingWords - used_words) * kFramesPerWord;
 }
 
@@ -260,7 +284,8 @@ std::size_t Mpu401WindowService::PushPcmFrames(const std::int16_t* lr_frames, st
 	return pushed_frames;
 }
 
-void Mpu401WindowService::Step(Mpu401Sink* sink, std::size_t max_pcm_frames)
+void Mpu401WindowService::Step(Mpu401Sink* sink, std::size_t max_pcm_frames,
+	std::size_t target_pcm_frames)
 {
 	if (!base_ || !active_) {
 		return;
@@ -272,8 +297,17 @@ void Mpu401WindowService::Step(Mpu401Sink* sink, std::size_t max_pcm_frames)
 			sink->OnMidiTx(scratch_tx_[i]);
 		}
 		if (pcm_enable_ && sink->HasAudio() && max_pcm_frames >= kFramesPerWord) {
-			const std::size_t free_frames = PcmFreeFrames();
-			const std::size_t want = (std::min(free_frames, max_pcm_frames) / kFramesPerWord) * kFramesPerWord;
+			const std::size_t ring_frames =
+				static_cast<std::size_t>(generated::FesPc386Mpu401PcmRingWords) * kFramesPerWord;
+			const std::size_t used_words = PcmUsedWords();
+			const std::size_t queued_frames = used_words * kFramesPerWord;
+			const std::size_t free_frames = ring_frames - queued_frames;
+			const std::size_t clamped_target = std::min(target_pcm_frames, ring_frames);
+			const std::size_t target_room =
+				queued_frames < clamped_target ? (clamped_target - queued_frames) : 0;
+			const std::size_t want =
+				(std::min(std::min(free_frames, target_room), max_pcm_frames) / kFramesPerWord) *
+				kFramesPerWord;
 			if (want >= kFramesPerWord) {
 				scratch_pcm_.resize(want * 2u);
 				const std::size_t rendered = sink->RenderPcm(scratch_pcm_.data(), want);

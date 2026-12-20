@@ -160,6 +160,26 @@ void TestPcmStepAndWrap()
 	svc.Shutdown();
 }
 
+void TestPcmLatencyBound()
+{
+	std::vector<std::uint8_t> win(FesPc386Mpu401WindowBytes, 0);
+	Mpu401WindowService svc;
+	RecordingSink sink;
+	assert(svc.Init(win.data(), win.size(), 9, true));
+
+	// Repeated Step() calls without playback advancing must stop at the target lead.
+	for (int iter = 0; iter < 10; ++iter) {
+		svc.Step(&sink, Mpu401WindowService::kDefaultMaxPcmFrames);
+	}
+	assert(svc.Stats().pcm_frames_pushed == Mpu401WindowService::kDefaultTargetPcmFrames);
+
+	// Advance playback by 128 words (256 frames); next Step() refills only that deficit.
+	WriteU64(win, FesPc386Mpu401CorePcmConsumedOffset, (9ull << 32) | 128u);
+	svc.Step(&sink, Mpu401WindowService::kDefaultMaxPcmFrames);
+	assert(svc.Stats().pcm_frames_pushed == Mpu401WindowService::kDefaultTargetPcmFrames + 256u);
+	svc.Shutdown();
+}
+
 } // namespace
 
 int main()
@@ -167,6 +187,7 @@ int main()
 	TestInitAndShutdown();
 	TestMidiTxRxWrapAndTimestamps();
 	TestPcmStepAndWrap();
+	TestPcmLatencyBound();
 	std::cout << "mpu401_test PASS\n";
 	return 0;
 }
