@@ -595,6 +595,77 @@ void PutLe32(std::vector<std::uint8_t>* bytes, std::size_t at, std::uint32_t val
 	for (int i = 0; i < 4; ++i) (*bytes)[at + i] = std::uint8_t(value >> (8 * i));
 }
 
+// A FESBOOT1 stream: one boot ROM of 0x5000 bytes for index 0, then a GBA file.
+std::vector<std::uint8_t> BootStream(const std::vector<std::uint8_t>& bios, const std::vector<std::uint8_t>& rom)
+{
+	std::vector<std::uint8_t> stream{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1'};
+	stream.resize(20, 0);
+	PutLe32(&stream, 8, 1);
+	PutLe32(&stream, 12, 0);
+	PutLe32(&stream, 16, std::uint32_t(bios.size()));
+	stream.insert(stream.end(), bios.begin(), bios.end());
+	stream.insert(stream.end(), rom.begin(), rom.end());
+	return stream;
+}
+
+void TestTheBootPlanReadsTheUsersBootRoms()
+{
+	using mister::native::MisterBootLoad;
+	using mister::native::MisterBootPlan;
+	MisterBootLoad load;
+	// A file alone keeps the core's built-in firmware.
+	assert(MisterBootPlan(std::vector<std::uint8_t>(64, 0x11), &load).ok());
+	assert(load.roms.empty() && load.file_offset == 0);
+	auto stream = BootStream(std::vector<std::uint8_t>(0x5000, 0xb1), std::vector<std::uint8_t>(0x100, 0x22));
+	assert(MisterBootPlan(stream, &load).ok());
+	assert(load.roms.size() == 1 && load.roms[0].index == 0 && load.roms[0].offset == 20 &&
+		load.roms[0].size == 0x5000 && load.file_offset == 20 + 0x5000);
+	// No file after the ROMs, a ROM past the end, no ROMs, or an index above 255.
+	assert(!MisterBootPlan(BootStream(std::vector<std::uint8_t>(16, 1), {}), &load).ok());
+	auto cut = stream;
+	PutLe32(&cut, 16, 0x6000);
+	cut.resize(20 + 0x5000);
+	assert(!MisterBootPlan(cut, &load).ok());
+	auto none = stream;
+	PutLe32(&none, 8, 0);
+	assert(!MisterBootPlan(none, &load).ok());
+	auto wide = stream;
+	PutLe32(&wide, 12, 0x100);
+	assert(!MisterBootPlan(wide, &load).ok());
+}
+
+void TestABootRomGoesBeforeTheFile()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "GBA;SS3E000000:80000;FS,GBA,Load,300C0000;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios(0x4000), rom(0x2000);
+	for (std::size_t i = 0; i < bios.size(); ++i) bios[i] = std::uint8_t(i * 7);
+	for (std::size_t i = 0; i < rom.size(); ++i) rom[i] = std::uint8_t(i * 13 + 5);
+	fake.files.clear();
+	assert(driver.LoadMedia(BootStream(bios, rom), 100).ok());
+	// Index 0 and the BIOS in one download, then the file's own index and bytes.
+	std::vector<std::vector<std::uint8_t>> downloads;
+	std::vector<std::uint16_t> indexes;
+	for (const auto& words : fake.files) {
+		if (words.size() == 2 && words[0] == 0x55) indexes.push_back(words[1]);
+		if (words.size() == 2 && words[0] == 0x53 && words[1] == 0xff) downloads.emplace_back();
+		if (words.size() > 1 && words[0] == 0x54)
+			for (std::size_t i = 1; i < words.size(); ++i) {
+				downloads.back().push_back(std::uint8_t(words[i]));
+				downloads.back().push_back(std::uint8_t(words[i] >> 8));
+			}
+	}
+	assert(indexes.size() == 2 && indexes[0] == 0 && indexes[1] == 1);
+	assert(downloads.size() == 2 && downloads[0] == bios && downloads[1] == rom);
+}
+
 // An FESNEO1 container: header, the three system ROMs filled 0xa0, 0xb0 and
 // 0xc0, then a .neo whose sections count up from 0x10, 0x20 and so on.
 std::vector<std::uint8_t> NeoGeoContainer(std::uint32_t flags, std::uint32_t ngh, std::uint32_t psize,
@@ -815,6 +886,8 @@ int main()
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
 	TestTheSnesBlockNamesTheMapAndChip();
 	TestTheSnesCoreLoadsMainsImage();
+	TestTheBootPlanReadsTheUsersBootRoms();
+	TestABootRomGoesBeforeTheFile();
 	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();

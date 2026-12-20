@@ -320,7 +320,12 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 		reader, size = io.NopCloser(bytes.NewReader(image)), int64(len(image))
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
-	return &coreEntryMedia{ReadCloser: reader, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), unit: capability.Unit}, nil
+	entryMedia := &coreEntryMedia{ReadCloser: reader, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), unit: capability.Unit}
+	withBoot, err := withMisterBootROMs(descriptor, s.misterBootROMs, entryMedia)
+	if err != nil {
+		return nil, errors.Join(err, entryMedia.Close())
+	}
+	return withBoot, nil
 }
 
 // spectrumCassetteStream reads a stored .tzx, .tap, .pzx or .csw image and

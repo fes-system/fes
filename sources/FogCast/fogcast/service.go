@@ -288,6 +288,7 @@ type Service struct {
 	megaCDBIOS        string
 	neoGeoBIOS        string
 	psxBIOS           string
+	misterBootROMs    map[string]string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// firmwareBundledDir and firmwareCatalogDir are where the objects come
