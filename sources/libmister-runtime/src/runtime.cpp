@@ -1607,6 +1607,11 @@ public:
             if (!started_ || stopping_ || pending_fault_generation_)
                 return Busy("audio capture requires a healthy running runtime");
             if (!audio_tap_active_) {
+                // Stop, replace, and fault recovery retire the tap and then
+                // release mutex_ before LoadIdle revokes the HPS window.
+                // A lazy restart in that gap would remap the retiring window.
+                if (busy_)
+                    return Busy("audio capture requires a healthy running runtime");
                 audio_tap_.Start(&hardware_);
                 audio_tap_active_ = true;
             }
