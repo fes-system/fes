@@ -86,10 +86,12 @@ registers, and synthesis keeps whichever one it names."""
 rule = "LNT-30010"
 name = "savestate-reset"
 count = 4
+minimum = 1
 match = { 0 = '<emu>psx\|ipsx_top\|isavestates\|reset_out(?:~_Duplicate(?:_\d+)?)?' }
 qualifier = """The savestate block's reset_out, the core's registered reset, clears the \
 CPU, SPU, CD and memory mux and gates their enables. The fitter drives its fanout from \
-duplicates of the one register."""
+duplicates of the one register, one row each: four in builds 14 and #715's, three in \
+the pin build at 99c232a0 (same RTL). Every row is that register (Deano, 20 Dec 2026)."""
 
 [[basis]]
 rule = "LNT-30010"
