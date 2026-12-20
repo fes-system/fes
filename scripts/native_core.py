@@ -232,6 +232,33 @@ def assemble(fes, repo, commit, output):
     return record
 
 
+def simulation_matrix(pinned, ci_families, tier="full"):
+    """Nightly simulation jobs for the pinned families: one row per make target.
+
+    Each row names the family repository and commit to assemble and the
+    simulation family (a key of the family's ``[simulations]``) that the
+    nightly receipt reports. A simulation family name that fes itself also
+    declares is refused, so a receipt key always has one owner.
+    """
+    rows, owners = [], {}
+    with tempfile.TemporaryDirectory(prefix="native-sims-") as scratch:
+        for native in pinned:
+            work = Path(scratch) / native.family
+            work.mkdir()
+            _, family = read_family(native.repo, native.commit, work)
+            if family["family"] != native.family:
+                raise AssemblyError(f"{native.repo} declares family {family['family']!r}, not {native.family!r}")
+            for name, tiers in sorted(family["simulations"].items()):
+                if name in ci_families or name in owners:
+                    raise AssemblyError(f"simulation family {name} of {native.family} is also declared by "
+                                        f"{owners.get(name, 'fes')}")
+                owners[name] = native.family
+                for target in tiers.get(tier, tiers["full"]):
+                    rows.append({"family": native.family, "repo": native.repo, "commit": native.commit,
+                                 "simulation": name, "target": target})
+    return rows
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -240,10 +267,17 @@ def main(argv=None):
     run.add_argument("--repo", required=True, help="family repository URL or path")
     run.add_argument("--commit", required=True, help="40-hex family commit")
     run.add_argument("--output", type=Path, required=True, help="absent or empty directory for the tree")
+    sims = sub.add_parser("simulations", help="nightly simulation jobs for the pinned families (JSON)")
+    sims.add_argument("--registry", type=Path, default=cores.REGISTRY, help="config/cores.toml")
     args = parser.parse_args(argv)
     try:
+        if args.command == "simulations":
+            sys.path.insert(0, str(cores.ROOT))
+            from scripts.ci_simulations import TARGETS
+            print(json.dumps(simulation_matrix(cores.natives(args.registry), set(TARGETS)), sort_keys=True))
+            return 0
         record = assemble(args.fes, args.repo, args.commit, args.output)
-    except AssemblyError as error:
+    except (AssemblyError, ValueError) as error:
         print(f"native_core: {error}", file=sys.stderr)
         return 1
     print(json.dumps(record, sort_keys=True))

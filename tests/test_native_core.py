@@ -277,5 +277,30 @@ class FarmAssemblyTest(unittest.TestCase):
             case.tearDown()
 
 
+class SimulationMatrixTest(unittest.TestCase):
+    def test_rows_name_each_pinned_target_and_refuse_shared_names(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family()
+            native = native_core.cores.Native("demo", str(repo), commit)
+            rows = native_core.simulation_matrix([native], {"zx81"})
+            self.assertEqual(rows, [{"family": "demo", "repo": str(repo), "commit": commit,
+                                     "simulation": "demo", "target": "sim-fes-demo"}])
+            self.assertEqual([r["target"] for r in native_core.simulation_matrix([native], set(), tier="smoke")],
+                             ["sim-fes-demo-smoke"])
+            with self.assertRaisesRegex(native_core.AssemblyError, "also declared by fes"):
+                native_core.simulation_matrix([native], {"demo"})
+            with self.assertRaisesRegex(native_core.AssemblyError, "declares family 'demo'"):
+                native_core.simulation_matrix([native_core.cores.Native("other", str(repo), commit)], set())
+        finally:
+            case.tearDown()
+
+    def test_committed_registry_plans_no_rows_yet(self):
+        result = subprocess.run([sys.executable, str(Path(native_core.__file__)), "simulations"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), [])
+
+
 if __name__ == "__main__":
     unittest.main()
