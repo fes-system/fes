@@ -179,7 +179,7 @@ Catalog v2 can also list each object as a `firmware` entry ([ADR 0014](adr/0014-
 dir = "staged-firmware/emutos-192us"
 ```
 
-`fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. TamaGo has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
+`fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. FesOS has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 

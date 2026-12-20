@@ -39,7 +39,7 @@ returning cleanly to MENU, and restoring/updating through supported interfaces.
   `fes-build-3090`.
 - **Kit separation:** DE25 Linux hardware changes require exact-head Kit D25
   (`TRWU8J8G`) PASS with verified restore; DE10 kits cannot satisfy a DE25
-  gate. Bare-metal TamaGo work (`platform/embedded/`) is separate and cannot
+  gate. Bare-metal FesOS work (`platform/embedded/`) is separate and cannot
   run on J8G yet.
 - **Historical evidence:** Detailed bring-up records, kernel/factory trials,
   watchdog proofs, and the 8 Nov ordinary-dev-kit audit are preserved under

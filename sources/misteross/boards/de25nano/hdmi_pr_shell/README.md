@@ -218,7 +218,7 @@ Live interactive persona driver and Protocol 2 acceptance verified on `de25-cbl`
 - `De25HdmiPrShellSession` attaches `FesGpCoreDriver`, runs `ZeroPc386GuestMemory` + `SetWallClock` for `486sx`, exposes `ActiveFesGpDriver()` / `ReportPc386Floppies()` / `NativeInputSession` / `NativeHardware` capabilities (`de25-hdmi-pr-shell-v1`), populates Protocol 2 `active_package` (`volatile`) and `capabilities.active_interfaces` / `media_units` (withholding unwired `fes.video.session-display`), and flushes unsaved state (`FlushSave()`) before switching or shutting down an active persona so `mister-agent` and `fogcast-api` reconcile `GET /api/v1/session` to `active` (`runtime_input.kind=described`).
 - Verified end-to-end across all 5 personas (`hot_swap_count=5`, MS2109 HDMI captures for all 6 states + `stop_to_idle` + `shutdown`): `zx81` (`fes.zx81`, live `set_keyboard_hid` typing `NEW BL`, `set_controller`, unit-0 tape `insert_media`/`eject_media`), `486sx` (`fes.pc386`, 256 MiB HPS window, paged ATA unit-0 `1 MiB..2048 MiB`, `fes.fabric.de25-ata-paged` + `fes.fabric.de25-hps-window`, `set_keyboard_hid`, `send_mouse_relative`, live Bochs VGABios/BIOS POST), `pong` (`fes.pong`, `fes.simple-game` `1.0`), and `riscv` (`fes.riscv`, `fes.application` `1.0`), followed by byte-exact stock restore and `scripts/de25_restore.py` **21/21 PASS**.
 
-HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) inside TamaGo (`--pr-shell`, commit `de416ad56`, `hw:CARD=MS2109,DEV=0` capture via `AudioRecorder("D25")`):
+HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) inside FesOS (`--pr-shell`, commit `de416ad56`, `hw:CARD=MS2109,DEV=0` capture via `AudioRecorder("D25")`):
 - `idle`: `39` windows (3 s); after window 0's MS2109 stream startup click (`851.1` RMS), windows `1..38` are all `0.0` RMS (`silent: true`, `mean_db=-47.7`, `max_db=-10.2`).
 - `spectrum` (`440.92 Hz` Z80 beeper ROM): `49` windows (4 s); `judge_audio` **PASS** (`440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, RMS `5257.1–5270.9`, mean `5262.9`, `mean_db=-15.9`, `max_db=-12.3`), distinct HDMI frame, clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `syssmoke` **11/11**).
 
@@ -282,7 +282,7 @@ build host.
 Every verifier checks that `static_shell` is a projection of `build-inputs.json`:
 each source digest, the tools, and each static parameter must match. The
 verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
-`de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
+`de25_hdmi_pr_shell.cpp` and FesOS `prshell`. All of them refuse format 1
 bundles, and a format 2 bundle whose `control_build_id` uses the old
 `build_id` derivation. Format 1 bundles must be rebuilt.
 

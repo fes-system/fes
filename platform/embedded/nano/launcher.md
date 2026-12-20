@@ -3,7 +3,7 @@
 This guide covers building, assembling, and using the opt-in Linux-free Tenfoot
 SD launcher on DE25-Nano (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`). For system
 architecture, delegation, and launch/return diagrams, see
-[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot TamaGo alongside DE25-Nano Linux
+[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot FesOS alongside DE25-Nano Linux
 on one SD card without QSPI reflashing, see [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 
 ## How startup and persistence work
@@ -259,6 +259,6 @@ launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
 R1 trial (archive DeanoC/fes#2026) ·
 Lifecycle qualification (archive DeanoC/fes#1867)
-Bare-metal TamaGo needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
+Bare-metal FesOS needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
 trials need no separate human approval. Flash, JTAG and QSPI writes still
 need the owner's direct message.

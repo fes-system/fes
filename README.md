@@ -11,12 +11,12 @@ First-party source is GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ## What FES is today
 
-**DE25-Nano is the primary board.** Bare-metal TamaGo is the intended primary
+**DE25-Nano is the primary board.** Bare-metal FesOS is the intended primary
 DE25 OS ([ADR 0004](docs/adr/0004-de25-tamago-primary-linux-backup.md)). DE25
 Linux remains the backup path for recovery and hardware validation until
-TamaGo passes the OS-contract exit gate. TamaGo image builds still require the
+FesOS passes the OS-contract exit gate. FesOS image builds still require the
 remaining Makefile gate `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; that flag is a
-build interlock, not a statement that TamaGo is a side experiment.
+build interlock, not a statement that FesOS is a side experiment.
 
 **DE10-Nano remains supported.** Nightly qualification still builds and
 kit-tests DE10 cells. The parent `make` default is still the DE10
@@ -29,7 +29,7 @@ Current pillars, verified against this tree:
   HDMI static shell and hot-swaps core personas. The shell currently builds
   idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT,
   Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. Linux runtime and
-  TamaGo both drive persona switches. See the
+  FesOS both drive persona switches. See the
   [HDMI+PR shell](sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
 - **MiSTer ports on the DE25 MiSTer shell.** Ports are pinned forks
   ([ADR 0011](docs/adr/0011-mister-ports-as-forks.md),
@@ -290,7 +290,7 @@ records the tested commit. See [development and handoffs](docs/development.md)
 for exact commands and how several agents can work independently.
 
 CI computes affected modules and dependent consumers, then runs independent
-software checks, core simulation cases and the TamaGo bare-metal/QEMU lane
+software checks, core simulation cases and the FesOS bare-metal/QEMU lane
 (`platform/embedded/`) in parallel with an always-reported integration result.
 PRs and merge groups run the smoke simulation tier; main-branch pushes run no
 core simulations and rerun only lanes that main's later changes could affect;

@@ -45,7 +45,7 @@ Each changed path gets a class and a component:
   full-fleet seal and is unchanged.
   These require a claimed DE25 kit and the corresponding Quartus package. A DE10
   test cannot satisfy them; an executor without a DE25 kit must stop for that
-  hardware check. Bare-metal TamaGo (`platform/embedded/`) needs the same
+  hardware check. Bare-metal FesOS (`platform/embedded/`) needs the same
   exact-head DE25 kit HIL. Host tests, QEMU and cross-builds are the CI lane,
   not a waiver. A flaky kit result is investigated and rerun. The classifier
   can still label shared DE25 board code as both MENU and ZX81, and
