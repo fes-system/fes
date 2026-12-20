@@ -50,10 +50,11 @@ PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 # Stage A's parent with the SDRAM conduit's cap_clk input added. No model's clock names a module in it.
 PARENT_SHA256 = "ef1886576985f104450e36691e2616c441761fe3bea01489f7423ba760fa62ab"
 
-# A sweep model's PLL also carries its HVIO reconfiguration bus, on the machine clock.
-SWEEP_PLL_OUTPUTS = (PLL_OUTPUTS + " .core_avl_clk(machine_clk), .core_avl_address(machine_pll_avl_address),"
-                     " .core_avl_read(machine_pll_avl_read), .core_avl_readdata(machine_pll_avl_readdata),"
-                     " .core_avl_write(machine_pll_avl_write), .core_avl_writedata(machine_pll_avl_writedata),")
+# A sweep model's capture clock comes from a second instance of its PLL
+# (machine/board.py, fes_capture_pll), which also takes the HVIO
+# reconfiguration bus: the machine PLL leaves output 2 open and its bus idle.
+SWEEP_PLL_OUTPUTS = (".outclk_2(), .core_avl_clk(machine_clk), .core_avl_address(9'd0), .core_avl_read(1'b0),"
+                     " .core_avl_readdata(), .core_avl_write(1'b0), .core_avl_writedata(8'd0),")
 
 
 def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):

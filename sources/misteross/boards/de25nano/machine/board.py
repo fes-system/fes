@@ -308,11 +308,13 @@ def top_after(spec, model=None):
         top = replace_once(top, f".outclk_{output}(machine_sdram_{role}),",
                            f".outclk_{output}(), .core_avl_clk(machine_clk), {idle}")
         ports = " ".join(f".core_avl_{name}(capture_pll_avl_{name})," for name, _, _ in PLL_RECONF)
-        top = replace_once(top, "fes_de25_machine_audio fes_audio_inst (",
+        # After the audio wrapper: the audio review takes the machine PLL and
+        # the wrapper as one block (scanout/audio_reference.py).
+        audio_end = ".HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)\n);\n"
+        top = replace_once(top, audio_end, audio_end +
                            "machine_pll fes_capture_pll (\n"
                            f"  .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(), .outclk_1(), .outclk_{output}(machine_sdram_{role}),\n"
-                           f"  .locked(capture_pll_locked), .core_avl_clk(machine_clk), {ports[:-1]}\n);\n"
-                           "fes_de25_machine_audio fes_audio_inst (")
+                           f"  .locked(capture_pll_locked), .core_avl_clk(machine_clk), {ports[:-1]}\n);\n")
         top += "\n" + " ".join(f".fes_scanout_sdram_pll_{role}(capture_pll_avl_{name})," for name, _, role in PLL_RECONF)
         top += " .fes_scanout_sdram_pll_locked(capture_pll_locked),"
     return top
