@@ -141,6 +141,18 @@ int fes_nano_usb_platform_acquire(struct fes_nano_usb_platform *p, uint64_t owne
         read_reg(p,FES_NANO_USB_BASE+CFG2,&cfg) ||
         read_reg(p,FES_NANO_USB_BASE+CFG3,&depth)) return -1;
     unsigned mode=cfg&7U, architecture=(cfg>>3)&3U;
+    if (id==0U || id==0xffffffffU) {
+        /* Absent or unpowered USB0 controller (e.g. GSNPSID=0x00000000).
+         * No controller registers have been written yet: re-assert USB0 reset
+         * and verify independent cold reset/scope readback before clearing
+         * active so EL3 containment stays unpoisoned for the rest of the boot. */
+        if (read_reg(p,PER0,&per0) ||
+            write_reg(p,PER0,per0|FES_NANO_USB_RESET) ||
+            fes_nano_cold_usb_stopped(p->cold,p->owner,p->epoch)) return fail(p,-5);
+        p->active=0;
+        if (scope(p)) { p->active=1; return -1; }
+        return FES_NANO_USB_ERR_ABSENT;
+    }
     if (id<0x4f542000U || id>=0x4f544000U || mode==3 || mode==4 || mode==7 ||
         architecture==1 || architecture==3 || !(cfg&(1U<<19)) || depth>>16<256) return fail(p,-22);
     p->channels=((cfg>>14)&15U)+1;
