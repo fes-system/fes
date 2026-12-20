@@ -138,6 +138,12 @@ PY
   printf 'menu_scripts=%s\n' "$MENU_SCRIPTS" > "$D/out/menu-scripts.txt"
   return 0
 }
+de25_smoke_video_source(){
+  case "${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}" in
+    network) printf 'http://%s/api/v1/session/frame?source=auto&format=png\n' "$API" ;;
+    *) printf '/dev/v4l/by-id/fes-ms2109-hil\n' ;;
+  esac
+}
 if ! resolve_menu_scripts; then
   echo NOTSTARTED > "$D/verdict"
   exit 3
@@ -837,6 +843,8 @@ install_menu_marker_cmds || true
 ALL_PASS=1
 for i in "${!PKGS[@]}"; do
   PKG=${PKGS[$i]} CORE_ID=${CORE_IDS[$i]} SLUG=${SLUGS[$i]}
+  EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
+  SMOKE_VIDEO=$(de25_smoke_video_source)
   if [ "$N_PKGS" -eq 1 ]; then
     OUT=$D/out SMOKE_LOG=$D/logs/smoke.log
   else
@@ -849,9 +857,8 @@ for i in "${!PKGS[@]}"; do
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
   elif [ "$CORE_ID" = fes.menu ]; then
-    MENU_SMOKE="$Q/hil-de25-menu.py"
-    if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
-    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"
+    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
       C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
       C_MENU_BOUNDARY_CMD="${HIL_DE25_MENU_BOUNDARY_CMD:-${D}/out/menu-live-boundary.sh}" \
@@ -859,7 +866,6 @@ for i in "${!PKGS[@]}"; do
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   else
-    EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
     case "$EFFECTIVE_VIDEO_MODE" in
       network)
         USE_NETWORK_VIDEO=1
@@ -871,14 +877,9 @@ for i in "${!PKGS[@]}"; do
         USE_NETWORK_VIDEO=0
         ;;
     esac
-    if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest || "$CORE_ID" = fes.pcp5 ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then
-      USE_NETWORK_VIDEO=0
-    fi
     if [ "$USE_NETWORK_VIDEO" = 1 ]; then
-      SMOKE_VIDEO="http://$API/api/v1/session/frame?source=auto&format=png"
       SKIP_HDMI_AUDIO=1
     else
-      SMOKE_VIDEO="/dev/v4l/by-id/fes-ms2109-hil"
       SKIP_HDMI_AUDIO=0
     fi
     if [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then

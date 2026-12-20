@@ -15,6 +15,7 @@ import urllib.request
 API = PKG = OUT = VIDEO = FOGCAST = FRAMES = None
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 RESULT = None
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
 
 def settle_frame(capture, is_ready, timeout=10.0, interval=1.0,
@@ -84,30 +85,47 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
         nonlocal capture_attempt
         attempt = capture_attempt
         capture_attempt += 1
-        args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2']
-        if attempt % 2:
-            args += ['-input_format', 'mjpeg']
-        args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
-        if subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0 and path.exists() and path.stat().st_size > 2000:
-            raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, capture_output=True).stdout
-            count = len(raw) // 3
-            width = 1920 if count >= 1920 * 1080 else 1280
-            height = count // width
-            bright = 0
-            total = 0
-            digest = hashlib.sha256()
-            for y in range(height // 4, 3 * height // 4, 4):
-                for x in range(width // 4, 3 * width // 4, 4):
-                    offset = (y * width + x) * 3
-                    pixel = raw[offset:offset + 3]
-                    digest.update(pixel)
-                    bright += sum(pixel) / 3 > 40
-                    total += 1
-            value = {'path': str(path), 'size': path.stat().st_size, 'width': width,
-                     'height': height, 'center_sha': digest.hexdigest()[:16],
-                     'bright_fraction': round(bright / max(1, total), 4)}
-            return value
-        return None
+        if VIDEO.startswith(('http://', 'https://')):
+            tmp = path.with_suffix(path.suffix + '.tmp')
+            try:
+                with OPENER.open(urllib.request.Request(VIDEO), timeout=capture_timeout) as response:
+                    data = response.read(16 * 1024 * 1024 + 1)
+                if len(data) > 16 * 1024 * 1024 or len(data) <= 100 or not data.startswith(PNG_MAGIC):
+                    return None
+                tmp.write_bytes(data)
+                tmp.replace(path)
+            except (urllib.error.URLError, TimeoutError, OSError):
+                return None
+            finally:
+                tmp.unlink(missing_ok=True)
+        else:
+            args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2']
+            if attempt % 2:
+                args += ['-input_format', 'mjpeg']
+            args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
+            if subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True).returncode != 0 or not path.exists() or path.stat().st_size <= 2000:
+                return None
+        if not path.exists() or path.stat().st_size <= 100:
+            return None
+        raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, capture_output=True).stdout
+        count = len(raw) // 3
+        width = 1920 if count >= 1920 * 1080 else 1280
+        height = count // width
+        if height <= 0:
+            return None
+        bright = 0
+        total = 0
+        digest = hashlib.sha256()
+        for y in range(height // 4, 3 * height // 4, 4):
+            for x in range(width // 4, 3 * width // 4, 4):
+                offset = (y * width + x) * 3
+                pixel = raw[offset:offset + 3]
+                digest.update(pixel)
+                bright += sum(pixel) / 3 > 40
+                total += 1
+        return {'path': str(path), 'size': path.stat().st_size, 'width': width,
+                'height': height, 'center_sha': digest.hexdigest()[:16],
+                'bright_fraction': round(bright / max(1, total), 4)}
 
     if not settle_visible:
         # Safe-black polling must be able to observe a captured black frame.

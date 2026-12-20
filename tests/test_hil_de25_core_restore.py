@@ -634,6 +634,32 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(run.count("refresh_boundary=False"), 2)
         self.assertNotIn("wait_for_structured_menu()", run)
 
+    def test_menu_smoke_uses_the_pool_video_mode(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("de25_smoke_video_source(){")
+        end = source.index("\n}", start) + 2
+        helper = source[start:end]
+        for variables, expected in (
+            ({"DE25_VIDEO_MODE": "network"}, "http://api.example:19889/api/v1/session/frame?source=auto&format=png"),
+            ({"DE25_CAPTURE_MODE": "network", "DE25_VIDEO_MODE": "hdmi"},
+             "http://api.example:19889/api/v1/session/frame?source=auto&format=png"),
+            ({"DE25_CAPTURE_MODE": "hdmi", "DE25_VIDEO_MODE": "network"}, "/dev/v4l/by-id/fes-ms2109-hil"),
+            ({}, "/dev/v4l/by-id/fes-ms2109-hil"),
+        ):
+            with self.subTest(variables=variables):
+                result = subprocess.run(
+                    ["bash", "-c", helper + "\nde25_smoke_video_source"], check=False,
+                    capture_output=True, text=True,
+                    env={**os.environ, "API": "api.example:19889", **variables})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+        menu_start = source.index('elif [ "$CORE_ID" = fes.menu ]; then')
+        menu_end = source.index('\n  else\n    case "$EFFECTIVE_VIDEO_MODE"', menu_start)
+        menu_branch = source[menu_start:menu_end]
+        self.assertIn('MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"', menu_branch)
+        self.assertIn('C_VID="$SMOKE_VIDEO"', menu_branch)
+        self.assertNotIn("C_VID=/dev/v4l/by-id/fes-ms2109-hil", menu_branch)
+
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER):]

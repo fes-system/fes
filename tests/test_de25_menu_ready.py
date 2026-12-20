@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -353,6 +354,53 @@ class MenuSmokeSettleTests(unittest.TestCase):
         ready = self.menu.wait_for_structured_menu(clock=clock, sleep=sleep, run=subprocess.run)
         self.assertIsNone(ready)
         self.assertEqual(state["sleeps"], [])
+
+    def test_network_video_captures_png_and_checks_the_black_frame(self) -> None:
+        from types import SimpleNamespace
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _kind, _value, _traceback):
+                return False
+
+            def read(self, _limit):
+                return self.payload
+
+            def __init__(self, payload):
+                self.payload = payload
+
+        class Opener:
+            def __init__(self):
+                self.url = ""
+                self.timeout = 0
+
+            def open(self, request, timeout):
+                self.url = request.full_url
+                self.timeout = timeout
+                return Response(png_payload)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            frames = root / "frames"
+            frames.mkdir()
+            self.menu.OUT = root
+            self.menu.FRAMES = frames
+            self.menu.VIDEO = "http://api.example:19889/api/v1/session/frame?source=auto&format=png"
+            png_payload = self.menu.PNG_MAGIC + b"x" * 128
+            opener = Opener()
+            black_1080p = bytes(1920 * 1080 * 3)
+            with mock.patch.object(self.menu, "OPENER", opener), mock.patch.object(
+                self.menu.subprocess, "run", return_value=SimpleNamespace(stdout=black_1080p)
+            ) as decode:
+                captured = self.menu.frame("10-menu-loaded", attempts=1, capture_timeout=2,
+                                           settle_visible=False)
+
+        self.assertTrue(self.menu.is_safe_black(captured), captured)
+        self.assertEqual(opener.url, self.menu.VIDEO)
+        self.assertEqual(opener.timeout, 2)
+        self.assertNotIn("v4l2", decode.call_args.args[0])
 
 
 class MenuSmokeMarkerTests(unittest.TestCase):
