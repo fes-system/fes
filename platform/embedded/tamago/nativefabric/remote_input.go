@@ -377,6 +377,32 @@ func (b *RemoteInputBridge) AgentInstance() string {
 	return InputAgentInstanceID(b.bootID)
 }
 
+func (b *RemoteInputBridge) activeLocalHIDTarget() (pkgID string, gen uint64, ok bool) {
+	if b == nil || b.service == nil {
+		return "", 0, false
+	}
+	v := b.service.Status()
+	if v.State == ProgramRunning {
+		if v.Identity.PackageID == "" || v.Generation == 0 {
+			return "", 0, false
+		}
+		cps := buildCorePackageStatus(b.service, v)
+		if cps == nil || !hasProtocolInterface(cps.ActiveInterfaces, protocol.KeyboardHIDInterface().ID) {
+			return "", 0, false
+		}
+		return v.Identity.PackageID, v.Generation, true
+	}
+	desc, prPkgID, _, prGen, prOK := b.service.prShellCoreStatus()
+	if !prOK || prPkgID == "" || prGen == 0 {
+		return "", 0, false
+	}
+	cps := buildPRShellCorePackageStatus(desc, prPkgID, prGen)
+	if cps == nil || !hasProtocolInterface(cps.ActiveInterfaces, protocol.KeyboardHIDInterface().ID) {
+		return "", 0, false
+	}
+	return prPkgID, prGen, true
+}
+
 func (b *RemoteInputBridge) currentLocalBinding() *agentapi.LocalKeyboardBinding {
 	if b == nil || b.service == nil {
 		return nil
@@ -385,18 +411,14 @@ func (b *RemoteInputBridge) currentLocalBinding() *agentapi.LocalKeyboardBinding
 	if instance == "" {
 		return nil
 	}
-	v := b.service.Status()
-	if v.State != ProgramRunning || v.Identity.PackageID == "" || v.Generation == 0 {
-		return nil
-	}
-	cps := buildCorePackageStatus(b.service, v)
-	if cps == nil || !hasProtocolInterface(cps.ActiveInterfaces, protocol.KeyboardHIDInterface().ID) {
+	pkgID, gen, ok := b.activeLocalHIDTarget()
+	if !ok {
 		return nil
 	}
 	return &agentapi.LocalKeyboardBinding{
 		RuntimeInstance: instance,
-		PackageID:       v.Identity.PackageID,
-		Generation:      v.Generation,
+		PackageID:       pkgID,
+		Generation:      gen,
 	}
 }
 
@@ -459,10 +481,8 @@ func (b *RemoteInputBridge) GrantLocalKeyboard(ctx context.Context, session uint
 		return errors.New("local keyboard runtime instance mismatch")
 	}
 	if b.service != nil {
-		v := b.service.Status()
-		cps := buildCorePackageStatus(b.service, v)
-		if v.State != ProgramRunning || v.Identity.PackageID != binding.PackageID || v.Generation != binding.Generation ||
-			cps == nil || !hasProtocolInterface(cps.ActiveInterfaces, protocol.KeyboardHIDInterface().ID) {
+		pkgID, gen, ok := b.activeLocalHIDTarget()
+		if !ok || pkgID != binding.PackageID || gen != binding.Generation {
 			return errors.New("local HID core generation mismatch")
 		}
 	}
@@ -688,7 +708,11 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 			}
 			if tapErr == nil && b.service != nil {
 				st := b.service.Status()
-				if st.State != ProgramRunning || st.Generation != f.ServerMonoNS || b.service.SessionDisplayFocused() {
+				if st.State == ProgramRunning {
+					if st.Generation != f.ServerMonoNS || b.service.SessionDisplayFocused() {
+						tapErr = errors.New("remote tap generation mismatch")
+					}
+				} else if _, prGen, prOK := b.activeLocalHIDTarget(); !prOK || prGen != f.ServerMonoNS {
 					tapErr = errors.New("remote tap generation mismatch")
 				}
 			}

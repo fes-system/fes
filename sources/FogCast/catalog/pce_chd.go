@@ -15,7 +15,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, megaCD bool) (_ *PceCDImage, resultErr error) {
+func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -35,10 +35,7 @@ func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, m
 	if err != nil {
 		return nil, err
 	}
-	magic, biosBytes := "FESPCD2\x00", int64(pceSystemCardBytes)
-	if megaCD {
-		magic, biosBytes = "FESMCD1\x00", 128<<10
-	}
+	magic, biosBytes := kind.magic, kind.biosBytes
 	// Allow 4-frame per-track CHD padding headroom (up to 99 tracks * 3 frames);
 	// exact linear disc size is enforced below against protocol.PceCDMaxBytes.
 	maxLinearSectors := (protocol.PceCDMaxBytes - biosBytes) / pceSectorBytes
@@ -78,8 +75,15 @@ func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, m
 			mode = 0
 		case chd.TrackMode1Raw, chd.TrackMode1:
 			mode = 1
+		case chd.TrackMode2Raw:
+			// The PlayStation's data tracks: 2352-byte raw Mode 2 sectors, as a
+			// cue sheet's MODE2/2352.
+			if !kind.mode2 {
+				return nil, fmt.Errorf("unsupported CD track mode %d", track.Type)
+			}
+			mode = 1
 		default:
-			return nil, fmt.Errorf("unsupported PC Engine CD track mode %d", track.Type)
+			return nil, fmt.Errorf("unsupported CD track mode %d", track.Type)
 		}
 		if track.Frames == 0 {
 			return nil, fmt.Errorf("invalid frame count for CD track %d", track.Number)

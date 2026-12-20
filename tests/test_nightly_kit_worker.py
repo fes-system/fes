@@ -636,6 +636,46 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("invalid package revision", str(error))
         self.assertEqual(self.driver_calls, [])
 
+    def native_request(self, folder, build, assembled="f" * 40, native=None):
+        """Turn the configured request into a native family cell built in an assembled tree."""
+        self.request["native"] = native or dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,
+                                                fes_ref="b" * 40, assembled=assembled)
+        prepared = json.loads((build / "prepared.json").read_text())
+        prepared["sources"]["misteross"] = assembled
+        (build / "prepared.json").write_text(json.dumps(prepared))
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+
+    def test_native_cell_runs_the_kit_at_the_nightly_main(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        env = self.driver_envs[0]
+        self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)
+
+    def test_native_cell_prepared_elsewhere_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.request["native"]["assembled"] = "e" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        (self.base / "runs").iterdir().__next__().rename(self.base / "runs" / self.binding)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("kit inputs differ", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_invalid_native_build_location_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build, native=dict(repo="x", commit="c" * 40, fes_ref="main",
+                                                         assembled="f" * 40))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("invalid native build location", str(error))
+        self.assertEqual(self.driver_calls, [])
+
     def test_hil_requirements_expand_to_the_kits_this_worker_drives(self):
         de10 = nq.recipes.recipe_for("fes.pong")
         de25 = nq.recipes.recipe_for("fes.menu", board="de25-nano")

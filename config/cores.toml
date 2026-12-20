@@ -7,11 +7,14 @@
 # origin says what kind of repository a row pins:
 #   mister-port  a fork of a MiSTer core (ADR 0011); per-core catalog
 #                metadata lives in the fork's fes/port.toml at the pin.
-#   native       a native FES core family repository (ADR 0013). Not accepted
-#                yet: the first family repository (the Spectrum pilot) adds
-#                its producer contract and its first row together.
+#   native       a native FES core family repository (ADR 0013,
+#                docs/native-core-repos.md). The family's cores, recipes and
+#                simulations come from the repository's fes/core.toml at the
+#                pin. A family is in-tree (config/core-recipes.toml families)
+#                or pinned here, never both: the PR that pins a family's
+#                repository deletes its in-tree copy.
 #
-# A row carries only what the farm decides:
+# A row carries only what the farm decides. A MiSTer port:
 #
 #   [[cores]]
 #   core_id = "mister.nes"                               # mister.<name>
@@ -20,6 +23,14 @@
 #   commit = "<40-hex commit on the repository's fes branch>"
 #   boards = ["de25-nano"]
 #   release_scope = "held-back"                          # v1 | v2 | held-back
+#
+# A native family (its catalog rows stay in config/catalog-v2/official.toml):
+#
+#   [[cores]]
+#   family = "spectrum"
+#   origin = "native"
+#   repo = "https://github.com/fes-system/fes-spectrum"  # always fes-system/fes-<family>
+#   commit = "<40-hex commit on the repository's main branch>"
 version = 2
 
 # The Quartus settings every MiSTer port producer runs with: the DE25 MiSTer

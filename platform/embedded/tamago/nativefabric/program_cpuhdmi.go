@@ -14,23 +14,46 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type programCpuHdmi struct {
-	mu          sync.Mutex
-	worker      *cpuhdmi.Worker
-	overlayBufs [2][]uint32
-	overlaySlot int
-	overlayMask [cpuhdmi.OutHeight]uint8
-	hasOverlay  bool
-	lastView    cpuhdmi.OverlayView
+	mu            sync.Mutex
+	worker        *cpuhdmi.Worker
+	overlayBufs   [2][]uint32
+	overlaySlot   int
+	overlayMask   [cpuhdmi.OutHeight]uint8
+	hasOverlay    bool
+	lastView      cpuhdmi.OverlayView
+	hasLastConfig bool
+	lastConfig    cpuhdmi.Config
+}
+
+func (s *ProgramService) activeCpuHdmiTarget(view ProgramServiceStatus, binding protocol.DevelopmentMediaBinding) (cps *protocol.CorePackageStatus, isPRShell bool, ok bool) {
+	if view.State == ProgramRunning {
+		cps = buildCorePackageStatus(s, view)
+		if cps == nil || view.Identity.PackageID != binding.PackageID || view.Generation != binding.Generation {
+			return nil, false, false
+		}
+		return cps, false, true
+	}
+	if view.State == ProgramReady {
+		if desc, pkgID, _, gen, prOK := s.prShellCoreStatus(); prOK {
+			cps = buildPRShellCorePackageStatus(desc, pkgID, gen)
+			if cps == nil || pkgID != binding.PackageID || gen != binding.Generation {
+				return nil, true, false
+			}
+			return cps, true, true
+		}
+	}
+	return nil, false, false
 }
 
 // CpuHdmi handles POST /v1/session/cpu-hdmi and /api/v1/session/cpu-hdmi control
-// requests on the active DE25 capture-capable native session.
+// requests on the active DE25 capture-capable native session or PR-shell persona.
 func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError) {
 	if s == nil || s.state == nil || !req.Valid() || !binding.Valid() || binding.Stream {
 		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
@@ -39,10 +62,8 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		ctx = context.Background()
 	}
 	view := s.Status()
-	cps := buildCorePackageStatus(s, view)
-	if view.State != ProgramRunning || cps == nil ||
-		view.Identity.PackageID != binding.PackageID || view.Generation != binding.Generation ||
-		!protocol.CpuHdmiCapable(cps) {
+	cps, _, ok := s.activeCpuHdmiTarget(view, binding)
+	if !ok || !protocol.CpuHdmiCapable(cps) {
 		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
 	}
 
@@ -75,10 +96,8 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 			}
 		}
 		defer lockedP.operation.Unlock()
-		cps = buildCorePackageStatus(s, lockedView)
-		if lockedView.State != ProgramRunning || cps == nil ||
-			lockedView.Identity.PackageID != binding.PackageID || lockedView.Generation != binding.Generation ||
-			!protocol.CpuHdmiCapable(cps) {
+		cps, isPRShell, ok := s.activeCpuHdmiTarget(lockedView, binding)
+		if !ok || !protocol.CpuHdmiCapable(cps) {
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
 		}
 		view = lockedView
@@ -108,8 +127,14 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		}
 		p.cpuHdmi.mu.Lock()
 		if p.cpuHdmi.worker == w && w.Status().State != "running" {
+			p.cpuHdmi.hasLastConfig = false
 			p.sessionDisplay.mu.Lock()
-			if p.sessionDisplay.state.Visible && p.sessionDisplay.direct == nil {
+			if isPRShell {
+				p.sessionDisplay.state = protocol.SessionDisplayClosed
+				p.sessionDisplay.picture = stdimage.Rectangle{}
+				p.cpuHdmi.hasOverlay = false
+				p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
+			} else if p.sessionDisplay.state.Visible && p.sessionDisplay.direct == nil {
 				if backend, pic, bErr := p.openDirectSessionDisplay(ctx, view); bErr == nil {
 					p.sessionDisplay.direct = backend
 					if !pic.Empty() {
@@ -136,34 +161,46 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 			}
 		}
 		defer lockedP.operation.Unlock()
-		cps = buildCorePackageStatus(s, lockedView)
-		if lockedView.State != ProgramRunning || cps == nil ||
-			lockedView.Identity.PackageID != binding.PackageID || lockedView.Generation != binding.Generation ||
-			!protocol.CpuHdmiCapable(cps) {
+		cps, isPRShell, ok := s.activeCpuHdmiTarget(lockedView, binding)
+		if !ok || !protocol.CpuHdmiCapable(cps) {
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
 		}
 		view = lockedView
 		p.cpuHdmi.mu.Lock()
 		defer p.cpuHdmi.mu.Unlock()
-		p.sessionDisplay.mu.Lock()
-		prevDirect := p.sessionDisplay.direct
-		p.sessionDisplay.direct = nil
-		p.sessionDisplay.mu.Unlock()
-		if prevDirect != nil {
-			if closeErr := prevDirect.Close(ctx); closeErr != nil {
-				return protocol.CpuHdmiStatus{}, &protocol.APIError{
-					Code:    protocol.CodeUnavailable,
-					Message: closeErr.Error(),
-					Phase:   "display",
+		if !isPRShell {
+			p.sessionDisplay.mu.Lock()
+			prevDirect := p.sessionDisplay.direct
+			p.sessionDisplay.direct = nil
+			p.sessionDisplay.mu.Unlock()
+			if prevDirect != nil {
+				if closeErr := prevDirect.Close(ctx); closeErr != nil {
+					return protocol.CpuHdmiStatus{}, &protocol.APIError{
+						Code:    protocol.CodeUnavailable,
+						Message: closeErr.Error(),
+						Phase:   "display",
+					}
 				}
 			}
 		}
 		if p.cpuHdmi.worker == nil {
-			openFn := p.cpuHdmiBackendOpen
-			if openFn == nil {
-				openFn = defaultOpenDE25CpuHdmiBackend
+			var (
+				backend cpuhdmi.Backend
+				bErr    error
+			)
+			if isPRShell {
+				openFn := p.prShellCpuHdmiBackendOpen
+				if openFn == nil {
+					openFn = defaultOpenPRShellCpuHdmiBackend
+				}
+				backend, bErr = openFn(ctx, p)
+			} else {
+				openFn := p.cpuHdmiBackendOpen
+				if openFn == nil {
+					openFn = defaultOpenDE25CpuHdmiBackend
+				}
+				backend, bErr = openFn(ctx, p, view)
 			}
-			backend, bErr := openFn(ctx, p, view)
 			if bErr != nil {
 				return protocol.CpuHdmiStatus{}, &protocol.APIError{
 					Code:    protocol.CodeUnavailable,
@@ -187,6 +224,8 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 				Phase:   "display",
 			}
 		}
+		p.cpuHdmi.lastConfig = cfg
+		p.cpuHdmi.hasLastConfig = true
 		return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
@@ -257,29 +296,38 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.mu.Lock()
 	w := p.cpuHdmi.worker
+	p.cpuHdmi.mu.Unlock()
+	if w != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := w.Stop(stopCtx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+
+	p.cpuHdmi.mu.Lock()
+	if p.cpuHdmi.worker != w {
+		p.cpuHdmi.mu.Unlock()
+		return nil
+	}
 	p.cpuHdmi.worker = nil
 	p.cpuHdmi.hasOverlay = false
 	p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
+	p.cpuHdmi.hasLastConfig = false
 	bufs := p.cpuHdmi.overlayBufs
 	p.cpuHdmi.overlayBufs = [2][]uint32{}
 	p.cpuHdmi.mu.Unlock()
 
-	defer func() {
-		for _, b := range bufs {
-			if len(b) > 0 {
-				smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&b[0]))
-			}
+	for _, b := range bufs {
+		if len(b) > 0 {
+			smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&b[0]))
 		}
-	}()
-	if w == nil {
-		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return w.Stop(stopCtx)
+	return nil
 }
 
 func parseCpuHdmiConfig(req protocol.CpuHdmiRequest) (cpuhdmi.Config, error) {
@@ -626,5 +674,219 @@ func (b *de25CpuHdmiBackend) WriteFence() {
 }
 
 func (b *de25CpuHdmiBackend) Now() time.Time {
+	return b.limits.Now()
+}
+
+func (p *programService) activeCpuHdmiConfig() (cpuhdmi.Config, bool) {
+	p.cpuHdmi.mu.Lock()
+	defer p.cpuHdmi.mu.Unlock()
+	if p.cpuHdmi.worker == nil || p.cpuHdmi.worker.Status().State != "running" {
+		return cpuhdmi.Config{}, false
+	}
+	if p.cpuHdmi.hasLastConfig {
+		return p.cpuHdmi.lastConfig, true
+	}
+	return cpuhdmi.DefaultConfig(), true
+}
+
+func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuhdmi.Config) error {
+	p.cpuHdmi.mu.Lock()
+	defer p.cpuHdmi.mu.Unlock()
+	if p.cpuHdmi.worker == nil {
+		openFn := p.prShellCpuHdmiBackendOpen
+		if openFn == nil {
+			openFn = defaultOpenPRShellCpuHdmiBackend
+		}
+		backend, err := openFn(ctx, p)
+		if err != nil {
+			return err
+		}
+		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.cpuHdmi.hasOverlay {
+			ov := p.cpuHdmi.lastView
+			w.SetOverlay(&ov)
+		} else {
+			w.SetOverlay(nil)
+		}
+		p.cpuHdmi.worker = w
+	}
+	if err := p.cpuHdmi.worker.Start(ctx, cfg); err != nil {
+		p.cpuHdmi.worker = nil
+		return err
+	}
+	p.cpuHdmi.lastConfig = cfg
+	p.cpuHdmi.hasLastConfig = true
+	return nil
+}
+
+type prShellCpuHdmiBackend struct {
+	scanout      prshell.ScanoutBackend
+	scanProvider prshell.CpuHdmiScanoutProvider
+	capProvider  prshell.CpuHdmiCaptureProvider
+	capSlice     []byte
+	scanBytes    []byte
+	order        func()
+	limits       computer.Limits
+}
+
+func defaultOpenPRShellCpuHdmiBackend(_ context.Context, p *programService) (cpuhdmi.Backend, error) {
+	if p == nil {
+		return nil, errors.New("native pr-shell cpuhdmi: program service unavailable")
+	}
+	p.viewMu.Lock()
+	sess := p.prShellSession
+	active := p.prShellActive && p.prShellRunning
+	p.viewMu.Unlock()
+	if !active || sess == nil {
+		return nil, errors.New("native pr-shell cpuhdmi: active PR-shell persona required")
+	}
+	scanBackend, winBackend, ok := sess.CpuHdmiBackends()
+	if !ok {
+		return nil, errors.New("native pr-shell cpuhdmi: scanout and HPS window backends unavailable")
+	}
+	scanProvider, ok := scanBackend.(prshell.CpuHdmiScanoutProvider)
+	if !ok {
+		return nil, errors.New("native pr-shell cpuhdmi: scanout backend does not expose CPU-HDMI arena")
+	}
+	capProvider, ok := winBackend.(prshell.CpuHdmiCaptureProvider)
+	if !ok {
+		return nil, errors.New("native pr-shell cpuhdmi: HPS window backend does not expose capture slice")
+	}
+	return &prShellCpuHdmiBackend{
+		scanout:      scanBackend,
+		scanProvider: scanProvider,
+		capProvider:  capProvider,
+		limits:       p.limits,
+	}, nil
+}
+
+func (b *prShellCpuHdmiBackend) opContext() (context.Context, context.CancelFunc) {
+	timeout := b.limits.Timeout
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+func (b *prShellCpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
+	capSlice, err := b.capProvider.CpuHdmiCaptureSlice(
+		cpuhdmi.CaptureWindowOffset,
+		cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes,
+	)
+	if err != nil {
+		return cpuhdmi.Mapping{}, err
+	}
+	scanBytes, orderFn, ok := b.scanProvider.CpuHdmiScanoutArena()
+	if !ok || uint64(len(scanBytes)) < uint64(cg.FesDe25ScanoutAllocationBytes) {
+		return cpuhdmi.Mapping{}, errors.New("native pr-shell cpuhdmi: persistent scanout arena unavailable")
+	}
+	b.capSlice = capSlice
+	b.scanBytes = scanBytes
+	b.order = orderFn
+	var m cpuhdmi.Mapping
+	for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
+		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlice[i*cpuhdmi.CaptureSlotBytes]))
+	}
+	for i := 0; i < cpuhdmi.ScanoutSlotCount; i++ {
+		m.ScanoutSlots[i] = uintptr(unsafe.Pointer(&b.scanBytes[i*cpuhdmi.ScanoutSlotBytes]))
+	}
+	return m, nil
+}
+
+// Close releases only local references. The persistent PR shell retains
+// ownership of fes_de25_scanout across persona switches and idle returns.
+func (b *prShellCpuHdmiBackend) Close() {
+	b.capSlice = nil
+	b.scanBytes = nil
+	b.order = nil
+}
+
+func (b *prShellCpuHdmiBackend) ReadTrailerWord(slot, wordIdx int) uint32 {
+	if slot < 0 || slot >= cpuhdmi.CaptureSlotCount || wordIdx < 0 || wordIdx >= 16 {
+		return 0
+	}
+	off := slot*cpuhdmi.CaptureSlotBytes + cpuhdmi.CaptureTrailerOffset + wordIdx*4
+	if off+4 > len(b.capSlice) {
+		return 0
+	}
+	v := binary.LittleEndian.Uint32(b.capSlice[off : off+4])
+	if b.order != nil {
+		b.order()
+	}
+	return v
+}
+
+func (b *prShellCpuHdmiBackend) ReadPalette(slot int, dst *[256]uint32) {
+	if slot < 0 || slot >= cpuhdmi.CaptureSlotCount || dst == nil {
+		return
+	}
+	if b.order != nil {
+		b.order()
+	}
+	base := slot*cpuhdmi.CaptureSlotBytes + cpuhdmi.CapturePaletteByteOffset
+	if base+256*4 > len(b.capSlice) {
+		return
+	}
+	for i := 0; i < 256; i++ {
+		off := base + i*4
+		dst[i] = binary.LittleEndian.Uint32(b.capSlice[off : off+4])
+	}
+}
+
+func (b *prShellCpuHdmiBackend) BackSlot() (uint8, error) {
+	return b.scanProvider.BackSlot()
+}
+
+func (b *prShellCpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
+	ctx, cancel := b.opContext()
+	defer cancel()
+	info, err := b.scanout.PublishSlot(ctx, slot)
+	if err != nil {
+		return cpuhdmi.ScanoutInfo{}, err
+	}
+	return cpuhdmi.ScanoutInfo{
+		DisplayedSequence: info.DisplayedSequence,
+		Underflows:        info.Underflows,
+		SubmitUS:          info.SubmitUS,
+		ScanoutWaitUS:     info.ScanoutWaitUS,
+	}, nil
+}
+
+func (b *prShellCpuHdmiBackend) PollScanout() (cpuhdmi.ScanoutInfo, error) {
+	ctx, cancel := b.opContext()
+	defer cancel()
+	info, err := b.scanout.PollScanout(ctx)
+	if err != nil {
+		return cpuhdmi.ScanoutInfo{}, err
+	}
+	return cpuhdmi.ScanoutInfo{
+		DisplayedSequence: info.DisplayedSequence,
+		Underflows:        info.Underflows,
+		SubmitUS:          info.SubmitUS,
+		ScanoutWaitUS:     info.ScanoutWaitUS,
+	}, nil
+}
+
+func (b *prShellCpuHdmiBackend) SetScanoutCrop(bool) error {
+	return cpuhdmi.ErrCropUnsupported
+}
+
+func (b *prShellCpuHdmiBackend) SetPresenterSuppressed(bool) error {
+	return nil
+}
+
+func (b *prShellCpuHdmiBackend) CleanScanoutRange(int, uintptr) {
+	if b.order != nil {
+		b.order()
+	}
+}
+
+func (b *prShellCpuHdmiBackend) WriteFence() {
+	if b.order != nil {
+		b.order()
+	}
+}
+
+func (b *prShellCpuHdmiBackend) Now() time.Time {
 	return b.limits.Now()
 }

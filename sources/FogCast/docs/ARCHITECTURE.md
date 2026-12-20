@@ -182,7 +182,7 @@ and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and
 returned to the launcher, but the latest secure source-retirement candidate
 fails on return after tape loading. It is not a complete standalone appliance.
 The whole secure-system investigation remains open in
-[#1867](https://github.com/DeanoC/fes/issues/1867); current evidence and limits
+archive DeanoC/fes#1867; current evidence and limits
 are recorded in the embedded base guide. The existing Linux launch path and
 package/session contracts are unchanged.
 
@@ -388,6 +388,9 @@ The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 The runtime selects the Mega-CD drive and backup protocol for this package.
+The `psx` library does the same for the `mister.psx` port behind the DE25
+MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
+The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -1256,9 +1259,20 @@ matches `core-load`. JSON output is the public host session object (`id`,
 session fields). That replaces the earlier CLI launch `{status,content}`
 cached-launch envelope. A failed request does not open a new service or repeat
 the mutation. `fogcast health` and catalog commands (`scan`, `games`, `search`,
-and the other local library commands) still open the injected host service;
-agent health is not session readiness. The host service activates installed
-packages through the target described-package library endpoints.
+`favorite`, `unfavorite`, and `recents`) call the running host API when `--api`
+is passed (or when `FOGCAST_API` is set without `--config`), without opening a
+local `Service`. `scan` posts to `/api/v1/library/scan` and polls until
+finished; `games`, `search`, and `recents` read `/api/v1/games` with `grouped=0`
+(cursor paginated for `games` and `search`, limit 50 for `recents`); `favorite`
+and `unfavorite` send `PUT`/`DELETE /api/v1/library/favorites/{id}`; `health`
+reads `/api/v1/health` and exits non-zero if the target is unreachable or
+unready. Without `--api` or `FOGCAST_API`, or when `--config` is passed without
+`--api`, those commands open the injected local host service. Combining `--api`
+with `--config` fails with `BAD_REQUEST`, and local-only commands
+(`core-inspect`, `media-scan`, `facets-sync`) refuse `--api` with
+`UNSUPPORTED_OPERATION`. Agent health is not session readiness. The host service
+activates installed packages through the target described-package library
+endpoints.
 
 ### Development media upload
 

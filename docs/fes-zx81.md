@@ -30,7 +30,7 @@ the target links it through the package's sealed ROM map at download time. See
 | Core ID | `fes.zx81` |
 | ABI | `fes.computer` 1.0 |
 | Profile | `fes-gp-v1` |
-| Interfaces | `fes.keyboard.hid`, `fes.gamepad.ports`, `fes.media.zx81-tape`, `fes.media.zx81-tape-write`, `fes.video.fixed-720p60`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display` (required). The registered Quartus package declares no expansion interface until DeanoC/fes#1875; only the advisory nextpnr package declares `fes.expansion.zx81-bus` (optional) |
+| Interfaces | `fes.keyboard.hid`, `fes.gamepad.ports`, `fes.media.zx81-tape`, `fes.media.zx81-tape-write`, `fes.video.fixed-720p60`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display` (required). The registered Quartus package declares no expansion interface until archive DeanoC/fes#1875; only the advisory nextpnr package declares `fes.expansion.zx81-bus` (optional) |
 | Persistence | none (library launches are volatile) |
 | Input | HID keyboard rows mapped to the 40-key matrix |
 | Stop | ordinary session Stop; Select+Start held for one second on the kit |
@@ -68,8 +68,8 @@ package, runtime support and hardware acceptance.
 
 Quartus Prime Lite 17.0.2 (`make build-fes-zx81-quartus MODEL=...`) builds the
 same family as a format-3 package with blank ROM lanes and the same ROM map,
-without the expansion socket ([architecture](../sources/misteross/docs/architecture/cores-z80.md#fes-zx81-quartus-package); design and decisions in DeanoC/fes#1873).
-It is the registered producer for all four models. Until DeanoC/fes#1875 builds
+without the expansion socket ([architecture](../sources/misteross/docs/architecture/cores-z80.md#fes-zx81-quartus-package); design and decisions in archive DeanoC/fes#1873).
+It is the registered producer for all four models. Until archive DeanoC/fes#1875 builds
 the 16K RAM and Zon X carts into the shell, the registered packages have no
 expansion socket and those carts are unavailable.
 `make build-fes-zx81` is the advisory Yosys/nextpnr-mistral producer

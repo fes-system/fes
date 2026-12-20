@@ -140,6 +140,10 @@ A port must meet all of these:
 
 - Every file `files.qip` names exists in the tree.
 - There is no `sys/` directory and no `build_id.v`. The shell writes both.
+- If the project file beside the emu top (`PSX.qsf` beside `PSX.sv`) names
+  `VHDL_INPUT_VERSION`, it names one, `VHDL_1993` or `VHDL_2008`. The shell
+  compiles the project's VHDL to that standard, as upstream's Quartus does;
+  with none named, Quartus reads VHDL-93.
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,

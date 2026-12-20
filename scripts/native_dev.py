@@ -31,7 +31,9 @@ DE25_SOURCE_RECIPES = (
     'scripts/build.py', 'scripts/native_dev.py', 'scripts/de25_appliance.py',
     'scripts/kit_software.py', 'scripts/kit_sdk.py', 'scripts/environment.py',
     'scripts/image_artifacts.py', 'scripts/recipes.py', 'scripts/platform.py',
-    'config/core-recipes.toml', 'profiles/de25-nano.toml')
+    'config/core-recipes.toml', 'profiles/de25-nano.toml',
+    # In-tree native families' recipe rows (ADR 0013), as the registry lists them.
+    *tomllib.loads((Path(__file__).resolve().parents[1] / 'config/core-recipes.toml').read_text()).get('families', []))
 DE25_SOURCE_INPUTS = ('board', 'architecture', 'sources', 'profile', 'go', 'sdk',
                       'kernel', 'owner_sdk_sha256', 'factory_recipe_sha256', 'recipe')
 

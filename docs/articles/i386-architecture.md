@@ -236,7 +236,7 @@ The L1 and L2 decoders were checked exhaustively against Bochs's `decode()`
 on every opcode, ModRM, SIB and single-prefix combination in both default
 sizes, with no mismatch
 ([design](../../sources/misteross/docs/i386-cpu-design.md#length-decode-and-alignment),
-[#1095](https://github.com/DeanoC/fes/pull/1095)).
+archive DeanoC/fes#1095).
 
 Instruction predecode bits in the L1I were considered and rejected: two
 spare bits per byte cannot hold a length for every operand- and
@@ -390,7 +390,7 @@ replayed: WB restarts its instruction, which D then issues one uop at a time
 data of 18–19 cycles with Linux idle and 19–29 under load; the slowest 1%
 took 47–51 and 64–87 cycles
 ([design, "L2 and coherence"](../../sources/misteross/docs/i386-cpu-design.md#l2-and-coherence),
-[#1076](https://github.com/DeanoC/fes/pull/1076)). The simulation bench
+archive DeanoC/fes#1076). The simulation bench
 models port 0's first data at 18 clocks at 100 MHz, about 11 at the kit's
 61.44 MHz
 ([profile record](../validation/2026-11-04-i386-phase4-profile/summary.md#method)).
@@ -409,7 +409,7 @@ writes into bytes in flight restart the next instruction under either profile
 ## Phase 4: where the clocks went
 
 Phase 4 is the speed phase (tracker
-[#1488](https://github.com/DeanoC/fes/issues/1488)). Its rule: each slice
+archive DeanoC/fes#1488). Its rule: each slice
 follows from a measured profile, lands with a before and after on the kit,
 and changes no architectural result
 ([design, "Phase 4: speed"](../../sources/misteross/docs/i386-cpu-design.md#phase-4-speed)).
@@ -686,7 +686,7 @@ behind the same interface and ran both corpora. Bochs matched the 386EX on
 was the only one to finish test386.asm. Where Bochs and the 386EX disagree, a
 divergence list names the case that decides it
 ([sim README, "Oracle"](../../sources/misteross/cores/fes-common/sim/i386/README.md#oracle),
-[#1071](https://github.com/DeanoC/fes/pull/1071)).
+archive DeanoC/fes#1071).
 
 **Lockstep.** Verilator runs the RTL beside Bochs. Bochs steps one
 instruction, the RTL runs until it retires one, and the two states are
@@ -704,7 +704,7 @@ On the current tree
 | Set | Result, on RTL and netlist |
 | --- | --- |
 | SingleStepTests/80386 states | 1,758,699 pass |
-| Random programs | 31,999 of 32,000; the failure is [#1510](https://github.com/DeanoC/fes/issues/1510) |
+| Random programs | 31,999 of 32,000; the failure is archive DeanoC/fes#1510 |
 | Protected-mode random programs | 8,000 pass |
 | Directed cases | 64 pass |
 | Unreal, protected-mode, no-387 and memory cases | all pass |
@@ -734,7 +734,7 @@ Quartus on the same netlist (for the memory path's first slice, 47.5–48.7
 MHz against 99.6–101.2 MHz), so Quartus is the timing reference until the
 CPU is complete, and the gap is its own project
 ([design, "The clock on each flow"](../../sources/misteross/docs/i386-cpu-design.md#the-clock-on-each-flow),
-[#1235](https://github.com/DeanoC/fes/issues/1235)).
+archive DeanoC/fes#1235).
 
 The current seal, `c214820c`, from the early-ALU slice
 ([record, "Timing"](../validation/2026-11-06-i386-phase4-early-alu/summary.md#timing),
@@ -854,7 +854,7 @@ From the Phase 4 plan and the records
 - **Architecture:** privilege transitions and gates, then V86, paging and
   task switches (Phase 5), so JEMM386 and test386.asm's protected-mode part
   run; then the x87 (Phase 6).
-- **The nextpnr gap** ([#1235](https://github.com/DeanoC/fes/issues/1235)):
+- **The nextpnr gap** (archive DeanoC/fes#1235):
   bringing the open flow back to Quartus's results on this design.
 - **The 486 comparison** against published period results, which is not yet
   measured.

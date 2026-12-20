@@ -59,7 +59,7 @@ Moving out of personal repositories should stay minimal — three purposeful rep
 
 | Repository | Ownership & contents | Why keep it separate |
 | --- | --- | --- |
-| **`fes`** | Direct transfer of `DeanoC/fes` (GitHub redirects old remotes, PRs, and issue links): OS, kernel, `libmister-runtime`, `FogCast`, `misteross`, `mister-packages`, and first-party `fes.*` cores | Preserves full git history, CI, and existing agent workflows with zero churn |
+| **`fes`** | Live repository `fes-system/fes`, seeded as a fresh history ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). The private archive `DeanoC/fes` is not this tree, and its issue numbers do not map here. Contents: OS, kernel, `libmister-runtime`, `FogCast`, `misteross`, `mister-packages`, and first-party `fes.*` cores | Fresh public history without the archive's ROM bytes; current agent workflows live in this repository |
 | **`catalog`** | Declarative TOML/YAML definitions for official cores, MiSTer RBF recipes, first-party/featured rooms and themes, schema validation CI, and the release signing/publishing tool | Gives contributors a small, friendly front door to submit tested themes, rooms, or MiSTer recipes without cloning or building the FPGA monorepo |
 | **`website`** | End-user quickstart, flashing guide, release downloads, and a hardware/core matrix generated automatically from `docs/support-matrix.json` and `catalog` | Separates consumer onboarding from developer/HIL docs (`#1356`) |
 
