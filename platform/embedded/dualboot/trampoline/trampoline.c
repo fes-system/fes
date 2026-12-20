@@ -320,7 +320,7 @@ static unsigned handle_exec(uint64_t req_addr)
 			uart_puts("FES_DUALBOOT_TRAMPOLINE REJECT entry_copy\n");
 			trampoline_park();
 		}
-		uart_puts("FES_DUALBOOT_TRAMPOLINE EXEC tamago\n");
+		uart_puts("FES_DUALBOOT_TRAMPOLINE EXEC fesos\n");
 		uint64_t ram_cookie = req.firmware_ocram ? FES_NANO_FW_RAM_COOKIE : 0ULL;
 		trampoline_branch_bl31(FES_DUALBOOT_ATF_ADDR,
 				       g_state.saved_x0, 0ULL,

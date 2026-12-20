@@ -291,7 +291,7 @@ The kit test record is a JSON object with `"result": "PASS"`, the
 image under a version already kept, is refused. Then add
 `--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
 It publishes the newest three images of each platform (`de10-nano.linux`,
-`de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
+`de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
 `stage` verifies the feed against the pinned key through the certificate

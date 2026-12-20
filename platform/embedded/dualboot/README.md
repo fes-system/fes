@@ -24,7 +24,7 @@ firmware (`linux-boot.hps.jic`) to boot either:
    while all FPGA-HPS bridges remain held in reset (`BRGMODRST[3:0] == 0xF`) and
    restores SDM SYSMGR remap registers before proceeding, reads `/FES/BOOT.CFG`,
    offers a 2-second UART1 (`ttyS0`, `0x10c02100`, 115200 8N1) override (`l` for
-   Linux, `t` for FesOS), clears any one-shot `next=` override in
+   Linux, `f` for FesOS), clears any one-shot `next=` override in
    `/FES/BOOT.CFG` before launching the target OS, stages the selected FIT into
    DRAM `[0x84000000, 0xBF000000)`, disables caches, and calls
    `FES_DUALBOOT_SMC_EXEC`.

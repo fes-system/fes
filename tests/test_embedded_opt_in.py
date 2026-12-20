@@ -98,7 +98,7 @@ class EmbeddedOptInTests(unittest.TestCase):
     def test_dualboot_make_targets_forward_the_same_inputs_and_output(self):
         inputs = ["--linux-image", "/linux.img", "--selector-uboot-build", "/selector",
                   "--tamago-uboot-build", "/tamago", "--tamago-staging", "/staging files",
-                  "--default-os", "tamago"]
+                  "--default-os", "fesos"]
         for output in ("out/de25-nano-dualboot", "out/custom dualboot"):
             for target, script in (("de25-dualboot-image", "dualboot_image.py"),
                                    ("verify-de25-dualboot-image", "dualboot_image_verify.py")):

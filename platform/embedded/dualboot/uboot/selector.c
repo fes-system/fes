@@ -42,7 +42,7 @@ static int parse_target_value(const char *s, size_t len, unsigned *out,
 		*out = FES_TARGET_LINUX;
 		return 0;
 	}
-	if (len == 6U && memcmp(s, "tamago", 6U) == 0) {
+	if (len == 5U && memcmp(s, "fesos", 5U) == 0) {
 		*out = FES_TARGET_TAMAGO;
 		return 0;
 	}
@@ -177,7 +177,7 @@ static const char *target_name(unsigned target, int allow_none)
 		return "linux";
 	}
 	if (target == FES_TARGET_TAMAGO) {
-		return "tamago";
+		return "fesos";
 	}
 	if (target == FES_TARGET_NONE && allow_none) {
 		return "";
@@ -453,7 +453,7 @@ unsigned fes_dualboot_choose_target(const struct fes_dualboot_cfg *cfg,
 	if (uart_key == 'l' || uart_key == 'L') {
 		return FES_TARGET_LINUX;
 	}
-	if (uart_key == 't' || uart_key == 'T') {
+	if (uart_key == 'f' || uart_key == 'F') {
 		return (cold_ready == 1U) ? FES_TARGET_TAMAGO :
 					    FES_TARGET_LINUX;
 	}

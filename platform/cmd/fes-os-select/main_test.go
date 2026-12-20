@@ -128,7 +128,7 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 
 	// Refuses select tamago when UPLOAD.BIN is missing and never calls rebootFn.
 	out.Reset()
-	if err := run([]string{"select", "tamago", "--reboot", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err == nil {
+	if err := run([]string{"select", "fesos", "--reboot", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err == nil {
 		t.Fatal("expected missing UPLOAD.BIN failure")
 	}
 	if rebootCount != 0 {
@@ -140,7 +140,7 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := run([]string{"select", "tamago", "--reboot", "--json", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+	if err := run([]string{"select", "fesos", "--reboot", "--json", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
 		t.Fatalf("select tamago failed: %v", err)
 	}
 	var res dualboot.SelectResult
@@ -159,10 +159,10 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 		}
 		return ""
 	}
-	if err := run([]string{"select", "--persist", "tamago"}, &out, &errBuf, envFn, "", rebootFn); err != nil {
+	if err := run([]string{"select", "--persist", "fesos"}, &out, &errBuf, envFn, "", rebootFn); err != nil {
 		t.Fatalf("select --persist failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "selected: tamago (persistent-default)") || rebootCount != 1 {
+	if !strings.Contains(out.String(), "selected: fesos (persistent-default)") || rebootCount != 1 {
 		t.Fatalf("unexpected stdout=%q rebootCount=%d", out.String(), rebootCount)
 	}
 }
@@ -171,7 +171,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 	noopEnv := func(string) string { return "" }
 	rebootFn := func() error { t.Fatalf("ack must not reboot"); return nil }
 
-	// 1. Consumes one-shot next=linux when default=tamago.
+	// 1. Consumes one-shot next=linux when default=fesos.
 	bootDir := t.TempDir()
 	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSTamago, Next: dualboot.OSLinux}); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 		t.Fatalf("expected cleared=false on second ack, got %+v", res)
 	}
 
-	// 2. Preserves next=tamago when acknowledging Linux boot.
+	// 2. Preserves next=fesos when acknowledging Linux boot.
 	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSLinux, Next: dualboot.OSTamago}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 	}
 	cfg, source, err = dualboot.ReadFile(bootDir)
 	if err != nil || source != "file" || cfg.Default != dualboot.OSLinux || cfg.Next != dualboot.OSTamago {
-		t.Fatalf("ack modified non-matching next=tamago: cfg=%+v source=%q err=%v", cfg, source, err)
+		t.Fatalf("ack modified non-matching next=fesos: cfg=%+v source=%q err=%v", cfg, source, err)
 	}
 
 	// 3. Absent FES/BOOT.CFG returns cleared=false without creating FES/BOOT.CFG.
