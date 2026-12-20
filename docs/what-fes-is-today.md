@@ -40,13 +40,13 @@ See [Quartus-built cores](design/quartus-cores.md).
 kits are in use: J8G (`TRWU8J8G`) and CBL (`TRWU8CBL`). See
 [DE25 kit HIL](de25-kit-hil.md).
 
-**Bare-metal TamaGo is the intended primary DE25 OS**
+**Bare-metal FesOS is the intended primary DE25 OS**
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
-stays the backup path for recovery and hardware validation until TamaGo
+stays the backup path for recovery and hardware validation until FesOS
 passes the OS-contract exit gate: OS-contract conformance plus automated
-DE25 kit HIL. TamaGo image builds still require the Makefile gate
+DE25 kit HIL. FesOS image builds still require the Makefile gate
 `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. That flag is a build interlock. It
-does not mean TamaGo has already replaced Linux.
+does not mean FesOS has already replaced Linux.
 
 **DE10-Nano remains supported.** Nightly qualification still builds and
 kit-tests DE10 cells ([nightly qualification](nightly-qualification.md)).
@@ -64,7 +64,7 @@ image passes update and recovery on hardware
 `de25-hdmi-pr-shell-v1` keeps a persistent HDMI static shell and
 hot-swaps core personas. The shell currently builds idle/MENU, ZX81,
 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II,
-PC/286, SG-1000, Coleco and SMS. Linux runtime and TamaGo both drive
+PC/286, SG-1000, Coleco and SMS. Linux runtime and FesOS both drive
 persona switches. See the
 [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
 
@@ -165,7 +165,7 @@ FreeDOS disk) until every channel can read those entries.
 only. It has no `[[firmware]]`, `[[starter_games]]` or `[[os_images]]`
 entries.
 
-TamaGo still has no catalog firmware store
+FesOS still has no catalog firmware store
 ([ADR 0014](adr/0014-firmware-from-the-catalog.md)) and keeps bundled
 files until it does.
 
@@ -177,8 +177,8 @@ progress, even when a demo, persona or host path already exists.
 | Works now | Still in active development |
 | --- | --- |
 | Two-board tree: DE25-Nano primary, DE10-Nano still built and kit-tested in nightly gates | DE25-Nano remains board tier 2; DE25 update and recovery on hardware is still open |
-| DE25 Linux images, dual-boot cards, and TamaGo as the intended primary DE25 OS | TamaGo has not passed the ADR 0004 exit gate; image builds still need `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; DE25 Linux is still required for recovery and HIL |
-| HDMI+PR shell builds the personas listed above; Linux and TamaGo can switch them | Persona presence is not kit-acceptance or a public release; ADR 0015's per-family persona contract waits for a working proof |
+| DE25 Linux images, dual-boot cards, and FesOS as the intended primary DE25 OS | FesOS has not passed the ADR 0004 exit gate; image builds still need `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; DE25 Linux is still required for recovery and HIL |
+| HDMI+PR shell builds the personas listed above; Linux and FesOS can switch them | Persona presence is not kit-acceptance or a public release; ADR 0015's per-family persona contract waits for a working proof |
 | Native cores registered for DE10 and, where listed, DE25; default images ship MENU only | Most native families are still in this tree; no `fes-<family>` repository is pinned; `fes-distribution` is decided and not yet the live ship list |
 | MiSTer port pins for Template, NES, SNES and GBA on DE25 | SNES, GBA and Template are held-back; NES is v2 scope; PSX and Neo Geo launch paths exist without pins; PSX has no kit run recorded |
 | Tenfoot first-run, Home, Systems, catalog install, and kit software updates | Catalog firmware and starter-game readers exist; the official spec still publishes neither; bundled firmware still ships in kit software |
@@ -189,7 +189,7 @@ Public posts can say FES is an open FPGA platform with a DE25-Nano
 focus, a catalog, and a living-room UI. They should name specific
 machines only with the standing on this page, [core status](core-status.md)
 and the [support matrix](support-matrix.md). They should not say that
-TamaGo has replaced Linux, that every HDMI+PR persona is a released
+FesOS has replaced Linux, that every HDMI+PR persona is a released
 product, that NES/SNES/GBA/PSX are finished catalog systems, or that
 firmware already comes from the published catalog.
 

@@ -19,5 +19,5 @@ Kit software ships the free firmware and disks FES may redistribute (Amstrad's S
 ## Consequences
 
 - No catalog may list firmware until the kits that follow it run a reader. Publishing the first entries needs Deano's OK.
-- TamaGo has no catalog store (issue 165) and keeps its bundled files until it does.
+- FesOS has no catalog store (issue 165) and keeps its bundled files until it does.
 - The publisher builds an entry from a staged bundled-firmware directory, so the pinned sources and licence checks in `scripts/bundled_firmware.py` stay the one place an image is vetted.

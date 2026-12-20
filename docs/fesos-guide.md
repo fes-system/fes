@@ -1,14 +1,16 @@
-# TamaGo on DE25-Nano
+# FesOS on DE25-Nano
 
-Practical user and developer guide for the bare-metal TamaGo OS on
-DE25-Nano. Architecture, boot-chain wiring and the OS-contract exit gate
+Practical user and developer guide for FesOS, the bare-metal FES OS on
+DE25-Nano. FesOS is written in Go on the
+[TamaGo](https://github.com/usbarmory/tamago) framework; `tamago` in build
+tags, `GOOS` and the compiler name refers to that framework. Architecture, boot-chain wiring and the OS-contract exit gate
 live in [DE25 embedded OS](design/de25-embedded-os.md). Dual-boot with
 Linux is [de25-dualboot.md](de25-dualboot.md). The SD launcher build is
 [platform/embedded/nano/launcher.md](../platform/embedded/nano/launcher.md).
 The System Shell command list is
 [platform/embedded/tamago/shell/README.md](../platform/embedded/tamago/shell/README.md).
 
-TamaGo is the intended primary DE25 OS
+FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
 stays the backup and recovery path.
 
@@ -65,7 +67,7 @@ verification details are in
 
 ### Dual-boot card
 
-One SD card can hold TamaGo and DE25 Linux. The stock Linux HPS-first
+One SD card can hold FesOS and DE25 Linux. The stock Linux HPS-first
 QSPI stays in place. Switching OS does not reflash QSPI. Build and
 selector behaviour are in [de25-dualboot.md](de25-dualboot.md).
 
@@ -114,7 +116,7 @@ unauthenticated. FogCast discovers `_fogcast._tcp.local.`, authenticates
 health, matches the target UUID, then reads `GET /v1/kit/lease` and
 `GET /v1/status`. The local launcher reports owner `native-tenfoot`.
 
-Kit control routes on TamaGo (`platform/embedded/tamago/agentapi/`):
+Kit control routes on FesOS (`platform/embedded/tamago/agentapi/`):
 
 | Route | Effect |
 | --- | --- |
@@ -156,7 +158,7 @@ install is [kit core library](kit-core-library.md)
 
 ## Catalog client
 
-TamaGo runs an in-process Catalog v2 client
+FesOS runs an in-process Catalog v2 client
 (`platform/embedded/tamago/nativecatalog`). On a networked `fpgaload`
 boot it starts with the official source
 `https://catalog.fes-system.org/v2/{channel}` (`stable`, `nightly` or
@@ -168,7 +170,7 @@ The client refuses to fetch until the wall clock is synchronized
 (`wall clock not synchronized yet`). Tenfoot installs a core through
 `InstallCore`. Catalog firmware and disks
 ([ADR 0014](adr/0014-firmware-from-the-catalog.md)) are not stored by
-TamaGo yet; the kit keeps its bundled firmware files until that store
+FesOS yet; the kit keeps its bundled firmware files until that store
 exists.
 
 `stage-installer --catalog-index` / `--catalog-signature` can write

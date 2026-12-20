@@ -231,6 +231,12 @@ have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
+An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.
+The registered DE10 pc386 checker boots a pinned FreeDOS disk to its prompt
+on the requested package and requires a verified restore before staging.
+The worker builds a private FogCast client from the recorded policy revision,
+checks that it accepts the exact package before claiming a kit, and records
+the client revision and digest with the smoke evidence.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
@@ -337,9 +343,10 @@ retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
 change the wait (`0` disables waiting) and `FES_NIGHTLY_KIT_POLL_SECONDS` to
 change the interval; progress is logged to stderr. A timeout still fails the
-nightly attempt with `designated kits unavailable`. Reinstall
-`nightly-kit-worker.py` under Powerboat's
-`~/.local/share/fes-qualification/bin/` for source changes to take effect.
+nightly attempt with `designated kits unavailable`. The launcher loads worker
+and adapter changes from the requested main or policy revision for each run.
+Only launcher changes require reinstalling `nightly-kit-launch.py` at the SSH
+entry point; preserve Powerboat's site-specific configuration when doing so.
 Two failed attempts hold the candidate for investigation.
 
 For the configured DE10 MENU and ZX81 development release, place the checked

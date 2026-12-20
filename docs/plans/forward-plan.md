@@ -9,7 +9,7 @@ says where the live tree is and what remains.
 
 FES is a two-board platform with a catalog on top.
 
-- **DE25-Nano** is the primary board. Bare-metal TamaGo is the intended
+- **DE25-Nano** is the primary board. Bare-metal FesOS is the intended
   primary OS; DE25 Linux is the backup until the ADR 0004 exit gate
   ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)).
 - **DE10-Nano** stays supported. Nightly qualification still builds and
@@ -39,7 +39,7 @@ Verified against this repository on 20 December 2026:
 | Area | Current state |
 | --- | --- |
 | Organization | Live work is `fes-system/fes` ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). `LICENSE` is GPL-3.0-or-later. |
-| DE25 OS | TamaGo lives in `platform/embedded/`. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Linux remains for recovery and HIL. Dual-boot images exist. |
+| DE25 OS | FesOS lives in `platform/embedded/`. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Linux remains for recovery and HIL. Dual-boot images exist. |
 | DE25 shells | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes still exist beside those shells. |
 | Native cores | Most families still live in this tree. Spectrum recipes already come from `sources/misteross/cores/fes-spectrum/fes/core.toml`. `config/cores.toml` accepts native family rows; no family repository is pinned yet. |
 | MiSTer ports | `config/cores.toml` pins Template, NES, SNES and GBA. Runtime and FogCast launch PSX discs on the MiSTer shell. |
@@ -70,12 +70,12 @@ Today that surface has three implementations:
 
 1. DE10 Linux (Buildroot, ARMv7).
 2. DE25 Linux (Buildroot + Terasic BSP, AArch64), the backup path.
-3. DE25 TamaGo (`platform/embedded/`), the primary path.
+3. DE25 FesOS (`platform/embedded/`), the primary path.
 
-ADR 0004's exit gate is unchanged: TamaGo must pass this contract's
+ADR 0004's exit gate is unchanged: FesOS must pass this contract's
 conformance test and automated DE25 kit HIL. After that, DE25 Linux narrows
 to recovery and hardware validation, and a release has two OS platforms:
-DE10 Linux and DE25 TamaGo.
+DE10 Linux and DE25 FesOS.
 
 ## Release cadence for software and cores
 
@@ -181,7 +181,7 @@ What remains for a tagged public release is recorded on current
 ## After v1
 
 1. **Catalog firmware and first-run.** Finish ADR 0014: kits read catalog
-   firmware, then bundled objects leave kit software. TamaGo keeps bundled
+   firmware, then bundled objects leave kit software. FesOS keeps bundled
    files until it has a catalog store.
 2. **Family split.** Finish ADR 0013 Phase 1 in fes (`config/cores.toml`,
    tagged core workflows, external checkouts, reference computer), then
@@ -191,7 +191,7 @@ What remains for a tagged public release is recorded on current
 3. **MiSTer ports.** Keep pinning working ports on the DE25 shell. Widen
    media launch (PSX is in runtime; Neo Geo and further ports land as their
    own PRs).
-4. **TamaGo exit gate.** OS-contract conformance plus automated DE25 kit
+4. **FesOS exit gate.** OS-contract conformance plus automated DE25 kit
    HIL, then narrow DE25 Linux.
 5. **Product finish.** In-play layer, input profiles, library quality, save
    states as a core-port capability, display options beyond fixed 720p60.
@@ -200,10 +200,10 @@ What remains for a tagged public release is recorded on current
 
 | Phase | Work | Exit |
 | --- | --- | --- |
-| Now | Keep DE10 nightly cells green. Keep DE25 TamaGo, Linux backup, HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
+| Now | Keep DE10 nightly cells green. Keep DE25 FesOS, Linux backup, HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
 | Split | ADR 0013 + ADR 0015: fes becomes a leaf; families, ports and the ship list leave fes. | A core change needs no fes PR unless it needs a new platform interface. |
 | Catalog | ADR 0014 firmware entries, first-run install of cores and system files. | A fresh kit reaches play from the catalog alone. |
-| TamaGo primary | ADR 0004 exit gate. | DE25 TamaGo is the DE25 OS; Linux is recovery. |
+| FesOS primary | ADR 0004 exit gate. | DE25 FesOS is the DE25 OS; Linux is recovery. |
 | DE25 tier 1 | Shell hosts every tier 1 machine; update and recovery pass on hardware. | A DE25 release from the same catalog generation as DE10. |
 
 ## Decisions
@@ -213,7 +213,7 @@ The November 2026 decisions that still bind are recorded in the ADRs:
 1. Fresh organization repositories ([ADR 0005](../adr/0005-new-org-fresh-repositories.md), [ADR 0006](../adr/0006-platform-monorepo-and-satellite-repositories.md)).
 2. Signed catalog releases, ABI lock, channels, signing keys ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)–[ADR 0010](../adr/0010-signing-key-hierarchy.md)).
 3. Tenfoot is the sole interactive UI ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
-4. DE25 TamaGo primary, Linux backup ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)).
+4. DE25 FesOS primary, Linux backup ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)).
 5. MiSTer ports as pinned forks ([ADR 0011](../adr/0011-mister-ports-as-forks.md)).
 6. OS images follow update channels ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)).
 7. Native cores in family repositories ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)).

@@ -1,18 +1,18 @@
 # Experimental native boot entry
 
 This freestanding AArch64 loader bridges U-Boot's `booti` handoff at EL2 to the
-Linux-free TamaGo ELF at EL1 (no Linux kernel or C runtime).
+Linux-free FesOS ELF at EL1 (no Linux kernel or C runtime).
 
 ## Boot and handoff contract
 
 - **Entry checks:** Masks exceptions, requires EL2 with MMU and caches off,
   checks primary CPU affinity and architectural IEEE CRC32 support, and parks
-  on any violation or exception before TamaGo installs its own vectors.
+  on any violation or exception before FesOS installs its own vectors.
 - **Temporary EL2 identity map:** Installs a 22-page identity map (table CRC
   relinked as an absolute symbol and verified at runtime) mapping only owned Go
   RAM (Normal cached, execute-never at EL2), the page-complete loader
   (executable) and the selected UART page (Device-nGnRnE).
-- **Compressed ELF decode:** Embeds the static AArch64 TamaGo ELF as a
+- **Compressed ELF decode:** Embeds the static AArch64 FesOS ELF as a
   deterministic level-9 gzip member decoded via the allocation-free
   [puff inflater](vendor/puff/README.md) into the final 32 MiB of Go RAM below
   the 128 KiB initial stack. Verifies gzip header, exact stream length, CRC32,

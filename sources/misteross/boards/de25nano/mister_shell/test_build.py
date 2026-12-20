@@ -304,16 +304,32 @@ proc set_false_path {args} {lappend ::cuts $args}
             spec = build.port_spec(tree(directory), "mister.core")
         self.assertEqual(spec.clocks[0].mode, "cascade")
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip"))
-        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_enable_upstream_out_clk"], "true")
-        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s2"]["gui_enable_permit_cal"], "true")
+        # The first stage runs at twice the second's reference, halved in fabric:
+        # the DE25 has no free location for the dedicated cascade path.
+        s1, s2 = (spec.clocks[0].requests["fes_mister_core_pll_" + name] for name in ("s1", "s2"))
+        cascade = spec.clocks[0].plan["cascade"]
+        self.assertNotIn("gui_enable_upstream_out_clk", s1)
+        self.assertEqual((s1["gui_operation_mode"], s2["gui_operation_mode"]), ("normal", "direct"))
+        self.assertEqual(cascade["c_mid"] % 2, 0)
+        self.assertEqual(s1["gui_divide_factor_c0"], str(cascade["c_mid"] // 2))
+        self.assertAlmostEqual(float(s2["gui_reference_clock_frequency"]), cascade["mid_hz"] / 1e6, places=5)
+        self.assertNotIn("gui_enable_permit_cal", s2)
+        self.assertEqual(s2["gui_en_hvio_reconf"], "true")
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
+        self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
-        self.assertIn("fes_clock_cascade_ctrl", files["port/sys/fes_mister_core_pll.v"].decode())
+        wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
+        self.assertIn("fes_clock_cascade_ctrl", wrapper)
+        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", wrapper)
+        self.assertIn(".refclk(mid_div), .rst(s2_rst), .locked(s2_locked),", wrapper)
+        self.assertIn(".RECAL_ON_INIT(1'b1)", wrapper)
+        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & init_done;", wrapper)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_pll_reconfig_hvio.v VERILOG"), 1)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11 + len(build.SYS_HELPERS))
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
 
     def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -510,6 +526,27 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertNotIn("sys_top", tcl)
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
         self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9 + len(build.SYS_HELPERS))
+
+    def test_a_port_may_keep_its_retuned_pll_on_one_hvio_iopll(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            nes_profiles(root)
+            entries = json.loads((root / "fes/pll_reconfig_profiles.json").read_text())
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stage": False, "profiles": entries}))
+            spec = build.port_spec(root, "mister.nes-shaped")
+            reconfig = spec.clocks[0].plan["hvio_reconfig"]
+            self.assertIsNone(reconfig["stage1"])
+            self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+            # The 200 ppm retune limit still holds without the first stage.
+            self.assertLessEqual(max(abs(e) for e in [reconfig["base"]["err_ppm"]]), build.RETUNE_LIMIT_PPM)
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stage": "no", "profiles": entries}))
+            self.assertTrue(any("first_stage" in p for p in build.check_port(root)))
+            (root / "fes/pll_reconfig_profiles.json").write_text(
+                json.dumps({"first_stages": False, "profiles": entries}))
+            self.assertTrue(any("unknown keys" in p for p in build.check_port(root)))
 
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1030,8 +1067,14 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         stubs = (
             "module fes_mister_core_pll_s1(input wire refclk, input wire rst, output wire outclk_0, output wire locked);\n"
             "  assign outclk_0 = refclk; assign locked = !rst;\nendmodule\n"
-            "module fes_mister_core_pll_s2(input wire refclk, input wire rst, input wire permit_cal, output wire locked, output wire outclk_0, output wire outclk_1);\n"
-            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst & permit_cal;\nendmodule\n"
+            "module fes_mister_core_pll_s2(\n"
+            "  input wire refclk, input wire rst, output wire locked,\n"
+            "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
+            "  output wire [7:0] core_avl_readdata, input wire core_avl_write, input wire [7:0] core_avl_writedata,\n"
+            "  output wire outclk_0, output wire outclk_1\n"
+            ");\n"
+            "  /* verilator lint_off UNUSEDSIGNAL */ wire _u = ^{core_avl_address, core_avl_clk, core_avl_read, core_avl_write, core_avl_writedata}; /* verilator lint_on UNUSEDSIGNAL */\n"
+            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst; assign core_avl_readdata = 8'd0;\nendmodule\n"
             "module fes_mister_core_pll_hvio(\n"
             "  input wire refclk, input wire rst, output wire locked,\n"
             "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
@@ -1262,12 +1305,12 @@ foreach c $::CALLS {puts $c}
              {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
               f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
               f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
-              f"{base}|emu|*|u_casc|pll2_lock_sync[0]": ["p2"],
-              f"{base}|emu|*|u_casc|cascade_locked": ["casc_locked_reg"]},
+              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
+              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
              {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
               f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
               f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             "casc_locked_reg"),
+             "ready_q_reg"),
             ("hvio-cdiv",
              {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
               f"{base}|emu|*|u_avl|lock_sync[0]": ["al"],
