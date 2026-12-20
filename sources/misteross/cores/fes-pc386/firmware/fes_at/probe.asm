@@ -7,7 +7,7 @@ cpu 386
 org 0x7c00
     cmp dl, 0x80
     jne load_error
-    mov ax, 0x0202                  ; load the rest of the test as one request
+    mov ax, 0x0203                  ; load the rest of the test as one request
     mov bx, 0x8000
     mov cx, 3                       ; sector 2 remains scratch across reboots
     xor dh, dh
@@ -37,18 +37,46 @@ start:
     int 0x12
     cmp ax, 639
     jne fail
+    ; Read CMOS memory sizes so the probe checks 16 MiB and >16 MiB alike.
+    ; Clamp 17h-18h to 15 MiB because QEMU stores total extended KiB there too.
+    mov al, 0x17
+    call cmos_word
+    cmp bx, 0x3c00
+    jbe .ext_cmos_ok
+    mov bx, 0x3c00
+.ext_cmos_ok:
+    mov [ext_kib_cmos], bx
+    mov al, 0x34
+    call cmos_word
+    mov [above16m_cmos], bx
+
+    movzx edx, word [ext_kib_cmos]
+    movzx eax, bx
+    shl eax, 6
+    add edx, eax                    ; total extended KiB
+    mov eax, edx
+    cmp eax, 0xffc0
+    jbe .ah88_expect
+    mov eax, 0xffc0
+.ah88_expect:
+    mov bp, ax
     mov ah, 0x88
     int 0x15
     jc fail
-    cmp ax, 15360
+    cmp ax, bp
     jne fail
     mov ax, 0xe801
     int 0x15
     jc fail
-    cmp cx, 15360
+    mov bp, [ext_kib_cmos]
+    cmp ax, bp
     jne fail
-    test dx, dx
-    jnz fail
+    cmp cx, bp
+    jne fail
+    cmp bx, [above16m_cmos]
+    jne fail
+    cmp dx, [above16m_cmos]
+    jne fail
     xor ebx, ebx
     mov di, 0x9000
     mov edx, 0x534d4150
@@ -68,7 +96,14 @@ start:
     jnz .map
     cmp di, 0x903c
     jne fail
-    cmp dword [0x9030], 15360*1024
+    movzx eax, word [ext_kib_cmos]
+    shl eax, 10
+    movzx ecx, word [above16m_cmos]
+    shl ecx, 16
+    add eax, ecx
+    cmp dword [0x9030], eax
+    jne fail
+    cmp dword [0x9034], 0
     jne fail
     ; A restored DOS extender shutdown code must be clear after POST.
     mov al, 0x0f
@@ -108,10 +143,70 @@ start:
     int 0x15
     jc .move_fail
     test al, al
-    jz .setup
+    jz .high_ram
 .move_fail:
     mov si, move_error
     jmp fail
+.high_ram:
+    cmp word [above16m_cmos], 0
+    je .setup
+    mov si, high_ram_error
+    mov ax, 0x2401
+    int 0x15
+    jc fail
+    cli
+    push ds
+    push es
+    lgdt [high_gdtr]
+    mov eax, cr0
+    or al, 1
+    mov cr0, eax
+    jmp 8:.pm
+.pm:
+    mov ax, 16
+    mov ds, ax
+    mov es, ax
+    movzx ecx, word [above16m_cmos]
+    shl ecx, 16
+    add ecx, 0x1000000-16           ; top 16-byte slot of guest RAM
+    mov ebx, 0x5a3c1234
+    mov edx, 0x3412c3a5
+    mov eax, [dword 0x9000]         ; sentinel in low RAM
+    mov [dword 0x1000000], ebx
+    mov [dword ecx], edx
+    mov edi, 0xa55a6996
+    mov [dword 0x10a0000], edi      ; must not alias 0x000A0000 hole
+    cmp [dword 0x1000000], ebx
+    jne .pm_fail
+    cmp [dword ecx], edx
+    jne .pm_fail
+    cmp [dword 0x9000], eax
+    jne .pm_fail
+    cmp [dword 0x10a0000], edi
+    jne .pm_fail
+    xor bl, bl
+    jmp short .pm_exit
+.pm_fail:
+    mov bl, 1
+.pm_exit:
+    mov ax, 24
+    mov ds, ax
+    mov es, ax
+    mov eax, cr0
+    and al, 0xfe
+    mov cr0, eax
+    jmp 0:.rm
+.rm:
+    pop es
+    pop ds
+    sti
+    push bx
+    mov ax, 0x2400
+    int 0x15
+    pop bx
+    jc fail
+    test bl, bl
+    jnz fail
 .setup:
     mov si, configuration
     mov ah, 2
@@ -218,6 +313,28 @@ descriptors:
     times 16 db 0
     dw 0xffff,0x7c00,0x9300,0
     dw 0xffff,0,0x9311,0
+cmos_word:
+    push ax
+    out 0x70, al
+    in al, 0x71
+    mov bl, al
+    pop ax
+    inc al
+    out 0x70, al
+    in al, 0x71
+    mov bh, al
+    ret
+ext_kib_cmos: dw 0
+above16m_cmos: dw 0
+high_gdt:
+    dq 0
+    dw 0xffff,0,0x9a00,0            ; 8: 16-bit code base 0
+    dw 0xffff,0,0x9200,0x00cf       ; 16: flat 4 GiB data
+    dw 0xffff,0,0x9200,0            ; 24: 16-bit data base 0
+high_gdtr:
+    dw high_gdtr-high_gdt-1
+    dd high_gdt
+high_ram_error: db 'AT FAIL high ram',0
 move_error: db 'AT FAIL move',0
 environment: db 'AT FAIL environment',0
 configuration: db 'AT FAIL setup',0
@@ -228,5 +345,5 @@ mismatch: db 'AT FAIL data',0
 invalid: db 'AT FAIL bounds',0
 resume_error: db 'AT FAIL resume',0
 passed: db 'AT BIOS PASS',0
-times 2048-($-$$) db 0
+times 2560-($-$$) db 0
 times 4*1024*1024-($-$$) db 0

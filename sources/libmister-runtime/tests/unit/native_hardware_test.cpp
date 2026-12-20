@@ -4438,13 +4438,13 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 	// Every launch zeroes guest RAM and VRAM while held (#1408).
 	const auto AssertGuestCleared = [&](std::size_t launches) {
 		const auto& cleared = fixture.native.disk_operations.guest_grants;
-		assert(cleared.size() == 5 * launches && cleared_held);
+		assert(cleared.size() == 9 * launches && cleared_held);
 		for (std::size_t launch = 0; launch < launches; ++launch) {
-			for (std::size_t at = 0; at < 4; ++at) {
-				const auto& grant = cleared[5 * launch + at];
+			for (std::size_t at = 0; at < 8; ++at) {
+				const auto& grant = cleared[9 * launch + at];
 				assert(grant.offset == 0x04000000u + (at << 22) && grant.bytes == 4u << 20 && grant.zeroed);
 			}
-			const auto& vram = cleared[5 * launch + 4];
+			const auto& vram = cleared[9 * launch + 8];
 			assert(vram.offset == 0x00800000u && vram.bytes == 256u << 10 && vram.zeroed);
 		}
 	};

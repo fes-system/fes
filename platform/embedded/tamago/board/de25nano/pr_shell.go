@@ -34,7 +34,7 @@ const (
 	prShellFrameHeight         = 720
 	prShellFrameBytes          = prShellFrameWidth * prShellFrameHeight * 4
 	prShellPc386GuestRamOffset = uint64(0x04000000)
-	prShellPc386GuestRamBytes  = uint64(16 << 20)
+	prShellPc386GuestRamBytes  = uint64(32 << 20)
 	prShellPc386VramOffset     = uint64(0x00800000)
 	prShellPc386VramBytes      = uint64(256 << 10)
 	prShellZeroChunkBytes      = uint64(4 << 20)
@@ -334,7 +334,7 @@ func (b *PRShellHPSWindowBackend) Open(_ context.Context, _ [4]uint32) error {
 	return nil
 }
 
-// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (16 MiB at 0x04000000) and
+// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (32 MiB at 0x04000000) and
 // VRAM (256 KiB at 0x00800000) inside the HPS DDR window, matching Linux.
 func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) error {
 	b.mu.Lock()
