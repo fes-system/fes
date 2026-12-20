@@ -1,15 +1,15 @@
-# DE25 embedded OS (TamaGo)
+# DE25 embedded OS (FesOS)
 
-Bare-metal TamaGo is the intended primary OS on DE25-Nano
+Bare-metal FesOS is the intended primary OS on DE25-Nano
 ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
-remains the backup and recovery path until TamaGo meets that ADR's
+remains the backup and recovery path until FesOS meets that ADR's
 OS-contract exit gate. The implementation lives in
 [`platform/embedded/tamago/`](../../platform/embedded/tamago/README.md).
 Boot-chain wiring is in
 [ARCHITECTURE.md](../../platform/embedded/ARCHITECTURE.md). Dual-boot with
 Linux is [de25-dualboot.md](../de25-dualboot.md). Day-to-day build,
 boot, UART and HDMI System Shell, kit lease, catalog, content cache and
-USB-fault behaviour are in [TamaGo on DE25-Nano](../tamago-guide.md).
+USB-fault behaviour are in [FesOS on DE25-Nano](../fesos-guide.md).
 
 Building native Go, the CPU entry, BL31, SPL/U-Boot or flash images still
 requires the build interlock `FES_EXPERIMENTAL_DE25_EMBEDDED=1`
@@ -20,12 +20,12 @@ The October 2026 feasibility study that preceded this stack is retained as
 history in the [29 October 2026 validation record](../validation/2026-10-29-de25-embedded-os/README.md)
 and the [13 November 2026 opt-in publication record](../validation/2026-11-13-de25-embedded-opt-in/README.md).
 Those records describe the experiment at those dates. This page describes
-the current TamaGo appliance.
+the current FesOS appliance.
 
 ## Runtime
 
 On DE25-Nano, no Linux kernel, libc or dynamic loader runs on the target.
-HPS-first SPL loads U-Boot, an EL2 entry stub inflates the TamaGo ELF, and
+HPS-first SPL loads U-Boot, an EL2 entry stub inflates the FesOS ELF, and
 one static AArch64 Go binary owns EL1 while contained TF-A (BL31) owns EL3
 hardware containment.
 
@@ -79,14 +79,14 @@ Unauthenticated callers are refused on the authenticated routes.
 ## Catalog client
 
 `nativecatalog` is an in-memory Catalog v2 client, verifier and job manager
-for TamaGo (`platform/embedded/tamago/nativecatalog/`). `cmd/fpgaload`
+for FesOS (`platform/embedded/tamago/nativecatalog/`). `cmd/fpgaload`
 wires it in `catalog.go`: it reads the official catalog over the kit
 network, installs and selects cores, and keeps rooms and themes on writable
 FESDATA3 (`tamago/catalog-sources.json`, `rooms/`, `themes/`). The wall
 clock must be synchronized before a fetch.
 
 [ADR 0014](../adr/0014-firmware-from-the-catalog.md) still records that
-TamaGo has no catalog firmware store. Firmware and disk objects on TamaGo
+FesOS has no catalog firmware store. Firmware and disk objects on FesOS
 stay the bundled files until that store exists. Linux kits already install
 catalog firmware through the host
 (`PUT /api/v1/library/firmware/catalog/{id}`).

@@ -88,7 +88,7 @@ foreach {bit chain} {1 run_sync 2 pass_sync 3 fail_sync 4 stop_sync} {
 
 # The text screen's detail snapshot: a toggle into the pixel domain and its
 # acknowledgement back, each into a two-stage synchronizer whose first D pin
-# alone is cut, and a 179-bit payload the scanner holds from the toggle until
+# alone is cut, and a 183-bit payload the scanner holds from the toggle until
 # the acknowledgement returns. The payload keeps the bounds of the bundles
 # below.
 foreach {label source head second} {
@@ -104,7 +104,7 @@ foreach {label source head second} {
 }
 set launch [get_registers "${base}|scanner|detail_payload\[*\]"]
 set captures [get_registers "${base}|status_video|detail\[*\]"]
-if {[get_collection_size $launch] != 179 || [get_collection_size $captures] != 179} {
+if {[get_collection_size $launch] != 183 || [get_collection_size $captures] != 183} {
     error "DE25 RAM Tester detail snapshot endpoints changed"
 }
 set_net_delay -max 10.000 -from $launch -to $captures

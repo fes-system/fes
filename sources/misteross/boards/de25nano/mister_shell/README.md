@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.4)
+# DE25 MiSTer shell (`fes.mister-shell` 1.5)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -151,6 +151,15 @@ A port must meet all of these:
   50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
+  The DE25 has one IOPLL location that drives another over the dedicated
+  cascade path, and the GHRD's own PLL holds it, so a cascade's first stage
+  runs at twice the second's reference and `mid_div` halves it onto the core
+  clock network, as for an HVIO first stage below. The second stage is an
+  HVIO IOPLL too: with `permit_cal` it has no placement that takes a core
+  reference (PSX), so it leaves configuration uncalibrated, and
+  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets and
+  recalibrates it once the first has locked, holding `locked` until then.
+  PSX's 1x/2x/3x clocks come to 1.1 ppm.
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
@@ -171,8 +180,27 @@ A port must meet all of these:
   stage uses normal compensation and the HVIO IOPLL direct, which keeps the
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
-  refused.
-  These wrapper renames are the only edits the shell makes to a port's
+  refused. A port whose IOPLLs would not all fit with that first stage writes
+  `"first_stage": false` in the object form of its profiles file and keeps one
+  HVIO IOPLL on `CLK_50M`: PSX's cascade already takes the IOPLLs the core
+  clock network can feed, and its video clock comes to -167 ppm (NTSC) and
+  +32 ppm (PAL).
+- A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
+  `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
+  renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own
+  (`fes_mister_core_pll2_s1`, `_s2`, `_hvio`), so a core can retune one clock
+  without stopping the others: PSX retunes its video clock between NTSC
+  (53.693175 MHz), PAL (53.203425 MHz) and fast forward (85 MHz) while its
+  CPU clocks run on. One of `pll` and `pll2` at most has reconfig ports, and
+  the core's one `pll_cfg` retunes it; `fes/pll_reconfig_profiles.json` and
+  `--reconfig-profiles` describe that module's settings. `--pll-mode` and the
+  SDRAM table's `controller_clock` refer to `pll`. `build.py plan` prints
+  each module's plan. The shell's SDC makes `pll`'s and `pll2`'s clocks
+  asynchronous groups, as upstream's separate oscillators are: each crossing
+  between them is then a CDC finding that the shell's or the port's reviewed
+  table must name. The link takes the core's `VGA_VS` (on `CLK_VIDEO`, a
+  `pll2` clock in such a core) through its own synchroniser.
+- These wrapper renames are the only edits the shell makes to a port's
   source.
 - A core that drives `SDRAM_*` forwards `SDRAM_CLK`
   through exactly one `altddio_out`, width 1 with `datain_h` 0 and
@@ -213,7 +241,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.4 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.5 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.

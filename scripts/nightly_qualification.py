@@ -31,6 +31,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HIL_WORKER_PATH = "scripts/powerboat/nightly-kit-worker.py"
 DE10_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de10-smoke.py"
+DE10_PC386_CHECK_PATH = "scripts/powerboat/nightly-pc386-smoke.py"
+DE10_PC386_CHECK_INPUTS = (
+    "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
+    "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
+)
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
@@ -276,8 +281,6 @@ def tree_identity(root, flush=False):
 
 def hil_requirements(recipe):
     kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
-    if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
-        kits = ["N/A"]
     check = recipe.hil_check
     requirements = dict(kits=kits, check=check, sha256=digest((ROOT / check).read_bytes()) if check else None)
     if kits != ["N/A"]:
@@ -285,6 +288,8 @@ def hil_requirements(recipe):
         adapters = ()
         if recipe.board == "de10-nano":
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
+            if recipe.core_id == "fes.pc386":
+                adapters += DE10_PC386_CHECK_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":

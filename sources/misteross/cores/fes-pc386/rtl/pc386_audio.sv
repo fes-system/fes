@@ -36,6 +36,7 @@ module pc386_audio #(
     output wire [15:0] dack16_rdata,
     // Mixer
     input wire signed [15:0] cdda_left, cdda_right,
+    input wire signed [15:0] midi_left, midi_right,
     input wire speaker,
     input wire request,                                // 48 kHz frame request
     output wire sample_valid,
@@ -100,7 +101,8 @@ module pc386_audio #(
         .clk(clk), .reset(reset), .request(request),
         .opl2_left(opl2_held_left), .opl2_right(opl2_held_right),
         .dsp_left(dsp_left), .dsp_right(dsp_right),
-        .cdda_left(cdda_left), .cdda_right(cdda_right), .speaker(speaker),
+        .cdda_left(cdda_left), .cdda_right(cdda_right),
+        .midi_left(midi_left), .midi_right(midi_right), .speaker(speaker),
         .mix_master_l(mix_master_l), .mix_master_r(mix_master_r),
         .mix_voice_l(mix_voice_l), .mix_voice_r(mix_voice_r),
         .mix_fm_l(mix_fm_l), .mix_fm_r(mix_fm_r),

@@ -111,6 +111,12 @@ defines the shared-window control page and data ring layout for pc386 ATAPI
 CD-ROM transport (`0x02000000`–`0x024FFFFF`). It supplies matching Verilog and
 C++ constants shared between the RTL transport and the runtime MMC-1 library.
 
+[`fes.fabric.pc386-mpu401`](packages/fabric/fes_fabric_pc386_mpu401.yaml)
+defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
+(UART mode, `330h`–`331h`, IRQ 2/9) TX/RX byte rings and 48 kHz stereo PCM audio
+return (`0x02500000`–`0x0257FFFF`). It supplies matching Verilog, C++ and Go
+constants shared between the RTL bridge and the runtime transport.
+
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains
 only declared constants; it does not expand identity/interface metadata into

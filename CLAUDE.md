@@ -29,7 +29,7 @@ The checklist lives in [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-k
 
 Kits of the same type are equivalent. DE10-Nano kits (A and B) are interchangeable. DE25-Nano kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) are interchangeable. Never substitute a DE10 kit for a DE25 kit or the reverse. One job per kit: claim that kit's ledger (every DE25 claim must go through `de25_pool.py --wait --run`, not a hand-rolled `flock`), restore its own baseline, and keep the serial-bound identity check and card-write guard. Both DE25 kits share one HDMI capture switch. Capture defaults to J8G; CBL's HDMI capture is unusable (USB fault), so non-video jobs prefer CBL and video jobs default to J8G.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL, the same as Linux. A flaky result is investigated and rerun, not waived. SD boot trials need no separate human approval. Flash, JTAG and QSPI writes still need the owner's direct message.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL, the same as Linux. A flaky result is investigated and rerun, not waived. SD boot trials need no separate human approval. Flash, JTAG and QSPI writes still need the owner's direct message.
 
 GPU evidence, the per-GPU lease, and design identity (`BUILD_ID`, front end, `device_family`) are in [Shared GPUs](docs/ops/shared-gpus.md).
 

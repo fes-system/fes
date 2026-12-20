@@ -27,6 +27,10 @@ if result.returncode == 0:
 worker = (Path(__file__).resolve().with_name("nightly-menu-smoke.py")
           if os.environ["FES_NIGHTLY_CORE"] == "fes.menu" else queue / "hilcore.py")
 checker = os.environ.get("FES_NIGHTLY_CHECKER")
+if os.environ["FES_NIGHTLY_CORE"] == "fes.pc386":
+    if not checker or Path(checker).name != "nightly-pc386-smoke.py":
+        sys.exit("DE10 pc386 needs its registered FreeDOS boot check")
+    os.execv(sys.executable, [sys.executable, checker])
 if not checker:
     os.execv(sys.executable, [sys.executable, str(worker)])
 subprocess.run([sys.executable, worker], check=True)
