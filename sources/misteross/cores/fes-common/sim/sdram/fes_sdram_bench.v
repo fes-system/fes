@@ -34,8 +34,11 @@ module fes_sdram_bench #(
     parameter integer DE25_PHY = 0,
     // DE25_PHY=2: fes_sdram_de25_sweep, sampling SWEEP_CLOCK clocks plus
     // SWEEP_PHASE steps (of STEPS) after the clk edge that registers a READ.
+    // Benches without the sweep PHY leave both unused.
+    /* verilator lint_off UNUSEDPARAM */
     parameter integer SWEEP_PHASE = 0,
     parameter integer SWEEP_CLOCK = 3,
+    /* verilator lint_on UNUSEDPARAM */
     parameter integer READ_SAMPLE_PS = CLK_PS,
     parameter integer CAPTURE_PS = CLK_PS / 2,
     parameter integer STEPS = 2,
