@@ -72,6 +72,36 @@ class NightlySpecTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(), {("de10_nano", "fes.sms"): {"archive": "/x"}})
 
+    def test_de10_pc386_needs_a_kit_pass_and_restore_to_stage(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Path(tmp.name)
+        identity = "a" * 64
+        obj = store / "objects" / identity
+        obj.mkdir(parents=True)
+        (store / "state.json").write_text(json.dumps({"cells": {"de10-nano/fes.pc386": {"object": identity}}}))
+        request = {"board": "de10-nano", "core": "fes.pc386", "package_id": "p",
+                   "prepared_sha256": "d", "main": "m"}
+        receipt = {"verdict": "PASS", "kit": "N/A", "restored": False}
+        (obj / "prepared.json").write_text(json.dumps({"archive": {"path": "core.fcore", "sha256": "s"}}))
+
+        def candidate(_path, provenance):
+            provenance.update(package_id="p", prepared_sha256="d")
+
+        with patch.object(nightly_catalog.nq, "tree_identity", return_value=identity), \
+             patch.object(nightly_catalog.nq, "verify_evidence"), \
+             patch.object(nightly_catalog, "candidate_arguments", side_effect=candidate):
+            for kit, restored in (("N/A", False), ("A", False), ("TRWU8J8G", True)):
+                receipt.update(kit=kit, restored=restored)
+                (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+                with self.subTest(kit=kit, restored=restored), self.assertRaisesRegex(
+                        ValueError, "needs kit acceptance and verified restore"):
+                    nightly_catalog.qualified_cells(store)
+            receipt.update(kit="A", restored=True)
+            (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+            cells = nightly_catalog.qualified_cells(store)
+            self.assertEqual(cells[("de10_nano", "fes.pc386")]["object"], identity)
+
 
 class KitSoftwareHistoryTest(unittest.TestCase):
     """kit-software keeps each promoted baseline bundle; stage reads the newest."""

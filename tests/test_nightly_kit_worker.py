@@ -711,6 +711,14 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("wait start: kits=D25 ", stderr)
         self.assertNotIn("poll 1: kit CBL:", stderr)
 
+    def test_old_pc386_na_request_cannot_claim_a_pass(self):
+        with patch.object(worker, "concrete_kits", return_value=[]):
+            self.configure(board="de10-nano", kits=("N/A",), core="fes.pc386")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("registered kit incompatible with board", str(error))
+        self.assertEqual(self.driver_calls, [])
+
     def test_no_video_de25_cell_can_fall_back_to_j8g_without_opt_in(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
         self.set_status("CBL", "## KIT D25 IN USE")

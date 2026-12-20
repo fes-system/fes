@@ -254,6 +254,18 @@ class ManifestTest(unittest.TestCase):
                                                 IDENTITIES).decode())
         self.assertEqual(fields["core"]["id"], "fes.pc386")
         self.assertEqual(fields["core"]["name"], "FES pc386 (Quartus)")
+        self.assertIn("FES AT BIOS and Super VGA BIOS", fields["core"]["description"])
+        self.assertNotIn("Bochs BIOS", fields["core"]["description"])
+        source = fields["source"]
+        self.assertEqual((source["license"], source["repository"], source["revision"]),
+                         ("GPL-3.0-only", "https://github.com/fes-system/fes", "a" * 40))
+        self.assertIn(f"https://github.com/fes-system/fes/archive/{'a' * 40}.tar.gz", source["notice"])
+        for label, path in quartus.LICENCES:
+            self.assertIn(f"https://github.com/fes-system/fes/blob/{'a' * 40}/sources/misteross/{path}",
+                          source["notice"])
+        for label, path in quartus.INLINE_LICENCES:
+            self.assertIn((ROOT / path).read_text(), source["notice"])
+        self.assertLessEqual(len(json.dumps(source["notice"], ensure_ascii=False).encode()) - 2, 16384)
         self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
         self.assertEqual([item["id"] for item in fields["interfaces"] if item["required"]],
                          list(quartus.INTERFACES))
@@ -271,6 +283,19 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(parameters["front_end"], "yosys")
         self.assertEqual(len(parameters["front_end_program_sha256"]), 64)
         self.assertEqual(len(parameters["machine_sources_sha256"]), 64)
+
+    def test_manifest_rejects_mismatched_source_and_licence_records(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
+                                             IDENTITIES, seed, execution=EXECUTION)
+        evidence = {"rbf": {"sha256": "3" * 64, "size": 4096}}
+        with self.assertRaisesRegex(board.BuildError, "source revision differs"):
+            quartus.manifest(ROOT, record, evidence, "https://github.com/fes-system/fes", "b" * 40, IDENTITIES)
+        altered = json.loads(record)
+        altered["source_inputs"][quartus.GPL_TEXT[1]] = "0" * 64
+        with self.assertRaisesRegex(board.BuildError, "licence text differs"):
+            quartus.manifest(ROOT, json.dumps(altered).encode(), evidence,
+                             "https://github.com/fes-system/fes", "a" * 40, IDENTITIES)
 
     def test_the_record_names_its_files_from_the_repository_root(self):
         seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]

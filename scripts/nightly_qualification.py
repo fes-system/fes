@@ -276,8 +276,6 @@ def tree_identity(root, flush=False):
 
 def hil_requirements(recipe):
     kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
-    if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
-        kits = ["N/A"]
     check = recipe.hil_check
     requirements = dict(kits=kits, check=check, sha256=digest((ROOT / check).read_bytes()) if check else None)
     if kits != ["N/A"]:

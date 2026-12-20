@@ -216,10 +216,6 @@ def accept(binding):
                                        "--jq", '.jobs[] | select(.name=="qualification") | .status'])
         if jobs.strip() not in (b"in_progress", b"completed"):
             raise ValueError("main nightly has not reached hardware qualification")
-        if board == "de10-nano" and core == "fes.pc386" and req["hil"]["kits"] == ["N/A"] and not req["hil"]["check"]:
-            return canonical(dict(request=req, request_sha256=binding, kit="N/A", restored=False,
-                                  smoke=dict(verdict="PASS", disposition="DE10 pc386 has no designated kit"),
-                                  simulations=simulation))
         if not archive.exists():
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):

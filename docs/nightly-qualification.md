@@ -204,6 +204,8 @@ have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
+An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible:
+it must be accepted on a DE10 kit with restore verified before staging.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
