@@ -92,18 +92,12 @@ MODEL_CLOCKS = {
                    "pll_ip": "machine_pll_sdram133c3.ip",
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
-    # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6 at the rates
-    # its data sheet allows): 100 MHz at CAS 2 and 3, and 133, 150 and 166 MHz at
-    # CAS 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz (2666.667 at 133 MHz);
-    # output 2's C counter 30, 20, 20 and 18; the two 100 MHz models share one IP.
+    # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6): 100 MHz at
+    # CAS 2 and 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
+    # 30; the two models share one IP. Faster sweeps cannot hold the capture
+    # clock's half-clock handoff across the two PLLs' clock trees.
     "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
     "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
-    "sweep133c3": sweep_model(133333333, "133.333333", 7500, 3, 160, "12.288786", "sweep133c3",
-                              "891881b155cfd1d9f5953097d990b9eefd3d42d28fc086fbbd434ee5a94204da"),
-    "sweep150c3": sweep_model(150000000, "150.0", 6666, 3, 160, "12.295082", "sweep150c3",
-                              "0187f8e35b8e460baf7a8857316e0947684c3e16ef264500c6534bb61eb42d9d"),
-    "sweep166c3": sweep_model(166666666, "166.666666", 6000, 3, 144, "12.295082", "sweep166c3",
-                              "993a73e1fa35575c2253ee3559f29a3d921be50daa0f15b67495d8b03d1db43a"),
 }

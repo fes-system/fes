@@ -17,10 +17,10 @@
 // registers the READ: the sample time s = cap_clock * CLK_PS + cap_phase *
 // CLK_PS / PHASE_STEPS.
 //
-// The captured word moves to clk at an edge between a quarter and three
-// quarters of a clock after the capture edge, whatever the phase: clk's next
-// rising edge when the phase is in (1/4, 3/4] of a clock, otherwise its next
-// falling edge followed by the rising edge after it. A short register chain
+// The captured word moves to clk at an edge between half a clock and a whole
+// clock after the capture edge, whatever the phase: clk's next rising edge
+// when the phase is at most half a clock, otherwise the falling edge after
+// that rising edge, then the rising edge after it. A short register chain
 // then delays it so the controller always takes it at the same edge,
 // CAS + 1 + PHY_READ_EXTRA, with PHY_READ_EXTRA = CLOCK_MAX + 2 - CAS fixed.
 // cap_clock must be within [CLOCK_MIN, CLOCK_MAX]; hold cap_phase and
@@ -85,7 +85,7 @@ module fes_sdram_de25_sweep #(
     output wire              dq_oe
 );
     // The controller takes the word at edge TAKE = CAS + 1 + PHY_READ_EXTRA.
-    // The latest load edge is CLOCK_MAX + 2 (a phase in the last quarter),
+    // The latest load edge is CLOCK_MAX + 2 (a phase in the second half),
     // so TAKE = CLOCK_MAX + 3; the chain spans the earliest, CLOCK_MIN + 1.
     localparam integer PHY_READ_EXTRA = CLOCK_MAX + 2 - CAS;
     localparam integer TAKE = CLOCK_MAX + 3;
@@ -122,14 +122,13 @@ module fes_sdram_de25_sweep #(
 
     // Which path and load edge the phase picks (registered: the selection is
     // static while reads are in flight).
-    localparam [7:0] QUARTER = PHASE_STEPS / 4;
+    localparam [7:0] HALF = PHASE_STEPS / 2;
     reg use_fall = 1'b0;
     reg [4:0] tap = 5'd0;
-    wire late = cap_phase > 3 * QUARTER;
-    wire rise = cap_phase > QUARTER && !late;
+    wire late = cap_phase > HALF;
     wire [4:0] load_edge = {1'b0, cap_clock} + (late ? 5'd2 : 5'd1);
     always @(posedge clk) begin
-        use_fall <= !rise;
+        use_fall <= late;
         tap <= TAKE[4:0] - 5'd1 - load_edge;
     end
 

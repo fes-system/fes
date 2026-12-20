@@ -71,7 +71,7 @@ class FesSdramDe25Test(unittest.TestCase):
                 constraints = RAMTEST.sdram_constraints(model).decode()
                 if "sweep" in entry:
                     # A sweep model measures its read window: only its read inputs are exempt,
-                    # its handoff into the machine clock is held to a quarter clock.
+                    # its handoff into the machine clock is held to half a clock.
                     sweep = entry["sweep"]
                     self.assertIn(f"`define FES_RAMTEST_SWEEP_PHASE_STEPS {sweep['phase_steps']}\n", header)
                     self.assertEqual(sweep["phase_steps"] % 8, 0)
@@ -82,7 +82,7 @@ class FesSdramDe25Test(unittest.TestCase):
                     self.assertNotIn("set_multicycle_path", constraints)
                     self.assertEqual(constraints.count("set_false_path -from $sdram_data"), 1)
                     self.assertIn(f"set_max_delay -from $sdram_capture -to $sdram_handoff "
-                                  f"{timing['clk_ps'] / 4000:.3f}\n", constraints)
+                                  f"{timing['clk_ps'] / 2000:.3f}\n", constraints)
                     self.assertEqual(RAMTEST.model_clock(model)["pll_parameters"]["gui_en_hvio_reconf"], "true")
                     continue
                 self.assertIn(f"`define FES_RAMTEST_SDRAM_READ_SAMPLE_PS {timing['read_sample_ps']}\n", header)

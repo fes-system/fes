@@ -18,7 +18,7 @@ SDC = BOARD + "ramtest/managed/ramtest-clocks.sdc"
 MINIMAL_SCANOUT = True
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 MODELS = {"sdram": None, "sdram100c2": None, "sdram100c3": None, "sdram133c3": None,
-          "sweep100c2": None, "sweep100c3": None, "sweep133c3": None, "sweep150c3": None, "sweep166c3": None}
+          "sweep100c2": None, "sweep100c3": None}
 # The board SDRAM's read window, the fitted IS42VM16320G-6 (ISSI IS42/45VM16320G
 # Rev. 0A, Table 11; parts.toml's de25-board entry, which
 # tests/test_fes_sdram_de25.py keeps equal): access time tAC per CAS latency
@@ -76,9 +76,11 @@ def model_clock(model=None):
             "pll_reconf": "sweep" in entry,
             "pll_comment": ("// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no\n"
                             f"// second one: the {model} model's {entry['mhz']} MHz machine clock (output 0,\n"
-                            f"// inverted on DRAM_CLK), the {entry['audio_mhz']} MHz audio master clock (output 1)\n"
-                            f"// and the SDRAM read-capture clock, {entry['capture_ps']} ps after the machine clock\n"
-                            f"// (output {capture}).\n"),
+                            f"// inverted on DRAM_CLK), the {entry['audio_mhz']} MHz audio master clock (output 1)\n" +
+                            ("// and, from a second instance, fes_capture_pll, the SDRAM read-capture clock\n"
+                             f"// (output {capture}), whose phase the sweep sets.\n" if "sweep" in entry else
+                             f"// and the SDRAM read-capture clock, {entry['capture_ps']} ps after the machine clock\n"
+                             f"// (output {capture}).\n")),
             "parent_sha256": entry["parent_sha256"]}
 
 
@@ -167,15 +169,16 @@ def sweep_constraints(model, timing):
     into the pixel clock are."""
     sweep = timing["sweep"]
     cells = (sweep["clock_max"] - sweep["clock_min"] + 1) * sweep["phase_steps"] // 8
-    quarter = timing["clk_ps"] / 4000
+    half = timing["clk_ps"] / 2000
     return f"""# The {model} model's SDRAM read path (ramtest_managed/build.py). It sweeps its
-# read sample at run time (sweep_control.v): the capture clock (PLL output {CLOCKS.CAPTURE_OUTPUT}) starts in
-# phase with the machine clock and moves through the PLL's reconfiguration bus.
+# read sample at run time (sweep_control.v): the capture clock (output {CLOCKS.CAPTURE_OUTPUT} of
+# fes_capture_pll, a second instance of the model's PLL) starts in phase with the
+# machine clock, and each sample phase is set by relocking that PLL.
 # The DQ pins carry the chip's real read window (ISSI IS42/45VM16320G Rev. 0A,
 # Table 11, -6 grade): at CAS latency {timing['cas']}, tAC <= {timing['access_ps'] / 1000:.3f} ns and tOH >= {timing['hold_ps'] / 1000:.3f} ns.
 set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {timing['hold_ps'] / 1000:.3f} $sdram_data
-set sdram_capture_clock [get_pins {{fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[{CLOCKS.CAPTURE_OUTPUT}]}}]
+set sdram_capture_clock [get_pins {{fes_capture_pll|machine_pll|tennm_ph2_iopll|out_clk[{CLOCKS.CAPTURE_OUTPUT}]}}]
 if {{[get_collection_size $sdram_capture_clock] != 1}} {{error "DE25 RAM Tester SDRAM capture clock changed"}}
 set sdram_capture [get_registers "${{base}}|sdram|*phy|dq_capture\\[*\\]"]
 if {{[get_collection_size $sdram_capture] != 16}} {{error "DE25 RAM Tester SDRAM capture registers changed"}}
@@ -185,13 +188,16 @@ if {{[get_collection_size $sdram_capture] != 16}} {{error "DE25 RAM Tester SDRAM
 # sweep measures, on each kit, at every capture phase.
 set_false_path -from $sdram_data -to $sdram_capture
 # The capture registers hand the word to the machine clock (fes_sdram_de25_sweep):
-# for each phase the PHY takes it at a machine-clock edge between a quarter and
-# three quarters of a clock after the capture edge. The tool sees the capture
-# clock at its starting phase only, so each handoff path is held to a quarter
-# clock, which it then meets at every phase.
+# for each phase the PHY takes it at a machine-clock edge between half a clock
+# and a whole clock after the capture edge. The tool sees the capture clock at
+# its starting phase only, so each handoff path is held to half a clock, which
+# it then meets at every phase (owner's decision, 2026-12-20: the sweep models
+# only, at 100 MHz), and its hold to the latest edge, which is the next capture
+# edge. The two PLLs' clock trees share only CLOCK1_50's input, so the paths
+# carry both trees' spread.
 set sdram_handoff [get_registers "${{base}}|sdram|*phy|rise_q\\[*\\] ${{base}}|sdram|*phy|fall_q\\[*\\]"]
 if {{[get_collection_size $sdram_handoff] != 32}} {{error "DE25 RAM Tester SDRAM handoff registers changed"}}
-set_max_delay -from $sdram_capture -to $sdram_handoff {quarter:.3f}
+set_max_delay -from $sdram_capture -to $sdram_handoff {half:.3f}
 set_min_delay -from $sdram_capture -to $sdram_handoff 0.000
 # The sweep's result: a level into a two-stage pixel-clock synchronizer whose
 # first D pin alone is cut, and a {2 * cells + 61}-bit result held from that level's

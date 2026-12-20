@@ -99,8 +99,7 @@ def run():
 # The read-window sweep against the board SDRAM model (sweep_bench.v): rate,
 # CAS latency, where the model's one-clock read window is centred after the
 # launching DRAM_CLK edge, and the PLL counter's starting phase in eighths.
-SWEEPS = (('sweep-100c2', 10000, 2, 17500, 21), ('sweep-100c3', 10000, 3, 14000, 0),
-          ('sweep-133c3', 7500, 3, 11000, 33), ('sweep-166c3', 6000, 3, 12000, 60))
+SWEEPS = (('sweep-100c2', 10000, 2, 17500, 21), ('sweep-100c3', 10000, 3, 14000, 0))
 
 
 def sweep(base, output):
