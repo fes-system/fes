@@ -114,6 +114,8 @@ module hdmi_pr_realcore_slot_sms (
 
     reg         prev_active;
     reg [7:0]   prev_x, prev_y;
+    reg [1:0]   sample_delay;
+    reg [7:0]   sample_x, sample_y;
     reg [119:0] cap_pack;
     reg         cap_line_we;
     reg [9:0]   cap_line_y;
@@ -129,6 +131,9 @@ module hdmi_pr_realcore_slot_sms (
             prev_active    <= 1'b0;
             prev_x         <= 8'd0;
             prev_y         <= 8'd0;
+            sample_delay   <= 2'd0;
+            sample_x       <= 8'd0;
+            sample_y       <= 8'd0;
             cap_pack       <= 120'd0;
             cap_line_we    <= 1'b0;
             cap_line_y     <= 10'd0;
@@ -141,21 +146,30 @@ module hdmi_pr_realcore_slot_sms (
             cap_frame_done <= pending_eof;
             pending_eof    <= 1'b0;
             if (logical_blank) begin
-                prev_active <= 1'b0;
+                prev_active  <= 1'b0;
+                sample_delay <= 2'd0;
             end else if (pix_step) begin
-                prev_active <= 1'b1;
-                prev_x      <= logical_x;
-                prev_y      <= logical_y;
-                if (logical_x[3:0] != 4'hF) begin
-                    cap_pack[{logical_x[3:0], 3'd0} +: 8] <= {2'd0, logical_color};
-                end else begin
-                    cap_line_we   <= 1'b1;
-                    cap_line_y    <= {2'd0, logical_y};
-                    cap_line_beat <= {2'd0, logical_x[7:4]};
-                    cap_line_data <= {2'd0, logical_color, cap_pack};
-                end
-                if (logical_x == 8'd255 && logical_y == 8'd191) begin
-                    pending_eof <= 1'b1;
+                // Wait two clocks for sms_vdp's synchronous mode4_line_a/b read to settle.
+                prev_active  <= 1'b1;
+                prev_x       <= logical_x;
+                prev_y       <= logical_y;
+                sample_x     <= logical_x;
+                sample_y     <= logical_y;
+                sample_delay <= 2'd2;
+            end else if (sample_delay != 2'd0) begin
+                sample_delay <= sample_delay - 2'd1;
+                if (sample_delay == 2'd1) begin
+                    if (sample_x[3:0] != 4'hF) begin
+                        cap_pack[{sample_x[3:0], 3'd0} +: 8] <= {2'd0, logical_color};
+                    end else begin
+                        cap_line_we   <= 1'b1;
+                        cap_line_y    <= {2'd0, sample_y};
+                        cap_line_beat <= {2'd0, sample_x[7:4]};
+                        cap_line_data <= {2'd0, logical_color, cap_pack};
+                    end
+                    if (sample_x == 8'd255 && sample_y == 8'd191) begin
+                        pending_eof <= 1'b1;
+                    end
                 end
             end
         end
