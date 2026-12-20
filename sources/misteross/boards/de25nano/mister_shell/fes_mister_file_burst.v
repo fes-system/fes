@@ -79,6 +79,12 @@ module fes_mister_file_burst #(
     (* preserve, dont_merge *) reg done_a = 1'b0;
     (* preserve, dont_merge *) reg done_b = 1'b0;
     reg drain = 1'b0;
+    // Each bank's count, copied every clock straight from its held source so
+    // the crossing is a plain register-to-register net. The copy is used only
+    // after the bank's commit toggle has passed its synchronizer, and the
+    // count stays put until the bank drains.
+    (* preserve, dont_merge *) reg [BANK_BITS:0] held_a = {(BANK_BITS + 1){1'b0}};
+    (* preserve, dont_merge *) reg [BANK_BITS:0] held_b = {(BANK_BITS + 1){1'b0}};
     reg [BANK_BITS:0] drain_count = {(BANK_BITS + 1){1'b0}};
     reg [BANK_BITS:0] next_word = {(BANK_BITS + 1){1'b0}};
     reg [31:0] pair = 32'd0;
@@ -92,13 +98,15 @@ module fes_mister_file_burst #(
     always @(posedge core_clk) begin
         commit_a_sync <= {commit_a_sync[0], commit_a};
         commit_b_sync <= {commit_b_sync[0], commit_b};
+        held_a <= count_a;
+        held_b <= count_b;
         // One registered read a clock, addressed by the next word.
         pair <= pairs[{drain, pair_index}];
         case (state)
             IDLE:
                 if (committed && file_selected && !io_ack) begin
                     // The count was held from before the commit toggle flipped.
-                    drain_count <= drain ? count_b : count_a;
+                    drain_count <= drain ? held_b : held_a;
                     next_word <= {(BANK_BITS + 1){1'b0}};
                     state <= FETCH;
                 end
