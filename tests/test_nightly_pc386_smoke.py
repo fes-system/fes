@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +38,19 @@ class FakeHost:
 
     def input_session(self):
         return "input-1"
+
+    def cli(self, command, *args):
+        if command == "core-install":
+            value = {"package_id": Path(args[0]).stem}
+        elif command == "core-hard-disk-install":
+            value = {"media_id": checker.pc386.DISKS["pmode"][0]}
+        elif command == "core-entry":
+            value = {"game_id": "game-1"}
+        elif command == "core-disk-geometry":
+            value = {}
+        else:
+            raise AssertionError(f"unexpected CLI command {command}")
+        return 0, value, ""
 
 
 class FakeSmoke:
@@ -96,6 +110,23 @@ class Pc386NightlySmokeTest(unittest.TestCase):
         self.assertEqual(result["checks"]["freedos_boot"]["generation"], 3)
         self.assertEqual(result["package_id"], self.package.stem)
         self.assertTrue(FakeSmoke.instances[0].host.stopped)
+
+    def test_real_smoke_constructor_and_disk_entry_accept_the_checker_arguments(self):
+        # Exercise the actual constructor and entry path, not just FakeSmoke's
+        # compatible facade. Disk import and the live host remain simulated.
+        (self.package.parent / "pmode.img").touch()
+        host = FakeHost(SimpleNamespace(package=self.package.stem))
+        with patch.object(checker, "preflight"), \
+             patch.object(checker, "drives", return_value=self.package.parent), \
+             patch.object(checker.pc386, "Host", return_value=host), \
+             patch.object(checker.pc386.Smoke, "wait_for_dos", autospec=True,
+                          return_value=FakeSmoke.prompt) as wait_for_dos:
+            rc = checker.run(self.env)
+        result = json.loads((self.out / "hil-check.json").read_text())
+        self.assertEqual((rc, result["verdict"]), (0, "PASS"))
+        self.assertTrue(host.stopped)
+        self.assertEqual(wait_for_dos.call_args.args[0].package, self.package.stem)
+        self.assertEqual(result["checks"]["freedos_disk"]["sha256"], checker.pc386.DISKS["pmode"][0])
 
     def test_missing_prompt_or_changed_session_fails_and_still_stops(self):
         for prompt in (RuntimeError("no FreeDOS prompt"),

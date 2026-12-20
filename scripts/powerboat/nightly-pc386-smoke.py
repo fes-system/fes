@@ -81,7 +81,7 @@ def run(env):
         package_contract(package, head)
         preflight(drives())
         args = SimpleNamespace(api="http://127.0.0.1:8787", fogcast=env["C_FOGCAST"],
-                               out=output, drives=drives(), video=env["C_VID"])
+                               package=package, out=output, drives=drives(), video=env["C_VID"])
         smoke = pc386.Smoke(args, receipt)
         installed = smoke.cli("core-install", str(package))
         pc386.require(installed.get("package_id") == package.stem, "installed package identity differs")
