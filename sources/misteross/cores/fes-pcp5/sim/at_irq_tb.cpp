@@ -1806,6 +1806,58 @@ void x87_store_retries_after_translation_miss() {
           "repeated x87 store did not retry its early promise after a cold-page miss");
     check(m.dword(0xb000)==0x40200000,"x87 retry store wrote the wrong value");
 }
+void x87_straddling_store_page_fault(bool sib, bool read_only, bool queued) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x670,{0,4,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,       // MOV CR3,9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0,PG|WP|PE
+                 0xe9,0xd4,0x2e,0,0});                 // JMP 3000h
+    m.put_dword(0x9000,0xa023);
+    for (unsigned page : {0u,3u,6u,7u,0xau}) m.put_dword(0xa000+page*4,(page<<12)|0x63);
+    m.put_dword(0xa020,read_only ? 0x8001 : 0);
+    m.put(0x400,{0x0f,0x20,0xd6,0x5d,                    // MOV ESI,CR2; POP EBP
+                 0xff,0x05,0x00,0x6f,0,0,                // INC dword [6F00h]
+                 0xc7,0x05,0x20,0xa0,0,0,0x03,0x80,0,0,  // map 8000h writable
+                 0x50,0x0f,0x20,0xd8,0x0f,0x22,0xd8,0x58,0xcf}); // reload CR3; IRETD
+    // Warm writable page 7000h (which provisional disp=0 / SIB=00 targets),
+    // then jump to 307Ah/307Eh so FSTP straddles into the cold 3080h group.
+    m.put(0x3000,{0xdb,0xe3,                             // FNINIT
+                  0xb8,0,0x38,0,0,                       // MOV EAX,3800h (EAX+EAX=7000h)
+                  0xbb,0,0x70,0,0,                       // MOV EBX,7000h
+                  0xc7,0x03,0,0,0x20,0x40,               // MOV dword [EBX],40200000h
+                  0xd9,0x03,                             // FLD dword [EBX]
+                  0xeb,uint8_t(queued ? 0x64 : 0x68)});  // JMP 307Ah or 307Eh
+    if (queued) m.put(0x307a,{0xd9,0x03,0xd8,0x0b});     // FLD [EBX]; FMUL [EBX] -> 6.25f
+    if (sib) m.put(0x307e,{0xd9,0x1c,0x25,0,0x80,0,0,0xf4});      // FSTP dword [8000h] (SIB+disp32); HLT
+    else m.put(0x307e,{0xd9,0x9b,0,0x10,0,0,0xf4});               // FSTP dword [EBX+1000h]; HLT
+    m.put_dword(0x8000,0x11223344);
+    m.until([&]{return m.cpu.pc==0x3000;});
+    m.free_bus=true;
+    bool entered=false;
+    for (unsigned i=0;i<1500 && !m.cpu.stopped;++i) {
+        m.tick();
+        if (!entered && m.cpu.pc==0x400) {
+            entered=true;
+            check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.cpu.cr2==0x8000 &&
+                  m.reg(4)==0x7000-16 && m.dword(0x7000-12)==0x307e &&
+                  m.dword(0x7000-16)==(read_only ? 3u : 2u) &&
+                  m.dword(0x7000)==0x40200000 && m.dword(0x8000)==0x11223344,
+                  "straddling x87 store did not fault precisely on the destination");
+        }
+    }
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned expected=queued ? 0x40c80000u : 0x40200000u;
+    check(entered && m.cpu.stopped && m.cpu.stop_reason==1 &&
+          m.cpu.pc==(sib ? 0x3085u : 0x3084u) && m.dword(0x6f00)==1 &&
+          m.dword(0x7000)==0x40200000 && m.dword(0x8000)==expected,
+          "straddling x87 store committed prematurely or failed to restart once");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4522,6 +4574,8 @@ int main() {
         paged_packet_line_crossing();
         x87_instruction_clocks();
         x87_store_retries_after_translation_miss();
+        for (bool sib : {false,true}) for (bool read_only : {false,true}) for (bool queued : {false,true})
+            x87_straddling_store_page_fault(sib,read_only,queued);
         x87_fxch_pairs_unmasked();
         x87_fxch_pair_status();
         memory_alu_clocks();

@@ -419,16 +419,18 @@ module pcp5_exec #(
     // The last page promised stays promised, as its data TLB entry does,
     // until an early void, a redirect or the sequencer, which alone changes
     // what a translation depends on.
-    wire store_simple = fp_head && !scalar_x87_active && !wide_operand_active && !bounded_x87 &&
+    // Wait for complete instruction bytes (fp_active) before promising a
+    // store, and require the promised linear address to match on use.
+    wire store_simple = fp_active && !scalar_x87_active && !wide_operand_active && !bounded_x87 &&
                         fp_write && !fp_env && fp_extra_words == 0 && fp_be == 4'hf && addr[1:0] == 0;
     logic [EARLY_CLOCKS-1:0] store_due;
     logic store_sent, store_promised, commit_last, fp_requesting;
-    logic [31:0] store_pc;
+    logic [31:0] store_pc, sent_linear;
     logic page_promised;
-    logic [19:0] promised_page, sent_page;
+    logic [19:0] promised_page;
     wire [31:0] store_linear = announce_base + addr;
     wire page_held = store_simple && mem_early_enable && page_promised && promised_page == store_linear[31:12];
-    wire store_here = store_simple && store_sent && store_pc == pc;
+    wire store_here = store_simple && store_sent && store_pc == pc && sent_linear == store_linear;
     wire store_waits = store_here && store_due != 0 && !page_held;
     wire store_ready = (store_here && store_promised) || page_held;
     wire store_announce = fp_wants_memory && store_ready && !store_announced && !fp_requesting;
@@ -747,7 +749,8 @@ module pcp5_exec #(
     // A store sends for its promise unless its request has begun, and waits
     // for it. No load enters behind a store at the head, so the port is free
     // unless the ring requests, falls back or has a load to send.
-    wire store_port_free = mem_early_enable && !queue_discard && (!operand_request || request_ends) &&
+    wire store_port_free = mem_early_enable && !mem_early_void && !queue_discard &&
+                           (!operand_request || request_ends) &&
                            !need_announce && !handoff_announce && !unsent_any;
     wire store_send = store_simple && store_port_free && !(store_sent && store_pc == pc) && !page_held &&
                       !fp_requesting;
@@ -770,14 +773,15 @@ module pcp5_exec #(
         else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
         queue_flush <= !reset && issue_queued && issue_holds;
         early_due <= {early_due[EARLY_CLOCKS-2:0],x87_early};
-        store_due <= reset ? '0 : {store_due[EARLY_CLOCKS-2:0],store_send};
+        store_due <= reset || redirect_valid || scalar_active || queue_discard || mem_early_void ?
+                     '0 : {store_due[EARLY_CLOCKS-2:0],store_send};
         commit_last <= !reset && mem_commit;
         fp_requesting <= !reset && !redirect_valid && fp_mem_valid && !fp_reply;
         store_announced <= !reset && !redirect_valid && store_announce;
         // A store that missed its early promise also retires. Clear its PC-keyed
         // marker so a later visit to the same instruction can retry the warm path.
-        if (reset || redirect_valid || queue_discard || store_commit || (fp_mem_valid && store_announced) ||
-            (fp_handshake && fp_write)) begin
+        if (reset || redirect_valid || scalar_active || queue_discard || store_commit ||
+            (fp_mem_valid && store_announced) || (fp_handshake && fp_write)) begin
             store_sent <= 0;
             store_promised <= 0;
         end else if (store_send) begin
@@ -788,11 +792,11 @@ module pcp5_exec #(
             if (store_due[EARLY_CLOCKS-1] && mem_early_hit && !mem_early_void) store_promised <= 1;
             if (mem_early_void) store_promised <= 0;
         end
-        if (store_send) sent_page <= store_linear[31:12];
+        if (store_send) sent_linear <= store_linear;
         if (reset || redirect_valid || scalar_active || !mem_early_enable || mem_early_void) page_promised <= 0;
         else if (store_due[EARLY_CLOCKS-1] && mem_early_hit) begin
             page_promised <= 1;
-            promised_page <= sent_page;
+            promised_page <= sent_linear[31:12];
         end
         store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
                      store_age != 0 ? store_age - 3'd1 : 3'd0;
@@ -1023,6 +1027,7 @@ module pcp5_exec #(
         assert (!(uv_early && x87_early));
         assert (!(uv_early && store_send));
         assert (!(x87_early && store_send));
+        assert (!store_send || fp_geometry.complete);
         // An announced store requests on the next clock and is committed or answered.
         assert (!store_announced || (fp_mem_valid && fp_write));
         // No early answer is due while the ring's request owns the reply.
