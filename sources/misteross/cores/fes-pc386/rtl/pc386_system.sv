@@ -297,7 +297,7 @@ module pc386_system #(
     always @(posedge clk) begin
         quiet <= !exec_reset ? 3'd0 : quiet == 3'd4 ? 3'd4 : quiet + 3'd1;
         drained <= exec_reset && (drained || (quiet == 3'd4 && cpu_mem_idle && rom_idle && !disk_writer_busy &&
-                                              !fdc_busy && !cd_busy));
+                                              !fdc_busy && !cd_busy && !midi_busy));
         machine_held <= drained && (machine_held || p0_reset);
         ddr_hold <= drained && !verifying && !(|floppy_verify);
     end
@@ -373,8 +373,9 @@ module pc386_system #(
     // The CPU's shutdown (a fault in a double fault's delivery), which the
     // AT core turns into a CPU reset, as an AT does.
     wire cpu_shutdown;
-    wire signed [15:0] cdda_left, cdda_right;
+    wire signed [15:0] cdda_left, cdda_right, midi_left, midi_right;
     wire [31:0] cdda_underruns;
+    wire midi_busy, request;
     pc386_machine #(
         .NATIVE_CAPTURE(NATIVE_CAPTURE),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
@@ -442,6 +443,8 @@ module pc386_system #(
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
         .cd_present(cd_present), .cd_hold(exec_reset), .cd_busy(cd_busy),
         .cdda_left(cdda_left), .cdda_right(cdda_right), .cdda_underruns(cdda_underruns),
+        .audio_request(request), .midi_busy(midi_busy),
+        .midi_left(midi_left), .midi_right(midi_right),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -467,7 +470,7 @@ module pc386_system #(
 
     // The 48 kHz frame request is a rational enable of clk; fes_audio_output
     // carries the newest sample into the I2S clock.
-    wire request, sample_valid, opl2_valid;
+    wire sample_valid, opl2_valid;
     wire signed [15:0] mixed, mixed_left, mixed_right, opl2_sample, opl2_sample_left, opl2_sample_right;
     wire [7:0] dsp_dac;
     pc386_rate #(.N(AUDIO_N), .D(AUDIO_D)) audio_rate (.clk(clk), .reset(reset), .tick(request));
@@ -480,6 +483,7 @@ module pc386_system #(
         .drq5(drq5), .dack16_valid(dma_ack16_valid), .dack16_write(dma_ack16_write), .dack16_wdata(dma_ack16_wdata),
         .dack16_done(dsp16_done), .dack16_rdata(dsp16_rdata),
         .cdda_left(cdda_left), .cdda_right(cdda_right),
+        .midi_left(midi_left), .midi_right(midi_right),
         .speaker(speaker), .request(request), .sample_valid(sample_valid),
         .sample(mixed), .sample_left(mixed_left), .sample_right(mixed_right),
         .opl2_valid(opl2_valid), .opl2_sample(opl2_sample),

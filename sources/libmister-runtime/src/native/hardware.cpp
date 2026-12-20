@@ -22,6 +22,7 @@
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/pcxt_machine.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -926,6 +927,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
 			StopAtapiCdService();
+			StopMpu401Service();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
@@ -943,6 +945,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// With no driver left, the owner itself must prove the window drained.
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
+			StopMpu401Service();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -977,6 +980,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		driver = active_driver_->Quiesce(active_context_, deadline);
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -2224,9 +2228,11 @@ Error NativeHardware::ClearPc386GuestMemory()
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
+	constexpr std::uint64_t kMpuCtlOffset = generated::FesPc386Mpu401WindowOffset;
+	constexpr std::uint64_t kMpuCtlBytes = generated::FesPc386Mpu401ControlBytes;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct { std::uint64_t offset, bytes; } regions[] = {
-		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}};
+		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}, {kMpuCtlOffset, kMpuCtlBytes}};
 	Error error;
 	for (const auto& region : regions)
 		for (std::uint64_t at = 0; at < region.bytes && error.ok(); at += kGrant) {
@@ -2927,6 +2933,29 @@ void NativeHardware::StopAtapiCdService()
 	cd_base_media_id_.clear();
 }
 
+void NativeHardware::StopMpu401Service()
+{
+	if (mpu401_service_) {
+		mpu401_service_->Stop();
+		mpu401_service_.reset();
+	}
+}
+
+Error NativeHardware::StartPc386Mpu401()
+{
+	StopMpu401Service();
+	if (!disk_window_) {
+		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
+	}
+	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
+	Error error = service->Start(disk_window_, nullptr);
+	if (!error.ok()) {
+		return error;
+	}
+	mpu401_service_ = std::move(service);
+	return {};
+}
+
 void NativeHardware::ForgetPc386Cd()
 {
 	StopAtapiCdService();
@@ -3584,6 +3613,12 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			identified.observed_core, "atapi_cd", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
+	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
+		error = StartPc386Mpu401();
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "mpu401", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
 		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
@@ -3874,6 +3909,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -3886,6 +3922,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 	{
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
+		StopMpu401Service();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}

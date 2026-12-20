@@ -27,6 +27,8 @@ public:
     bool capture = true;
     int16_t cdda_left = 0;
     int16_t cdda_right = 0;
+    int16_t midi_left = 0;
+    int16_t midi_right = 0;
     uint64_t dacks = 0;                    // channel-1 acknowledges completed
     uint64_t dacks16 = 0;                  // channel-5 acknowledges completed
     uint64_t dsp_resets = 0, dsp_commands = 0, dsp_irqs = 0;
@@ -42,6 +44,8 @@ public:
         audio.sb_dma = at.sb_dma;
         audio.cdda_left = uint16_t(cdda_left);
         audio.cdda_right = uint16_t(cdda_right);
+        audio.midi_left = uint16_t(midi_left);
+        audio.midi_right = uint16_t(midi_right);
         audio.speaker = at.speaker;
         bool channel1 = at.dma_ack_valid && at.dma_ack_channel == 1;
         audio.dack_valid = channel1;

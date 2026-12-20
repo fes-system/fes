@@ -9,6 +9,7 @@
 #include "native/idle_recipe.hpp"
 #include "native/ata_disk.hpp"
 #include "native/atapi_cd_service.hpp"
+#include "native/mpu401_service.hpp"
 #include "native/media_data.hpp"
 
 #include <atomic>
@@ -385,6 +386,11 @@ private:
 	Error EjectPc386Cd();
 	void StopAtapiCdService();
 	void ForgetPc386Cd();
+	// MPU-401 MIDI (UART mode, 330h-331h, IRQ 2/9) and 48 kHz stereo PCM return
+	// serviced through an uncached RW grant over [0x02500000, 0x02580000).
+	std::unique_ptr<Mpu401Service> mpu401_service_;
+	Error StartPc386Mpu401();
+	void StopMpu401Service();
 };
 
 } // namespace native
