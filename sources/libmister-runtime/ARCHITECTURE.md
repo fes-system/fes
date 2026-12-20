@@ -2046,3 +2046,18 @@ unit-tested only (`de25_hdmi_pr_shell_test`, `native_hardware_test`,
 `runtime_test`, and FogCast Go tests). Bare-metal TamaGo PR-shell CPU-HDMI,
 capture-enabled `.fhshell` persona builds/seals, and live DE25 kit HIL remain
 pending.
+
+### Network frame capture (`Runtime::CaptureFrame` / `capture_frame`)
+
+`Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
+read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
+overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
+`display` (presented `960x720`/`1280x720` scanout slot or idle `MENU` display
+slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
+coalesces concurrent waiters (up to 16), serves static screens directly from
+`last_frame` when its trailer sequence still matches, and falls back from
+`auto` to `display` on repeated capture races. Daemon Protocol 2 operation
+`capture_frame` writes the RGB24 pixels into a sealed `memfd`
+(`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`) and returns it via
+`SCM_RIGHTS` with `"frame_capture"` metadata for `mister-agent`'s
+`/v1/display/frame` and `/v1/display/stream` endpoints.

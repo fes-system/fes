@@ -269,6 +269,7 @@ public:
 	CpuHdmiStatus Stop();
 	bool Running() const;
 	Error QueuePresentedFrame(std::future<DreamcastFrame>* result);
+	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
 	Error DupOverlayFd(int* fd) const;
 	Error OverlayBackSlot(std::uint8_t* slot) const;
 	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
@@ -295,6 +296,9 @@ private:
 	std::uint64_t end_ns_ = 0;
 	CpuHdmiStatus status_;
 	std::unique_ptr<std::promise<DreamcastFrame>> screenshot_;
+	std::vector<std::promise<CapturedFrame>> raw_waiters_;
+	std::vector<std::promise<CapturedFrame>> display_waiters_;
+	std::vector<std::promise<CapturedFrame>> auto_waiters_;
 
 	mutable std::mutex publish_mutex_;
 	mutable std::mutex overlay_mutex_;

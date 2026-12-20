@@ -68,6 +68,11 @@ public:
  mister::Error check_idle_display_result;
  // The grant is ordinary memory here: both 4 MiB slots, plus the lists and
  // heap with a blitter, mappable by clients.
+ std::function<mister::Error(mister::CapturedFrame*)> capture_menu_frame;
+ mister::Error CaptureMenuFrame(mister::CapturedFrame* result) override {
+  if (capture_menu_frame) return capture_menu_frame(result);
+  return {mister::ErrorCode::unsupported_target, "idle MENU frame capture unavailable", "capture"};
+ }
  mister::Error ShareMenuWindow(int* fd) override {
   ++menu_share_calls;if(!menu_status.available)return {mister::ErrorCode::busy,"menu presentation unavailable","menu"};
   if(menu_window<0) {

@@ -801,3 +801,39 @@ class QuakeBenchmarkTests(unittest.TestCase):
         ):
             with self.subTest(case=label), self.assertRaisesRegex(RuntimeError, "Quake demo frames did not change"):
                 run_sample(frozen, [(800.0, 320.0)] * 80)
+
+    def test_doom_hud_crop_filter_handles_raw_and_pillarboxed_frames(self):
+        import struct
+        def write_png_hdr(path, w, h):
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 16)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw_vga = Path(tmp) / "raw.png"
+            scaled_16x9 = Path(tmp) / "scaled.png"
+            write_png_hdr(raw_vga, 320, 400)
+            write_png_hdr(scaled_16x9, 1280, 720)
+            self.assertIn("iw*0.147", smoke.doom_hud_crop_filter(raw_vga))
+            self.assertIn("iw*0.11", smoke.doom_hud_crop_filter(scaled_16x9))
+
+    def test_no_hdmi_audio_skips_doom_recorder_and_refuses_quake_audio(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            args = mock.MagicMock(out=out, kit="CBL", no_hdmi_audio=True)
+            receipt = {"checks": {}}
+            runner = smoke.Smoke(args, receipt)
+            runner.dos_command = mock.MagicMock()
+            runner.keys = mock.MagicMock()
+            before, after = out / "b.png", out / "a.png"
+            before.write_bytes(b"")
+            after.write_bytes(b"")
+            runner.frame = mock.MagicMock(side_effect=[out / "t.png", before, after])
+            with mock.patch.object(smoke, "time"), \
+                 mock.patch.object(smoke, "read_region", return_value="HEALTH 100%"), \
+                 mock.patch.object(smoke, "rgb", side_effect=[b"\x00" * 300, b"\xff" * 300]), \
+                 mock.patch.object(smoke, "AudioRecorder", side_effect=AssertionError("should not record HDMI audio")):
+                runner.doom("doom", native=False)
+            self.assertEqual(receipt["checks"]["doom_e1m1"]["audio"], "skipped_network_capture")
+            with self.assertRaisesRegex(RuntimeError, "physical HDMI audio capture"):
+                runner.sample_quake_audio("nosound", 0)

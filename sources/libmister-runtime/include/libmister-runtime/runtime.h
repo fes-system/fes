@@ -637,6 +637,20 @@ public:
 	virtual void ReportHardwareFault(HardwareFault fault) = 0;
 };
 
+enum class FrameCaptureSource { auto_select, raw, display };
+
+// Single raw, display, or idle MENU frame copied out as packed RGB24.
+struct CapturedFrame {
+	Error error;
+	std::string source;         // "raw", "display", or "menu"
+	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", or "bgrx8888"
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
+	std::uint32_t sequence = 0;
+	std::string rgb24;          // width * height * 3 bytes
+};
+
 // Single guest field copied by the running disc worker. Never a live mapping.
 struct DreamcastFrame {
     Error error;
@@ -712,6 +726,11 @@ public:
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
+ }
+ // Copies the currently displayed idle DE25 MENU slot into packed RGB24.
+ virtual Error CaptureMenuFrame(CapturedFrame* result) {
+  (void)result;
+  return {ErrorCode::unsupported_target,"idle MENU frame capture unavailable","capture"};
  }
  // The slot scanout is not showing, which the next frame is drawn into.
  virtual Error MenuBackSlot(std::uint8_t*) const {
@@ -1045,6 +1064,7 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
+    Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
