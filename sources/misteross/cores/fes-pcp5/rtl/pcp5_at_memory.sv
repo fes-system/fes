@@ -409,9 +409,12 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) begin
         if (reset) begin cpu_store_quiesce <= 0; cpu_store_commit_pending <= 0; end
         else begin
-            if (store_pulse && !master_dma) cpu_store_quiesce <= 1;
+            // master_dma retains the previous transfer's owner while the
+            // phase is AVAILABLE. A committed detached store is identified
+            // by commit_done, so it still starts quiescing during that gap.
+            if (commit_done || (store_pulse && !master_dma)) cpu_store_quiesce <= 1;
             else if (cpu_store_quiesce && cache_idle && !ram_store_pending) cpu_store_quiesce <= 0;
-            if (store_pulse && !master_dma) cpu_store_commit_pending <= 0;
+            if (commit_done) cpu_store_commit_pending <= 0;
             else if (cpu_commit) cpu_store_commit_pending <= 1;
         end
     end

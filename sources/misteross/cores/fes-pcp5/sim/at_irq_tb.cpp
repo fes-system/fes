@@ -1841,6 +1841,51 @@ void x87_store_before_dma_read() {
     check(m.ram[0x7081]==0x00 && m.ram[0x7082]==0x00 && m.ram[0x7083]==0x40,
           "x87 sample store left a stale byte after DMA read");
 }
+// A completed DMA beat leaves master_dma set until another bus master starts.
+// An x87 store detached in that gap must still release its commit fence so
+// later audio DMA can run.
+void x87_store_after_dma_read() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, store=start+30;
+    paged_packet_entry(m,start);
+    m.put(start,{0xdb,0xe3,                         // FNINIT
+                 0xbb,0x84,0x70,0,0,               // MOV EBX,7084h
+                 0xd9,0x03,                         // FLD dword [EBX]
+                 0xbb,0x80,0x70,0,0});             // MOV EBX,7080h
+    for (unsigned n=0;n<16;++n) m.put(start+14+n,{0x90});
+    m.put(store,{0xd9,0x1b,0xeb,0xfe});            // FSTP dword [EBX]; loop
+    m.put_dword(0x7084,float_bits(2.0f));
+    m.put_dword(0x7080,0x3f800000);                 // old value: 1.0f
+    m.until([&]{return m.cpu.pc==start;});
+    m.until([&]{return m.cpu.pc>=start+14 && m.cpu.pc<store;}); // NOPs after the x87 load
+
+    m.cpu.dma_addr=0x7083; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+    m.until([&]{return m.dma_accepted;});
+    check(m.dma_data==0x3f,"initial DMA read did not see the old x87 sample");
+    m.cpu.dma_valid=0;
+    m.tick();                                       // leave a stale master_dma bit
+
+    bool committed=false;
+    for (unsigned n=0;n<200 && !committed;++n) {
+        if (m.cpu.commit_event) committed=true;
+        else m.tick();
+    }
+    check(committed,"x87 sample store did not commit after the DMA beat");
+    bool store_seen=m.cpu.store_event;
+    for (unsigned n=0;n<100 && !store_seen;++n) {
+        m.tick(); store_seen=m.cpu.store_event;
+    }
+    check(store_seen,"x87 sample store never reached the cache after DMA");
+
+    m.cpu.dma_addr=0x7083; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+    for (unsigned n=0;n<200 && !m.dma_accepted;++n) m.tick();
+    check(m.dma_accepted,"committed x87 store left a stale DMA commit fence");
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<20;++n) m.tick();
+    check(m.dma_data==0x40 && m.dword(0x7080)==0x40000000,
+          "DMA after the x87 store did not see the new sample");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4558,6 +4603,7 @@ int main() {
         x87_instruction_clocks();
         x87_store_forwarding();
         x87_store_before_dma_read();
+        x87_store_after_dma_read();
         x87_fxch_pairs_unmasked();
         x87_fxch_pair_status();
         memory_alu_clocks();
