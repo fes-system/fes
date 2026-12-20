@@ -201,6 +201,8 @@ class HilPlanTest(unittest.TestCase):
         self.assertTrue(all(row['component'] == 'de25-nano-linux' for row in result['rows']))
         self.assertEqual(planner.plan(['docs/de25-linux.md'], texts={})['decision'],
                          'NO_DEPLOY_CHANGE')
+        splash_seal = planner.classify_path('sources/misteross/sealed/fes-de25-splash.core.rbf')
+        self.assertEqual((splash_seal['class'], splash_seal['component']), ('full', 'de25-nano-linux'))
         for path, component in (('image/scripts/build-target-image.sh', 'image'),
                                 ('image/de25-nano-other/build.py', 'image'),
                                 ('boot-media.lock.toml', 'boot-media')):
@@ -484,7 +486,7 @@ class HilPlanTest(unittest.TestCase):
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
-            'cores/fes-zx81/expansions/zonx_ay.v',
+            'cores/fes-common/rtl/ay/zonx_ay.v',
         ):
             with self.subTest(source=path):
                 result = plan.plan(['sources/misteross/' + path], texts)
@@ -854,10 +856,10 @@ class HilPlanTest(unittest.TestCase):
                 ('ramtest/sdram.v', 'core:de25-ALL'),
                 ('ramtest_managed/build.py', 'core:de25-ramtest'),
                 ('producers/build_ramtest_package.py', 'core:de25-ramtest'),
-                ('zx81-hps/fes_de25_zx81_standard.v', 'core:de25-zx81'),
-                ('zx81-hps/standard-clocks.sdc', 'core:de25-zx81'),
+                ('zx81-hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
+                ('zx81-hps/standard-min-clocks.sdc', 'core:de25-zx81'),
                 ('zx81/build.py', 'core:de25-zx81'),
-                ('scanout/fes_de25_session_display.v', 'core:de25-ALL'),
+                ('scanout/fes_de25_min_session_display.v', 'core:de25-ALL'),
                 ('scanout/generated/fes_de25_scanout.vh', 'core:de25-ALL'),
                 ('display/vendor.lock.toml', 'core:de25-ALL'),
                 ('hps/fes_de25_top_reset.v', 'core:de25-ALL'),
@@ -868,9 +870,7 @@ class HilPlanTest(unittest.TestCase):
                 result = planner.plan(['sources/misteross/boards/de25nano/' + name], texts={})
                 self.assertEqual(result['decision'], 'OVERLAY ' + component)
                 self.assertNotIn('core:ALL', result['components'])
-        for name in ('zx81-hps/standard_expansion_harness.v',
-                     'zx81-hps/standard_expansion_tb.cpp', 'zx81-hps/standard_expansion_sim.py',
-                     'zx81-hps/sim.py', 'scanout/test_build.py'):
+        for name in ('zx81-hps/sim.py', 'scanout/test_build.py'):
             with self.subTest(name=name):
                 self.assertEqual(planner.plan([
                     'sources/misteross/boards/de25nano/' + name], texts={})['class'], 'none')
@@ -879,7 +879,7 @@ class HilPlanTest(unittest.TestCase):
         import importlib.util
         planner = hil_module()
         board = ROOT / 'sources/misteross/boards/de25nano'
-        for relative, capture in (('zx81-hps/build.py', 'capture_standard_board'),
+        for relative, capture in (('zx81-hps/min_build.py', 'capture_standard_board'),
                                   ('scanout/build.py', 'capture')):
             spec = importlib.util.spec_from_file_location('hil_de25_closure', board / relative)
             module = importlib.util.module_from_spec(spec)
@@ -914,9 +914,19 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan([
             'sources/misteross/boards/de25nano/producers/build_menu_package.py'], texts={})[
                 'kit_targets'], kit_names('DE25'))
+        pcp5 = planner.plan(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], texts={})
+        self.assertEqual(pcp5['decision'], 'OVERLAY core:de25-pcp5')
+        self.assertEqual(pcp5['kit_types'], ['DE25'])
+        self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
-            'sources/misteross/boards/fes-c64/producers/build_package.py'], texts={})[
-                'kit_targets'], kit_names('DE10'))
+            'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
+        for de10_path, expected in (
+                ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
+                ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),
+                ('sources/misteross/cores/fes-pc386/rtl/cpu.v', 'OVERLAY core:pc386')):
+            plan_data = planner.plan([de10_path], texts={})
+            self.assertEqual(plan_data['decision'], expected)
+            self.assertEqual(plan_data['kit_targets'], kit_names('DE10'))
         self.assertEqual(planner.plan(['docs/de25-kit-hil.md'], texts={})['kit_targets'], [])
 
     def test_board_local_de25_inputs_select_their_package_consumers(self):

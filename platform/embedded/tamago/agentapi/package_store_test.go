@@ -511,3 +511,228 @@ func TestFATPackageStoreEdgeCasesAndLauncherErrors(t *testing.T) {
 		t.Fatalf("GET /v1/core-packages without store = %d, want 503", resp.StatusCode)
 	}
 }
+
+func TestFATPackageStoreDeselectRemovePruneAndHTTP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	disk, vol := newPersistentMemFATPair(t)
+	store, err := agentapi.OpenFATPackageStore(ctx, vol, agentapi.FATPackageStoreConfig{MaxPackages: 8})
+	if err != nil {
+		t.Fatalf("OpenFATPackageStore: %v", err)
+	}
+
+	pkgPong1, inspPong1 := buildTestFCore(t, "fes.pong", "Pong", "0.1.0", []byte("pong-bytes-v1"))
+	pkgPong2, inspPong2 := buildTestFCore(t, "fes.pong", "Pong", "0.2.0", []byte("pong-bytes-v2"))
+	pkgZX81, inspZX81 := buildTestFCore(t, "fes.zx81", "ZX81", "0.1.0", []byte("zx81-bytes-v1"))
+
+	for i, tc := range []struct {
+		raw []byte
+	}{{pkgPong1}, {pkgPong2}, {pkgZX81}} {
+		if _, _, err := store.Install(ctx, int64(len(tc.raw)), bytes.NewReader(tc.raw)); err != nil {
+			t.Fatalf("install[%d]: %v", i, err)
+		}
+	}
+	if apiErr := store.Select(ctx, "fes.pong", protocol.KitCoreSelectionRequest{PackageID: inspPong2.PackageID}); apiErr != nil {
+		t.Fatalf("Select fes.pong: %+v", apiErr)
+	}
+	if apiErr := store.Select(ctx, "fes.zx81", protocol.KitCoreSelectionRequest{PackageID: inspZX81.PackageID}); apiErr != nil {
+		t.Fatalf("Select fes.zx81: %+v", apiErr)
+	}
+
+	// Unit-level Deselect CAS checks and Remove/Prune protection rules.
+	if removed, apiErr := store.Deselect(ctx, "fes.missing", ""); apiErr != nil || removed {
+		t.Fatalf("Deselect missing with empty expected = (%v, %+v), want (false, nil)", removed, apiErr)
+	}
+	if _, apiErr := store.Deselect(ctx, "fes.missing", inspPong1.PackageID); apiErr == nil || apiErr.Code != protocol.CodeCoreSelectionConflict {
+		t.Fatalf("Deselect missing with expected = %+v, want conflict", apiErr)
+	}
+	if _, apiErr := store.Deselect(ctx, "fes.pong", inspPong1.PackageID); apiErr == nil || apiErr.Code != protocol.CodeCoreSelectionConflict {
+		t.Fatalf("Deselect wrong expected = %+v, want conflict", apiErr)
+	}
+	if apiErr := store.Remove(ctx, inspPong2.PackageID, nil); apiErr == nil || apiErr.Code != protocol.CodeCorePackageSelected {
+		t.Fatalf("Remove selected = %+v, want CodeCorePackageSelected", apiErr)
+	}
+	if apiErr := store.Remove(ctx, inspPong1.PackageID, map[string]struct{}{inspPong1.PackageID: {}}); apiErr == nil || apiErr.Code != protocol.CodeCorePackageInUse {
+		t.Fatalf("Remove protected = %+v, want CodeCorePackageInUse", apiErr)
+	}
+	if apiErr := store.Remove(ctx, strings.Repeat("a", 64), nil); apiErr == nil || apiErr.Code != protocol.CodeCorePackageNotFound {
+		t.Fatalf("Remove missing = %+v, want CodeCorePackageNotFound", apiErr)
+	}
+
+	// Deselect fes.zx81 so only fes.pong stays selected; protect inspPong1 as if active.
+	if removed, apiErr := store.Deselect(ctx, "fes.zx81", inspZX81.PackageID); apiErr != nil || !removed {
+		t.Fatalf("Deselect fes.zx81 = (%v, %+v), want (true, nil)", removed, apiErr)
+	}
+	// Protected unselected inspPong1 survives PruneUnselected; unselected+unprotected inspZX81 is removed.
+	pruned, apiErr := store.PruneUnselected(ctx, map[string]struct{}{inspPong1.PackageID: {}})
+	if apiErr != nil {
+		t.Fatalf("PruneUnselected: %+v", apiErr)
+	}
+	if len(pruned) != 1 || pruned[0] != inspZX81.PackageID {
+		t.Fatalf("PruneUnselected = %v, want [%s]", pruned, inspZX81.PackageID)
+	}
+
+	// Remount FAT32 and verify Deselect + Prune persisted.
+	vol2, err := fat.Mount(disk)
+	if err != nil {
+		t.Fatalf("remount fat: %v", err)
+	}
+	store2, err := agentapi.OpenFATPackageStore(ctx, vol2, agentapi.FATPackageStoreConfig{MaxPackages: 8})
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	pkgs, err := store2.List(ctx)
+	if err != nil || len(pkgs) != 2 {
+		t.Fatalf("reopened List = (%d, %v), want 2", len(pkgs), err)
+	}
+	sels, err := store2.Selections(ctx)
+	if err != nil || len(sels) != 1 || sels[0].CoreID != "fes.pong" {
+		t.Fatalf("reopened Selections = (%+v, %v)", sels, err)
+	}
+
+	// Reinstall pkgZX81, deselect via HTTP, remove via HTTP, and prune via HTTP on live Service.
+	if _, _, err := store2.Install(ctx, int64(len(pkgZX81)), bytes.NewReader(pkgZX81)); err != nil {
+		t.Fatalf("reinstall pkgZX81: %v", err)
+	}
+	ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{Board: "test"})
+	launcher, err := agentapi.NewPackageLauncher(agentapi.PackageLauncherConfig{
+		Controller: ctrl,
+		Packages:   store2,
+		Execute:    func(context.Context, agentapi.LaunchPlan) *protocol.APIError { return nil },
+	})
+	if err != nil {
+		t.Fatalf("NewPackageLauncher: %v", err)
+	}
+	// Launch inspPong2 (selected) and later deselect fes.pong while inspPong2 remains active in Controller.Status() -> still protected!
+	if _, apiErr := launcher.Launch(ctx, targethttp.LaunchRequest{CoreID: "fes.pong", PackageID: inspPong2.PackageID}); apiErr != nil {
+		t.Fatalf("Launch pong2: %+v", apiErr)
+	}
+	svcCtrl := activePkgController{Controller: ctrl, pkgID: inspPong2.PackageID}
+
+	linkSrv, linkCli, macSrv, _, cleanup := setupTestLinkPair(t)
+	defer cleanup()
+	const token = "manage-token-123"
+	svc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:   agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:       19098,
+		Token:      token,
+		Controller: svcCtrl,
+		Packages:   store2,
+		Launcher:   launcher,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if err := svc.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stopCancel()
+		_ = svc.Stop(stopCtx)
+	}()
+
+	httpClient, err := network.NewHTTPClient(linkCli, network.TransportConfig{
+		DialTimeout:           3 * time.Second,
+		ResponseHeaderTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+	defer httpClient.CloseIdleConnections()
+
+	doReq := func(method, path string, body []byte, auth bool) *http.Response {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			rdr = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, "http://192.0.2.10:19098"+path, rdr)
+		if err != nil {
+			t.Fatalf("NewRequest(%s %s): %v", method, path, err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if auth {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("Do(%s %s): %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Unauthenticated requests fail with 401.
+	resp := doReq(http.MethodPost, "/v1/core-packages/prune", nil, false)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth prune status = %d, want 401", resp.StatusCode)
+	}
+
+	// Deselect fes.pong via DELETE /v1/core-selections/fes.pong.
+	deselBody, _ := json.Marshal(protocol.KitCoreDeselectRequest{ExpectedPackageID: inspPong2.PackageID})
+	resp = doReq(http.MethodDelete, "/v1/core-selections/fes.pong", deselBody, true)
+	var deselRes protocol.KitCoreDeselectResult
+	_ = json.NewDecoder(resp.Body).Decode(&deselRes)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !deselRes.Removed || deselRes.CoreID != "fes.pong" {
+		t.Fatalf("DELETE selection = (%d, %+v), want 200 removed=true", resp.StatusCode, deselRes)
+	}
+
+	// Removing active inspPong2 (even after deselection) returns 409 CORE_PACKAGE_IN_USE.
+	resp = doReq(http.MethodDelete, "/v1/core-packages/"+inspPong2.PackageID, nil, true)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("DELETE active package = %d, want 409", resp.StatusCode)
+	}
+
+	// Removing unselected+unprotected inspZX81 returns 204 No Content.
+	resp = doReq(http.MethodDelete, "/v1/core-packages/"+inspZX81.PackageID, nil, true)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE unselected package = %d, want 204", resp.StatusCode)
+	}
+
+	// Deleting again returns 404 Not Found.
+	resp = doReq(http.MethodDelete, "/v1/core-packages/"+inspZX81.PackageID, nil, true)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("DELETE missing package = %d, want 404", resp.StatusCode)
+	}
+
+	// Prune removes inspPong1 (unselected & unprotected) while preserving active inspPong2.
+	resp = doReq(http.MethodPost, "/v1/core-packages/prune", nil, true)
+	var pruneRes protocol.KitCorePruneResult
+	_ = json.NewDecoder(resp.Body).Decode(&pruneRes)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(pruneRes.RemovedPackageIDs) != 1 || pruneRes.RemovedPackageIDs[0] != inspPong1.PackageID {
+		t.Fatalf("POST prune = (%d, %+v), want [%s]", resp.StatusCode, pruneRes, inspPong1.PackageID)
+	}
+
+	// Second prune returns empty [] slice, not null.
+	resp = doReq(http.MethodPost, "/v1/core-packages/prune", nil, true)
+	rawPrune, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawPrune), `"removed_package_ids":[]`) {
+		t.Fatalf("second prune = (%d, %s), want empty []", resp.StatusCode, string(rawPrune))
+	}
+}
+
+type activePkgController struct {
+	targethttp.Controller
+	pkgID string
+}
+
+func (c activePkgController) Status() protocol.Status {
+	st := c.Controller.Status()
+	if st.State == protocol.StateActive && st.ObservedCore != nil {
+		st.CorePackage = &protocol.CorePackageStatus{
+			CoreID:    *st.ObservedCore,
+			PackageID: c.pkgID,
+		}
+	}
+	return st
+}

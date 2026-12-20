@@ -1,7 +1,8 @@
 # Native Go embedded base (`tamago/`)
 
 This module (`github.com/fes-system/fes/platform/embedded/tamago`) contains the
-bare-metal AArch64 TamaGo runtime, board BSPs (`qemuvirt` and `de25nano`),
+bare-metal AArch64 FesOS sources (FesOS is built on the TamaGo
+framework), board BSPs (`qemuvirt` and `de25nano`),
 device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 
 - **System architecture, boot chain & delegation diagrams:**
@@ -14,7 +15,7 @@ Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 
 ## Toolchain setup
 
-TamaGo and its modified Go compiler are pinned to **1.26.5** in
+The TamaGo framework and its modified Go compiler are pinned to **1.26.5** in
 [toolchain.lock.toml](toolchain.lock.toml) (stock Go cannot build
 `GOOS=tamago`). Extract the verified archive under
 `out/embedded-base-tools/tamago`, download modules, and build the host fixture:
@@ -136,7 +137,7 @@ HOST_GO` to derive content-bound ROM receipts and export `FIRMWARE.BIN`,
 | --- | --- |
 | Nano orchestrator & FPGA | [nativefabric](nativefabric/README.md), [computer](computer/README.md), [scanout](scanout/README.md), [sdm](sdm/README.md), [fpgairq](fpgairq/README.md) |
 | QEMU / host software model | [modelbackend](modelbackend/README.md), [fabricmodel](fabricmodel/README.md), [runtimeadmission](runtimeadmission/README.md) |
-| Storage & packages | [packagestore](packagestore/README.md), [storagepolicy](storagepolicy/README.md), [ota](ota/README.md), [fat](fat/README.md), [fatcheck](fatcheck/README.md), [block](block/README.md), [sdcontrol](sdcontrol/README.md), [sdhci](sdhci/README.md) |
+| Storage & packages | [packagestore](packagestore/README.md), [storagepolicy](storagepolicy/README.md), [osimage](osimage/README.md), [ota](ota/README.md), [fat](fat/README.md), [fatcheck](fatcheck/README.md), [block](block/README.md), [sdcontrol](sdcontrol/README.md), [sdhci](sdhci/README.md) |
 | Input & USB | [input](input/README.md), [usb](usb/README.md), [usbcontrol](usbcontrol/README.md), [dwc2](dwc2/README.md), [cmd/usbcheck](cmd/usbcheck/README.md) |
 | Networking | [network](network/README.md), [xgmac](xgmac/README.md), [maccontrol](maccontrol/README.md) |
 | Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |

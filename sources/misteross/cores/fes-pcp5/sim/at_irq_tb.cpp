@@ -359,6 +359,8 @@ void flat_system_reentry(unsigned padding) {
           "flat system instruction replay did not retire exactly once");
 }
 
+// The stages a packet crosses between the fast engine's decode and execute.
+constexpr unsigned TRANSIT=2;
 void flat_packet_dma_write() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -383,9 +385,11 @@ void flat_packet_dma_write() {
     m.cpu.dma_write=1; m.cpu.dma_valid=1;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0;});
     m.block_writes=false;
+    const unsigned issued=m.cpu.flat_issues;
     m.tick();
-    // An older jump may retire on this edge. No packet may enter execute.
-    check(m.dma_accepted && !m.cpu.integer_busy && m.cpu.pc==loop && !m.reg(3),
+    // Older jumps may be in flight or retire on this edge. No packet may
+    // leave decode.
+    check(m.dma_accepted && m.cpu.flat_issues==issued && m.cpu.pc==loop && !m.reg(3),
           "old flat packet issued on the DMA write edge");
     m.cpu.dma_valid=0;
     m.until([&]{return bool(m.cpu.stopped);});
@@ -605,9 +609,8 @@ void paged_packet_branch(bool taken, bool split) {
           "fast paged branch paired incorrectly or executed a stale fall-through packet");
 }
 
-// A load entering behind a branch that resolves as predicted is announced
-// with it, so it completes two clocks after its own: one for the
-// announcement to reach the memory unit and one for the reply to return.
+// A load behind a branch that resolves as predicted was sent as it left
+// decode, so it completes on the clock after the branch.
 void paged_load_behind_branch() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -629,7 +632,7 @@ void paged_load_behind_branch() {
     // The fourth pass: its branch, then the load and its neighbour.
     const unsigned branch=2+5*3+1;
     std::cout<<"load behind a branch: "<<retired_at[branch+1]-retired_at[branch]<<" clock(s)\n";
-    check(retired_at[branch+1]-retired_at[branch]==3,"a load behind a correctly predicted branch waited beyond its link clocks");
+    check(retired_at[branch+1]-retired_at[branch]==1,"a load behind a correctly predicted branch waited for its answer");
 }
 // Two loads from one line behind such a branch are announced as a pair.
 void paged_load_pair_behind_branch() {
@@ -653,8 +656,8 @@ void paged_load_pair_behind_branch() {
           m.reg(0)==0x5a5a1234 && m.reg(2)==0x0badf00d && m.reg(3)==passes-1,
           "load pairs behind a branch retired the wrong instructions");
     const unsigned branch=2+6*3+1;
-    check(retired_at[branch+1]-retired_at[branch]==3 && retired_at[branch+2]==retired_at[branch+1],
-          "two loads from one line behind a correctly predicted branch did not retire together after their link clocks");
+    check(retired_at[branch+1]-retired_at[branch]==1 && retired_at[branch+2]==retired_at[branch+1],
+          "two loads from one line behind a correctly predicted branch did not retire together on the clock after it");
 }
 // A load behind a branch that resolves the other way is never requested:
 // the page it names keeps a clear accessed bit.
@@ -712,8 +715,204 @@ void paged_pair_behind_mispredict(unsigned pad, unsigned kind) {
           m.dword(0xa020)==0x8003,"a pair behind a mispredicted branch had an effect");
 }
 
+// Transfers in flight behind an instruction that faults have no effect: no
+// register, stack pointer, memory dword or page-table bit changes, and the
+// stop is at the faulting instruction.
+void paged_transfers_behind_fault(unsigned pad, unsigned kind) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa020,0x8003);                          // linear 8000h: present, never accessed
+    std::vector<uint8_t> code={0xbe,0,0x80,0,0,0xbf,0,0x70,0,0,0xbc,0,0x78,0,0, // ESI=8000h EDI=7000h ESP=7800h
+                               0xbb,0x11,0,0,0,0xbd,0x22,0,0,0,0xb9,0x33,0,0,0, // EBX=11h EBP=22h ECX=33h
+                               0x8b,0x57,0x08,0x8b,0x57,0x0c};                  // MOV EDX,[EDI+8]; MOV EDX,[EDI+12]
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0x8b,0x17});                 // MOV EDX,[EDI]
+    unsigned fault=code.size();
+    switch (kind) {
+        case 0: code.insert(code.end(),{0xa1,0,0x40,0,0}); break;           // MOV EAX,[4000h] (absent)
+        case 1: code.insert(code.end(),{0xa3,0,0x40,0,0}); break;           // MOV [4000h],EAX
+        case 2: code.insert(code.end(),{0x01,0x0d,0,0x40,0,0}); break;      // ADD [4000h],ECX
+        default: code.insert(code.end(),{0x45,0x8b,0x05,0,0x40,0,0});       // INC EBP; MOV EAX,[4000h]: V faults
+    }
+    code.insert(code.end(),{0x8b,0x1e,                   // MOV EBX,[ESI]
+                            0x89,0x4f,0x08,              // MOV [EDI+8],ECX
+                            0x55,                        // PUSH EBP
+                            0x01,0x4f,0x0c,              // ADD [EDI+12],ECX
+                            0x8b,0x77,0x04,              // MOV ESI,[EDI+4]
+                            0x89,0x0f,0xf4});            // MOV [EDI],ECX; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x600d600d); m.put_dword(0x7004,0x44444444);
+    m.put_dword(0x7008,0x88888888); m.put_dword(0x700c,0xcccccccc);
+    m.put_dword(0x77fc,0x57ac57ac); m.put_dword(0x8000,0xbadbadba);
+    for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+    // The U instruction of a pair whose V faults has retired.
+    const unsigned ebp=kind==3 ? 0x23 : 0x22;
+    if (kind==3) ++fault;
+    check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==start+fault,"an absent page did not stop at its instruction");
+    for (unsigned i=0;i<40;++i) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==start+fault && m.reg(2)==0x600d600d &&
+          m.reg(3)==0x11 && m.reg(5)==ebp && m.reg(1)==0x33 && m.reg(4)==0x7800 && m.reg(6)==0x8000 &&
+          m.dword(0x7000)==0x600d600d && m.dword(0x7008)==0x88888888 && m.dword(0x700c)==0xcccccccc &&
+          m.dword(0x77fc)==0x57ac57ac && m.dword(0xa020)==0x8003 && m.dword(0xa010)==0,
+          "a transfer behind a faulting instruction had an effect");
+}
+
+// Several packets behind a branch that resolves the other way, stores and
+// a load from an absent page among them, leave nothing behind.
+void paged_stores_behind_mispredict(unsigned pad, bool absent) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa020,0x8003);                          // linear 8000h: present, never accessed
+    std::vector<uint8_t> code={0xbe,0,0x80,0,0,0xbf,0,0x70,0,0,0xbc,0,0x78,0,0, // ESI=8000h EDI=7000h ESP=7800h
+                               0xbb,0x11,0,0,0,0xbd,0x22,0,0,0,0xb9,0x33,0,0,0, // EBX=11h EBP=22h ECX=33h
+                               0x8b,0x57,0x08};                                 // MOV EDX,[EDI+8]
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    std::vector<uint8_t> wrong;
+    if (absent) wrong.insert(wrong.end(),{0x8b,0x1d,0,0x40,0,0});  // MOV EBX,[4000h] (absent)
+    wrong.insert(wrong.end(),{0x89,0x4f,0x08,            // MOV [EDI+8],ECX
+                              0x8b,0x1e,                 // MOV EBX,[ESI]
+                              0x55,                      // PUSH EBP
+                              0x89,0x4e,0x04,            // MOV [ESI+4],ECX
+                              0x41,                      // INC ECX
+                              0x89,0x4f,0x0c,            // MOV [EDI+12],ECX
+                              0x01,0x4f,0x04,            // ADD [EDI+4],ECX
+                              0xf4});
+    code.insert(code.end(),{0x8b,0x17,0x85,0xc0,0x74,uint8_t(wrong.size())}); // MOV EDX,[EDI]; TEST EAX,EAX; JZ over
+    code.insert(code.end(),wrong.begin(),wrong.end());
+    code.insert(code.end(),{0x8b,0x77,0x04,0xf4});       // over: MOV ESI,[EDI+4]; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x600d600d); m.put_dword(0x7004,0x44444444);
+    m.put_dword(0x7008,0x88888888); m.put_dword(0x700c,0xcccccccc);
+    m.put_dword(0x77fc,0x57ac57ac); m.put_dword(0x8000,0xbadbadba); m.put_dword(0x8004,0xbadbad04);
+    for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(2)==0x600d600d &&
+          m.reg(3)==0x11 && m.reg(5)==0x22 && m.reg(1)==0x33 && m.reg(4)==0x7800 && m.reg(6)==0x44444444 &&
+          m.dword(0x7004)==0x44444444 && m.dword(0x7008)==0x88888888 && m.dword(0x700c)==0xcccccccc &&
+          m.dword(0x77fc)==0x57ac57ac && m.dword(0x8004)==0xbadbad04 && m.dword(0xa020)==0x8003 &&
+          m.dword(0xa010)==0,"packets behind a mispredicted branch had an effect");
+}
+
+// A load directly behind a store sees it: in the same dword, in another
+// dword of its line, through a byte store, and behind a store to a line
+// the data cache does not hold.
+// The fast engine's entry without paging: flat 32-bit segments and EAX.
+void flat_packet_entry(Guest& m, unsigned target, unsigned eax=0) {
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0,0,0,0,0xe9,0,0,0,0});       // MOV EAX,imm32; JMP target
+    m.put_dword(0x10c,eax);
+    m.put_dword(0x111,target-0x115);
+}
+void paged_store_then_load_stream(unsigned pad, bool resident, bool paged=true) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    if (paged) paged_packet_entry(m,start,0x12345678);
+    else flat_packet_entry(m,start,0x12345678);
+    std::vector<uint8_t> code={0xbf,0,0x71,0,0,0xbd,0x22,0,0,0};   // EDI=7100h EBP=22h
+    if (resident) code.insert(code.end(),{0x8b,0x17});             // MOV EDX,[EDI]
+    code.insert(code.end(),{0x89,0x07});                           // MOV [EDI],EAX
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0x8b,0x1f,                             // MOV EBX,[EDI]
+                            0x8b,0x4f,0x04,                        // MOV ECX,[EDI+4]
+                            0x89,0x5f,0x04,                        // MOV [EDI+4],EBX
+                            0x8b,0x6f,0x04,                        // MOV EBP,[EDI+4]
+                            0xc6,0x47,0x01,0x5a,                   // MOV byte [EDI+1],5Ah
+                            0x8b,0x37,                             // MOV ESI,[EDI]
+                            0x43,                                  // INC EBX
+                            0x89,0x5f,0x08,                        // MOV [EDI+8],EBX
+                            0x03,0x5f,0x08,                        // ADD EBX,[EDI+8]
+                            0x01,0x5f,0x08,                        // ADD [EDI+8],EBX
+                            0x8b,0x47,0x08,                        // MOV EAX,[EDI+8]
+                            0xf4});
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7100,0xdeadbeef); m.put_dword(0x7104,0x0badf00d); m.put_dword(0x7108,0xfeedface);
+    for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    const unsigned b=0x12345679;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
+          m.reg(1)==0x0badf00d && m.reg(5)==0x12345678 && m.reg(6)==0x12345a78 && m.reg(3)==2*b &&
+          m.reg(0)==3*b && m.dword(0x7100)==0x12345a78 && m.dword(0x7104)==0x12345678 && m.dword(0x7108)==3*b,
+          "a load behind a store missed it");
+}
+
+// A load whose address register is written behind a store of the same
+// dword leaves decode only when that register has left execute, on or after
+// the clock the store completes, and still reads what the store wrote: a
+// dword store, a byte store into the dword, or an x87 store.
+void paged_store_then_delayed_load(unsigned pad, unsigned kind, bool paged) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=4;
+    if (paged) paged_packet_entry(m,start,0x12345678);
+    else flat_packet_entry(m,start,0x12345678);
+    std::vector<uint8_t> code={0xdb,0xe3,0xbf,0,0x71,0,0,0x8b,0x17}; // FNINIT; EDI=7100h; MOV EDX,[EDI]
+    for (unsigned pass=0;pass<passes;++pass) {
+        if (kind==0) code.insert(code.end(),{0x89,0x07});          // MOV [EDI],EAX
+        else if (kind==1) code.insert(code.end(),{0x88,0x47,0x01}); // MOV [EDI+1],AL
+        else code.insert(code.end(),{0xd9,0xe8,0xd9,0x1f});        // FLD1; FSTP dword [EDI]
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        if (pass&1) code.insert(code.end(),{0x8d,0x37,0x8b,0x1e}); // LEA ESI,[EDI]; MOV EBX,[ESI]
+        else code.insert(code.end(),{0x8b,0x1f});                  // MOV EBX,[EDI]
+        code.insert(code.end(),{0x01,0xd8});                       // ADD EAX,EBX
+    }
+    code.push_back(0xf4);
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7100,0xdeadbeef);
+    for (unsigned clock=0;clock<1200 && !m.cpu.stopped;++clock) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    uint32_t eax=0x12345678, word=0xdeadbeef;
+    for (unsigned pass=0;pass<passes;++pass) {
+        word=kind==0 ? eax : kind==1 ? (word&~0xff00u)|((eax&0xff)<<8) : 0x3f800000u;
+        eax+=word;
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(0)==eax &&
+          m.reg(3)==word && m.dword(0x7100)==word,"a load behind a store missed it");
+}
+
+// An interrupt arriving while paged loads and stores stream through the
+// integer pipes stops at an instruction boundary with every older store
+// made and no younger one.
+void paged_irq_stream(unsigned wait) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned loop=0x3000;
+    // The reset stub here is two bytes longer than paged_packet_entry assumes.
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0,
+                 0x31,0xc0,0x31,0xdb,0xe9,0,0,0,0});     // XOR EAX,EAX; XOR EBX,EBX; JMP loop
+    m.put_dword(0x120,loop-0x124);
+    m.put_dword(0x9000,0xa023); m.put_dword(0xa000,0x63); m.put_dword(0xa00c,0x3063); m.put_dword(0xa01c,0x7063);
+    m.put(loop,{0xa1,0,0x70,0,0,0x40,0xa3,0,0x70,0,0,    // MOV EAX,[7000h]; INC EAX; MOV [7000h],EAX
+                0x8b,0x15,0x04,0x70,0,0,0x43,            // MOV EDX,[7004h]; INC EBX
+                0x89,0x1d,0x08,0x70,0,0,0xeb,0xe6});     // MOV [7008h],EBX; JMP loop
+    m.put_dword(0x7004,0x5a5a1234);
+    m.until([&]{return m.cpu.pc==loop;});
+    unsigned retired=0;
+    for (unsigned i=0;i<120+wait;i++) { m.tick(); retired+=m.cpu.retire_count; }
+    check(retired>=20 && !m.cpu.stopped,"paged loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"continuous paged packet stream starved the interrupt");
+        m.tick();
+    }
+    const unsigned at=m.cpu.pc-loop;
+    check(m.cpu.stop_reason==3 && !m.cpu.inta_req && !m.cpu.integer_busy,"interrupt stop is not a boundary");
+    for (unsigned i=0;i<40;++i) m.tick();
+    const unsigned done=at>=18 ? m.reg(3)-1 : m.reg(3);
+    check(m.cpu.stopped && m.cpu.pc==loop+at && (at==0 || at==5 || at==6 || at==11 || at==17 || at==18 || at==24) &&
+          m.reg(0)==(at>=6 ? done+1 : done) && m.dword(0x7000)==(at>=11 ? done+1 : done) &&
+          m.dword(0x7008)==(at>=24 ? done+1 : done) && (done==0 || m.reg(2)==0x5a5a1234),
+          "an interrupt left a paged load/store stream between instructions");
+}
+
+
 // An instruction the scalar sequencer runs for the fast engine: the fast
-// engine has the next packet in execute three clocks after it retires.
+// engine has the next packet in execute three clocks after it retires and
+// the clocks the packet takes to cross the transit stages.
 void paged_scalar_excursion() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -736,7 +935,7 @@ void paged_scalar_excursion() {
     // The high-clock profile stages the sequencer's packet and operands.
     check(retired_at[shift]-retired_at[shift-1]==(m.cpu.high_clock ? 4u : 2u),
           "a scalar instruction waited for execute to stand empty or for its packet");
-    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u),
+    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u)+TRANSIT,
           "the fast engine resumed late after a scalar instruction");
 }
 // A scalar instruction directly behind stores reads what they wrote, and
@@ -809,8 +1008,15 @@ void paged_store_into_scalar(unsigned pad, bool alias) {
 }
 // The same stores and reads around read-modify-writes in the pipes. Stores
 // patch the immediate of the read-modify-write directly behind them, and a
-// read-modify-write patches the one behind it.
-void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch) {
+// read-modify-write patches the one behind it. Warm: an older store has
+// written the page the patch goes through, so the patching store has its
+// promise and is committed on its first clock in execute; the patched
+// instruction is then gap bytes behind it, in the same line or the next two.
+// Elsewhere: the store goes to the same offset of another page, and patches nothing.
+// Held_at: a DMA read is asked for on that clock, so at some of them the
+// committed patch waits in the memory unit with the instruction it patches behind it.
+void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch, bool warm=false, unsigned gap=0, bool elsewhere=false,
+                            unsigned held_at=~0u) {
     constexpr unsigned start=0x3000;
     {
         Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
@@ -831,17 +1037,30 @@ void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
     paged_packet_entry(m,start);
     std::vector<uint8_t> code={0xbe,0,0x70,0,0};         // MOV ESI,7000h
+    const unsigned page=elsewhere ? 0x7000 : alias ? 0x6000 : start;
+    if (warm) code.insert(code.end(),{0xc6,0x05,0x80,uint8_t((page>>8)+0xf),0,0,0x00}); // MOV byte [page+F80h],0
     for (unsigned n=0;n<pad;++n) code.push_back(0x90);
-    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
+    const unsigned field=page+code.size()+7+gap+2;
     if (rmw_patch) code.insert(code.end(),{0x80,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x04}); // ADD byte [field],4
     else code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05});          // MOV byte [field],5
+    for (unsigned n=0;n<gap;++n) code.push_back(0x90);
     code.insert(code.end(),{0x83,0x06,0x01,0xf4});                                                 // ADD dword [ESI],1; HLT
     std::copy(code.begin(),code.end(),m.ram.begin()+start);
     m.put_dword(0x7000,0x100);
+    if (held_at!=~0u) {
+        m.until([&]{return m.cpu.pc==start;});
+        for (unsigned clock=0;clock<held_at;++clock) m.tick();
+        m.cpu.dma_addr=0x7125; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+        for (unsigned clock=0;clock<200 && !m.dma_accepted;++clock) m.tick();
+        check(m.dma_accepted,"DMA beside a code patch was not answered");
+        m.cpu.dma_valid=0;
+    }
     for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
     for (unsigned n=0;n<40;++n) m.tick();
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
-          "a read-modify-write ran older than the store into it");
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
+          m.dword(0x7000)==(elsewhere ? 0x101u : 0x105u),
+          elsewhere ? "a store to the offset of the code in another page changed what ran, or stopped it" :
+                      "a read-modify-write ran older than the store into it");
 }
 // The scalar instruction reloads CR3 after the code page's entry has moved:
 // the fast engine resumes in the page the new translation names.
@@ -917,9 +1136,13 @@ void dma_into_resume_head(unsigned at) {
         if (m.dma_accepted) { m.cpu.dma_valid=0; accepted=clock; }
         if (written==~0u && m.reg(3)!=ebx) written=clock;
     }
-    // A write accepted before the instruction completes is what it runs.
+    // A write accepted before the instruction leaves decode is what it runs.
+    // One accepted while it crosses the transit stages may be: the write
+    // comes from outside the CPU, in no order with a packet in flight.
+    const unsigned ran=m.reg(3);
     check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+5 &&
-          m.reg(3)==(accepted<written ? 0x44332255u : 0x44332211u),
+          (accepted>=written ? ran==0x44332211u : accepted+TRANSIT<written ? ran==0x44332255u :
+           ran==0x44332211u || ran==0x44332255u),
           "the fast engine resumed at an instruction older than a DMA write into it");
 }
 // The scalar instruction stores into the instruction the fast engine
@@ -977,13 +1200,16 @@ void paged_packet_alias_write(bool split) {
     const auto writes=m.writes;
     m.block_writes=true;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    // The store may be acknowledged from the write buffer and retire. The
+    // instruction it patches waits behind it until the write lands.
+    unsigned retired=m.cpu.pc!=start;
     for (unsigned i=0;i<5;++i) {
         m.tick();
-        check(m.cpu.pc==start && !m.cpu.retire_count && !m.ram[patch] && !m.reg(3),
+        retired+=m.cpu.retire_count;
+        check((m.cpu.pc==start || m.cpu.pc==start+7) && retired==(m.cpu.pc!=start) && !m.ram[patch] && !m.reg(3),
               "younger instruction executed while its code patch was still held");
     }
     m.block_writes=false;
-    unsigned retired=0;
     do {
         m.tick();
         retired+=m.cpu.retire_count;
@@ -1086,10 +1312,11 @@ void paged_packet_split_load_behind_store() {
     }
 }
 
-// A load whose line was read at its predicted set is answered on the first
-// clock of its handshake, and that line read answers a second load from
-// another of its dwords, so loads from one warm line retire two at a time,
-// each pair three clocks after the last through the registered link.
+// A load is sent as its packet leaves decode and answered as the packet
+// reaches execute, and its line read answers a second load from another of
+// the line's dwords, so loads from one warm line retire two at a time, each
+// pair on the clock after the last: the registered link is stages of the
+// pipe.
 void paged_packet_load_chain() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1098,6 +1325,7 @@ void paged_packet_load_chain() {
     m.put(start,{0xbb,0x80,0x70,0,0,                               // MOV EBX,7080h
                  0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // MOV EAX/EDX/ESI/EDI,[EBX+0/4/8/12]
                  0x8b,0x7b,0x0c,0x8b,0x73,0x08,0x8b,0x53,0x04,0x8b,0x03,   // and again, in reverse
+                 0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // and forward
                  0xf4});                                           // HLT (diagnostic stop)
     const unsigned value[4]={0x11223344,0x55667788,0x99aabbcc,0xddeeff01};
     for (unsigned i=0;i<4;++i) m.put_dword(0x7080+4*i,value[i]);
@@ -1107,13 +1335,16 @@ void paged_packet_load_chain() {
         m.tick();
         for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
     }
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==9 && m.reg(0)==value[0] &&
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==13 && m.reg(0)==value[0] &&
           m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
     // The first pair finds its line absent: the refill answers only its first load.
     check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
-    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7],
+    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7] &&
+          retired_at[10]==retired_at[9] && retired_at[12]==retired_at[11],
           "warm loads from one line did not retire in pairs");
-    check(retired_at[5]-retired_at[3]==3 && retired_at[7]-retired_at[5]==3,"warm pairs of loads did not retire three clocks apart");
+    // The loads sent while the refill was awaited found no line and are
+    // requested again in execute. Those sent after it are answered on arrival.
+    check(retired_at[9]-retired_at[7]==1 && retired_at[11]-retired_at[9]==1,"warm pairs of loads did not retire on successive clocks");
 }
 
 // Two PUSHes into one line are one write of both dwords, acknowledged
@@ -1369,6 +1600,44 @@ void paged_packet_patch_streaming_group() {
           "a line of a streaming code group ran stale bytes after a store into it");
 }
 
+// U stores into the V it would pair with: V runs the byte the store wrote,
+// once. The engine cut its next head after V, and cuts it again at V.
+// Elsewhere: the same store misses the code, and the two retire as a pair.
+// Push: U is a PUSH whose dword lands on V and the bytes after it.
+// Alias (paged): the store goes through the writable linear alias of the
+// code page, so only the page offsets match.
+void packet_patch_own_pair(bool paged, unsigned kind) {
+    enum { store, elsewhere, push, alias };
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3010, pushed=0x9090f441;  // INC ECX; HLT
+    const unsigned v=kind==push ? start+6 : start+7, at=kind==elsewhere ? 0x7000 : kind==alias ? v+0x3000 : v;
+    if (paged) paged_packet_entry(m,start,pushed); else flat_packet_entry(m,start,pushed);
+    if (kind==push)
+        m.put(start,{0xbc,uint8_t(v+4),uint8_t((v+4)>>8),0,0,       // MOV ESP,V+4
+                     0x50,                                          // PUSH EAX
+                     0x43,0xf4,0x90,0x90});                         // V: INC EBX; HLT
+    else
+        m.put(start,{0xc6,0x05,uint8_t(at),uint8_t(at>>8),0,0,0x41, // MOV byte [V],41h
+                     0x43,                                          // V: INC EBX, patched to INC ECX
+                     0xf4});                                        // HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==start;});
+    check(bool(m.cpu.cr0&0x80000000u)==paged,"own-pair patch ran in the wrong mode");
+    const auto ebx=m.reg(3), ecx=m.reg(1), splits=m.cpu.split_pairs;
+    bool pair=false;
+    while (!m.cpu.stopped) {
+        m.tick();
+        pair|=m.cpu.retire_count==2;
+    }
+    for (unsigned i=0;i<20;++i) m.tick();
+    const bool patched=kind!=elsewhere;
+    check(m.cpu.pc==v+1 && m.cpu.stop_reason==1 && m.ram[v]==(patched ? 0x41 : 0x43) &&
+          m.reg(1)==ecx+patched && m.reg(3)==ebx+!patched,
+          "a store into the V of its own pair did not run V's new byte exactly once");
+    check(pair==!patched && m.cpu.split_pairs-splits==patched,
+          "the store and V did not pair, or split, as the case requires");
+}
+
 // ISA DMA meets a store waiting in the write buffer behind a held one: a
 // DMA read returns the stored byte, and a DMA write lands after the store.
 void paged_packet_dma_behind_buffered_store(bool dma_write) {
@@ -1482,15 +1751,17 @@ unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         // A memory operand costs the two clocks of the engine's registered
-        // link to the memory unit, and a qword's second half two more.
-        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
-        {{0xdc,0x43,0x08},6,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
+        // link to the memory unit. Loads that follow one another in the
+        // queue are sent on the early port as they leave the head, so each
+        // after the first takes a clock, a qword included.
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
         {{0xdd,0x5b,0x18},11,"FSTP m64"}, {{0xd9,0x5b,0x14},5,"FSTP m32"},
         {{0xd9,0x03},5,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
         {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
         {{0xd8,0x5b,0x04},5,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},3,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
+        {{0xd9,0x03},5,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
         {{0xd9,0x5b,0x10},7,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
@@ -1577,24 +1848,34 @@ void x87_operand_lines() {
     }
 }
 // The head is checked against the stack the queue will leave. An add that
-// follows a queued multiply, compare and pop finds the stack empty, which this core
-// does not execute: it stops there, as it does with nothing queued, with
-// everything older retired.
+// follows a queued multiply, compare and pop finds the stack empty. The
+// pipes refuse it with everything older retired, and the sequencer gives
+// it the masked response: the indefinite in ST(0), with IE and SF and
+// nothing else. The add pushes nothing, so the store that writes the
+// indefinite pops from an empty stack's TOP and leaves it at 1.
 void x87_queued_stack() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000, operands=0x7080;
     paged_packet_entry(m,start);
-    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03,0xd8,0x4b,0x04,0xd8,0x5b,0x04,0xd8,0x03,0xd9,0x5b,0x10,0xf4});
+    // FNINIT; MOV EBX,operands; FLD m32; FMUL m32; FCOMP m32; FADD m32; FSTP m32; FNSTSW AX; HLT
+    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03,0xd8,0x4b,0x04,0xd8,0x5b,0x04,0xd8,0x03,0xd9,0x5b,0x10,
+                      0xdf,0xe0,0xf4});
     m.put_dword(operands,float_bits(1.5f));
     m.put_dword(operands+4,float_bits(2.25f));
     m.until([&]{return m.cpu.pc==start;});
     m.free_bus=true;
     unsigned retired=0;
-    while (!m.cpu.stopped) { m.tick(); retired+=m.cpu.retire_count; }
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) { m.tick(); retired+=m.cpu.retire_count; }
     for (unsigned i=0;i<40;++i) { m.tick(); retired+=m.cpu.retire_count; }
-    check(m.cpu.stop_reason==1 && m.cpu.pc==start+15 && retired==5 && m.dword(operands+16)==0,
-          "x87 add behind a queued pop did not stop at the empty stack");
+    if (!(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+22 && retired==8 &&
+          m.dword(operands+16)==0xffc00000 && (m.reg(0)&0xffff)==0x0841))
+        std::cerr<<"x87 add on the emptied stack: stopped "<<int(m.cpu.stopped)<<" reason "<<int(m.cpu.stop_reason)
+                 <<" at "<<std::hex<<m.cpu.pc<<" stored "<<m.dword(operands+16)<<" status "<<(m.reg(0)&0xffff)
+                 <<std::dec<<" after "<<retired<<" instructions\n";
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+22 && retired==8 &&
+          m.dword(operands+16)==0xffc00000 && (m.reg(0)&0xffff)==0x0841,
+          "x87 add behind a queued pop did not answer the empty stack with the indefinite");
 }
 // Every kind of instruction the queue takes, behind a multiply that keeps
 // it occupied: integer and qword loads, compares with and without pops,
@@ -1603,11 +1884,11 @@ void x87_queued_stack() {
 // the head at once.
 void x87_queued_kinds() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
-        {{0xdb,0x03},3,"FILD m32"}, {{0xdd,0x43,0x08},6,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},1,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
         {{0xd9,0xc9},0,"FXCH paired behind FCHS"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},4,"FCOMP m64"}, {{0xdf,0x6b,0x08},6,"FILD m64 into the freed register"},
+        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},1,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
         {{0xdd,0x5b,0x18},14,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
     const auto run=x87_run(body);
@@ -3438,7 +3719,7 @@ void flat_scalar_fallback() {
     check(m.dword(0x4004)==0xbeefdcba && m.reg(3)==2 && m.reg(6)==0x14002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
     check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
-          m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,
+          m.word(0x16008)==0xffff && m.dword(0x1600a)==0, // IDTR keeps its reset limit until the first LIDT
           "flat SGDT or SIDT did not write the six-byte table register");
     check(m.word(0x16020)==0x123 && m.dword(0x16022)==0x00765432,
           "flat LIDT did not load both fields through a register-based address");
@@ -3587,9 +3868,10 @@ void cwsdpmi_ring3_irq(bool flat) {
     check(m.acks==2 && !m.cpu.pic_intr,"PIC did not acknowledge both keyboard IRQs and accept their EOIs");
 }
 }
-// A byte or dword read-modify-write takes seven clocks alone in U in each
-// of its forms: the Pentium's three, and two for each of its two transfers
-// through the engine's registered link to the memory unit. An x87
+// A byte or dword read-modify-write takes five clocks alone in U in each
+// of its forms: the Pentium's three, and two for its store through the
+// engine's registered link to the memory unit. Its read was sent from
+// decode and is answered as it reaches execute. An x87
 // instruction may follow it directly. Each writes a line other than the one written before it. INC
 // and DEC keep CF for ADC. The word form, which the Pentium decodes a clock
 // longer, takes at least four, and one whose base was just written at least
@@ -3598,13 +3880,13 @@ void memory_alu_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0x8b,0x03},any,"MOV EAX,[EBX]"},
-        {{0x83,0x43,0x10,0x05},7,"ADD dword [EBX+10h],5"},
-        {{0xff,0x43,0x20},7,"INC dword [EBX+20h]"},
-        {{0x01,0x43,0x18},7,"ADD [EBX+18h],EAX"},
-        {{0x28,0x7b,0x30},7,"SUB byte [EBX+30h],BH"},
-        {{0xfe,0x4c,0x23,0x1d},7,"DEC byte [EBX+1Dh] by SIB"},
-        {{0x83,0x53,0x24,0x00},7,"ADC dword [EBX+24h],0"},
-        {{0xff,0x05,0xb4,0x70,0,0},7,"INC dword [70B4h]"},
+        {{0x83,0x43,0x10,0x05},2,"ADD dword [EBX+10h],5"},
+        {{0xff,0x43,0x20},2,"INC dword [EBX+20h]"},
+        {{0x01,0x43,0x18},2,"ADD [EBX+18h],EAX"},
+        {{0x28,0x7b,0x30},2,"SUB byte [EBX+30h],BH"},
+        {{0xfe,0x4c,0x23,0x1d},2,"DEC byte [EBX+1Dh] by SIB"},
+        {{0x83,0x53,0x24,0x00},2,"ADC dword [EBX+24h],0"},
+        {{0xff,0x05,0xb4,0x70,0,0},any,"INC dword [70B4h]"},
         {{0xd9,0x03},any,"FLD m32 behind a store"}, {{0xd9,0x5b,0x28},any,"FSTP m32"},
         {{0x8d,0x73,0x14},any,"LEA ESI,[EBX+14h]"}, {{0x8b,0x16},any,"MOV EDX,[ESI] behind its base"},
         {{0x8d,0x73,0x2c},any,"LEA ESI,[EBX+2Ch]"}, {{0xff,0x06},any,"INC dword [ESI] behind its base"},
@@ -3621,9 +3903,10 @@ void memory_alu_clocks() {
           run.stored[8]==0xb0 && run.stored[9]==3 && run.stored[7]==3 &&
           run.stored[11]==0x150000 && run.stored[12]==0,
           "memory ALU loop computed the wrong values");
+    std::cerr<<"memory ALU: the seventh in a row, behind a full write buffer, "<<run.clocks[7]<<" clocks\n";
     std::cerr<<"memory ALU: word form "<<run.clocks[15]<<" clocks, load behind its base "<<run.clocks[11]
              <<", read-modify-write behind its base "<<run.clocks[13]<<", across lines "<<run.clocks[14]<<"\n";
-    check(run.clocks[15]>=4 && run.clocks[13]>=run.clocks[11]+2 && run.clocks[14]>=3,
+    check(run.clocks[15]>=4 && run.clocks[13]>=run.clocks[11]+1 && run.clocks[14]>=3,
           "a read-modify-write ran faster than the Pentium");
     check(exact,"read-modify-write instructions did not take their pinned clocks");
 }
@@ -3679,21 +3962,218 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
     for (unsigned n=0;n<40;++n) m.tick();
     check(m.dword(counter<<8)-count==incs+(at==7),"an interrupted memory ALU loop lost or repeated a store");
 }
-// PUSH m takes six clocks alone in U, the Pentium's two and two for each of
-// its transfers through the engine's registered link: behind another
-// PUSH m, behind a PUSH whose ESP is still in execute, and addressed by ESP
-// itself. Directly behind MOV ESP it waits a clock for the address, as the
-// Pentium's AGI stall does. An x87 instruction may come directly before or
+// PUSH m takes four clocks alone in U, the Pentium's two and two for its
+// store through the engine's registered link, its read having been sent
+// from decode: behind another PUSH m, behind a PUSH whose ESP is still in
+// flight, and addressed by ESP itself. Directly behind MOV ESP it waits
+// for the address until that instruction has left execute, three clocks
+// where the Pentium's AGI stall is one. An x87 instruction may come directly before or
 // after it. The ESP-addressed operands lie in a line no store of the loop
 // has just written.
+// A store promised by its early answer is committed on its first clock in
+// execute: alone, and as a pair of pushes. One in the packet directly
+// behind a committed store waits for its reply, three clocks, as every
+// store did before, and the one behind that is committed again.
+void store_clocks() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x10},1,"MOV [EBX+10h],EAX"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x20},3,"MOV [EBX+20h],EAX behind a committed store"},
+        {{0x89,0x53,0x30},1,"MOV [EBX+30h],EDX behind a store that waited"},
+        {{0x40},any,"INC EAX"},
+        {{0x89,0x43,0x14},3,"MOV [EBX+14h],EAX with a second in its line, behind a committed store"},
+        {{0x89,0x53,0x18},0,"MOV [EBX+18h],EDX in its line"},
+        {{0x40},any,"INC EAX"},
+        {{0x50},1,"PUSH EAX with a second"},
+        {{0x52},0,"PUSH EDX"},
+        {{0x42},any,"INC EDX"},
+        {{0xc6,0x43,0x25,0x5a},any,"MOV byte [EBX+25h],5Ah"},
+        {{0x8b,0x73,0x24},any,"MOV ESI,[EBX+24h] behind a store into it"},
+        {{0x89,0x73,0x34},any,"MOV [EBX+34h],ESI"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"store clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    std::cerr<<"store: alone "<<run.clocks[2]<<" clocks, behind a committed store "<<run.clocks[4]<<", a pair behind one "<<run.clocks[7]
+             <<", a push pair "<<run.clocks[10]<<", a load behind a store into its dword "<<run.clocks[14]<<"\n";
+    check(run.stored[0]==run.eax-3 && run.stored[4]==run.eax-2 && run.stored[1]==run.eax-1 && run.stored[2]==run.stored[8] &&
+          run.stored[5]==0x5a00 && run.stored[9]==0x5a00,"store loop stored the wrong values");
+    check(exact,"stores did not take their pinned clocks");
+}
+
+// A store that faults in the fast engine among other transfers: to a
+// read-only page as a store, a read-modify-write, the first of two in one
+// line or a byte. The fault is taken with everything older done and nothing
+// younger begun, with the write's error code and its address in CR2, and
+// the instruction then runs once. A store to a page not yet written (kinds
+// 4 and 5) sets its dirty bit and no other.
+void paged_store_page_fault(unsigned kind, unsigned pad) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x670,{0,4,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,       // MOV CR3,9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0,PG|WP|PE
+                 0xbb,0x78,0x56,0x34,0x12});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,3u,6u,7u,0xau,0xbu,0xcu}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put_dword(0xa020,0x8001);                          // linear 8000h: present, read-only
+    m.put(0x400,{0x0f,0x20,0xd6,0x5d,                    // MOV ESI,CR2; POP EBP (the error code)
+                 0xff,0x05,0x00,0x6f,0,0,                // INC dword [6F00h]
+                 0xc7,0x05,0x20,0xa0,0,0,0x03,0x80,0,0,  // make 8000h writable
+                 0x50,0x0f,0x20,0xd8,0x0f,0x22,0xd8,0x58,0xcf}); // PUSH EAX; reload CR3; POP EAX; IRETD
+    std::vector<uint8_t> code={0xbf,0,0x71,0,0,0xb9,0x33,0,0,0,0xba,0,0,0,0, // EDI=7100h ECX=33h EDX=0
+                               0x8b,0x1f};                                   // MOV EBX,[EDI]
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0x89,0x4f,0x04,0x42});       // MOV [EDI+4],ECX; INC EDX
+    const unsigned at=0x12c+code.size();
+    const unsigned target=kind<4 ? 0x8010 : 0xb010;
+    const uint8_t page=target>>8;
+    switch (kind) {
+        case 0: case 4: code.insert(code.end(),{0x89,0x0d,0x10,page,0,0}); break;                    // MOV [target],ECX
+        case 1: case 5: code.insert(code.end(),{0x01,0x0d,0x10,page,0,0}); break;                    // ADD [target],ECX
+        case 2: code.insert(code.end(),{0x89,0x0d,0x10,page,0,0,0x89,0x0d,0x18,page,0,0}); break;    // and [target+8]
+        default: code.insert(code.end(),{0xc6,0x05,0x10,page,0,0,0x5a});                             // MOV byte [target],5Ah
+    }
+    code.insert(code.end(),{0x42,                        // INC EDX
+                            0x89,0x57,0x08,              // MOV [EDI+8],EDX
+                            0x89,0x0d,0x20,0xc0,0,0,     // MOV [C020h],ECX
+                            0x8b,0x5f,0x08,              // MOV EBX,[EDI+8]
+                            0x01,0x4f,0x0c,              // ADD [EDI+12],ECX
+                            0xf4});
+    put_code(m,0x12c,code);
+    m.put_dword(0x7108,0x88888888); m.put_dword(0x710c,0x1000); m.put_dword(target,0x100); m.put_dword(target+8,0x200);
+    const bool faults=kind<4;
+    bool entered=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        m.tick();
+        if (!entered && m.cpu.pc==0x400) {
+            entered=true;
+            check(faults && m.cpu.last_vector==14 && m.cpu.cr2==target && m.dword(0x7000-16)==3 &&
+                  m.dword(0x7000-12)==at && m.reg(2)==1 && m.dword(0x7104)==0x33 && m.dword(0x7108)==0x88888888 &&
+                  m.dword(0x710c)==0x1000 && m.dword(target)==0x100 && m.dword(target+8)==0x200 &&
+                  m.dword(0xc020)==0 && m.dword(0xa030)==0xc003 && m.dword(0xa020)==0x8001,
+                  "a store's page fault was not precise");
+        }
+    }
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned stored=kind==1 || kind==5 ? 0x133 : kind==3 ? 0x15a : 0x33;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==0x12c+code.size()-1 && entered==faults &&
+          m.dword(0x6f00)==unsigned(faults) && m.reg(2)==2 && m.reg(3)==2 && m.dword(0x7104)==0x33 &&
+          m.dword(0x7108)==2 && m.dword(0x710c)==0x1033 && m.dword(target)==stored &&
+          m.dword(target+8)==(kind==2 ? 0x33u : 0x200u) && m.dword(0xc020)==0x33 && m.dword(0xa030)==0xc063 &&
+          (faults ? m.reg(6)==target && m.reg(5)==3 && m.dword(0xa020)==0x8063 :
+                    m.dword(0xa02c)==0xb063 && m.dword(0xa020)==0x8001),
+          "a store among other transfers faulted, or wrote a page, incorrectly");
+}
+
+// A stream of stores of every kind the fast engine issues, with the bus
+// held (kind 0), a DMA byte written (1) or read (2) beside it, or the loop
+// laid across the start of a code page not yet walked (3), on each clock
+// in turn. Every store lands once and in order.
+void paged_store_stream_disturbed(unsigned kind, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned passes=6;
+    const unsigned start=kind==3 ? 0x4000-16-at : 0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa010,0x4003);                          // linear 4000h: present, never accessed
+    put_code(m,start,{0xbf,0,0x71,0,0,0xbc,0,0x78,0,0,0xb9,passes,0,0,0,0xba,0,0,0,0, // EDI=7100h ESP=7800h ECX EDX=0
+                      0x42,                              // INC EDX
+                      0x89,0x17,0x89,0x57,0x40,          // MOV [EDI],EDX; MOV [EDI+40h],EDX
+                      0x52,0x52,                         // PUSH EDX; PUSH EDX
+                      0x01,0x57,0x08,                    // ADD [EDI+8],EDX
+                      0x8b,0x1f,0x03,0x5f,0x08,          // MOV EBX,[EDI]; ADD EBX,[EDI+8]
+                      0x89,0x5f,0x0c,                    // MOV [EDI+0Ch],EBX
+                      0x5e,0x5e,                         // POP ESI; POP ESI
+                      0x01,0x77,0x44,                    // ADD [EDI+44h],ESI
+                      0x89,0x57,0x10,0x89,0x5f,0x18,     // MOV [EDI+10h],EDX; MOV [EDI+18h],EBX
+                      0xff,0x77,0x0c,0x8f,0x47,0x48,     // PUSH dword [EDI+0Ch]; POP dword [EDI+48h]
+                      0x49,0x75,0xd9,0xf4});             // DEC ECX; JNZ loop; HLT
+    m.put_dword(0x7124,0xa5c3e1f0);
+    m.until([&]{return m.cpu.pc==start;});
+    bool asked=false, answered=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        if (kind==0) m.cpu.hold=clock>=at && clock<at+length;
+        else if (kind<3 && clock==at) {
+            m.cpu.dma_addr=kind==1 ? 0x7121 : 0x7125; m.cpu.dma_write=kind==1; m.cpu.dma_wdata=0x77;
+            m.cpu.dma_valid=1; asked=true;
+        }
+        m.tick();
+        if (asked && m.dma_accepted) {
+            m.cpu.dma_valid=0; asked=false; answered=true;
+            check(kind==1 || m.dma_data==0xe1,"DMA beside a store stream read the wrong byte");
+        }
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    unsigned d0=0,d8=0,dc=0,d44=0,d10=0,d18=0;
+    for (unsigned edx=1;edx<=passes;++edx) { d0=edx; d8+=edx; dc=d0+d8; d44+=edx; d10=edx; d18=dc; }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && (kind==0 || kind==3 || answered) &&
+          m.dword(0x7100)==d0 && m.dword(0x7140)==d0 && m.dword(0x7108)==d8 && m.dword(0x710c)==dc &&
+          m.dword(0x7144)==d44 && m.dword(0x7110)==d10 && m.dword(0x7118)==d18 && m.dword(0x7148)==dc &&
+          m.dword(0x77fc)==dc && m.dword(0x77f8)==passes && m.reg(4)==0x7800 &&
+          m.dword(0x7120)==(kind==1 ? 0x7700u : 0u),
+          "a disturbed store stream lost, repeated or reordered a store");
+}
+// A stream of stores to pages already written, most of them committed with
+// no reply, with a store on the wrong path of a branch that alternates, and
+// one event at each clock: an interrupt (kind 0), which must find every
+// committed store taken and none lost with the packets it drops, or the
+// address line gate masked for length clocks (kind 1), which flushes the
+// translations the stores were promised.
+void paged_store_stream_events(unsigned kind, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=12;
+    string_entry(m,start);
+    put_code(m,start,{0xbf,0,0x71,0,0,0xb9,passes,0,0,0,0x31,0xd2,0x31,0xdb,0xfb, // EDI=7100h ECX; EDX=EBX=0; STI
+                      0x42,0x89,0x17,0x89,0x57,0x40,     // INC EDX; MOV [EDI],EDX; MOV [EDI+40h],EDX
+                      0x01,0x57,0x08,                    // ADD [EDI+8],EDX
+                      0xf6,0xc2,0x01,0x75,0x03,          // TEST DL,1; JNZ over
+                      0x89,0x57,0x30,                    // MOV [EDI+30h],EDX
+                      0x52,0x8f,0x47,0x48,               // PUSH EDX; POP dword [EDI+48h]
+                      0x01,0x57,0x44,                    // ADD [EDI+44h],EDX
+                      0x49,0x75,0xe5,0xf4});             // DEC ECX; JNZ loop; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    bool taken=false;
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        if (kind==1) m.cpu.manual_a20m=clock>=at && clock<at+length;
+        else if (clock>=at && !taken) {
+            m.cpu.manual_intr=1;
+            if (m.cpu.inta_req) {
+                m.cpu.manual_intr=0;
+                for (unsigned i=0;i<length;++i) m.tick();
+                m.cpu.manual_ack=1; m.tick(); m.tick(); m.cpu.manual_ack=0;
+                taken=true;
+            }
+        }
+        m.tick();
+    }
+    m.cpu.manual_a20m=0; m.cpu.manual_intr=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned sum=passes*(passes+1)/2;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(3)==unsigned(taken) && m.reg(4)==0x7000 &&
+          m.dword(0x7100)==passes && m.dword(0x7140)==passes && m.dword(0x7108)==sum && m.dword(0x7130)==passes &&
+          m.dword(0x7148)==passes && m.dword(0x7144)==sum && m.dword(0x6ffc)==passes,
+          kind ? "a store stream lost or repeated a store around a change of the address line gate" :
+                 "a store stream lost or repeated a store around an interrupt");
+}
 void push_memory_clocks() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
         {{0xff,0x73,0x04},7,"PUSH dword [EBX+4] behind MOV ESP"},
-        {{0xff,0x74,0x24,0x24},6,"PUSH dword [ESP+24h] behind a PUSH m"},
+        {{0xff,0x74,0x24,0x24},4,"PUSH dword [ESP+24h] behind a PUSH m"},
         {{0x50},any,"PUSH EAX"},
-        {{0xff,0x74,0x24,0x2c},6,"PUSH dword [ESP+2Ch] behind a PUSH"},
+        {{0xff,0x74,0x24,0x2c},4,"PUSH dword [ESP+2Ch] behind a PUSH"},
         {{0xd9,0x03},any,"FLD m32"},
         {{0xff,0x33},any,"PUSH dword [EBX] behind an x87 load"},
         {{0xd9,0x5b,0x28},any,"FSTP m32 behind a PUSH m"},
@@ -3971,6 +4451,7 @@ int main() {
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
         paged_packet_patch_streaming_group();
+        for (bool paged : {false,true}) for (unsigned kind=0;kind<3+paged;++kind) packet_patch_own_pair(paged,kind);
         paged_packet_dma_behind_buffered_store(false); paged_packet_dma_behind_buffered_store(true);
         std::cout<<"PASS PCP5 write buffer: two stores, refills and loads behind them, code patches\n";
         paged_packet_load_chain();
@@ -3987,10 +4468,25 @@ int main() {
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) for (bool rmw : {false,true})
             paged_memory_alu_order(pad,alias,rmw);
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) for (bool rmw : {false,true})
+            for (unsigned gap : {0u,3u,9u,14u,20u,30u,40u}) {
+                paged_memory_alu_order(pad,alias,rmw,true,gap);
+                if (!alias) paged_memory_alu_order(pad,false,rmw,true,gap,true);
+            }
+        for (unsigned pad : {0u,3u,7u}) for (bool alias : {false,true}) for (bool rmw : {false,true})
+            for (unsigned gap : {0u,9u,20u}) for (unsigned at=0;at<40;++at)
+                paged_memory_alu_order(pad,alias,rmw,true,gap,false,at);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
         for (unsigned pad=0;pad<4;++pad) for (unsigned kind=0;kind<5;++kind) paged_pair_behind_mispredict(pad,kind);
+        for (unsigned pad=0;pad<8;++pad) for (unsigned kind=0;kind<4;++kind) paged_transfers_behind_fault(pad,kind);
+        for (unsigned pad=0;pad<8;++pad) for (bool absent : {false,true}) paged_stores_behind_mispredict(pad,absent);
+        for (unsigned pad=0;pad<4;++pad) for (bool resident : {false,true}) for (bool paged : {true,false})
+            paged_store_then_load_stream(pad,resident,paged);
+        for (unsigned pad=0;pad<6;++pad) for (unsigned kind=0;kind<3;++kind) for (bool paged : {true,false})
+            paged_store_then_delayed_load(pad,kind,paged);
+        for (unsigned wait=0;wait<32;++wait) paged_irq_stream(wait);
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
@@ -4000,6 +4496,13 @@ int main() {
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
+        store_clocks();
+        for (unsigned kind=0;kind<6;++kind) for (unsigned pad=0;pad<6;++pad) paged_store_page_fault(kind,pad);
+        for (unsigned at=0;at<160;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_disturbed(0,at,length);
+        for (unsigned kind=1;kind<3;++kind) for (unsigned at=0;at<160;++at) paged_store_stream_disturbed(kind,at,0);
+        for (unsigned at=0;at<56;++at) paged_store_stream_disturbed(3,at,0);
+        for (unsigned at=0;at<150;++at) for (unsigned length : {1u,4u}) paged_store_stream_events(0,at,length);
+        for (unsigned at=0;at<150;++at) for (unsigned length : {1u,2u,5u}) paged_store_stream_events(1,at,length);
         store_pair_clocks();
         store_pair_immediates();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) store_pair_hold(at,length);

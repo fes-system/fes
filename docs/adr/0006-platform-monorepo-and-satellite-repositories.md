@@ -1,6 +1,6 @@
 # 0006. Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks
 
-- **Status:** Accepted
+- **Status:** Accepted; the per-core repository rule is superseded for native cores by [ADR 0013](0013-native-cores-in-family-repositories.md)
 - **Date:** 2026-12-04
 - **Links:** [Component boundaries](../component-boundaries.md), [Core catalog design](../design/core-catalog-and-game-ui.md#github-organisation-layout), [ADR 0005](0005-new-org-fresh-repositories.md)
 
@@ -12,13 +12,13 @@ Independent core releases are wanted. Repository boundaries do not provide them;
 
 ## Decision
 
-- The new `fes` repository holds the platform: base OS images, runtime, FogCast and Tenfoot, misteross, mister-packages, first-party cores and TamaGo.
+- The new `fes` repository holds the platform: base OS images, runtime, FogCast and Tenfoot, misteross, mister-packages, first-party cores and FesOS.
 - Separate repositories only where audience or cadence differs:
   - `catalog`: signed channel indexes, MiSTer RBF recipes, room and theme registrations, publish CI;
   - `website`: quickstart, flashing guide, downloads, generated support matrix;
   - the yosys, mistral and nextpnr forks, each with a short "what we changed" README.
 - No per-core repositories until core port v1 and shell versions exist and `fes-common` is published as a versioned package. Third-party and community cores may live in their own repositories from the start and register through `catalog`.
-- The TamaGo OS and the target agent are extracted only when an outside consumer needs them, as component boundaries already say.
+- FesOS and the target agent are extracted only when an outside consumer needs them, as component boundaries already say.
 
 ## Consequences
 

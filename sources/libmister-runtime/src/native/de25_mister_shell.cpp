@@ -1,6 +1,14 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
+#include "native/diagnostic.hpp"
+#include "native/mister_neogeo.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <initializer_list>
 
 namespace mister { namespace native {
 namespace {
@@ -17,6 +25,13 @@ constexpr std::size_t kUartStepBytes = 256;
 
 Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
 Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is not identified", "identity"}; }
+bool CaseEqual(const std::string& a, const char* b)
+{
+	const std::size_t length = std::strlen(b);
+	return a.size() == length && std::equal(a.begin(), a.end(), b, [](char x, char y) {
+		return std::toupper(static_cast<unsigned char>(x)) == std::toupper(static_cast<unsigned char>(y));
+	});
+}
 } // namespace
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
@@ -205,6 +220,25 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	return {};
 }
 
+Error De25MisterShellSpi::ReadWide(bool* wide, std::uint64_t deadline)
+{
+	// Main_MiSTer's fpga_get_fio_size: GPI bit 16 once the core is selected.
+	// GPI shows the magic until gp_out[31] has crossed; the magic's own
+	// version bits read 1, so wait for a word that is not the magic.
+	for (;;) {
+		std::uint32_t gpi = 0;
+		Error error = mmio_.Read32(FesMisterShellGpiOffset, &gpi);
+		if (!error.ok()) return error;
+		if (gpi != FesMisterShellCoreMagic &&
+			(gpi & FesMisterShellGpVersionMask) >> FesMisterShellGpVersionShift == FesMisterShellGpVersion) {
+			*wide = gpi & FesMisterShellGpWideMask;
+			return {};
+		}
+		if (clock_.NowMs() >= deadline)
+			return {ErrorCode::core_mismatch, "MiSTer core did not leave its signature", "identity"};
+	}
+}
+
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
 {
 	Error error = Expired(deadline);
@@ -263,21 +297,340 @@ std::string MisterCoreName(const std::string& config)
 	return config.substr(0, config.find(';'));
 }
 
+namespace {
+std::vector<std::string> ConfigFields(const std::string& config)
+{
+	std::vector<std::string> fields;
+	std::size_t start = 0;
+	for (;;) {
+		const std::size_t end = config.find(';', start);
+		fields.push_back(config.substr(start, end == std::string::npos ? std::string::npos : end - start));
+		if (end == std::string::npos) return fields;
+		start = end + 1;
+	}
+}
+
+// One status-bit name: 0-9, then A-V for 10 to 31.
+int StatusBit(char name)
+{
+	if (name >= '0' && name <= '9') return name - '0';
+	if (name >= 'A' && name <= 'V') return name - 'A' + 10;
+	return -1;
+}
+} // namespace
+
+namespace {
+// Main_MiSTer support/snes/snes.cpp (GPL-3.0), its ROM file path.
+enum SnesHeaderField : std::uint32_t {
+	kSnesMapper = 0x15, kSnesRomType = 0x16, kSnesRomSize = 0x17, kSnesRamSize = 0x18, kSnesRegion = 0x19,
+	kSnesCompany = 0x1a, kSnesComplement = 0x1c, kSnesChecksum = 0x1e, kSnesResetVector = 0x3c,
+};
+
+int SnesHeaderScore(const std::uint8_t* data, std::uint32_t size, std::uint32_t addr)
+{
+	if (size < addr + 64) return 0;
+	const auto word = [&](std::uint32_t at) { return unsigned(data[addr + at] | data[addr + at + 1] << 8); };
+	const unsigned reset = word(kSnesResetVector), checksum = word(kSnesChecksum), complement = word(kSnesComplement);
+	if (reset < 0x8000) return 0;
+	// The first opcode run after reset says how likely this header is real.
+	const std::uint8_t op = data[(addr & ~0x7fffu) | (reset & 0x7fff)];
+	const auto any = [op](std::initializer_list<std::uint8_t> ops) { return std::find(ops.begin(), ops.end(), op) != ops.end(); };
+	int score = 0;
+	if (any({0x78, 0x18, 0x38, 0x9c, 0x4c, 0x5c})) score += 8;
+	if (any({0xc2, 0xe2, 0xad, 0xae, 0xac, 0xaf, 0xa9, 0xa2, 0xa0, 0x20, 0x22})) score += 4;
+	if (any({0x40, 0x60, 0x6b, 0xcd, 0xec, 0xcc})) score -= 4;
+	if (any({0x00, 0x02, 0xdb, 0x42, 0xff})) score -= 8;
+	if (checksum + complement == 0xffff && checksum && complement) score += 4;
+	const std::uint8_t mapper = data[addr + kSnesMapper] & ~0x10;
+	if ((addr == 0x7fc0 && mapper == 0x20) || (addr == 0xffc0 && mapper == 0x21) ||
+		(addr == 0x7fc0 && mapper == 0x22) || (addr == 0x40ffc0 && mapper == 0x25)) score += 2;
+	if (data[addr + kSnesCompany] == 0x33) score += 2;
+	score += (data[addr + kSnesRomType] < 0x08) + (data[addr + kSnesRomSize] < 0x10) +
+		(data[addr + kSnesRamSize] < 0x08) + (data[addr + kSnesRegion] < 14);
+	return std::max(score, 0);
+}
+
+std::uint32_t SnesHeaderAddress(const std::uint8_t* data, std::uint32_t size)
+{
+	const int lo = SnesHeaderScore(data, size, 0x7fc0), hi = SnesHeaderScore(data, size, 0xffc0);
+	int ex = SnesHeaderScore(data, size, 0x40ffc0);
+	if (ex) ex += 4;
+	if (lo >= hi && lo >= ex) return lo ? 0x7fc0 : 0;
+	if (hi >= ex) return hi ? 0xffc0 : 0;
+	return ex ? 0x40ffc0 : 0;
+}
+
+constexpr std::uint8_t kSnesCc92[32] = {
+	0x00, 0x08, 0x22, 0x02, 0x1C, 0x00, 0x10, 0x00, 0x08, 0x65, 0x80, 0x84, 0x20, 0x00, 0x22, 0x25,
+	0x00, 0x83, 0x0C, 0x80, 0x10, 0x00, 0x00, 0xA0, 0x80, 0x01, 0x80, 0x80, 0x00, 0x01, 0x02, 0x2D};
+constexpr std::uint8_t kSnesPf94_10k[32] = {
+	0xC9, 0x80, 0x80, 0x44, 0x15, 0x00, 0x62, 0x09, 0x29, 0xA0, 0x52, 0x70, 0x50, 0x12, 0x05, 0x35,
+	0x31, 0x63, 0xC0, 0x22, 0x01, 0x80, 0xC2, 0x3A, 0x6C, 0xB0, 0xE8, 0x4A, 0x11, 0x20, 0xC0, 0xF8};
+constexpr std::uint8_t kSnesPf94_1m[64] = {
+	0x50, 0x52, 0x45, 0x48, 0x49, 0x53, 0x54, 0x4F, 0x52, 0x49, 0x4B, 0x20, 0x4D, 0x41, 0x4E, 0x20,
+	0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x00, 0x0A, 0x00, 0x01, 0x33, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+	0xFF, 0xFF, 0xFF, 0xFF, 0x2B, 0x80, 0x2B, 0x80, 0x2B, 0x80, 0xFE, 0x91, 0x2B, 0x80, 0xA4, 0xF7,
+	0xFF, 0xFF, 0xFF, 0xFF, 0x2B, 0x80, 0x2B, 0x80, 0x2B, 0x80, 0x75, 0xF7, 0x00, 0x80, 0xA4, 0xF7};
+
+void SnesHeader(const std::uint8_t* buf, std::uint32_t size, std::uint8_t* hdr)
+{
+	const auto put32 = [hdr](std::size_t at, std::uint32_t value) {
+		for (int i = 0; i < 4; ++i) hdr[at + i] = std::uint8_t(value >> (8 * i));
+	};
+	const auto at = [&](std::uint32_t offset, const void* text, std::size_t length) {
+		return offset + length <= size && !std::memcmp(buf + offset, text, length);
+	};
+	put32(8, size);
+	std::uint32_t addr = SnesHeaderAddress(buf, size);
+	const bool bsx_bios = at(0x7fc0, "Satellaview BS-X     ", 21);
+	bool sufami_bios = false, sufami_base = false, sufami_turbo = false;
+	if (at(0, "BANDAI SFC-ADX", 14)) {
+		for (std::uint32_t offset = 0; offset < size; offset += 1u << 20) {
+			if (!at(offset, "BANDAI SFC-ADX", 14)) continue;
+			if (at(offset + 0x10, "SFC-ADX BACKUP", 14)) {
+				sufami_bios = true;
+			} else {
+				if (!sufami_base) addr = offset;
+				sufami_turbo = sufami_base;
+				sufami_base = true;
+			}
+		}
+	}
+	const bool cc92 = at(0x7fc0, kSnesCc92, sizeof kSnesCc92);
+	const bool pf94 = at(0x7fc0, kSnesPf94_10k, sizeof kSnesPf94_10k) || at(0x7fc0, kSnesPf94_1m, sizeof kSnesPf94_1m);
+	if (addr && addr + 64 <= size) {
+		const auto field = [&](std::uint32_t offset) { return buf[addr + offset]; };
+		std::uint8_t ramsz = field(kSnesRamSize);
+		if (ramsz >= 9) ramsz = 0;
+		std::uint8_t romsz = 15;
+		std::uint32_t bits = size - 1;
+		if (!(bits & 0xff000000))
+			while (!(bits & 0x1000000)) { --romsz; bits <<= 1; }
+		const std::uint8_t mapper = field(kSnesMapper), type = field(kSnesRomType), company = field(kSnesCompany);
+		const auto id = [&](std::uint32_t back) { return buf[addr - back]; };
+		const bool bsx_slot = addr >= 14 && id(14) == 'Z' && id(11) == 'J' && std::isalnum(id(13)) &&
+			!std::islower(id(13)) && (company == 0x33 || (id(10) == 0 && id(4) == 0));
+		hdr[1] = addr == 0xffc0 ? 1 : addr == 0x40ffc0 ? 2 : bsx_slot ? 3 : 0;
+		if (bsx_bios) {
+			hdr[1] = 0x30;
+		} else if (sufami_base) {
+			static constexpr std::uint8_t rom_sizes[9] = {0, 7, 8, 9, 9, 10, 10, 10, 10};
+			static constexpr std::uint8_t ram_sizes[5] = {0, 1, 2, 3, 3};
+			hdr[1] = 0x20 | (sufami_turbo ? 8 : 0) | (sufami_bios ? 4 : 0);
+			romsz = field(0x36) >= 8 ? rom_sizes[8] : rom_sizes[field(0x36) & 0x0f];
+			ramsz = field(0x37) >= 4 ? ram_sizes[4] : ram_sizes[field(0x37) & 0x07];
+		} else if (cc92) {
+			hdr[1] = 0xe4;
+			ramsz = 3;
+		} else if (pf94) {
+			hdr[1] = 0xf4;
+			ramsz = 3;
+		} else {
+			if (mapper == 0x20 && type == 0x03) hdr[1] |= 0x84;                          // DSP1
+			else if (mapper == 0x21 && type == 0x03) hdr[1] |= 0x80;                     // DSP1B
+			else if (mapper == 0x30 && type == 0x05 && company != 0xb2) hdr[1] |= 0x80;  // DSP1B
+			else if (mapper == 0x31 && (type == 0x03 || type == 0x05)) hdr[1] |= 0x80;   // DSP1B
+			else if (mapper == 0x20 && type == 0x05) hdr[1] |= 0x90;                     // DSP2
+			else if (mapper == 0x30 && type == 0x05 && company == 0xb2) hdr[1] |= 0xa0;  // DSP3
+			else if (mapper == 0x30 && type == 0x03) hdr[1] |= 0xb0;                     // DSP4
+			else if (mapper == 0x30 && type == 0xf6) {                                    // ST010, ST011
+				hdr[1] |= 0x88;
+				ramsz = 1;
+				if (field(kSnesRomSize) < 10) hdr[1] |= 0x20;
+			}
+			else if (mapper == 0x30 && type == 0x25) hdr[1] |= 0xc0;                     // OBC1
+			if (mapper == 0x3a && (type == 0xf5 || type == 0xf9)) hdr[1] |= 0xd0 | (type == 0xf9 ? 8 : 0);  // SPC7110
+			if (mapper == 0x35 && type == 0x55) hdr[1] |= 0x08;                          // S-RTC
+			if (mapper == 0x20 && type == 0xf3) hdr[1] |= 0x40;                          // CX4
+			if (mapper == 0x32 && (type == 0x43 || type == 0x45) && romsz < 14) hdr[1] |= 0x50;  // S-DD1
+			if (mapper == 0x23 && type >= 0x32 && type <= 0x35) hdr[1] |= 0x60;          // SA-1
+			if (mapper == 0x20 && (type == 0x13 || type == 0x14 || type == 0x15 || type == 0x1a)) {  // Super FX
+				ramsz = addr >= 3 ? id(3) : 0;
+				if (ramsz == 0xff) ramsz = 5;
+				if (ramsz > 6) ramsz = 6;
+				hdr[1] |= 0x70;
+			}
+		}
+		const std::uint8_t region = field(kSnesRegion);
+		if (((region >= 0x02 && region <= 0x0c) || region == 0x11) && !sufami_base && !cc92 && !pf94) hdr[3] |= 1;
+		hdr[0] = std::uint8_t(ramsz << 4 | romsz);
+	}
+	put32(4, addr);
+}
+
+std::uint32_t SnesMirror(std::uint32_t addr, std::uint32_t size)
+{
+	std::uint32_t base = 0, mask = 1;
+	while (mask < size) mask <<= 1;
+	while (addr >= size) {
+		while (mask && !(addr & mask)) mask >>= 1;
+		if (!mask) return addr % size;
+		addr -= mask;
+		if (size > mask) {
+			size -= mask;
+			base += mask;
+		}
+		mask >>= 1;
+	}
+	return base + addr;
+}
+} // namespace
+
+std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
+{
+	// A copier's 512-byte header leaves the size 512 past a whole kilobyte.
+	const std::uint8_t* rom = file.data() + (file.size() & 512);
+	const auto size = std::uint32_t(file.size() - (file.size() & 512));
+	std::vector<std::uint8_t> image(512, 0);
+	SnesHeader(rom, size, image.data());
+	std::uint32_t padded = size ? 1 : 0;
+	while (padded < size) padded <<= 1;
+	image.reserve(512 + padded);
+	image.insert(image.end(), rom, rom + size);
+	for (std::uint32_t at = size; at < padded;) {
+		const std::uint32_t from = SnesMirror(at, size), run = std::min(size - from, padded - at);
+		image.insert(image.end(), rom + from, rom + from + run);
+		at += run;
+	}
+	return image;
+}
+
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found)
+{
+	// Main_MiSTer's menu (menu.cpp) starts at the third field: the first is
+	// the core's name and the second its own options.
+	const std::vector<std::string> fields = ConfigFields(config);
+	// Each page counts its own visible entries: P<n>... is on page n, and
+	// P<n>, is the first page's link to it.
+	unsigned positions[10] = {};
+	for (std::size_t index = 2; index < fields.size(); ++index) {
+		std::string entry = fields[index];
+		if (entry == "DIP" || entry.compare(0, 7, "DEFMRA,") == 0) continue;
+		bool hidden = false;
+		while (entry.size() > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd')) {
+			const int bit = StatusBit(entry[1]);
+			const bool set = bit >= 0 && (hide_mask >> bit) & 1u;
+			if (entry[0] == 'H') hidden = hidden || set;
+			if (entry[0] == 'h') hidden = hidden || !set;
+			entry.erase(0, 2);
+		}
+		unsigned page = 0;
+		if (entry.size() > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9' && entry[2] != ',') {
+			page = unsigned(entry[1] - '0');
+			entry.erase(0, 2);
+		}
+		if (hidden || entry.empty() || entry[0] < 'A' || entry[0] == 'f') continue;
+		unsigned& position = positions[page];
+		if (entry[0] == 'F') {
+			std::size_t at = 1;
+			if (at < entry.size() && entry[at] == 'S') ++at;
+			if (at < entry.size() && entry[at] == 'C') ++at;
+			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
+			const std::size_t comma = entry.find(',');
+			if (comma == std::string::npos) return false;
+			std::string extension = entry.substr(comma + 1, 3);
+			extension.erase(extension.find_last_not_of(' ') + 1);
+			if (extension.empty() || extension.find_first_of("*?,") != std::string::npos) return false;
+			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
+			found->extension = extension;
+			return found->slot < 64;
+		}
+		++position;
+	}
+	return false;
+}
+
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config)
+{
+	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
+		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
+	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
+		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
+		{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+	auto field = [&](const char* prefix) {
+		for (std::size_t start = 0; start <= config.size();) {
+			std::size_t end = config.find(';', start);
+			if (end == std::string::npos) end = config.size();
+			const std::string item = config.substr(start, end - start);
+			if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
+			start = end + 1;
+		}
+		return std::string();
+	};
+	std::string names = field("jn,");
+	if (names.empty()) names = field("J1,");
+	if (names.empty()) names = field("J,");
+	std::uint32_t joystick_bit = 1u << 4;
+	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
+		std::size_t end = names.find(',', start);
+		if (end == std::string::npos) end = names.size();
+		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
+		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+		for (const auto& entry : pad) {
+			// A pad button drives one core button: the first that names it.
+			const bool used = std::any_of(map.begin(), map.end(),
+				[&](const auto& m) { return m.first == entry.bit; });
+			if (name == entry.name && !used) map.push_back({entry.bit, joystick_bit});
+		}
+		if (end == names.size()) break;
+		start = end + 1;
+	}
+	return map;
+}
+
+De25MisterShellCoreDriver::~De25MisterShellCoreDriver()
+{
+	StopDisc();
+}
+
+void De25MisterShellCoreDriver::StopDisc()
+{
+	poll_disc_.store(false);
+	if (disc_thread_.joinable()) disc_thread_.join();
+	std::lock_guard<std::mutex> lock(mutex_);
+	psx_.reset();
+}
+
+void De25MisterShellCoreDriver::RunDisc()
+{
+	while (poll_disc_.load()) {
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (!poll_disc_.load()) return;
+			const Error error = psx_->Poll(shell_.NowMs() + 100);
+			if (!error.ok()) {
+				EmitDiagnostic(kDiagnosticLayerFpga, "mister_psx.cd", "error",
+					{DiagnosticString("message", error.message)});
+				poll_disc_.store(false);
+				return;
+			}
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+
 void De25MisterShellCoreDriver::BeginSession()
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = false;
+	shell_seen_ = identified_ = wide_ = false;
+	status_ = 0;
 	config_.clear();
+	joystick_.clear();
 	uart_line_.clear();
 	uart_skip_ = false;
 	if (display_) display_->BeginSession();
 }
 
-Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::StatusWord(std::uint16_t low, std::uint64_t deadline)
 {
 	// Upstream's 128-bit status; bit 0 is the core's reset.
-	return shell_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, 0, 0, 0, 0, 0, 0},
-		nullptr, deadline);
+	return shell_.Exchange(kUserIoTarget, {0x1e, low, 0, 0, 0, 0, 0, 0, 0}, nullptr, deadline);
+}
+
+Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
+{
+	return StatusWord(std::uint16_t(status_ | std::uint16_t(reset)), deadline);
 }
 
 Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
@@ -289,7 +642,7 @@ Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
 CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = false;
+	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
 		return {{ErrorCode::unsupported_abi, "MiSTer shell driver selected for another contract", "compatibility"}, false, {}};
@@ -299,11 +652,13 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	shell_seen_ = true;
 	error = shell_.SetRun(false, deadline);
 	if (error.ok()) error = shell_.SynchronizeCore(deadline);
+	if (error.ok()) error = shell_.ReadWide(&wide_, deadline);
 	std::vector<std::uint16_t> request(1 + kConfigBytes), response;
 	request[0] = 0x14;
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
+	joystick_ = MisterJoystickMap(config_);
 	if (MisterCoreName(config_).empty())
 		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
 	error = Status(true, deadline);
@@ -313,6 +668,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 
 CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
@@ -327,7 +683,12 @@ CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&,
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
-	return {shell_.Exchange(kUserIoTarget, {0x02, map}, nullptr, deadline), true, {}};
+	std::uint32_t joystick = 0;
+	for (const auto& entry : joystick_)
+		if (map & entry.first) joystick |= entry.second;
+	// Upstream's joystick 0: the low word, then the high word.
+	return {shell_.Exchange(kUserIoTarget, {0x02, std::uint16_t(joystick), std::uint16_t(joystick >> 16)},
+		nullptr, deadline), true, {}};
 }
 
 void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)
@@ -365,6 +726,146 @@ Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<Conso
 		if (!uart_line_.empty()) EndUartLine(true, lines);
 		uart_skip_ = true;
 	}
+	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
+	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
+	std::vector<std::uint16_t> mask;
+	Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+	if (!error.ok()) return error;
+	MisterFileEntry entry;
+	if (!MisterFirstFileEntry(config_, mask.size() > 1 ? mask[1] : 0, &entry))
+		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
+	// user_io_file_tx: the index is the extension's position (the first, 0)
+	// above the slot, then the name's extension with its dot, upper case.
+	const std::string name = "." + entry.extension;
+	auto letter = [&](std::size_t at) {
+		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
+	};
+	// Main_MiSTer gives the SNES core its own block ahead of a ROM file.
+	std::vector<std::uint8_t> snes;
+	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(bytes);
+	const std::vector<std::uint8_t>& file = snes.empty() ? bytes : snes;
+	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
+		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
+		nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	for (std::size_t offset = 0; error.ok() && offset < file.size();) {
+		const std::size_t end = std::min(file.size(), offset + 4096);
+		std::vector<std::uint16_t> words{0x54};
+		words.reserve(1 + (end - offset + 1) / (wide_ ? 2 : 1));
+		while (offset < end) {
+			std::uint16_t word = file[offset++];
+			if (wide_ && offset < end) word |= std::uint16_t(file[offset++]) << 8;
+			words.push_back(word);
+		}
+		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	}
+	// End the download even after a failed word, so the core leaves it.
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::Download(std::uint8_t index, const std::vector<std::uint16_t>& words,
+	std::uint64_t deadline)
+{
+	// user_io_set_index, then one transfer between user_io_set_download(1)
+	// and (0), as Main_MiSTer's Neo Geo loader sends each part.
+	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	if (error.ok()) {
+		std::vector<std::uint16_t> request{0x54};
+		request.insert(request.end(), words.begin(), words.end());
+		error = shell_.Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline)
+{
+	if (!wide_) return {ErrorCode::core_mismatch, "the NEOGEO core's file port is not WIDE", "identity"};
+	MisterNeoGeoLoad load;
+	Error error = MisterNeoGeoPlan(container, &load);
+	if (!error.ok()) return error;
+	// Main_MiSTer holds the core in reset through the load, and the core
+	// latches its system type (bit 1, MVS) there.
+	status_ = load.mvs ? 0x2 : 0;
+	error = Status(true, deadline);
+	// neogeo_romset_tx: a first record with only cd_en (off), the parts, then
+	// the cartridge's configuration.
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(0), deadline);
+	constexpr std::size_t kStep = 4096;
+	std::vector<std::uint16_t> words;
+	for (const MisterNeoGeoSection& section : load.sections) {
+		if (!error.ok()) break;
+		error = shell_.Exchange(kFileIoTarget, {0x55, section.index}, nullptr, deadline);
+		if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+		// The LO ROM takes a byte a word, so half a step's bytes.
+		const std::size_t step = section.kind == MisterNeoGeoKind::bytes ? kStep / 2 : kStep;
+		for (std::size_t at = 0; error.ok() && at < section.padded; at += step) {
+			MisterNeoGeoWords(container, section, at, std::min(step, section.padded - at), &words);
+			words.insert(words.begin(), 0x54);
+			error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+		}
+		// End the download even after a failed word, so the core leaves it.
+		const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+		if (error.ok()) error = ended;
+	}
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(load.config), deadline);
+	// The core runs once the load is whole, as after neogeo_romset_tx.
+	if (error.ok()) error = Status(false, deadline);
+	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t> memcard, std::uint64_t deadline)
+{
+	StopDisc();
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!CaseEqual(MisterCoreName(config_), "PSX"))
+		return {ErrorCode::unsupported_interface, "MiSTer core is not the PSX core", "request"};
+	if (!media) return {ErrorCode::invalid_request, "PSX launch requires a raw disc", "request"};
+	psx_.reset(new MisterPsxDisc(shell_, wide_, std::move(media), std::move(memcard)));
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_psx.disc", "info",
+		{DiagnosticString("game_id", psx_->game_id()),
+		 DiagnosticString("region", std::to_string(unsigned(psx_->region())))});
+	const Error error = psx_->Mount(bios, deadline);
+	if (!error.ok()) {
+		psx_.reset();
+		return error;
+	}
+	poll_disc_.store(true);
+	disc_thread_ = std::thread(&De25MisterShellCoreDriver::RunDisc, this);
+	return {};
+}
+
+Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!psx_) return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
+	// PSX_MiSTer's menu mask: bit 10 a changed card, bit 12 a save in progress.
+	constexpr std::uint16_t kPending = 1u << 10, kSaving = 1u << 12;
+	Error error = StatusWord(1u << 13, deadline);
+	if (error.ok()) error = StatusWord(0, deadline);
+	for (int quiet = 0; error.ok() && quiet < 2;) {
+		std::vector<std::uint16_t> mask;
+		error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+		if (!error.ok()) break;
+		quiet = mask.size() > 1 && !(mask[1] & (kPending | kSaving)) ? quiet + 1 : 0;
+		// The core writes the card through the SD slot while it saves.
+		error = psx_->Poll(deadline);
+		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
+	}
+	if (error.ok()) *bytes = psx_->memcard();
 	return error;
 }
 

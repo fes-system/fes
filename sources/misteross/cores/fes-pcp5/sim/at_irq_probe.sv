@@ -2,7 +2,7 @@
 // original cascaded PICs. The host drives IRQ0/IRQ1 edges, the port 60h
 // keyboard byte and guest DDR.
 module at_irq_probe (
-    input wire clk, reset, cpu_reset, hold, irq0, irq1, manual, manual_intr, manual_ack,
+    input wire clk, reset, cpu_reset, hold, irq0, irq1, manual, manual_intr, manual_a20m, manual_ack,
     input wire [7:0] kbd_data,
     // peek: the newest copy of a line the program has stored to that a
     // write-back data cache has not yet written to DDR (peek_hit), else 0.
@@ -15,6 +15,9 @@ module at_irq_probe (
     // store_event: a CPU store completes, on the bus or (write-back) in its
     // resident line, at physical line store_line; store_on_bus: one is on the bus.
     output wire store_event, store_on_bus, write_back,
+    // early_load_event: the fast engine takes a load from the early channel;
+    // commit_event: the memory unit takes a store committed with no reply.
+    output wire early_load_event, commit_event,
     output wire [27:0] store_line,
     output wire [15:0] store_be,
     output wire [127:0] store_wdata,
@@ -31,6 +34,8 @@ module at_irq_probe (
     output wire operand_lock, operand_rmw_read, operand_store, bounded_fp_prepared, flat_packet_visible,
     output wire speculative_fp_candidate,
     output wire integer_busy,
+    output logic [31:0] flat_issues,        // packets that have left the fast engine's decode
+    output logic [31:0] split_pairs,        // of those, U alone of a head cut as a pair
     output wire high_clock,                 // built for the staged high-clock profile
     output wire string_busy,                // a REP MOVSD admission in the fast engine
     output wire mmio_valid, mmio_write,
@@ -87,7 +92,7 @@ module at_irq_probe (
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset,.hold,.flush,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
+        .clk,.reset,.cpu_reset,.hold,.flush,.pair_enable(1'b1),.a20m(manual_a20m),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
@@ -100,6 +105,9 @@ module at_irq_probe (
     assign flat_packet_visible=cpu.engine.front_visible;
     assign speculative_fp_candidate=cpu.engine.fast.fp_candidate;
     assign integer_busy=cpu.engine.integer_busy;
+    always_ff @(posedge clk) flat_issues <= reset ? 32'd0 : flat_issues + 32'(cpu.engine.flat_active && cpu.engine.flat_finish);
+    always_ff @(posedge clk) split_pairs <= reset ? 32'd0 : split_pairs +
+        32'(cpu.engine.fast.uv_finish && cpu.engine.fast.uv_pair && !cpu.engine.fast.integer_pipes.paired);
 `ifdef PCP5_HIGH_CLOCK
     assign high_clock=1'b1;
 `else
@@ -116,31 +124,38 @@ module at_irq_probe (
                                                  cpu.memory.ram.state==0);
     assign write_back=cpu.memory.ram.WRITE_BACK;
     assign store_event=cpu.memory.ram.store_pulse;
+    assign early_load_event=cpu.engine.fast.integer_pipes.early_good;
+    assign commit_event=cpu.memory.commit_done;
     assign store_on_bus=cpu.memory.ram.store_write;
-    assign store_line=cpu.memory.ram.bus_line;
+    assign store_line=28'(cpu.memory.ram.bus_line);
     assign store_be=cpu.memory.ram.bus_be;
     assign store_wdata=cpu.memory.ram.bus_wdata;
     // Write-through caches mark no line modified and hold no victims, so peek_hit stays 0.
     begin : write_back_peek
         localparam int SET_BITS = 13;           // the data cache's sets: 2^14 lines over two ways
+        localparam int RAM_LINE_BITS = 20;      // matches pcp5_at_memory.RAM_LINE_BITS
+        localparam int TAG = RAM_LINE_BITS - SET_BITS;
+        initial assert (RAM_LINE_BITS == cpu.memory.ram.LINE_BITS);
         wire [SET_BITS-1:0] peek_set = peek_line[SET_BITS-1:0];
-        wire [28-SET_BITS:0] peek_tag = {1'b1, peek_line[27:SET_BITS]};
+        wire [TAG:0] peek_tag = {1'b1, peek_line[RAM_LINE_BITS-1:SET_BITS]};
         always_comb begin
             peek_hit = 0; peek_data = '0;
-            for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
-                if (n < 32'(cpu.memory.ram.victim_count) &&
-                    cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line) begin
-                    peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+            if (peek_line[27:RAM_LINE_BITS] == '0) begin
+                for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
+                    if (n < 32'(cpu.memory.ram.victim_count) &&
+                        cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line[RAM_LINE_BITS-1:0]) begin
+                        peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+                    end
+                if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line[RAM_LINE_BITS-1:0]) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
                 end
-            if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
-            end
-            // A tag word is {use, modified, valid, tag}.
-            if (cpu.memory.ram.two_way.dcache.tags0[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
-            end
-            if (cpu.memory.ram.two_way.dcache.tags1[peek_set][29-SET_BITS:0] == {1'b1, peek_tag}) begin
-                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
+                // A tag word is {modified, valid, tag}.
+                if (cpu.memory.ram.two_way.dcache.tags0[peek_set][TAG+1:0] == {1'b1, peek_tag}) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
+                end
+                if (cpu.memory.ram.two_way.dcache.tags1[peek_set][TAG+1:0] == {1'b1, peek_tag}) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
+                end
             end
         end
     end

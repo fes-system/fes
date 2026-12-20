@@ -62,7 +62,7 @@ module cdi_standard_bench #(
     output wire [27:0] video,
     output wire [23:0] video_rgb,
     output wire video_de, video_hs, video_vs,
-    output wire signed [15:0] audio_sample, audio_right,
+    output wire signed [15:0] audio_left, audio_right,
     // Mute level for the audio serializer: any machine hold.
     output wire exec_reset,
     output wire ui_active, display_faulted, display_quiesced,

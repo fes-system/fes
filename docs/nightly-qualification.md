@@ -5,6 +5,33 @@ takes the event's main SHA after the full-tier plan and FPGA producer checks
 pass. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
+## Native family builds
+
+Pinned native family repositories ([ADR 0013](adr/0013-native-cores-in-family-repositories.md),
+[native core repositories](native-core-repos.md)) run their own full
+simulations on assembled trees (#669) and the farm builds their cores from
+those trees (#668).
+
+- `native-plan` runs `python3 scripts/native_core.py simulations`. It reads
+  each family's `fes/core.toml` at its pin in `config/cores.toml`
+  (`origin = "native"`). A plan failure leaves the families out of the
+  receipt, which holds their cells back.
+- `native-simulation (<simulation>, <target>)` needs `regression` and
+  `native-plan`. It runs only when the plan succeeds and the matrix is not
+  `[]`. Each job assembles the family at its pin
+  (`scripts/native_core.py assemble`) and runs the full target in the
+  assembled tree with the pinned Verilator from the regression.
+- `qualification` needs `regression`, `pcxt-com`, `native-plan` and
+  `native-simulation`. It passes the plan matrix as `NATIVE_MATRIX` into
+  `scripts.nightly_simulations --native-matrix`.
+- `report` treats a `native-plan` or `native-simulation` failure as a
+  nightly regression.
+
+No native family is pinned in `config/cores.toml` yet. Spectrum remains
+in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+`native-plan` writes `matrix=[]` and the `native-simulation` jobs are
+skipped.
+
 ## When a core is rebuilt
 
 Cores are applications on the FES OS (Deano, 2026-12-06). A cell's built
@@ -23,7 +50,7 @@ one of these holds (`scripts/core_ownership.py`):
   `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
-whose recipe comes from its row in [config/ports.toml](../config/ports.toml):
+whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
 the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
@@ -36,7 +63,7 @@ branch, exports the pinned commit without upstream `sys/`, and refuses a
 port whose committed `fes/licenses.json` is stale or fails the licence gate
 (`sources/misteross/scripts/port_licenses.py`). The nightly catalog takes a
 qualified port's row from the fork's `fes/port.toml` at the pin
-(`scripts/ports.py`), never from `official.toml`; main CI fetches and checks
+(`scripts/cores.py`), never from `official.toml`; main CI fetches and checks
 every pin when the registry changes.
 
 Shared RTL, generators and board infrastructure behave like a statically
@@ -204,6 +231,12 @@ have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
+An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.
+The registered DE10 pc386 checker boots a pinned FreeDOS disk to its prompt
+on the requested package and requires a verified restore before staging.
+The worker builds a private FogCast client from the recorded policy revision,
+checks that it accepts the exact package before claiming a kit, and records
+the client revision and digest with the smoke evidence.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
@@ -258,7 +291,7 @@ The kit test record is a JSON object with `"result": "PASS"`, the
 image under a version already kept, is refused. Then add
 `--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
 It publishes the newest three images of each platform (`de10-nano.linux`,
-`de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
+`de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
 `stage` verifies the feed against the pinned key through the certificate
@@ -292,15 +325,28 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-A `DE10` requirement expands to B then A. A `DE25` requirement expands to CBL then J8G (`D25`), each driven by the same serial-bound DE25 runner. For automatically expanded DE25 video cells, the shared HDMI switch selects the only eligible kit: with no J8G opt-in, switch on CBL (the default) means CBL only; selecting J8G with `FES_NIGHTLY_ALLOW_J8G_VIDEO=1` or `DE25_HDMI_SWITCH=J8G` means J8G only. The first variable accepts only unset, empty, `0`, or `1`; the second accepts only unset, empty, `CBL`, or `J8G`. Every DE25 cell is treated as a video cell unless its request explicitly sets `hil.video` to `false`; no-video cells retain the automatic CBL-then-J8G order. A DE25 cell explicitly naming `D25` or `TRWU8J8G` still selects J8G directly, while explicit `CBL` or `TRWU8CBL` requests still select CBL. Explicit `A` and `B` still name those kits. A digest-specific
+A `DE10` requirement expands to B then A. A `DE25` requirement uses
+`scripts/powerboat/de25_pool.py` to discover DE25 kits from
+`DE25_KIT_STATUS_DIR` (default `~/kit-status/de25-<SERIAL>-STATUS.md`) and choose
+capture order. Capture defaults to J8G (`TRWU8J8G`). An
+automatically expanded DE25 video cell runs on that capture kit and waits for
+it. Every DE25 cell is a video cell unless its request sets `hil.video` to
+`false`. A no-video cell prefers the kit without capture (CBL while capture
+is on J8G) and uses J8G when CBL is busy. `DE25_HDMI_SWITCH=J8G` still
+selects J8G. `DE25_HDMI_SWITCH=CBL` or `TRWU8CBL` selects CBL for video when
+capture has been moved there. The worker does not read
+`FES_NIGHTLY_ALLOW_J8G_VIDEO`. A DE25 cell explicitly naming `D25` or
+`TRWU8J8G` selects J8G directly, and an explicit `CBL` or `TRWU8CBL` request
+selects CBL. Explicit `A` and `B` still name those kits. A digest-specific
 run directory retains the raw kit evidence and verified sealed package for
 retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
 change the wait (`0` disables waiting) and `FES_NIGHTLY_KIT_POLL_SECONDS` to
 change the interval; progress is logged to stderr. A timeout still fails the
-nightly attempt with `designated kits unavailable`. Reinstall
-`nightly-kit-worker.py` under Powerboat's
-`~/.local/share/fes-qualification/bin/` for source changes to take effect.
+nightly attempt with `designated kits unavailable`. The launcher loads worker
+and adapter changes from the requested main or policy revision for each run.
+Only launcher changes require reinstalling `nightly-kit-launch.py` at the SSH
+entry point; preserve Powerboat's site-specific configuration when doing so.
 Two failed attempts hold the candidate for investigation.
 
 For the configured DE10 MENU and ZX81 development release, place the checked

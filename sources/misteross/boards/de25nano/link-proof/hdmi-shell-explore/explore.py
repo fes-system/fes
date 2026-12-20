@@ -44,9 +44,11 @@ def sha(data: bytes) -> str:
 
 
 def run(cmd: list[str], cwd: Path, log_path: Path) -> None:
+    from scripts.qsys_java import launch
+    cmd, env = launch(cmd)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w") as handle:
-        proc = subprocess.run(cmd, cwd=cwd, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT, check=False)
     if proc.returncode:
         tail = log_path.read_text(errors="replace").splitlines()[-40:]
         raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(cmd)}\nLog tail:\n" + "\n".join(tail))
@@ -215,6 +217,7 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
     if ddr_bridge:
         shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
         shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
+        shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_menu_audio_fifo.v", local / "fes_menu_audio_fifo.v")
         if realcore_shell:
             shell_path = local / "shell.v"
             shell_old = "else if (opcode == 8'd2 && (state != FROZEN || (argument != PERSONA_A && argument != PERSONA_B)))"
@@ -227,6 +230,10 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
             shutil.copyfile(SHELL_RTL / "personas_realcore.v", local / "personas_realcore.v")
             shutil.copyfile(SHELL_RTL / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
             shutil.copyfile(SHELL_RTL / "persona_idle_b2.sdc", local / "persona_idle_b2.sdc")
+            shutil.copyfile(BOARD / "mister_shell/machine_pll.ip", local / "machine_pll.ip")
+            shutil.copyfile(BOARD / "shared-rtl/fes_de25_machine_audio.v", local / "fes_de25_machine_audio.v")
+            shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_output.v", local / "fes_audio_output.v")
+            shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_i2s.v", local / "fes_audio_i2s.v")
             if persona_entity == "hdmi_pr_persona_idle":
                 persona_entity = "hdmi_pr_realcore_slot_idle"
         else:
@@ -284,6 +291,8 @@ add_interface fes_pr_bridge_freeze conduit end
 set_interface_property fes_pr_bridge_freeze EXPORT_OF fes_pr_bridge.pr_freeze
 add_interface fes_pr_bridge_slot conduit end
 set_interface_property fes_pr_bridge_slot EXPORT_OF fes_pr_bridge.slot
+add_interface fes_pr_bridge_menu_audio conduit end
+set_interface_property fes_pr_bridge_menu_audio EXPORT_OF fes_pr_bridge.menu_audio
 """
         top_exports += """add_connection subsys_periph.fes_win_mem subsys_hps.f2sdram_adapter_axi4_sub
 set_connection_parameter_value subsys_periph.fes_win_mem/subsys_hps.f2sdram_adapter_axi4_sub baseAddress 0x0
@@ -292,6 +301,8 @@ add_interface fes_pr_bridge_freeze conduit end
 set_interface_property fes_pr_bridge_freeze EXPORT_OF subsys_periph.fes_pr_bridge_freeze
 add_interface fes_pr_bridge_slot conduit end
 set_interface_property fes_pr_bridge_slot EXPORT_OF subsys_periph.fes_pr_bridge_slot
+add_interface fes_pr_bridge_menu_audio conduit end
+set_interface_property fes_pr_bridge_menu_audio EXPORT_OF subsys_periph.fes_pr_bridge_menu_audio
 """
     script = script.replace(periph_anchor, periph_insert + "\n" + periph_anchor)
     script = script.replace(top_anchor, top_exports + top_anchor)
@@ -311,6 +322,8 @@ wire [7:0]   slot_win_burstcount;
 wire         slot_win_read, slot_win_write, slot_win_waitrequest, slot_win_readdatavalid, slot_win_writeresponsevalid, slot_grant_valid;
 wire [127:0] slot_win_writedata, slot_win_readdata;
 wire [15:0]  slot_win_byteenable;
+wire [15:0]  pr_menu_audio_left, pr_menu_audio_right;
+wire         pr_menu_audio_active, pr_menu_audio_pop;
 """
         ddr_soc_ports = """.fes_pr_bridge_freeze_frozen(pr_frozen),
 .fes_pr_bridge_slot_slot_gpo(slot_gpo), .fes_pr_bridge_slot_slot_gpi(slot_gpi),
@@ -320,6 +333,8 @@ wire [15:0]  slot_win_byteenable;
 .fes_pr_bridge_slot_slot_win_waitrequest(slot_win_waitrequest), .fes_pr_bridge_slot_slot_win_readdata(slot_win_readdata),
 .fes_pr_bridge_slot_slot_win_readdatavalid(slot_win_readdatavalid), .fes_pr_bridge_slot_slot_win_writeresponsevalid(slot_win_writeresponsevalid),
 .fes_pr_bridge_slot_slot_grant_valid(slot_grant_valid),
+.fes_pr_bridge_menu_audio_menu_audio_left(pr_menu_audio_left), .fes_pr_bridge_menu_audio_menu_audio_right(pr_menu_audio_right),
+.fes_pr_bridge_menu_audio_menu_audio_active(pr_menu_audio_active), .fes_pr_bridge_menu_audio_menu_audio_pop(pr_menu_audio_pop),
 """
     top = top.replace(top_qsys_anchor, f"""wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
 wire [7:0] pr_address;
@@ -336,6 +351,10 @@ wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_
         parts = [f".{k}({v})" for k, v in persona_params.items()]
         param_str = "#(" + ", ".join(parts) + ") "
     if realcore_shell:
+        for pin in ("HDMI_MCLK", "HDMI_SCLK", "HDMI_LRCLK", "HDMI_I2S"):
+            if top.count(f".{pin}({pin})") != 1:
+                raise RuntimeError(f"unexpected {pin} port anchor in golden_top.v")
+            top = top.replace(f".{pin}({pin})", f".{pin}()", 1)
         vid_anchor = ".video_rgb(scanout_rgb), .video_de(scanout_de), .video_hs(scanout_hs), .video_vs(scanout_vs),"
         if top.count(vid_anchor) != 1:
             raise RuntimeError("unexpected fes_video_inst video port anchor in golden_top.v")
@@ -348,7 +367,7 @@ wire slot_req, slot_rsp_valid, slot_pixel_reset_n, slot_video_active;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
 wire [27:0] slot_video;
-wire [15:0] slot_audio_sample, mux_latched_audio;
+wire [15:0] slot_audio_sample, mux_latched_audio_left, mux_latched_audio_right;
 wire [127:0] slot_core_req, pr_latched_core_rsp;
 fes_hdmi_pr_shell_bus pr_bus_inst (
     .clk(system_clk_100_internal),
@@ -356,7 +375,7 @@ fes_hdmi_pr_shell_bus pr_bus_inst (
     .pr_req(pr_req), .pr_address(pr_address), .pr_static_count(pr_static_count),
     .pr_rsp_valid(pr_rsp_valid), .pr_rsp_data(pr_rsp_data),
     .slot_req(slot_req), .slot_address(slot_address), .slot_core_req(slot_core_req),
-    .slot_rsp_valid(slot_rsp_valid), .slot_rsp_data(slot_rsp_data), .slot_core_rsp({{4{{pr_static_count ^ {{16'd0, mux_latched_audio}}}}}}),
+    .slot_rsp_valid(slot_rsp_valid), .slot_rsp_data(slot_rsp_data), .slot_core_rsp({{4{{pr_static_count ^ {{16'd0, mux_latched_audio_left ^ mux_latched_audio_right}}}}}}),
     .latched_core_rsp(pr_latched_core_rsp)
 );
 fes_hdmi_pr_video_mux pr_video_mux_inst (
@@ -371,12 +390,31 @@ fes_hdmi_pr_video_mux pr_video_mux_inst (
     .slot_video(slot_video),
     .slot_video_active(slot_video_active),
     .slot_audio_sample(slot_audio_sample),
+    .menu_audio_left(pr_menu_audio_left),
+    .menu_audio_right(pr_menu_audio_right),
+    .menu_audio_active(pr_menu_audio_active),
+    .audio_lrclk(pr_audio_lrclk),
     .slot_pixel_reset_n(slot_pixel_reset_n),
     .out_rgb(muxed_rgb),
     .out_de(muxed_de),
     .out_hs(muxed_hs),
     .out_vs(muxed_vs),
-    .latched_audio(mux_latched_audio)
+    .latched_audio_left(mux_latched_audio_left),
+    .latched_audio_right(mux_latched_audio_right),
+    .menu_audio_pop(pr_menu_audio_pop)
+);
+wire pr_audio_clk, pr_audio_pll_locked, pr_audio_lrclk;
+assign HDMI_LRCLK = pr_audio_lrclk;
+machine_pll fes_machine_pll (
+    .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(), .outclk_1(pr_audio_clk),
+    .locked(pr_audio_pll_locked)
+);
+fes_de25_machine_audio fes_audio_inst (
+    .source_clk(system_clk_100_internal), .audio_clk(pr_audio_clk), .locked(pr_audio_pll_locked),
+    .hold(pr_frozen && !pr_menu_audio_active), .fault(scanout_clock_fault),
+    .left_sample(mux_latched_audio_left), .right_sample(mux_latched_audio_right),
+    .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+    .HDMI_LRCLK(pr_audio_lrclk), .HDMI_I2S(HDMI_I2S)
 );
 {persona_entity} {param_str}slot_inst (
     .clk(system_clk_100_internal),
@@ -408,6 +446,7 @@ endmodule
 """
     elif ddr_bridge:
         slot_inst_rtl = f"""
+assign pr_menu_audio_pop = 1'b0;
 wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
@@ -476,8 +515,16 @@ endmodule
     # Update golden_top.qsf
     qsf = (project / "golden_top.qsf").read_text()
     if ddr_bridge and realcore_shell:
+        if (not re.search(r"set_location_assignment\s+PIN_V16\s+-to\s+CLOCK1_50\s*$", qsf, re.M) or
+                not re.search(r'set_instance_assignment -name IO_STANDARD "3\.3-V LVCMOS" -to CLOCK1_50\s*$', qsf, re.M)):
+            raise RuntimeError("GHRD CLOCK1_50 pin assignment missing or changed")
         extra_files = (
+            'set_global_assignment -name IP_FILE fes_link/machine_pll.ip\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_machine_audio.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_output.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_i2s.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_menu_audio_fifo.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/pr_video_mux.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_realcore.v\n'
             'set_global_assignment -name SDC_FILE fes_link/clocks_b2_static.sdc\n'
@@ -485,6 +532,7 @@ endmodule
     elif ddr_bridge:
         extra_files = (
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_menu_audio_fifo.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_ddr.v\n'
         )
     else:
@@ -1057,364 +1105,18 @@ def cmd_stage_b1(args):
     print(md_text)
 
 
-def stage_zx81_sources(project: Path, output: Path) -> str:
-    """Assemble ZX81 openROM and copy derived DE25 ZX81 RTL into project/fes_zx81/."""
-    dst = project / "fes_zx81"
-    dst.mkdir(parents=True, exist_ok=True)
-    fw = load(BOARD / "zx81/firmware.py", "explore_zx81_fw")
-    zx81_bld = load(BOARD / "zx81/build.py", "explore_zx81_build")
-    fw_sources = {name: (ROOT / name).read_bytes() for name in fw.INPUTS}
-    fw_files, _ = fw.generate(fw_sources, output / "firmware_zx81", model="zx81")
-    for fname, data in fw_files.items():
-        (dst / fname).write_bytes(data)
-        if fname == "zx8x.mif":
-            (project / "zx8x.mif").write_bytes(data)
+_staging_module = None
 
-    for rel in (
-        BOARD / "shared-rtl/fes_zx81_core.v",
-        BOARD / "shared-rtl/fes_computer_mailbox.v",
-        BOARD / "shared-rtl/zx81_machine.sv",
-        BOARD / "shared-rtl/zx81_machine_clock.v",
-        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_keyboard.v",
-        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_model.vh",
-        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_bus_pack.vh",
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        BOARD / "zx81-hps/generated/fes_de25_computer.vh",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
-    ):
-        shutil.copyfile(rel, dst / rel.name)
+def _persona_staging():
+    global _staging_module
+    if _staging_module is None:
+        _staging_module = load(HERE / "persona_staging.py", "de25_hdmi_pr_persona_staging")
+    return _staging_module
 
-    shutil.copyfile(BOARD / "zx81-hps/tape_store.v", dst / "zx81_tape_store.v")
-    dpram_derived, _ = zx81_bld.retarget_ram((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_dpram.v").read_bytes())
-    (dst / "zx81_dpram.v").write_bytes(dpram_derived)
-    video_derived, _ = zx81_bld.retarget_video((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_video_720p.v").read_bytes())
-    (dst / "zx81_video_720p.v").write_bytes(video_derived)
-    shutil.copyfile(SHELL_RTL / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
-
-    qsf_lines = [
-        'set_global_assignment -name SEARCH_PATH fes_zx81',
-        'set_global_assignment -name MIF_FILE fes_zx81/zx8x.mif',
-        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
-    ]
-    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
-        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')
-    for v in (
-        "zx81_machine_clock.v", "zx81_keyboard.v",
-        "zx81_tape_store.v", "zx81_dpram.v", "zx81_video_720p.v",
-        "fes_zx81_core.v", "persona_zx81_wrapper.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_zx81/{v}')
-    return "\n".join(qsf_lines) + "\n"
-
-
-def stage_486sx_sources(project: Path, output: Path) -> str:
-    """Elaborate DE25 486SX pc386_system at 100 MHz via locked Yosys SEAL and stage into project/fes_486sx/."""
-    from fractions import Fraction
-    import math
-
-    misteross_root = ROOT / "sources/misteross"
-    if str(misteross_root) not in sys.path:
-        sys.path.insert(0, str(misteross_root))
-    from scripts import pc386_quartus as sealer
-    from scripts import yosys_netlist
-    from scripts import fit_i386_device as fit
-
-    rom_hex = misteross_root / sealer.ROM_HEX
-    if not rom_hex.is_file():
-        subprocess.run([sys.executable, "scripts/build_pc386_firmware.py", "--download"],
-                       cwd=misteross_root, check=True)
-    sealer.check_rom(misteross_root)
-
-    cache_root = os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
-    if not cache_root:
-        raise RuntimeError("stage-b2 requires FES_TOOLCHAIN_CACHE_ROOT for locked pc386 Yosys")
-    yosys = yosys_netlist.authenticate(
-        misteross_root, cache_root=Path(cache_root), gpu_router="OFF", lock=sealer.LOCK
-    )
-
-    pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
-    derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
-    sources = {path: (ROOT / path).read_bytes() for path in pc386_bld.SOURCES}
-    machine_files, _, _ = pc386_bld.elaboration(sources, model="486sx")
-
-    clk_hz = Fraction(100_000_000)
-    params_100mhz = {}
-    for name, rate in {**sealer.GUEST_RATES, **pc386_bld.VBE_RATES}.items():
-        ratio = Fraction(48_000) / clk_hz if name == "AUDIO" else rate / clk_hz
-        if ratio.numerator >= 2**31 or ratio.denominator >= 2**31:
-            raise ValueError(f"{name} does not fit pc386_system integer parameters at 100 MHz")
-        params_100mhz[f"{name}_N"] = ratio.numerator
-        params_100mhz[f"{name}_D"] = ratio.denominator
-    params_100mhz["ATA_RESET_CLOCKS"] = math.ceil(sealer.ATA_RESET_SECONDS * clk_hz)
-    params_100mhz["I486"] = pc386_bld.I486
-    params_100mhz["VBE"] = pc386_bld.VBE
-    params_100mhz["NATIVE_CAPTURE"] = 1
-    pcm_ratio = Fraction(48_000) / clk_hz
-    params_100mhz["CAPTURE_AUDIO_N"] = pcm_ratio.numerator
-    params_100mhz["CAPTURE_AUDIO_D"] = pcm_ratio.denominator
-
-    work = output / "yosys-486sx-work"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
-    by_name = {Path(p).name: p for p in sealer.MACHINE_SOURCES}
-    swap = {}
-    added = []
-    for name, data in machine_files.items():
-        (work / name).write_bytes(data)
-        if name in by_name:
-            swap[by_name[name]] = str(work / name)
-        else:
-            added.append(str(work / name))
-    drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in machine_files else set()
-    machine_srcs = tuple(swap.get(p, p) for p in sealer.MACHINE_SOURCES if p not in drop) + tuple(added)
-    netlist = work / "pc386_system.v"
-    includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
-    prog = yosys_netlist.program(
-        yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine_srcs,
-        includes=includes, parameters=params_100mhz, netlist=netlist.as_posix(),
-    )
-    yosys_netlist.run(yosys.path, prog, cwd=misteross_root, program_file=work / "machine.ys", log=work / "yosys.log")
-    if "implicitly declared" in (work / "yosys.log").read_text(errors="replace"):
-        raise RuntimeError("pc386 Yosys reported implicit declarations")
-    net_txt, _ = fit.retarget_ram_attribute(netlist.read_bytes().decode())
-    net_txt, _ = fit.drop_duplicate_attributes(net_txt)
-
-    dst = project / "fes_486sx"
-    dst.mkdir(parents=True, exist_ok=True)
-    (dst / "pc386_system.v").write_bytes(net_txt.encode())
-    guard_derived, _ = derive.retarget_window_guard(
-        (misteross_root / "cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
-    )
-    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
-    for src_path in (
-        BOARD / "pc386/fes_de25_hps_window.v",
-        BOARD / "pc386/fes_de25_window_arbiter.v",
-        BOARD / "pc386/fes_de25_window_unpack.v",
-        BOARD / "pc386/generated/fes_de25_hps_window.vh",
-        misteross_root / "cores/fes-common/generated/fes_application.vh",
-        SHELL_RTL / "persona_486sx_wrapper.v",
-        SHELL_RTL / "persona_486sx_b2.sdc",
-    ):
-        shutil.copyfile(src_path, dst / src_path.name)
-
-    qsf_lines = ['set_global_assignment -name SEARCH_PATH fes_486sx']
-    for v in (
-        "pc386_system.v",
-        "fes_hps_ddr_guard.v",
-        "fes_de25_hps_window.v",
-        "fes_de25_window_arbiter.v",
-        "fes_de25_window_unpack.v",
-        "persona_486sx_wrapper.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_486sx/{v}')
-    for sync_pat in (
-        "machine_presenter_sequence_sync[*]",
-        "machine_presenter_request_sync[*]",
-        "machine_presenter_loaded_sync[*]",
-        "machine_pixel_reset_sync[*]",
-    ):
-        qsf_lines.append(
-            f'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "slot_inst|system|{sync_pat}"'
-        )
-    qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|cpu_q16"')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_486sx/persona_486sx_b2.sdc')
-    return "\n".join(qsf_lines) + "\n"
-
-
-def stage_pong_sources(project: Path, output: Path) -> str:
-    """Stage Pong RTL + fes_gp + fes_gp_crossing into project/fes_pong/."""
-    dst = project / "fes_pong"
-    dst.mkdir(parents=True, exist_ok=True)
-    for rel in (
-        ROOT / "sources/misteross/cores/pong/rtl/pong_game.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_720p.v",
-        ROOT / "sources/misteross/cores/fes-pong/rtl/fes_gp.v",
-        ROOT / "sources/misteross/cores/fes-pong/generated/fes_gp.vh",
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        BOARD / "shared-rtl/fes_gp_crossing.v",
-        SHELL_RTL / "persona_pong_wrapper.v",
-        SHELL_RTL / "persona_pong_b2.sdc",
-    ):
-        shutil.copyfile(rel, dst / rel.name)
-
-    qsf_lines = [
-        'set_global_assignment -name SEARCH_PATH fes_pong',
-        'set_global_assignment -name SYSTEMVERILOG_FILE fes_pong/pong_game.sv',
-        'set_global_assignment -name SYSTEMVERILOG_FILE fes_pong/fes_gp.v',
-    ]
-    for v in (
-        "fes_video_720p.v",
-        "fes_gp_crossing.v",
-        "persona_pong_wrapper.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pong/{v}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_pong/persona_pong_b2.sdc')
-    return "\n".join(qsf_lines) + "\n"
-
-
-def stage_riscv_sources(project: Path, output: Path) -> str:
-    """Verify and stage FES RV32I RTL + padded M20K RAM init hex into project/fes_riscv/."""
-    fw_dir = ROOT / "sources/misteross/cores/fes-riscv/firmware"
-    subprocess.run([sys.executable, str(fw_dir / "assemble.py"), "--check"], cwd=fw_dir.parent, check=True)
-
-    dst = project / "fes_riscv"
-    dst.mkdir(parents=True, exist_ok=True)
-    for idx in range(4):
-        raw_lines = (fw_dir / f"firmware.lane{idx}.hex").read_text().splitlines()
-        if len(raw_lines) > 8192:
-            raise RuntimeError(f"RISC-V firmware lane {idx} exceeds 8192 bytes ({len(raw_lines)})")
-        padded = "\n".join([*raw_lines, *(["00"] * (8192 - len(raw_lines)))]) + "\n"
-        (dst / f"riscv_lane{idx}.hex").write_text(padded)
-        (project / f"riscv_lane{idx}.hex").write_text(padded)
-
-    lane_ram_src = (ROOT / "sources/misteross/cores/fes-riscv/rtl/fes_riscv_lane_ram.sv").read_text()
-    m10k_attr = '(* ram_style = "m10k_tdp" *)'
-    if lane_ram_src.count(m10k_attr) != 1:
-        raise RuntimeError("fes_riscv_lane_ram.sv ram_style contract changed")
-    (dst / "fes_riscv_lane_ram.sv").write_text(lane_ram_src.replace(m10k_attr, '(* ramstyle = "M20K" *)'))
-
-    for rel in (
-        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_alu.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_csr.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_cpu.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_720p.v",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_application_gp.v",
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_application.vh",
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        ROOT / "sources/misteross/cores/fes-riscv/rtl/fes_riscv_system.sv",
-        BOARD / "shared-rtl/fes_gp_crossing.v",
-        SHELL_RTL / "persona_riscv_wrapper.v",
-        SHELL_RTL / "persona_riscv_b2.sdc",
-    ):
-        shutil.copyfile(rel, dst / rel.name)
-
-    qsf_lines = ['set_global_assignment -name SEARCH_PATH fes_riscv']
-    for sv in (
-        "fes_rv32_alu.sv",
-        "fes_rv32_csr.sv",
-        "fes_rv32_cpu.sv",
-        "fes_riscv_lane_ram.sv",
-        "fes_riscv_system.sv",
-        "fes_application_gp.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_riscv/{sv}')
-    for v in (
-        "fes_video_720p.v",
-        "fes_gp_crossing.v",
-        "persona_riscv_wrapper.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_riscv/{v}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_riscv/persona_riscv_b2.sdc')
-    return "\n".join(qsf_lines) + "\n"
-
-
-def retarget_spectrum_ula_100mhz(source: bytes) -> bytes:
-    """Retarget ZX Spectrum 48K ULA from 52.224 MHz to exact 3.5 MHz on 100 MHz clk."""
-    replacements = (
-        (b"    localparam integer PHASE_ADD = (MODEL == 1 || MODEL == 2) ? 11823 : 875;\n",
-         b"    localparam integer PHASE_ADD = 7;\n", 1),
-        (b"    localparam integer PHASE_MOD = (MODEL == 1 || MODEL == 2) ? 174080 : 13056;\n",
-         b"    localparam integer PHASE_MOD = 200;\n", 1),
-        (b"    reg [3:0] since_p = 4'd0;\n",
-         b"    reg [4:0] since_p = 5'd0;\n", 1),
-        (b"    wire slot_end = fast ? since_p == 4'd4 : wrap;\n",
-         b"    wire slot_end = fast ? since_p == 5'd4 : wrap;\n", 1),
-        (b"            since_p <= 4'd0;\n",
-         b"            since_p <= 5'd0;\n", 2),
-        (b"                if (since_p == (fast ? 4'd2 : 4'd6)) tick_n <= 1'b1;\n",
-         b"                if (since_p == (fast ? 5'd2 : 5'd14)) tick_n <= 1'b1;\n", 1),
-        (b"                if (since_p != 4'd15) since_p <= since_p + 4'd1;\n",
-         b"                if (since_p != 5'd31) since_p <= since_p + 5'd1;\n", 1),
-        (b"            end else if (since_p == 4'd2 && attr_due) begin\n",
-         b"            end else if (since_p == 5'd2 && attr_due) begin\n", 1),
-    )
-    out = source
-    for before, after, count in replacements:
-        if out.count(before) != count:
-            raise ValueError(f"spectrum_ula 100 MHz retarget contract changed near {before!r}")
-        out = out.replace(before, after)
-    return out
-
-
-def stage_spectrum_sources(project: Path, output: Path) -> str:
-    """Stage derived ZX Spectrum 48K RTL (100 MHz ULA + M20K tape/video) into project/fes_spectrum/."""
-    del output
-    dst = project / "fes_spectrum"
-    dst.mkdir(parents=True, exist_ok=True)
-    spec_derive = load(BOARD / "spectrum/derive.py", "explore_spectrum_derive")
-    spec_rtl = ROOT / "sources/misteross/cores/fes-spectrum/rtl"
-
-    for name in ("spectrum_machine.sv",):
-        derived, _ = spec_derive.retarget_machine((spec_rtl / name).read_bytes())
-        (dst / name).write_bytes(derived)
-    for name in ("spectrum_ram.v", "spectrum_video.v", "spectrum_tape.v"):
-        derived, _ = spec_derive.retarget_ram(name, (spec_rtl / name).read_bytes())
-        (dst / name).write_bytes(derived)
-    (dst / "spectrum_ula.sv").write_bytes(retarget_spectrum_ula_100mhz((spec_rtl / "spectrum_ula.sv").read_bytes()))
-
-    for rel in (
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
-        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
-        ROOT / "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v",
-        BOARD / "shared-rtl/fes_computer_mailbox.v",
-        BOARD / "shared-rtl/fes_firmware_upload.v",
-        BOARD / "shared-rtl/fes_spectrum_firmware_rom.v",
-        spec_rtl / "spectrum_bus.vh",
-        spec_rtl / "spectrum_model.vh",
-        spec_rtl / "spectrum_contention.sv",
-        spec_rtl / "spectrum_snapshot.v",
-        spec_rtl / "spectrum_beta.sv",
-        spec_rtl / "spectrum_fdd.sv",
-        spec_rtl / "spectrum_upd765.sv",
-        spec_rtl / "spectrum_keyboard.v",
-        spec_rtl / "spectrum_audio.v",
-        SHELL_RTL / "spectrum_pr_tape_store.v",
-        SHELL_RTL / "persona_spectrum_wrapper.v",
-        SHELL_RTL / "persona_spectrum_b2.sdc",
-    ):
-        shutil.copyfile(rel, dst / rel.name)
-
-    qsf_lines = [
-        'set_global_assignment -name SEARCH_PATH fes_spectrum',
-        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
-    ]
-    for sv in (
-        "fes_z80_alu.sv",
-        "fes_z80_engine.sv",
-        "fes_z80_bus.sv",
-        "fes_z80_nmos.sv",
-        "spectrum_contention.sv",
-        "spectrum_ula.sv",
-        "spectrum_beta.sv",
-        "spectrum_fdd.sv",
-        "spectrum_upd765.sv",
-        "spectrum_machine.sv",
-        "fes_computer_mailbox.v",
-        "fes_firmware_upload.v",
-        "fes_spectrum_firmware_rom.v",
-        "spectrum_ram.v",
-        "spectrum_tape.v",
-        "spectrum_snapshot.v",
-        "spectrum_keyboard.v",
-        "spectrum_audio.v",
-        "spectrum_video.v",
-        "zonx_ay.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_spectrum/{sv}')
-    for v in (
-        "spectrum_pr_tape_store.v",
-        "persona_spectrum_wrapper.v",
-    ):
-        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_spectrum/{v}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_spectrum/persona_spectrum_b2.sdc')
-    return "\n".join(qsf_lines) + "\n"
+def __getattr__(name):
+    if name.startswith("stage_") or name.startswith("retarget_"):
+        return getattr(_persona_staging(), name)
+    raise AttributeError(name)
 
 
 def cmd_stage_b2(args):
@@ -1431,15 +1133,18 @@ def cmd_stage_b2(args):
         output, vendor, tools, ddr_bridge=True, realcore_shell=True
     )
 
-    zx81_qsf = stage_zx81_sources(project, output)
-    sx486_qsf = stage_486sx_sources(project, output)
-    pong_qsf = stage_pong_sources(project, output)
-    riscv_qsf = stage_riscv_sources(project, output)
-    spectrum_qsf = stage_spectrum_sources(project, output)
+    zx81_qsf = _persona_staging().stage_zx81_sources(project, output)
+    sx486_qsf = _persona_staging().stage_486sx_sources(project, output)
+    pong_qsf = _persona_staging().stage_pong_sources(project, output)
+    riscv_qsf = _persona_staging().stage_riscv_sources(project, output)
+    spectrum_qsf = _persona_staging().stage_spectrum_sources(project, output)
+    c64_qsf = _persona_staging().stage_c64_sources(project, output)
+    pcxt_qsf = _persona_staging().stage_pcxt_sources(project, output)
+    atari_st_qsf = _persona_staging().stage_atari_st_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2", "persona_atari_st_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1488,6 +1193,27 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + spectrum_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_spectrum -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_c64_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + c64_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_c64 -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_pcxt_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + pcxt_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pcxt -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_atari_st_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + atari_st_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_atari_st -to slot_inst\n' +
         sdc_lines
     )
 
@@ -1568,6 +1294,9 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_pong_b2.slot0.rbf",
         "persona_riscv_b2.slot0.rbf",
         "persona_spectrum_b2.slot0.rbf",
+        "persona_c64_b2.slot0.rbf",
+        "persona_pcxt_b2.slot0.rbf",
+        "persona_atari_st_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
         if not req.is_file():

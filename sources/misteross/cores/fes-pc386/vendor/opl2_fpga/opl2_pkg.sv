@@ -69,7 +69,7 @@ package opl2_pkg;
     localparam REG_MULT_WIDTH = 4;
     localparam REG_FNUM_WIDTH = 10;
     localparam REG_BLOCK_WIDTH = 3;
-    localparam REG_WS_WIDTH = 2;
+    localparam REG_WS_WIDTH = 3;
     localparam REG_ENV_WIDTH = 4;
     localparam REG_TL_WIDTH = 6;
     localparam REG_KSL_WIDTH = 2;
@@ -88,11 +88,14 @@ package opl2_pkg;
     localparam AM_VAL_WIDTH = TREMOLO_INDEX_WIDTH - 8;
     localparam KSL_ADD_WIDTH = 8;
 
-    localparam NUM_BANKS = 1;
+    localparam NUM_BANKS = 2;
     localparam NUM_OPERATORS_PER_BANK = 18;
     localparam NUM_CHANNELS_PER_BANK = 9;
-    localparam BANK_NUM_WIDTH = $clog2(NUM_BANKS);
-    localparam OP_NUM_WIDTH = $clog2(NUM_OPERATORS_PER_BANK);
+    localparam NUM_OPERATORS = NUM_BANKS * NUM_OPERATORS_PER_BANK;
+    localparam NUM_CHANNELS = NUM_BANKS * NUM_CHANNELS_PER_BANK;
+    localparam BANK_NUM_WIDTH = 1;
+    localparam OP_NUM_WIDTH = $clog2(NUM_OPERATORS);
+    localparam CH_NUM_WIDTH = $clog2(NUM_CHANNELS);
 
     localparam TIMER1_TICK_INTERVAL = 80e-6;  // in seconds
     localparam TIMER2_TICK_INTERVAL = 320e-6; // in seconds
@@ -108,13 +111,14 @@ package opl2_pkg;
 
     typedef struct packed {
         logic valid;
+        logic bank;
         logic [REG_FILE_DATA_WIDTH-1:0] address;
         logic [REG_FILE_DATA_WIDTH-1:0] data;
     } opl2_reg_wr_t;
 
     typedef struct packed {
         logic valid;
-        logic [$clog2(NUM_OPERATORS_PER_BANK)-1:0] op_num;
+        logic [OP_NUM_WIDTH-1:0] op_num;
         logic signed [OP_OUT_WIDTH-1:0] op_out;
     } operator_out_t;
 endpackage

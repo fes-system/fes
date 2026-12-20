@@ -26,11 +26,10 @@ from boards.de25nano.package.export_core_package import (
     _is_read_only, _publish_no_replace, _snapshot_regular, _write_sealed,
     build_identity, encode_build_record, source_input_closure,
 )
-from boards.de25nano.pc386 import build as pc386_build
 from boards.de25nano.producers import build_menu_package as common
-from boards.de25nano.producers import build_zx81_package as zx81_pkg
-from boards.de25nano.zx81 import firmware as zx81_firmware
-from scripts import pc386_quartus
+from boards.de25nano.producers.hdmi_pr_shell_personas import (
+    PERSONA_ORDER, PERSONAS, PERSONA_SHELL_FILES, PERSONA_ONLY_PATHS, persona_source_roots,
+)
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.quartus_tools import quartus_lease
 from scripts.input_identity import with_identities
@@ -41,6 +40,14 @@ ABI = 'cores/fes-common/generated/fes_computer.vh'
 SHELL_DIR = 'boards/de25nano/hdmi_pr_shell'
 EXPLORE_SCRIPT = 'boards/de25nano/link-proof/hdmi-shell-explore/explore.py'
 CONTRACT = 'de25-hdmi-pr-shell-v1'
+# manifest.json schema version. Format 2 derives control_build_id from the
+# static shell identity (manifest `static_shell`), not from the full build_id.
+BUNDLE_FORMAT = 2
+STATIC_SHELL_FORMAT = 1
+STATIC_SHELL_KIND = 'de25-hdmi-pr-static-shell'
+CONTROL_DOMAIN = b'fes-de25-hdmi-pr-static-control-v1'
+VENDOR_LOCK = 'boards/de25nano/hps/vendor.lock.toml'
+QUARTUS_LOCK = 'boards/de25nano/quartus.lock'
 PROGRAMMING_PROFILE = 'de25-linux-computer-v1'
 DEVICE = 'A5EB013BB23BE4SCS'
 REVIEWED_PLACEMENT = 'X2 Y5 X100 Y49'
@@ -71,45 +78,60 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv', 'spectrum')
-PERSONAS = {
-    'idle': {
-        'hardware_id': 0xc0030001,
-        'core_id': 'fes.menu',
-        'revision': 'persona_idle_b2',
-        'entity': 'hdmi_pr_realcore_slot_idle',
-    },
-    'zx81': {
-        'hardware_id': 0xc0030002,
-        'core_id': 'fes.zx81',
-        'revision': 'persona_zx81_b2',
-        'entity': 'hdmi_pr_realcore_slot_zx81',
-    },
-    '486sx': {
-        'hardware_id': 0xc0030003,
-        'core_id': 'fes.pc386',
-        'revision': 'persona_486sx_b2',
-        'entity': 'hdmi_pr_realcore_slot_486sx',
-    },
-    'pong': {
-        'hardware_id': 0xc0030004,
-        'core_id': 'fes.pong',
-        'revision': 'persona_pong_b2',
-        'entity': 'hdmi_pr_realcore_slot_pong',
-    },
-    'riscv': {
-        'hardware_id': 0xc0030005,
-        'core_id': 'fes.riscv',
-        'revision': 'persona_riscv_b2',
-        'entity': 'hdmi_pr_realcore_slot_riscv',
-    },
-    'spectrum': {
-        'hardware_id': 0xc0030006,
-        'core_id': 'fes.spectrum',
-        'revision': 'persona_spectrum_b2',
-        'entity': 'hdmi_pr_realcore_slot_spectrum',
-    },
-}
+# Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
+# personas are selected. SHELL_DIR also holds files only persona revisions
+# stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
+# file under these roots, including one added later, counts as static.
+STATIC_SOURCE_ROOTS = (
+    RECIPE,
+    ABI,
+    SHELL_DIR,
+    EXPLORE_SCRIPT,
+    'boards/de25nano/build.py',
+    QUARTUS_LOCK,
+    'boards/de25nano/link-proof/fpga/shell.v',
+    'boards/de25nano/link-proof/fpga/fes_de25_pr_control_hw.tcl',
+    'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
+    'boards/de25nano/link-proof/clocks.sdc',
+    'boards/de25nano/mister_shell/machine_pll.ip',
+    'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
+    'cores/fes-common/rtl/fes_audio_output.v',
+    'cores/fes-common/rtl/fes_audio_i2s.v',
+    'cores/fes-common/rtl/fes_menu_audio_fifo.v',
+    'boards/de25nano/scanout',
+    'boards/de25nano/hps',
+    'boards/de25nano/package/core_package.py',
+    'boards/de25nano/package/export_core_package.py',
+    'boards/de25nano/producers/build_menu_package.py',
+)
+
+# Persona registry, staging and supporting tools are recorded for every build
+# and bound into persona keys, outside the static shell identity.
+PERSONA_TOOL_ROOTS = (
+    'boards/de25nano/producers/hdmi_pr_shell_personas.py',
+    'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py',
+    'boards/de25nano/producers/build_zx81_package.py',
+    'scripts/build_pc386_firmware.py',
+)
+
+# Build-record parameters that set up the static shell. `personas` is a
+# persona input. `execution_sha256` hashes the build host (kernel, helper and
+# stdlib bytes), so it would tie the id to one host; the Quartus binaries are
+# bound by `tools` and quartus.lock instead.
+STATIC_PARAMETERS = (
+    'clock_reset_sha256',
+    'contract',
+    'device',
+    'hps_initialization',
+    'interface_sha256',
+    'pixel_clock_hz',
+    'placement',
+    'programming_profile',
+    'routing',
+    'source_closure_policy',
+    'system_clock_hz',
+)
+STATIC_SHELL_KEYS = frozenset({'format', 'kind', 'parameters', 'source_inputs', 'tools'})
 
 INTERFACE_SPEC = {
     'contract': CONTRACT,
@@ -167,11 +189,77 @@ def selected_personas(names) -> tuple[str, ...]:
     return tuple(name for name in PERSONA_ORDER if name in raw)
 
 
-def control_build_id_for(build_id: str) -> str:
-    """Derive the 32-hex PR controller BUILD_ID cleanly from package build_id."""
-    if HEX32_RE.fullmatch(build_id or '') is None or build_id == '0' * 32:
-        raise BuildError('build_id must be nonzero 32-hex lowercase')
-    return hashlib.sha256(b'fes-de25-hdmi-pr-control-v1\0' + build_id.encode('ascii')).hexdigest()[:32]
+def _under(path: str, roots) -> bool:
+    return any(path == prefix or path.startswith(prefix + '/') for prefix in roots)
+
+
+def static_shell_projection(source_inputs: dict, tools: dict, parameters: dict, static_roots) -> dict:
+    """Project build-record fields onto the static shell identity.
+
+    Keeps the source inputs under the static roots except persona-only shell
+    files, every tool identity and STATIC_PARAMETERS. Revision, repository,
+    source roots and persona selection are left out.
+    """
+    static_inputs = {
+        path: digest for path, digest in source_inputs.items()
+        if _under(path, static_roots) and path not in PERSONA_ONLY_PATHS
+    }
+    for required in (RECIPE, ABI, QUARTUS_LOCK, VENDOR_LOCK):
+        if required not in static_inputs:
+            raise BuildError('static shell identity lacks ' + required)
+    missing = [name for name in STATIC_PARAMETERS if name not in parameters]
+    if missing:
+        raise BuildError('static shell identity lacks parameter(s): ' + ', '.join(missing))
+    return {
+        'format': STATIC_SHELL_FORMAT,
+        'kind': STATIC_SHELL_KIND,
+        'source_inputs': dict(sorted(static_inputs.items())),
+        'tools': dict(sorted(tools.items())),
+        'parameters': {name: parameters[name] for name in STATIC_PARAMETERS},
+    }
+
+
+def static_shell_for_record(root: Path, record_bytes: bytes) -> dict:
+    """Return the static shell identity of a build record made by create_build_record."""
+    record = json.loads(record_bytes)
+    return static_shell_projection(record['source_inputs'], record['tools'], record['parameters'],
+                                   static_source_roots(Path(root).resolve()))
+
+
+def control_build_id_for(static_shell: dict) -> str:
+    """Derive the 32-hex PR controller BUILD_ID from the static shell identity only."""
+    if not isinstance(static_shell, dict) or set(static_shell) != STATIC_SHELL_KEYS:
+        raise BuildError('static shell identity keys differ from schema')
+    return hashlib.sha256(CONTROL_DOMAIN + b'\0' + _canonical_json(static_shell)).hexdigest()[:32]
+
+
+def _verify_static_shell(static_shell, record: dict) -> None:
+    """Check the manifest static shell is a faithful projection of build-inputs.json."""
+    if not isinstance(static_shell, dict) or set(static_shell) != STATIC_SHELL_KEYS:
+        raise BuildError('HDMI+PR bundle static_shell keys differ from schema')
+    if static_shell['format'] != STATIC_SHELL_FORMAT or static_shell['kind'] != STATIC_SHELL_KIND:
+        raise BuildError('HDMI+PR bundle static_shell format or kind differs')
+    inputs = static_shell['source_inputs']
+    record_inputs = record.get('source_inputs') or {}
+    if not isinstance(inputs, dict) or not inputs:
+        raise BuildError('HDMI+PR bundle static_shell has no source inputs')
+    for path, digest in inputs.items():
+        if HEX64_RE.fullmatch(digest if isinstance(digest, str) else '') is None or record_inputs.get(path) != digest:
+            raise BuildError('HDMI+PR bundle static_shell source input differs from build-inputs.json: ' + path)
+        if path in PERSONA_ONLY_PATHS:
+            raise BuildError('HDMI+PR bundle static_shell holds a persona-only input: ' + path)
+    for required in (RECIPE, ABI, QUARTUS_LOCK, VENDOR_LOCK):
+        if required not in inputs:
+            raise BuildError('HDMI+PR bundle static_shell lacks ' + required)
+    if static_shell['tools'] != record.get('tools'):
+        raise BuildError('HDMI+PR bundle static_shell tools differ from build-inputs.json')
+    params = static_shell['parameters']
+    record_params = record.get('parameters') or {}
+    if not isinstance(params, dict) or set(params) != set(STATIC_PARAMETERS):
+        raise BuildError('HDMI+PR bundle static_shell parameter set differs from schema')
+    for name, value in params.items():
+        if name not in record_params or record_params[name] != value:
+            raise BuildError('HDMI+PR bundle static_shell parameter differs from build-inputs.json: ' + name)
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
@@ -184,88 +272,50 @@ def _authenticate_tools(root, *, cache_root=None):
     return common._authenticate_tools(root, cache_root=cache_root)
 
 
-def _repo_rel(path: str) -> str:
-    prefix = 'sources/misteross/'
-    return path[len(prefix):] if path.startswith(prefix) else path
+def static_source_roots(root: Path) -> list[str]:
+    """Return sorted source roots read by the static shell build, whatever personas are selected."""
+    roots = set(STATIC_SOURCE_ROOTS)
+    for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
+                   'source_closure', 'compiler_read_audit'):
+        roots.update(common.script_imports(module, root))
+    return sorted(roots)
+
+
+def persona_tool_roots(root: Path) -> set[str]:
+    """Return the persona tooling roots every build record carries outside the static shell."""
+    return set(PERSONA_TOOL_ROOTS) | set(common.script_imports('build_pc386_firmware', root))
 
 
 def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
     """Return sorted closed source roots covering the shell and selected personas."""
-    roots = {
-        RECIPE,
-        ABI,
-        SHELL_DIR,
-        EXPLORE_SCRIPT,
-        'boards/de25nano/build.py',
-        'boards/de25nano/quartus.lock',
-        'boards/de25nano/link-proof/fpga/shell.v',
-        'boards/de25nano/link-proof/fpga/fes_de25_pr_control_hw.tcl',
-        'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
-        'boards/de25nano/link-proof/clocks.sdc',
-        'boards/de25nano/scanout',
-        'boards/de25nano/hps',
-        'boards/de25nano/package/core_package.py',
-        'boards/de25nano/package/export_core_package.py',
-        'boards/de25nano/producers/build_menu_package.py',
-        'boards/de25nano/producers/build_zx81_package.py',
-    }
-    if 'zx81' in personas:
-        roots.update(zx81_pkg.SOURCE_ROOTS)
-        roots.update(('boards/de25nano/zx81', 'boards/de25nano/zx81-hps', 'cores/fes-zx81/openrom'))
-        roots.update(_repo_rel(path) for path in zx81_firmware.INPUTS)
-    if '486sx' in personas:
-        roots.update((
-            'boards/de25nano/pc386',
-            'cores/fes-pc386/rtl',
-            'cores/fes-pc386/vendor/opl2_fpga',
-            'cores/fes-pc386/firmware',
-            'cores/fes-pc386/toolchain.lock',
-            'cores/fes-common/rtl/i386',
-            'cores/fes-common/vendor/kf8253',
-            'cores/fes-common/vendor/kf8259',
-            'cores/fes-common/rtl/fes_dma8237.sv',
-            'cores/fes-common/rtl/fes_hps_ddr_guard.v',
-            'cores/fes-common/generated/fes_application.vh',
-            'scripts/pc386_quartus.py',
-            'scripts/yosys_netlist.py',
-            'scripts/fit_i386_device.py',
-            'scripts/build_pc386_firmware.py',
-        ))
-        roots.update(pc386_quartus.MACHINE_SOURCES)
-        roots.update(_repo_rel(path) for path in pc386_build.SOURCES)
-    if 'pong' in personas:
-        roots.update((
-            'cores/pong/rtl/pong_game.sv',
-            'cores/fes-pong/rtl/fes_gp.v',
-            'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-common/rtl/fes_video_720p.v',
-            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
-        ))
-    if 'riscv' in personas:
-        roots.update((
-            'cores/fes-riscv/rtl',
-            'cores/fes-riscv/firmware',
-            'cores/fes-common/rtl/riscv',
-            'cores/fes-common/rtl/fes_video_720p.v',
-            'cores/fes-common/rtl/fes_application_gp.v',
-            'cores/fes-common/generated/fes_application.vh',
-            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
-        ))
-    if 'spectrum' in personas:
-        roots.update((
-            'boards/de25nano/spectrum/derive.py',
-            'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
-            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/fes_spectrum_firmware_rom.v',
-            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
-            'cores/fes-common/rtl/z80',
-            'cores/fes-spectrum/rtl',
-            'cores/fes-zx81/expansions/zonx_ay.v',
-        ))
-    for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
-                   'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
-        roots.update(common.script_imports(module, root))
+    roots = set(static_source_roots(root))
+    roots.update(persona_tool_roots(root))
+    for pid in personas:
+        roots.update(persona_source_roots(pid))
     return sorted(roots)
+
+
+def persona_source_inputs(root: Path, record_inputs: dict, static_shell: dict, pid: str) -> dict:
+    """Return the build-record inputs one persona owns beyond the static shell.
+
+    That is the persona's own roots, its persona-only shell files and the
+    persona tooling every record carries. Static inputs are left out: the
+    persona cache key binds them through the static cache key.
+    """
+    static_inputs = static_shell['source_inputs']
+    roots = persona_tool_roots(Path(root)) | persona_source_roots(pid)
+    own_names = list(PERSONA_SHELL_FILES.get(pid, ()))
+    # Shared persona-only shell files are keyed by the personas that stage them,
+    # e.g. 'spectrum+c64+pcxt' for the fes_pr_ mailbox/firmware variants.
+    for group, names in PERSONA_SHELL_FILES.items():
+        if '+' in group and pid in group.split('+'):
+            own_names.extend(names)
+    own_shell = {f'{SHELL_DIR}/{name}' for name in own_names}
+    return {
+        path: digest for path, digest in sorted(record_inputs.items())
+        if path in own_shell or (path not in static_inputs and path not in PERSONA_ONLY_PATHS
+                                 and _under(path, roots))
+    }
 
 
 def create_build_record(root, repository, revision, identities, execution,
@@ -315,13 +365,8 @@ def create_build_record(root, repository, revision, identities, execution,
     return encode_build_record(with_identities(fields, root=root))
 
 
-def signoff_check(revisions: dict, personas: tuple[str, ...]) -> dict:
-    """Validate closed timing, root_partition snapshot reuse, POF0 identity, and integrity."""
-    personas = selected_personas(personas)
-    expected_revs = ['pr_base_b2', *(PERSONAS[name]['revision'] for name in personas)]
-    if set(revisions) != set(expected_revs):
-        raise BuildError('compiled revisions differ from selected shell and personas')
-    base = revisions['pr_base_b2']
+def base_pof_identity(base: dict) -> tuple[str, str]:
+    """Return the base revision's (region_id, hash) POF0 identity, or refuse it."""
     base_sof = (base.get('pfg') or {}).get('sof') or {}
     base_pof = (base_sof.get('region_id'), base_sof.get('hash'))
     if (base.get('status') != 'pass'
@@ -329,37 +374,47 @@ def signoff_check(revisions: dict, personas: tuple[str, ...]) -> dict:
             or HEX64_RE.fullmatch(base_pof[1] or '') is None
             or base_pof[1] == '0' * 64):
         raise BuildError('base revision lacks a valid POF0 region identity')
+    return base_pof
 
-    checked = {}
-    for rev in expected_revs:
-        row = revisions[rev]
-        rows = row.get('sta_rows') or 0
-        neg = row.get('sta_negative_rows')
-        worst = row.get('sta_worst_slack')
-        if row.get('status') != 'pass' or type(rows) is not int or rows <= 0 or neg != [] or worst is None or worst < 0.0:
-            raise BuildError(f'{rev} failed STA timing closure (worst={worst!r}, neg={len(neg or [])})')
-        entry = {
-            'status': 'pass',
-            'sta_rows': rows,
-            'sta_worst_slack': worst,
-            'sta_negative_rows': 0,
-            'critical_warnings': row.get('critical_warnings', 0),
-        }
-        if rev == 'pr_base_b2':
-            entry['pof0'] = {'region_id': base_pof[0], 'hash': base_pof[1]}
-        else:
-            if row.get('root_partition_reused') is not True:
-                raise BuildError(f'{rev} did not reuse final root_partition snapshot')
-            slot = (row.get('pfg') or {}).get('slot0_rbf') or {}
-            if (slot.get('integrity') != 'OK'
-                    or slot.get('device') != DEVICE
-                    or (slot.get('region_id'), slot.get('hash')) != base_pof):
-                raise BuildError(f'{rev} failed slot0 integrity or POF0 identity check')
-            entry['root_partition_reused'] = True
-            entry['integrity'] = 'OK'
-            entry['pof0'] = {'region_id': slot['region_id'], 'hash': slot['hash']}
-        checked[rev] = entry
 
+def signoff_row(rev: str, row: dict, base_pof: tuple[str, str]) -> dict:
+    """Check one compiled revision row and return its timing sign-off entry."""
+    rows = row.get('sta_rows') or 0
+    neg = row.get('sta_negative_rows')
+    worst = row.get('sta_worst_slack')
+    if row.get('status') != 'pass' or type(rows) is not int or rows <= 0 or neg != [] or worst is None or worst < 0.0:
+        raise BuildError(f'{rev} failed STA timing closure (worst={worst!r}, neg={len(neg or [])})')
+    entry = {
+        'status': 'pass',
+        'sta_rows': rows,
+        'sta_worst_slack': worst,
+        'sta_negative_rows': 0,
+        'critical_warnings': row.get('critical_warnings', 0),
+    }
+    if rev == 'pr_base_b2':
+        entry['pof0'] = {'region_id': base_pof[0], 'hash': base_pof[1]}
+        return entry
+    if row.get('root_partition_reused') is not True:
+        raise BuildError(f'{rev} did not reuse final root_partition snapshot')
+    slot = (row.get('pfg') or {}).get('slot0_rbf') or {}
+    if (slot.get('integrity') != 'OK'
+            or slot.get('device') != DEVICE
+            or (slot.get('region_id'), slot.get('hash')) != tuple(base_pof)):
+        raise BuildError(f'{rev} failed slot0 integrity or POF0 identity check')
+    entry['root_partition_reused'] = True
+    entry['integrity'] = 'OK'
+    entry['pof0'] = {'region_id': slot['region_id'], 'hash': slot['hash']}
+    return entry
+
+
+def signoff_check(revisions: dict, personas: tuple[str, ...]) -> dict:
+    """Validate closed timing, root_partition snapshot reuse, POF0 identity, and integrity."""
+    personas = selected_personas(personas)
+    expected_revs = ['pr_base_b2', *(PERSONAS[name]['revision'] for name in personas)]
+    if set(revisions) != set(expected_revs):
+        raise BuildError('compiled revisions differ from selected shell and personas')
+    base_pof = base_pof_identity(revisions['pr_base_b2'])
+    checked = {rev: signoff_row(rev, revisions[rev], base_pof) for rev in expected_revs}
     return {
         'format': 1,
         'contract': CONTRACT,
@@ -504,7 +559,10 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
         raise BuildError('HDMI+PR bundle must be a regular directory')
     manifest_bytes = _snapshot_regular(bundle / 'manifest.json', MAX_BUNDLE_FILE_BYTES, 'manifest.json')
     manifest = json.loads(manifest_bytes)
-    if (manifest.get('format') != 1
+    if manifest.get('format') == 1:
+        raise BuildError('HDMI+PR bundle format 1 is no longer accepted: format 2 derives '
+                         'control_build_id from the static shell identity')
+    if (manifest.get('format') != BUNDLE_FORMAT
             or manifest.get('kind') != 'de25-hdmi-pr-shell-bundle'
             or manifest.get('contract') != CONTRACT
             or manifest.get('device') != DEVICE
@@ -521,8 +579,9 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
     expected_build_id = build_identity(record_bytes)
     if manifest.get('build_id') != expected_build_id:
         raise BuildError('HDMI+PR bundle build_id differs from build-inputs.json')
-    if manifest.get('control_build_id') != control_build_id_for(expected_build_id):
-        raise BuildError('HDMI+PR bundle control_build_id differs from build_id')
+    _verify_static_shell(manifest.get('static_shell'), record)
+    if manifest.get('control_build_id') != control_build_id_for(manifest['static_shell']):
+        raise BuildError('HDMI+PR bundle control_build_id differs from its static shell identity')
     for key in ('root_qdb_sha256',):
         if HEX64_RE.fullmatch(manifest.get(key, '') or '') is None:
             raise BuildError('HDMI+PR bundle missing valid ' + key)
@@ -775,14 +834,14 @@ def verify_archive(archive_path: Path, *, verify_keys=None, require_signature: b
 
 def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shell_rbf: Path,
                   persona_rbfs: dict[str, Path], root_qdb_sha256: str, pof0: dict,
-                  control_build_id: str, personas: tuple[str, ...]) -> Path:
+                  static_shell: dict, personas: tuple[str, ...]) -> Path:
     """Publish a deterministic read-only sealed shell + persona bundle atomically."""
     destination = Path(destination).resolve()
     if destination.is_symlink() or destination.exists():
         raise BuildError('sealed bundle destination must be a new path')
     build_id = build_identity(record_bytes)
-    if control_build_id != control_build_id_for(build_id):
-        raise BuildError('control_build_id differs from build_id')
+    _verify_static_shell(static_shell, json.loads(record_bytes))
+    control_build_id = control_build_id_for(static_shell)
     shell_bytes = _snapshot_regular(shell_rbf, MAX_BUNDLE_FILE_BYTES, 'shell.core.rbf')
     shell_sha = hashlib.sha256(shell_bytes).hexdigest()
 
@@ -814,13 +873,14 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
         })
 
     manifest = {
-        'format': 1,
+        'format': BUNDLE_FORMAT,
         'kind': 'de25-hdmi-pr-shell-bundle',
         'contract': CONTRACT,
         'device': DEVICE,
         'programming_profile': PROGRAMMING_PROFILE,
         'build_id': build_id,
         'control_build_id': control_build_id,
+        'static_shell': static_shell,
         'root_qdb_sha256': root_qdb_sha256,
         'interface_sha256': interface_sha256(),
         'clock_reset_sha256': clock_reset_sha256(),
@@ -846,15 +906,285 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
     return destination
 
 
+# Build cache ----------------------------------------------------------------
+#
+# The cache sits outside the source tree and holds two kinds of entry, both
+# indexed by key under <cache>/static or <cache>/persona and pointing at
+# content-addressed blobs under <cache>/blobs:
+#
+# * static/<key>.json: the final static snapshot (root_b2.qdb), the pr_base_b2
+#   assembler baselines (pr_base_b2.slot0.pmsf, pr_base_b2.static.msf and
+#   pr_base_b2.sof), the packaged shell.core.rbf, the pr_base_b2 compile row
+#   (timing and SOF POF0 evidence) and the shell.core.rbf PFG integrity row.
+#   key = static_cache_key(static shell identity and installed Quartus contents).
+# * persona/<key>.json: one persona's slot0 RBF and its compile row (timing,
+#   root-partition reuse, slot0 integrity and POF0 evidence). key binds the
+#   static key, root_qdb_sha256, the persona spec and the persona's own inputs.
+#
+# Entries are written only after the whole build has passed sign-off and the
+# end-of-build input re-check. Every reuse re-hashes the blob it copies and
+# re-runs the row checks; an entry that fails is rejected and rebuilt.
+CACHE_FORMAT = 4
+CACHE_ENV = 'FES_DE25_HDMI_PR_CACHE_DIR'
+CACHE_DOMAIN = b'fes-de25-hdmi-pr-build-cache'
+STATIC_CACHE_KIND = 'de25-hdmi-pr-static-snapshot'
+PERSONA_CACHE_KIND = 'de25-hdmi-pr-persona'
+MAX_CACHE_META_BYTES = 16 * 1024 * 1024
+# Base-revision outputs quartus_asm reads when compiling a PR_IMPL persona
+# against a cached root_b2.qdb (mask and root-region preservation checks).
+STATIC_BASE_OUTPUTS = (
+    ('base_slot0_pmsf', 'output_files/pr_base_b2.slot0.pmsf'),
+    ('base_static_msf', 'output_files/pr_base_b2.static.msf'),
+    ('base_sof', 'output_files/pr_base_b2.sof'),
+)
+
+
+class CacheRejected(Exception):
+    """A cache entry exists but cannot be reused; the part is rebuilt."""
+
+
+def default_cache_dir() -> Path:
+    base = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
+    return Path(base) / 'fes' / 'de25-hdmi-pr-shell'
+
+
+def _within(path: Path, parent: Path) -> bool:
+    return path == parent or parent in path.parents
+
+
+def resolve_cache_dir(root: Path, cache_dir=None, *, toolchain_cache_root=None) -> Path:
+    """Choose the build cache directory; refuse one inside the source tree or the toolchain cache."""
+    chosen = Path(cache_dir or os.environ.get(CACHE_ENV) or default_cache_dir()).expanduser().resolve()
+    top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'],
+                                       cwd=Path(root), text=True).strip()).resolve()
+    if _within(chosen, top) or _within(top, chosen):
+        raise BuildError(f'HDMI+PR build cache must live outside the source tree {top}: {chosen}')
+    if toolchain_cache_root:
+        toolchain = Path(toolchain_cache_root).expanduser().resolve()
+        if _within(chosen, toolchain) or _within(toolchain, chosen):
+            raise BuildError(f'HDMI+PR build cache must not overlap --toolchain-cache-root {toolchain}: {chosen}')
+    return chosen
+
+
+def _cache_key(kind: bytes, material: dict) -> str:
+    return hashlib.sha256(CACHE_DOMAIN + b'\0' + kind + b'\0' + _canonical_json(material)).hexdigest()
+
+
+def quartus_cache_fingerprint(identities: dict, execution: dict, paths: dict) -> dict:
+    """Use the already recorded installation digest without its host-specific path."""
+    install = str(paths['quartus'].parent.parent.parent)
+    return {'version': identities['quartus'].split(' sha256:')[0],
+            'installation_sha256': execution['installations'][install]}
+
+
+def static_cache_key(static_shell: dict, quartus_fingerprint: dict) -> str:
+    """Key of the static snapshot entry and the installed Quartus contents."""
+    return _cache_key(b'static', {'format': CACHE_FORMAT, 'kind': STATIC_CACHE_KIND,
+                                  'static_shell': static_shell, 'quartus_fingerprint': quartus_fingerprint})
+
+
+def persona_cache_material(static_key: str, root_qdb_sha256: str, pid: str, source_inputs: dict) -> dict:
+    """Everything a persona compile reads that its cache key must bind."""
+    return {
+        'format': CACHE_FORMAT,
+        'kind': PERSONA_CACHE_KIND,
+        'static_key': static_key,
+        'root_qdb_sha256': root_qdb_sha256,
+        'persona': pid,
+        'spec': PERSONAS[pid],
+        'source_inputs': source_inputs,
+    }
+
+
+def persona_cache_key(material: dict) -> str:
+    return _cache_key(b'persona', material)
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class BuildCache:
+    """Content-addressed blobs plus per-key JSON entries, written temp + fsync + rename."""
+
+    def __init__(self, directory: Path):
+        self.directory = Path(directory)
+        for sub in ('blobs', 'static', 'persona', 'tmp'):
+            (self.directory / sub).mkdir(parents=True, exist_ok=True)
+
+    def _publish(self, temporary: Path, final: Path) -> None:
+        os.chmod(temporary, 0o444)
+        os.replace(temporary, final)
+        _fsync_dir(final.parent)
+
+    def _read_blob(self, ref, sink=None) -> None:
+        if not isinstance(ref, dict):
+            raise CacheRejected('blob reference is malformed')
+        digest, size = ref.get('sha256'), ref.get('size')
+        if HEX64_RE.fullmatch(digest if isinstance(digest, str) else '') is None or type(size) is not int or size <= 0:
+            raise CacheRejected('blob reference is malformed')
+        path = self.directory / 'blobs' / digest
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0))
+        except OSError as exc:
+            raise CacheRejected(f'blob {digest} is unreadable: {exc.strerror}') from exc
+        hasher = hashlib.sha256()
+        count = 0
+        with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise CacheRejected(f'blob {digest} is not a regular file')
+            while chunk := stream.read(1 << 20):
+                hasher.update(chunk)
+                count += len(chunk)
+                if sink is not None:
+                    sink.write(chunk)
+        if count != size or hasher.hexdigest() != digest:
+            raise CacheRejected(f'blob {digest} hash or size differs from its entry (corrupt)')
+
+    def verify_blob(self, ref) -> None:
+        self._read_blob(ref)
+
+    def restore_blob(self, ref, destination: Path) -> None:
+        """Copy a blob to a new path, hashing the bytes as they are copied."""
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open('xb') as out:
+            try:
+                self._read_blob(ref, out)
+                out.flush()
+                os.fsync(out.fileno())
+            except BaseException:
+                out.close()
+                destination.unlink()
+                raise
+
+    def put_blob(self, source: Path) -> dict:
+        fd, name = tempfile.mkstemp(prefix='.blob-', dir=self.directory / 'tmp')
+        temporary = Path(name)
+        try:
+            hasher = hashlib.sha256()
+            size = 0
+            with os.fdopen(fd, 'wb') as out, Path(source).open('rb') as stream:
+                while chunk := stream.read(1 << 20):
+                    hasher.update(chunk)
+                    size += len(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            ref = {'sha256': hasher.hexdigest(), 'size': size}
+            try:
+                self.verify_blob(ref)
+                temporary.unlink()
+            except CacheRejected:
+                self._publish(temporary, self.directory / 'blobs' / ref['sha256'])
+            return ref
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _entry_path(self, kind: str, key: str) -> Path:
+        if kind not in ('static', 'persona') or HEX64_RE.fullmatch(key) is None:
+            raise BuildError('invalid HDMI+PR cache entry reference')
+        return self.directory / kind / f'{key}.json'
+
+    def get_entry(self, kind: str, key: str) -> dict | None:
+        path = self._entry_path(kind, key)
+        if not os.path.lexists(path):
+            return None
+        try:
+            doc = json.loads(_snapshot_regular(path, MAX_CACHE_META_BYTES, 'cache entry'))
+        except (OSError, ValueError) as exc:
+            raise CacheRejected(f'entry is unreadable: {exc}') from exc
+        if not isinstance(doc, dict):
+            raise CacheRejected('entry is not a JSON object')
+        return doc
+
+    def put_entry(self, kind: str, key: str, doc: dict) -> None:
+        final = self._entry_path(kind, key)
+        fd, name = tempfile.mkstemp(prefix='.entry-', dir=self.directory / 'tmp')
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                out.write(json.dumps(doc, indent=2, sort_keys=True).encode('utf-8') + b'\n')
+                out.flush()
+                os.fsync(out.fileno())
+            self._publish(temporary, final)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def load_static_entry(cache: BuildCache, key: str, static_shell: dict, quartus_fingerprint: dict) -> dict | None:
+    """Return a verified static snapshot entry, None on a miss, or raise CacheRejected."""
+    doc = cache.get_entry('static', key)
+    if doc is None:
+        return None
+    if (doc.get('format') != CACHE_FORMAT or doc.get('kind') != STATIC_CACHE_KIND or doc.get('key') != key
+            or doc.get('static_shell') != static_shell or doc.get('quartus_fingerprint') != quartus_fingerprint
+            or static_cache_key(doc['static_shell'], doc['quartus_fingerprint']) != key):
+        raise CacheRejected('static entry identity differs from its key')
+    row = doc.get('base_row')
+    if not isinstance(row, dict):
+        raise CacheRejected('static entry lacks its pr_base_b2 evidence')
+    try:
+        pof = base_pof_identity(row)
+        signoff_row('pr_base_b2', row, pof)
+    except BuildError as exc:
+        raise CacheRejected('static entry evidence fails sign-off: ' + str(exc)) from exc
+    shell_pfg = doc.get('shell_pfg')
+    if (not isinstance(shell_pfg, dict) or shell_pfg.get('integrity') != 'OK'
+            or (shell_pfg.get('region_id'), shell_pfg.get('hash')) != pof):
+        raise CacheRejected('static entry shell.core.rbf integrity or POF0 evidence differs')
+    cache.verify_blob(doc.get('root_qdb'))
+    cache.verify_blob(doc.get('shell_rbf'))
+    for field, _ in STATIC_BASE_OUTPUTS:
+        cache.verify_blob(doc.get(field))
+    return doc
+
+
+def load_persona_entry(cache: BuildCache, key: str, material: dict, base_pof: tuple[str, str]) -> dict | None:
+    """Return a verified persona entry, None on a miss, or raise CacheRejected."""
+    doc = cache.get_entry('persona', key)
+    if doc is None:
+        return None
+    stored = doc.get('material')
+    if not isinstance(stored, dict) or stored.get('root_qdb_sha256') != material['root_qdb_sha256']:
+        raise CacheRejected('persona entry was compiled against root_qdb_sha256 '
+                            f'{(stored or {}).get("root_qdb_sha256")!r}, not {material["root_qdb_sha256"]}')
+    if (doc.get('format') != CACHE_FORMAT or doc.get('kind') != PERSONA_CACHE_KIND or doc.get('key') != key
+            or stored != material or persona_cache_key(stored) != key):
+        raise CacheRejected('persona entry identity differs from its key')
+    row = doc.get('row')
+    rev = PERSONAS[material['persona']]['revision']
+    if not isinstance(row, dict):
+        raise CacheRejected(f'persona entry lacks its {rev} evidence')
+    try:
+        signoff_row(rev, row, base_pof)
+    except BuildError as exc:
+        raise CacheRejected('persona entry evidence fails sign-off: ' + str(exc)) from exc
+    cache.verify_blob(doc.get('rbf'))
+    return doc
+
+
 def _load_explore(root: Path):
     return common.scanout(root).load(Path(root) / EXPLORE_SCRIPT, 'de25_hdmi_pr_shell_explore')
+
+
+def _note_rejected(part: str, key: str, reason: str) -> None:
+    print(f'de25-hdmi-pr-shell: cache: rejected {part} entry {key}: {reason}; rebuilding it', file=sys.stderr)
 
 
 def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_output=None,
           personas=PERSONA_ORDER, placement=REVIEWED_PLACEMENT,
           routing=REVIEWED_ROUTING, compile_only=False, license_file=None,
-          toolchain_cache_root=None):
-    """Compile and seal the DE25 persistent HDMI+PR shell and selected core personas."""
+          toolchain_cache_root=None, cache_dir=None, use_cache=True):
+    """Compile and seal the DE25 persistent HDMI+PR shell and selected core personas.
+
+    With the build cache, the static shell compiles only when its snapshot is
+    not cached, and only the personas without a cache entry compile.
+    """
     root = Path(root).resolve()
     personas = selected_personas(personas)
     if vendor_archive is None:
@@ -864,10 +1194,13 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
     if compile_only and package_output is not None:
         raise BuildError('compile-only cannot select a package destination')
     if '486sx' in personas:
-        cache_dir = Path(toolchain_cache_root) if toolchain_cache_root else None
-        if cache_dir is None or not cache_dir.is_dir():
+        toolchain_dir = Path(toolchain_cache_root) if toolchain_cache_root else None
+        if toolchain_dir is None or not toolchain_dir.is_dir():
             raise BuildError('486sx persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
+    cache = None
+    if use_cache:
+        cache = BuildCache(resolve_cache_dir(root, cache_dir, toolchain_cache_root=toolchain_cache_root))
     builder = common.scanout(root)
     paths, identities = common.authenticate_tools(builder, quartus_root)
     explore = _load_explore(root)
@@ -880,7 +1213,12 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         record = create_build_record(root, repository, revision, identities, execution,
                                      personas=personas, placement=placement, routing=routing)
         selected_id = build_identity(record)
-        ctrl_id = control_build_id_for(selected_id)
+        static_shell = static_shell_for_record(root, record)
+        ctrl_id = control_build_id_for(static_shell)
+        quartus_fingerprint = quartus_cache_fingerprint(identities, execution, paths)
+        static_key = static_cache_key(static_shell, quartus_fingerprint)
+        record_inputs = json.loads(record)['source_inputs']
+        persona_inputs = {pid: persona_source_inputs(root, record_inputs, static_shell, pid) for pid in personas}
 
         if output is None:
             parent = root / 'build/de25-hdmi-pr-shell' / selected_id
@@ -896,87 +1234,164 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         if '486sx' in personas:
             run_env['FES_TOOLCHAIN_CACHE_ROOT'] = str(Path(toolchain_cache_root).resolve())
 
-        with quartus_lease('pro', label=f'de25 hdmi-pr-shell ({",".join(personas)})'):
-            with common.controlled_environment(run_env):
-                project, meta = explore.prepare_minimal_hdmi_pr_project(
-                    output, Path(vendor_archive).resolve(), tools,
-                    ddr_bridge=True, realcore_shell=True, build_id_override=ctrl_id,
-                )
-                extra_qsf = {}
-                if 'zx81' in personas:
-                    extra_qsf['zx81'] = explore.stage_zx81_sources(project, output)
-                if '486sx' in personas:
-                    extra_qsf['486sx'] = explore.stage_486sx_sources(project, output)
-                if 'pong' in personas:
-                    extra_qsf['pong'] = explore.stage_pong_sources(project, output)
-                if 'riscv' in personas:
-                    extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
-                if 'spectrum' in personas:
-                    extra_qsf['spectrum'] = explore.stage_spectrum_sources(project, output)
+        report = {
+            'enabled': cache is not None,
+            'directory': str(cache.directory) if cache is not None else None,
+            'static': {'key': static_key},
+            'personas': {pid: {} for pid in personas},
+        }
+        revisions = {}
+        shell_rbf = output / 'shell.core.rbf'
+        shell_pfg = None
+        root_qdb_sha = None
+        base_output_shas: dict[str, str] = {}
+        static_doc = None
+        if cache is not None:
+            try:
+                static_doc = load_static_entry(cache, static_key, static_shell, quartus_fingerprint)
+                if static_doc is not None:
+                    cache.restore_blob(static_doc['shell_rbf'], shell_rbf)
+            except CacheRejected as exc:
+                static_doc = None
+                report['static']['rejected'] = str(exc)
+                _note_rejected('static snapshot', static_key, str(exc))
+        if static_doc is not None:
+            revisions['pr_base_b2'] = static_doc['base_row']
+            shell_pfg = static_doc['shell_pfg']
+            root_qdb_sha = static_doc['root_qdb']['sha256']
+            base_output_shas = {field: static_doc[field]['sha256'] for field, _ in STATIC_BASE_OUTPUTS}
+        report['static']['source'] = 'cache' if static_doc is not None else 'compiled'
 
-                common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
-                reserved = explore.region_qsf(placement, routing)
-                revs = ['pr_base_b2', *(PERSONAS[name]['revision'] for name in personas)]
-                (project / 'golden_top.qpf').write_text(
-                    'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
-                )
-                idle_sdc = 'set_global_assignment -name SDC_FILE fes_link/persona_idle_b2.sdc\n'
-                (project / 'pr_base_b2.qsf').write_text(
-                    common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
-                    partition_qsf + reserved +
-                    'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
-                    sdc_lines + idle_sdc
-                )
-                for pid in personas:
-                    spec = PERSONAS[pid]
-                    rev = spec['revision']
-                    if pid == 'idle':
-                        (project / f'{rev}.qsf').write_text(
-                            common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
-                            'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                            partition_qsf + sdc_lines + idle_sdc
-                        )
-                    else:
-                        (project / f'{rev}.qsf').write_text(
-                            common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
-                            'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                            partition_qsf + extra_qsf[pid] +
-                            f'set_instance_assignment -name ENTITY_REBINDING {spec["entity"]} -to slot_inst\n' +
-                            sdc_lines
-                        )
+        persona_rbfs: dict[str, Path] = {}
+        persona_keys: dict[str, tuple[str, dict]] = {}
+        cached_refs: dict[str, dict] = {}
 
-                revisions = {}
-                base_pof = None
-                for rev in revs:
-                    res = explore.compile_and_analyze_rev(
-                        tools, project, output, rev, is_base=(rev == 'pr_base_b2'),
-                        base_pof=base_pof, log_prefix='hdmi-pr-shell',
+        def lookup_personas(pids):
+            base_pof = base_pof_identity(revisions['pr_base_b2'])
+            for pid in pids:
+                material = persona_cache_material(static_key, root_qdb_sha, pid, persona_inputs[pid])
+                key = persona_cache_key(material)
+                persona_keys[pid] = (key, material)
+                report['personas'][pid]['key'] = key
+                if cache is None:
+                    continue
+                rev = PERSONAS[pid]['revision']
+                destination = output / 'persona-rbfs' / f'{rev}.slot0.rbf'
+                try:
+                    doc = load_persona_entry(cache, key, material, base_pof)
+                    if doc is None:
+                        continue
+                    cache.restore_blob(doc['rbf'], destination)
+                except CacheRejected as exc:
+                    report['personas'][pid]['rejected'] = str(exc)
+                    _note_rejected(f'persona {pid}', key, str(exc))
+                    continue
+                revisions[rev] = doc['row']
+                persona_rbfs[pid] = destination
+                cached_refs[pid] = doc['rbf']
+
+        if static_doc is not None:
+            lookup_personas(personas)
+        pending = [pid for pid in personas if pid not in persona_rbfs]
+        compiled: list[str] = []
+        project = None
+        if static_doc is None or pending:
+            with quartus_lease('pro', label=f'de25 hdmi-pr-shell ({",".join(personas)})'):
+                with common.controlled_environment(run_env):
+                    project, meta = explore.prepare_minimal_hdmi_pr_project(
+                        output, Path(vendor_archive).resolve(), tools,
+                        ddr_bridge=True, realcore_shell=True, build_id_override=ctrl_id,
                     )
-                    if rev == 'pr_base_b2':
-                        base_pof = res['pfg']['sof']
-                    revisions[rev] = res
+                    extra_qsf = {pid: getattr(explore, f'stage_{pid}_sources')(project, output)
+                                 for pid in pending if pid != 'idle'}
 
-                signoff = signoff_check(revisions, personas)
-                (output / 'timing-signoff.json').write_text(json.dumps(signoff, indent=2, sort_keys=True) + '\n')
+                    common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
+                    reserved = explore.region_qsf(placement, routing)
+                    revs = ['pr_base_b2', *(PERSONAS[name]['revision'] for name in pending)]
+                    (project / 'golden_top.qpf').write_text(
+                        'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
+                    )
+                    idle_sdc = 'set_global_assignment -name SDC_FILE fes_link/persona_idle_b2.sdc\n'
+                    (project / 'pr_base_b2.qsf').write_text(
+                        common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
+                        partition_qsf + reserved +
+                        'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
+                        sdc_lines + idle_sdc
+                    )
+                    for pid in pending:
+                        spec = PERSONAS[pid]
+                        rev = spec['revision']
+                        if pid == 'idle':
+                            (project / f'{rev}.qsf').write_text(
+                                common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+                                'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+                                partition_qsf + sdc_lines + idle_sdc
+                            )
+                        else:
+                            (project / f'{rev}.qsf').write_text(
+                                common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+                                'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+                                partition_qsf + extra_qsf[pid] +
+                                f'set_instance_assignment -name ENTITY_REBINDING {spec["entity"]} -to slot_inst\n' +
+                                sdc_lines
+                            )
 
-                # Package static shell core.rbf with HPS FIRST bootloader image.
-                hps_work = output / 'hps-shell-work'
-                hps_proj = hps_work / 'project'
-                (hps_proj / 'software/u-boot/spl').mkdir(parents=True, exist_ok=True)
-                shutil.copy2(project / 'golden_top.qsf', hps_proj / 'golden_top.qsf')
-                shutil.copy2(project / 'software/u-boot/spl/u-boot-spl-dtb.hex',
-                             hps_proj / 'software/u-boot/spl/u-boot-spl-dtb.hex')
-                staged_sof = hps_work / 'pr_base_b2.sof'
-                shutil.copy2(project / 'output_files/pr_base_b2.sof', staged_sof)
-                hps.linux_configuration_artifacts(
-                    hps_work, tools['quartus_sh'], staged_sof, hps_initialization='HPS FIRST',
-                )
-                shell_rbf = output / 'shell.core.rbf'
-                shutil.copyfile(hps_work / 'linux-boot.core.rbf', shell_rbf)
-                shell_pfg = explore.inspect_pfg(tools, shell_rbf, output, output / 'pfg-shell-core', check_integrity=True)
-                if shell_pfg.get('integrity') != 'OK' or (shell_pfg.get('region_id'), shell_pfg.get('hash')) != (
-                        signoff['pof0']['region_id'], signoff['pof0']['hash']):
-                    raise BuildError('shell.core.rbf failed PFG integrity or POF0 identity check')
+                    if static_doc is not None:
+                        try:
+                            cache.restore_blob(static_doc['root_qdb'], project / 'root_b2.qdb')
+                            for field, rel in STATIC_BASE_OUTPUTS:
+                                cache.restore_blob(static_doc[field], project / rel)
+                        except CacheRejected as exc:
+                            raise BuildError('cached static snapshot changed after it was verified: ' + str(exc)) from exc
+                    else:
+                        revisions['pr_base_b2'] = explore.compile_and_analyze_rev(
+                            tools, project, output, 'pr_base_b2', is_base=True,
+                            base_pof=None, log_prefix='hdmi-pr-shell',
+                        )
+                        base_pof_identity(revisions['pr_base_b2'])
+                        root_qdb_sha = sha(project / 'root_b2.qdb')
+                        for field, rel in STATIC_BASE_OUTPUTS:
+                            base_file = project / rel
+                            if not base_file.is_file():
+                                raise BuildError(f'pr_base_b2 did not produce required PR baseline file {rel}')
+                            base_output_shas[field] = sha(base_file)
+
+                        # Package static shell core.rbf with HPS FIRST bootloader image.
+                        hps_work = output / 'hps-shell-work'
+                        hps_proj = hps_work / 'project'
+                        (hps_proj / 'software/u-boot/spl').mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(project / 'golden_top.qsf', hps_proj / 'golden_top.qsf')
+                        shutil.copy2(project / 'software/u-boot/spl/u-boot-spl-dtb.hex',
+                                     hps_proj / 'software/u-boot/spl/u-boot-spl-dtb.hex')
+                        staged_sof = hps_work / 'pr_base_b2.sof'
+                        shutil.copy2(project / 'output_files/pr_base_b2.sof', staged_sof)
+                        hps.linux_configuration_artifacts(
+                            hps_work, tools['quartus_sh'], staged_sof, hps_initialization='HPS FIRST',
+                        )
+                        shutil.copyfile(hps_work / 'linux-boot.core.rbf', shell_rbf)
+                        shell_pfg = explore.inspect_pfg(tools, shell_rbf, output, output / 'pfg-shell-core',
+                                                        check_integrity=True)
+
+                        # A persona built against byte-identical root_b2.qdb
+                        # under the same static key is still reusable.
+                        lookup_personas(pending)
+                        pending = [pid for pid in pending if pid not in persona_rbfs]
+
+                    base_sof = revisions['pr_base_b2']['pfg']['sof']
+                    for pid in pending:
+                        rev = PERSONAS[pid]['revision']
+                        revisions[rev] = explore.compile_and_analyze_rev(
+                            tools, project, output, rev, is_base=False,
+                            base_pof=base_sof, log_prefix='hdmi-pr-shell',
+                        )
+                        persona_rbfs[pid] = project / 'output_files' / f'{rev}.slot0.rbf'
+                        compiled.append(pid)
+
+        signoff = signoff_check(revisions, personas)
+        (output / 'timing-signoff.json').write_text(json.dumps(signoff, indent=2, sort_keys=True) + '\n')
+        if shell_pfg.get('integrity') != 'OK' or (shell_pfg.get('region_id'), shell_pfg.get('hash')) != (
+                signoff['pof0']['region_id'], signoff['pof0']['hash']):
+            raise BuildError('shell.core.rbf failed PFG integrity or POF0 identity check')
 
         if (_require_clean_source(root, pinned_inputs=(RECIPE, ABI)) != (repository, revision)
                 or common.authenticate_tools(builder, quartus_root) != (paths, identities)
@@ -984,9 +1399,60 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                 or create_build_record(root, repository, revision, identities, execution,
                                        personas=personas, placement=placement, routing=routing) != record):
             raise BuildError('HDMI+PR shell source/tool/execution inputs changed during build')
+        if project is not None:
+            if sha(project / 'root_b2.qdb') != root_qdb_sha:
+                raise BuildError('root_b2.qdb changed while the personas compiled against it')
+            for field, rel in STATIC_BASE_OUTPUTS:
+                if sha(project / rel) != base_output_shas[field]:
+                    raise BuildError(f'{rel} changed while the personas compiled against it')
 
-        root_qdb_sha = sha(project / 'root_b2.qdb')
-        persona_rbfs = {pid: project / 'output_files' / f'{PERSONAS[pid]["revision"]}.slot0.rbf' for pid in personas}
+        parts = {'shell.core.rbf': sha(shell_rbf)}
+        parts.update({f'persona_{pid}.rbf': sha(persona_rbfs[pid]) for pid in personas})
+        if static_doc is not None and parts['shell.core.rbf'] != static_doc['shell_rbf']['sha256']:
+            raise BuildError('restored shell.core.rbf differs from its cache entry')
+        for pid, ref in cached_refs.items():
+            if parts[f'persona_{pid}.rbf'] != ref['sha256']:
+                raise BuildError(f'restored persona {pid} RBF differs from its cache entry')
+
+        if cache is not None:
+            if static_doc is None:
+                qdb_ref = cache.put_blob(project / 'root_b2.qdb')
+                shell_ref = cache.put_blob(shell_rbf)
+                base_refs = {field: cache.put_blob(project / rel) for field, rel in STATIC_BASE_OUTPUTS}
+                if (qdb_ref['sha256'] != root_qdb_sha
+                        or shell_ref['sha256'] != parts['shell.core.rbf']
+                        or any(base_refs[field]['sha256'] != base_output_shas[field]
+                               for field, _ in STATIC_BASE_OUTPUTS)):
+                    raise BuildError('static snapshot changed while it was cached')
+                entry = {
+                    'format': CACHE_FORMAT,
+                    'kind': STATIC_CACHE_KIND,
+                    'key': static_key,
+                    'static_shell': static_shell,
+                    'quartus_fingerprint': quartus_fingerprint,
+                    'root_qdb': qdb_ref,
+                    'shell_rbf': shell_ref,
+                    'base_row': revisions['pr_base_b2'],
+                    'shell_pfg': shell_pfg,
+                }
+                entry.update(base_refs)
+                cache.put_entry('static', static_key, entry)
+            for pid in compiled:
+                key, material = persona_keys[pid]
+                ref = cache.put_blob(persona_rbfs[pid])
+                if ref['sha256'] != parts[f'persona_{pid}.rbf']:
+                    raise BuildError(f'persona {pid} RBF changed while it was cached')
+                cache.put_entry('persona', key, {
+                    'format': CACHE_FORMAT,
+                    'kind': PERSONA_CACHE_KIND,
+                    'key': key,
+                    'material': material,
+                    'rbf': ref,
+                    'row': revisions[PERSONAS[pid]['revision']],
+                })
+        for pid in personas:
+            report['personas'][pid]['source'] = 'compiled' if pid in compiled else 'cache'
+
         (output / 'build-summary.json').write_text(json.dumps({
             'build_id': selected_id,
             'control_build_id': ctrl_id,
@@ -996,12 +1462,16 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             'package_timing_admission': signoff['package_timing_admission'],
             'root_qdb_sha256': root_qdb_sha,
             'pof0': signoff['pof0'],
+            'cache': report,
+            'compiled_revisions': ([] if static_doc is not None else ['pr_base_b2']) +
+                                  [PERSONAS[pid]['revision'] for pid in compiled],
+            'parts_sha256': parts,
         }, indent=2, sort_keys=True) + '\n')
 
         if compile_only:
             return output
         destination = Path(package_output or (root / 'build/packages/de25-hdmi-pr-shell' / selected_id))
-        return export_bundle(
+        bundle = export_bundle(
             destination,
             record_bytes=record,
             signoff=signoff,
@@ -1009,9 +1479,15 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             persona_rbfs=persona_rbfs,
             root_qdb_sha256=root_qdb_sha,
             pof0=signoff['pof0'],
-            control_build_id=ctrl_id,
+            static_shell=static_shell,
             personas=personas,
         )
+        manifest = json.loads((bundle / 'manifest.json').read_bytes())
+        sealed = {'shell.core.rbf': manifest['shell']['sha256']}
+        sealed.update({entry['file']: entry['sha256'] for entry in manifest['personas']})
+        if sealed != parts:
+            raise BuildError('sealed bundle payloads differ from the assembled parts')
+        return bundle
 
 
 def main(argv=None):
@@ -1022,6 +1498,11 @@ def main(argv=None):
     parser.add_argument('--vendor-archive', type=Path, default=os.environ.get('FES_DE25_VENDOR_ARCHIVE') or None)
     parser.add_argument('--toolchain-cache-root', type=Path,
                         default=os.environ.get('FES_TOOLCHAIN_CACHE_ROOT') or None)
+    parser.add_argument('--build-cache-dir', type=Path, default=None,
+                        help=f'HDMI+PR build cache (default: ${CACHE_ENV}, else '
+                             '$XDG_CACHE_HOME/fes/de25-hdmi-pr-shell); must be outside the source tree')
+    parser.add_argument('--no-build-cache', action='store_true',
+                        help='compile the static shell and every persona; neither read nor write the build cache')
     parser.add_argument('--personas', default=','.join(PERSONA_ORDER))
     parser.add_argument('--placement', default=REVIEWED_PLACEMENT)
     parser.add_argument('--routing', default=REVIEWED_ROUTING)
@@ -1079,6 +1560,8 @@ def main(argv=None):
             compile_only=args.compile_only,
             license_file=args.license_file,
             toolchain_cache_root=args.toolchain_cache_root,
+            cache_dir=args.build_cache_dir,
+            use_cache=not args.no_build_cache,
         ))
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -2,15 +2,28 @@ package protocol
 
 // CpuHdmiCapable reports whether an active package exposes the DE25 CPU-driven
 // HDMI capture-to-scanout path (session display on allocated de25-scanout 1.3
-// plus pc386 native capture on fes.computer 1.1).
+// plus pc386 or native capture on supported DE25 profiles).
 func CpuHdmiCapable(p *CorePackageStatus) bool {
-	return p != nil &&
-		p.ABI.ID == ComputerABIID && p.ABI.Major == 1 && (p.ABI.Minor == 0 || p.ABI.Minor == 1) &&
-		(p.ProgrammingProfile == "" || p.ProgrammingProfile == "de25-linux-computer-v1") &&
-		activeInterface(p, RuntimeContract{ID: "fes.video.session-display", Major: 1, Minor: 0}) &&
-		(activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0}) ||
-			activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1, Minor: 0})) &&
-		activeInterface(p, RuntimeContract{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3})
+	if p == nil ||
+		!activeInterface(p, RuntimeContract{ID: "fes.video.session-display", Major: 1, Minor: 0}) ||
+		!activeInterface(p, RuntimeContract{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3}) {
+		return false
+	}
+	if p.ABI.ID == ComputerABIID && p.ABI.Major == 1 && (p.ABI.Minor == 0 || p.ABI.Minor == 1) &&
+		(p.ProgrammingProfile == "" || p.ProgrammingProfile == "de25-linux-computer-v1" ||
+			p.ProgrammingProfile == "de25-hdmi-pr-shell-v1") {
+		return activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0}) ||
+			activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1, Minor: 0})
+	}
+	if p.ProgrammingProfile == "de25-hdmi-pr-shell-v1" && p.ABI.Major == 1 && p.ABI.Minor == 0 &&
+		(p.ABI.ID == "fes.application" || p.ABI.ID == "fes.simple-computer" || p.ABI.ID == "fes.simple-game") {
+		return activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1, Minor: 0})
+	}
+	if p.ABI.ID == "fes.mister-shell" && p.ABI.Major == 1 && p.ABI.Minor >= 3 &&
+		(p.ProgrammingProfile == "" || p.ProgrammingProfile == "de25-mister-shell-v1") {
+		return activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1, Minor: 0})
+	}
+	return false
 }
 
 // CpuHdmiRequest controls the DE25 CPU HDMI capture-to-scanout worker on the

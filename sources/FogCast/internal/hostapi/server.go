@@ -135,6 +135,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerStorage(mux, config.storage)
 	registerCoreLibrary(mux, service)
 	registerKitSoftwareInventory(mux, service)
+	registerKitImage(mux, service)
 	registerCoreData(mux, service)
 	registerMeshHostContent(mux, service)
 	registerLibraryTitles(mux, service)

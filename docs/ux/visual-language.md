@@ -172,7 +172,7 @@ additional route. Test a pad without a Guide or North button explicitly. Room
 authors cannot suppress Back or the FES System menu. Kit-local gameplay exit
 has one explicitly accepted exception: F12/Guide stop with one press, while a
 Guide-less pad uses the Select+Start hold because its other buttons belong to
-the game. See the [decision](https://github.com/DeanoC/fes/issues/770#issuecomment-6234959632)
+the game. See the decision (archive DeanoC/fes#770)
 and H2/H5 in [acceptance](acceptance.md). This exception does not apply to
 Details or ordinary menu navigation.
 

@@ -242,7 +242,7 @@ jobs:
       - run: |
           make check
       - name: MiSTer port pins
-        run: python3 scripts/ports.py check --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
+        run: python3 scripts/cores.py check --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
       - name: Unused Go code
         run: python3 scripts/check_deadcode.py --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
       - name: Go vet
@@ -351,6 +351,10 @@ jobs:
         # moved, or every suite for shared inputs and nightly.
         env:
           PRODUCER_TESTS: ${{ needs.plan.outputs.producer_tests }}
+          # The DE25 combined proof receipt is checked against the runtime
+          # files only in the nightly and manual full runs; pull requests that
+          # change those files run the proof itself (sim-fes-de25-combined).
+          FES_DE25_COMBINED_RECEIPT: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'strict' || 'bench' }}
         run: python3 scripts/fpga_producer_tests.py --selection "$PRODUCER_TESTS"
       - name: Install formal proof tools
         run: sudo apt-get update && sudo apt-get install -y yosys

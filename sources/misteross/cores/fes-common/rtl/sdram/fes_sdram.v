@@ -58,6 +58,11 @@ module fes_sdram #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
     parameter integer BURST = 1,
+    // 0: the chip bursts BURST beats on reads and writes. 2 (with BURST=1): the
+    // chip runs burst read, single write (mode register bit 9) with two-beat
+    // reads, so a stream of reads, at most one every two clocks, keeps the
+    // read bus driven; only beat 0 of each read is kept.
+    parameter integer READ_SPAN = 0,
     parameter integer OPEN_ROW = 1,
     parameter integer BANK_LOW = 0,
     parameter integer DQM_ON_ADDR = 0,
@@ -155,11 +160,13 @@ module fes_sdram #(
     // Last write beat to precharge, and write to the next activate (tDAL).
     localparam integer C_WR_PRE = BURST - 1 + C_WR;
     localparam integer C_WR_ACT = C_WR_PRE + C_RP;
-    localparam integer C_RD_ACT = BURST + C_RP;
-    // Read to write: the chip drives CAS+BURST cycles plus one release cycle.
-    localparam integer C_RD_WR = CAS + BURST + 1;
+    // The beats the chip drives for a READ.
+    localparam integer RS = READ_SPAN == 0 ? BURST : READ_SPAN;
+    localparam integer C_RD_ACT = RS + C_RP;
+    // Read to write: the chip drives CAS+RS cycles plus one release cycle.
+    localparam integer C_RD_WR = CAS + RS + 1;
     // Close-page: the auto-precharge must not start before tRAS.
-    localparam integer C_AP_RD = max2(C_RCD, C_RAS - BURST);
+    localparam integer C_AP_RD = max2(C_RCD, C_RAS - RS);
     localparam integer C_AP_WR = max2(C_RCD, C_RAS - C_WR_PRE);
     localparam integer CNT_MAX = max2(max2(max2(max2(C_RC, C_RFC), max2(C_WR_ACT, C_RD_ACT)),
                                            max2(max2(C_RD_WR, C_MRD), max2(C_AP_RD, C_AP_WR))),
@@ -167,10 +174,10 @@ module fes_sdram #(
     localparam integer CW = $clog2(CNT_MAX + 1);
     localparam integer TW = $clog2(max2(C_INIT, CNT_MAX) + 1);
     localparam integer RW_ = $clog2(C_REFI + 1);
-    localparam [2:0] BL_CODE = BURST_W;
+    localparam [2:0] BL_CODE = RS == 8 ? 3'd3 : RS == 4 ? 3'd2 : RS == 2 ? 3'd1 : 3'd0;
     localparam [2:0] CL_CODE = CAS == 3 ? 3'd3 : 3'd2;
-    // Burst write, sequential burst type.
-    localparam [12:0] MRS_VALUE = {6'd0, CL_CODE, 1'b0, BL_CODE};
+    // Sequential burst type; burst write, or single write when reads span more.
+    localparam [12:0] MRS_VALUE = {3'd0, RS != BURST, 2'd0, CL_CODE, 1'b0, BL_CODE};
 
     // Command encodings {ras_n, cas_n, we_n}.
     localparam [2:0] CMD_NOP = 3'b111, CMD_ACT = 3'b011, CMD_READ = 3'b101,
@@ -199,6 +206,11 @@ module fes_sdram #(
         end
     endgenerate
     wire [CS_W+BANK_W:0] q0_bi = {q0_cs, q0_bank};
+    generate
+        if (!(READ_SPAN == 0 || READ_SPAN == BURST || (BURST == 1 && READ_SPAN == 2))) begin : bad_read_span
+            fes_sdram_read_span_unsupported mismatch ();
+        end
+    endgenerate
 
     // ------------------------------------------------------------------
     // Bank state. Each wait counter must be zero before its command.
@@ -481,11 +493,11 @@ module fes_sdram #(
                 end
                 CMD_READ: begin
                     // DQM two clocks before each beat must stay low.
-                    dqm_n = later(dqm_n, CAS + BURST - 1);
+                    dqm_n = later(dqm_n, CAS + RS - 1);
                     last_rd_cs <= iss_cs;
-                    pre_n = later(pre_n, BURST);
-                    rd_n = later(rd_n, BURST);
-                    rd_x_n = later(rd_x_n, BURST + 1);
+                    pre_n = later(pre_n, RS);
+                    rd_n = later(rd_n, RS);
+                    rd_x_n = later(rd_x_n, RS + 1);
                     wr_n = later(wr_n, C_RD_WR);
                     if (!OPEN_ROW) begin
                         open_n[iss_bi] = 1'b0;

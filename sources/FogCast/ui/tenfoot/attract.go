@@ -133,14 +133,24 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Home = homePrefValue(a.homeRooms)
 	case "reduced-motion":
 		existing.ReducedMotion = a.reducedMotion
+	case "menu-sounds":
+		existing.MenuSounds = a.menuSounds
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
+	case "pc-midi-synth":
+		existing.PcMidiSynth = boolPtr(a.pcMidiSynth)
+	case "display-resolution":
+		existing.DisplayResolution = normalizeDisplayResolution(a.displayResolution)
+	case "display-refresh":
+		existing.DisplayRefresh = normalizeDisplayRefresh(a.displayRefresh)
 	case "cpu-hdmi-mode":
 		existing.CpuHdmiMode = normalizeCpuHdmiMode(a.cpuHdmiMode)
 	case "cpu-hdmi-crt":
 		existing.CpuHdmiCRT = normalizeCpuHdmiCRT(a.cpuHdmiCRT)
 	case "cpu-hdmi-scale":
 		existing.CpuHdmiScale = normalizeCpuHdmiScale(a.cpuHdmiScale)
+	case "overrides":
+		existing.Overrides = a.settingsOverrides.Clone()
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":
@@ -158,6 +168,8 @@ func (a *App) persistPrefsLocked(field string) error {
 	case "setup":
 		existing.SetupDone = a.setup.done
 		existing.SetupSkipped = append([]string(nil), a.setup.skipped...)
+		existing.SetupStep = a.setup.resume
+		existing.SetupGuided = a.setup.guided
 	case "theme":
 		existing.Theme = strings.TrimSpace(a.themeSpec)
 	case "update-channel":
@@ -206,6 +218,7 @@ func (a *App) noteActivityLocked(now time.Time) {
 		now = time.Now()
 	}
 	a.lastInput = now
+	a.userInputAt = now
 }
 
 func (a *App) hideAttractLocked() {

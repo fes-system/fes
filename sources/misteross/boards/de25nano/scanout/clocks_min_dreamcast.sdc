@@ -95,10 +95,10 @@ foreach {label src dst} {
     wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}
     rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}
 } {
-    set src_regs [_min_scanout_logical_regs $min_base [list $src] 10 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
+    set src_regs [_min_scanout_logical_regs $min_base [list $src] 12 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
     set dst_regs [get_registers "${min_base}|${dst}"]
     set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
-    if {[get_collection_size $dst_regs] != 10 || [get_collection_size $dst_pins] != 10} {
+    if {[get_collection_size $dst_regs] != 12 || [get_collection_size $dst_pins] != 12} {
         error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
     }
     set_false_path -from $src_regs -to $dst_pins
@@ -132,11 +132,24 @@ foreach {label src dst_pin dst_next} {
 foreach {label src dst expected} {
     arm_crop       {arm_crop_sys} {armed_crop_pix} 1
     frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1
-    frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
-        {frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25
+    frame_end_meta {frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
+        {frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24
 } {
     set launches [_min_scanout_logical_regs $min_base $src $expected "DE25 minimal scanout held $label bundle launch endpoints changed"]
     set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
+    set_net_delay -max 9.500 -from $launches -to $captures
+    set_data_delay 9.500 -from $launches -to $captures
+    set_max_skew 9.500 -from $launches -to $captures
+    set_max_delay 9.500 -from $launches -to $captures
+    set_min_delay 0.000 -from $launches -to $captures
+}
+
+# Optional COMPLETE_FRAME_ACK=1 crossing: absent when COMPLETE_FRAME_ACK=0, exact 1->1 when enabled.
+set complete_ack_src [get_registers -nowarn "${min_base}|g_complete_frame_ack|frame_complete_ok_pix*"]
+set complete_ack_dst [get_registers -nowarn "${min_base}|g_complete_frame_ack|frame_complete_ok_cap*"]
+if {[get_collection_size $complete_ack_src] != 0 || [get_collection_size $complete_ack_dst] != 0} {
+    set launches [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_pix} 1 "DE25 minimal scanout held frame_complete_ok launch endpoints changed"]
+    set captures [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_cap} 1 "DE25 minimal scanout held frame_complete_ok capture endpoints changed"]
     set_net_delay -max 9.500 -from $launches -to $captures
     set_data_delay 9.500 -from $launches -to $captures
     set_max_skew 9.500 -from $launches -to $captures

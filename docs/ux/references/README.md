@@ -66,26 +66,28 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
 
 ## First-run setup
 
-Source: the four first-run setup rooms (`example.welcome`,
-`example.setup-controllers`, `example.setup-folders`, `example.setup-ready`)
-in the `retro` theme, captured on 12 December 2026 by
-`TestFirstRunNativeRender` at 1280×720 and 1024×600. They share Home's grid,
-header bar, select bar and footer; the header's tabs track the step.
+Source: the first-run setup rooms (`example.setup-controllers`,
+`example.setup-network`, `example.setup-update`, `example.setup-start`,
+`example.setup-folders`, `example.setup-ready`) in the `retro` theme,
+captured on 18 December 2026 by `TestFirstRunNativeRender` at 1280×720 and
+1024×600. They share Home's grid, header bar, select bar and footer; the
+header's five tabs (Controls, Network, Update, Start, Ready) track the step,
+and the guided Games step sits under Start. Network shows only while the kit
+has no address, so the test run skips it.
 
-![Welcome: what FES is, counts per class and every machine on the kit](setup/welcome-1280x720.png)
+![Controls: players, the pad picture lighting held buttons, Swap A / B, Skip setup](setup/controllers-1280x720.png)
 
-Welcome lists what is installed, grouped by maker, with each machine's
-readiness, instead of a fixed set of families.
+![Update: storage, kit software, system image and installed systems, the lane](setup/update-1280x720.png)
 
-![Controller: players, the pad picture lighting held buttons, Swap A / B](setup/controllers-1280x720.png)
+![Start: Get me playing or Set up myself](setup/start-1280x720.png)
 
 ![Games: one folder row per system an installed machine plays](setup/folders-1280x720.png)
 
 ![Ready: games found, machines ready, machines needing firmware](setup/ready-1280x720.png)
 
-The same steps at 1024×600: [Welcome](setup/welcome-1024x600.png),
-[Controller](setup/controllers-1024x600.png), [Games](setup/folders-1024x600.png)
-and [Ready](setup/ready-1024x600.png).
+The same steps at 1024×600: [Controls](setup/controllers-1024x600.png),
+[Update](setup/update-1024x600.png), [Start](setup/start-1024x600.png),
+[Games](setup/folders-1024x600.png) and [Ready](setup/ready-1024x600.png).
 
 ```sh
 cd sources/FogCast
@@ -93,12 +95,13 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
   CGO_ENABLED=0 go test ./ui/tenfoot -run '^TestFirstRunNativeRender$' -count=1
 ```
 
-`home-welcome-*.png`, `home-controllers-found-*.png`, `home-folders-*.png` and
-`home-ready-*.png` in the output are these references.
+`home-controllers-found-*.png`, `home-update-*.png`, `home-start-*.png`,
+`home-folders-*.png` and `home-ready-*.png` in the output are these
+references.
 
 ## Reviewed native baseline
 
-Source: [`9b463dcee641e3622ace0fffe6f516d8e7848632`](https://github.com/DeanoC/fes/commit/9b463dcee641e3622ace0fffe6f516d8e7848632),
+Source: `9b463dcee641e3622ace0fffe6f516d8e7848632` (archive DeanoC/fes commit `9b463dcee641`),
 reviewed and captured on 18 October 2026. Each PNG is **1280×720**. The tests
 render production UI code into a software framebuffer, using committed fixture
 data. Rendering checks relax timing constraints; they do not qualify callback

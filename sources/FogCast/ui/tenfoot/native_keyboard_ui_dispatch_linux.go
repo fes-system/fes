@@ -19,8 +19,14 @@ func (a *App) handleNativeKeyboardUIOnly(id localhid.DeviceID, rawCode uint16, n
 	if a == nil || token == 0 {
 		return false
 	}
+	var soundKind MenuSoundKind
+	var soundPlayer MenuAudioPlayer
+	defer func() { playMenuSound(soundPlayer, soundKind) }()
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		soundKind, soundPlayer = a.takePendingMenuSoundLocked()
+		a.mu.Unlock()
+	}()
 	action, ok := a.nativeUIActions[token]
 	delete(a.nativeUIActions, token)
 	d := a.nativeUIRaw.devices[id]

@@ -161,3 +161,29 @@ func TestHardwareCarriesWhatEachPackagesMediaKeeps(t *testing.T) {
 		t.Fatalf("packages %+v computers %+v", view.Packages, view.Computers)
 	}
 }
+
+type hardwareBuiltInService struct {
+	hardwareReadOnlyService
+}
+
+func (*hardwareBuiltInService) BundledFirmware(context.Context) (protocol.BundledFirmwareList, error) {
+	return protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{
+		{ID: "emutos", CoreID: "fes.atari-st", FitsInstalled: true},
+		{ID: "emutos-old", CoreID: "fes.atari-st", FitsInstalled: true},
+		{ID: "spectrum", CoreID: "fes.spectrum48", FitsInstalled: false},
+		{ID: "open-zx81", CoreID: "fes.zx81", FitsInstalled: true},
+	}}, nil
+}
+
+func TestHardwareListsCoresWhoseFirmwareTheHostFills(t *testing.T) {
+	s := &hardwareBuiltInService{hardwareReadOnlyService{fakeService: fakeService{status: protocol.Status{State: protocol.StateIdle}}}}
+	server := httptest.NewServer(hostapi.New(s))
+	defer server.Close()
+	view, err := hostclient.NewClient(server.URL, server.Client()).Hardware(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"fes.atari-st", "fes.zx81"}; !reflect.DeepEqual(view.BuiltInFirmware, want) {
+		t.Fatalf("built-in firmware %v, want %v", view.BuiltInFirmware, want)
+	}
+}

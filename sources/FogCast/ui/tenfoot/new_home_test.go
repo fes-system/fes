@@ -192,7 +192,7 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitRoom(t, app, "example.welcome")
+	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdRight, time.Now())
 	waitFor(t, app, "Skip focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_skip" })
 	app.HandleCommand(CmdSelect, time.Now())
@@ -217,4 +217,35 @@ func TestNewHomeAllCoresAddsLibraryAndSystems(t *testing.T) {
 	})
 	clickRoomHit(t, app, snap, "menu:2")
 	waitRoom(t, app, "example.computers")
+}
+
+func TestNewHomeBareMachineEntryShowsReady(t *testing.T) {
+	host := newRoomHost(t)
+	host.games = []hostclient.Game{
+		{
+			ID:         "zx81-machine",
+			Title:      "Sinclair ZX81",
+			System:     "fpga",
+			CoreID:     "fes.zx81",
+			GameKey:    "sinclair zx81",
+			Launchable: true,
+			State:      "available",
+			RootOnline: true,
+		},
+	}
+	host.noCovers = true
+	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, false)
+	app.SetTheme(theme.Retro())
+	app.SetKitDisplay("")
+	app.SetKitName("Bench DE25")
+	app.mu.Lock()
+	app.openRoomLocked("example.home")
+	app.mu.Unlock()
+	snap := waitFor(t, app, "bare machine entry ready", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == "example.home" && roomTextHas(s, "Sinclair ZX81") &&
+			roomTextHas(s, "Ready") && s.Room.Destination.Kind == "game" && s.Room.Destination.GameID == "zx81-machine"
+	})
+	if roomTextHas(snap, "Unavailable") {
+		t.Fatalf("bare machine entry showed Unavailable: dest=%+v", snap.Room.Destination)
+	}
 }

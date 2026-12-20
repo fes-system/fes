@@ -47,9 +47,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var media *coreEntryMedia
 	var hardDisk *hardDiskSource
 	var floppy *floppySource
+	var cd *cdSource
 	var imageSHA string
 	defer func() {
-		resultErr = errors.Join(resultErr, hardDisk.Close(), floppy.Close())
+		resultErr = errors.Join(resultErr, hardDisk.Close(), floppy.Close(), cd.Close())
 		if media != nil {
 			resultErr = errors.Join(resultErr, media.Close())
 		}
@@ -148,6 +149,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// A floppy entry boots its disk 1 with the hard disk empty.
 			if entry.MediaRole == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor) {
 				floppy, err = s.readLaunchFloppy(ctx, entry)
+			} else if entry.MediaRole == protocol.CDRole && protocol.DeclaresAtapiCd(inspection.Descriptor) {
+				cd, err = s.readLaunchCD(ctx, entry)
 			} else if protocol.DeclaresAtaDisk(inspection.Descriptor) {
 				hardDisk, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
 			} else if entry.MediaID != "" {
@@ -166,8 +169,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if floppy != nil {
 				machine.Floppies = []protocol.StagedFloppy{floppy.floppy}
 			}
+			if cd != nil {
+				c := cd.cd
+				machine.CD = &c
+				budget = max(budget, CdImportBudget(c.Size))
+			}
 			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
-				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
+				entry: &entry, machine: machine, pc386: protocol.DeclaresPc386Machine(inspection.Descriptor), hardDisk: hardDisk, floppy: floppy, cd: cd}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
 		if snap.directCD != nil {
@@ -290,8 +298,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
-	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce" || status.CorePackage.CoreID == "mister.megacd" ||
-		(status.CorePackage.CoreID == "mister.gba" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
+	// The DE10 upstream-binary profiles keep cartridge saves per game. A
+	// MiSTer port behind the DE25 shell shares their core ids but not their
+	// save path, so the profile, not the id, decides.
+	profile := status.CorePackage.ProgrammingProfile
+	if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
+		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
+		protocol.MisterPsxActive(status.CorePackage)) {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx
@@ -422,9 +435,12 @@ type coreLoadSource struct {
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
 	// an ATA disk, from the package's declared machine interface.
 	pcxtFloppy bool
+	pc386      bool
 	hardDisk   *hardDiskSource
 	// floppy uploads a floppy entry's disk 1 for its drive.
 	floppy *floppySource
+	// cd stages a cd entry's ISO/CUE disc for unit 3.
+	cd *cdSource
 }
 
 // stopRejectedCore owns recovery when package activation cannot be accepted,

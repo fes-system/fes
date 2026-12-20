@@ -2,6 +2,8 @@
 package runtimeadmission
 
 import (
+	"strings"
+
 	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
@@ -13,12 +15,21 @@ const (
 	DE25LinuxDreamcastProfile      = "de25-linux-dreamcast-v1"
 	DE25LinuxComputerProfile       = "de25-linux-computer-v1"
 	DE25LinuxStaticComputerProfile = "de25-linux-static-computer-v1"
+	DE25MisterShellProfile         = "de25-mister-shell-v1"
+	DE25MisterShellABIID           = c.FesMisterShellABIID
+	DE25MisterShellABIMajor        = c.FesMisterShellABIMajor
+	DE25MisterShellMaxMinor        = c.FesMisterShellABIMinor
 
-	FirmwareUploadInterfaceID = "fes.fabric.firmware-upload"
-	DE25ScanoutInterfaceID    = "fes.fabric.de25-scanout"
-	DE25HPSWindowInterfaceID  = "fes.fabric.de25-hps-window"
-	DE25AtaPagedInterfaceID   = "fes.fabric.de25-ata-paged"
-	PC386NativeCaptureID      = "fes.capture.pc386-native"
+	FirmwareUploadInterfaceID        = "fes.fabric.firmware-upload"
+	DE25ScanoutInterfaceID           = "fes.fabric.de25-scanout"
+	DE25HPSWindowInterfaceID         = "fes.fabric.de25-hps-window"
+	DE25AtaPagedInterfaceID          = "fes.fabric.de25-ata-paged"
+	DE25StaticBusInterfaceID         = "fes.expansion.zx81-bus"
+	DE25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3"
+	DE25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos"
+	PC386NativeCaptureID             = "fes.capture.pc386-native"
+	DE25NativeCaptureID              = "fes.capture.de25-native"
+	GamepadInterfaceID               = "fes.gamepad"
 )
 
 // DE25StandardInterface describes one declared interface on a DE25 standard core.
@@ -27,6 +38,15 @@ type DE25StandardInterface struct {
 	Major    uint16
 	Minor    uint16
 	Required bool
+}
+
+// DE25MachineInterface mirrors libmister-runtime's De25MachineInterface entry
+// for one registered DE25 standard machine interface.
+type DE25MachineInterface struct {
+	Contract DE25StandardInterface
+	ABIMinor uint16
+	Extends  []string
+	Window   bool
 }
 
 // DE25StandardCore mirrors libmister-runtime's De25StandardCore table for all 13
@@ -50,6 +70,56 @@ var de25StandardShell = []DE25StandardInterface{
 	{ID: c.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true},
 	{ID: displayPlane, Major: 1, Minor: 0, Required: true},
 	{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+}
+
+// de25MachineInterfaces mirrors kDe25MachineInterfaces in
+// sources/libmister-runtime/src/native/de25_core_contract.hpp.
+var de25MachineInterfaces = []DE25MachineInterface{
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaZx81TapeID}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaSpectrumTapeID, Major: c.FesComputerInterfaceMediaSpectrumTapeMajor, Minor: c.FesComputerInterfaceMediaSpectrumTapeMinor, Required: true}},
+	{Contract: DE25StandardInterface{ID: "fes.media.spectrum-snapshot", Major: 1, Minor: 0, Required: false}, Extends: []string{c.FesComputerInterfaceMediaSpectrumTapeID}},
+	{Contract: DE25StandardInterface{ID: "fes.media.spectrum-snapshot-128", Major: 1, Minor: 0, Required: false}, Extends: []string{"fes.media.spectrum-snapshot"}},
+	{Contract: DE25StandardInterface{ID: "fes.media.spectrum-snapshot-plus3", Major: 1, Minor: 0, Required: false}, Extends: []string{"fes.media.spectrum-snapshot-128"}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaSpectrumDiskID, Major: c.FesComputerInterfaceMediaSpectrumDiskMajor, Minor: c.FesComputerInterfaceMediaSpectrumDiskMinor, Required: true}},
+	{Contract: DE25StandardInterface{ID: DE25SpectrumDiskPlus3InterfaceID, Major: 1, Minor: 0, Required: false}, Extends: []string{c.FesComputerInterfaceMediaSpectrumDiskID}},
+	{Contract: DE25StandardInterface{ID: DE25SpectrumDiskTrdosInterfaceID, Major: 1, Minor: 0, Required: false}, Extends: []string{c.FesComputerInterfaceMediaSpectrumDiskID}},
+	{Contract: DE25StandardInterface{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMouseRelativeID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtariStFloppyID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtariStFloppyWriteID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaAtariStFloppyID}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtariStFloppyGeometryID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaAtariStFloppyID}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaC64DiskID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcxtFloppyID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcxtFloppyWriteID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaPcxtFloppyID}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePcxtMachineID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true}, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMemoryHpsDdrID}, Window: true},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtaDiskID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25AtaPagedInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: DE25AtaPagedInterfaceID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaAtaDiskID, DE25HPSWindowInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceRtcWallClockID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePc386MachineID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
+}
+
+// DE25MachineInterfaces returns the registered DE25 standard machine contracts.
+func DE25MachineInterfaces() []DE25StandardInterface {
+	out := make([]DE25StandardInterface, len(de25MachineInterfaces))
+	for i, m := range de25MachineInterfaces {
+		out[i] = m.Contract
+	}
+	return out
+}
+
+func findDE25MachineInterface(id string) (DE25MachineInterface, bool) {
+	for _, m := range de25MachineInterfaces {
+		if m.Contract.ID == id {
+			return m, true
+		}
+	}
+	return DE25MachineInterface{}, false
 }
 
 var de25StandardCores = []DE25StandardCore{
@@ -263,12 +333,82 @@ func DeclaresDE25AtaPaged(d corepackage.Descriptor) bool {
 
 // DeclaresDE25HPSWindow reports whether the descriptor requires fes.fabric.de25-hps-window 1.0.
 func DeclaresDE25HPSWindow(d corepackage.Descriptor) bool {
+	return declaresRequiredV10(d, DE25HPSWindowInterfaceID)
+}
+
+func declaresRequiredV10(d corepackage.Descriptor, id string) bool {
 	for _, i := range d.Interfaces {
-		if i.ID == DE25HPSWindowInterfaceID && i.Required && i.Major == 1 && i.Minor == 0 {
+		if i.ID == id && i.Required && i.Major == 1 && i.Minor == 0 {
 			return true
 		}
 	}
 	return false
+}
+
+func declaresAny(d corepackage.Descriptor, id string) bool {
+	for _, i := range d.Interfaces {
+		if i.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func capabilityBitForInterface(ifaceID string) uint32 {
+	switch ifaceID {
+	case c.FesComputerInterfaceVideoFixed720p60ID:
+		return c.FesComputerCapabilityVideoFixed720p60
+	case c.FesComputerInterfaceKeyboardHidID:
+		return c.FesComputerCapabilityKeyboardHid
+	case c.FesComputerInterfaceGamepadPortsID:
+		return c.FesComputerCapabilityGamepadPorts
+	case c.FesComputerInterfaceAudioPcmS16Stereo48kID:
+		return c.FesComputerCapabilityAudioPcmS16Stereo48k
+	case c.FesComputerInterfaceVideoSessionDisplayID:
+		return c.FesComputerCapabilityVideoSessionDisplay
+	case c.FesComputerInterfaceMediaSpectrumTapeID:
+		return c.FesComputerCapabilityMediaSpectrumTape
+	case c.FesComputerInterfaceMediaC64DiskID:
+		return c.FesComputerCapabilityMediaC64Disk
+	case c.FesComputerInterfaceMediaAtariStFloppyID:
+		return c.FesComputerCapabilityMediaAtariStFloppy
+	case c.FesComputerInterfaceMouseRelativeID:
+		return c.FesComputerCapabilityMouseRelative
+	case c.FesComputerInterfaceMediaAtariStFloppyWriteID:
+		return c.FesComputerCapabilityMediaAtariStFloppyWrite
+	case c.FesComputerInterfaceMediaAtariStFloppyGeometryID:
+		return c.FesComputerCapabilityMediaAtariStFloppyGeometry
+	case c.FesComputerInterfaceMediaZx81TapeID:
+		return c.FesComputerCapabilityMediaZx81Tape
+	case c.FesComputerInterfaceMemoryHpsDdrID:
+		return c.FesComputerCapabilityMemoryHpsDdr
+	case c.FesComputerInterfaceMediaZx81TapeWriteID:
+		return c.FesComputerCapabilityMediaZx81TapeWrite
+	case c.FesComputerInterfaceMediaSpectrumDiskID:
+		return c.FesComputerCapabilityMediaSpectrumDisk
+	case c.FesComputerInterfaceMediaAtaDiskID:
+		return c.FesComputerCapabilityMediaAtaDisk
+	case c.FesComputerInterfacePersistenceWordsID:
+		return c.FesComputerCapabilityPersistenceWords
+	case c.FesComputerInterfaceRtcWallClockID:
+		return c.FesComputerCapabilityRtcWallClock
+	case c.FesComputerInterfacePc386MachineID:
+		return c.FesComputerCapabilityPc386Machine
+	case c.FesComputerInterfaceMediaPcxtFloppyID:
+		return c.FesComputerCapabilityMediaPcxtFloppy
+	case c.FesComputerInterfaceMediaPcxtFloppyWriteID:
+		return c.FesComputerCapabilityMediaPcxtFloppyWrite
+	case c.FesComputerInterfaceMediaPcFloppyID:
+		return c.FesComputerCapabilityMediaPcFloppy
+	case c.FesComputerInterfaceMediaAtapiCdID:
+		return c.FesComputerCapabilityMediaAtapiCd
+	case c.FesComputerInterfacePcxtMachineID:
+		return c.FesComputerCapabilityPcxtMachine
+	case c.FesComputerInterfaceKeyboardEventsID:
+		return c.FesComputerCapabilityKeyboardEvents
+	default:
+		return 0
+	}
 }
 
 // DE25StandardCoreCapabilities derives the expected fes.computer ABI minor and
@@ -279,67 +419,31 @@ func DE25StandardCoreCapabilities(id string) (uint16, uint32, bool) {
 		return 0, 0, false
 	}
 	var caps uint32
-	addCap := func(ifaceID string) {
-		switch ifaceID {
-		case c.FesComputerInterfaceVideoFixed720p60ID:
-			caps |= c.FesComputerCapabilityVideoFixed720p60
-		case c.FesComputerInterfaceKeyboardHidID:
-			caps |= c.FesComputerCapabilityKeyboardHid
-		case c.FesComputerInterfaceGamepadPortsID:
-			caps |= c.FesComputerCapabilityGamepadPorts
-		case c.FesComputerInterfaceAudioPcmS16Stereo48kID:
-			caps |= c.FesComputerCapabilityAudioPcmS16Stereo48k
-		case c.FesComputerInterfaceVideoSessionDisplayID:
-			caps |= c.FesComputerCapabilityVideoSessionDisplay
-		case c.FesComputerInterfaceMediaSpectrumTapeID:
-			caps |= c.FesComputerCapabilityMediaSpectrumTape
-		case c.FesComputerInterfaceMediaC64DiskID:
-			caps |= c.FesComputerCapabilityMediaC64Disk
-		case c.FesComputerInterfaceMediaAtariStFloppyID:
-			caps |= c.FesComputerCapabilityMediaAtariStFloppy
-		case c.FesComputerInterfaceMouseRelativeID:
-			caps |= c.FesComputerCapabilityMouseRelative
-		case c.FesComputerInterfaceMediaAtariStFloppyWriteID:
-			caps |= c.FesComputerCapabilityMediaAtariStFloppyWrite
-		case c.FesComputerInterfaceMediaAtariStFloppyGeometryID:
-			caps |= c.FesComputerCapabilityMediaAtariStFloppyGeometry
-		case c.FesComputerInterfaceMediaZx81TapeID:
-			caps |= c.FesComputerCapabilityMediaZx81Tape
-		case c.FesComputerInterfaceMemoryHpsDdrID:
-			caps |= c.FesComputerCapabilityMemoryHpsDdr
-		case c.FesComputerInterfaceMediaZx81TapeWriteID:
-			caps |= c.FesComputerCapabilityMediaZx81TapeWrite
-		case c.FesComputerInterfaceMediaSpectrumDiskID:
-			caps |= c.FesComputerCapabilityMediaSpectrumDisk
-		case c.FesComputerInterfaceMediaAtaDiskID:
-			caps |= c.FesComputerCapabilityMediaAtaDisk
-		case c.FesComputerInterfacePersistenceWordsID:
-			caps |= c.FesComputerCapabilityPersistenceWords
-		case c.FesComputerInterfaceRtcWallClockID:
-			caps |= c.FesComputerCapabilityRtcWallClock
-		case c.FesComputerInterfacePc386MachineID:
-			caps |= c.FesComputerCapabilityPc386Machine
-		case c.FesComputerInterfaceMediaPcxtFloppyID:
-			caps |= c.FesComputerCapabilityMediaPcxtFloppy
-		case c.FesComputerInterfaceMediaPcxtFloppyWriteID:
-			caps |= c.FesComputerCapabilityMediaPcxtFloppyWrite
-		case c.FesComputerInterfacePcxtMachineID:
-			caps |= c.FesComputerCapabilityPcxtMachine
-		case c.FesComputerInterfaceKeyboardEventsID:
-			caps |= c.FesComputerCapabilityKeyboardEvents
-		}
-	}
 	for _, s := range de25StandardShell {
 		if (!core.Gamepad && s.ID == c.FesComputerInterfaceGamepadPortsID) ||
 			(core.KeyEvents && s.ID == c.FesComputerInterfaceKeyboardHidID) {
 			continue
 		}
-		addCap(s.ID)
+		caps |= capabilityBitForInterface(s.ID)
 	}
 	for _, s := range core.Interfaces {
-		addCap(s.ID)
+		caps |= capabilityBitForInterface(s.ID)
 	}
 	return core.ABIMinor, caps, true
+}
+
+// DE25StandardCoreDescriptorCapabilities derives the expected fes.computer ABI
+// minor and capability bitmap directly from an admitted DE25 standard core
+// descriptor's declared interfaces.
+func DE25StandardCoreDescriptorCapabilities(d corepackage.Descriptor) (uint16, uint32, bool) {
+	if checkDE25StandardComputerContract(d, true) != nil {
+		return 0, 0, false
+	}
+	var caps uint32
+	for _, iface := range d.Interfaces {
+		caps |= capabilityBitForInterface(iface.ID)
+	}
+	return uint16(d.ABI.Minor), caps, true
 }
 
 // CheckDE25MenuContract verifies a DE25 Linux allocated scanout MENU package.
@@ -401,6 +505,120 @@ func checkDE25AllocatedApplication(d corepackage.Descriptor, dreamcast bool) err
 	return nil
 }
 
+// CheckDE25DeclaredInterfaces mirrors CheckDe25DeclaredInterfaces from
+// libmister-runtime/src/native/de25_core_contract.hpp.
+func CheckDE25DeclaredInterfaces(d corepackage.Descriptor) (uint16, error) {
+	staticProfile := d.Target.ProgrammingProfile == DE25LinuxStaticComputerProfile
+	differ := func() error {
+		return incompatible("DE25 standard computer interfaces differ")
+	}
+	seen := make(map[string]bool, len(d.Interfaces))
+	for _, iface := range d.Interfaces {
+		if seen[iface.ID] {
+			return 0, differ()
+		}
+		seen[iface.ID] = true
+	}
+	keyEvents := declaresAny(d, c.FesComputerInterfaceKeyboardEventsID)
+	abiMinor := uint16(0)
+	if keyEvents {
+		abiMinor = 1
+	}
+	staticBus := false
+	for _, iface := range d.Interfaces {
+		matches := func(contract DE25StandardInterface) bool {
+			return iface.Required == contract.Required &&
+				iface.Major == int64(contract.Major) &&
+				iface.Minor == int64(contract.Minor)
+		}
+		switch iface.ID {
+		case c.FesComputerInterfaceKeyboardEventsID:
+			if !matches(DE25StandardInterface{ID: c.FesComputerInterfaceKeyboardEventsID, Major: 1, Minor: 0, Required: true}) {
+				return 0, differ()
+			}
+			continue
+		case DE25StaticBusInterfaceID:
+			if !staticProfile || !matches(DE25StandardInterface{ID: DE25StaticBusInterfaceID, Major: 2, Minor: 0, Required: false}) {
+				return 0, differ()
+			}
+			staticBus = true
+			continue
+		case PC386NativeCaptureID:
+			if staticProfile || !matches(DE25StandardInterface{ID: PC386NativeCaptureID, Major: 1, Minor: 0, Required: false}) ||
+				!declaresAny(d, c.FesComputerInterfacePc386MachineID) {
+				return 0, differ()
+			}
+			continue
+		case DE25NativeCaptureID:
+			if staticProfile || !matches(DE25StandardInterface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false}) ||
+				!DeclaresDE25HPSWindow(d) {
+				return 0, differ()
+			}
+			continue
+		}
+		var shell *DE25StandardInterface
+		for idx := range de25StandardShell {
+			if iface.ID == de25StandardShell[idx].ID {
+				shell = &de25StandardShell[idx]
+				break
+			}
+		}
+		if shell != nil {
+			if !matches(*shell) || (keyEvents && iface.ID == c.FesComputerInterfaceKeyboardHidID) {
+				return 0, differ()
+			}
+			continue
+		}
+		machine, ok := findDE25MachineInterface(iface.ID)
+		if !ok {
+			if iface.Required {
+				return 0, differ()
+			}
+			continue
+		}
+		if !matches(machine.Contract) {
+			return 0, differ()
+		}
+		for _, needed := range machine.Extends {
+			if needed != "" && !declaresAny(d, needed) {
+				return 0, differ()
+			}
+		}
+		if machine.ABIMinor > abiMinor {
+			abiMinor = machine.ABIMinor
+		}
+	}
+	type mediaUnit struct {
+		id   string
+		unit uint32
+	}
+	units := []mediaUnit{
+		{c.FesComputerInterfaceMediaSpectrumTapeID, c.FesComputerSpectrumTapeUnit},
+		{c.FesComputerInterfaceMediaSpectrumDiskID, c.FesComputerSpectrumDiskUnit},
+		{c.FesComputerInterfaceMediaZx81TapeID, c.FesComputerZx81TapeUnit},
+		{c.FesComputerInterfaceMediaC64DiskID, c.FesComputerC64DiskUnit},
+		{c.FesComputerInterfaceMediaPcxtFloppyID, c.FesComputerPcxtFloppyUnit},
+		{c.FesComputerInterfaceMediaAtariStFloppyID, c.FesComputerAtariStFloppyUnit},
+	}
+	for i := range units {
+		for j := 0; j < i; j++ {
+			if units[i].unit == units[j].unit && declaresAny(d, units[i].id) && declaresAny(d, units[j].id) {
+				return 0, differ()
+			}
+		}
+	}
+	pcxtLayout := declaresAny(d, c.FesComputerInterfacePcxtMachineID)
+	pc386Layout := declaresAny(d, c.FesComputerInterfacePc386MachineID)
+	if (pcxtLayout && pc386Layout) ||
+		declaresAny(d, c.FesComputerInterfacePersistenceWordsID) != (pcxtLayout || pc386Layout) {
+		return 0, differ()
+	}
+	if staticProfile && !staticBus {
+		return 0, differ()
+	}
+	return abiMinor, nil
+}
+
 // CheckDE25StandardComputerContract mirrors CheckDe25StandardComputerContract
 // from libmister-runtime/src/native/de25_core_contract.hpp.
 func CheckDE25StandardComputerContract(d corepackage.Descriptor) error {
@@ -417,90 +635,142 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 		(d.Target.ProgrammingProfile != DE25LinuxComputerProfile && !(staticProfile && allowStatic)) {
 		return reject("unsupported_target", "DE25 standard computer target/profile differs")
 	}
-	core, ok := FindDE25StandardCore(d.Core.ID)
-	firmware := ok && core.FirmwareBytes[0] != 0
+	neededMinor, err := CheckDE25DeclaredInterfaces(d)
+	if err != nil {
+		return err
+	}
+	keyEvents := declaresAny(d, c.FesComputerInterfaceKeyboardEventsID)
+	for _, candidate := range de25StandardShell {
+		if candidate.ID == c.FesComputerInterfaceGamepadPortsID {
+			continue
+		}
+		if keyEvents && candidate.ID == c.FesComputerInterfaceKeyboardHidID {
+			continue
+		}
+		if !declaresAny(d, candidate.ID) {
+			return incompatible("DE25 standard computer interfaces differ")
+		}
+	}
+	plus3 := declaresAny(d, DE25SpectrumDiskPlus3InterfaceID)
+	trdos := declaresAny(d, DE25SpectrumDiskTrdosInterfaceID)
+	if declaresAny(d, c.FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos {
+		return incompatible("DE25 standard computer interfaces differ")
+	}
+	if staticProfile && !declaresAny(d, c.FesComputerInterfaceMediaZx81TapeID) {
+		return incompatible("DE25 standard computer interfaces differ")
+	}
+	firmware := DeclaresFirmwareUpload(d)
 	wantFormat := int64(2)
 	if staticProfile {
 		wantFormat = 5
 	} else if firmware {
 		wantFormat = 3
 	}
-	if !ok || (staticProfile && core.StaticBus == "") ||
-		d.Format != wantFormat || d.Core.System != "" ||
-		d.ABI.ID != c.FesComputerABIID || d.ABI.Major != 1 || d.ABI.Minor != int64(core.ABIMinor) {
-		return reject("unsupported_abi", "DE25 standard profile requires a registered computer contract")
+	if d.Format != wantFormat || d.Core.ID == "" || d.Core.System != "" ||
+		d.ABI.ID != c.FesComputerABIID || d.ABI.Major != 1 ||
+		d.ABI.Minor < int64(neededMinor) || d.ABI.Minor > int64(c.FesComputerABIMinor) {
+		return reject("unsupported_abi", "DE25 standard profile requires a supported computer contract")
 	}
-	if firmware && (d.ROM == nil || d.ROM.Role != "firmware" ||
-		(d.ROM.SourceSize != core.FirmwareBytes[0] && (core.FirmwareBytes[1] == 0 || d.ROM.SourceSize != core.FirmwareBytes[1]))) {
+	if firmware && (d.ROM == nil || d.ROM.Role != "firmware" || d.ROM.SourceSize <= 0 || d.ROM.SourceSize > int64(c.FesFirmwareUploadMaxBytes)) {
 		return reject("unsupported_abi", "DE25 machine firmware differs from its upload endpoint")
 	}
 	if _, ok := DE25BuildWords(d.Build.ID); !ok {
 		return reject("core_mismatch", "DE25 requires a valid nonzero 128-bit build identity")
 	}
-	inShell := func(candidate DE25StandardInterface) bool {
-		return (core.Gamepad || candidate.ID != c.FesComputerInterfaceGamepadPortsID) &&
-			(!core.KeyEvents || candidate.ID != c.FesComputerInterfaceKeyboardHidID)
+	return nil
+}
+
+var de25MisterShellRequired = []DE25StandardInterface{
+	{ID: c.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+	{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+	{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+	{ID: GamepadInterfaceID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceVideoFixed720p60ID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true},
+}
+
+var de25MisterShellWindow = []DE25StandardInterface{
+	{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+	{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+}
+
+var de25MisterShellMedia = []DE25StandardInterface{
+	{ID: g.FesSimpleComputerInterfaceMediaBlobID, Major: 1, Minor: 0, Required: true},
+	{ID: g.FesSimpleComputerInterfaceMediaBlobStreamID, Major: 1, Minor: 0, Required: true},
+}
+
+// DE25MisterShellInterfaces returns the supported fes.mister-shell 1.3
+// interface set advertised by DE25 /v1/capabilities.
+func DE25MisterShellInterfaces() []DE25StandardInterface {
+	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+1)
+	out = append(out, de25MisterShellRequired...)
+	out = append(out, de25MisterShellWindow...)
+	out = append(out, de25MisterShellMedia...)
+	out = append(out, DE25StandardInterface{ID: DE25NativeCaptureID, Major: 1, Minor: 0})
+	return out
+}
+
+// CheckDE25MisterShellContract mirrors CheckDe25MisterShellContract from
+// libmister-runtime/src/native/de25_core_contract.hpp.
+func CheckDE25MisterShellContract(d corepackage.Descriptor) error {
+	if err := corepackage.ValidateDescriptor(d); err != nil {
+		return reject("invalid_package", err.Error())
 	}
-	expected := 0
-	for _, iface := range de25StandardShell {
-		if inShell(iface) {
-			expected++
-		}
+	if d.Target.Platform != de25gen.De25NanoProgrammingPlatform ||
+		d.Target.Device != de25gen.De25NanoProgrammingDevice ||
+		d.Target.ProgrammingProfile != DE25MisterShellProfile {
+		return reject("unsupported_target", "DE25 MiSTer shell target/profile differs")
 	}
-	expected += len(core.Interfaces)
-	if staticProfile {
-		expected++
+	if d.Format != 2 || !strings.HasPrefix(d.Core.ID, "mister.") || len(d.Core.ID) <= len("mister.") ||
+		d.Core.System != "" ||
+		d.ABI.ID != DE25MisterShellABIID || d.ABI.Major != int64(DE25MisterShellABIMajor) ||
+		d.ABI.Minor < 0 || d.ABI.Minor > int64(DE25MisterShellMaxMinor) {
+		return reject("unsupported_abi", "DE25 MiSTer shell profile requires the fes.mister-shell contract")
 	}
-	allowCapture := !staticProfile && d.Core.ID == "fes.pc386"
-	if allowCapture {
+	declares := func(id string, major, minor uint16, required bool) bool {
 		for _, iface := range d.Interfaces {
-			if iface.ID == PC386NativeCaptureID {
-				expected++
-				break
+			if iface.ID == id && iface.Required == required &&
+				iface.Major == int64(major) && iface.Minor == int64(minor) {
+				return true
+			}
+		}
+		return false
+	}
+	files := 0
+	if declares(g.FesSimpleComputerInterfaceMediaBlobID, 1, 0, true) {
+		files = len(de25MisterShellMedia)
+	}
+	window := 0
+	if d.ABI.Minor >= 3 {
+		window = len(de25MisterShellWindow)
+	}
+	capture := 0
+	if d.ABI.Minor >= 3 && declares(DE25NativeCaptureID, 1, 0, false) {
+		capture = 1
+	}
+	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture {
+		return incompatible("DE25 MiSTer shell interfaces differ")
+	}
+	for _, want := range de25MisterShellRequired {
+		if !declares(want.ID, want.Major, want.Minor, want.Required) {
+			return incompatible("DE25 MiSTer shell interfaces differ")
+		}
+	}
+	if d.ABI.Minor >= 3 {
+		for _, want := range de25MisterShellWindow {
+			if !declares(want.ID, want.Major, want.Minor, want.Required) {
+				return incompatible("DE25 MiSTer shell interfaces differ")
 			}
 		}
 	}
-	if len(d.Interfaces) != expected {
-		return incompatible("DE25 standard computer interfaces differ")
+	for i := 0; i < files; i++ {
+		want := de25MisterShellMedia[i]
+		if !declares(want.ID, want.Major, want.Minor, want.Required) {
+			return incompatible("DE25 MiSTer shell interfaces differ")
+		}
 	}
-	seen := make(map[string]bool, len(d.Interfaces))
-	for _, iface := range d.Interfaces {
-		if seen[iface.ID] {
-			return incompatible("DE25 standard computer interfaces differ")
-		}
-		seen[iface.ID] = true
-		if allowCapture && iface.ID == PC386NativeCaptureID {
-			if iface.Required || iface.Major != 1 || iface.Minor != 0 {
-				return incompatible("DE25 standard computer interfaces differ")
-			}
-			continue
-		}
-		if staticProfile && iface.ID == core.StaticBus {
-			if iface.Required || iface.Major != 2 || iface.Minor != 0 {
-				return incompatible("DE25 standard computer interfaces differ")
-			}
-			continue
-		}
-		var reg *DE25StandardInterface
-		for idx := range de25StandardShell {
-			cand := &de25StandardShell[idx]
-			if inShell(*cand) && iface.ID == cand.ID {
-				reg = cand
-				break
-			}
-		}
-		if reg == nil {
-			for idx := range core.Interfaces {
-				cand := &core.Interfaces[idx]
-				if iface.ID == cand.ID {
-					reg = cand
-					break
-				}
-			}
-		}
-		if reg == nil || iface.Required != reg.Required || iface.Major != int64(reg.Major) || iface.Minor != int64(reg.Minor) {
-			return incompatible("DE25 standard computer interfaces differ")
-		}
+	if _, ok := DE25BuildWords(d.Build.ID); !ok {
+		return reject("core_mismatch", "DE25 requires a valid nonzero 128-bit build identity")
 	}
 	return nil
 }

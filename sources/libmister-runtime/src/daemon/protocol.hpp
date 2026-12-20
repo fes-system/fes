@@ -23,6 +23,7 @@ enum class Operation {
 	load_core,
 	load_dreamcast_core,
 	dreamcast_framebuffer,
+	capture_frame,
 	load_composed_core,
 	load_parts_core,
 	load_parts_library_core,
@@ -65,6 +66,7 @@ struct Request {
 	NativeCaptureRequest capture;
 	CpuHdmiRequest cpu_hdmi;
 	HdmiPrShellRequest hdmi_pr_shell;
+	FrameCaptureSource capture_source = FrameCaptureSource::auto_select;
 	std::string rbf;
 	std::string package_path;
 	std::string package_id;
@@ -78,6 +80,10 @@ struct Request {
 	AtaDiskImage ata_disk;
 	// pc386 launch disks for A: and B: (load_library_core's floppies).
 	std::vector<InitialComputerMedia> floppies;
+	bool has_cd_image = false;
+	Pc386CdImage cd_image;
+	bool has_midi = false;
+	Pc386MidiConfig midi;
 	std::uint64_t keyboard_matrix = 0;
 	std::uint8_t controller_port = 0;
 	std::uint16_t controller_buttons = 0;
@@ -127,6 +133,15 @@ struct MenuFrameReply {
  // Present timing, encoded as menu_frame.timing on a commit reply.
  std::uint32_t clean_us=0,blit_us=0,submit_us=0,scanout_wait_us=0;
 };
+struct FrameCaptureReply {
+	std::string source;
+	std::string capture_format;
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	std::uint32_t stride = 0;
+	std::uint32_t byte_count = 0;
+	std::uint32_t sequence = 0;
+};
 Error ParseRequest(const std::string& line, Request* request);
 // `ok` is the current request result.  Status::error is lifecycle evidence and
 // is intentionally encoded even when a later status request itself succeeds.
@@ -134,7 +149,8 @@ std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package = nullptr,
 	const CoreData* core_data = nullptr,const MenuFrameReply* menu_frame = nullptr,
 	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr,
-	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr);
+	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
+	const FrameCaptureReply* frame_capture = nullptr);
 
 } // namespace daemon
 } // namespace mister

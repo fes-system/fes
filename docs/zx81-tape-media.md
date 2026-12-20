@@ -30,8 +30,7 @@ tape-loader work. Read this before adding a sofa tape picker, a mid-session
   [`docs/core-media-evolution.md`](core-media-evolution.md),
   [`sources/mister-packages/docs/media-stream.md`](../sources/mister-packages/docs/media-stream.md)
 - Idle MENU → rooms (design-lock pattern; sofa yields during play):
-  [`docs/idle-menu-rooms.md`](idle-menu-rooms.md),
-  [`docs/archive/idle-menu-rooms-phase2.md`](archive/idle-menu-rooms-phase2.md)
+  [`docs/idle-menu-rooms.md`](idle-menu-rooms.md)
 - Rooms / tenfoot chrome:
   [`sources/FogCast/docs/rooms-experience.md`](../sources/FogCast/docs/rooms-experience.md),
   [`sources/FogCast/docs/native-tenfoot-launcher/README.md`](../sources/FogCast/docs/native-tenfoot-launcher/README.md)
@@ -86,7 +85,7 @@ is retired for day-to-day.
 | Package | `fes.zx81` (`fes.simple-computer` 1.0), profile `fes-gp-v1` |
 | Interfaces | `fes.keyboard`, `fes.media.blob`, `fes.video.fixed-720p60`; no expansion interface on the registered Quartus Lite package |
 | Internal RAM | 1 KiB mirrored |
-| Expansion | None on the registered package until DeanoC/fes#1875; the advisory nextpnr shell keeps the bus and links its carts at load (`link_static_rbf.py`) |
+| Expansion | None on the registered package until archive DeanoC/fes#1875; the advisory nextpnr shell keeps the bus and links its carts at load (`link_static_rbf.py`) |
 | Machine ROM | Sealed shell ROM M10Ks empty; launch splices the user-supplied 8 KiB BASIC ROM via `link_static_rbf.py init --machine` |
 | Persistence | None; library launches are volatile |
 | Tape contract (docs) | Runtime `load_media` of a `.p`; empty `LOAD ""` reports `0/0` ([`fes-zx81.md`](fes-zx81.md)) |

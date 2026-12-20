@@ -75,7 +75,7 @@ do not add them to v1 Home.
 The ZX81 gets the same screen as the others, with one extra button,
 **Expansions**, which opens the existing Sinclair workshop (`example.hardware`)
 unchanged. Expansions are not redesigned here;
-[#1875](https://github.com/DeanoC/fes/issues/1875) changes what that button
+archive DeanoC/fes#1875 changes what that button
 opens when the 16K RAM and Zon X carts move into the shell.
 
 ## The disk model
@@ -369,7 +369,7 @@ v1 harness with this folder's scenes.
 | Everything else: panels, rows, chips, buttons, notes, copy | Proposed, drawn in Lua with the Home palette and the v1 reference pack's header, chip and outline code |
 
 Family marks are the Home placeholders; original icons are
-[#1351](https://github.com/DeanoC/fes/issues/1351). The XT and 386 marks and
+archive DeanoC/fes#1351. The XT and 386 marks and
 their colours are new placeholders.
 
 ### Reproduce

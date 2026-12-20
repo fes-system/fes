@@ -34,6 +34,13 @@ module fes_sdram_bench #(
     parameter integer DE25_PHY = 0,
     parameter integer REFRESH_POSTPONE = 4,
     parameter integer REFRESH_WINDOW = 0,
+    // DE25_PHY=2: fes_sdram_de25_sweep, sampling SWEEP_CLOCK clocks plus
+    // SWEEP_PHASE steps (of STEPS) after the clk edge that registers a READ.
+    // Benches without the sweep PHY leave both unused.
+    /* verilator lint_off UNUSEDPARAM */
+    parameter integer SWEEP_PHASE = 0,
+    parameter integer SWEEP_CLOCK = 3,
+    /* verilator lint_on UNUSEDPARAM */
     parameter integer READ_SAMPLE_PS = CLK_PS,
     parameter integer CAPTURE_PS = CLK_PS / 2,
     parameter integer STEPS = 2,
@@ -121,7 +128,30 @@ module fes_sdram_bench #(
     wire [3:0] owed;
     wire [15:0] bus, board_dq;
     generate
-        if (DE25_PHY) begin : de25
+        if (DE25_PHY == 2) begin : de25_sweep
+            wire [1:0] phy_cs_n;
+            fes_sdram_de25_sweep #(
+                .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
+                .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
+                .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
+                .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
+                .T_INIT_PS(T_INIT_PS), .PHASE_STEPS(STEPS), .CLOCK_MIN(2), .CLOCK_MAX(3)
+            ) phy (
+                .clk(clk), .cap_clk(cap_clk), .reset(reset),
+                .cap_phase(SWEEP_PHASE[7:0]), .cap_clock(SWEEP_CLOCK[3:0]), .ready(ready),
+                .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+                .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
+                .req_be(req_be[2*BURST-1:0]),
+                .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
+                .stop(stop), .busy(busy),
+                .dram_clk(chip_clk), .dram_cke(cke), .dram_addr(a), .dram_ba(ba),
+                .dram_cs_n(phy_cs_n), .dram_dqm(dqm), .dram_ras_n(ras_n), .dram_cas_n(cas_n),
+                .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
+            );
+            assign cs_n = phy_cs_n[CS_COUNT-1:0];
+            assign ref_active = phy.controller.ref_active;
+            assign owed = phy.controller.owed;
+        end else if (DE25_PHY) begin : de25
             wire [1:0] phy_cs_n;
             fes_sdram_de25 #(
                 .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),

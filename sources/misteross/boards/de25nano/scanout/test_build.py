@@ -65,30 +65,19 @@ class ScanoutBuildTests(unittest.TestCase):
         for signal in ("HDMI_TX_D", "HDMI_TX_DE", "HDMI_TX_HS", "HDMI_TX_VS"):
             self.assertIn(signal + " <=", board)
             self.assertNotIn("assign " + signal + " =", board)
-        sdc = sources[prefix + "clocks.sdc"].decode()
+        sdc = sources[prefix + "clocks_min.sdc"].decode()
         self.assertIn("assign HDMI_TX_CLK = ~pixel_clk;", board)
         self.assertIn("create_generated_clock -name HDMI_TX_CLK", sdc)
         self.assertIn("-master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert", sdc)
         self.assertIn("if {[get_collection_size $hdmi_pixel_clock_source] != 1}", sdc)
         self.assertIn("set_output_delay -clock HDMI_TX_CLK -max 1.800", sdc)
         self.assertIn("set_output_delay -clock HDMI_TX_CLK -min -1.300", sdc)
-        self.assertIn("setup tVSU >= 1.8 ns and hold tVHLD >= 1.3 ns", sdc)
 
-    def test_output_reset_release_cannot_bypass_the_pixel_synchronizer(self):
-        output, _, _, _ = self.prepare()
-        project = output / "combined/hps/project"
-        board = project / "fes_mailbox/fes_de25_scanout_board.v"
-        original = board.read_text()
-        for before, after in (("negedge output_release[1]", "negedge pin_allow"),
-                              ("output_release[0], 1'b1", "output_release[1], 1'b1"),
-                              ("(* dont_replicate *) reg hdmi_active", "reg hdmi_active")):
-            self.assertEqual(original.count(before), 1)
-            board.write_text(original.replace(before, after))
-            with self.assertRaises(ValueError): B.verify_reset_synchronizers(project)
-        board.write_text(original)
-        sdc = project / "fes_mailbox/clocks.sdc"; original = sdc.read_text()
-        sdc.write_text(original.replace('$hdmi_output_release] != 2', '$hdmi_output_release] != 3'))
-        with self.assertRaises(ValueError): B.verify_reset_synchronizers(project)
+    def test_non_minimal_scanout_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "retired"):
+            B.capture(minimal_scanout=False)
+        with self.assertRaisesRegex(ValueError, "retired"):
+            B.prepare(None, minimal_scanout=False)
 
     def test_package_identity_is_inserted_before_generation_with_an_explicit_seed(self):
         selected = "0123456789abcdeffedcba9876543210"
@@ -110,8 +99,9 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertEqual(inputs["scanout"]["build_identity_scheme"], "canonical-functional-record-v2")
         self.assertEqual(inputs["scanout"]["reset_timing"], B.TIMED_RESET_RELEASE)
         self.assertEqual(inputs["scanout"]["managed_fabric"], B.MANAGED_FABRIC)
-        self.assertEqual(inputs["scanout"]["shared_fifo_resets"], B.SHARED_FIFO_RESETS)
-        self.assertEqual(B.verify_reset_synchronizers(directory / "project")["sdc_clear_pins"], 4)
+        self.assertTrue(inputs["scanout"]["minimal_scanout"])
+        self.assertNotIn("shared_fifo_resets", inputs["scanout"])
+        B._verify_minimal_clocks_sdc(directory / "project")
         self.assertIn("set_instance_parameter_value fes_scanout BUILD_ID 0x" + selected,
                       (directory / "project/integrate-mailbox.tcl").read_text())
         self.assertIn("set_global_assignment -name SEED 1\n", (directory / "project/golden_top.qsf").read_text())
@@ -125,9 +115,6 @@ class ScanoutBuildTests(unittest.TestCase):
         inputs["f2sdram_master_profile"] = "scanout-only"
         inputs["scanout"].update(build_identity_scheme="canonical-functional-record-v2",
                                  reset_timing=B.TIMED_RESET_RELEASE, managed_fabric=B.MANAGED_FABRIC)
-        path = directory / "project/fes_mailbox/clocks.sdc"
-        path.write_text(B.timed_scanout_sdc(path.read_text()))
-        inputs["scanout"]["source_sha256"]["clocks.sdc"] = B.sha(path.read_bytes())
         (directory / "inputs.json").write_text(json.dumps(inputs))
         vendor = gzip.decompress((B.HERE.parents[2] /
             "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
@@ -136,18 +123,6 @@ class ScanoutBuildTests(unittest.TestCase):
             path.parent.mkdir()
             path.write_bytes(vendor)
         return output, directory, hps
-
-    def test_standard_board_keeps_the_existing_same_clock_reset_derivation(self):
-        output, directory, hps = self.reset_timing_fixture()
-        path = directory / "inputs.json"
-        inputs = json.loads(path.read_text())
-        inputs["scanout"]["build_identity_scheme"] = "standard-board-integration-source-profile"
-        inputs["standard_zx81"] = {"scope": "standard-core-board-integration", "runtime_admission": "not-qualified", "expansion_socket": False}
-        path.write_text(json.dumps(inputs))
-        self.assertEqual(B.repair_generated_reset_timing(directory), B.verify_generated_reset_timing(directory))
-        inputs["standard_zx81"]["runtime_admission"] = "qualified"
-        with self.assertRaises(ValueError):
-            B.timed_reset_release(inputs)
 
     def test_canonical_reset_repair_retains_vendor_inputs_and_checks_both_receipts(self):
         _, directory, _ = self.reset_timing_fixture()
@@ -170,24 +145,6 @@ class ScanoutBuildTests(unittest.TestCase):
                     B.verify_generated_reset_timing(directory)
             finally:
                 path.write_bytes(original)
-
-    def test_fifo_release_constraints_reject_later_stages_and_broader_cuts(self):
-        _, directory, _ = self.reset_timing_fixture()
-        project = directory / "project"
-        self.assertEqual(B.verify_reset_synchronizers(project)["fifo_peer_cdc_ingresses"], 2)
-        path = project / "fes_mailbox/clocks.sdc"
-        original = path.read_text()
-        for before, after in (
-                ("write_reset_sync|release_pipe[0]|d", "write_reset_sync|release_pipe[1]|d"),
-                ("set_false_path -from $fifo_peer_source -to $fifo_peer_head",
-                 "set_false_path -to $fifo_peer_head"),
-                ("[get_collection_size $fifo_peer_source]!=1", "[get_collection_size $fifo_peer_source]!=2")):
-            self.assertEqual(original.count(before), 1)
-            path.write_text(original.replace(before, after, 1))
-            with self.subTest(after=after), self.assertRaisesRegex(ValueError, "shared FIFO reset"):
-                B.verify_reset_synchronizers(project)
-        path.write_text(original)
-        self.assertEqual(B.verify_reset_synchronizers(project)["fifo_peer_cdc_ingresses"], 2)
 
     def test_native_reset_repair_rejects_a_reintroduced_debug_reset(self):
         _, directory, _ = self.reset_timing_fixture()
@@ -399,7 +356,7 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertEqual(selected, B.build_identity(dict(reversed(list(self.sources.items()))), True, False))
         self.assertNotEqual(selected, B.build_identity(self.sources, True, True))
         changed = dict(self.sources)
-        changed[B.BOARD + "scanout/fes_de25_scanout.v"] += b"\n"
+        changed[B.BOARD + "scanout/fes_de25_min_scanout.v"] += b"\n"
         self.assertNotEqual(selected, B.build_identity(changed, True, False))
 
     def test_generated_build_identity_refuses_zero_mismatch_and_overflow(self):
@@ -415,7 +372,7 @@ class ScanoutBuildTests(unittest.TestCase):
                 B.endpoint_build_identity(self.root, endpoint, None, expected)
 
     def test_visibility_cdc_cut_targets_only_the_registered_request_to_the_first_d_pin(self):
-        sdc = self.sources[B.BOARD + "scanout/clocks.sdc"].decode()
+        sdc = self.sources[B.BOARD + "scanout/clocks_min.sdc"].decode()
         self.assertIn("set scanout_visible_source [get_registers {fes_video_inst|visible_request}]", sdc)
         self.assertIn(
             "set scanout_visible_head [get_pins -compatibility_mode -nocase -nowarn "
@@ -426,14 +383,6 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertNotIn("set_false_path -to $scanout_visible_head", sdc)
         self.assertNotIn("set_clock_groups", sdc)
 
-    def test_hdmi_data_and_de_use_retained_visibility_with_lock_assertion(self):
-        output, _, _, _ = self.prepare()
-        result = B.verify_reset_synchronizers(output / "combined/hps/project")
-        self.assertEqual(result["visibility_protocol"], "retained-fault-token-v1")
-        self.assertEqual(result["retained_cdc_ingresses"], 8)
-        self.assertEqual(result["fault_latency_system_edges"], 3)
-        self.assertEqual(result["readiness_loss_pixel_edges"], 3)
-
     def test_actual_preparation_replaces_pattern_with_response_preserving_real_scanout(self):
         output, _, hps, _ = self.prepare()
         project = output / "combined/hps/project"
@@ -441,9 +390,14 @@ class ScanoutBuildTests(unittest.TestCase):
         qsf = (project / "golden_top.qsf").read_text()
         top = (project / "golden_top.v").read_text()
         self.assertNotIn("fes_menu_pattern_memory", qsf)
+        self.assertNotIn("fes_splash_core", qsf)
         self.assertNotIn("fes_de25_combined_video", top)
         self.assertFalse((project / "fes_combined/video.v").exists())
         self.assertFalse((project / "fes_combined/fes_menu_pattern_memory.v").exists())
+        self.assertFalse((project / "fes_combined/fes_splash_core.v").exists())
+        for unused in ("fes_menu_reader_de25.v", "fes_menu_video.v"):
+            self.assertFalse((project / "fes_mailbox" / unused).exists())
+            self.assertNotIn(unused, inputs["scanout"]["source_sha256"])
         self.assertIn("fes_de25_scanout_board fes_video_inst", top)
         self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
         self.assertIn(".fes_scanout_pixel_clk_clk (scanout_pixel_clk)", top)
@@ -454,6 +408,7 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertTrue(inputs["combined_display"]["ddr_scanout"])
         self.assertFalse(inputs["scanout"]["default_enabled"])
         self.assertNotIn("reviewed_video_derivation", inputs["combined_display"])
+        self.assertNotIn("reviewed_menu_ram_hint_repair", inputs["combined_display"])
         # Preserve the original HPS producer files and its receipt: the new
         # producer must not overwrite fes_mailbox/build.py or integrate.tcl.
         for name, value in inputs["source_sha256"].items():
@@ -470,11 +425,13 @@ class ScanoutBuildTests(unittest.TestCase):
         project = output / "combined/hps/project"
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("add_connection pb_cpu_0.m0 fes_scanout_guard.avs", script)
-        self.assertIn("add_connection fes_scanout_guard.avm fes_ctrl_cdc.s0", script)
+        self.assertIn("add_connection fes_scanout_guard.avm fes_scanout.avs", script)
         self.assertIn("add_connection periph_clk.out_clk fes_scanout_guard.clk", script)
         self.assertIn("add_connection periph_rst_in.out_reset fes_scanout_guard.reset", script)
         self.assertNotIn("add_connection fes_scanout_system_reset.out_reset fes_scanout_guard.reset", script)
-        self.assertNotIn("add_connection pb_cpu_0.m0 fes_ctrl_cdc.s0", script)
+        self.assertNotIn("add_connection pb_cpu_0.m0 fes_scanout.avs", script)
+        self.assertNotIn("add_instance fes_ctrl_cdc", script)
+        self.assertNotIn("add_instance fes_mem_cdc", script)
         self.assertEqual((project / "fes_mailbox/fes_de25_scanout_guard.v").read_bytes(),
                          self.sources[B.BOARD + "scanout/fes_de25_scanout_guard.v"])
 
@@ -505,11 +462,11 @@ class ScanoutBuildTests(unittest.TestCase):
     def test_source_snapshot_survives_later_working_source_mutation(self):
         revision = "a" * 40
         output, _, _, _ = self.prepare(revision)
-        key = B.BOARD + "scanout/fes_de25_scanout.v"
+        key = B.BOARD + "scanout/fes_de25_min_scanout.v"
         original = self.sources[key]
         self.sources[key] = b"unselected edit"
         project = output / "combined/hps/project"
-        self.assertEqual((project / "fes_mailbox/fes_de25_scanout.v").read_bytes(), original)
+        self.assertEqual((project / "fes_mailbox/fes_de25_min_scanout.v").read_bytes(), original)
         self.assertEqual((output / "functional-source" / key).read_bytes(), original)
         inputs = json.loads((project.parent / "inputs.json").read_text())
         self.assertEqual(inputs["fes_revision"], revision)
@@ -555,73 +512,11 @@ class ScanoutBuildTests(unittest.TestCase):
         integrate = (project / "fes_mailbox/scanout_integrate.tcl").read_text()
         self.assertIn("fes_scanout_pixel_reset fes_pixel_clk.out_clk deassert", integrate)
         self.assertIn("fes_scanout_system_reset periph_clk.out_clk deassert", integrate)
-        self.assertIn("add_connection fes_scanout_system_reset.out_reset $instance.s0_reset", integrate)
-        self.assertIn("add_connection fes_scanout_pixel_reset.out_reset $instance.m0_reset", integrate)
-        self.assertIn('if {[string compare $instance "fes_ctrl_cdc"] == 0}', integrate)
-        self.assertEqual(B.verify_reset_synchronizers(project)["sdc_clear_pins"], 6)
-
-    def test_generation_reset_guard_rejects_changed_protocol_or_broadened_cuts(self):
-        output, _, _, _ = self.prepare()
-        project = output / "combined/hps/project"
-        board = project / "fes_mailbox/fes_de25_scanout_board.v"
-        sdc = project / "fes_mailbox/clocks.sdc"
-        original_board, original_sdc = board.read_text(), sdc.read_text()
-        board_mutations = (
-            ("if (!pending)", "if (1'b1)", "retained fault token"),
-            ("if (!first_lock_seen) system_ack", "if (1'b1) system_ack", "retained fault token"),
-            ("assign scanout_reset_n = first_lock_seen;", "assign scanout_reset_n = first_lock_seen && pixel_locked;", "retained fault token"),
-            ("always @(posedge pixel_clk) begin\n        qualified_sync", "always @(posedge pixel_clk or negedge config_reset_n) begin\n        qualified_sync", "ordinary pixel data"),
-            ("HDMI_TX_DE <= video_active && visible_line && video_de;", "HDMI_TX_DE <= visible_request && video_active && visible_line && video_de;", "pin blanking"),
-            ("assign display_ready = hdmi_active;", "assign display_ready = video_active;", "retained fault token"),
-            ("HDMI_TX_HS <= visible_line && video_hs;", "HDMI_TX_HS <= video_hs;", "pin blanking"),
-            ("qualified_sync[0], config_reset_n", "qualified_sync[0], 1'b1", "data connection"),
-        )
-        for before, after, error in board_mutations:
-            self.assertEqual(original_board.count(before), 1, before)
-            board.write_text(original_board.replace(before, after, 1))
-            with self.subTest(before=before), self.assertRaisesRegex(ValueError, error):
-                B.verify_reset_synchronizers(project)
-        board.write_text(original_board)
-        sdc_mutations = (
-            ("{fes_video_inst|config_reset|sync_regs[1]} qualified_sync", "{fes_video_inst|config_reset|sync_regs[0]} qualified_sync", "exactly eight"),
-            ("{fes_video_inst|monitor_ready_source} monitor_ready_sync", "{fes_video_inst|fault} monitor_ready_sync", "exactly eight"),
-            ("set retained_head [get_pins -compatibility_mode -nocase -nowarn [format {fes_video_inst|%s[0]|d} $head]]", "set retained_head [get_pins -compatibility_mode -nocase -nowarn [format {fes_video_inst|%s[1]|d} $head]]", "unique source/stage0 D"),
-            ("$retained_source] != 1", "$retained_source] != 2", "unique source/stage0 D"),
-            ("set_false_path -from $retained_source -to $retained_head", "set_false_path -to $retained_head", "cut only reviewed ingress"),
-            ("fes_video_inst|hdmi_ready_sync[0]|d", "fes_video_inst|hdmi_ready_sync[1]|d", "ready source to stage0 D"),
-            ("$scanout_clear_count != 6", "$scanout_clear_count != 8", "clear-pin cardinality"),
-            ("fes_video_inst|config_reset|sync_regs*|aclr", "fes_video_inst|config_reset|sync_regs*|aclr fes_video_inst|video_active|aclr", "clear targets changed"),
-            ("rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[1]|clrn", "rst_controller_002|missing|clrn", "clear targets changed"),
-        )
-        for before, after, error in sdc_mutations:
-            self.assertEqual(original_sdc.count(before), 1, before)
-            sdc.write_text(original_sdc.replace(before, after, 1))
-            with self.subTest(before=before), self.assertRaisesRegex(ValueError, error):
-                B.verify_reset_synchronizers(project)
-        for extra in ("set_false_path -to [get_registers *]", "set_clock_groups -asynchronous -group [all_clocks]"):
-            sdc.write_text(original_sdc + "\n" + extra + "\n")
-            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "cut only reviewed ingress"):
-                B.verify_reset_synchronizers(project)
-        sdc.write_text(original_sdc)
-
-    def test_sdc_targets_only_existing_configuration_and_bridge_reset_heads(self):
-        output, _, _, _ = self.prepare()
-        project = output / "combined/hps/project"
-        self.assertEqual(B.verify_reset_synchronizers(project)["sdc_clear_pins"], 6)
-        sdc = (project / "fes_mailbox/clocks.sdc").read_text()
-        self.assertNotIn("visible_release|", sdc)
-        self.assertNotIn("lock_qualifier|", sdc)
-        self.assertNotIn("altera_reset_synchronizer_int_chain*|", sdc)
-        self.assertIn("if {[get_collection_size $scanout_visible_clear] != 0}", sdc)
-        self.assertNotIn("set_false_path -to $scanout_visible_clear", sdc)
-
-    def test_clock_fault_ingress_has_quartus_native_identification(self):
-        rtl = (B.HERE / "fes_de25_scanout.v").read_text()
-        self.assertIn('altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED"', rtl)
-        self.assertIn("reg clock_fault_meta;", rtl)
-        self.assertIn("clock_fault_meta <= clock_fault;", rtl)
-        self.assertIn("clock_fault_sync <= clock_fault_meta;", rtl)
-        self.assertIn("clock_fault_meta|d", (B.HERE / "clocks.sdc").read_text())
+        self.assertIn("add_connection fes_scanout_system_reset.out_reset fes_scanout.reset", integrate)
+        self.assertIn("add_connection fes_scanout_pixel_reset.out_reset fes_scanout.pixel_reset", integrate)
+        self.assertNotIn("add_instance fes_ctrl_cdc", integrate)
+        self.assertNotIn("add_instance fes_mem_cdc", integrate)
+        B._verify_minimal_clocks_sdc(project)
 
     def test_postcompile_pll_mutation_is_rejected_with_failed_receipt_retained(self):
         output, _, hps, display = self.prepare()
@@ -737,48 +632,6 @@ class ScanoutBuildTests(unittest.TestCase):
         module.find("parameter[@name='logicalView']/value").text = "../reset.ip"
         with self.assertRaisesRegex(ValueError, "invalid generated"):
             B.referenced_parameters(self.root, module, self.fixture.hps.BUILD)
-
-    def test_generated_crossing_capacities_match_integration_and_refuse_old_window(self):
-        # Execute the actual integration Tcl, then feed its selected values
-        # through real IP-XACT parsing and the generated-project verifier.
-        script = '''
-foreach command {add_instance add_connection add_interface set_interface_property set_connection_parameter_value} {
-    proc $command {args} {}
-}
-proc set_instance_parameter_value {instance name value} {
-    if {$instance in {fes_ctrl_cdc fes_mem_cdc}} {
-        puts "$instance $name $value"
-    }
-}
-'''
-        result = subprocess.run(["tclsh"], input=script + (B.HERE / "integrate.tcl").read_text(),
-                                text=True, capture_output=True, check=True, timeout=10)
-        parameters = {"fes_ctrl_cdc": {}, "fes_mem_cdc": {}}
-        for line in result.stdout.splitlines():
-            instance, key, value = line.split()
-            parameters[instance][key] = value
-        self.assertEqual(parameters["fes_ctrl_cdc"]["MAX_BURST_SIZE"], "1")
-        self.assertEqual(parameters["fes_ctrl_cdc"]["RESPONSE_FIFO_DEPTH"], "4")
-        self.assertEqual(parameters["fes_mem_cdc"]["MAX_BURST_SIZE"], "64")
-        self.assertEqual(parameters["fes_mem_cdc"]["RESPONSE_FIFO_DEPTH"], "512")
-        self.assertTrue(all(p["COMMAND_FIFO_DEPTH"] == "4" for p in parameters.values()))
-        modules = {}
-        for name, values in parameters.items():
-            path = self.root / (name + ".ip")
-            path.write_bytes(self.fixture.hps.component_xml(tuple(values.items())))
-            module = ET.Element("module", {"kind": "mm_ccb", "version": "19.4.1"})
-            ET.SubElement(ET.SubElement(module, "parameter", {"name": "logicalView"}), "value").text = path.name
-            modules["subsys_periph." + name] = module
-        checked = B.verify_clock_crossings(self.root, modules, self.fixture.hps.BUILD)
-        self.assertEqual(checked["fes_mem_cdc"]["parameters"],
-                         {key: value for key, value in parameters["fes_mem_cdc"].items() if key != "ADDRESS_UNITS"})
-        memory = self.root / "fes_mem_cdc.ip"
-        for key, value in (("MAX_BURST_SIZE", "16"), ("RESPONSE_FIFO_DEPTH", "256"),
-                           ("COMMAND_FIFO_DEPTH", "16"), ("ENABLE_RESPONSE", "0")):
-            changed = parameters["fes_mem_cdc"] | {key: value}
-            memory.write_bytes(self.fixture.hps.component_xml(tuple(changed.items())))
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "parameters differ: fes_mem_cdc"):
-                B.verify_clock_crossings(self.root, modules, self.fixture.hps.BUILD)
 
     def test_interconnect_memory_port_requires_full_seven_bit_burstcount(self):
         helper = B.load(B.HERE / "interconnect_sim.py", "scanout_interconnect_port_tests")

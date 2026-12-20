@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"strings"
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
@@ -55,6 +56,123 @@ func (p *ProgramPreferences) ReadPreferences() ([]byte, error) {
 		return []byte(`{"home":"library","attract_enabled":false}`), nil
 	}
 	return bytes.Clone(p.data), nil
+}
+
+func isBootstrapHomeSentinel(raw []byte) bool {
+	trimmed := bytes.TrimRight(bytes.TrimSpace(raw), "\x00")
+	if len(trimmed) == 0 {
+		return true
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(trimmed, &fields); err != nil || len(fields) == 0 {
+		return true
+	}
+	homeStr, _ := fields["home"].(string)
+	homeNorm := strings.ToLower(strings.TrimSpace(homeStr))
+	if homeNorm != "library" && homeNorm != "grid" {
+		return false
+	}
+	for k := range fields {
+		if k != "home" && k != "attract_enabled" {
+			return false
+		}
+	}
+	return true
+}
+
+// PromoteBootstrapHome normalizes an unconfigured or bootstrap-sentinel
+// preference record to "home":"rooms" (and preserves the resolved allCores
+// default) in RAM without marking SD writes pending, so subsequent tenfoot
+// preference writes (such as setup_step, setup_done, or update_channel) do not
+// freeze "home":"library" or drop all_cores onto SD on the next boot. Explicit
+// user-saved preferences (including explicit "home":"library") are left untouched.
+func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !isBootstrapHomeSentinel(p.data) {
+		return
+	}
+	fields := map[string]any{
+		"home":            "rooms",
+		"attract_enabled": false,
+	}
+	if allCores {
+		fields["all_cores"] = true
+	}
+	if room := strings.TrimSpace(homeRoom); room != "" {
+		fields["home_room"] = room
+	}
+	if encoded, err := json.Marshal(fields); err == nil {
+		p.data = encoded
+	}
+}
+
+// ResolveNativeHome returns whether Tenfoot's modern Rooms home should be
+// enabled on bare-metal TamaGo and which home room ID to open. Unconfigured
+// cards (absent preferences or the uncustomized SD-image bootstrap sentinel
+// containing only {"home":"library","attract_enabled":false} without Tenfoot's
+// layout/safe-area keys) default to example.home; explicit user-saved prefs
+// with "home":"library" or "home":"rooms" are honored.
+func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
+	const defaultHomeRoom = "example.home"
+	if p == nil {
+		return true, defaultHomeRoom
+	}
+	p.mu.Lock()
+	raw := bytes.Clone(p.data)
+	p.mu.Unlock()
+	if isBootstrapHomeSentinel(raw) {
+		return true, defaultHomeRoom
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(bytes.TrimRight(bytes.TrimSpace(raw), "\x00"), &fields); err != nil || len(fields) == 0 {
+		return true, defaultHomeRoom
+	}
+	homeStr, _ := fields["home"].(string)
+	homeNorm := strings.ToLower(strings.TrimSpace(homeStr))
+	switch homeNorm {
+	case "", "rooms", "room":
+		roomStr, _ := fields["home_room"].(string)
+		room := strings.TrimSpace(roomStr)
+		if room == "" {
+			room = defaultHomeRoom
+		}
+		return true, room
+	case "library", "grid":
+		return false, ""
+	default:
+		return false, ""
+	}
+}
+
+// ResolveAllCores returns the persisted "all_cores" setting from tenfoot.json
+// when explicitly configured, or defaultVal when absent or using the unconfigured
+// SD-image bootstrap sentinel.
+func (p *ProgramPreferences) ResolveAllCores(defaultVal bool) bool {
+	if p == nil {
+		return defaultVal
+	}
+	p.mu.Lock()
+	raw := bytes.Clone(p.data)
+	p.mu.Unlock()
+	trimmed := bytes.TrimRight(bytes.TrimSpace(raw), "\x00")
+	if len(trimmed) == 0 {
+		return defaultVal
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(trimmed, &fields); err != nil || len(fields) == 0 {
+		return defaultVal
+	}
+	if v, ok := fields["all_cores"].(bool); ok {
+		return v
+	}
+	if isBootstrapHomeSentinel(raw) {
+		return defaultVal
+	}
+	return false
 }
 
 func (p *ProgramPreferences) WritePreferences(data []byte) error {
@@ -119,6 +237,26 @@ func (s *ProgramService) AttachPreferences(prefs *ProgramPreferences) error {
 	prefs.attached = true
 	p.preferences = prefs
 	return nil
+}
+
+// CheckpointPendingPreferences flushes queued UI preferences to writable SD
+// while MENU is active in shared-SD mode, returning nil immediately when
+// nothing is pending or storage is not shared.
+func (s *ProgramService) CheckpointPendingPreferences(ctx context.Context) error {
+	if s == nil || s.state == nil || ctx == nil {
+		return ErrProgramSession
+	}
+	p := s.state
+	if p.store == nil || !p.store.Shared() || p.preferences == nil {
+		return nil
+	}
+	state := p.preferences.PreferenceSaveState()
+	if !state.Pending || state.Failed {
+		return nil
+	}
+	return s.RunWithStorage(ctx, func(runCtx context.Context) error {
+		return p.checkpointPreferences(runCtx)
+	})
 }
 
 // Caller holds programService.operation in a verified active-storage window.

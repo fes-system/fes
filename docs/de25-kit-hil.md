@@ -1,19 +1,47 @@
 # DE25 kit development and HIL
 
-DE25-Nano kits are interchangeable. J8G is serial `TRWU8J8G`, kit id
-`de25-j8g`. CBL is serial `TRWU8CBL`, kit id `de25-cbl`. CBL is a normal
-DE25 kit. It is not on recovery hold.
+DE25-Nano kits are interchangeable and discovered dynamically by
+`de25_pool.py` from `DE25_KIT_STATUS_DIR` (default `~/kit-status`) via
+`de25-<SERIAL>-STATUS.md` files (currently J8G `TRWU8J8G` / `de25-j8g`, CBL
+`TRWU8CBL` / `de25-cbl`, plus any newly added DE25 serials; short name = last
+3 characters of serial, `kit_id = de25-<short>`).
 
-Any core is fine on either kit. Each kit has its own ledger
+Any core is fine on any free DE25 kit. Each kit has its own ledger
 (`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
-and restore baseline. One job per kit. A DE10 kit cannot satisfy a DE25 check.
+and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
+One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-Both kits share one physical HDMI capture switch. CBL is normally the kit
-routed to capture. J8G is captured only when the owner flips the switch by
-hand on request. DE25 jobs that need video default to CBL. The capture node
-is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+DE25 kits share one physical HDMI capture switch. Only J8G (`TRWU8J8G`) is
+connected to that switch. Capture defaults to J8G. CBL (`TRWU8CBL`) has a USB
+fault (since 2026-12-15), so its HDMI capture is unusable: CBL jobs use
+framebuffer capture, network frame capture, and automated tests, and they never
+open the capture device. Automated non-video tests use a non-capture kit (such
+as CBL or another discovered board) and physical HDMI video stays on J8G
+(Deano, 2026-12-15). Jobs that need physical HDMI capture (`--needs-video yes`,
+`--needs-video hdmi`, or omitted) go to the kit with HDMI capture and wait for
+it. Non-scanout video jobs can opt into network frame capture with
+`--needs-video network`: every DE25 kit advertises `network_video`, so
+`de25_pool.py` dispatches them to any free DE25 kit (preferring non-capture
+kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
+exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
+(`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
+`fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
+kits without physical HDMI capture.
+`de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
+without capture, while allowing `--needs-video network` and `--needs-video no`.
+Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
+the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
+`DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
+file next to `de25_pool.py`, moves capture when the physical switch is moved to a
+capture-capable kit; incapable kits (currently `TRWU8CBL` by default due to its
+USB fault) are ignored and video jobs wait for the capture kit instead of
+advising a switch flip. Override capture capability at runtime with
+`DE25_NO_CAPTURE_KITS` (overrides the default incapable set, e.g. `""` once CBL
+is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
+The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
+MS2109 device.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.
@@ -22,32 +50,62 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-the DE25 image, or bare-metal TamaGo. Video jobs default to CBL. DE10 PRs use
-Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL gate. The repo HIL
-planner reports kit type `DE25` (and the legacy name `D25`). Runners that
-still hard-code J8G are a follow-up; until they take a kit argument, use the
-runner that matches the kit you claimed.
+the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
+it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
+gate. The repo HIL planner reports kit type `DE25` (and the legacy name
+`D25`). Runners that still hard-code J8G are a follow-up; until they take a
+kit argument, use the runner that matches the kit you claimed.
 
-Before accessing a DE25 kit, acquire both
-`~/kit-status/de25-<SERIAL>-STATUS.lock` and
-`~/kit-status/de25-<SERIAL>-STATUS.md.lock` with exclusive `flock`, inspect the
-last ledger line, and append an in-use entry containing owner, PR, head,
-scope and evidence path. Keep both locks for the whole run. On completion
-append the FREE (baseline verified) line only after all restore checks pass.
-The pre-existing `.UART.lock` and `.reader.lock` are for those separate
-interfaces and do not replace the kit claim.
+Every DE25 run (interactive, agent, or script) MUST claim through
+[scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
+(Powerboat copy `~/lander-hilq/de25_pool.py`) with `--wait --run` — for
+example `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`
+(with optional `--wait-timeout` or `--kit <SHORT|SERIAL>`) — to join the
+file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
+`/home/deano/fes-hil/locks/de25-queue`). Waiters are served in FIFO ticket
+order. Hand-rolling `flock` on `~/kit-status/de25-<SERIAL>-STATUS.lock` /
+`STATUS.md.lock` or calling `de25_pool.py` without `--wait` jumps the queue
+and starves other waiters, including `hilq` HIL runs. Each queued waiter holds
+an exclusive `flock` on its own ticket file so crashed processes are pruned
+automatically, and video jobs waiting on the capture kit (default `J8G`) do
+not block non-video (`--needs-video no`) jobs from claiming any free
+non-capture kit (`CBL` or another discovered DE25 kit). Inspect the queue
+read-only with `--queue`.
 
-Direct runs can use [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
-with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
-join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
-`/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
-`flock` on its own ticket file so crashed processes are pruned automatically,
-and video jobs waiting on `CBL` do not block non-video (`--needs-video no`)
-jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
-invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
-under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
-the child inherits the held claim cleanly (note: Powerboat adoption copies the
-tracked file to `~/lander-hilq/de25_pool.py`).
+`de25_pool.py --wait --run` acquires both `~/kit-status/de25-<SERIAL>-STATUS.lock`
+and `~/kit-status/de25-<SERIAL>-STATUS.md.lock` (plus the kit's `.UART.lock`
+and `de25-<short>.lock`), inspects the last ledger line, writes the enclosing
+`de25-pool-run` entry, and exports `DE25_POOL_HELD=1`, `DE25_SERIAL`,
+`DE25_RESTORE_BASELINE`, and a per-invocation `DE25_CLAIM_TOKEN` so the child
+inherits the held claim cleanly. Only the pool's `--run` child
+(`DE25_POOL_HELD=1`, such as
+[scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh))
+writes its own ledger claim itself (recording owner, PR, head, scope and
+evidence path) and completes restore verification before `FREE`. The
+pre-existing `.UART.lock` and `.reader.lock` are for those separate interfaces
+and do not replace the pool claim.
+When that child exits, the pool inspects the job's explicit run directory
+(`DE25_RUN_DIR` or `--run-dir`; positional arguments are not inferred, and
+multiple distinct run directories fail closed). It refuses FREE if any
+applicable `out/restore-menu.*/statuses.jsonl` is unreadable or has a hard
+menu failure (`faulted`, `recovery_abandoned`, or `scanout_frame="mismatched"`),
+or if an applicable restore verification or `verdict.json` failed or names
+another kit — even when the child wrote FREE. Otherwise it releases FREE if
+`verdict.json` has `restore_verified: true` for this kit (and a matching
+`claim_token` when `verdict.json` already existed before the job started),
+recording the job rc on that FREE line. For failed jobs with `IN USE` or
+`RESTORE_INCOMPLETE`, the pool releases FREE only when this invocation's own
+evidence proves restore: a restore verification stamped with `DE25_CLAIM_TOKEN`
+(`passed: true`, all checks true, `boot_id_changed: false`, matching kit), no
+hard menu failures, and either a kit-bound `de25_pool restore receipt` stamped
+with `DE25_CLAIM_TOKEN` or a post-restore `FES_MENU_READY` line for the
+claim-bound baseline menu package (`out/menu-baseline-package.txt` +
+`out/menu-baseline-package.claim` in a matching `out/restore-menu.*/claim-token.txt`
+capture). A preflight exit (rc=3) that never claimed or mutated the kit (no
+`state.json`, or `claimed` and `mutated` not true) is unmutated and is also
+FREE. A kit the job changed without a verified restore stays `RESTORE_INCOMPLETE`.
+
+[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Start it as `de25_pool.py --needs-video no --wait --run python3 scripts/powerboat/de25-pcp5-quake-run.py ...`.
 
 ## Run and capture
 
@@ -64,7 +122,7 @@ or model.
 
 #### Pull requests
 
-`scripts/powerboat/de25_hilq.py` gives every D25 pull request the selection
+`scripts/powerboat/de25_hilq.py` gives every DE25 pull request (`kit_target() == "D25"` (the legacy DE25-pool wire token)) the selection
 `de25:pr`. A `core:de25-<name>` or `core:de25-all` label does not widen that
 selection. The poller does not set `seal_producer` again when
 `builds/<pr>-<sha8>/seal.result` is a finished `DONE` or `FAIL` line,
@@ -139,10 +197,10 @@ Automatic exact-head HIL
 exercises MENU through the normal volatile `fogcast core-load` path and other
 packages through the normal install/launch lifecycle, compatibility checks, and
 supported input path. The locked idle MENU is captured before and after as
-restore evidence. The D25 smoke reads named ROM state only when the package
+restore evidence. The DE25 smoke reads named ROM state only when the package
 descriptor declares a ROM, checks post-stop idleness through the paired
 session API, and fails closed if its generated API/ROM/idle probes do not
-compile and match the D25 host. The MENU rejection was an explicit runtime
+compile and match the DE25 host. The MENU rejection was an explicit runtime
 policy in `NativeHardware::LoadCoreInternal`: MENU was restricted to idle
 configuration. The deployed agent endpoint and format-2 package reader were
 present. The DE25 runtime now admits MENU for volatile development `core-load`;
@@ -180,7 +238,7 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-For packages other than MENU and pc386 the D25 smoke passes both saved core frames (`10-core`
+For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,
 and a core the utility does not know (exit 3) adds no check. To check a capture
@@ -219,12 +277,13 @@ acceptance.
 
 ## Dreamcast framebuffer diagnostics
 
-For Dreamcast gameplay, timing and guest image diagnostics, J8G and CBL can
-run at the same time under independent claims. Select a free board with
-`de25_pool.py --needs-video no` on Powerboat. Hold its locks, write the
-owner, PR, head and evidence path to its ledger, and use that serial's
-private host, target and native snapshots. Use a fresh private output
-directory per run. The pool supplies `DE25_SERIAL` and
+For Dreamcast gameplay, timing and guest image diagnostics, DE25 kits can
+run at the same time under independent claims. Run under
+`de25_pool.py --owner <name> --needs-video no --wait --run -- <command>` on
+Powerboat so the pool holds the locks in FIFO order and the `--run` child
+(`DE25_POOL_HELD=1`) writes the owner, PR, head and evidence path to its
+ledger and uses that serial's private host, target and native snapshots. Use a
+fresh private output directory per run. The pool supplies `DE25_SERIAL` and
 `DE25_RESTORE_BASELINE`. The reader uses that serial's kssh selector and
 checks the MAC before running. It never uses the capture switch.
 
@@ -254,27 +313,54 @@ start a standalone MMIO reader during play. A package without FBR1 cannot
 produce a guest screenshot. The MENU steps use the existing idle runtime
 grant, including after switching back to the original bundle.
 
-The exact-head runner `scripts/powerboat/hil-de25-core.sh` uses this same
-framebuffer read for its post-restore MENU check. It uses
-`HIL_DE25_FRAMEBUFFER_READER` when that variable names a file, otherwise the exact
-head's `sources/libmister-runtime/build/tools/de25-framebuffer`. When that
-binary is missing and `SDK_CXX` is set, the runner builds it with the
-command above before claiming the kit. A missing reader stops the run
-before the claim. The helper is `scripts/de25_dreamcast_framebuffer.py`.
-`HIL_DE25_FRAMEBUFFER_SCRIPTS` names its directory when set, and a missing
-file there is not replaced from another path. Otherwise the runner searches
-the exact-head checkout, the directory beside the script, and the retained
-worktree. A copy installed at `~/lander-hilq/hil-de25-core.sh` finds the
-module in the checkout. A missing module stops the run before the claim
-(`NOTSTARTED`) and does not leave the kit `RESTORE_INCOMPLETE`. Welcome, including the
-first-run room ("Welcome to FES", or "Step N of M" together with "built-in
-software"), and Home are a restored menu. "Room failed" is not: the runner
-presses Back once, and if that overlay is still on the framebuffer it
-restarts `fogcast-tenfoot` once and reads the framebuffer again. The
-Dreamcast diagnostic's own MENU steps still require the serial-bound native
-verifier. The reader checks the active allocation, front slot, build and
-displayed sequence around the copy. The helper recognizes Welcome or Home
-and rejects a room error. After a diagnostic restore it also checks that
+The exact-head runner `scripts/powerboat/hil-de25-core.sh` does not use this
+framebuffer read as its post-restore MENU gate. The gate is
+`scripts/de25_menu_ready.py`. Two runtime status polls must show
+`menu_display.available`, `live.enabled`, `live.faulted` false,
+`live.recovery_abandoned` not true, `live.scanout_frame` equal to `matching`,
+and a displayed sequence above zero that stays the same or advances. If status
+cannot be read, one new `FES_MENU_READY seq=<n> package=<id>` line is enough.
+The runner records the supervisor log inode and size immediately before Stop
+and baseline reactivation, and reads only bytes written after that point
+(the tail of that inode, or the whole file when rotation replaced it).
+The inode comes from `ls -i` and the size from `wc -c`. The kit shell is
+BusyBox and has no `stat`.
+`package` must be the menu package id from the last `FES_MENU_READY` line
+seen while the kit was still on the recorded baseline, before the job
+changed it. A line from before that boundary, or from another package, does
+not pass. The line is on tenfoot's stderr, which the supervisor appends to
+`/run/fogcast/software/supervisor.log` and mirrors toward the console; tenfoot
+also writes it once to `/dev/console`. First-run setup counts as restored.
+The runner copies `scripts/powerboat/de25_menu_status` to the kit to read
+`/run/mister-runtime.sock`. `HIL_DE25_MENU_SCRIPTS` names the directory of
+`de25_menu_ready.py` when set, and a missing file there is not replaced from
+another path. Otherwise the runner searches the exact-head checkout, the
+directory beside the script, and the retained worktree. A copy installed at
+`~/lander-hilq/hil-de25-core.sh` finds the module in the checkout. A missing
+module stops the run before the claim (`NOTSTARTED`) and does not leave the
+kit `RESTORE_INCOMPLETE`. The pass/fail gate is the status JSON, then the
+serial line. When neither a status sample nor a `FES_MENU_READY` line was
+read, one framebuffer share is both the Room-failed overlay check and the
+MENU check. The next share follows a Back press or a `fogcast-tenfoot`
+restart. `DE25 MENU cannot share an unready allocation` restarts
+`fogcast-tenfoot` once and is not polled; a remaining failure names that
+reader error. A status sample that was read and is not ready fails the
+restore check, and so does a marker for another package. The framebuffer
+share does not replace those results, and it does not open the HDMI capture
+device. The serial line does not override a status sample that was read. The fes.menu smoke is different: it polls
+for up to 45 seconds and treats a dropped status socket as a retry. While
+status is still not ready, and not faulted, it accepts a `FES_MENU_READY`
+line written after a boundary taken before the activation being checked.
+The runner records that boundary before candidate-bundle activation, and the
+smoke records a new one before Stop. Neither check moves the boundary again:
+tenfoot prints the line once per process, so a snapshot taken after the
+present would hide a healthy menu. A faulted status does not pass on a
+serial line.
+
+The Dreamcast diagnostic's own MENU steps still require the serial-bound native
+verifier. An unready MENU allocation is not retried. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
+front slot, build and displayed sequence around the copy. It recognizes
+Welcome or Home and rejects a room error. After a diagnostic restore it also checks that
 the package, build, screen and reader match the pre-run sample. Retain each
 printed receipt with its frame, OCR and native checks. Recheck idle, active
 bundle and free lease before logging release. An unsuccessful restore keeps
@@ -284,10 +370,13 @@ Keep HDMI for physical picture, scanout and audio tests.
 
 ## Restore baseline
 
-The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
-record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
-managed image, selected bundle, target id, boot identity, and last passing
-restore evidence. A run records a fresh pre-state, then verifies after Stop:
+The DE25 baseline is separate from the two-kit DE10 baseline. Each kit's
+machine record is
+`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`. J8G still accepts
+the legacy name `current-restore-de25.json` when the serial-bound file is
+absent (`de25_pool.py`). The record names the managed image, selected
+bundle, target id, boot identity, and last passing restore evidence. A run
+records a fresh pre-state, then verifies after Stop:
 
 - The target id matches the claim. A boot id that differs from the record,
   on its own, does not fail the restore: `scripts/de25_restore.py` accepts it
@@ -304,15 +393,28 @@ restore evidence. A run records a fresh pre-state, then verifies after Stop:
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.
-- The restored FES Welcome or Home screen is visible on the kit framebuffer.
-  `scripts/powerboat/hil-de25-core.sh` reads it with
-  `scripts/de25_dreamcast_framebuffer.py` and the static `de25-framebuffer`
-  reader, then runs tesseract on that 1280×720 field. Frames and transcripts
-  are saved under `out/restore-menu.*`. The check does not open the HDMI
-  capture device. Welcome includes the first-run room ("Welcome to FES", or
-  "Step N of M" with "built-in software"). A "Room failed" overlay is not a
-  restored menu: after one Back press, a remaining overlay restarts
-  `fogcast-tenfoot` once and the framebuffer is read again.
+- The restored MENU is up. `scripts/powerboat/hil-de25-core.sh` decides that
+  with `scripts/de25_menu_ready.py`: two runtime status polls
+  (`available`, live enabled, not faulted, recovery not abandoned,
+  `scanout_frame` `matching` with displayed sequence above zero and stable or
+  advancing, or `scanout_frame` `unknown` with displayed sequence strictly
+  advancing; any `scanout_frame` `mismatched` or faulted/abandoned sample is a
+  hard failure). When those polls cannot be read or do not settle without a hard
+  failure (`--serial-if-not-ready`), one new
+  `FES_MENU_READY seq=<n> package=<id>` line is enough: it must be in the
+  supervisor log bytes written after the pre-restore inode and offset, and
+  `package` must be the baseline menu package captured before the job
+  mutated the kit. A missing log is `present=0` with an empty inode, and
+  that boundary is valid. The captured package is the last marker in the
+  current supervisor log, or the rotated log when the current log has none.
+  Evidence is under `out/restore-menu.*`. The status and serial reads do not
+  open the HDMI capture device. When neither a status sample nor a
+  `FES_MENU_READY` line was read, one framebuffer share is both the overlay
+  check and the MENU check. The next share follows a Back press or a
+  `fogcast-tenfoot` restart. `DE25 MENU cannot share an unready allocation`
+  restarts `fogcast-tenfoot` once and is not polled; a remaining failure
+  names that reader error. A marker for another package fails the check
+  without a framebuffer read. First-run setup counts as restored.
 
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.
@@ -320,21 +422,21 @@ claimed and trigger the documented recovery path; do not report HIL PASS.
 ## Main baseline promotion and recovery
 
 DE25 main promotion is recorded in `current-restore-de25.json` independently
-from the Kit A/B promotion. The D25 promotion runner serializes on
+from the Kit A/B promotion. The DE25 promotion runner serializes on
 `hilq-state/de25-baseline-promote.lock`; it builds from fetched main with the
 DE25 Quartus Pro 26.3 MENU and ZX81 producers, runs both exact packages on J8G,
 and publishes only `current-restore-de25.json` after both smokes and the final
 restore verifier pass. It never edits the Kit A/B baseline.
 
-Before each exact-head package smoke, the Powerboat D25 runner also builds and
+Before each exact-head package smoke, the Powerboat DE25 runner also builds and
 installs a managed DE25 kit-software bundle from that same full FES revision.
 It checks that the active `mister-runtime` executable digest equals the
 bundle manifest, then reactivates the recorded baseline bundle before running
 the restore verifier. Bundle installation and activation use the ordinary
 managed software-release client; no image or boot configuration changes.
 
-The independent D25 timer stays enabled only after the first promotion passes
-cleanly. A failed promotion leaves the timer disabled and the prior D25
+The independent DE25 timer stays enabled only after the first promotion passes
+cleanly. A failed promotion leaves the timer disabled and the prior DE25
 baseline unchanged.
 
 ### J8G serial-checked recovery
@@ -352,10 +454,10 @@ and whether a login prompt exists;
 the production image removes the serial getty, so recovery uses the enabled
 kernel SysRq console path rather than an assumed login.
 
-When network restore fails, keep the D25 claim and both locks. Before using a
+When network restore fails, keep the DE25 claim and both locks. Before using a
 serial reboot, verify that Stop completed and J8G returned to MENU. An HPS
-reset can leave an older HPS-window bitstream running and stall the next boot
-([#2245](https://github.com/DeanoC/fes/issues/2245)). If Stop fails or the
+reset can leave an older HPS-window bitstream running and stall the next boot.
+If Stop fails or the
 fabric state is unknown, use the receive-only probe and arrange the authorized
 J8G power cycle.
 
@@ -417,12 +519,12 @@ python3 scripts/powerboat/de25-image-gate.py --release-b /absolute/release-b \
   --owner NAME --pr PR
 ```
 
-Under the D25 claim and both ledger locks it runs, all through `fes-update`:
+Under the DE25 claim and both ledger locks it runs, all through `fes-update`:
 
 1. G1: update from baseline image A to B, through reboot, trial and confirm.
 2. G2: rollback from B to A, through trial and confirm. The post-confirm
-   software refresh must settle without `fes-kit-software acknowledge`
-   ([#1469](https://github.com/DeanoC/fes/issues/1469)). A blocked operation or
+   software refresh must settle without `fes-kit-software acknowledge`.
+   A blocked operation or
    a `recovery-required` lease fails the step at once.
 3. G3: update to B again, but the client is stopped once activation is
    accepted, so the trial is never confirmed. This is the hung-boot case: the
@@ -445,22 +547,22 @@ timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
 held.
 
 Both baseline image A and bundle must already carry the post-confirm refresh
-fix ([#2541](https://github.com/DeanoC/fes/pull/2541)): it lives partly in the
-image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
-first pass is recorded in
+fix: it lives partly in the image (`fes-kit-software`) and partly in the
+bundle (`mister-agent`). The first pass is recorded in
 [validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
 
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
-the trial guard covers boot only
-([#2535](https://github.com/DeanoC/fes/issues/2535)).
+the trial guard covers boot only.
 
-## CBL is already a DE25 kit
+## Adding DE25 kits to the pool
 
-CBL (`TRWU8CBL`) is in normal use, with its own ledger, locks and restore
-baseline. Do not reuse J8G's address, host key or baseline. A new DE25 board
-still needs its own serial, MAC, SSH host key, image, bundle, retained card
-backup, ledger, locks and restore record before anyone claims it. J8G's
-promotion runner does not update CBL's baseline; CBL promotion stays per kit.
+CBL (`TRWU8CBL`) is in normal use alongside J8G (`TRWU8J8G`), each with its own
+ledger, locks and restore baseline. Any newly provisioned DE25 board is discovered
+automatically by `de25_pool.py` once its `~/kit-status/de25-<SERIAL>-STATUS.md`
+ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
+and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
+are in place. Do not reuse another kit's address, host key or baseline. J8G's
+promotion runner does not update other kits' baselines; promotion stays per kit.
 
 ## Evidence boundary
 

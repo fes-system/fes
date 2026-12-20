@@ -90,6 +90,17 @@ type Config struct {
 	// Software, when set, lets the manager install kit software releases
 	// from official sources.
 	Software SoftwareKit
+	// OSImages and OSImageDir, when both set, let the manager stage OS
+	// images from official sources (ADR 0012). Images stream straight into
+	// the kit's release store; OSImageDir keeps only the small record of
+	// images the kit has tried, on persistent storage.
+	OSImages   OSImageKit
+	OSImageDir string
+	// Firmware, when set, installs each core's catalog firmware with the
+	// core (ADR 0014).
+	Firmware FirmwareKit
+	// StarterGames, when set, installs starter games the person picks.
+	StarterGames StarterGameKit
 }
 
 type jobEntry struct {
@@ -106,6 +117,11 @@ type Manager struct {
 	remote      *corecatalog.RemoteClient
 	cores       CoreInstaller
 	software    SoftwareKit
+	osImages    OSImageKit
+	osImageDir  string
+	firmware    FirmwareKit
+	starter     StarterGameKit
+	osImageMu   sync.Mutex
 	coreInfo    *coreinfo.Store
 	roomsDir    string
 	themesDir   string
@@ -163,6 +179,10 @@ func New(cfg Config) (*Manager, error) {
 		remote:      remote,
 		cores:       cfg.Cores,
 		software:    cfg.Software,
+		osImages:    cfg.OSImages,
+		osImageDir:  strings.TrimSpace(cfg.OSImageDir),
+		firmware:    cfg.Firmware,
+		starter:     cfg.StarterGames,
 		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),
@@ -455,6 +475,15 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
+		if idx, ok := m.IndexFor(sourceID); ok {
+			have, wanted, err := m.heldFirmware(ctx, idx, entry.CoreID)
+			if err == nil && wanted {
+				err = m.installFirmware(ctx, src, idx, entry.CoreID, have)
+			}
+			if err != nil {
+				return fmt.Errorf("catalog manager: core installed but its firmware was not: %w", err)
+			}
+		}
 		m.fetchCoreIcon(ctx, src, entry)
 		m.setJobPackageID(id, ins.PackageID)
 		_ = os.RemoveAll(tmpDir)
@@ -488,6 +517,8 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 	}
 	states := m.Sources()
 	var errs []error
+	// What the kit holds of each source's firmware, read once per call.
+	held := map[string]map[string]string{}
 	for coreID, packageID := range installed {
 		existing, have, err := m.coreInfo.Get(coreID)
 		if err != nil {
@@ -510,6 +541,9 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 				}
 			}
 			m.fetchCoreIcon(ctx, st.Source, entry)
+			if err := m.recordedCoreFirmware(ctx, st, coreID, held); err != nil {
+				errs = append(errs, err)
+			}
 			break
 		}
 	}

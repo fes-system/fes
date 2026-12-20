@@ -84,7 +84,7 @@ def core_build(verilator, output, player=False):
         *(f'-G{k}={v}' for k, v in params.items() if k in declared),
         *(str(path) for path in MACHINE), str(RTL / 'cdi_memory.sv'), str(RTL / 'cdi_core.sv'),
         *((str(path) for path in FMV) if player else ()),
-        str(SDRAM_RTL / 'fes_sdram.v'), str(SDRAM_RTL / 'fes_sdram_de25.v'),
+        str(SDRAM_RTL / 'fes_sdram.v'), str(SDRAM_RTL / 'fes_sdram_de25.v'), str(SDRAM_RTL / 'fes_sdram_de25_sweep.v'),
         str(SDRAM_SIM / 'fes_sdram_chip.v'), str(SDRAM_SIM / 'fes_sdram_bench.v'),
         str(SIM / 'cdi_core_bench.sv'), str(SIM / 'core_tb.cpp'),
         '-CFLAGS', f'-O2 -std=c++17 -DSTEPS={CORE_STEPS} -DCAP_STEP={cap_step}' + (' -DPLAYER' if player else ''),

@@ -16,6 +16,7 @@ import hashlib
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[3]
 REPOSITORY = ROOT.parents[1]
 SOURCE_PREFIX = ROOT.relative_to(REPOSITORY).as_posix()  # sources/misteross
-FIRMWARE_LOCK = ROOT / "cores/fes-pc386/firmware/firmware.lock"
+FIRMWARE_LOCK = ROOT / "cores/fes-pc386/firmware/fes_at/roms.lock"
 HEAD_RE = re.compile(r"[0-9a-f]{40}")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -40,6 +41,33 @@ def _read_object(path: Path, label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise VerificationError(f"{label} must be a JSON object: {path}")
     return value
+
+
+def _read_lock(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise VerificationError(f"cannot read firmware lock {path}: {exc}") from exc
+    loaders = (tomllib.loads, json.loads) if path.suffix == ".lock" else (json.loads, tomllib.loads)
+    data = None
+    last_exc: Exception | None = None
+    for loader in loaders:
+        try:
+            data = loader(raw)
+            break
+        except Exception as exc:
+            last_exc = exc
+    if not isinstance(data, dict):
+        raise VerificationError(f"cannot read firmware lock {path}: {last_exc}")
+    if isinstance(data.get("bios"), str) and SHA256_RE.fullmatch(data["bios"]):
+        return data["bios"]
+    try:
+        bios = data["images"]["bios"]["sha256"]
+    except (KeyError, TypeError) as exc:
+        raise VerificationError(f"firmware lock has no BIOS digest: {path}") from exc
+    if not isinstance(bios, str) or SHA256_RE.fullmatch(bios) is None:
+        raise VerificationError(f"firmware lock has no BIOS digest: {path}")
+    return bios
 
 
 def _blob_sha256(repository: Path, revision: str, paths: list[str]) -> dict[str, str | None]:
@@ -128,7 +156,7 @@ def verify(
 
     summary = _read_object(summary_path, "build summary")
     inputs = _read_object(inputs_path, "build inputs")
-    firmware_lock = _read_object(firmware_lock_path, "firmware lock")
+    expected_bios = _read_lock(firmware_lock_path)
 
     timing = summary.get("timing")
     timing_status = timing.get("status") if isinstance(timing, dict) else None
@@ -136,10 +164,6 @@ def verify(
     if status != "pass" or timing_status != "pass":
         raise VerificationError(f"seal did not pass: status={status} timing={timing_status}")
 
-    try:
-        expected_bios = firmware_lock["images"]["bios"]["sha256"]
-    except (KeyError, TypeError) as exc:
-        raise VerificationError(f"firmware lock has no BIOS digest: {firmware_lock_path}") from exc
     firmware = summary.get("firmware")
     actual_bios = firmware.get("bios") if isinstance(firmware, dict) else None
     if actual_bios != expected_bios:

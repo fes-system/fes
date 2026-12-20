@@ -110,7 +110,8 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
            !p || !p->initialized || p->failed || p->active || p->first_error ||
            p->cleanup_error ||
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-           (p->abi!=FES_NANO_WINDOW_SESSION_ABI && p->abi!=FES_NANO_PROGRAM_PR_SHELL_ABI) ||
+           (p->abi!=FES_NANO_WINDOW_SESSION_ABI && p->abi!=FES_NANO_PROGRAM_PR_SHELL_ABI &&
+            p->abi!=FES_NANO_PROGRAM_STANDARD_ABI) ||
 #else
            p->abi!=FES_NANO_WINDOW_SESSION_ABI ||
 #endif

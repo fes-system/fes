@@ -3592,6 +3592,24 @@ void TestPc386AtaDiskCommitPollAndDirtyMap()
 	assert(dirty == std::vector<std::uint32_t>({0, 1, 2, 31}));
 	assert(f.driver.AtaDiskControl(FesComputerDiskControlSaved, kComputerDeadline).ok());
 	assert(f.driver.ReadAtaDirty(kComputerDeadline, &dirty).ok() && dirty.empty());
+	{
+		auto cd_desc = descriptor;
+		cd_desc.interfaces.push_back({FesComputerInterfaceMediaAtapiCdID, 1, 0, true});
+		ComputerFixture cd(live | FesComputerCapabilityMediaAtapiCd, {}, cd_desc);
+		cd.endpoint.abi_minor = 1;
+		assert(cd.driver.Identify(cd.context, kComputerDeadline).error.ok());
+		assert(cd.driver.AtapiCdCapable());
+		mister::native::FesGpCoreDriver::AtaDiskInfo cd_info;
+		assert(cd.driver.ReadAtapiCdInfo(kComputerDeadline, &cd_info).ok());
+		assert(cd_info.state == FesComputerMediaStateEmpty);
+		assert(cd.driver.AtapiCdControl(FesComputerDiskControlPrepare, kComputerDeadline).ok());
+		assert(cd.driver.AtapiCdControl(FesComputerDiskControlCommit, kComputerDeadline).ok());
+		assert(cd.driver.ReadAtapiCdInfo(kComputerDeadline, &cd_info).ok());
+		assert(cd_info.state == FesComputerMediaStateReady && cd_info.epoch == 1);
+		assert(cd.driver.AtapiCdControl(FesComputerDiskControlEject, kComputerDeadline).ok());
+		assert(cd.driver.ReadAtapiCdInfo(kComputerDeadline, &cd_info).ok());
+		assert(cd_info.state == FesComputerMediaStateEmpty && cd_info.epoch == 2);
+	}
 }
 
 // The DE25 standard shell's firmware machines on the real DE25 register

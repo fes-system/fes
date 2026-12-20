@@ -206,8 +206,20 @@ a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `maker`, `year`, `system`, `origin`, `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
-`step` and `steps` for a setup room, 0 outside setup; `unfinished` after Skip
-setup and before Finish; `skipped`, the step ids not done yet),
+`step`, `steps` and `id` (`controllers`, `network`, `update`, `start`,
+`folders` or `ready`) for a setup room, 0 and "" outside setup; `guided` when
+Start chose Get me playing; `unfinished` after Skip setup and before Finish;
+`skipped`, the step ids not done yet), `room.setup_status()` (what the
+Network and Update steps show, read live: `network` (`connected`, `waiting`,
+`down` or `none`) and `address`; `offline`; `static_address` (the kit can
+take a static address); `storage` (`checking`,
+`growing`, `full`, `later`, `restart`, `failed` or `unknown`) and
+`storage_text`; `channel`; `kit_software`, `os_image` and `cores`, each
+`checking`, `current`, `available`, `pending`, `staged`, `busy`, `failed` or
+`none`, with a `_text` line; `next` (`kit-software`, `os-image`, `restart`,
+`cores`, `check`, `wait`, or "" when up to date) and `next_label`, what
+`setup_update` does next; `note`, its last outcome. An empty table outside
+setup),
 `room.pads()` (the kit's attached pads, players first, and a number that
 changes whenever a pad attaches, leaves, presses or releases a button, or has
 its profile saved; each row has `player` (0 for a menu-only pad), `name`,
@@ -240,7 +252,8 @@ that spans several, such as a band of a gradient), else the theme colour that
 reads best on all of them. A room that draws one layout in every theme passes its text
 colours through it, as stdlib `retro` does with `retro.text`'s `on` and
 `dim` options; Home, Game info, the system view, and the first-run setup
-rooms (`example.welcome`, `example.setup-controllers`, `example.setup-folders`,
+rooms (`example.setup-controllers`, `example.setup-network`,
+`example.setup-update`, `example.setup-start`, `example.setup-folders`,
 `example.setup-ready`) do, and tests check their text in every built-in
 theme.
 
@@ -380,8 +393,12 @@ The allowlisted ids are `settings`, `controllers` (Settings › Controllers,
 whose Back returns to the room), `games_folders` (Settings › Games folders on
 host-local launchers, returning to the room on close), the first-run setup moves
 `setup_continue`, `setup_back`, `setup_skip`, `setup_finish` and
-`setup_resume`, and the Controllers step's `setup_swap_ab` (Swap A / B on
-the first listed pad, Player 1's when attached) (see Built-in rooms):
+`setup_resume`, the Controllers step's `setup_swap_ab` (Swap A / B on
+the first listed pad, Player 1's when attached), the Network step's
+`setup_offline` and `setup_static` (Settings › Network, to type a static
+address; Back returns to the step), the Update step's `setup_update` (the next update) and
+`setup_channel` (Stable or Nightly), and the Start step's `setup_guided` and
+`setup_manual` (see Built-in rooms):
 
 ```lua
 destination.set{ kind = "action", action = "settings", label = "Settings" }
@@ -490,8 +507,10 @@ a launch is not Completed.
 ### `kit` (only when a local-control client is injected)
 
 On a host launcher `kit` is nil. When the launcher injects a client,
-`kit.cores(function(rows, err) end)` lists installed cores on a later tick.
-Each row is `{package_id, core_id, name, abi, needs, launchable, block, inputs}`;
+`kit.cores(function(rows, err) end)` lists installed cores on a later tick;
+`kit.cores({core_ids = {...}}, fn)` lists only those cores.
+Each row is `{package_id, core_id, name, abi, needs, launchable, cartridge, block, inputs}`;
+`cartridge` is true for a package that boots one cartridge image;
 `abi` is the package's ABI id (`fes.computer`, `fes.application`).
 Planned v1 and v2 cores, including PC/XT and PC 386, are shown by default.
 Show all cores adds held-back cores; a room also retains the core it was opened
@@ -518,6 +537,10 @@ An older agent omits `inputs`.
   package for the entry with compare-and-swap, then launches it; the host still
   checks package, media and persistence compatibility. `session.state()` is the current
   host session state.
+- `session.launch_cartridge(game_id, core_id)` starts a scanned cartridge
+  (a library row with `kit_cartridge`) on that installed kit core, which must
+  boot one cartridge image (`kit.cores` `cartridge`) and play the game's
+  system. The kit host prepares the entry; elsewhere it does nothing but say why.
 - `session.stop(snapshot.session)` requests the ordinary Stop/save path;
   `session.open_tape(snapshot.session)`
   opens the live tape or disk picker only for an eligible active session.
@@ -671,9 +694,11 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
 | `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model, read 50 at a time from `library.window` as the list scrolls, so every title is listed; X jumps to the next letter; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
-| `example.welcome` | **First-run setup, step 1** (#1345): what FES is and what is on this kit: counts per class (computers, consoles, handhelds, arcade), how many machines need firmware files, and a wall of every installed machine in maker order with its readiness (machines still being checked show at once) (from `families` plus `extra_cores`). Continue (`setup_continue`) or Skip setup (`setup_skip`). Retro look. `destination_panel = "none"`. |
-| `example.setup-controllers` | **First-run setup, step 2** (#980): waits for a pad (Continue with keyboard), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`) and Controller settings (`controllers`). Bluetooth pads pair by holding their pairing button; the step says so. The footer names choose and back with Player 1's own printed glyphs (they follow Swap A / B and saved mappings). |
-| `example.setup-folders` | **First-run setup, step 3** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
+| `example.setup-controllers` | **First-run setup, step 1, Controls** (#980): waits for a pad (Continue with keyboard; the keyboard and a mouse work without a step), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`), Controller settings (`controllers`) and Skip setup (`setup_skip`). Bluetooth pads pair by holding their pairing button; the step says so. The footer names choose and back with Player 1's own printed glyphs (they follow Swap A / B and saved mappings). |
+| `example.setup-network` | **First-run setup, step 2, Network**, opened only while the kit has no wired address: says what `room.setup_status()` sees (no cable, waiting for DHCP, connected) and offers Continue offline (`setup_offline`, which skips Update) and, on a kit whose host can set one, Set a static address (`setup_static`) until an address arrives, then Continue. |
+| `example.setup-update` | **First-run setup, step 3, Update**: one line each for storage (grown by tenfoot as setup opens), kit software, the system image and what is installed, from `room.setup_status()`; the next update (`setup_update`, labelled by `next_label`), Continue, the lane (`setup_channel`, Stable or Nightly) and Back. |
+| `example.setup-start` | **First-run setup, step 4, Start**: Get me playing (`setup_guided`, on to Games folders) or Set up myself (`setup_manual`, straight to Ready). |
+| `example.setup-folders` | **First-run setup, guided path under Start** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
 | `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for ZX81, ZX80, TS1000 and TS1500. |
 | `example.coleco-arcade` | Internal Coleco title selector over a running Coleco session without live media. It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library. |

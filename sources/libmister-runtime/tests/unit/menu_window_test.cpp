@@ -13,10 +13,13 @@ public:
  mister::Error Grant(std::uint64_t offset,std::uint64_t bytes,int* fd) override {
   assert(offset==0);*fd=next++;calls.push_back("grant "+std::to_string(*fd)+" "+std::to_string(bytes));return {};
  }
- mister::Error Map(int fd,std::size_t bytes,void** mapping) override {
-  assert(bytes==8388608);calls.push_back("map "+std::to_string(fd));*mapping=pixels.data();return {};
+ mister::Error GrantReadWriteNc(std::uint64_t offset,std::uint64_t bytes,int* fd) override {
+  *fd=next++;calls.push_back("grant_nc "+std::to_string(*fd)+" @"+std::to_string(offset)+" "+std::to_string(bytes));return {};
  }
- void Unmap(void* mapping,std::size_t bytes) override {assert(mapping==pixels.data()&&bytes==8388608);calls.push_back("unmap");}
+ mister::Error Map(int fd,std::size_t bytes,void** mapping) override {
+  assert(bytes==8388608||bytes==5242880);calls.push_back("map "+std::to_string(fd));*mapping=pixels.data();return {};
+ }
+ void Unmap(void* mapping,std::size_t bytes) override {assert(mapping==pixels.data()&&(bytes==8388608||bytes==5242880));calls.push_back("unmap");}
  mister::Error Clean(int fd,std::uint64_t offset,std::uint32_t width,std::uint32_t height,std::uint32_t stride) override {
   calls.push_back("clean "+std::to_string(fd)+" "+std::to_string(offset)+" "+std::to_string(width)+"x"+
    std::to_string(height)+"/"+std::to_string(stride));
@@ -119,6 +122,17 @@ void TestFailedActivationLeavesNoGrant()
  assert((operations.calls==Calls{"grant 10 8388608","map 10","unmap","revoke 10","close 10"}));
  int shared=-1;assert(window.Share(&shared).code==mister::ErrorCode::busy);
 }
+
+void TestDiskWindowPersistentNcGrant()
+{
+ Operations operations;
+ mister::native::DiskWindow disk(operations);
+ int fd=-1;void* mapping=nullptr;
+ assert(disk.OpenPersistentNc(0x02000000u,5242880u,&fd,&mapping).ok());
+ assert(fd==10&&mapping==operations.pixels.data());
+ assert(disk.ClosePersistent(fd,mapping,5242880u).ok());
+ assert((operations.calls==Calls{"grant_nc 10 @33554432 5242880","map 10","unmap","revoke 10","close 10"}));
+}
 }
 
 int main()
@@ -127,6 +141,7 @@ int main()
  TestBlitterGrantCoversListsAndHeap();
  TestFailedActivationLeavesNoGrant();
  TestRevokeFailureIsStickyAcrossActivation();
+ TestDiskWindowPersistentNcGrant();
  puts("menu window grant/clear/clean/revoke/share tests passed");
  return 0;
 }

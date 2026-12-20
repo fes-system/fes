@@ -9,6 +9,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -38,6 +39,19 @@ type HPSWindowBackend interface {
 	Open(ctx context.Context, buildWords [4]uint32) error
 	ZeroPc386GuestMemory(ctx context.Context) error
 	ReleaseAfterQuiesce(ctx context.Context) error
+}
+
+// CpuHdmiScanoutProvider is optionally implemented by ScanoutBackend to expose
+// the persistent dual-slot scanout arena for CPU-HDMI rendering.
+type CpuHdmiScanoutProvider interface {
+	CpuHdmiScanoutArena() (arena []byte, orderStores func(), ok bool)
+	BackSlot() (uint8, error)
+}
+
+// CpuHdmiCaptureProvider is optionally implemented by HPSWindowBackend to expose
+// the bounded raw-capture ring inside the open HPS DDR window.
+type CpuHdmiCaptureProvider interface {
+	CpuHdmiCaptureSlice(offset, length uint64) ([]byte, error)
 }
 
 // SessionConfig wires hardware or mock backends for a persistent HDMI+PR shell session.
@@ -96,6 +110,15 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 		gp:        cfg.GP,
 		wallClock: wc,
 	}, nil
+}
+
+// SetFirmwareWatchdogKick sets an optional watchdog reload hook before serving requests.
+func (s *Session) SetFirmwareWatchdogKick(kick func() error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gp != nil {
+		s.gp.kick = kick
+	}
 }
 
 // Start loads bundle's static base bitstream, opens persistent 720p60 scanout,
@@ -171,6 +194,10 @@ func (s *Session) Start(ctx context.Context, bundle *Bundle) error {
 // partially reconfigures the PR slot into personaIDOrCoreID while 720p60 HDMI scanout
 // remains live, discovers the new GP persona, and releases execution.
 func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool) (protocol.HdmiPrShellStatus, error) {
+	return s.SwitchPersonaWithFirmware(ctx, personaIDOrCoreID, requiresHPSWindow, nil)
+}
+
+func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool, firmware []byte) (protocol.HdmiPrShellStatus, error) {
 	if s == nil {
 		return protocol.HdmiPrShellStatus{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
@@ -187,10 +214,22 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 	if !ok {
 		return s.statusLocked(), fmt.Errorf("%w: unknown PR persona %q", ErrInvalidRequest, personaIDOrCoreID)
 	}
-	if target.HardwareID == IdlePersonaID && requiresHPSWindow {
+	needsWindow := requiresHPSWindow || target.Capture != ""
+	if target.HardwareID == IdlePersonaID && needsWindow {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot claim an HPS DDR window", ErrInvalidRequest)
 	}
-	if requiresHPSWindow && s.hpsWindow == nil {
+	if target.HardwareID == IdlePersonaID && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
+	}
+	// Validate the snapshot before disturbing the currently running persona.
+	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608, "fes.apple2": 16384}[target.CoreID]
+	if required == 0 && len(firmware) != 0 {
+		return s.statusLocked(), fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+	}
+	if required != 0 && len(firmware) != required {
+		return s.statusLocked(), fmt.Errorf("%w: persona requires %d firmware bytes, got %d", ErrInvalidRequest, required, len(firmware))
+	}
+	if needsWindow && s.hpsWindow == nil {
 		return s.statusLocked(), fmt.Errorf("%w: HPS DDR window is unavailable", ErrInvalidRequest)
 	}
 
@@ -221,7 +260,7 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 		if err := s.fpga.ProgramPersona(ctx, *target); err != nil {
 			return err
 		}
-		if requiresHPSWindow {
+		if needsWindow {
 			return s.hpsWindow.Open(ctx, s.buildWords)
 		}
 		return nil
@@ -229,7 +268,7 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 		s.poisoned = true
 		return s.statusLocked(), err
 	}
-	s.windowOpen = requiresHPSWindow
+	s.windowOpen = needsWindow
 
 	// Step C: validate GP identity and start non-idle personas.
 	s.observedCaps = 0
@@ -244,7 +283,7 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
-		if caps&cg.FesComputerCapabilityPc386Machine != 0 {
+		if desc.ABI.ID == cg.FesComputerABIID && caps&cg.FesComputerCapabilityPc386Machine != 0 {
 			if s.hpsWindow == nil || !s.hpsWindow.IsOpen() {
 				s.poisoned = true
 				return s.statusLocked(), fmt.Errorf("%w: pc386 persona requires an open HPS DDR window", ErrInvalidRequest)
@@ -254,7 +293,7 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 				return s.statusLocked(), err
 			}
 		}
-		if caps&cg.FesComputerCapabilityRtcWallClock != 0 {
+		if desc.ABI.ID == cg.FesComputerABIID && caps&cg.FesComputerCapabilityRtcWallClock != 0 {
 			now := s.wallClock()
 			if now.Year() < WallClockFloor.Year() {
 				now = WallClockFloor
@@ -264,9 +303,22 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 				return s.statusLocked(), err
 			}
 		}
-		if err := s.gp.Release(ctx); err != nil {
+		started := time.Now()
+		progress := func(step string, off int) {
+			fmt.Println(firmwareProgressMarker(step, target.ID, off, len(firmware), time.Since(started)))
+		}
+		if err := s.gp.loadFirmware(ctx, firmware, progress); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
+		}
+		defersReleaseForMedia := (desc.ABI.ID == rag.FesApplicationABIID && caps&rag.FesApplicationCapabilityMediaBlob != 0) ||
+			(desc.ABI.ID == rag.FesSimpleComputerABIID && caps&rag.FesSimpleComputerCapabilityMediaBlobStream != 0)
+		if !defersReleaseForMedia {
+			progress("release", len(firmware))
+			if err := s.gp.Release(ctx); err != nil {
+				s.poisoned = true
+				return s.statusLocked(), err
+			}
 		}
 		s.activeDesc = desc
 		s.hasDescriptor = true
@@ -406,6 +458,197 @@ func (s *Session) ActiveDescriptor() (corepackage.Descriptor, bool) {
 	return s.activeDesc, true
 }
 
+// ActiveCaps returns the ABI ID and 32-bit capability mask for the active running persona.
+func (s *Session) ActiveCaps() (string, uint32, bool) {
+	if s == nil {
+		return "", 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active || s.poisoned || !s.coreRunning || !s.hasDescriptor {
+		return "", 0, false
+	}
+	return s.activeDesc.ABI.ID, s.observedCaps32, true
+}
+
+func (s *Session) requireRunningGPLocked() error {
+	if s.poisoned {
+		return fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
+	}
+	if !s.active || !s.coreRunning || !s.hasDescriptor || s.gp == nil {
+		return fmt.Errorf("%w: no running PR persona accepts GP input", ErrInvalidRequest)
+	}
+	return nil
+}
+
+func (s *Session) recordGPErrorLocked(err error) error {
+	if err != nil && s.gp != nil && s.gp.Poisoned() {
+		s.poisoned = true
+	}
+	return err
+}
+
+// Keyboard delivers a 9-row USB HID bitmap to an active fes.computer persona
+// (choosing fes.keyboard.events over fes.keyboard.hid when advertised).
+func (s *Session) Keyboard(ctx context.Context, rows [9]uint16) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireRunningGPLocked(); err != nil {
+		return err
+	}
+	if s.activeDesc.ABI.ID != cg.FesComputerABIID {
+		return nil
+	}
+	if s.observedCaps32&cg.FesComputerCapabilityKeyboardEvents != 0 {
+		return s.recordGPErrorLocked(s.gp.KeyboardEvents(ctx, rows))
+	}
+	if s.observedCaps32&cg.FesComputerCapabilityKeyboardHid != 0 {
+		return s.recordGPErrorLocked(s.gp.KeyboardHID(ctx, rows))
+	}
+	return nil
+}
+
+// ServiceKeyboard advances pending fes.keyboard.events transitions on the active persona.
+func (s *Session) ServiceKeyboard(ctx context.Context) (bool, error) {
+	if s == nil {
+		return false, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireRunningGPLocked(); err != nil {
+		return false, err
+	}
+	if s.activeDesc.ABI.ID != cg.FesComputerABIID || s.observedCaps32&cg.FesComputerCapabilityKeyboardEvents == 0 {
+		return false, nil
+	}
+	pending, err := s.gp.ServiceKeyboard(ctx)
+	return pending, s.recordGPErrorLocked(err)
+}
+
+// ControllerButtons updates one controller port on the active PR persona matching its ABI.
+func (s *Session) ControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireRunningGPLocked(); err != nil {
+		return err
+	}
+	switch s.activeDesc.ABI.ID {
+	case cg.FesComputerABIID:
+		if s.observedCaps32&cg.FesComputerCapabilityGamepadPorts != 0 {
+			return s.recordGPErrorLocked(s.gp.ControllerButtons(ctx, port, mask))
+		}
+	case rag.FesApplicationABIID:
+		if s.observedCaps32&rag.FesApplicationCapabilityGamepadPorts != 0 {
+			return s.recordGPErrorLocked(s.gp.ApplicationControllerButtons(ctx, port, mask))
+		}
+		if s.observedCaps32&rag.FesApplicationCapabilityGamepad != 0 && port == 0 {
+			return s.recordGPErrorLocked(s.gp.SinglePadButtons(ctx, mask))
+		}
+	case rag.FesGpABIID:
+		if s.observedCaps32&rag.FesGpCapabilityGamepad != 0 && port == 0 {
+			return s.recordGPErrorLocked(s.gp.SinglePadButtons(ctx, mask))
+		}
+	}
+	return nil
+}
+
+// MouseRelative delivers one signed 8-bit relative motion and button update to the active persona.
+func (s *Session) MouseRelative(ctx context.Context, dx, dy int8, buttons uint8) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireRunningGPLocked(); err != nil {
+		return err
+	}
+	if s.activeDesc.ABI.ID != cg.FesComputerABIID || s.observedCaps32&cg.FesComputerCapabilityMouseRelative == 0 {
+		return nil
+	}
+	return s.recordGPErrorLocked(s.gp.MouseRelative(ctx, dx, dy, buttons))
+}
+
+// NeutralizeInput clears keyboard, controller, and mouse inputs on the active persona.
+func (s *Session) NeutralizeInput(ctx context.Context) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireRunningGPLocked(); err != nil {
+		return err
+	}
+	switch s.activeDesc.ABI.ID {
+	case cg.FesComputerABIID:
+		if s.observedCaps32&cg.FesComputerCapabilityKeyboardEvents != 0 {
+			if err := s.gp.KeyboardEvents(ctx, [9]uint16{}); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		} else if s.observedCaps32&cg.FesComputerCapabilityKeyboardHid != 0 {
+			if err := s.gp.KeyboardHID(ctx, [9]uint16{}); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		}
+		if s.observedCaps32&cg.FesComputerCapabilityGamepadPorts != 0 {
+			for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount); port++ {
+				if err := s.gp.ControllerButtons(ctx, port, 0); err != nil {
+					return s.recordGPErrorLocked(err)
+				}
+			}
+		}
+		if s.observedCaps32&cg.FesComputerCapabilityMouseRelative != 0 {
+			if err := s.gp.MouseRelative(ctx, 0, 0, 0); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		}
+	case rag.FesApplicationABIID:
+		if s.observedCaps32&rag.FesApplicationCapabilityGamepadPorts != 0 {
+			for port := uint8(0); port < uint8(rag.FesApplicationControllerPortCount); port++ {
+				if err := s.gp.ApplicationControllerButtons(ctx, port, 0); err != nil {
+					return s.recordGPErrorLocked(err)
+				}
+			}
+		} else if s.observedCaps32&rag.FesApplicationCapabilityGamepad != 0 {
+			if err := s.gp.SinglePadButtons(ctx, 0); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		}
+	case rag.FesGpABIID:
+		if s.observedCaps32&rag.FesGpCapabilityGamepad != 0 {
+			if err := s.gp.SinglePadButtons(ctx, 0); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		}
+	case rag.FesSimpleComputerABIID:
+		if s.observedCaps32&rag.FesSimpleComputerCapabilityKeyboard != 0 {
+			if err := s.gp.NeutralizeSimpleComputerKeyboard(ctx); err != nil {
+				return s.recordGPErrorLocked(err)
+			}
+		}
+	}
+	return nil
+}
+
+// CpuHdmiBackends returns the active scanout and HPS-window backends while a
+// non-idle PR persona is running with an open HPS DDR window.
+func (s *Session) CpuHdmiBackends() (ScanoutBackend, HPSWindowBackend, bool) {
+	if s == nil {
+		return nil, nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active || s.poisoned || !s.coreRunning || !s.windowOpen || s.scanout == nil || s.hpsWindow == nil {
+		return nil, nil, false
+	}
+	return s.scanout, s.hpsWindow, true
+}
+
 func (s *Session) statusLocked() protocol.HdmiPrShellStatus {
 	st := protocol.HdmiPrShellStatus{
 		Supported:       true,
@@ -430,4 +673,16 @@ func (s *Session) statusLocked() protocol.HdmiPrShellStatus {
 		st.Personas = []string{}
 	}
 	return st
+}
+
+func firmwareProgressMarker(step, id string, off, size int, elapsed time.Duration) string {
+	ms := elapsed.Milliseconds()
+	if step == "ready" {
+		rate := int64(0)
+		if elapsed > 0 {
+			rate = int64(float64(off) / elapsed.Seconds())
+		}
+		return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d bytes_per_s=%d", step, id, off, size, ms, rate)
+	}
+	return fmt.Sprintf("FES_NATIVE_PR_SHELL_FIRMWARE step=%s id=%s off=%d bytes=%d elapsed_ms=%d", step, id, off, size, ms)
 }

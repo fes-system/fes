@@ -165,12 +165,24 @@ and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81
 their packages are format 3 with firmware uploaded at launch.
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 6-persona set
-`idle`, `zx81`, `486sx`, `pong`, `riscv`, and `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
-`persona_spectrum.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`). Unlike the standalone
-ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM uploaded at launch via
-`fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank tape/snapshot store;
-see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 14-persona set
+`idle`, `zx81`, `486sx`, `pong`, `riscv`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
+`persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
+`persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
+`persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `apple2` /
+`persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, `pc286` /
+`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, `sg1000` /
+`persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`, `coleco` /
+`persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and `sms` /
+`persona_sms_b2.slot0.rbf` -> `persona_sms.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
+Unlike the standalone ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM (`128 KiB`
+M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 disk store),
+`pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font image plus the
+256 MiB HPS DDR window, `atari_st` (`0xc0030009`, `fes.atari-st`) requires a 192 KiB
+ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), and
+`apple2` (`0xc003000a`, `fes.apple2`) requires a 16 KiB Apple II+ ROM (`143,360`-byte M20K Disk II store), all uploaded at launch via
+`fes.fabric.firmware-upload` `1.0`, while `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in
+96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM), and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`) stage cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
@@ -181,7 +193,7 @@ The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_pa
 Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
 is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
 model's open ROM linked and its `zx81_model.vh` define in the QSF. The ZX80 package
-declares no tape write, and the static expansion profile is ZX81 only.
+declares no tape write.
 It selects the shared computer core, the model's stock internal RAM (1 KiB ZX81 and
 ZX80, 2 KiB TS1000, 16 KiB TS1500, mirrored through `$4000`–`$7FFF`), allocated session
 display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
@@ -192,13 +204,6 @@ fresh fitted input/output-reference review and an independently identical RBF.
 Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
-The explicit `--static-expansion` variant also requires `--placement` and
-`--routing`. It compiles the base and empty/16K personas with independent
-controller and package identities and sealed fitted root/POF bindings. All
-three revisions must pass all 88 raw signoff rules and independent RBF equality
-before format5 export. It inherits no internal16K timing exceptions. Current
-live-audio/reset findings still block static package and partial-asset
-publication; runtime dispatch remains an explicit qualification build.
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. They copy it into the private build
 home, use that same snapshot for both fits and bind its hash and size to the
@@ -214,6 +219,18 @@ The original RV32I CPU in `cores/fes-common/rtl/riscv` is the first-party
 RISC-V lane; `make sim-fes-riscv` checks it against an independent model and
 runs the [fes.riscv](cores/fes-riscv/README.md) system and board shell.
 `make build-fes-riscv` seals that package through the shared HIP lane.
+
+The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
+runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
+`make sim-fes-de25-combined` runs it with the native client only and writes to
+`build/sim/de25-combined-native`; CI runs this target for pull requests that
+change a runtime file it compiles (the set is declared in
+`scripts/test_policy.py`). The full run, which adds the AArch64 client in the
+DE25 SDK container, produces the committed receipt
+`tests/fixtures/de25-combined-proof.json`. `boards/de25nano/link-proof/build_test.py`
+checks that receipt against the ZX81 bench inputs on every FPGA-lane run, and
+against the runtime files only in the nightly and manual full runs
+(`FES_DE25_COMBINED_RECEIPT=strict`, the default outside pull requests).
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

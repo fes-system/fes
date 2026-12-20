@@ -32,14 +32,14 @@ WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER",
 def sources(output):
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
-        (BOARD / "pc386/generated/fes_de25_hps_window.vh").read_bytes())
+        (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes())
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
     return [HERE / "cdi_standard_bench.sv", HERE / "fes_de25_cdi_standard.v", transport,
             SHARED / "fes_cdi_core.sv", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
-            BOARD / "pc386/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
             *cdi.MACHINE, cdi.RTL / "cdi_memory.sv", cdi.RTL / "cdi_core.sv", *cdi.FMV,

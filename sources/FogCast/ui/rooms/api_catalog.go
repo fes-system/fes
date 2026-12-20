@@ -49,6 +49,35 @@ type CatalogCoreItem struct {
 	InstalledPackageID string
 	UpdateAvailable    bool
 	ArtifactKind       string
+	// FirmwareFile says, in words, the system file a person brings when the
+	// catalog has none for this core. Firmware is what the catalog serves
+	// for it, installed with the core.
+	FirmwareFile string
+	Firmware     []CatalogFirmwareItem
+}
+
+// CatalogFirmwareItem is one firmware image or disk the catalog serves for
+// a core (ADR 0014).
+type CatalogFirmwareItem struct {
+	ID          string
+	Kind        string
+	Name        string
+	Version     string
+	Licence     string
+	LicenceName string
+}
+
+// CatalogStarterGameItem is one free game the catalog offers for a system.
+type CatalogStarterGameItem struct {
+	SourceID    string
+	ID          string
+	Name        string
+	Version     string
+	System      string
+	Author      string
+	Licence     string
+	LicenceName string
+	Size        int64
 }
 
 type CatalogPackItem struct {
@@ -88,11 +117,15 @@ type CatalogFolderMatch struct {
 type CatalogSnapshot struct {
 	CanRemoveCore     bool
 	CanOnboardFolders bool
-	Sources           []CatalogSourceItem
-	Cores             []CatalogCoreItem
-	Rooms             []CatalogPackItem
-	Themes            []CatalogPackItem
-	Jobs              []CatalogJobItem
+	// CanInstallStarterGames is true where the kit puts starter games in
+	// its own games folders.
+	CanInstallStarterGames bool
+	Sources                []CatalogSourceItem
+	Cores                  []CatalogCoreItem
+	Rooms                  []CatalogPackItem
+	Themes                 []CatalogPackItem
+	Jobs                   []CatalogJobItem
+	StarterGames           []CatalogStarterGameItem
 }
 
 type CatalogService interface {
@@ -103,6 +136,12 @@ type CatalogService interface {
 	InstallTheme(ctx context.Context, sourceID, themeID string) (CatalogJobItem, error)
 	ApplyTheme(ctx context.Context, themeID string) error
 	CancelJob(ctx context.Context, jobID string) bool
+}
+
+// CatalogStarterGames is an optional extension of CatalogService for kits
+// that install starter games.
+type CatalogStarterGames interface {
+	InstallStarterGame(ctx context.Context, sourceID, gameID string) (CatalogJobItem, error)
 }
 
 // CatalogFolderOnboarding is an optional extension of CatalogService for
@@ -116,15 +155,16 @@ func (r *Instance) installCatalog() *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"snapshot":       r.catalogSnapshot,
-		"install_core":   r.catalogInstallCore,
-		"remove_core":    r.catalogRemoveCore,
-		"install_room":   r.catalogInstallRoom,
-		"install_theme":  r.catalogInstallTheme,
-		"apply_theme":    r.catalogApplyTheme,
-		"cancel":         r.catalogCancel,
-		"detect_folders": r.catalogDetectFolders,
-		"add_folder":     r.catalogAddFolder,
+		"snapshot":             r.catalogSnapshot,
+		"install_core":         r.catalogInstallCore,
+		"remove_core":          r.catalogRemoveCore,
+		"install_room":         r.catalogInstallRoom,
+		"install_theme":        r.catalogInstallTheme,
+		"apply_theme":          r.catalogApplyTheme,
+		"cancel":               r.catalogCancel,
+		"detect_folders":       r.catalogDetectFolders,
+		"add_folder":           r.catalogAddFolder,
+		"install_starter_game": r.catalogInstallStarterGame,
 	})
 	return t
 }
@@ -178,6 +218,19 @@ func (r *Instance) catalogInstallTheme(L *lua.LState) int {
 	cb := L.CheckFunction(3)
 	return r.runCatalogJobAsync("catalog.install_theme", cb, func(svc CatalogService) (CatalogJobItem, error) {
 		return svc.InstallTheme(r.ctx, sourceID, themeID)
+	})
+}
+
+func (r *Instance) catalogInstallStarterGame(L *lua.LState) int {
+	sourceID := L.CheckString(1)
+	gameID := L.CheckString(2)
+	cb := L.CheckFunction(3)
+	return r.runCatalogJobAsync("catalog.install_starter_game", cb, func(svc CatalogService) (CatalogJobItem, error) {
+		starter, ok := svc.(CatalogStarterGames)
+		if !ok {
+			return CatalogJobItem{}, errors.New("starter games are not available")
+		}
+		return starter.InstallStarterGame(r.ctx, sourceID, gameID)
 	})
 }
 
@@ -300,6 +353,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 	t := L.NewTable()
 	t.RawSetString("can_remove_core", lua.LBool(snap.CanRemoveCore))
 	t.RawSetString("can_onboard_folders", lua.LBool(snap.CanOnboardFolders))
+	t.RawSetString("can_install_starter_games", lua.LBool(snap.CanInstallStarterGames))
 
 	sources := L.NewTable()
 	for _, s := range snap.Sources {
@@ -349,6 +403,19 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("installed_package_id", lua.LString(c.InstalledPackageID))
 		row.RawSetString("update_available", lua.LBool(c.UpdateAvailable))
 		row.RawSetString("artifact_kind", lua.LString(c.ArtifactKind))
+		row.RawSetString("firmware_file", lua.LString(c.FirmwareFile))
+		firmware := L.NewTable()
+		for _, fw := range c.Firmware {
+			item := L.NewTable()
+			item.RawSetString("id", lua.LString(fw.ID))
+			item.RawSetString("kind", lua.LString(fw.Kind))
+			item.RawSetString("name", lua.LString(fw.Name))
+			item.RawSetString("version", lua.LString(fw.Version))
+			item.RawSetString("licence", lua.LString(fw.Licence))
+			item.RawSetString("licence_name", lua.LString(fw.LicenceName))
+			firmware.Append(item)
+		}
+		row.RawSetString("firmware", firmware)
 		cores.Append(row)
 	}
 	t.RawSetString("cores", cores)
@@ -361,6 +428,22 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		jobs.Append(r.catalogJobTable(j))
 	}
 	t.RawSetString("jobs", jobs)
+
+	starter := L.NewTable()
+	for _, g := range snap.StarterGames {
+		row := L.NewTable()
+		row.RawSetString("source_id", lua.LString(g.SourceID))
+		row.RawSetString("id", lua.LString(g.ID))
+		row.RawSetString("name", lua.LString(g.Name))
+		row.RawSetString("version", lua.LString(g.Version))
+		row.RawSetString("system", lua.LString(g.System))
+		row.RawSetString("author", lua.LString(g.Author))
+		row.RawSetString("licence", lua.LString(g.Licence))
+		row.RawSetString("licence_name", lua.LString(g.LicenceName))
+		row.RawSetString("size", lua.LNumber(g.Size))
+		starter.Append(row)
+	}
+	t.RawSetString("starter_games", starter)
 	return t
 }
 

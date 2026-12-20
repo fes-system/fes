@@ -55,7 +55,7 @@ module fes_de25_cdi_standard #(
     output wire [27:0] video,
     output wire [23:0] video_rgb,
     output wire video_de, video_hs, video_vs,
-    output wire signed [15:0] audio_sample, audio_right,
+    output wire signed [15:0] audio_left, audio_right,
     // Mute level for the audio serializer: any machine hold.
     output wire exec_reset,
     output wire dram_clk, dram_cke,
@@ -229,7 +229,7 @@ module fes_de25_cdi_standard #(
         .cap_line_data(cap_line_data), .cap_frame_done(cap_frame_done),
         .cap_frame_width(cap_frame_width), .cap_frame_height(cap_frame_height),
         .cap_frame_beats(cap_frame_beats),
-        .audio_left(audio_sample), .audio_right(audio_right), .display_request(display_request),
+        .audio_left(audio_left), .audio_right(audio_right), .display_request(display_request),
         .display_opcode(display_opcode), .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_mux_response_valid),
         .display_response_error(display_mux_response_error),

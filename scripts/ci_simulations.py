@@ -6,6 +6,8 @@ full suite. Manual runs and the nightly regression run the "full" tier, so
 full sims (including the coleco -oss board twins) run nightly only.
 """
 from scripts.affected import CORES
+import tomllib
+from scripts.cores import core_family, ROOT
 
 COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io', 'sprites')
 TARGETS = {
@@ -25,7 +27,6 @@ TARGETS = {
     # Four independent groups that together are exactly sim-fes-c64.
     'c64': ('sim-fes-c64-cpu-group', 'sim-fes-c64-video-a-group',
             'sim-fes-c64-video-b-group', 'sim-fes-c64-system-group'),
-    'spectrum': ('sim-fes-spectrum',),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
     'atari-st': ('sim-fes-atari-st',),
@@ -47,6 +48,7 @@ TARGETS = {
     'm68070': ('sim-fes-m68070',),
     'cdi': ('sim-fes-cdi',),
     'sdram': ('sim-fes-sdram',),
+    'de25-combined': ('sim-fes-de25-combined',),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).
@@ -56,7 +58,6 @@ SMOKE_TARGETS = {
     'zx81': ('sim-fes-zx81-smoke',),
     'c64': ('sim-fes-c64-smoke',),
     'atari-st': ('sim-fes-atari-st-smoke',),
-    'spectrum': ('sim-fes-spectrum-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
@@ -65,6 +66,14 @@ SMOKE_TARGETS = {
     'coleco': ('sim-fes-coleco-unit', 'sim-fes-coleco-unit-oss', 'sim-fes-coleco-board-graphics',
                'sim-fes-coleco-diagnostic', 'sim-fes-coleco-sgm-integrated'),
 }
+# In-tree native families declare their own simulations (ADR 0013).
+for _name, _tiers in core_family.simulations(
+        tomllib.loads((ROOT / 'config/core-recipes.toml').read_text()), ROOT).items():
+    if _name in TARGETS:
+        raise ValueError(f'simulation family {_name} is declared by both ci_simulations and its core family')
+    TARGETS[_name] = _tiers['full']
+    if 'smoke' in _tiers:
+        SMOKE_TARGETS[_name] = _tiers['smoke']
 # A smoke-tier run escalates a core to its full suite when the change touches
 # that core's design-v2 evidence: files that leave its BUILD_ID, so a sealed
 # package may be reused. Deano's 22 Nov 2026 reuse rule for fes.pcxt-dos

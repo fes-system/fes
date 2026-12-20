@@ -72,9 +72,7 @@ func (b *BusHost) checkActiveLocked() error {
 	return nil
 }
 
-// Service advances the underlying bus host while the lease is active, confirmed
-// and unpaused. If the lease is busy or paused, Service is a non-blocking no-op.
-func (b *BusHost) Service() error {
+func (b *BusHost) runWithActiveHost(inFlightOnly bool) error {
 	if b == nil || b.lease == nil {
 		return ErrRetired
 	}
@@ -101,16 +99,34 @@ func (b *BusHost) Service() error {
 	if s.paused {
 		return nil
 	}
-	if err := b.host.Service(); err != nil {
+	var err error
+	if inFlightOnly {
+		if sp, ok := b.host.(interface{ ServiceInFlightSplits() error }); ok {
+			err = sp.ServiceInFlightSplits()
+		}
+	} else {
+		err = b.host.Service()
+	}
+	if err != nil {
 		s.fault = err
 		return err
 	}
 	return nil
 }
 
-// HasInFlightSplit reports whether the underlying host controller currently
-// has a split transaction armed or awaiting a microframe phase while active.
-func (b *BusHost) HasInFlightSplit() bool {
+// Service advances the underlying bus host while the lease is active, confirmed
+// and unpaused. If the lease is busy or paused, Service is a non-blocking no-op.
+func (b *BusHost) Service() error {
+	return b.runWithActiveHost(false)
+}
+
+// ServiceInFlightSplits advances already-armed split transfers without arming
+// new SSPLITs while the lease is active, confirmed, and unpaused.
+func (b *BusHost) ServiceInFlightSplits() error {
+	return b.runWithActiveHost(true)
+}
+
+func (b *BusHost) splitState(activeOnly bool) bool {
 	if b == nil || b.lease == nil {
 		return false
 	}
@@ -122,10 +138,52 @@ func (b *BusHost) HasInFlightSplit() bool {
 	if s.closed || s.fault != nil || s.paused || b.host == nil {
 		return false
 	}
+	if activeOnly {
+		if sp, ok := b.host.(interface{ HasActiveSplit() bool }); ok {
+			return sp.HasActiveSplit()
+		}
+		return false
+	}
 	if sp, ok := b.host.(interface{ HasInFlightSplit() bool }); ok {
 		return sp.HasInFlightSplit()
 	}
 	return false
+}
+
+// HasInFlightSplit reports whether the underlying host controller currently
+// has a split transaction armed or awaiting a microframe phase while active.
+func (b *BusHost) HasInFlightSplit() bool {
+	return b.splitState(false)
+}
+
+// HasActiveSplit reports whether the underlying host controller has an active
+// split transaction or CSPLIT in flight (excluding fresh SSPLIT waits).
+func (b *BusHost) HasActiveSplit() bool {
+	return b.splitState(true)
+}
+
+// PipeDebug returns bounded channel diagnostics for (addr, epAddr) while the
+// lease is active and uncontended.
+func (b *BusHost) PipeDebug(addr, epAddr uint8) string {
+	if b == nil || b.lease == nil || b.host == nil {
+		return ""
+	}
+	s := b.lease
+	if !s.operation.TryLock() {
+		return ""
+	}
+	defer s.operation.Unlock()
+	if !s.client.operation.TryLock() {
+		return ""
+	}
+	defer s.client.operation.Unlock()
+	if b.checkActiveLocked() != nil {
+		return ""
+	}
+	if dbg, ok := b.host.(interface{ PipeDebug(uint8, uint8) string }); ok {
+		return dbg.PipeDebug(addr, epAddr)
+	}
+	return ""
 }
 
 // NextEvent pops the next queued dynamic attach/detach event while active.

@@ -296,13 +296,38 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if raw.BundledDir != "" && (!filepath.IsAbs(raw.BundledDir) || filepath.Clean(raw.BundledDir) != raw.BundledDir) {
 		return FirmwareConfig{}, fmt.Errorf("firmware bundled_dir must be a clean absolute path")
 	}
+	if raw.CatalogDir != "" && (!filepath.IsAbs(raw.CatalogDir) || filepath.Clean(raw.CatalogDir) != raw.CatalogDir) {
+		return FirmwareConfig{}, fmt.Errorf("firmware catalog_dir must be a clean absolute path")
+	}
 	if path := raw.PceCDSystemCard; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware pce_cd_system_card must be a clean absolute path")
 	}
 	if path := raw.MegaCDBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware mega_cd_bios must be a clean absolute path")
 	}
-	return FirmwareConfig{BundledDir: raw.BundledDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
+	if path := raw.NeoGeoBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware neogeo_bios must be a clean absolute path")
+	}
+	if path := raw.PsxBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware psx_bios must be a clean absolute path")
+	}
+	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard,
+		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS}, nil
+}
+
+func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
+	if raw == nil {
+		return MidiConfig{Enabled: true}, nil
+	}
+	enabled := true
+	if raw.Enabled != nil {
+		enabled = *raw.Enabled
+	}
+	path := strings.TrimSpace(raw.SoundFont)
+	if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return MidiConfig{}, fmt.Errorf("midi soundfont must be a clean absolute path")
+	}
+	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
 }
 
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {

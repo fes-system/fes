@@ -58,6 +58,21 @@ timer_irq:
     mov dword [0x46c], 0
     inc byte [0x470]
 .chain:
+    cmp byte [0x440], 0
+    je .motor_done
+    dec byte [0x440]
+    jnz .motor_done
+    test byte [0x410], 1
+    jz .motor_done
+    push ax
+    push dx
+    and byte [0x43f], 0xf0
+    mov dx, 0x3f2
+    mov al, 0x0c
+    out dx, al
+    pop dx
+    pop ax
+.motor_done:
     pop ds
     int 0x1c
     jmp master_eoi
@@ -210,12 +225,24 @@ system:
     push word EBDA
     pop ds
     cmp ah, 0x88
-    mov ax, [ext_kib]
+    jne .e801
+    call ext_kib_total
+    cmp eax, 0xffc0
+    jbe .ext_ok
+    mov eax, 0xffc0
+.ext_ok:
     pop ds
-    je success
+    jmp success
+.e801:
+    mov ax, [ext_kib]
+    cmp ax, 0x3c00
+    jbe .e801_low
+    mov ax, 0x3c00
+.e801_low:
+    mov bx, [above16m_64k]
     mov cx, ax
-    xor bx, bx
-    xor dx, dx
+    mov dx, bx
+    pop ds
     jmp success
 .map:
     cmp edx, 0x534d4150
@@ -241,9 +268,10 @@ system:
     jne .more
     push word EBDA
     pop ds
-    movzx eax, word [ext_kib]
+    call ext_kib_total
     shl eax, 10
     mov [es:di+8], eax
+    mov dword [es:di+12], 0
     xor ebx, ebx
 .more:
     pop ds

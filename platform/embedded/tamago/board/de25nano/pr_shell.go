@@ -34,9 +34,11 @@ const (
 	prShellFrameHeight         = 720
 	prShellFrameBytes          = prShellFrameWidth * prShellFrameHeight * 4
 	prShellPc386GuestRamOffset = uint64(0x04000000)
-	prShellPc386GuestRamBytes  = uint64(16 << 20)
+	prShellPc386GuestRamBytes  = uint64(32 << 20)
 	prShellPc386VramOffset     = uint64(0x00800000)
 	prShellPc386VramBytes      = uint64(256 << 10)
+	prShellPc386MpuCtlOffset   = uint64(cg.FesPc386Mpu401WindowOffset)
+	prShellPc386MpuCtlBytes    = uint64(cg.FesPc386Mpu401ControlBytes)
 	prShellZeroChunkBytes      = uint64(4 << 20)
 	prShellDefaultWinBase      = uint64(0xa0000000)
 	prShellDefaultWinSpan      = uint64(256 << 20)
@@ -73,6 +75,39 @@ func (m prShellMMIO) Write32(offset, value uint32) error {
 		func() struct{} { store32(uintptr(addr), value); return struct{}{} },
 	)
 	return err
+}
+
+// WithFirmwareBatch holds the mapper lock and validates the whole fixed PR
+// mailbox before and after a bounded burst. Only data commands are permitted.
+func (m prShellMMIO) WithFirmwareBatch(send func(prshell.BridgeMMIO) error) error {
+	if m.base != prShellBridgeBase || send == nil {
+		return errors.New("DE25: invalid PR firmware batch")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, m.base, 12, func() error {
+		port := &prFirmwarePort{active: true}
+		defer func() { port.active = false }()
+		return send(port)
+	})
+}
+
+type prFirmwarePort struct {
+	active bool
+	writes int
+}
+
+func (p *prFirmwarePort) Read32(off uint32) (uint32, error) {
+	if !p.active || (off != 0 && off != 4 && off != 8) {
+		return 0, errors.New("DE25: invalid PR firmware batch read")
+	}
+	return load32(uintptr(prShellBridgeBase) + uintptr(off)), nil
+}
+func (p *prFirmwarePort) Write32(off, value uint32) error {
+	if !p.active || off != 0 || p.writes >= 256 || (value>>24)&0x7f != cg.FesFirmwareUploadOpcodeData {
+		return errors.New("DE25: invalid PR firmware batch write")
+	}
+	p.writes++
+	store32(uintptr(prShellBridgeBase), value)
+	return nil
 }
 
 // PRShellScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint
@@ -156,6 +191,30 @@ func (b *PRShellScanoutBackend) PublishSlot(ctx context.Context, slot uint8) (sc
 	}
 	memoryBarrier()
 	return sess.Publish(ctx, slot)
+}
+
+// BackSlot returns the inactive scanout slot index for CPU-HDMI rendering.
+func (b *PRShellScanoutBackend) BackSlot() (uint8, error) {
+	b.mu.Lock()
+	sess := b.sess
+	b.mu.Unlock()
+	if sess == nil {
+		return 0, scanout.ErrReaderRetired
+	}
+	return sess.BackSlot(), nil
+}
+
+// CpuHdmiScanoutArena exposes the persistent dual-slot scanout arena and
+// ordering barrier while the PR shell scanout session is live.
+func (b *PRShellScanoutBackend) CpuHdmiScanoutArena() ([]byte, func(), bool) {
+	b.mu.Lock()
+	sess := b.sess
+	arena := b.arena
+	b.mu.Unlock()
+	if sess == nil || len(arena) < int(cg.FesDe25ScanoutAllocationBytes) {
+		return nil, nil, false
+	}
+	return arena[:cg.FesDe25ScanoutAllocationBytes], memoryBarrier, true
 }
 
 // PresentRGBA renders a 1280x720 RGBA frame into the inactive XRGB8888 slot
@@ -277,8 +336,9 @@ func (b *PRShellHPSWindowBackend) Open(_ context.Context, _ [4]uint32) error {
 	return nil
 }
 
-// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (16 MiB at 0x04000000) and
-// VRAM (256 KiB at 0x00800000) inside the HPS DDR window, matching Linux.
+// ZeroPc386GuestMemory scrubs pc386/486sx guest RAM (32 MiB at 0x04000000),
+// VRAM (256 KiB at 0x00800000), and the MPU-401 control page (4 KiB at 0x02500000)
+// inside the HPS DDR window, matching Linux.
 func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) error {
 	b.mu.Lock()
 	win := b.win
@@ -296,6 +356,7 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 	}{
 		{prShellPc386GuestRamOffset, prShellPc386GuestRamBytes},
 		{prShellPc386VramOffset, prShellPc386VramBytes},
+		{prShellPc386MpuCtlOffset, prShellPc386MpuCtlBytes},
 	}
 	for _, r := range regions {
 		for at := uint64(0); at < r.bytes; at += prShellZeroChunkBytes {
@@ -315,6 +376,18 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 		}
 	}
 	return nil
+}
+
+// CpuHdmiCaptureSlice returns a slice covering the raw-capture ring inside the
+// currently open bounded HPS DDR window.
+func (b *PRShellHPSWindowBackend) CpuHdmiCaptureSlice(offset, length uint64) ([]byte, error) {
+	b.mu.Lock()
+	win := b.win
+	b.mu.Unlock()
+	if win == nil || !win.Ready() {
+		return nil, errors.New("de25-pr-shell: HPS window is not open")
+	}
+	return win.GrantSlice(offset, length)
 }
 
 // ReleaseAfterQuiesce revokes the bounded HPS window after persona stop/quiesce.

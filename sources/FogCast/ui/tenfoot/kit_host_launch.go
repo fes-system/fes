@@ -2,8 +2,12 @@ package tenfoot
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // A generated host entry is deliberately absent from ordinary library pages.
@@ -74,6 +78,15 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.kitHostPreparing = false
+		var status *hostclient.HTTPStatusError
+		if errors.As(err, &status) && status.StatusCode == http.StatusConflict && strings.Contains(status.Error(), "STALE_REVISION") {
+			// The core changed since the kit's inventory was read (an update
+			// or another selection): read it again so the next Play uses the
+			// package that is installed now.
+			a.refreshKitInventoryLocked(ctx)
+			a.status = "The core for " + label + " changed. Press Play again."
+			return
+		}
 		a.status = "Could not prepare " + label + ": " + err.Error()
 	}()
 }

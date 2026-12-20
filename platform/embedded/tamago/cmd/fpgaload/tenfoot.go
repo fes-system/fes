@@ -8,10 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io/fs"
+	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
@@ -19,21 +23,29 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/contentpage"
 	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/platform/embedded/tamago/shell"
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+	"github.com/fes-system/fes/platform/embedded/tamago/sshd"
+	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/theme"
+	"github.com/google/uuid"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
@@ -91,6 +103,22 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialTrialPresent bool
 	var initialTrialErr error
 	var initialBackupAvail bool
+	var sshProv *sshd.Provisioning
+	var wiredCfg *network.WiredConfig
+	if err == nil && programVolume != nil {
+		var sshErr error
+		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
+		if sshErr != nil {
+			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
+		}
+		loadedCfg, cfgSrc, cfgErr := network.LoadWiredConfig(programVolume)
+		if cfgErr != nil {
+			fmt.Printf("FES_NATIVE_NETWORK_CFG_WARN src=%s err=%v\n", cfgSrc, cfgErr)
+		} else if cfgSrc != "default" {
+			fmt.Printf("FES_NATIVE_NETWORK_CFG_LOADED src=%s mode=%s\n", cfgSrc, loadedCfg.Mode)
+			wiredCfg = &loadedCfg
+		}
+	}
 	if err == nil && programWritableVol != nil {
 		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
@@ -98,7 +126,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if flushErr := programWritableVol.Flush(); flushErr != nil {
 				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
 			} else {
-				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
@@ -199,6 +227,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	var openedPRShellStore *prshell.Store
+	var firmwarePRSession *prshell.Session
 	if expectedHdmiPrShell == "1" {
 		if programWritableFS == nil {
 			panic("persistent HDMI+PR shell requires writable FESDATA3 storage")
@@ -224,6 +253,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if prSessErr != nil {
 			panic(prSessErr)
 		}
+		firmwarePRSession = prSess
 		if err := programService.SetHdmiPrShell(openedPRShellStore, prSess, prScanout.PresentRGBA); err != nil {
 			panic(err)
 		}
@@ -262,6 +292,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopWatchdog()
+	if firmwarePRSession != nil && wdtSup != nil {
+		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
+	}
 	hdmiCtrl, stopHDMI, err := startProgramHDMI(context.Background())
 	if err != nil {
 		panic(err)
@@ -290,10 +323,28 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			serialPlatform.RequestReboot()
 		}()
 	}
+	targetOpts.OnKitReboot = func() {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			fmt.Println("FES_NATIVE_KIT_REBOOT")
+			serialPlatform.RequestReboot()
+		}()
+	}
 	if programStorageCtrl != nil {
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
+		targetOpts.FlightSnapshotStore = programStorageCtrl
 	}
+	targetOpts.FlightDiag = agentapi.NewFlightRecorder(agentapi.FlightRecorderConfig{
+		Now: func() time.Time {
+			if t, ok := de25nano.WallTime(); ok {
+				return t
+			}
+			return time.Now()
+		},
+		Store:      targetOpts.FlightSnapshotStore,
+		ConsoleLog: serial.ConsoleLog(),
+	})
 	var bootSwitch *programBootSwitcher
 	if programWritableVol != nil {
 		bootSwitch = newProgramBootSwitcher(
@@ -324,7 +375,20 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}()
 		}
 	}
-	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
+	var activeContentPage atomic.Pointer[contentpage.Server]
+	contentPageProvider := func() (int, string) {
+		if srv := activeContentPage.Load(); srv != nil {
+			info := srv.ContentPageInfo()
+			return info.Port, info.PIN
+		}
+		return 0, ""
+	}
+	targetOpts.ContentPage = contentPageProvider
+	devInputProxy := &programDevInputProxy{}
+	remoteInputProxy := &programRemoteInputProxy{}
+	targetOpts.DevInput = devInputProxy
+	targetOpts.RemoteInput = remoteInputProxy
+	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, wiredCfg, targetOpts)
 	if err != nil {
 		panic(err)
 	}
@@ -333,6 +397,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	nativeProgramBackend, err = nativefabric.NewProgramBackend(programService, startup.Entries)
 	if err != nil {
 		panic(err)
+	}
+	if len(startup.GameCovers) > 0 || len(startup.Artwork) > 0 {
+		nativeProgramBackend.AttachPresentationArtwork(startup.GameCovers, startup.Artwork)
 	}
 	if disks != nil {
 		if err := nativeProgramBackend.AttachC64DiskSet(disks); err != nil {
@@ -348,9 +415,63 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
-	if programStorageCtrl != nil {
+	var cpStorage *contentPageStorage
+	if programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
+		cpStorage = newContentPageStorage(programStorageCtrl, store, nativeProgramBackend)
+		nativeProgramBackend.SetStorageHandler(cpStorage)
+	} else if programStorageCtrl != nil {
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
+	stopContentPage := func() {}
+	if iface != nil && cpStorage != nil {
+		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
+			Storage: cpStorage,
+		})
+		if cpErr != nil {
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
+		} else if startErr := cpSrv.Start(context.Background(), iface, uint16(fogcastcp.DefaultPort)); startErr != nil {
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", startErr)
+		} else {
+			activeContentPage.Store(cpSrv)
+			nativeProgramBackend.SetContentPageProvider(cpSrv)
+			fmt.Printf("FES_NATIVE_CONTENT_PAGE_READY addr=%s\n", cpSrv.Addr())
+			stopContentPage = sync.OnceFunc(func() {
+				activeContentPage.Store(nil)
+				nativeProgramBackend.SetContentPageProvider(nil)
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer stopCancel()
+				_ = cpSrv.Stop(stopCtx)
+			})
+		}
+	}
+	defer stopContentPage()
+	shellRuntime := &programShellRuntime{
+		backend: nativeProgramBackend,
+		busHost: programBusHost,
+	}
+	shellDeps := programShellDeps{
+		iface:          iface,
+		service:        programService,
+		lease:          lease,
+		storageMetrics: programBlockMetrics,
+		pkgStore:       openedPkgStore,
+		g:              activeGIC,
+		wdtSup:         wdtSup,
+		hdmiCtrl:       hdmiCtrl,
+		sntpSyncer:     sntpSyncer,
+		serialPlatform: serialPlatform,
+		runtime:        shellRuntime,
+	}
+	stopSSH, sshErr := startProgramSSH(
+		context.Background(),
+		sshProv,
+		shellDeps,
+	)
+	if sshErr != nil {
+		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
+		stopSSH = func() {}
+	}
+	defer stopSSH()
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -365,28 +486,103 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
+	if paired && expectedTenfootUARTOnly != "1" {
+		if len(startup.Themes) > 0 {
+			app.SetInstalledThemes(startup.Themes)
+		}
+		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
+			app.SetTheme(look)
+		}
+	}
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
 	}
 	if startup.CoreRecordsError != nil {
 		fmt.Printf("FES_NANO_CORE_RECORDS ignored: %v\n", startup.CoreRecordsError)
 	}
-	app.SetCoreRecords(startup.CoreRecords)
+	if startup.CoreRecords != nil {
+		app.SetCoreRecords(startup.CoreRecords)
+	} else if paired && expectedTenfootUARTOnly != "1" {
+		app.SetCoreRecords(nativefabric.DefaultDE25CoreRecords())
+	}
+	uiHome := "library"
+	uiHomeRoom := ""
+	if paired && expectedTenfootUARTOnly != "1" {
+		rooms.PrepareDrawAssets()
+		app.SetRooms(rooms.NewIndex(rooms.Examples(), startup.Rooms), startup.RoomsLabel)
+		thumbCount := 0
+		if startup.ThumbCache != nil {
+			thumbCount = startup.ThumbCache.Len()
+			app.SetThumbCache(startup.ThumbCache)
+		} else {
+			app.SetThumbCache(nativefabric.NewProgramThumbCache(0))
+		}
+		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
+			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
+		app.EnableNativeLocalCores()
+		allCores := startup.Preferences.ResolveAllCores(true)
+		app.SetAllCores(allCores)
+		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
+		targetID := ""
+		if startup.Agent != nil {
+			targetID = startup.Agent.TargetID
+		} else if agentSpec, ok, _ := parseProgramAgentSpec(); ok {
+			targetID = agentSpec.TargetID
+		}
+		app.SetKitDisplay(targetID)
+		app.SetKitWiredStatus(func() string {
+			if iface == nil {
+				return "Not connected"
+			}
+			addr := iface.Address()
+			if slash := strings.IndexByte(addr, '/'); slash >= 0 {
+				addr = addr[:slash]
+			}
+			if addr == "" {
+				return "Not connected"
+			}
+			return "Connected  ·  " + addr
+		})
+		app.SetKitDefaultName(func() string {
+			if iface != nil {
+				if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
+					return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+				}
+			}
+			return "FES Kit"
+		})
+		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
+			startup.Preferences.PromoteBootstrapHome(homeRoom, allCores)
+			app.SetHomeRooms(true)
+			app.SetFirstRun(true)
+			uiHome = "rooms"
+			if homeRoom != "" {
+				app.SetHomeRoom(homeRoom)
+				uiHomeRoom = homeRoom
+			}
+		}
+	}
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
 	var sharedMulti *sharedProgramMulti
+	stopVirtMulti := func() {}
 	defer func() {
+		stopVirtMulti()
 		if activeHub != nil {
 			activeHub.Close()
 		}
 	}()
-	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil) {
-		cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
-		if err != nil {
-			panic(err)
+	hasPhysicalUSB := programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil
+	headlessMultiFallback := expectedUSBInput == "multi" && programBusHost == nil
+	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (hasPhysicalUSB || headlessMultiFallback) {
+		if hasPhysicalUSB {
+			cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
+			if err != nil {
+				panic(err)
+			}
+			defer cleanupUSBIRQ()
 		}
-		defer cleanupUSBIRQ()
 		switch expectedUSBInput {
 		case "gamepad":
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
@@ -394,49 +590,71 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
 			platform, err = nativefabric.NewProgramGamepadPlatform(serialPlatform, nativeProgramBackend, &sharedProgramGamepad{programGamepadSource, &sharedInputMetrics}, programGamepadDescriptor, input.GamepadButtons{Confirm: 1, Back: 2}, keys)
 		case "multi":
-			bonds := l2cap.NewBondStore()
-			fw := programBTFirmwareLoader{store: store}
-			if store != nil {
-				loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				raw, bondErr := store.ReadBTBonds(loadCtx)
-				loadCancel()
-				if bondErr == nil {
-					if unmarshalErr := bonds.UnmarshalJSON(raw); unmarshalErr != nil {
-						fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", unmarshalErr)
+			var base nativefabric.ProgramMultiSource
+			if programBusHost != nil {
+				bonds := l2cap.NewBondStore()
+				fw := programBTFirmwareLoader{store: store}
+				if store != nil {
+					loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					raw, bondErr := store.ReadBTBonds(loadCtx)
+					loadCancel()
+					if bondErr == nil {
+						if unmarshalErr := bonds.UnmarshalJSON(raw); unmarshalErr != nil {
+							fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", unmarshalErr)
+						}
+					} else if !errors.Is(bondErr, fs.ErrNotExist) {
+						fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", bondErr)
 					}
-				} else if !errors.Is(bondErr, fs.ErrNotExist) {
-					fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", bondErr)
+					fw.preload("rtl8761bu_fw.bin", "rtl8761bu_config.bin")
 				}
-				fw.preload("rtl8761bu_fw.bin", "rtl8761bu_config.bin")
-			}
-			// Like preferences, bonds stay in RAM without the writable storage
-			// plan: the read-only FAT refuses every write, so a writer would
-			// only retry and report ErrReadOnly for the rest of the session.
-			var persistBonds func(context.Context, []byte) error
-			if store != nil && programWritableStorageSelected {
-				persistBonds = func(pctx context.Context, raw []byte) error {
-					writeCtx, writeCancel := context.WithTimeout(pctx, 5*time.Second)
-					defer writeCancel()
-					return store.WriteBTBonds(writeCtx, raw)
+				// Like preferences, bonds stay in RAM without the writable storage
+				// plan: the read-only FAT refuses every write, so a writer would
+				// only retry and report ErrReadOnly for the rest of the session.
+				var persistBonds func(context.Context, []byte) error
+				if store != nil && programWritableStorageSelected {
+					persistBonds = func(pctx context.Context, raw []byte) error {
+						writeCtx, writeCancel := context.WithTimeout(pctx, 5*time.Second)
+						defer writeCancel()
+						return store.WriteBTBonds(writeCtx, raw)
+					}
 				}
+				hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
+					Bonds:        bonds,
+					Firmware:     fw,
+					PersistBonds: persistBonds,
+					OnDeviceEvent: func(ev usbhub.DeviceEvent) {
+						fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
+					},
+					OnBluetoothTrace: func(msg string) {
+						fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
+					},
+				})
+				if hubErr != nil {
+					panic(hubErr)
+				}
+				activeHub = hub
+				shellRuntime.setHub(hub)
+				sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
+				base = sharedMulti
 			}
-			hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
-				Bonds:        bonds,
-				Firmware:     fw,
-				PersistBonds: persistBonds,
-				OnDeviceEvent: func(ev usbhub.DeviceEvent) {
-					fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
-				},
-			})
-			if hubErr != nil {
-				panic(hubErr)
-			}
-			activeHub = hub
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
-			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
+			virtMulti := nativefabric.NewVirtualMultiSource(base)
+			devInputProxy.set(virtMulti)
+			remoteBootID := programCardBootID
+			if remoteBootID == "" {
+				if id := de25nano.BootID(); id != ([16]byte{}) {
+					remoteBootID = uuid.UUID(id).String()
+				}
+			}
+			remoteInputProxy.set(nativefabric.NewRemoteInputBridge(virtMulti, programService, remoteBootID))
+			stopVirtMulti = sync.OnceFunc(func() {
+				remoteInputProxy.set(nil)
+				devInputProxy.set(nil)
+				virtMulti.Close()
+			})
 			var multiPlatform *nativefabric.ProgramMultiInputPlatform
-			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, sharedMulti, nativefabric.ProgramMultiConfig{
+			multiPlatform, err = nativefabric.NewProgramMultiInputPlatform(serialPlatform, nativeProgramBackend, virtMulti, nativefabric.ProgramMultiConfig{
 				MenuButtons:     input.GamepadButtons{Confirm: 1, Back: 2},
 				CoreKeys:        keys,
 				PairingDuration: 30 * time.Second,
@@ -459,7 +677,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if err != nil {
 			panic(err)
 		}
-		inputMode = "uart+shared-usb-" + expectedUSBInput
+		if headlessMultiFallback {
+			inputMode = "uart+virtual-multi"
+		} else {
+			inputMode = "uart+shared-usb-" + expectedUSBInput
+		}
 		sharedInputDiagnostics.setMode(inputMode)
 		if sharedMulti != nil {
 			sharedMulti.syncDiagnostics()
@@ -482,23 +704,74 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, remoteInputProxy, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}
 	defer stopAgent()
+	stopCatalog := func() {}
+	if paired && expectedTenfootUARTOnly != "1" && iface != nil {
+		stopCatalog = startProgramCatalog(app, iface, nativeProgramBackend, programService, store, openedPkgStore, programStorageCtrl, startup, firmwarePRSession != nil)
+	}
+	defer stopCatalog()
 	if bootSwitch != nil {
 		bootSwitch.FinalizeStartupTrial(context.Background())
+		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
-	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
+	frameCapture := shell.NewFrameCapture()
+	shellRuntime.setFrameCapture(frameCapture, func() (*image.RGBA, string) {
+		return device.Framebuffer(), "tenfoot"
+	})
+	platform = capturePlatform{inner: platform, capture: frameCapture, fb: device.Framebuffer}
+	startProgramLocalShell(app, shellDeps, uartIRQ)
+	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
+	stopPrefsCheckpoint := func() {}
+	if store != nil && store.Shared() && startup.Preferences != nil {
+		prefsCtx, prefsCancel := context.WithCancel(context.Background())
+		var prefsWG sync.WaitGroup
+		prefsWG.Add(1)
+		go func() {
+			defer prefsWG.Done()
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-prefsCtx.Done():
+					return
+				case <-ticker.C:
+					if !startup.Preferences.PreferenceSaveState().Pending {
+						continue
+					}
+					ckCtx, ckCancel := context.WithTimeout(prefsCtx, 10*time.Second)
+					_ = programService.CheckpointPendingPreferences(ckCtx)
+					ckCancel()
+				}
+			}
+		}()
+		stopPrefsCheckpoint = sync.OnceFunc(func() {
+			prefsCancel()
+			prefsWG.Wait()
+		})
+	}
+	defer stopPrefsCheckpoint()
 	nativeProgramPlatform = platform
 	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
 		panic(err)
 	}
+	stopPrefsCheckpoint()
+	if store != nil && store.Shared() && startup.Preferences != nil &&
+		startup.Preferences.PreferenceSaveState().Pending &&
+		programService.Status().State == nativefabric.ProgramReady {
+		ckCtx, ckCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = programService.CheckpointPendingPreferences(ckCtx)
+		ckCancel()
+	}
+	stopVirtMulti()
 	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
 	// then waits for Ready or terminal containment before exiting the App.
 	// Publish the mDNS goodbye and close listeners before final MAC containment.
+	stopContentPage()
 	stopNetworkServices()
 	status := programService.Status()
 	if status.State != nativefabric.ProgramReady && status.State != nativefabric.ProgramRebootRequired && status.State != nativefabric.ProgramParked {
@@ -656,6 +929,9 @@ func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObserva
 		}
 	}
 	syncEmit := !e.uartIRQ || e.strictArena || observation.Event != "frame" || observation.Frames <= 1 || underflowBump
+	if serial.ConsoleMuted() && !syncEmit {
+		return nil
+	}
 	if !syncEmit {
 		now := time.Now()
 		if !e.lastEmit.IsZero() && now.Sub(e.lastEmit) < menuTelemetryMinInterval {

@@ -214,6 +214,11 @@ else:
         tools = authenticate(root, cache_root=cache_root)
     if hasattr(producer, "record_tool_options"):
         options.update(producer.record_tool_options(tools))
+    # The selection-only record above names this router; the authenticated
+    # record must name the same one, not the producer's default.
+    if ("gpu_router" in kwargs and "gpu_router" not in options
+            and "gpu_router" in inspect.signature(producer.create_build_record).parameters):
+        options["gpu_router"] = kwargs["gpu_router"]
     identities = {name: tool.identity for name, tool in tools.items()}
     import tempfile
     from scripts.functional_execution import execution_environment, execution_inputs
@@ -512,7 +517,7 @@ def _build_package(source, recipe=None, env=None):
         else []
     )
     try:
-        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pc386':
+        if recipe.core_id == 'fes.pc386':
             subprocess.run(
                 [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py", "--rom", "--download"],
                 cwd=source, check=True, env=child_env)

@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import core_ownership
 import nightly_catalog
-import ports
+import cores
 import recipes
 
-mister_port = ports.mister_port
-port_licenses = ports.port_licenses
+mister_port = cores.mister_port
+port_licenses = cores.port_licenses
 
 GPL3_HEADER = """// This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -163,6 +163,11 @@ class LicenceScanTest(unittest.TestCase):
             write_tree(tmp, port_files())
             self.assertEqual(port_licenses.compiled_files(tmp, "NES"),
                              ["NES.sv", "rtl/nes.v", "rtl/ppu.sv", "rtl/t65/T65.vhd"])
+            write_tree(tmp, {"files.qip": "set_global_assignment -name QIP_FILE rtl/jt/syn/jt.qip\n",
+                             "rtl/jt/syn/jt.qip": "set_global_assignment -name VERILOG_FILE "
+                                                  "[file join $::quartus(qip_path) ../hdl/jt.v ]\n",
+                             "rtl/jt/hdl/jt.v": "module jt; endmodule\n"})
+            self.assertEqual(port_licenses.compiled_files(tmp, "NES"), ["NES.sv", "rtl/jt/hdl/jt.v"])
             write_tree(tmp, {"files.qip": "set_global_assignment -name VERILOG_FILE ../outside.v\n"})
             with self.assertRaises(port_licenses.LicenceError):
                 port_licenses.compiled_files(tmp, "NES")
@@ -245,22 +250,22 @@ class PortMetadataTest(unittest.TestCase):
 
 class RegistryTest(unittest.TestCase):
     def registry(self, tmp, rows=""):
-        path = Path(tmp) / "ports.toml"
-        path.write_text('version = 1\n[producer]\nquartus = { version = "26.3.0", edition = "pro", '
+        path = Path(tmp) / "cores.toml"
+        path.write_text('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0", edition = "pro", '
                         'device_family = "agilex5", seeds = [1], threads = 2 }\n' + rows)
         return path
 
-    ROW = f'[[ports]]\ncore_id = "mister.nes"\nrepo = "{FORK}"\ncommit = "{"a" * 40}"\n' \
+    ROW = f'[[cores]]\ncore_id = "mister.nes"\norigin = "mister-port"\nrepo = "{FORK}"\ncommit = "{"a" * 40}"\n' \
           'boards = ["de25-nano"]\nrelease_scope = "held-back"\n'
 
     def test_committed_registry_loads(self):
-        rows, quartus = ports.load()
+        rows, quartus = cores.load()
         self.assertEqual(quartus["edition"], "pro")
         self.assertTrue(all(row.core_id.startswith("mister.") for row in rows))
 
     def test_rows_validate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            (port,), _ = ports.load(self.registry(tmp, self.ROW))
+            (port,), _ = cores.load(self.registry(tmp, self.ROW))
             self.assertEqual((port.name, port.release_scope), ("nes", "held-back"))
             for bad in (self.ROW.replace("mister.nes", "fes.nes"),
                         self.ROW.replace("fes-system/NES_MiSTer", "someone/NES_MiSTer"),
@@ -268,31 +273,40 @@ class RegistryTest(unittest.TestCase):
                         self.ROW.replace('"de25-nano"', '"de10-nano"'),
                         self.ROW.replace('"held-back"', '"v3"'),
                         self.ROW + 'branch = "fes"\n',
+                        self.ROW.replace('origin = "mister-port"\n', ''),
+                        self.ROW.replace('"mister-port"', '"upstream"'),
                         self.ROW + self.ROW):
                 with self.assertRaises(ValueError, msg=bad):
-                    ports.load(self.registry(tmp, bad))
+                    cores.load(self.registry(tmp, bad))
+
+    def test_native_rows_need_the_native_shape(self):
+        native = self.ROW.replace('"mister-port"', '"native"').replace("mister.nes", "fes.spectrum").replace(
+            "NES_MiSTer", "fes-spectrum")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "each native row has exactly"):
+                cores.load(self.registry(tmp, native))
 
     def test_port_becomes_a_de25_recipe_and_its_pin_is_in_the_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             registry = self.registry(tmp, self.ROW)
-            recipe = recipes.load_recipes(board="de25-nano", ports_path=registry)["mister.nes"]
+            recipe = recipes.load_recipes(board="de25-nano", cores_path=registry)["mister.nes"]
             self.assertEqual((recipe.producer_module, recipe.board, recipe.front_end),
-                             (ports.PRODUCER_MODULE, "de25-nano", "quartus-pro"))
+                             (cores.PRODUCER_MODULE, "de25-nano", "quartus-pro"))
             self.assertEqual(recipe.producer_arguments,
                              ("--port-core-id", "mister.nes", "--port-repo", FORK, "--port-commit", "a" * 40))
             self.assertEqual(dict(recipe.producer_options)["port_commit"], "a" * 40)
-            self.assertNotIn("mister.nes", recipes.load_recipes(board="de10-nano", ports_path=registry))
+            self.assertNotIn("mister.nes", recipes.load_recipes(board="de10-nano", cores_path=registry))
             moved = self.registry(tmp, self.ROW.replace("a" * 40, "b" * 40))
-            moved_recipe = recipes.load_recipes(board="de25-nano", ports_path=moved)["mister.nes"]
+            moved_recipe = recipes.load_recipes(board="de25-nano", cores_path=moved)["mister.nes"]
             self.assertNotEqual(core_ownership.recipe_digest(recipe), core_ownership.recipe_digest(moved_recipe))
             self.assertEqual(core_ownership.owned_paths(recipe), sorted(
-                "sources/misteross/" + p for p in (ports.PRODUCER_SCRIPT, ports.LOCK_PATH)))
+                "sources/misteross/" + p for p in (cores.PRODUCER_SCRIPT, cores.LOCK_PATH)))
 
     def test_de25_seal_planner_leaves_ports_to_the_farm(self):
         from scripts import de25_seal_plan
         with tempfile.TemporaryDirectory() as tmp:
             registry = self.registry(tmp, self.ROW)
-            loaded = recipes.load_recipes(board="de25-nano", ports_path=registry)
+            loaded = recipes.load_recipes(board="de25-nano", cores_path=registry)
             self.assertIn("mister.nes", loaded)
             with mock.patch.object(de25_seal_plan, "load_recipes", return_value=loaded):
                 planned = de25_seal_plan.registered()
@@ -308,21 +322,21 @@ class RegistryTest(unittest.TestCase):
                                                              'core_id = "mister.zx81"\nboard = "de25-nano"', 1)
             registry.write_text(text)
             with self.assertRaisesRegex(ValueError, "core_id"):
-                recipes.load_recipes(registry, board="de25-nano", ports_path=self.registry(tmp))
+                recipes.load_recipes(registry, board="de25-nano", cores_path=self.registry(tmp))
 
 
 class ForkTest(unittest.TestCase):
     def test_fetch_reads_the_pin_and_builds_its_catalog_row(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, upstream = forks.make("NES_MiSTer", port_files())
-            port = ports.Port("mister.nes", FORK, commit, ("de25-nano",), "v2")
-            row = ports.fetch_catalog_row(port, Path(tmp) / "cache")
+            port = cores.Port("mister.nes", FORK, commit, ("de25-nano",), "v2")
+            row = cores.fetch_catalog_row(port, Path(tmp) / "cache")
             self.assertEqual(row["origin"], "mister-port")
             self.assertEqual(row["source"], {"repo": FORK, "commit": commit, "upstream_repo":
                                              "https://github.com/MiSTer-devel/NES_MiSTer", "upstream_commit": upstream})
             self.assertEqual(row["license"], "(BSD-3-Clause AND GPL-3.0-or-later AND MIT) AND GPL-3.0-or-later")
             self.assertEqual((row["release_scope"], row["homepage"], row["credits"][1]), ("v2", FORK, "Sorgelig"))
-            self.assertEqual(row["compatibility"], {"platform": "de25_nano", "programming_profile": ports.PROGRAMMING_PROFILE})
+            self.assertEqual(row["compatibility"], {"platform": "de25_nano", "programming_profile": cores.PROGRAMMING_PROFILE})
             bare = mister_port.fetch(FORK, commit, Path(tmp) / "cache")
             tree = mister_port.export(bare, commit, Path(tmp) / "tree")
             self.assertFalse((tree / "sys").exists())
@@ -337,9 +351,9 @@ class ForkTest(unittest.TestCase):
     def test_unpublishable_port_has_no_row(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, _ = forks.make("NES_MiSTer", port_files(**{"gpl.txt": None}))
-            port = ports.Port("mister.nes", FORK, commit, ("de25-nano",), "v2")
+            port = cores.Port("mister.nes", FORK, commit, ("de25-nano",), "v2")
             with self.assertRaisesRegex(ValueError, "licence gate"):
-                ports.fetch_catalog_row(port, Path(tmp) / "cache")
+                cores.fetch_catalog_row(port, Path(tmp) / "cache")
 
 
 class ProducerTest(unittest.TestCase):
@@ -377,14 +391,22 @@ class ProducerTest(unittest.TestCase):
     def test_check_refuses_what_the_shell_or_the_signoff_table_refuses(self):
         from boards.de25nano.scanout import machine_findings
         source = types.SimpleNamespace(tree=Path("/port"), core_id="mister.nes", repo=FORK, commit="a" * 40)
-        accepts = types.SimpleNamespace(check_port=lambda tree: [])
-        refuses = types.SimpleNamespace(check_port=lambda tree: ["NES.sdc:4: needs review", "no reconfig"])
+        accepts = types.SimpleNamespace(check_port=lambda tree: [], check_reviewed=lambda tree, core_id: [])
+        refuses = types.SimpleNamespace(check_port=lambda tree: ["NES.sdc:4: needs review", "no reconfig"],
+                                        check_reviewed=lambda tree, core_id: ["not reached"])
+        unreviewed = types.SimpleNamespace(
+            check_port=lambda tree: [],
+            check_reviewed=lambda tree, core_id: [f"{core_id} has no reviewed config/port-sdram table"])
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
                 mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
             self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=refuses), \
                 mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
             with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
+                self.producer.check(source)
+        with mock.patch.object(self.producer, "shell", return_value=unreviewed), \
+                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "mister.nes has no reviewed config/port-sdram"):
                 self.producer.check(source)
         broken = self.producer.BuildError("mister.nes table must be version 1")
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
@@ -439,7 +461,7 @@ class ProducerTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             registry = RegistryTest().registry(tmp, RegistryTest.ROW)
-            recipe = recipes.load_recipes(board="de25-nano", ports_path=registry)["mister.nes"]
+            recipe = recipes.load_recipes(board="de25-nano", cores_path=registry)["mister.nes"]
             source = Path(tmp) / "src"
             source.mkdir()
             (source / "build").mkdir()
@@ -492,8 +514,8 @@ class PortInitTest(unittest.TestCase):
                 self.assertIn("fes-system/fes/.github/workflows/port-",
                               (Path(tmp) / ".github/workflows" / workflow).read_text())
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
-            ci = self.init.ci_workflow("port-workflows-v2")
-            self.assertIn("port-ci.yml@port-workflows-v2\n    with:\n      fes_ref: port-workflows-v2\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v4")
+            self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")
@@ -502,18 +524,43 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(again, [str(Path(tmp) / port_licenses.RECORD)])
 
 
+class PortCiSparseTest(unittest.TestCase):
+    def test_port_ci_sparse_checkout_loads_its_tools(self):
+        """port-ci.yml runs fes tools from a sparse checkout; every file they load must be in it."""
+        workflow = (ROOT / ".github/workflows/port-ci.yml").read_text()
+        block = workflow.split("sparse-checkout: |\n", 1)[1]
+        dirs = []
+        for line in block.splitlines():
+            if not line.startswith(" " * 12) or not line.strip():
+                break
+            dirs.append(line.strip())
+        self.assertIn("sources/misteross/boards/de25nano", dirs)
+        tools = ["sources/misteross/scripts/mister_port.py",
+                 "sources/misteross/scripts/port_licenses.py",
+                 "sources/misteross/boards/de25nano/mister_shell/build.py"]
+        for tool in tools:
+            self.assertIn(f".fes-tools/{tool}", workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in dirs:
+                subprocess.run(["cp", "-r", "--parents", rel, tmp], cwd=ROOT, check=True)
+            for tool in tools:
+                result = subprocess.run([sys.executable, str(Path(tmp) / tool), "--help"],
+                                        capture_output=True, text=True, cwd=tmp)
+                self.assertEqual(result.returncode, 0, f"{tool}: {result.stderr[-2000:]}")
+
+
 class PinTest(unittest.TestCase):
     def test_move_pin_edits_one_row_and_keeps_comments(self):
         with tempfile.TemporaryDirectory() as tmp:
             rows = RegistryTest.ROW + "# keep me\n\n" + RegistryTest.ROW.replace("mister.nes", "mister.gb").replace(
                 "NES_MiSTer", "Gameboy_MiSTer")
             path = RegistryTest().registry(tmp, rows)
-            self.assertTrue(ports.move_pin(FORK, "b" * 40, path))
-            self.assertEqual([p.commit[0] for p in ports.load(path)[0]], ["b", "a"])
+            self.assertTrue(cores.move_pin(FORK, "b" * 40, path))
+            self.assertEqual([p.commit[0] for p in cores.load(path)[0]], ["b", "a"])
             self.assertIn("# keep me", path.read_text())
-            self.assertFalse(ports.move_pin(FORK, "b" * 40, path))
+            self.assertFalse(cores.move_pin(FORK, "b" * 40, path))
             with self.assertRaises(ValueError):
-                ports.move_pin("https://github.com/fes-system/SNES_MiSTer", "c" * 40, path)
+                cores.move_pin("https://github.com/fes-system/SNES_MiSTer", "c" * 40, path)
 
 
 class NightlySpecTest(unittest.TestCase):

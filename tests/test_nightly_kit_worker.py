@@ -20,6 +20,9 @@ _IMPORT_HOME = tempfile.TemporaryDirectory()
 with patch.object(Path, "home", return_value=Path(_IMPORT_HOME.name)):
     spec.loader.exec_module(worker)
 CANDIDATE_ARGUMENTS_SOURCE = Path(worker.candidate_arguments.__code__.co_filename).resolve()
+REAL_SUBPROCESS_RUN = subprocess.run
+REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
+REAL_PATH = os.environ.get("PATH", os.defpath)
 
 
 class SimulatedClock:
@@ -51,7 +54,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.clock = SimulatedClock()
         self.driver_calls = []
         self.driver_envs = []
+        self.driver_builds = []
         self.driver_effect = self.pass_driver
+        self.checker_result = None
+        self.client_inspected_package = None
         self.request = None
         self.binding = None
         self.config_count = 0
@@ -69,6 +75,9 @@ class NightlyKitWorkerTest(unittest.TestCase):
         sleep.start()
         self.addCleanup(monotonic.stop)
         self.addCleanup(sleep.stop)
+        switch = patch.object(worker.de25_pool, "SWITCH_FILE", self.home / "no-de25-hdmi-switch")
+        switch.start()
+        self.addCleanup(switch.stop)
         self._patch(worker, "fetch", side_effect=self.fetch)
         self._patch(worker, "candidate_arguments", side_effect=self.candidate_arguments)
         self._patch(worker.subprocess, "run", side_effect=self.subprocess_run)
@@ -137,6 +146,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
                            ("package_id", "prepared_sha256", "archive_sha256")})
 
     def check_output(self, argv, **kwargs):
+        if "core-inspect" in argv:
+            package_id = (self.request["package_id"] if self.client_inspected_package is None
+                          else self.client_inspected_package)
+            return json.dumps({"package_id": package_id}).encode()
         if "--paginate" in argv:
             return b"completed"
         return json.dumps({
@@ -149,16 +162,20 @@ class NightlyKitWorkerTest(unittest.TestCase):
     def subprocess_run(self, argv, **kwargs):
         if argv[0] == "git":
             return subprocess.CompletedProcess(argv, 0)
+        if argv[0] == sys.executable and argv[-1] == "--preflight":
+            return subprocess.CompletedProcess(argv, 0)
         self.assertIn("hil-", str(argv[0] if argv[0] != "bash" else argv[1]))
         kit_index = 2 if argv[0] == "bash" else 1
         kit = argv[kit_index]
         env = kwargs.get("env", {})
         self.driver_envs.append(env)
+        self.driver_builds.append(Path(argv[kit_index + 3]))
         evidence = Path(argv[kit_index + 4])
         self.driver_calls.append(kit)
         returncode = self.driver_effect(kit, evidence, len(self.driver_calls))
         if env.get("FES_NIGHTLY_CHECKER") and returncode == 0:
-            (evidence / "out/hil-check.json").write_text('{"verdict":"PASS"}\n')
+            result = self.checker_result or {"verdict": "PASS", "package_id": self.request["package_id"]}
+            (evidence / "out/hil-check.json").write_text(json.dumps(result))
         return subprocess.CompletedProcess(argv, returncode)
 
     def write_driver_result(self, evidence, verdict="PASS", returncode=0, identity=None):
@@ -179,6 +196,13 @@ class NightlyKitWorkerTest(unittest.TestCase):
 
     def pass_driver(self, kit, evidence, call_number):
         return self.write_driver_result(evidence, identity=kit)
+
+    def stage_client(self, revision, root):
+        root.mkdir(parents=True)
+        client = root / "fogcast"
+        client.write_bytes(b"a source-bound pc386 client")
+        client.chmod(0o755)
+        return client
 
     def invoke(self):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -212,24 +236,31 @@ class NightlyKitWorkerTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, name):
                     worker.kit_wait_settings()
 
-    def test_j8g_video_opt_in_parsing_is_strict_and_read_at_call_time(self):
+    def test_capture_kit_comes_from_de25_pool(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertFalse(worker.j8g_video_allowed())
-        with patch.dict(os.environ, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "0", "DE25_HDMI_SWITCH": "CBL"}, clear=True):
-            self.assertFalse(worker.j8g_video_allowed())
-        with patch.dict(os.environ, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "1"}, clear=True):
-            self.assertTrue(worker.j8g_video_allowed())
+            self.assertEqual(worker.de25_pool.hdmi_switch(), "TRWU8J8G")
+            self.assertEqual(worker.de25_try_kits(True), ["D25"])
+            self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}, clear=True):
-            self.assertTrue(worker.j8g_video_allowed())
-        for name, value in (
-            ("FES_NIGHTLY_ALLOW_J8G_VIDEO", "true"),
-            ("FES_NIGHTLY_ALLOW_J8G_VIDEO", "2"),
-            ("DE25_HDMI_SWITCH", "j8g"),
-            ("DE25_HDMI_SWITCH", "other"),
-        ):
-            with self.subTest(name=name, value=value), patch.dict(os.environ, {name: value}, clear=True):
-                with self.assertRaisesRegex(ValueError, name):
-                    worker.j8g_video_allowed()
+            self.assertEqual(worker.de25_try_kits(True), ["D25"])
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}, clear=True):
+            self.assertEqual(worker.de25_pool.hdmi_switch(), "TRWU8J8G")
+            self.assertEqual(worker.de25_try_kits(True), ["D25"])
+            self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}, clear=True):
+            self.assertEqual(worker.de25_try_kits(True), ["CBL"])
+            self.assertEqual(worker.de25_try_kits(False), ["D25", "CBL"])
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL", "DE25_NO_CAPTURE_KITS": ""}, clear=True):
+            self.assertEqual(worker.de25_try_kits(True), ["CBL"])
+        with patch.dict(os.environ, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "0"}, clear=True):
+            self.assertEqual(worker.de25_try_kits(True), ["D25"])
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}, clear=True):
+                self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+                self.assertEqual(worker.de25_try_kits(True), ["D25"])
 
     def test_free_on_first_check_runs_once_without_sleep_and_logs_to_stderr(self):
         self.configure(kits=("B", "A"))
@@ -290,27 +321,27 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIsInstance(error, ValueError)
         self.assertEqual(str(error), "designated kits unavailable")
         self.assertEqual(self.clock.sleeps, [])
-        self.assertIn("poll 1: kit CBL", stderr)
-        self.assertEqual(stderr.count("kit D25 skipped:"), 1)
-        self.assertNotIn("poll 1: kit D25:", stderr)
+        self.assertIn("poll 1: kit D25", stderr)
+        self.assertIn("HDMI capture is on J8G", stderr)
+        self.assertNotIn("poll 1: kit CBL:", stderr)
         self.assertNotIn("poll 2:", stderr)
 
-    def test_de25_video_default_keeps_cbl_and_skips_j8g_until_timeout(self):
+    def test_de25_video_default_waits_on_j8g_and_does_not_read_cbl(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu")
         os.environ["FES_NIGHTLY_KIT_WAIT_SECONDS"] = "5"
         os.environ["FES_NIGHTLY_KIT_POLL_SECONDS"] = "2"
-        self.set_status("CBL", "## KIT D25 IN USE")
-        self.set_status("D25", "## KIT D25 FREE")
-        j8g_ledger = self.ledger_paths["D25"]
+        self.set_status("CBL", "## KIT D25 FREE")
+        self.set_status("D25", "## KIT D25 IN USE")
+        cbl_ledger = self.ledger_paths["CBL"]
         original_open = Path.open
-        j8g_reads = []
+        cbl_reads = []
 
-        def track_j8g_open(target, mode="r", *args, **kwargs):
-            if target == j8g_ledger:
-                j8g_reads.append(mode)
+        def track_cbl_open(target, mode="r", *args, **kwargs):
+            if target == cbl_ledger:
+                cbl_reads.append(mode)
             return original_open(target, mode, *args, **kwargs)
 
-        with patch.object(Path, "open", new=track_j8g_open):
+        with patch.object(Path, "open", new=track_cbl_open):
             raw, error, stdout, stderr = self.invoke()
         self.assertIsNone(raw)
         self.assertIsInstance(error, ValueError)
@@ -318,16 +349,18 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(self.driver_calls, [])
         self.assertEqual(self.clock.sleeps, [2, 2, 1])
         self.assertEqual(sum(self.clock.sleeps), 5)
-        self.assertEqual(stderr.count("kit D25 skipped:"), 4)
-        self.assertNotIn("poll 1: kit D25:", stderr)
-        self.assertNotIn("poll 4: kit D25:", stderr)
-        self.assertEqual(j8g_reads, [])
+        self.assertEqual(cbl_reads, [])
+        self.assertNotIn("poll 1: kit CBL:", stderr)
+        self.assertNotIn("poll 4: kit CBL:", stderr)
+        self.assertIn("poll 1: kit D25:", stderr)
+        self.assertIn("HDMI capture is on J8G", stderr)
         self.assertEqual(stdout, "")
         self.assertIn("wait timed out after 5s", stderr)
 
-    def test_de25_video_routes_directly_to_j8g_for_either_opt_in(self):
-        for name, value in (("FES_NIGHTLY_ALLOW_J8G_VIDEO", "1"), ("DE25_HDMI_SWITCH", "J8G")):
-            with self.subTest(name=name), patch.dict(os.environ, {name: value}):
+    def test_de25_video_routes_directly_to_j8g_by_default(self):
+        cases = ({}, {"DE25_HDMI_SWITCH": "J8G"}, {"FES_NIGHTLY_ALLOW_J8G_VIDEO": "0"})
+        for env in cases:
+            with self.subTest(env=env), patch.dict(os.environ, env):
                 self.clock.now = 0
                 self.clock.sleeps.clear()
                 self.driver_calls.clear()
@@ -344,7 +377,6 @@ class NightlyKitWorkerTest(unittest.TestCase):
                         cbl_reads.append(mode)
                     return original_open(target, mode, *args, **kwargs)
 
-                # Opt-in selects J8G for the video capture route; it no longer adds J8G after trying CBL.
                 with patch.object(Path, "open", new=track_cbl_open):
                     raw, error, _, stderr = self.invoke()
                 self.assertIsNone(error)
@@ -352,7 +384,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
                 self.assertEqual(self.driver_calls, ["D25"])
                 self.assertEqual(cbl_reads, [])
                 self.assertNotIn("poll 1: kit CBL:", stderr)
-                self.assertEqual(stderr.count("kit CBL skipped:"), 1)
+                self.assertIn("HDMI capture is on J8G", stderr)
+                self.assertIn("wait start: kits=D25 ", stderr)
                 self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 
     def test_de25_j8g_video_route_waits_to_deadline_without_reading_cbl(self):
@@ -381,9 +414,9 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(sum(self.clock.sleeps), 5)
         self.assertEqual(self.clock.now, 5)
         self.assertEqual(cbl_reads, [])
-        self.assertEqual(stderr.count("kit CBL skipped:"), 4)
         self.assertEqual(stderr.count("poll "), 4)
         self.assertNotIn("poll 1: kit CBL:", stderr)
+        self.assertIn("HDMI capture is on J8G", stderr)
         self.assertIn("wait timed out after 5s", stderr)
 
     def test_de25_j8g_video_route_runs_when_j8g_frees_before_deadline(self):
@@ -399,8 +432,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
         self.assertEqual(self.driver_calls, ["D25"])
         self.assertEqual(self.clock.sleeps, [1, 1])
-        self.assertEqual(stderr.count("kit CBL skipped:"), 3)
         self.assertNotIn("poll 1: kit CBL:", stderr)
+        self.assertIn("HDMI capture is on J8G", stderr)
         self.assertIn("poll 3: kit D25: '## KIT D25 FREE'", stderr)
 
     def test_switch_on_j8g_keeps_explicit_cbl_requests_on_cbl(self):
@@ -417,24 +450,39 @@ class NightlyKitWorkerTest(unittest.TestCase):
                 self.assertEqual(self.driver_calls, ["CBL"])
                 self.assertIn("poll 1: kit CBL: '## KIT D25 FREE'", stderr)
 
-    def test_no_video_de25_can_still_use_cbl_when_switch_is_on_j8g(self):
+    def test_no_video_de25_prefers_cbl_while_capture_is_on_j8g(self):
+        for env in ({}, {"DE25_HDMI_SWITCH": "J8G"}):
+            with self.subTest(env=env), patch.dict(os.environ, env):
+                self.driver_calls.clear()
+                self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
+                self.set_status("CBL", "## KIT D25 FREE")
+                self.set_status("D25", "## KIT D25 FREE")
+                raw, error, _, stderr = self.invoke()
+                self.assertIsNone(error)
+                self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+                self.assertEqual(self.driver_calls, ["CBL"])
+                self.assertIn("poll 1: kit CBL: '## KIT D25 FREE'", stderr)
+                self.assertIn("wait start: kits=CBL, D25 ", stderr)
+
+    def test_no_video_prefers_j8g_when_capture_switch_is_on_cbl(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
         self.set_status("CBL", "## KIT D25 FREE")
         self.set_status("D25", "## KIT D25 FREE")
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}):
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}):
             raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
-        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
-        self.assertEqual(self.driver_calls, ["CBL"])
-        self.assertIn("poll 1: kit CBL: '## KIT D25 FREE'", stderr)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
+        self.assertEqual(self.driver_calls, ["D25"])
+        self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
+        self.assertIn("wait start: kits=D25, CBL ", stderr)
 
-    def test_off_opt_ins_do_not_enable_j8g_video_fallback(self):
+    def test_cbl_switch_keeps_video_on_cbl_and_does_not_use_free_j8g(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu")
         self.set_status("CBL", "## KIT D25 IN USE")
         self.set_status("D25", "## KIT D25 FREE")
         with patch.dict(os.environ, {
-            "FES_NIGHTLY_ALLOW_J8G_VIDEO": "0",
             "DE25_HDMI_SWITCH": "CBL",
+            "DE25_NO_CAPTURE_KITS": "",
             "FES_NIGHTLY_KIT_WAIT_SECONDS": "0",
         }):
             raw, error, _, stderr = self.invoke()
@@ -442,22 +490,26 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIsInstance(error, ValueError)
         self.assertEqual(str(error), "designated kits unavailable")
         self.assertEqual(self.driver_calls, [])
-        self.assertEqual(stderr.count("kit D25 skipped:"), 1)
+        self.assertIn("poll 1: kit CBL:", stderr)
+        self.assertNotIn("poll 1: kit D25:", stderr)
+        self.assertIn("HDMI capture is on CBL", stderr)
 
-    def test_de25_busy_cbl_is_rechecked_and_runs_cbl_when_freed_before_deadline(self):
+    def test_cbl_switch_video_runs_on_cbl_when_it_frees(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu")
         self.set_status("CBL", "## KIT D25 IN USE")
         self.set_status("D25", "## KIT D25 FREE")
         os.environ["FES_NIGHTLY_KIT_WAIT_SECONDS"] = "5"
         os.environ["FES_NIGHTLY_KIT_POLL_SECONDS"] = "1"
         self.clock.on_sleep = lambda count, seconds: self.set_status("CBL", "## KIT D25 FREE") if count == 2 else None
-        raw, error, _, stderr = self.invoke()
+        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}):
+            raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
         self.assertEqual(self.driver_calls, ["CBL"])
         self.assertEqual(self.clock.sleeps, [1, 1])
+        self.assertNotIn("poll 1: kit D25:", stderr)
+        self.assertIn("HDMI capture is on CBL", stderr)
         self.assertIn("poll 3: kit CBL: '## KIT D25 FREE'", stderr)
-        self.assertEqual(stderr.count("kit D25 skipped:"), 2)
 
     def test_busy_b_then_free_a_uses_a_and_both_free_uses_b_first(self):
         # A DE10 type request still falls through from busy B to free A.
@@ -540,11 +592,25 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 
-    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
-        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
-        self.request["package_revision"] = "b" * 40
+    def reuse_at_revision(self, folder, build, revision):
+        """Turn the configured request into a reused package sealed at an older revision."""
+        self.request["package_revision"] = revision
         self.binding = worker.sha(worker.canonical(self.request))
+        build.rename(folder / ("main-" + revision[:8]))
         folder.rename(self.base / "runs" / self.binding)
+
+    def test_reused_package_build_folder_names_the_recorded_revision(self):
+        folder, build = self.configure()
+        self.reuse_at_revision(folder, build, "b" * 40)
+        self.set_status("A", "## KIT A FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual([build.name for build in self.driver_builds], ["main-bbbbbbbb"])
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
+
+    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.reuse_at_revision(folder, build, "b" * 40)
         git_calls = []
         driver = self.subprocess_run
 
@@ -562,10 +628,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
 
     def test_reused_package_result_must_name_its_recorded_revision(self):
-        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
-        self.request["package_revision"] = "b" * 40
-        self.binding = worker.sha(worker.canonical(self.request))
-        folder.rename(self.base / "runs" / self.binding)
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.reuse_at_revision(folder, build, "b" * 40)
         # The driver reports the nightly main, not the package's revision.
         original = self.write_driver_result
 
@@ -589,6 +653,46 @@ class NightlyKitWorkerTest(unittest.TestCase):
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
         self.assertIn("invalid package revision", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def native_request(self, folder, build, assembled="f" * 40, native=None):
+        """Turn the configured request into a native family cell built in an assembled tree."""
+        self.request["native"] = native or dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,
+                                                fes_ref="b" * 40, assembled=assembled)
+        prepared = json.loads((build / "prepared.json").read_text())
+        prepared["sources"]["misteross"] = assembled
+        (build / "prepared.json").write_text(json.dumps(prepared))
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+
+    def test_native_cell_runs_the_kit_at_the_nightly_main(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        env = self.driver_envs[0]
+        self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)
+
+    def test_native_cell_prepared_elsewhere_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.request["native"]["assembled"] = "e" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        (self.base / "runs").iterdir().__next__().rename(self.base / "runs" / self.binding)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("kit inputs differ", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_invalid_native_build_location_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build, native=dict(repo="x", commit="c" * 40, fes_ref="main",
+                                                         assembled="f" * 40))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("invalid native build location", str(error))
         self.assertEqual(self.driver_calls, [])
 
     def test_hil_requirements_expand_to_the_kits_this_worker_drives(self):
@@ -619,13 +723,104 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_calls.clear()
         self.configure(board="de25-nano", kits=de25_kits, core=de25.core_id)
         self.set_status("D25", "## KIT D25 FREE")
-        # The automatic video expansion selects J8G directly when the route opt-in is set.
-        os.environ["FES_NIGHTLY_ALLOW_J8G_VIDEO"] = "1"
         raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
         self.assertEqual(self.driver_calls, ["D25"])
-        self.assertIn("wait start: kits=CBL, D25 ", stderr)
+        self.assertIn("wait start: kits=D25 ", stderr)
+        self.assertNotIn("poll 1: kit CBL:", stderr)
+
+    def test_old_pc386_na_request_cannot_claim_a_pass(self):
+        with patch.object(worker, "concrete_kits", return_value=[]):
+            self.configure(board="de10-nano", kits=("N/A",), core="fes.pc386")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("needs its registered FreeDOS boot check", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_requires_the_checker_result_for_the_exact_package(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("did not pass for this package", str(error))
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_uses_policy_client_and_records_its_identity(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.request["policy_main"] = "b" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        staged = self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        result = json.loads(raw)
+        client = Path(self.driver_envs[0]["HILQ_FOGCAST_BIN"])
+        self.assertEqual(staged.call_args.args[0], "b" * 40)
+        self.assertEqual(result["smoke"]["fogcast_client"],
+                         {"revision": "b" * 40, "sha256": worker.sha(client.read_bytes())})
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_client_rejects_another_package_before_claim(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self.client_inspected_package = "0" * 64
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("inspected a different package", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_client_build_uses_committed_policy_source(self):
+        self.repo.mkdir()
+        app = self.repo / "sources/FogCast"
+        command = app / "cmd/fogcast/main.go"
+        command.parent.mkdir(parents=True)
+        (app / "go.mod").write_text("module example.test/cli\n\ngo 1.24\n")
+        command.write_text('package main\nfunc main() { println("committed") }\n')
+        expansion = self.repo / "sources/misteross/expansion"
+        expansion.mkdir(parents=True)
+        (expansion / "go.mod").write_text("module example.test/expansion\n\ngo 1.24\n")
+        with patch.dict(os.environ, {"PATH": REAL_PATH}), \
+             patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+             patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
+            subprocess.run(["git", "init", "-q", self.repo], check=True)
+            subprocess.run(["git", "-C", self.repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", self.repo, "-c", "user.name=FES test", "-c",
+                            "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
+            revision = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"]).decode().strip()
+            command.write_text('package main\nfunc main() { println("uncommitted") }\n')
+            client = worker.stage_pc386_client(revision, self.base / "client")
+            result = subprocess.run([client], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stderr.strip(), "committed")
+
+    def test_pc386_checker_stages_and_verifies_each_frozen_input(self):
+        names = (nq.DE10_PC386_CHECK_PATH, *nq.DE10_PC386_CHECK_INPUTS)
+        files = {name: ("frozen " + name).encode() for name in names}
+        hil = {"check": names[0], "sha256": worker.sha(files[names[0]]),
+               "smoke_adapters": {name: worker.sha(files[name]) for name in names[1:]}}
+        with patch.object(worker.subprocess, "check_output",
+                          side_effect=lambda argv: files[argv[-1].split(":", 1)[1]]):
+            root = self.base / "checker"
+            path = worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+            self.assertEqual(path.read_bytes(), files[names[0]])
+            self.assertEqual((root / names[-1]).read_bytes(), files[names[-1]])
+            files[names[-1]] = b"changed"
+            with self.assertRaisesRegex(ValueError, "input differs from request"):
+                worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
 
     def test_no_video_de25_cell_can_fall_back_to_j8g_without_opt_in(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
@@ -637,21 +832,40 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(self.driver_calls, ["D25"])
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 
-    def test_de25_type_runs_on_cbl_when_its_ledger_is_free(self):
+    def test_de25_type_video_runs_on_j8g_when_its_ledger_is_free(self):
         de25 = nq.recipes.recipe_for("fes.menu", board="de25-nano")
         self.configure(board="de25-nano", kits=nq.hil_requirements(de25)["kits"], core=de25.core_id)
-        path = self.ledger_paths["CBL"]
-        self.assertEqual(path.name, "de25-TRWU8CBL-STATUS.md")
+        path = self.ledger_paths["D25"]
+        self.assertEqual(path.name, "de25-TRWU8J8G-STATUS.md")
         # Both DE25 ledgers record the kit as "KIT D25" in their headings.
-        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        self.set_status("D25", "## KIT D25 FREE (baseline verified) — de25-j8g")
         raw, error, _, stderr = self.invoke()
         self.assertIsNone(error)
-        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
-        self.assertEqual(self.driver_calls, ["CBL"])
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
+        self.assertEqual(self.driver_calls, ["D25"])
         env = self.driver_envs[0]
-        self.assertEqual(env["C_KIT"], "CBL")
+        self.assertEqual(env["C_KIT"], "D25")
         self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
-        self.assertIn("poll 1: kit CBL: ", stderr)
+        self.assertIn("poll 1: kit D25: ", stderr)
+        self.assertNotIn("poll 1: kit CBL:", stderr)
+
+    def test_de25_network_video_prefers_cbl_and_keeps_menu_on_hdmi(self):
+        from unittest import mock
+        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+        menu = nq.recipes.recipe_for("fes.menu", board="de25-nano")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": menu.core_id, "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.ramtest", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
 
 if __name__ == "__main__":

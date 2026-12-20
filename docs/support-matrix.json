@@ -1,7 +1,7 @@
 {
   "version": 1,
   "intro": [
-    "This page is the board and toolchain matrix. It is taken from `config/core-recipes.toml`, `config/core-library.toml`, `profiles/native-integration-dev.toml`, the per-core `toolchain.lock` files, the misteross producers, and the docs those files point at. A cell that is not in those sources is marked unverified or TBD.",
+    "This page is the board and toolchain matrix. It is taken from `config/core-recipes.toml`, the Spectrum family file `sources/misteross/cores/fes-spectrum/fes/core.toml`, `config/core-library.toml`, `profiles/native-integration-dev.toml`, the per-core `toolchain.lock` files, the misteross producers, and the docs those files point at. MiSTer port pins live in `config/cores.toml` and are listed on core status, not as native rows here. A cell that is not in those sources is marked unverified or TBD.",
     "The bootstrap image installs `fes.menu` and the pinned splash bitstream. Every playable core is a catalog install. Library standing `supported` is not a claim that the current bitstream has kit acceptance. Dated notes under `docs/validation/` accept only the artifact they name.",
     "Tiers are derived from the tier role, owned RTL dates and media generation; kit notes are recorded but do not set a tier. Catalog standing is stored on each row as a weak signal and is not an input. The owned-RTL activity snapshot is as of 2026-10-29; role, media and dated kit notes may be updated later. The recent cutoff is 2026-10-16. The window starts 2026-08-30. A tier_override with reason Deano 2026-10-29 replaces the derived tier.",
     "`quality_tier` on each row records the quality ladder that [the forward plan](plans/forward-plan.md) already decided for DE10-Nano cells. It is not the freshness `tier`, and it is not release scope."
@@ -56,7 +56,7 @@
   "policy": [
     "Labels follow the accepted Quartus policy in [Quartus-built cores](design/quartus-cores.md) (issue #1163). `oss` is the Debian-style main set: Yosys + nextpnr-mistral. `quartus` is the non-free set: a proprietary toolchain. A core build is supposed to say which one made it, so an all-OSS selection can exclude every Quartus build. `FES_OSS_ONLY` is not implemented. Registered recipes select either their declared OSS lane or an explicit Quartus lane. A failed OSS route never falls back to Quartus.",
     "Both labelled builds ship only when the published rule is met, on the same RTL and the same target clocks. Either every Quartus sign-off seed closes a required clock that an OSS sign-off seed misses, or the best complete-seed Fmax is at least 15% higher on any required clock: `100 × (Quartus best − OSS best) / OSS best`. Otherwise the core ships OSS only. No registered recipe declares a `toolchains` list yet, so no core ships both builds today. The i386 far-transfer numbers (about 40%) remain the worked example of a gap large enough for that rule. i386, pc386 and PC/XT are separately Quartus-primary; their nextpnr builds are advisory.",
-    "DE25-Nano (Agilex 5) is Quartus-only (policy). policy: Deano 2026-10-29. A Quartus cell indicates a registered DE25 recipe or a development producer profile for that core ID, not hardware acceptance; a dash means neither is present. Grouped rows name the available core IDs when only some members have producers. Agilex 5 has no OSS reverse-engineering, so there is no OSS toolchain for that device. nextpnr-mistral targets Cyclone V (`5CSEBA6U23I7` in [the DE10-Nano board note](../sources/misteross/boards/de10nano/README.md)). Quartus Pro 24.1 or later is the first release that supports Agilex 5 ([Quartus-built cores](design/quartus-cores.md)).",
+    "DE25-Nano (Agilex 5) is Quartus-only (policy). policy: Deano 2026-10-29. Registered DE25 recipes select Quartus Pro 26.3. A Quartus cell indicates a registered DE25 recipe or a development producer profile for that core ID, not hardware acceptance; a dash means neither is present. Grouped rows name the available core IDs when only some members have producers. Agilex 5 has no OSS reverse-engineering, so there is no OSS toolchain for that device. nextpnr-mistral targets Cyclone V (`5CSEBA6U23I7` in [the DE10-Nano board note](../sources/misteross/boards/de10nano/README.md)). Quartus Pro 24.1 or later is the first release that supports Agilex 5; current DE25 recipes pin 26.3 ([Quartus-built cores](design/quartus-cores.md)).",
     "i386, pc386 and PC/XT use Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss there is filed as a nextpnr issue, not a blocker. PC/XT has a sole registered Quartus DOS package producer and an advisory nextpnr diagnostic. pc386 retains pack-only nextpnr synthesis, and i386 retains the Quartus 17.0.2 fit of its Yosys netlist ([i386 CPU design](../sources/misteross/docs/i386-cpu-design.md), DeanoC/nextpnr#300). Those tree facts do not change the primary label.",
     "ColecoVision still uses the old media handling. Its example arcade room has an empty-library status when no matching titles are available. Updating that handling is low priority and is folded into the wider Coleco work (for example Adam support). policy: Deano 2026-10-29. The checked-in factory recipe is the format-4 ROM map, and it strips the blob and blob-stream mailboxes that the older Coleco producers still declare."
   ],
@@ -336,8 +336,8 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx81`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
-      "features": "Media: format-3 `machine-rom` plus `fes.media.zx81-tape` and tape-write (`.p`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts move into the shell in DeanoC/fes#1875. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx81`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
+      "features": "Media: format-3 `machine-rom` plus `fes.media.zx81-tape` and tape-write (`.p`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. Not in the bootstrap image. ZX80, TS1000 and TS1500 are other models of this shell.",
       "evidence": [
         "config/core-recipes.toml",
@@ -409,7 +409,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx80`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx80`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
       "features": "Media: format-3 linked `zx80-rom` firmware plus tape load (`fes.media.zx81-tape`); the producer omits tape-write for this model. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: PAL, 4 KiB ROM, 1 KiB RAM, no NMI. Not in the bootstrap image. No sealed package and no hardware acceptance are recorded in core alignment.",
       "evidence": [
@@ -479,7 +479,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1000`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1000`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
       "features": "Media: format-3 linked `ts1000-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 2 KiB RAM. Not in the bootstrap image.",
       "evidence": [
@@ -549,7 +549,7 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1500`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket until DeanoC/fes#1875.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1500`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
       "features": "Media: format-3 linked `ts1500-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 16 KiB RAM. Not in the bootstrap image.",
       "evidence": [
@@ -1974,7 +1974,7 @@
       "router": "DE25-Nano development source targeting Agilex 5.",
       "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
       "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
-      "notes": "The DE25 producer `boards/de25nano/producers/build_pcp5_package.py` seals the development package `fes.pcp5`: the lean AT motherboard with the P5 at the 61.44 MHz bring-up clock, fitter seed 2, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "notes": "The registered DE25 Quartus Pro 26.3 recipe `fes.pcp5` uses `boards/de25nano/producers/build_pcp5_package.py` and seals the development package: the lean AT motherboard with the P5 at the 61.44 MHz bring-up clock, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). The recipe pins fitter seed 2; the producer default seed is 11 unless `--seed` names another. It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
       "evidence": [
         "sources/misteross/cores/fes-pcp5/README.md",
         "sources/misteross/boards/de25nano/pcp5/README.md"
@@ -2518,6 +2518,51 @@
         "catalog_standing": null
       },
       "quality_tier": null
+    },
+    {
+      "id": "ay",
+      "label": "`zonx_ay`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/ay"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared library. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. Shared AY-3-8912 / YM2149 sound engine (`zonx_ay`, `YM2149` parameter): three tones, noise and envelopes, used by the ZX81 ZonX expansion, the Spectrum 128 AY and the Atari ST YM2149.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/ay` (moved from `cores/fes-zx81/expansions` for ADR 0013), checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
+      "evidence": [
+        "sources/misteross/tests/test_zonx_ay.py"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
     }
   ],
   "unverified": [
@@ -2566,7 +2611,7 @@
     "SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.",
     "fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.",
     "Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.",
-    "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact."
+    "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
   "display_groups": [
     {
@@ -2614,7 +2659,7 @@
   },
   "de25_tier1": {
     "note": [
-      "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier. Tracker: [#2329](https://github.com/DeanoC/fes/issues/2329).",
+      "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier.",
       "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a Kit D25 board, J8G or CBL (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
     ],
     "states": [

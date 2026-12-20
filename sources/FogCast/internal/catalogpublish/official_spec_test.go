@@ -89,8 +89,7 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 	}
 }
 
-// A DE25 row repeats its DE10 row with only the archive and platform changed,
-// so a DE25 kit shows the same names, family, scope and presentation.
+// The paired rows share names, family, scope, licence and presentation across kits.
 func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
 	if _, err := os.Stat(path); err != nil {
@@ -122,8 +121,11 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 			continue
 		}
 		base.Archive, base.Compatibility = c.Archive, c.Compatibility
+		if c.CoreID == "fes.pc386" && c.License != "GPL-3.0-only" {
+			t.Errorf("pc386 licence = %q, want GPL-3.0-only", c.License)
+		}
 		if !reflect.DeepEqual(base, c) {
-			t.Errorf("%s DE25 row differs from its DE10 row beyond archive and platform", c.CoreID)
+			t.Errorf("%s DE25 row differs from its DE10 row beyond the expected platform-specific fields", c.CoreID)
 		}
 	}
 	if de25 == 0 {

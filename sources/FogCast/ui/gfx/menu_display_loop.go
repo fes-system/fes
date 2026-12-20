@@ -159,7 +159,7 @@ func (d *MenuDisplay) run() {
 			ackSink := d.presentAckSink
 			d.mu.Unlock()
 			if ackSink != nil && presented && !abandoned {
-				ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence})
+				ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence, PackageID: status.PackageID})
 			}
 			if sink != nil {
 				trace := MenuPresentTrace{Seq: frame.seq, Queued: frame.queuedAt, Presented: presented,
@@ -291,7 +291,7 @@ func (d *MenuDisplay) runProbe(frame queuedMenuFrame) {
 	}
 	d.mu.Unlock()
 	if ackSink != nil {
-		ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence, Probe: true})
+		ackSink(MenuPresentAck{Seq: frame.seq, Generation: status.Generation, DisplayedSequence: result.DisplayedSequence, PackageID: status.PackageID, Probe: true})
 	}
 }
 

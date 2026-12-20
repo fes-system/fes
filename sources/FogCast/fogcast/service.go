@@ -286,8 +286,21 @@ type Service struct {
 	bundledFirmware   []protocol.BundledFirmware
 	pceCDSystemCard   string
 	megaCDBIOS        string
+	neoGeoBIOS        string
+	psxBIOS           string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
+	// firmwareBundledDir and firmwareCatalogDir are where the objects come
+	// from (bundledFirmwareMu); firmwareLoadMu runs one import at a time,
+	// firmwareInstallMu one catalog install.
+	firmwareBundledDir string
+	firmwareCatalogDir string
+	firmwareInstallMu  sync.Mutex
+	firmwareLoadMu     sync.Mutex
+	midiMu             sync.Mutex
+	midiEnabled        bool
+	midiSoundFont      string
+	midiCache          midiDigestCache
 	// kitHost is [core_packages] kit: this host drives only the kit's own
 	// agent at its loopback address. It never looks the agent up by mDNS
 	// and refuses settings edits to its target.

@@ -14,7 +14,7 @@ inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
   d.interfaces.push_back({id,1,0,true});
  d.interfaces.push_back({"fes.fabric.de25-scanout",1,3,true});return d;
 }
-// A MiSTer port behind fes.mister-shell 1.0 (boards/de25nano/mister_shell).
+// A MiSTer port behind fes.mister-shell 1.0..1.2 (boards/de25nano/mister_shell).
 inline mister::CoreDescriptor De25MisterShellDescriptor(const char* core="mister.template") {
  mister::CoreDescriptor d;d.format=2;d.core.id=core;
  d.target.platform="de25_nano";d.target.device="A5EB013BB23BE4SCS";
@@ -22,7 +22,16 @@ inline mister::CoreDescriptor De25MisterShellDescriptor(const char* core="mister
  d.abi={"fes.mister-shell",1,0};d.build.id="0123456789abcdeffedcba9876543210";
  d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.audio.pcm-s16-stereo-48k",1,0,true},
   {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true},
-  {"fes.fabric.de25-scanout",1,3,true}};
+  {"fes.fabric.de25-scanout",1,3,true},{"fes.gamepad",1,0,true}};
+ return d;
+}
+// A MiSTer port behind fes.mister-shell 1.3 with HPS DDR capture window.
+inline mister::CoreDescriptor De25MisterShellCaptureDescriptor(const char* core="mister.template") {
+ auto d=De25MisterShellDescriptor(core);
+ d.abi={"fes.mister-shell",1,3};
+ d.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ d.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
+ d.interfaces.push_back({"fes.capture.de25-native",1,0,false});
  return d;
 }
 // A ZX81-family package (boards/de25nano/producers/build_zx81_package.py)
@@ -94,14 +103,14 @@ inline mister::CoreDescriptor De25AtariStCaptureDescriptor() {
 }
 // The pc386 package (boards/de25nano/producers/build_pc386_package.py):
 // fes.computer 1.1, the DE10 package's interfaces in its order, no gamepad,
-// then its window and the scanout.
+// then its window, paged ATA and the scanout.
 inline mister::CoreDescriptor De25Pc386Descriptor() {
  mister::CoreDescriptor d=De25StandardShellDescriptor("fes.pc386");
  d.abi={"fes.computer",1,1};d.interfaces.clear();
  for(const char* id:{"fes.video.fixed-720p60","fes.keyboard.events","fes.audio.pcm-s16-stereo-48k","fes.mouse.relative",
      "fes.memory.hps-ddr","fes.video.session-display","fes.fabric.video.display-plane","fes.media.ata-disk",
-     "fes.persistence.words","fes.rtc.wall-clock","fes.pc386.machine","fes.fabric.de25-hps-window",
-     "fes.fabric.de25-ata-paged"})
+     "fes.persistence.words","fes.rtc.wall-clock","fes.pc386.machine","fes.media.pc-floppy",
+     "fes.fabric.de25-hps-window","fes.fabric.de25-ata-paged"})
   d.interfaces.push_back({id,1,0,true});
  d.interfaces.push_back({"fes.fabric.de25-scanout",1,3,true});return d;
 }

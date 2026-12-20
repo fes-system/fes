@@ -74,13 +74,11 @@ boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
 boards/de25nano/producers/build_spectrum_package.py
 boards/de25nano/producers/build_zx81_package.py
-boards/de25nano/producers/build_zx81_static_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
 boards/de25nano/spectrum/build.py
-boards/de25nano/spectrum/native_hps.py
 boards/de25nano/zx81-hps/build.py
 boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
@@ -237,9 +235,6 @@ PINNED = {
     # (tests/fixtures/de25-combined-proof.json); editing it voids that proof.
     # Run it under quartus_jobs.py run --edition pro.
     "sources/misteross/boards/de25nano/link-proof/build.py": "receipt",
-    # A link-proof profile, loaded only by link-proof/build.py above (and run
-    # under quartus_jobs.py run with it); it hands quartus_sh to a helper.
-    "sources/misteross/boards/de25nano/link-proof/zx81-standard/profile.py": "link-proof",
     # Names quartus_sh and the rest only to hash them; the only program it
     # starts is quartus_pfg, which takes no slot.
     "sources/misteross/prototypes/de25_board_control/seal.py": "hash-only",
@@ -1471,6 +1466,20 @@ class JobsTests(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.jobs._VENDOR_BLOCK.clear()
 
+    def test_pro_job_environment_caps_platform_designer_heap(self):
+        with mock.patch.dict(os.environ, {"FES_QSYS_JAVA_XMX": "8g", "JAVA_TOOL_OPTIONS": "-Dfes.keep=1",
+                                          "_JAVA_OPTIONS": ""}, clear=False):
+            pro = self.jobs.job_environment("pro")
+            lite = self.jobs.job_environment("lite")
+        self.assertEqual(pro["JAVA_TOOL_OPTIONS"], "-Dfes.keep=1 -Xmx8g")
+        self.assertEqual(pro["_JAVA_OPTIONS"], "-Xmx8g")
+        self.assertNotIn("-Xmx", lite.get("JAVA_TOOL_OPTIONS", ""))
+        with mock.patch.dict(os.environ, {"FES_QSYS_JAVA_XMX": "", "JAVA_TOOL_OPTIONS": "-Dfes.keep=1",
+                                          "_JAVA_OPTIONS": ""}, clear=False):
+            uncapped = self.jobs.job_environment("pro")
+        self.assertEqual(uncapped["JAVA_TOOL_OPTIONS"], "-Dfes.keep=1")
+        self.assertEqual(uncapped["_JAVA_OPTIONS"], "")
+
     def test_run_holds_the_lease_for_the_job_and_records_its_peak(self):
         run_dir = Path(self.directory.name) / "run"
         run_dir.mkdir()
@@ -1662,6 +1671,76 @@ class JobsTests(unittest.TestCase):
             self.assertEqual(self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1), 75)
         self.assertFalse(marker.exists())
         self.assertEqual(qt.flock_holders(self.pools["lite"][0]), set())
+
+    def _watch_pro_stage(self, command, *, run_dir, sample_seconds=0.1, arm=None):
+        """Run a Pro job on this thread and record stage values a side thread sees.
+
+        ``run`` installs signal handlers, so it stays on the main thread.
+        ``arm``, when set, is called once the lease record exists.
+        """
+        meta = Path(self.pools["pro"][0] + ".quartus-job.json")
+        seen = []
+        stop = threading.Event()
+        armed = threading.Event()
+
+        def watch():
+            while not stop.is_set():
+                if meta.is_file():
+                    armed.set()
+                    try:
+                        stage = json.loads(meta.read_text()).get("stage")
+                    except (OSError, json.JSONDecodeError):
+                        stage = None
+                    if stage and (not seen or seen[-1] != stage):
+                        seen.append(stage)
+                time.sleep(0.02)
+
+        thread = threading.Thread(target=watch)
+        thread.start()
+        try:
+            if arm is not None:
+                def wait_and_arm():
+                    self.assertTrue(armed.wait(10), "the pro job did not publish a lease record")
+                    arm()
+                helper = threading.Thread(target=wait_and_arm)
+                helper.start()
+            with mock.patch.dict(os.environ, {"FES_QUARTUS_RUN_DIR": str(run_dir)}):
+                code = self.jobs.run("pro", "stage", command, sample_seconds=sample_seconds)
+            if arm is not None:
+                helper.join(timeout=15)
+        finally:
+            stop.set()
+            thread.join(timeout=5)
+        return code, seen
+
+    def test_the_wrapper_marks_fit_after_ipgenerate_and_returns_for_another(self):
+        # argv0 is the tool name the wrapper reads from /proc/pid/cmdline.
+        script = (
+            "bash -c 'exec -a quartus_ipgenerate sleep 1.0'; "
+            "bash -c 'exec -a quartus_syn sleep 1.0'; "
+            "bash -c 'exec -a quartus_ipgenerate sleep 1.2'"
+        )
+        run_dir = Path(self.directory.name) / "stage-run"
+        run_dir.mkdir()
+        code, seen = self._watch_pro_stage(["bash", "-c", script], run_dir=run_dir)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, ["ipgen", "fit", "ipgen"])
+
+    def test_the_wrapper_marks_fit_from_the_flow_log(self):
+        run_dir = Path(self.directory.name) / "flow-run"
+        run_dir.mkdir()
+        log = run_dir / "job.log"
+
+        def write_log():
+            log.write_text(
+                "Info: Running Quartus Prime IP Generation\n"
+                "Info: Quartus Prime IP Generation was successful. 0 errors, 0 warnings\n"
+                "Info: Running Quartus Prime Analysis & Synthesis\n")
+
+        code, seen = self._watch_pro_stage(
+            ["sleep", "3"], run_dir=run_dir, arm=write_log)
+        self.assertEqual(code, 0)
+        self.assertIn("fit", seen)
 
     def test_a_quiet_job_gets_a_heartbeat(self):
         run_dir = Path(self.directory.name) / "quiet"
@@ -2715,7 +2794,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 28)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 26)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()
@@ -2987,11 +3066,16 @@ class PoolTests(unittest.TestCase):
                 self.assertLessEqual(pro_sum, budget, host)
                 self.assertGreater(full, budget, host)
             elif host == "powerboat":
-                # Two DE25 Pro jobs fit in RAM (checked above) and not beside
-                # the 24 GiB harness reserve. admit() uses live MemAvailable,
-                # so the second waits while that reserve is actually in use.
+                # Two Pro jobs at the ipgen peak fit in RAM (checked above)
+                # and not beside the harness reserve. After IP generation the
+                # first job books the fit peak, and that plus one new ipgen
+                # peak fits in the reserve budget.
+                fit = min(qt.DEFAULT_PRO_FIT_PEAK_GIB, qt.HOST_PEAK_RSS_GIB[host]["pro"])
+                ipgen = qt.HOST_PEAK_RSS_GIB[host]["pro"]
                 self.assertGreater(pro_sum, budget, host)
                 self.assertGreater(full, budget, host)
+                self.assertGreater(ipgen + ipgen, budget, host)
+                self.assertLessEqual(fit + ipgen, budget, host)
 
     def test_every_pool_ends_with_its_legacy_lander_lock(self):
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["pro"][-1], "/tmp/lander-quartus-3090.lock")

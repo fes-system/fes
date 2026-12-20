@@ -151,7 +151,7 @@ module calc_envelope_shift
 
     always_ff @(posedge clk)
         // once per sample, after operators are done
-        if (sample_clk_en_p[3] && op_num_p[3] == 17) begin
+        if (sample_clk_en_p[3] && op_num_p[3] == NUM_OPERATORS - 1) begin
             if (eg_state) begin
                 unique casez (eg_timer)
                 'b0_0000_0000_0000: eg_add <= 0;

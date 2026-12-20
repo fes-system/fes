@@ -204,9 +204,28 @@ func (i *Interface) ResolveA(ctx context.Context, name string, cfg DNSConfig) ([
 	if len(cfg.Servers) == 0 {
 		if lease, ok := i.Lease(); ok && len(lease.DNS) > 0 {
 			cfg.Servers = append([]string(nil), lease.DNS...)
+		} else if staticDNS := i.getStaticDNS(); len(staticDNS) > 0 {
+			cfg.Servers = staticDNS
 		}
 	}
 	return ResolveA(ctx, i.bridge, cfg, name)
+}
+
+// PingOnce sends one ICMPv4 Echo Request to target over this interface's active *Link.
+func (i *Interface) PingOnce(ctx context.Context, target netip.Addr, id, seq uint16, timeout time.Duration) (PingResult, error) {
+	if i == nil || i.bridge == nil || i.device == nil {
+		return PingResult{}, fmt.Errorf("%w: interface unavailable", ErrPingInvalidConfig)
+	}
+	if err := i.Err(); err != nil {
+		return PingResult{}, err
+	}
+	cfg := PingConfig{
+		LocalMAC:    i.device.MAC(),
+		LocalPrefix: i.config.Address,
+		Gateway:     i.config.Gateway,
+		Timeout:     timeout,
+	}
+	return PingOnce(ctx, i.bridge, cfg, target, id, seq)
 }
 
 // QuerySNTP executes one RFC 4330 SNTPv4 UTC time query over this interface's

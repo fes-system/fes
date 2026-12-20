@@ -14,7 +14,6 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-import types
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -106,7 +105,7 @@ def capture(revision=None):
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")}
     paths.add(BOARD + "shared-rtl/fes_computer_mailbox.v")
     paths |= {BOARD + "scanout/" + name for name in
-              ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks.sdc", "fes_de25_scanout_board.v")}
+              ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks_min.sdc", "fes_de25_scanout_board.v")}
     return {p: hps_source if p == hps_path else read(p) for p in sorted(paths)}
 
 
@@ -115,110 +114,9 @@ def replace_once(source, before, after):
     return source.replace(before, after)
 
 
-def capture_standard(revision=None):
-    """Source closure for the standard component, before a board recipe selects it."""
-    sources = capture(revision)
-    paths = {BOARD + "zx81-hps/" + name for name in
-             ("fes_de25_zx81_standard.v", "fes_de25_zx81_standard_hw.tcl", "standard-clocks.sdc")}
-    paths |= {core_source_path(name) for name in ("fes_zx81_core.v", "zx81_video_720p.v")}
-    paths |= {BOARD + "shared-rtl/" + name for name in ("fes_computer_mailbox.v", "fes_display_plane.v")}
-    paths.add("sources/misteross/cores/fes-common/rtl/fes_display_cdc.v")
-    paths |= {"sources/misteross/cores/fes-common/generated/" + name for name in
-              ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
-    paths |= {BOARD + "shared-rtl/" + name for name in
-              ("fes_menu_control.v", "fes_menu_video.v", "fes_menu_reader.v")}
-    paths |= {BOARD + "scanout/" + name for name in
-              ("fes_de25_session_display.v", "fes_de25_scanout.v", "generated/fes_de25_scanout.vh")}
-    for path in sorted(paths):
-        sources[path] = (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
-            ["git", "show", revision + ":" + path], cwd=ROOT)
-    return sources
-
-
-def prepare_standard_component(output, revision=None, *, model="zx81"):
-    """Stage a captured Qsys component; no generation, synthesis or admission."""
-    if model not in MODEL_DEFINES:
-        raise ValueError("unknown standard ZX81-family model: " + str(model))
-    sources = capture_standard(revision)
-    observed = identity() if revision is None else {}
-    selected = {"fes_revision": revision, "source_classification": "committed"} if revision else {
-        "base_revision": observed.get("fes_revision", observed.get("base_revision")),
-        "source_classification": "working-copy-diagnostic"}
-    output = Path(output).resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    snapshot = output / "functional-source"
-    for name, data in sources.items():
-        path = snapshot / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
-    retained = load(snapshot / BOARD / "zx81-hps/build.py", "standard_retained_computer")
-    display = load(snapshot / BOARD / "display/build.py", "standard_retained_display")
-    core = "sources/misteross/cores/fes-zx81/rtl/"
-    common = "sources/misteross/cores/fes-common/"
-    def core_data(name):
-        return sources[core_source_path(name)]
-    files = {name: sources[BOARD + "zx81-hps/" + name] for name in
-             ("fes_de25_zx81_standard.v", "fes_de25_zx81_standard_hw.tcl", "fes_de25_computer.v")}
-    files.update({name: core_data(name) for name in
-        ("fes_zx81_core.v", "zx81_machine.sv", "zx81_machine_clock.v", "zx81_keyboard.v",
-         "zx81_model.vh", "zx81_bus_pack.vh")})
-    repairs = {}
-    if core_data("zx81_machine.sv").count(b".address_a({1'b0, rom_a[12], rom_a[11:0]}),") != 1:
-        raise ValueError("standard ZX81 reachable firmware window changed")
-    if core + "zx8x.mif" in sources:
-        # An explicitly selected historical revision executes its own captured
-        # conversion recipe. Current builds never read the deleted ROM files.
-        files["zx8x.mif"], repairs["zx8x.mif"] = retained.complete_standard_firmware(
-            sources[core + "zx8x.mif"], core_data("zx81_machine.sv"))
-    else:
-        firmware = load(snapshot / BOARD / "zx81/firmware.py", "standard_selected_firmware")
-        generated, repairs["zx8x.mif"] = firmware.generate(sources, output / "firmware", model)
-        files.update(generated)
-    for source, target, derive in (
-        ("zx81_dpram.v", "zx81_dpram_de25.v", retained.retarget_ram),
-        ("zx81_tape_store.v", "zx81_tape_store_de25.v", retained.retarget_tape),
-        ("zx81_video_720p.v", "zx81_video_720p_de25.v", retained.ZX81.retarget_video)):
-        files[target], repairs[target] = derive(core_data(source))
-    files["fes_menu_reader_de25.v"], repairs["fes_menu_reader_de25.v"] = display.retarget_menu_ram(
-        sources[BOARD + "shared-rtl/fes_menu_reader.v"])
-    for name in ("fes_computer_mailbox.v", "fes_display_plane.v"):
-        files[name] = sources[BOARD + "shared-rtl/" + name]
-    files["fes_display_cdc.v"] = sources[common + "rtl/fes_display_cdc.v"]
-    for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"):
-        files[name + ".sv"] = sources[common + "rtl/z80/" + name + ".sv"]
-    for name in ("fes_menu_control.v", "fes_menu_video.v"):
-        files[name] = sources[BOARD + "shared-rtl/" + name]
-    for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh"):
-        files["generated/" + name] = sources[common + "generated/" + name]
-    files["generated/fes_de25_computer.vh"] = sources[BOARD + "zx81-hps/generated/fes_de25_computer.vh"]
-    for name in ("fes_de25_session_display.v", "fes_de25_scanout.v", "generated/fes_de25_scanout.vh"):
-        files[name] = sources[BOARD + "scanout/" + name]
-    component = output / "component"
-    for name, data in files.items():
-        path = component / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
-    record = {**selected, "model": model, "scope": "standard-Qsys-component-only", "hardware_acceptance": False,
-        "sources": {name: sha(data) for name, data in sorted(sources.items())},
-        "files": {name: sha(data) for name, data in sorted(files.items())}, "derivations": repairs}
-    (output / "component-inputs.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return component
-
-
 def standard_audio_paths():
     return [BOARD + "zx81-hps/fes_de25_audio.v"] + [
         "sources/misteross/cores/fes-common/rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")]
-
-
-def capture_standard_board(revision=None):
-    """Capture the complete managed standard machine, reader and audio closure."""
-    source = (ROOT / (BOARD + "scanout/build.py")).read_bytes() if revision is None else subprocess.check_output(
-        ["git", "show", revision + ":" + BOARD + "scanout/build.py"], cwd=ROOT)
-    scanout = types.ModuleType("standard_selected_scanout")
-    scanout.__file__ = str(HERE.parent / "scanout/build.py")
-    exec(compile(source, scanout.__file__, "exec"), scanout.__dict__)
-    sources = scanout.capture(revision) | capture_standard(revision)
-    paths = standard_audio_paths()
-    for name in paths:
-        sources[name] = (ROOT / name).read_bytes() if revision is None else subprocess.check_output(
-            ["git", "show", revision + ":" + name], cwd=ROOT)
-    return sources
 
 
 def standard_staged_sources(project):
@@ -226,309 +124,6 @@ def standard_staged_sources(project):
     paths = list(local.glob("*")) + list((local / "generated").rglob("*"))
     return {path.relative_to(project).as_posix(): sha(path.read_bytes()) for path in sorted(paths)
             if path.is_file() and path.suffix in (".v", ".sv", ".vh", ".py", ".sdc", ".tcl", ".mif")}
-
-
-def prepare_standard_board(archive, output, revision=None, *, package_build_id=None, expansion_socket=False,
-                           model="zx81"):
-    """Select the standard machine in the managed GHRD; never deploy it.
-
-    The canonical package selects internal 16K. The explicit standard PR
-    profile selects the socket and separately supplies its registered boundary.
-    `model` selects the ZX81-family machine; the static PR profile is ZX81 only.
-    """
-    if type(expansion_socket) is not bool:
-        raise ValueError("standard expansion selection must be boolean")
-    if model not in MODEL_DEFINES:
-        raise ValueError("unknown standard ZX81-family model: " + str(model))
-    if expansion_socket and model != "zx81":
-        raise ValueError("the standard PR expansion profile is ZX81 only")
-    if expansion_socket and (not revision or not package_build_id):
-        raise ValueError("standard PR board requires committed canonical identity")
-    sources = capture_standard_board(revision)
-    source = sources[BOARD + "scanout/build.py"]
-    scanout = types.ModuleType("standard_selected_scanout")
-    scanout.__file__ = str(HERE.parent / "scanout/build.py")
-    exec(compile(source, scanout.__file__, "exec"), scanout.__dict__)
-    paths = standard_audio_paths()
-    # Include the complete machine/reader/audio closure before selecting any
-    # hardware identity. The result is an integration ID, not a package seal.
-    if package_build_id is not None and (not revision or not isinstance(package_build_id,str) or
-            not re.fullmatch(r"[0-9a-f]{32}",package_build_id) or package_build_id=="0"*32):
-        raise ValueError("standard package identity requires committed source and a nonzero 128-bit ID")
-    build_id = package_build_id or sha(json.dumps({"sources": {name: sha(data) for name, data in sorted(sources.items())},
-                                                 "expansion_socket": expansion_socket, "model": model},
-                             sort_keys=True).encode())[:32]
-    scanout.capture = lambda revision=None: sources.copy()
-    # Managed fabric removes the unused JTAG/F2H masters and uses the exact
-    # Linux SID, reset and FIFO recipe already used by the allocated MENU.
-    # Working-copy inspection is allowed; generation still requires a commit.
-    observed = identity() if revision is None else {}
-    selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
-    output, combined, hps, display = scanout.prepare(archive, output, selected_revision,
-        hps_first=True, linux_dma=True, package_build_id=build_id)
-    directory = output / "combined/hps"
-    project = directory / "project"
-    local = project / "fes_mailbox"
-    component = prepare_standard_component(output / "standard-component", revision, model=model)
-    for path in component.rglob("*"):
-        if path.is_file():
-            target = local / path.relative_to(component)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.read_bytes())
-    (local / "standard-clocks.sdc").write_bytes(sources[BOARD + "zx81-hps/standard-clocks.sdc"])
-    # Remove the unused standalone reader component definition. Its reader
-    # implementation remains selected by the standard component's fileset.
-    (local / "fes_de25_scanout_hw.tcl").unlink()
-    script_path = project / "integrate-mailbox.tcl"
-    script = script_path.read_text()
-    for before, after in (
-        ("add_instance fes_scanout fes_de25_scanout 1.0", "add_instance fes_scanout fes_de25_zx81_standard 1.0\n"
-            f"set_instance_parameter_value fes_scanout EXPANSION_SOCKET {int(expansion_socket)}"),
-        ("add_connection fes_pixel_clk.out_clk fes_scanout.clk", "add_connection fes_pixel_clk.out_clk fes_scanout.clk\n"
-            "add_connection periph_clk.out_clk fes_scanout.clk_sys\n"
-            "add_connection periph_rst_in.out_reset fes_scanout.system_reset\n"
-            "add_connection pb_cpu_0.m0 fes_scanout.computer\n"
-            "set_connection_parameter_value pb_cpu_0.m0/fes_scanout.computer baseAddress 0x10300"),
-    ):
-        script = replace_once(script, before, after)
-    # Export the two standard-core conduits through both hierarchy levels.
-    anchor = "add_interface fes_scanout_mem avalon start\n"
-    exports = ""
-    for name in ("audio", "expansion"):
-        exports += (f"add_interface fes_scanout_{name} conduit end\n"
-                    f"set_interface_property fes_scanout_{name} EXPORT_OF fes_scanout.{name}\n")
-    script = replace_once(script, anchor, exports + anchor)
-    anchor = "add_interface fes_scanout_video conduit end\nset_interface_property fes_scanout_video EXPORT_OF subsys_periph.fes_scanout_video\n"
-    exports = ""
-    for name in ("audio", "expansion"):
-        exports += (f"add_interface fes_scanout_{name} conduit end\n"
-                    f"set_interface_property fes_scanout_{name} EXPORT_OF subsys_periph.fes_scanout_{name}\n")
-    script_path.write_text(replace_once(script, anchor, anchor + exports))
-    top_path = project / "golden_top.v"
-    top = top_path.read_text()
-    for pin in ("HDMI_MCLK", "HDMI_SCLK", "HDMI_LRCLK", "HDMI_I2S"):
-        top = replace_once(top, f".{pin}({pin})", f".{pin}()")
-    top = replace_once(top, "qsys_top soc_inst (", """wire [15:0] standard_audio_sample;
-wire standard_exec_reset;
-fes_de25_audio fes_audio_inst (
-  .CLOCK1_50(CLOCK1_50), .source_clk(system_clk_100_internal),
-  .reset_n(top_reset_n), .hold(standard_exec_reset || scanout_clock_fault),
-  .left_sample(standard_audio_sample), .right_sample(standard_audio_sample), .locked(),
-  .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
-  .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)
-);
-qsys_top soc_inst (
-.fes_scanout_audio_sample(standard_audio_sample), .fes_scanout_audio_reset(standard_exec_reset),
-.fes_scanout_expansion_expansion_running(1'b1),
-.fes_scanout_expansion_bus_addr(), .fes_scanout_expansion_bus_wdata(),
-.fes_scanout_expansion_bus_mreq_n(), .fes_scanout_expansion_bus_iorq_n(),
-.fes_scanout_expansion_bus_rd_n(), .fes_scanout_expansion_bus_wr_n(),
-.fes_scanout_expansion_bus_m1_n(), .fes_scanout_expansion_bus_rfsh_n(),
-.fes_scanout_expansion_bus_cpu_clock(), .fes_scanout_expansion_bus_reset(),
-.fes_scanout_expansion_bus_rdata(8'b0),
-.fes_scanout_expansion_bus_peek_data(8'b0), .fes_scanout_expansion_bus_dsel(1'b0),
-.fes_scanout_expansion_bus_romcs(1'b0), .fes_scanout_expansion_bus_wait(1'b0),
-.fes_scanout_expansion_bus_ram_present(1'b0),""")
-    top_path.write_text(top)
-    # Reuse the locked Terasic audio PLL, changing only the two device metadata
-    # values. All 259 PLL parameters other than the target device stay equal.
-    with zipfile.ZipFile(archive) as package:
-        name = "Demonstration/FPGA/HDMI_ASx4/av_pll.ip"
-        if package.namelist().count(name) != 1:
-            raise ValueError("missing/duplicate stock audio PLL")
-        original = package.read(name)
-    parameters = display.pll_parameters(original)
-    if any(parameters.get(key) != value for key, value in {
-        "gui_reference_clock_frequency": "50.0", "gui_output_clock_frequency0": "12.288",
-        "gui_number_of_clocks": "1", "gui_use_locked": "true", "gui_phase_shift0": "0.0",
-        "gui_duty_cycle0": "50.0", "system_info_device_component": "A5EB013BB23BE4SR1"}.items()):
-        raise ValueError("stock audio PLL contract changed")
-    before = b"<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>"
-    if original.count(before) != 2:
-        raise ValueError("stock audio PLL device metadata changed")
-    audio_pll = original.replace(before, b"<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>")
-    (local / "av_pll.ip").write_bytes(audio_pll)
-    for name in paths:
-        (local / Path(name).name).write_bytes(sources[name])
-    qsf_path = project / "golden_top.qsf"
-    qsf = replace_once(qsf_path.read_text(),
-        "set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n",
-        "set_global_assignment -name SDC_FILE fes_mailbox/standard-clocks.sdc\n")
-    qsf += "\nset_global_assignment -name IP_FILE fes_mailbox/av_pll.ip\n"
-    if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+.*QUARTUS", qsf):
-        raise ValueError("upstream already selects the Quartus RAM branch; review before overriding")
-    # The portable machine selects altsyncram/MIF in Quartus and a readmemh
-    # model otherwise. Use the existing board's guarded Agilex/M20K repairs.
-    qsf += "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
-    if model_macros(qsf):
-        raise ValueError("upstream already selects a ZX81-family model; review before overriding")
-    if MODEL_DEFINES[model]:
-        qsf += f"set_global_assignment -name VERILOG_MACRO {MODEL_DEFINES[model]}=1\n"
-    (project / "zx8x.mif").write_bytes((component / "zx8x.mif").read_bytes())
-    for name in paths:
-        qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
-    # The preserved GHRD already owns CLOCK1_50; require its actual stock pin.
-    if (not re.search(r"set_location_assignment\s+PIN_V16\s+-to\s+CLOCK1_50\s*$", qsf, re.M) or
-            not re.search(r'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50\s*$', qsf, re.M)):
-        raise ValueError("GHRD CLOCK1_50 does not match the stock audio reference")
-    qsf_path.write_text(qsf)
-    inputs_path = directory / "inputs.json"
-    inputs = json.loads(inputs_path.read_text())
-    if revision is None:
-        inputs.pop("fes_revision", None)
-        inputs.update(base_revision=selected_revision, source_classification="working-copy-diagnostic")
-    inputs["standard_zx81"] = {"build_id": build_id, "expansion_socket": expansion_socket, "model": model,
-        "computer_offset": 0x10300, "scope": "standard-core-board-integration", "runtime_admission": "not-qualified",
-        "standard_sdc_sha256": sha((local / "standard-clocks.sdc").read_bytes()),
-        "audio_pll": {"vendor_sha256": sha(original), "derived_sha256": sha(audio_pll),
-                      "parameters": display.pll_parameters(audio_pll)}}
-    inputs["scanout"]["build_identity_scheme"] = ("standard-pr-computer-v1" if expansion_socket else
-        "canonical-standard-computer-v2" if package_build_id else "standard-board-integration-source-profile")
-    inputs["standard_zx81"]["staged_source_sha256"] = standard_staged_sources(project)
-    inputs["standard_zx81"]["firmware_sha256"] = sha((project / "zx8x.mif").read_bytes())
-    inputs["scanout"]["compiled_top_sha256"] = sha(top_path.read_bytes())
-    inputs["scanout"]["rendered_integration_sha256"] = sha(script_path.read_bytes())
-    inputs_path.write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n")
-    snapshot_path = output / "snapshot.json"
-    snapshot_record = json.loads(snapshot_path.read_text())
-    if revision is None:
-        snapshot_record.pop("fes_revision", None)
-        snapshot_record.update(base_revision=selected_revision, source_classification="working-copy-diagnostic")
-    snapshot_record["standard_zx81"] = inputs["standard_zx81"]
-    snapshot_path.write_text(json.dumps(snapshot_record, indent=2, sort_keys=True) + "\n")
-    return output, scanout, combined, hps, display
-
-
-def generate_standard_board(output, scanout, combined, hps, display, tool, version):
-    """Generate the real managed GHRD and verify both standard-core slaves."""
-    directory = output / "combined/hps"
-    inputs = json.loads((directory / "inputs.json").read_text())
-    if inputs.get("source_classification") != "committed" or not inputs.get("fes_revision"):
-        raise ValueError("standard board generation requires committed source")
-    if (directory / "project/golden_top.qsf").read_text().count(
-            "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n") != 1:
-        raise ValueError("standard board requires the selected Quartus/M20K memory branch")
-    if ((directory / "project/golden_top.qsf").read_text().count(
-            "set_global_assignment -name SDC_FILE fes_mailbox/standard-clocks.sdc\n") != 1 or
-            sha((directory / "project/fes_mailbox/standard-clocks.sdc").read_bytes()) !=
-            inputs["standard_zx81"]["standard_sdc_sha256"]):
-        raise ValueError("standard board timing source selection differs")
-    combined.generate(output / "combined", hps, display, tool, version)
-    scanout.repair_generated_reset_timing(directory)
-    scanout.shared_reset_helper(directory).apply(directory)
-    generation_path = directory / "generation.json"
-    generation = json.loads(generation_path.read_text())
-    generation["standard_zx81"] = verify_standard_board(output, scanout, hps, display)
-    generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
-
-
-def verify_standard_board(output, scanout, hps, display, *, expected_expansion_socket=False):
-    directory = output / "combined/hps"
-    inputs = json.loads((directory / "inputs.json").read_text())
-    project = directory / "project"
-    selected = inputs["standard_zx81"]
-    if (type(expected_expansion_socket) is not bool or
-            type(selected.get("expansion_socket")) is not bool or
-            selected["expansion_socket"] != expected_expansion_socket):
-        raise ValueError("standard core expansion selection differs from the selected recipe")
-    define = MODEL_DEFINES.get(selected.get("model"), False)
-    if define is False or model_macros((project / "golden_top.qsf").read_text()) != ([define] if define else []):
-        raise ValueError("standard core model selection differs from the selected recipe")
-    if (inputs["scanout"]["build_id"] != selected["build_id"] or
-            sha((project / "golden_top.v").read_bytes()) != inputs["scanout"]["compiled_top_sha256"] or
-            sha((project / "integrate-mailbox.tcl").read_bytes()) != inputs["scanout"]["rendered_integration_sha256"] or
-            sha((project / "zx8x.mif").read_bytes()) != selected["firmware_sha256"]):
-        raise ValueError("standard compiled top, integration, identity or firmware changed")
-    actual = standard_staged_sources(project)
-    if actual != selected["staged_source_sha256"]:
-        raise ValueError("standard staged source inventory/content changed")
-    if display.pll_parameters((project/"fes_combined/sys_pll.ip").read_bytes()) != inputs["combined_display"]["pixel_pll_parameters"]:
-        raise ValueError("standard pixel PLL parameters changed")
-    project = directory / "project"
-    tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
-    modules = {m.get("path"): m for m in tree.findall("module")}
-    endpoint = modules.get("subsys_periph.fes_scanout")
-    if endpoint is None or endpoint.get("kind") != "fes_de25_zx81_standard" or endpoint.get("version") != "1.0":
-        raise ValueError("generated standard core component differs")
-    if hps.component_ports(endpoint,"ready") != {"export": ("Input",1), "stream_ready": ("Input",1)}:
-        raise ValueError("generated standard transport/presentation readiness differs")
-    build_identity = scanout.endpoint_build_identity(project, endpoint, hps, inputs["standard_zx81"]["build_id"])
-    for interface, bits in (("computer", 5), ("avs", 7)):
-        expected = {"address": ("Input", bits), "read": ("Input", 1), "write": ("Input", 1),
-            "byteenable": ("Input", 4), "writedata": ("Input", 32), "waitrequest": ("Output", 1),
-            "readdata": ("Output", 32), "readdatavalid": ("Output", 1),
-            "writeresponsevalid": ("Output", 1), "response": ("Output", 2)}
-        if hps.component_ports(endpoint, interface) != expected:
-            raise ValueError("generated standard core slave differs: " + interface)
-    expected_master = {"address": ("Output", 32), "burstcount": ("Output", 7), "read": ("Output", 1),
-        "byteenable": ("Output", 16), "waitrequest": ("Input", 1), "readdata": ("Input", 128),
-        "readdatavalid": ("Input", 1), "response": ("Input", 2)}
-    if hps.component_ports(endpoint, "avm") != expected_master:
-        raise ValueError("generated standard read-only master differs")
-    connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
-    for kind, start, end, value in (
-        ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
-        ("clock", "subsys_periph_fes_pixel_clk.out_clk", "subsys_periph_fes_scanout.clk", 74250000),
-        ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", 0x10300),
-    ):
-        connection = connections.get((kind, start, end))
-        parameter = "clockRateSysInfo" if kind == "clock" else "baseAddress"
-        if connection is None or int(connection.findtext("parameter[@name='" + parameter + "']/value"), 0) != value:
-            raise ValueError("generated standard core route differs: " + end)
-    for start, end in (
-        ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout.system_reset"),
-        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.reset"),
-    ):
-        if ("reset", start, end) not in connections:
-            raise ValueError("generated standard core reset differs: " + end)
-    endpoint_parameters, _ = scanout.referenced_parameters(project, endpoint, hps)
-    scanout.require_parameters(endpoint_parameters, {"EXPANSION_SOCKET": int(expected_expansion_socket),
-                                                   "FIRMWARE_INIT": "zx8x.mif"}, "standard core")
-    bridge_parameters = {}
-    for name, width, address_bits, burst, depth in (("fes_ctrl_cdc", 32, 7, 1, 4), ("fes_mem_cdc", 128, 32, 64, 512)):
-        module = modules.get("subsys_periph." + name)
-        if module is None or module.get("kind") != "mm_ccb" or module.get("version") != "19.4.1":
-            raise ValueError("generated standard core crossing differs: " + name)
-        actual, _ = scanout.referenced_parameters(project, module, hps)
-        bridge_parameters[name] = scanout.require_parameters(actual, {
-            "DATA_WIDTH": width, "SYMBOL_WIDTH": 8, "ADDRESS_WIDTH": address_bits,
-            "MAX_BURST_SIZE": burst, "COMMAND_FIFO_DEPTH": 4, "RESPONSE_FIFO_DEPTH": depth,
-            "MASTER_SYNC_DEPTH": 2, "SLAVE_SYNC_DEPTH": 2, "ENABLE_RESPONSE": 1,
-            "USE_AUTO_ADDRESS_WIDTH": 0, "SYNC_RESET": 0, "PIPELINE_ENABLE": 0}, name)
-    actual_audio = display.pll_parameters((project / "fes_mailbox/av_pll.ip").read_bytes())
-    if actual_audio != inputs["standard_zx81"]["audio_pll"]["parameters"]:
-        raise ValueError("generation changed the selected stock audio PLL")
-    return {"build_identity": build_identity,
-        "standard_sdc_sha256": inputs["standard_zx81"]["standard_sdc_sha256"],
-        "computer_offset": 0x10300, "bridge_parameters": bridge_parameters,
-        "managed_fabric": scanout.verify_managed_fabric(directory, hps),
-        "reset_timing": scanout.verify_generated_reset_timing(directory),
-        "shared_fifo_resets": scanout.shared_reset_helper(directory).verify(directory),
-        "hdmi_inputs": scanout.verify_hdmi_inputs(project, inputs, hps),
-        "audio_pll_parameters_unchanged": True,
-        "scope": "whole-GHRD-IP-generation", "fit_and_timing": "not-run", "hardware_acceptance": "not-run"}
-
-
-def compile_standard_board(output, scanout, hps, display, tool):
-    """Compile one checked standard design and retain Linux phase artifacts."""
-    directory=output/"combined/hps"
-    expected=json.loads((directory/"generation.json").read_text())["standard_zx81"]
-    def verify():
-        if verify_standard_board(output,scanout,hps,display)!=expected:
-            raise ValueError("standard source/topology changed after generation")
-    verify()
-    artifact=hps.compile_project(directory,tool)
-    verify()
-    artifacts=hps.linux_configuration_artifacts(directory,tool,artifact,hps_initialization="HPS FIRST")
-    record={"format":1,"classification":"unadmitted-HPS-first-standard-computer",
-        "inputs_sha256":hps.digest(directory/"inputs.json"),
-        "generation_sha256":hps.digest(directory/"generation.json"),
-        "build_id":json.loads((directory/"inputs.json").read_text())["standard_zx81"]["build_id"],**artifacts,
-        "production_admission":False,"hardware_acceptance":False}
-    (directory/"linux-programming.json").write_text(json.dumps(record,indent=2,sort_keys=True)+"\n")
-    verify()
-    return artifact
-
 
 
 def transport_constant(source, name):
@@ -718,9 +313,9 @@ def prepare_canonical(directory, hps, sources, snapshot, build_id):
         raise ValueError("canonical computer macro identity differs")
     (project / "golden_top.qsf").write_text(qsf)
     (directory / "prepared-computer.qsf").write_text(qsf)
-    clock_source = sources[BOARD + "scanout/clocks.sdc"].decode()
-    start = clock_source.index("# The two external inputs terminate")
-    stop = clock_source.index("# Configuration release,", start)
+    clock_source = sources[BOARD + "scanout/clocks_min.sdc"].decode()
+    start = clock_source.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
+    stop = clock_source.index("# Retained pixel/config reset-bridge clear pins", start)
     (local / "clocks.sdc").write_text(timed_computer_sdc(
         sources[BOARD + "zx81-hps/clocks.sdc"].decode()) + "\n" + clock_source[start:stop])
     hw = local / "fes_de25_computer_hw.tcl"
@@ -830,9 +425,9 @@ def verify_generated_reset_timing(directory):
                 (project / name).read_bytes() != changed):
             raise ValueError("generated computer reset constraints changed: " + name)
     raw = directory.parent / "functional-source" / BOARD
-    scanout_sdc = (raw / "scanout/clocks.sdc").read_text()
-    start = scanout_sdc.index("# The two external inputs terminate")
-    stop = scanout_sdc.index("# Configuration release,", start)
+    scanout_sdc = (raw / "scanout/clocks_min.sdc").read_text()
+    start = scanout_sdc.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
+    stop = scanout_sdc.index("# Retained pixel/config reset-bridge clear pins", start)
     expected = timed_computer_sdc((raw / "zx81-hps/clocks.sdc").read_text()) + "\n" + scanout_sdc[start:stop]
     if (project / "fes_mailbox/clocks.sdc").read_text() != expected:
         raise ValueError("computer same-clock reset SDC differs from captured source")
@@ -1006,8 +601,6 @@ def main(argv=None):
     parser.add_argument("action", choices=("project", "generate", "build"))
     parser.add_argument("--vendor-archive", type=Path, required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--standard-core", action="store_true",
-                        help="integrate the standard core with allocated display and stock audio (project/generate/build)")
     parser.add_argument("--hps-first", action="store_true",
                         help="prepare HPS-first diagnostic and separate Linux core RBF; never program flash")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
@@ -1015,17 +608,6 @@ def main(argv=None):
     try:
         selected = identity(); revision = selected.get("fes_revision") if args.action != "project" else None
         if args.action != "project" and not revision: raise ValueError("computer build requires clean committed source")
-        if args.standard_core:
-            output, scanout, combined, hps, display = prepare_standard_board(args.vendor_archive, args.output, revision)
-            print("Standard ZX81 board integration: " + str(output), flush=True)
-            if args.action != "project":
-                if identity() != selected: raise ValueError("source changed before standard board generation")
-                tool, version = hps.BOARD_BUILD.locate_quartus(args.quartus_root)
-                generate_standard_board(output, scanout, combined, hps, display, tool, version)
-                if args.action == "build":
-                    compile_standard_board(output, scanout, hps, display, tool)
-                if identity() != selected: raise ValueError("source changed during standard board build")
-            return
         output, hps, helpers = prepare(args.vendor_archive, args.output, revision, hps_first=args.hps_first)
         print("HPS ZX81 diagnostic: " + str(output), flush=True)
         if args.action != "project":

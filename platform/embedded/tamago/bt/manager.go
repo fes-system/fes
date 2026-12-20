@@ -3,6 +3,7 @@ package bt
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
@@ -36,6 +37,8 @@ type Manager struct {
 	OnSlotMouseReport    func(slot uint8, dx, dy int8, buttons uint8)
 	OnSlotChanged        func(slot uint8, connected bool, kind controllers.Kind, name string)
 	OnDongleChanged      func(connected bool, spec hci.DongleSpec)
+	// Optional bounded control-plane trace sink for BT adapter and pairing state.
+	OnTrace func(string)
 }
 
 // NewManager constructs a Bluetooth input manager bound to bus. Any USB
@@ -168,6 +171,13 @@ func (m *Manager) SetPlayerPort(slot uint8, playerPort uint8, assigned bool) err
 	return m.sess.SetPlayerPort(slot, playerPort, assigned)
 }
 
+func (m *Manager) tracef(format string, args ...any) {
+	if m == nil || m.OnTrace == nil {
+		return
+	}
+	m.OnTrace(fmt.Sprintf(format, args...))
+}
+
 func (m *Manager) attachDongle(dev usb.BusDevice) {
 	if m.sess != nil {
 		return // One active BT HCI radio at a time
@@ -177,17 +187,24 @@ func (m *Manager) attachDongle(dev usb.BusDevice) {
 	}
 	tr, err := hci.Open(m.bus, dev)
 	if err != nil {
+		m.tracef("bt: open_dongle addr=%d vid=%04x pid=%04x err=%v",
+			dev.Address, dev.Descriptor.VendorID, dev.Descriptor.ProductID, err)
 		return
 	}
+	tr.OnTrace = m.OnTrace
 	if err := tr.Initialize(m.fw); err != nil {
+		m.tracef("bt: init_dongle addr=%d vid=%04x pid=%04x err=%v",
+			dev.Address, dev.Descriptor.VendorID, dev.Descriptor.ProductID, err)
 		_ = tr.Close()
 		return
 	}
 	sess, err := hidp.NewSession(tr, m.bonds, m.now)
 	if err != nil {
+		m.tracef("bt: session_dongle addr=%d err=%v", dev.Address, err)
 		_ = tr.Close()
 		return
 	}
+	sess.SetTrace(m.OnTrace)
 	sess.OnGamepadState = func(slot uint8, kind controllers.Kind, state controllers.State) {
 		if m.OnGamepadState != nil {
 			m.OnGamepadState(slot, kind, state)
@@ -299,6 +316,23 @@ func (m *Manager) HandleBusEvent(ev usb.HostEvent) {
 	}
 }
 
+// ServiceDataOnly pumps ACL HIDP traffic for an already-attached dongle
+// without discovering/initializing dongles or running blocking HCI commands.
+func (m *Manager) ServiceDataOnly() error {
+	if m == nil || m.bus == nil {
+		return errors.New("bt: nil bus host")
+	}
+	if m.sess == nil {
+		return nil
+	}
+	if err := m.sess.ServiceDataOnly(); err != nil {
+		m.tracef("bt: service_data detach err=%v", err)
+		m.detachDongle()
+		m.retryAfter = m.now().Add(dongleRetryBackoff)
+	}
+	return nil
+}
+
 // ServiceSession discovers unattached dongles from bus.Devices() (when backoff
 // permits) and pumps the active HIDP session without calling bus.Service() or
 // bus.NextEvent(). Coordinators sharing one usb.BusHost call bus.Service(),
@@ -326,6 +360,7 @@ func (m *Manager) ServiceSession() error {
 	if err := m.sess.Service(); err != nil {
 		// Isolate per-dongle pipe errors by detaching cleanly without crashing the bus,
 		// and back off before re-attaching a still-enumerated adapter.
+		m.tracef("bt: service_session detach err=%v", err)
 		m.detachDongle()
 		m.retryAfter = m.now().Add(dongleRetryBackoff)
 	}

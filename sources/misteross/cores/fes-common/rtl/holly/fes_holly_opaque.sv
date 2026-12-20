@@ -140,8 +140,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             active_tile_y <= depth_tile_y;
         end
     end
+    wire depth_lookahead = visibility && !incoming_modifier && !depth_clipped;
     holly_depth_raster depths(
-        .clk,.reset,.request(cmd_valid && need_plane && !draw),.submit(submit_triangle),
+        .clk,.reset,.request(cmd_valid && need_plane && (!draw || depth_lookahead)),
+        .lookahead(depth_lookahead),.submit(submit_triangle),
         .clipped(depth_clipped),.loaded(depth_loaded),.raw_address(depth_read_address),.raw_data(depth_read_data),
         .bypass(depth_bypass),.constant_depth,.tile_x(active_tile_x),.tile_y(active_tile_y),
         .walk_valid,.walk_ready,.walk_x,.walk_y,.walk_pair,.walk_weights,
@@ -408,20 +410,53 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             if (reset) shared_shade_owner_tex <= 0;
             else if (shared_shade_launch) shared_shade_owner_tex <= shade_request_valid;
         end
-        fes_holly_gouraud_shared shared_gouraud (
-            .clk,.reset,.cancel(1'b0),
-            .in_valid(shared_shade_request),.tex(shade_request_valid),
+        // Two shade contexts share one pair pipeline. Only the head
+        // slot may return a result to the sampler or triangle walker.
+        logic shade_rd, shade_wr;
+        logic [1:0] shade_count;
+        logic engine_ready, engine_valid, engine_zero;
+        logic [63:0] engine_color;
+        // The untextured request remains asserted for its current pixel.
+        // Permit another pending job only for independently launched texels.
+        assign shared_shade_ready = engine_ready &&
+            (shade_count == 0 || shared_shade_take ||
+             (shade_count < 2 && shared_shade_owner_tex && shade_request_valid));
+        assign shared_shade_valid = shade_count != 0 && engine_valid;
+        assign shared_shade_zero = engine_zero;
+        assign shade_response_color = engine_color;
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                shade_rd <= 0;
+                shade_wr <= 0;
+                shade_count <= 0;
+            end else begin
+                if (shared_shade_launch) shade_wr <= !shade_wr;
+                if (shared_shade_take) shade_rd <= !shade_rd;
+                case ({shared_shade_launch,shared_shade_take})
+                    2'b10: shade_count <= shade_count + 1'b1;
+                    2'b01: shade_count <= shade_count - 1'b1;
+                    default: ;
+                endcase
+            end
+        end
+        fes_holly_gouraud_shared arithmetic (
+            .clk,.reset,.cancel(1'b0),.slot_in(shade_wr),.slot_out(shade_rd),
+            .in_valid(shared_shade_launch),.tex(shade_request_valid),
             .out_take(shared_shade_take),.area(triangle_area),
             .weights(shared_weights),.channels(shared_channels),
-            .in_ready(shared_shade_ready),.out_valid(shared_shade_valid),
-            .out_zero(shared_shade_zero),.result(shade_response_color)
+            .in_ready(engine_ready),.out_valid(engine_valid),
+            .out_zero(engine_zero),.result(engine_color)
         );
         wire unused_shared_zero = &{1'b0,shared_shade_zero};
 `ifdef VERILATOR
-        logic shared_shade_pending_check;
+        wire shared_shade_pending_check = shade_count != 0;
         wire shade_consumed_check = shared_shade_take && shared_shade_valid;
-        logic [63:0] shared_shade_expected_check;
-        logic shared_shade_zero_check;
+        logic [1:0][63:0] shared_shade_expected_check;
+        logic [1:0] shared_shade_zero_check;
+        assert property (@(posedge clk) disable iff(reset) shade_count <= 2);
+        assert property (@(posedge clk) disable iff(reset)
+            shared_shade_pending_check && shared_shade_launch && !shade_consumed_check |->
+            shared_shade_owner_tex && shade_request_valid);
         function automatic logic [7:0] check_u_lane(input logic [34:0] area,
             input logic [2:0][34:0] w, input logic [2:0][7:0] c);
             logic [34:0] remainder;
@@ -441,18 +476,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             return q;
         endfunction
         always_ff @(posedge clk) begin
-            if (reset) shared_shade_pending_check<=0;
-            else begin
-                case ({shared_shade_launch,shade_consumed_check})
-                    2'b10: shared_shade_pending_check<=1;
-                    2'b01: shared_shade_pending_check<=0;
-                    default: ;
-                endcase
+            if (!reset) begin
                 if(shared_shade_launch) begin
                     logic [25:0] sum;
                     sum={2'b0,shade_request_weights[0]}+{2'b0,shade_request_weights[1]}+
                         {2'b0,shade_request_weights[2]};
-                    shared_shade_zero_check<=shade_request_valid && sum==0;
+                    shared_shade_zero_check[shade_wr]<=shade_request_valid && sum==0;
                     for(int i=0;i<8;i=i+1) begin
                         logic [33:0] product_sum;
                         logic [2:0][7:0] input_color;
@@ -461,18 +490,18 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                             input_color[vtx]=shared_channels[vtx][8*i+:8];
                             product_sum+=34'(input_color[vtx])*34'(shade_request_weights[vtx]);
                         end
-                        if(shade_request_valid) shared_shade_expected_check[8*i+:8]<=
+                        if(shade_request_valid) shared_shade_expected_check[shade_wr][8*i+:8]<=
                             sum==0 ? 8'd0 : 8'(product_sum/34'(sum));
-                        else shared_shade_expected_check[8*i+:8]<=i<4 ?
+                        else shared_shade_expected_check[shade_wr][8*i+:8]<=i<4 ?
                             check_u_lane(triangle_area,fragment_weights,input_color) : 8'd0;
                     end
                 end
                 if(shared_shade_valid) begin
                     assert(shared_shade_pending_check);
-                    assert(shared_shade_zero==shared_shade_zero_check);
-                    assert(shade_response_color==shared_shade_expected_check)
+                    assert(shared_shade_zero==shared_shade_zero_check[shade_rd]);
+                    assert(shade_response_color==shared_shade_expected_check[shade_rd])
                     else $fatal(1,"shared shade mismatch tex=%b expected=%h got=%h",
-                                  shared_shade_owner_tex,shared_shade_expected_check,shade_response_color);
+                                  shared_shade_owner_tex,shared_shade_expected_check[shade_rd],shade_response_color);
                 end
             end
         end

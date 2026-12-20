@@ -41,12 +41,14 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 		!StringMember(root, "gdi_path", &gdi, &error) ||
 		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
 		return error;
-	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+	const DreamcastLaunchFiles files{*bios, *gdi, flash ? *flash : ""};
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) ||
+		(!files.no_disc() && !Path(*gdi)) || (flash && !Path(*flash)))
 		return Invalid("invalid local Dreamcast launch request");
 	parsed->operation = Operation::load_dreamcast_core;
 	parsed->package_path = *path;
 	parsed->package_id = *id;
-	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	parsed->dreamcast = files;
 	return {};
 }
 
@@ -361,8 +363,12 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		const std::string* path = nullptr;
 		if (!StringMember(root, "path", &path, &error)) return error;
 		const auto* size = Find(root, "size");
+		const std::int64_t min_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMinBytes : FesComputerMediaMinBytes;
+		const std::int64_t max_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMaxBytes : FesComputerMediaMaxBytes;
 		if (!Path(*path) ||
-			!BoundedInteger(size, FesComputerMediaMinBytes, FesComputerMediaMaxBytes))
+			!BoundedInteger(size, min_bytes, max_bytes))
 			return Invalid("invalid media unit path or size");
 		parsed->media_path = *path;
 		parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
@@ -668,6 +674,22 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "capture_frame") {
+		const char* const fields[] = {"protocol", "operation", "source"};
+		Error e;
+		if (!HasOnly(root, fields, 3, &e)) return e;
+		parsed->capture_source = FrameCaptureSource::auto_select;
+		if (const json::Value* source = Find(root, "source")) {
+			if (source->type != json::Type::string)
+				return Invalid("capture_frame source must be auto, raw, or display");
+			if (source->string_value == "auto") parsed->capture_source = FrameCaptureSource::auto_select;
+			else if (source->string_value == "raw") parsed->capture_source = FrameCaptureSource::raw;
+			else if (source->string_value == "display") parsed->capture_source = FrameCaptureSource::display;
+			else return Invalid("capture_frame source must be auto, raw, or display");
+		}
+		parsed->operation = Operation::capture_frame;
+		return {};
+	}
 	if (operation == "dreamcast_framebuffer") {
 		const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id", "expected_generation"};
 		const std::string *instance, *package;

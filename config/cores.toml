@@ -1,0 +1,79 @@
+# Core pins (ADR 0011 D4, ADR 0013): each row pins one core repository in
+# the fes-system organization at one commit. Moving a pin is a reviewed PR;
+# it is the act that says "build and publish this commit". The nightly farm
+# rebuilds a core when its pin moves or an interface it declares moves to a
+# new major version.
+#
+# origin says what kind of repository a row pins:
+#   mister-port  a fork of a MiSTer core (ADR 0011); per-core catalog
+#                metadata lives in the fork's fes/port.toml at the pin.
+#   native       a native FES core family repository (ADR 0013,
+#                docs/native-core-repos.md). The family's cores, recipes and
+#                simulations come from the repository's fes/core.toml at the
+#                pin. A family is in-tree (config/core-recipes.toml families)
+#                or pinned here, never both: the PR that pins a family's
+#                repository deletes its in-tree copy.
+#
+# A row carries only what the farm decides. A MiSTer port:
+#
+#   [[cores]]
+#   core_id = "mister.nes"                               # mister.<name>
+#   origin = "mister-port"
+#   repo = "https://github.com/fes-system/NES_MiSTer"    # the repository
+#   commit = "<40-hex commit on the repository's fes branch>"
+#   boards = ["de25-nano"]
+#   release_scope = "held-back"                          # v1 | v2 | held-back
+#
+# A native family (its catalog rows stay in config/catalog-v2/official.toml):
+#
+#   [[cores]]
+#   family = "spectrum"
+#   origin = "native"
+#   repo = "https://github.com/fes-system/fes-spectrum"  # always fes-system/fes-<family>
+#   commit = "<40-hex commit on the repository's main branch>"
+version = 2
+
+# The Quartus settings every MiSTer port producer runs with: the DE25 MiSTer
+# shell's toolchain (Quartus Pro 26.3 for Agilex 5).
+[producer.mister-port]
+quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }
+
+[[cores]]
+core_id = "mister.template"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Template_MiSTer"
+commit = "0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.nes"
+origin = "mister-port"
+repo = "https://github.com/fes-system/NES_MiSTer"
+commit = "39dbc763cff1681581b362ae82d66a59d9d82afe"
+boards = ["de25-nano"]
+release_scope = "v2"
+
+[[cores]]
+core_id = "mister.snes"
+origin = "mister-port"
+repo = "https://github.com/fes-system/SNES_MiSTer"
+commit = "9710f1a6776158473f737e359965a8de924a30a7"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.gba"
+origin = "mister-port"
+repo = "https://github.com/fes-system/GBA_MiSTer"
+commit = "fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.neogeo"
+origin = "mister-port"
+repo = "https://github.com/fes-system/NeoGeo_MiSTer"
+commit = "c01abd94886723c5b473e692d0b4a7582bb30d44"
+boards = ["de25-nano"]
+release_scope = "v2"

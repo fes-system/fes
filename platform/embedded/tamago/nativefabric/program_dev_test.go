@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -110,7 +113,9 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 
 	httpCli := &http.Client{Transport: ep}
 	baseURL, _ := url.Parse("http://native.invalid")
-	client := targetclient.NewClient(baseURL, cfg.Token, httpCli)
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "test@host", "dev-parity")
+	defer func() { _ = lease.Close(context.Background()) }()
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
 
 	// 1. Console logs endpoint over HTTP.
 	logReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://native.invalid/v1/logs?since=0", nil)
@@ -159,6 +164,7 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 	insReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/insert-media", bytes.NewReader(tapeData))
 	insReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	insReq.Header.Set("Content-Type", "application/octet-stream")
+	insReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	unitBind.SetHeaders(insReq.Header)
 	insResp, err := httpCli.Do(insReq)
 	if err != nil {
@@ -180,6 +186,7 @@ func TestControllableTargetServiceDevAPIParityAndLogs(t *testing.T) {
 
 	ejReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/eject-media", nil)
 	ejReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	ejReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
 	unitBind.SetHeaders(ejReq.Header)
 	ejResp, err := httpCli.Do(ejReq)
 	if err != nil || ejResp.StatusCode != http.StatusOK {
@@ -585,10 +592,14 @@ func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
 		t.Fatalf("expected disk A to stay frozen until MediaBegin without ResumeMedia: atBegin=%t frozen=%t resumes=%d->%d",
 			pcxtPort.mediaUnits[0].frozenAtBegin, pcxtPort.mediaUnits[0].frozen, resumesBeforeInsert, pcxtPort.mediaUnits[0].resumeCount)
 	}
-	keyA := r.f.s.state.mediaSaveKey(id, 0, floppyASum)
-	savedA := fsWrap.MapFS["FES/SAVES/"+keyA+".BIN"]
-	if savedA == nil || len(savedA.Data) != len(floppyA) || savedA.Data[0] != 0x99 {
-		t.Fatalf("expected InsertMedia to persist dirty disk A before replacing unit 0, savedA=%v", savedA != nil)
+	savedA, _, presentA, recErr := r.f.s.state.store.LoadMediaRecord(ctx, protocol.MediaRecordIdentity{
+		CoreID:      id.CoreID,
+		GameID:      "pcxt-lib",
+		BaseMediaID: floppyASum,
+		Unit:        0,
+	}, packagestore.LayoutPcxtFloppy)
+	if recErr != nil || !presentA || len(savedA) != len(floppyA) || savedA[0] != 0x99 {
+		t.Fatalf("expected InsertMedia to persist dirty disk A canonically before replacing unit 0, present=%t err=%v", presentA, recErr)
 	}
 
 	// Recoverable SwapMedia argument error must resume the frozen persistent unit
@@ -632,4 +643,178 @@ func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
 	if savedB == nil || len(savedB.Data) != len(floppyB) || savedB.Data[0] != 0xa5 {
 		t.Fatalf("expected EjectMedia unit 0 save to match standalone saved disk B, savedB=%v", savedB != nil)
 	}
+}
+
+func TestLoadUploadedDevCoreStoppableViaHostClient(t *testing.T) {
+	ctx, r, target, _, _, pcxtPkg, pcxtROM, _ := setupDevPcxtPersistenceHarness(t)
+
+	romIn, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: pcxtPkg,
+		ROM:     pcxtROM,
+	})
+	if err != nil {
+		t.Fatalf("WriteROMInput: %v", err)
+	}
+
+	stLoad, apiErr := target.LoadCore(ctx, int64(len(romIn)), bytes.NewReader(romIn))
+	if apiErr != nil || stLoad.State != protocol.StateActive {
+		t.Fatalf("LoadCore = %+v err=%v", stLoad, apiErr)
+	}
+	if got := target.backend.PlayingGameID(); got != "" {
+		t.Fatalf("PlayingGameID() = %q, want empty for dev upload", got)
+	}
+	if got, _ := target.backend.cached()["game_id"].(string); got != "" {
+		t.Fatalf("cached game_id = %q, want empty for dev upload", got)
+	}
+
+	hc := hostclient.NewClient("http://native.invalid", &http.Client{Transport: target.backend})
+	sess, err := hc.Session(ctx)
+	if err != nil || sess.State != "active" || sess.GameID != "" || sess.CorePackage == nil {
+		t.Fatalf("Session() = %+v err=%v", sess, err)
+	}
+	res, err := hc.StopExpectedStamped(ctx, sess, hostclient.ClientStamp{})
+	if err != nil || res.ErrorCode != "" || res.State != "idle" {
+		t.Fatalf("StopExpectedStamped() = %+v err=%v", res, err)
+	}
+	if st := r.f.s.Status().State; st != ProgramReady {
+		t.Fatalf("service state after StopExpectedStamped = %v, want ProgramReady", st)
+	}
+}
+
+func TestProgramBackendLockOperationWaitsForInputPoll(t *testing.T) {
+	// (a) lockOperation waits for active input polling and respects cancellation.
+	_, b, _ := backendFixture(t)
+	unlockPoll, ok := b.tryLockPoll()
+	if !ok {
+		t.Fatal("tryLockPoll() failed on idle backend")
+	}
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- b.lockOperation(context.Background())
+	}()
+	select {
+	case err := <-waitDone:
+		unlockPoll()
+		t.Fatalf("lockOperation returned early while poll held lock: %v", err)
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	cctx, ccancel := context.WithCancel(context.Background())
+	cancelDone := make(chan error, 1)
+	go func() {
+		cancelDone <- b.lockOperation(cctx)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	ccancel()
+	if err := <-cancelDone; !errors.Is(err, context.Canceled) {
+		unlockPoll()
+		t.Fatalf("canceled lockOperation = %v, want context.Canceled", err)
+	}
+
+	unlockPoll()
+	if err := <-waitDone; err != nil {
+		t.Fatalf("lockOperation after poll unlock = %v", err)
+	}
+	b.operation.Unlock()
+
+	// (b) Real non-poll operation lock still returns ErrProgramBusy immediately.
+	b.operation.Lock()
+	if err := b.lockOperation(context.Background()); !errors.Is(err, ErrProgramBusy) {
+		b.operation.Unlock()
+		t.Fatalf("lockOperation under direct operation lock = %v, want ErrProgramBusy", err)
+	}
+	b.operation.Unlock()
+
+	// (c) Tight input-poll loop under GOMAXPROCS(1) must not starve Stop/lockOperation.
+	prevProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prevProcs)
+
+	stopLoop := make(chan struct{})
+	started := make(chan struct{})
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		var once sync.Once
+		for {
+			select {
+			case <-stopLoop:
+				return
+			default:
+			}
+			unlock, locked := b.tryLockPoll()
+			if locked {
+				once.Do(func() { close(started) })
+				runtime.Gosched()
+				unlock()
+			} else {
+				runtime.Gosched()
+			}
+		}
+	}()
+	<-started
+
+	req, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/stop", nil)
+	resp, err := b.RoundTrip(req)
+	close(stopLoop)
+	<-loopDone
+	if err != nil {
+		t.Fatalf("RoundTrip(/api/v1/session/stop) under tight poll = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("RoundTrip(/api/v1/session/stop) status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestDE25RuntimeCapabilities(t *testing.T) {
+	noPR := DE25RuntimeCapabilities(false)
+	withPR := DE25RuntimeCapabilities(true)
+	if noPR.Platform != "de25_nano" || withPR.Platform != "de25_nano" {
+		t.Fatalf("unexpected platform: noPR=%q withPR=%q", noPR.Platform, withPR.Platform)
+	}
+	if len(withPR.ProgrammingProfiles) != len(noPR.ProgrammingProfiles)+1 {
+		t.Fatalf("PR shell profile delta mismatch: noPR=%v withPR=%v", noPR.ProgrammingProfiles, withPR.ProgrammingProfiles)
+	}
+	if len(noPR.ABIs) == 0 || len(noPR.ABIs[0].Interfaces) == 0 {
+		t.Fatalf("expected non-empty ABIs and interfaces: %+v", noPR.ABIs)
+	}
+}
+
+func TestProgramTargetPartsRoutes(t *testing.T) {
+	ctx := context.Background()
+	f, _, _ := newSharedMenuFixture(t)
+	backend, err := NewProgramBackend(f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: f.s, owner: f.s.Status().Owner, bootID: testProgramBootID},
+		backend:       backend,
+	}
+
+	// Malformed archive -> CodeInvalidArchive on all three endpoints.
+	bad := []byte("not-a-parts-bundle")
+	if _, apiErr := target.InspectPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
+		t.Fatalf("InspectPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
+	}
+	if _, apiErr := target.LoadPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
+		t.Fatalf("LoadPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
+	}
+	if _, apiErr := target.LoadLibraryPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad), strings.Repeat("a", 64)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
+		t.Fatalf("LoadLibraryPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
+	}
+
+	// Zero/oversized body -> CodeInvalidArchive.
+	if _, apiErr := target.InspectPartsCore(ctx, 0, bytes.NewReader(nil)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
+		t.Fatalf("InspectPartsCore size=0 = %+v, want INVALID_ARCHIVE", apiErr)
+	}
+
+	// Non-idle / locked backend -> CodeBusy on mutating parts routes.
+	backend.operation.Lock()
+	if _, apiErr := target.LoadPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		backend.operation.Unlock()
+		t.Fatalf("LoadPartsCore locked = %+v, want BUSY", apiErr)
+	}
+	backend.operation.Unlock()
 }

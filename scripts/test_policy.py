@@ -57,8 +57,38 @@ NATIVE_COMPUTER_CONTRACT_INPUTS = frozenset({
 DE25_COMBINED_PROOF_TREES = (
     # (directory, patterns, recursive)
     ('sources/misteross/boards/de25nano/link-proof/zx81-computer', ('*.cpp', '*.hpp'), False),
-    ('sources/libmister-runtime/src/native', ('*.hpp',), True),
     ('sources/misteross/boards/de25nano/zx81-hps/cosim', ('*.hpp',), False),
+)
+# The runtime headers the proof's client actually compiles: the include
+# closure of client.cpp, de25_computer.cpp and de25_pr_control.cpp. This used
+# to be every *.hpp under src/native, so a new MegaCD, PCE CD or pc386 header
+# made the ZX81 receipt stale and failed unrelated pull requests.
+# boards/de25nano/link-proof/build_test.py compares this list with the
+# compiler's own dependency output, so it cannot drift from what is built.
+DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
+    'sources/libmister-runtime/src/native/artifacts.hpp',
+    'sources/libmister-runtime/src/native/ata_disk.hpp',
+    'sources/libmister-runtime/src/native/atapi_cd.hpp',
+    'sources/libmister-runtime/src/native/atapi_cd_service.hpp',
+    'sources/libmister-runtime/src/native/atari_st_geometry.hpp',
+    'sources/libmister-runtime/src/native/core_driver.hpp',
+    'sources/libmister-runtime/src/native/de25_computer.hpp',
+    'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.hpp',
+    'sources/libmister-runtime/src/native/de25_pr_control.hpp',
+    'sources/libmister-runtime/src/native/features.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_computer.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_de25_ata_paged.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_de25_computer.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_de25_pr_control.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_pc386_mpu401.hpp',
+    'sources/libmister-runtime/src/native/hardware.hpp',
+    'sources/libmister-runtime/src/native/idle_recipe.hpp',
+    'sources/libmister-runtime/src/native/linux/menu_window.hpp',
+    'sources/libmister-runtime/src/native/linux/mmio.hpp',
+    'sources/libmister-runtime/src/native/media_data.hpp',
+    'sources/libmister-runtime/src/native/mpu401.hpp',
+    'sources/libmister-runtime/src/native/mpu401_service.hpp',
+    'sources/libmister-runtime/src/native/platform.hpp',
 )
 DE25_COMBINED_PROOF_FILES = (
     'sources/misteross/boards/de25nano/link-proof/zx81-computer/sim_top.v',
@@ -67,7 +97,7 @@ DE25_COMBINED_PROOF_FILES = (
     'sources/libmister-runtime/src/native/de25_computer.cpp',
     'sources/libmister-runtime/src/native/de25_pr_control.cpp',
     'sources/misteross/boards/de25nano/zx81-hps/client_proof.py',
-)
+) + DE25_COMBINED_PROOF_RUNTIME_HEADERS
 
 
 def de25_combined_proof_paths(root):
@@ -117,7 +147,7 @@ VIDEO_FILES = frozenset({
     'scripts/recipes.py', 'scripts/bundle.py',
     'scripts/artifact_cache.py', 'scripts/inputs.py', 'scripts/build.py',
     'scripts/native_dev.py', 'scripts/environment.py',
-    'config/core-recipes.toml', 'config/ports.toml', 'scripts/ports.py',
+    'config/core-recipes.toml', 'config/cores.toml', 'scripts/cores.py',
     'tests/test_factory_video_parts.py',
     'tests/test_factory_video_publication.py',
 })

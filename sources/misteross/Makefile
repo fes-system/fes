@@ -103,6 +103,7 @@ help:
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
+		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -306,6 +307,17 @@ sim-fes-de25-x87:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
 
+# The DE25 combined client proof against the runtime's DE25 computer and PR
+# control code, native client only. Pull requests that change its runtime
+# inputs run this for real; the nightly checks the committed native+AArch64
+# receipt (tests/fixtures/de25-combined-proof.json).
+.PHONY: sim-fes-de25-combined
+sim-fes-de25-combined:
+	$(require_local_sim)
+	rm -rf build/sim/de25-combined-native
+	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
+		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
+
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
 	$(require_local_sim)
@@ -396,7 +408,7 @@ sim-fes-zx81-bus:
 		-Icores/fes-zx81/rtl -Icores/fes-zx81/expansions \
 		--Mdir "$(CURDIR)/build/sim/fes-zx81-bus-$$name" \
 		cores/fes-zx81/sim/expansion_bus_harness.v \
-		cores/fes-zx81/expansions/$$cart.v cores/fes-zx81/expansions/zonx_ay.v \
+		cores/fes-zx81/expansions/$$cart.v cores/fes-common/rtl/ay/zonx_ay.v \
 		experiments/901_plugged_base/sim/mistral_ff_model.v \
 		cores/fes-zx81/rtl/zx81_expansion_socket.v cores/fes-zx81/rtl/zx81_dpram.v \
 		cores/fes-zx81/rtl/zx81_ram_pack.v \
@@ -1230,84 +1242,9 @@ FES_Z80_NMOS_RTL := cores/fes-common/rtl/z80/fes_z80_alu.sv \
 	cores/fes-common/rtl/z80/fes_z80_engine.sv cores/fes-common/rtl/z80/fes_z80_bus.sv \
 	cores/fes-common/rtl/z80/fes_z80_nmos.sv
 
-SPECTRUM_DIAGNOSTIC := build/diagnostics/fes-spectrum
-SPECTRUM_VERILATOR_FLAGS := -Wall -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHEXPAND \
-	-Wno-WIDTHTRUNC -Wno-CASEX -Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM \
-	-Wno-CASEINCOMPLETE -Wno-CASEOVERLAP -Wno-SYNCASYNCNET -Wno-UNOPTFLAT \
-	-Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-	-Icores/fes-spectrum/rtl -Icores/fes-common/generated -Icores/fes-common/rtl
-SPECTRUM_RTL := cores/fes-spectrum/rtl/spectrum_machine.sv cores/fes-spectrum/rtl/spectrum_ula.sv \
-	cores/fes-spectrum/rtl/spectrum_contention.sv cores/fes-spectrum/rtl/spectrum_ram.v \
-	cores/fes-spectrum/rtl/spectrum_rom.v cores/fes-spectrum/rtl/spectrum_video.v \
-	cores/fes-spectrum/rtl/spectrum_tape.v cores/fes-spectrum/rtl/spectrum_snapshot.v \
-	cores/fes-spectrum/rtl/spectrum_beta.sv cores/fes-spectrum/rtl/spectrum_fdd.sv \
-	cores/fes-spectrum/rtl/spectrum_upd765.sv \
-	cores/fes-spectrum/rtl/spectrum_keyboard.v \
-	cores/fes-spectrum/rtl/spectrum_audio.v cores/fes-spectrum/rtl/spectrum_slot_sockets.v \
-	cores/fes-zx81/expansions/zonx_ay.v $(FES_Z80_NMOS_RTL)
-SPECTRUM_PLANE_RTL := cores/fes-common/rtl/fes_display_cdc.v cores/fes-common/rtl/fes_display_plane.v \
-	cores/fes-menu/rtl/fes_menu_control.v cores/fes-menu/rtl/fes_menu_video.v \
-	cores/fes-menu/rtl/fes_menu_reader.v cores/fes-common/rtl/fes_hps_ddr.v \
-	cores/fes-common/rtl/fes_hps_ddr_guard.v cores/fes-common/rtl/fes_media_ddr.v \
-	cores/fes-common/sim/hps_ddr_media_model.v
-
-.PHONY: spectrum-diagnostic sim-fes-spectrum sim-fes-spectrum-machine sim-fes-spectrum-board sim-fes-spectrum-tape
-.PHONY: sim-fes-spectrum-contention sim-fes-spectrum-rom sim-fes-spectrum-keyboard
-spectrum-diagnostic:
-	@mkdir -p $(SPECTRUM_DIAGNOSTIC)
-	$(PYTHON) cores/fes-spectrum/diagnostic/firmware.py --output-dir $(SPECTRUM_DIAGNOSTIC)
-
-sim-fes-spectrum: sim-fes-spectrum-machine sim-fes-spectrum-board sim-fes-spectrum-tape sim-fes-spectrum-keyboard
-
-# HID keys, Shift and the punctuation keys' SYMBOL SHIFT chords to the matrix.
-sim-fes-spectrum-keyboard:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-spectrum-keyboard
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_keyboard $(SPECTRUM_VERILATOR_FLAGS) \
-		-GSTABLE_CYCLES=20 --Mdir "$(CURDIR)/build/sim/fes-spectrum-keyboard" \
-		cores/fes-spectrum/rtl/spectrum_keyboard.v "$(CURDIR)/cores/fes-spectrum/sim/keyboard_tb.cpp"
-	@build/sim/fes-spectrum-keyboard/Vspectrum_keyboard
-
-sim-fes-spectrum-rom:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_spectrum_rom.py --verilator "$(VERILATOR)" --mem-sim "$(ROM_MEM_SIM)"
-
-# Every model's machine with the open diagnostic firmware.
-sim-fes-spectrum-machine:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_spectrum.py --verilator "$(VERILATOR)"
-
-# Fuse's per-instruction contention points; fetches the pinned fixtures.
-sim-fes-spectrum-contention:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_spectrum.py --verilator "$(VERILATOR)" --model 48 --download
-
-# The PZX deck against a reference expansion; the 48K build also stops at
-# STOP blocks flagged 48K-only.
-sim-fes-spectrum-tape:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-spectrum-tape build/sim/fes-spectrum-tape-48k
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_tape -Wall \
-		--Mdir "$(CURDIR)/build/sim/fes-spectrum-tape" \
-		cores/fes-spectrum/rtl/spectrum_tape.v \
-		"$(CURDIR)/cores/fes-spectrum/sim/tape_tb.cpp"
-	@build/sim/fes-spectrum-tape/Vspectrum_tape
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_tape -Wall -GIS_48K=1\'b1 \
-		-CFLAGS -DTAPE_IS_48K=1 --Mdir "$(CURDIR)/build/sim/fes-spectrum-tape-48k" \
-		cores/fes-spectrum/rtl/spectrum_tape.v \
-		"$(CURDIR)/cores/fes-spectrum/sim/tape_tb.cpp"
-	@build/sim/fes-spectrum-tape-48k/Vspectrum_tape
-
-sim-fes-spectrum-board: spectrum-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-spectrum-board
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module top $(SPECTRUM_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-spectrum-board" \
-		cores/fes-spectrum/sim/board_models.v cores/fes-spectrum/rtl/top.v $(SPECTRUM_RTL) \
-		$(SPECTRUM_PLANE_RTL) cores/fes-common/rtl/fes_computer_mailbox.v \
-		cores/fes-common/rtl/fes_audio_output.v cores/fes-common/rtl/fes_audio_i2s.v \
-		"$(CURDIR)/cores/fes-spectrum/sim/board_tb.cpp"
-	@build/sim/fes-spectrum-board/Vtop
+# Native core families' targets (ADR 0013): in-tree or assembled by
+# scripts/native_core.py from a family repository's fes/core.mk.
+include $(sort $(wildcard cores/*/core.mk))
 
 C64_SID_AUDIO_SOURCES := cores/fes-c64/rtl/c64_sid_8580_lookup.sv cores/fes-c64/rtl/c64_sid_8580_audio.sv cores/fes-c64/rtl/c64_sid_svf.sv cores/fes-c64/rtl/c64_sid_filter_rom.sv cores/fes-c64/rtl/c64_sid_filter_table.sv cores/fes-c64/rtl/c64_sid_vcr_shared.sv cores/fes-c64/rtl/c64_sid_integrator.sv cores/fes-c64/rtl/c64_sid_filter.sv cores/fes-c64/rtl/c64_sid_output_filter.sv cores/fes-c64/rtl/c64_sid_dac.sv cores/fes-c64/rtl/c64_sid_audio.sv
 C64_DIAGNOSTIC := build/diagnostics/fes-c64
@@ -1915,19 +1852,6 @@ build-fes-c64:
 build-fes-c64-ntsc:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)" --model ntsc$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: build-fes-spectrum build-fes-spectrum128 build-fes-spectrum-plus3 build-fes-pentagon
-build-fes-spectrum:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_spectrum_oss.py --root "$(CURDIR)" --model 48$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-spectrum128:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_spectrum_oss.py --root "$(CURDIR)" --model 128$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-spectrum-plus3:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_spectrum_oss.py --root "$(CURDIR)" --model plus3$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-pentagon:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_spectrum_oss.py --root "$(CURDIR)" --model pentagon$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
 .PHONY: sms-diagnostic
 sms-diagnostic:
 	@mkdir -p build/diagnostics/fes-sms
@@ -2131,11 +2055,6 @@ toolchain-fes-c64:
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
-toolchain-fes-spectrum:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-spectrum/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-spectrum") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
 toolchain-fes-sms:
 	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-sms/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-sms") \
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
@@ -2325,7 +2244,7 @@ ST_CPU_FLAGS := -Wno-WIDTH -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN -Wno-INITIALDLY \
 	--no-assert-case
 ST_IO_RTL := $(ST_CORE)/rtl/st_io.sv $(ST_CORE)/rtl/st_mfp.sv \
 	$(ST_CORE)/rtl/st_acia.sv $(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv \
-	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-zx81/expansions/zonx_ay.v
+	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-common/rtl/ay/zonx_ay.v
 
 .PHONY: atari-st-sources atari-st-diagnostic sim-fes-atari-st sim-fes-atari-st-machine sim-fes-atari-st-video
 atari-st-sources:
@@ -2369,7 +2288,7 @@ sim-fes-atari-st-input-audio:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_input_audio_sim_top -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-input-audio" \
 		$(ST_CORE)/sim/st_input_audio_sim_top.sv $(ST_CORE)/rtl/st_acia.sv \
-		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/input_audio_tb.cpp" -CFLAGS '-std=c++17'
 	@build/sim/fes-atari-st-input-audio/Vst_input_audio_sim_top
 
@@ -2638,7 +2557,7 @@ sim-fes-atari-st-ym-counter:
 	@mkdir -p build/sim/fes-atari-st-ym-counter
 	@$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_ym_counter_sim_top -Wall -Wno-UNUSEDSIGNAL \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-ym-counter" \
-		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-zx81/expansions/zonx_ay.v \
+		$(ST_CORE)/sim/st_ym_counter_sim_top.sv cores/fes-common/rtl/ay/zonx_ay.v \
 		"$(CURDIR)/$(ST_CORE)/sim/ym_counter_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-ym-counter/Vst_ym_counter_sim_top
 
@@ -3076,8 +2995,8 @@ pc286-test-rom:
 	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	mcopy -o -i $(PC286_FLOPPY) ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
 
-.PHONY: sim-fes-pc286-memory
-sim-fes-pc286-memory:
+.PHONY: sim-fes-pc286-memory sim-fes-pc286-memory-path
+sim-fes-pc286-memory: sim-fes-pc286-memory-path
 	mkdir -p $(PC286_NATIVE_BUILD)/memory
 	$(VERILATOR) --cc --exe --build -Wall --top-module pc286_memory \
 		--Mdir $(PC286_NATIVE_BUILD)/memory $(VERILATOR_WAIVERS) \
@@ -3085,6 +3004,18 @@ sim-fes-pc286-memory:
 		$(abspath $(PC286)/sim/memory_tb.cpp)
 	printf '@0000 1234\n@0800 abcd\n@17ff 0\n' >$(PC286_NATIVE_BUILD)/memory/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory && ./Vpc286_memory
+
+sim-fes-pc286-memory-path:
+	mkdir -p $(PC286_NATIVE_BUILD)/memory-path
+	$(VERILATOR) --cc --exe --build -Wall --top-module pc286_memory_path_tb \
+		--Mdir $(PC286_NATIVE_BUILD)/memory-path $(VERILATOR_WAIVERS) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt \
+		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
+		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286_AT)/rtl/pc386_rom.sv \
+		$(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv $(PC286)/rtl/pc286_memory.sv \
+		$(PC286)/sim/pc286_memory_path_tb.sv $(abspath $(PC286)/sim/pc286_memory_path_tb.cpp)
+	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
+	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
 sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
@@ -3323,7 +3254,7 @@ sim-fes-pc386-boot:
 sim-fes-pc386-fesenv:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' \
-		--expect 'BLASTER=A220 I7 D1 T3' --limit-seconds 10 --download --verilator "$(VERILATOR)"
+		--expect 'BLASTER=A220 I7 D1 H5 T6' --limit-seconds 10 --download --verilator "$(VERILATOR)"
 
 sim-fes-pc386-mem:
 	$(require_local_sim)
@@ -3398,7 +3329,7 @@ sim-fes-c64-session:
 # PR-tier smoke simulations (scripts/ci_simulations.py SMOKE_TARGETS): each
 # proves boot or a few frames in a couple of minutes on a CI runner. The full
 # targets above run in the nightly/manual regression; pushes use smoke.
-.PHONY: sim-fes-zx81-smoke sim-fes-c64-smoke sim-fes-atari-st-smoke sim-fes-spectrum-smoke sim-fes-pcxt-smoke
+.PHONY: sim-fes-zx81-smoke sim-fes-c64-smoke sim-fes-atari-st-smoke sim-fes-pcxt-smoke
 # The ZX81 diagnostic needs no ROM; the BASIC benches run when FES_ZX81_ROM is set.
 sim-fes-zx81-smoke: sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-variants
 
@@ -3413,10 +3344,6 @@ sim-fes-c64-smoke: c64-diagnostic sim-fes-c64-paln-timing sim-fes-c64-paln-displ
 		--model build/sim/fes-c64-machine/Vc64_sim_top --diagnostic-dir $(C64_DIAGNOSTIC)
 
 sim-fes-atari-st-smoke: sim-fes-atari-st-machine
-
-sim-fes-spectrum-smoke: sim-fes-spectrum-keyboard
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_spectrum.py --verilator "$(VERILATOR)" --model 48 --smoke
 
 sim-fes-pcxt-smoke:
 	$(require_local_sim)

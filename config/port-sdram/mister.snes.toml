@@ -1,0 +1,9 @@
+# SNES (fes-system/SNES_MiSTer, branch fes), built as mister.snes. rtl/sdram.sv
+# is upstream's controller at CAS latency 2. It puts READ on the pins at the
+# clk_mem edge after state[0] holds the CAS, and takes the word into rbuf at
+# the edge where state[3] holds RD, so the word kept is the one registered 3
+# clocks after READ's edge. clk_mem is the PLL's outclk_0.
+version = 1
+cas_latency = 2
+read_clock = 3
+controller_clock = 0

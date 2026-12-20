@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@ constexpr unsigned CpuHdmiScaler::kMaxSourceWidth;
 constexpr unsigned CpuHdmiScaler::kMaxSourceHeight;
 constexpr unsigned CpuHdmiScaler::kCaptureStrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureRgb565StrideWords;
+constexpr unsigned CpuHdmiScaler::kCaptureBgr888StrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureIndex8StrideWords;
 constexpr std::size_t CpuHdmiScaler::kCapturePaletteByteOffset;
 constexpr std::size_t CpuHdmiScaler::kCapturePaletteWordOffset;
@@ -59,6 +61,7 @@ constexpr std::size_t kCaptureTrailerOffset = kCaptureSlotBytes - 64u;
 constexpr std::uint64_t kCaptureWindowOffset = 0x00A00000u;
 constexpr std::uint32_t kCaptureMagic = 0x31435646u;       // FVC1 (BGRX8888)
 constexpr std::uint32_t kCaptureMagicRgb565 = 0x36355646u; // FV56 (RGB565)
+constexpr std::uint32_t kCaptureMagicBgr888 = 0x34325646u; // FV24 (packed BGR888)
 constexpr std::uint32_t kCaptureMagicIndex8 = 0x31495646u; // FVI1 (INDEX8 + 1 KiB palette)
 constexpr std::size_t kProgressLoWord = 6;             // TRAILER + 3
 constexpr std::size_t kProgressHiWord = 7;
@@ -243,6 +246,9 @@ bool CaptureFormatFromMagic(std::uint32_t magic, CpuHdmiCaptureFormat* out)
 	case kCaptureMagicRgb565:
 		if (out) *out = CpuHdmiCaptureFormat::rgb565;
 		return true;
+	case kCaptureMagicBgr888:
+		if (out) *out = CpuHdmiCaptureFormat::bgr888;
+		return true;
 	case kCaptureMagicIndex8:
 		if (out) *out = CpuHdmiCaptureFormat::index8;
 		return true;
@@ -269,6 +275,7 @@ unsigned CaptureStrideWordsForFormat(CpuHdmiCaptureFormat format)
 	switch (format) {
 	case CpuHdmiCaptureFormat::index8: return CpuHdmiScaler::kCaptureIndex8StrideWords;
 	case CpuHdmiCaptureFormat::rgb565: return CpuHdmiScaler::kCaptureRgb565StrideWords;
+	case CpuHdmiCaptureFormat::bgr888: return CpuHdmiScaler::kCaptureBgr888StrideWords;
 	case CpuHdmiCaptureFormat::bgrx8888:
 	default: return CpuHdmiScaler::kCaptureStrideWords;
 	}
@@ -279,7 +286,7 @@ void LoadCapturePalette(const volatile std::uint32_t* slot, std::uint32_t out[25
 	LoadCaptureRow(slot + CpuHdmiScaler::kCapturePaletteWordOffset, out, 256u);
 }
 
-struct CapturedFrame {
+struct CapturedFrameMeta {
 	unsigned slot_index = 0;
 	std::uint32_t sequence = 0;
 	unsigned width = 0;
@@ -289,10 +296,21 @@ struct CapturedFrame {
 	CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888;
 };
 
-bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
-	std::uint32_t last_presented, CapturedFrame* out)
+const char* CaptureFormatName(CpuHdmiCaptureFormat format)
 {
-	CapturedFrame newest;
+	switch (format) {
+	case CpuHdmiCaptureFormat::index8: return "fvi1";
+	case CpuHdmiCaptureFormat::rgb565: return "fv56";
+	case CpuHdmiCaptureFormat::bgr888: return "fv24";
+	case CpuHdmiCaptureFormat::bgrx8888:
+	default: return "fvc1";
+	}
+}
+
+bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
+	std::uint32_t last_presented, CapturedFrameMeta* out)
+{
+	CapturedFrameMeta newest;
 	bool found = false;
 	for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
 		const volatile std::uint32_t* trailer = mapping.capture_trailers[i];
@@ -317,9 +335,9 @@ bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
 }
 
 bool ChooseStripeCandidate(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
-	std::uint32_t last_presented, bool* seen_hw_progress, CapturedFrame* out)
+	std::uint32_t last_presented, bool* seen_hw_progress, CapturedFrameMeta* out)
 {
-	CapturedFrame best;
+	CapturedFrameMeta best;
 	bool found = false;
 	// First check committed frames so completed frames are never lost if a new write starts.
 	if (ChooseNewestFrame(mapping, initial, last_presented, &best)) found = true;
@@ -923,6 +941,22 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 				src_row_[x] = palette[idx_bytes[x]];
 		} else {
 			std::memset(src_row_, 0, static_cast<std::size_t>(src_w) * sizeof(std::uint32_t));
+		}
+		linear_row = src_row_;
+	} else if (format == CpuHdmiCaptureFormat::bgr888) {
+		LoadCaptureRow(row, compact_row_, (src_w * 3u + 3u) / 4u);
+		const auto* bytes = reinterpret_cast<const std::uint8_t*>(compact_row_);
+		unsigned x = 0;
+#if defined(__aarch64__)
+		for (; x + 16 <= src_w; x += 16) {
+			const uint8x16x3_t bgr = vld3q_u8(bytes + x * 3u);
+			const uint8x16x4_t bgrx{{bgr.val[0], bgr.val[1], bgr.val[2], vdupq_n_u8(0)}};
+			vst4q_u8(reinterpret_cast<std::uint8_t*>(src_row_ + x), bgrx);
+		}
+#endif
+		for (; x < src_w; ++x) {
+			const auto* p = bytes + x * 3u;
+			src_row_[x] = (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[1]) << 8) | p[0];
 		}
 		linear_row = src_row_;
 	} else if (format == CpuHdmiCaptureFormat::rgb565) {
@@ -1798,11 +1832,65 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 			owned = std::move(backend_);
 			status_.state = "failed";
 			status_.error = "failed to spawn CPU HDMI worker thread";
+			if (screenshot_) {
+				screenshot_->set_value({{ErrorCode::io_failed, status_.error, "capture"}, {}});
+				screenshot_.reset();
+			}
+			auto fail_waiters = [&](std::vector<std::promise<CapturedFrame>>& waiters) {
+				for (auto& w : waiters) {
+					CapturedFrame failed;
+					failed.error = {ErrorCode::io_failed, status_.error, "capture"};
+					w.set_value(std::move(failed));
+				}
+				waiters.clear();
+			};
+			fail_waiters(raw_waiters_);
+			fail_waiters(display_waiters_);
+			fail_waiters(auto_waiters_);
 			*result = status_;
 		}
 		if (owned) owned->Close();
 		TeardownOverlayStorage();
 		return {ErrorCode::io_failed, "failed to spawn CPU HDMI worker thread", "menu"};
+	}
+	return {};
+}
+
+Error CpuHdmiWorker::QueuePresentedFrame(std::future<DreamcastFrame>* result)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!running_.load(std::memory_order_acquire) || stop_requested_.load(std::memory_order_acquire))
+		return {ErrorCode::io_failed, "CPU HDMI presenter is unavailable", "capture"};
+	if (screenshot_)
+		return {ErrorCode::busy, "CPU HDMI screenshot is pending", "capture"};
+	screenshot_ = std::make_unique<std::promise<DreamcastFrame>>();
+	*result = screenshot_->get_future();
+	return {};
+}
+
+Error CpuHdmiWorker::QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result)
+{
+	if (!result)
+		return {ErrorCode::invalid_request, "missing frame capture output", "capture"};
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!running_.load(std::memory_order_acquire) || stop_requested_.load(std::memory_order_acquire))
+		return {ErrorCode::io_failed, "CPU HDMI presenter is unavailable", "capture"};
+	constexpr std::size_t kMaxQueuedWaiters = 16u;
+	if (raw_waiters_.size() + display_waiters_.size() + auto_waiters_.size() >= kMaxQueuedWaiters)
+		return {ErrorCode::busy, "too many concurrent frame capture requests", "capture"};
+	std::promise<CapturedFrame> promise;
+	*result = promise.get_future();
+	switch (source) {
+	case FrameCaptureSource::raw:
+		raw_waiters_.push_back(std::move(promise));
+		break;
+	case FrameCaptureSource::display:
+		display_waiters_.push_back(std::move(promise));
+		break;
+	case FrameCaptureSource::auto_select:
+	default:
+		auto_waiters_.push_back(std::move(promise));
+		break;
 	}
 	return {};
 }
@@ -1824,6 +1912,148 @@ CpuHdmiStatus CpuHdmiWorker::Stop()
 }
 
 namespace {
+
+std::string PresentedFramePpm(const std::uint32_t* pixels, bool cropped)
+{
+	constexpr auto width = CpuHdmiScaler::kOutWidth;
+	constexpr auto height = CpuHdmiScaler::kOutHeight;
+	const auto stride = cropped ? CpuHdmiScaler::kPictureWidth : width;
+	const auto left = cropped ? CpuHdmiScaler::kPictureLeft : 0u;
+	std::string ppm = "P6\n" + std::to_string(width) + " " + std::to_string(height) + "\n255\n";
+	const auto header = ppm.size();
+	alignas(64) std::uint32_t row[width];
+	ppm.resize(header + width * height * 3u);
+	for (unsigned y = 0; y < height; ++y) {
+		auto* dst = &ppm[header + (y * width + left) * 3u];
+		LoadCaptureRow(pixels + y * stride, row, stride);
+		for (unsigned x = 0; x < stride; ++x) {
+			const auto pixel = row[x];
+			*dst++ = static_cast<char>(pixel >> 16);
+			*dst++ = static_cast<char>(pixel >> 8);
+			*dst++ = static_cast<char>(pixel);
+		}
+	}
+	return ppm;
+}
+
+void CaptureDisplayFrameRgb24(const std::uint32_t* pixels, bool cropped, std::string* out)
+{
+	constexpr auto width = CpuHdmiScaler::kOutWidth;
+	constexpr auto height = CpuHdmiScaler::kOutHeight;
+	const auto stride = cropped ? CpuHdmiScaler::kPictureWidth : width;
+	const auto left = cropped ? CpuHdmiScaler::kPictureLeft : 0u;
+	alignas(64) std::uint32_t row[width];
+	out->assign(static_cast<std::size_t>(width) * height * 3u, '\0');
+	for (unsigned y = 0; y < height; ++y) {
+		char* dst = &(*out)[(static_cast<std::size_t>(y) * width + left) * 3u];
+		LoadCaptureRow(pixels + static_cast<std::size_t>(y) * stride, row, stride);
+		for (unsigned x = 0; x < stride; ++x) {
+			const auto pixel = row[x];
+			*dst++ = static_cast<char>(pixel >> 16);
+			*dst++ = static_cast<char>(pixel >> 8);
+			*dst++ = static_cast<char>(pixel);
+		}
+	}
+}
+
+bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta& frame,
+	std::string* out)
+{
+	const volatile std::uint32_t* slot = mapping.capture_slots[frame.slot_index];
+	const volatile std::uint32_t* trailer = mapping.capture_trailers[frame.slot_index];
+	if (!slot || !trailer || frame.width == 0 || frame.width > CpuHdmiScaler::kMaxSourceWidth ||
+		frame.height == 0 || frame.height > CpuHdmiScaler::kMaxSourceHeight)
+		return false;
+
+	const std::uint32_t seq_before = LoadTrailerSequence(trailer);
+	if (seq_before != frame.sequence) return false;
+	WindowReadFence();
+	CpuHdmiCaptureFormat fmt_before = CpuHdmiCaptureFormat::bgrx8888;
+	if (!CaptureFormatFromMagic(trailer[4], &fmt_before) || fmt_before != frame.format)
+		return false;
+
+	alignas(64) std::uint32_t palette[256]{};
+	alignas(64) std::uint32_t row_buf[CpuHdmiScaler::kMaxSourceWidth]{};
+	const unsigned src_stride = CaptureStrideWordsForFormat(frame.format);
+	if (frame.format == CpuHdmiCaptureFormat::index8) {
+		LoadCapturePalette(slot, palette);
+	}
+
+	out->resize(static_cast<std::size_t>(frame.width) * frame.height * 3u);
+	for (unsigned y = 0; y < frame.height; ++y) {
+		const volatile std::uint32_t* src_row = slot + static_cast<std::size_t>(y) * src_stride;
+		char* dst = &(*out)[static_cast<std::size_t>(y) * frame.width * 3u];
+		switch (frame.format) {
+		case CpuHdmiCaptureFormat::index8: {
+			const unsigned packed_words = (frame.width + 3u) >> 2;
+			LoadCaptureRow(src_row, row_buf, packed_words);
+			const auto* idx_bytes = reinterpret_cast<const std::uint8_t*>(row_buf);
+			for (unsigned x = 0; x < frame.width; ++x) {
+				const std::uint32_t pixel = palette[idx_bytes[x]];
+				*dst++ = static_cast<char>(pixel >> 16);
+				*dst++ = static_cast<char>(pixel >> 8);
+				*dst++ = static_cast<char>(pixel);
+			}
+			break;
+		}
+		case CpuHdmiCaptureFormat::rgb565: {
+			const unsigned packed_words = (frame.width + 1u) >> 1;
+			LoadCaptureRow(src_row, row_buf, packed_words);
+			const auto* px16 = reinterpret_cast<const std::uint16_t*>(row_buf);
+			for (unsigned x = 0; x < frame.width; ++x) {
+				const std::uint16_t v = px16[x];
+				const std::uint32_t r5 = (v >> 11) & 0x1Fu;
+				const std::uint32_t g6 = (v >> 5) & 0x3Fu;
+				const std::uint32_t b5 = v & 0x1Fu;
+				*dst++ = static_cast<char>((r5 << 3) | (r5 >> 2));
+				*dst++ = static_cast<char>((g6 << 2) | (g6 >> 4));
+				*dst++ = static_cast<char>((b5 << 3) | (b5 >> 2));
+			}
+			break;
+		}
+		case CpuHdmiCaptureFormat::bgr888: {
+			const unsigned packed_words = (frame.width * 3u + 3u) / 4u;
+			LoadCaptureRow(src_row, row_buf, packed_words);
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(row_buf);
+			for (unsigned x = 0; x < frame.width; ++x) {
+				const auto* p = bytes + x * 3u;
+				*dst++ = static_cast<char>(p[2]);
+				*dst++ = static_cast<char>(p[1]);
+				*dst++ = static_cast<char>(p[0]);
+			}
+			break;
+		}
+		case CpuHdmiCaptureFormat::bgrx8888:
+		default: {
+			LoadCaptureRow(src_row, row_buf, frame.width);
+			for (unsigned x = 0; x < frame.width; ++x) {
+				const std::uint32_t pixel = row_buf[x];
+				*dst++ = static_cast<char>(pixel >> 16);
+				*dst++ = static_cast<char>(pixel >> 8);
+				*dst++ = static_cast<char>(pixel);
+			}
+			break;
+		}
+		}
+	}
+
+	WindowReadFence();
+	CpuHdmiCaptureFormat fmt_after = CpuHdmiCaptureFormat::bgrx8888;
+	if (LoadTrailerSequence(trailer) != frame.sequence ||
+		!CaptureFormatFromMagic(trailer[4], &fmt_after) || fmt_after != frame.format) {
+		out->clear();
+		return false;
+	}
+	return true;
+}
+
+void FulfillWaiters(std::vector<std::promise<CapturedFrame>>& waiters, const CapturedFrame& frame)
+{
+	for (auto& waiter : waiters) {
+		waiter.set_value(frame);
+	}
+	waiters.clear();
+}
 
 bool IsBeamHazard(std::uint32_t est_v, unsigned oy_begin, unsigned oy_end)
 {
@@ -1888,7 +2118,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t slot_pillarbox_version[kScanoutSlotCount] = {0, 0};
 	std::uint64_t last_rendered_overlay_gen = 0;
 	bool has_last_frame = false;
-	CapturedFrame last_frame;
+	CapturedFrameMeta last_frame;
 	alignas(64) std::uint32_t frame_palette[256]{};
 	alignas(64) std::uint32_t last_frame_palette[256]{};
 
@@ -1901,6 +2131,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	bool crop_supported = true;
 	bool crop_armed = false;
 	bool active_slot_cropped = false;
+	bool screenshot_ready = false;
 	bool has_margin_sample = false;
 	std::int32_t min_beam_margin = 0;
 	bool has_poll_underflow_base = false;
@@ -1933,7 +2164,102 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	const std::uint32_t spin_sleep_us = std::min<std::uint32_t>(request.poll_us, 50u);
 	std::uint64_t wait_start = NowNs();
 
+	unsigned raw_race_retries = 0;
+	auto service_frame_waiters = [&](bool allow_display) {
+		std::vector<std::promise<CapturedFrame>> raw_batch;
+		std::vector<std::promise<CapturedFrame>> display_batch;
+		std::vector<std::promise<CapturedFrame>> auto_batch;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (!raw_waiters_.empty()) raw_batch.swap(raw_waiters_);
+			if (allow_display && !display_waiters_.empty()) display_batch.swap(display_waiters_);
+			if (!auto_waiters_.empty()) auto_batch.swap(auto_waiters_);
+		}
+		if (!raw_batch.empty() || !auto_batch.empty()) {
+			CapturedFrameMeta raw_meta;
+			bool have_raw = false;
+			if (has_last_frame) {
+				const volatile std::uint32_t* last_trailer =
+					mapping.capture_trailers[last_frame.slot_index];
+				CpuHdmiCaptureFormat last_fmt = CpuHdmiCaptureFormat::bgrx8888;
+				if (LoadTrailerSequence(last_trailer) == last_frame.sequence &&
+					CaptureFormatFromMagic(last_trailer[4], &last_fmt) &&
+					last_fmt == last_frame.format) {
+					raw_meta = last_frame;
+					have_raw = true;
+				}
+			}
+			if (!have_raw) {
+				have_raw = ChooseNewestFrame(mapping, initial.data(), 0u, &raw_meta);
+			}
+			if (have_raw) {
+				CapturedFrame raw_frame;
+				if (CaptureRawFrameRgb24(mapping, raw_meta, &raw_frame.rgb24)) {
+					raw_frame.source = "raw";
+					raw_frame.capture_format = CaptureFormatName(raw_meta.format);
+					raw_frame.width = raw_meta.width;
+					raw_frame.height = raw_meta.height;
+					raw_frame.stride = raw_meta.width * 3u;
+					raw_frame.sequence = raw_meta.sequence;
+					raw_race_retries = 0;
+					FulfillWaiters(raw_batch, raw_frame);
+					FulfillWaiters(auto_batch, raw_frame);
+				} else if (++raw_race_retries >= 8u) {
+					raw_race_retries = 0;
+					CapturedFrame err_frame;
+					err_frame.error = {ErrorCode::io_failed, "capture slot raced", "capture"};
+					FulfillWaiters(raw_batch, err_frame);
+					if (allow_display) {
+						// Fall through below to satisfy auto_batch from display.
+					} else {
+						FulfillWaiters(auto_batch, err_frame);
+					}
+				}
+			}
+		}
+		if (!display_batch.empty() || (!auto_batch.empty() && allow_display)) {
+			CapturedFrame disp_frame;
+			disp_frame.source = "display";
+			disp_frame.capture_format = "bgrx8888";
+			disp_frame.width = CpuHdmiScaler::kOutWidth;
+			disp_frame.height = CpuHdmiScaler::kOutHeight;
+			disp_frame.stride = CpuHdmiScaler::kOutWidth * 3u;
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				disp_frame.sequence = status_.last_displayed_sequence;
+			}
+			CaptureDisplayFrameRgb24(
+				mapping.scanout_slots[active_slot], active_slot_cropped, &disp_frame.rgb24);
+			FulfillWaiters(display_batch, disp_frame);
+			FulfillWaiters(auto_batch, disp_frame);
+		}
+		if (!raw_batch.empty() || !display_batch.empty() || !auto_batch.empty()) {
+			std::lock_guard<std::mutex> lock(mutex_);
+			raw_waiters_.insert(raw_waiters_.end(),
+				std::make_move_iterator(raw_batch.begin()),
+				std::make_move_iterator(raw_batch.end()));
+			display_waiters_.insert(display_waiters_.end(),
+				std::make_move_iterator(display_batch.begin()),
+				std::make_move_iterator(display_batch.end()));
+			auto_waiters_.insert(auto_waiters_.end(),
+				std::make_move_iterator(auto_batch.begin()),
+				std::make_move_iterator(auto_batch.end()));
+		}
+	};
+
 	while (!stop_requested_.load(std::memory_order_acquire)) {
+		if (screenshot_ready) {
+			std::unique_ptr<std::promise<DreamcastFrame>> screenshot;
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				screenshot = std::move(screenshot_);
+			}
+			if (screenshot) {
+				screenshot->set_value({{}, PresentedFramePpm(
+					mapping.scanout_slots[active_slot], active_slot_cropped)});
+			}
+		}
+		service_frame_waiters(screenshot_ready);
 		const std::uint64_t latest_ov_seq = overlay_seq_.load(std::memory_order_acquire);
 		if (latest_ov_seq != overlay_gen_seen) {
 			std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
@@ -1952,7 +2278,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		}
 
 		bool seen_progress = false;
-		CapturedFrame frame;
+		CapturedFrameMeta frame;
 		const bool found = (request.mode == CpuHdmiDeliveryMode::frame)
 			? ChooseNewestFrame(mapping, initial.data(), last_presented, &frame)
 			: ChooseStripeCandidate(mapping, initial.data(), last_presented, &seen_progress, &frame);
@@ -2031,6 +2357,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 				active_slot = black_slot;
 				has_active_slot = true;
+				screenshot_ready = true;
 				active_slot_cropped = use_crop;
 				last_scanout_poll_ns = NowNs();
 				slot_pillarbox_version[black_slot] = use_crop ? 0 : pillarbox_version;
@@ -2065,6 +2392,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		std::uint8_t target_slot = 0;
 		if (use_beam_direct) {
+			// A discarded beam update may have overwritten part of this slot.
+			screenshot_ready = false;
 			target_slot = active_slot;
 		} else {
 			const Error slot_err = backend_->BackSlot(&target_slot);
@@ -2151,6 +2480,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 			active_slot = target_slot;
 			has_active_slot = true;
+			screenshot_ready = true;
 			active_slot_cropped = use_crop;
 			slot_pillarbox_version[target_slot] = use_crop ? 0 : pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
@@ -2160,6 +2490,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_last_frame = true;
 			if (frame.format == CpuHdmiCaptureFormat::index8)
 				std::memcpy(last_frame_palette, frame_palette, sizeof(last_frame_palette));
+			service_frame_waiters(true);
 			if (active_overlay != nullptr) {
 				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
 				++overlay_frames_composited_;
@@ -2504,6 +2835,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			active_slot = target_slot;
 			has_active_slot = true;
+			screenshot_ready = true;
 			active_slot_cropped = use_crop;
 			last_scanout_poll_ns = after_present_ns;
 			if (request.mode == CpuHdmiDeliveryMode::beam && !has_poll_underflow_base) {
@@ -2522,6 +2854,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_last_frame = true;
 			if (frame.format == CpuHdmiCaptureFormat::index8)
 				std::memcpy(last_frame_palette, frame_palette, sizeof(last_frame_palette));
+			service_frame_waiters(true);
 			if (active_overlay != nullptr) {
 				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
 				++overlay_frames_composited_;
@@ -2610,6 +2943,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					status_.last_displayed_sequence = poll_info.displayed_sequence;
 			}
 
+			screenshot_ready = true;
+			service_frame_waiters(true);
 			if (overlay_only_refresh) continue;
 
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
@@ -2663,6 +2998,17 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	const std::uint64_t finished_ns = NowNs();
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
+		if (screenshot_) {
+			screenshot_->set_value({{ErrorCode::io_failed, "CPU HDMI stopped before capture", "capture"}, {}});
+			screenshot_.reset();
+		}
+		{
+			CapturedFrame err_frame;
+			err_frame.error = {ErrorCode::io_failed, "CPU HDMI stopped before capture", "capture"};
+			FulfillWaiters(raw_waiters_, err_frame);
+			FulfillWaiters(display_waiters_, err_frame);
+			FulfillWaiters(auto_waiters_, err_frame);
+		}
 		end_ns_ = finished_ns;
 		status_.wall_ns = (end_ns_ >= start_ns_) ? (end_ns_ - start_ns_) : 0;
 		status_.realtime_active = false;

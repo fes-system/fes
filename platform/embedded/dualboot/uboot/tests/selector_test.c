@@ -11,7 +11,7 @@ static void test_boot_cfg_parser_and_chooser(void)
 	struct fes_dualboot_cfg cfg;
 
 	/* Valid canonical config with comments and CRLF */
-	const char *good = "# dualboot cfg\r\nformat=1\r\ndefault = tamago \r\nnext=linux\r\n";
+	const char *good = "# dualboot cfg\r\nformat=1\r\ndefault = fesos \r\nnext=linux\r\n";
 	assert(fes_dualboot_parse_cfg(good, strlen(good), &cfg) == 0);
 	assert(cfg.valid == 1U);
 	assert(cfg.default_target == FES_TARGET_TAMAGO);
@@ -27,16 +27,17 @@ static void test_boot_cfg_parser_and_chooser(void)
 	assert(fes_dualboot_choose_target(&cfg, 1U, 'l') == FES_TARGET_LINUX);
 	assert(fes_dualboot_choose_target(&cfg, 1U, 'L') == FES_TARGET_LINUX);
 	cfg.default_target = FES_TARGET_LINUX;
-	assert(fes_dualboot_choose_target(&cfg, 1U, 't') == FES_TARGET_TAMAGO);
-	assert(fes_dualboot_choose_target(&cfg, 0U, 't') == FES_TARGET_LINUX);
+	assert(fes_dualboot_choose_target(&cfg, 1U, 'f') == FES_TARGET_TAMAGO);
+	assert(fes_dualboot_choose_target(&cfg, 0U, 'f') == FES_TARGET_LINUX);
 
 	/* Invalid configs fail safe to linux default */
 	const char *bad_cases[] = {
 		"",
 		"default=linux\n",
 		"format=2\ndefault=linux\n",
-		"format=1\ndefault=linux\ndefault=tamago\n",
+		"format=1\ndefault=linux\ndefault=fesos\n",
 		"format=1\ndefault=unknown\n",
+		"format=1\ndefault=tamago\n",
 		"format=1\ndefault=linux\nextra=1\n",
 		"format=1\ndefault=linux\nnext=bad\n",
 	};
@@ -59,7 +60,7 @@ static void test_boot_cfg_parser_and_chooser(void)
 	cfg.default_target = FES_TARGET_TAMAGO;
 	cfg.next_target = FES_TARGET_NONE;
 	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
-	assert(strcmp(enc, "format=1\ndefault=tamago\nnext=\n") == 0);
+	assert(strcmp(enc, "format=1\ndefault=fesos\nnext=\n") == 0);
 	assert(enc_len == strlen(enc));
 	struct fes_dualboot_cfg rt;
 	assert(fes_dualboot_parse_cfg(enc, enc_len, &rt) == 0);
@@ -68,7 +69,7 @@ static void test_boot_cfg_parser_and_chooser(void)
 
 	cfg.next_target = FES_TARGET_TAMAGO;
 	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
-	assert(strcmp(enc, "format=1\ndefault=tamago\nnext=tamago\n") == 0);
+	assert(strcmp(enc, "format=1\ndefault=fesos\nnext=fesos\n") == 0);
 
 	/* Small output buffer and invalid targets rejected */
 	assert(fes_dualboot_encode_cfg(&cfg, enc, 10U, &enc_len) != 0);

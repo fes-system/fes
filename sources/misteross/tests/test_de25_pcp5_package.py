@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.pc386 import retimed_tension
 from boards.de25nano.producers import build_menu_package as common
@@ -66,10 +67,15 @@ class Pcp5SignoffTableTests(unittest.TestCase):
         self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
         self.assertEqual(TABLE.BASES[len(PC386.BASES):],
                          (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
-        self.assertEqual(TABLE.BASES_NO_PRESENTER,
-                         (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
-        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
-        self.assertFalse({b['name'] for b in TABLE.BASES_NO_PRESENTER} & PC386.PRESENTER_BASIS_NAMES)
+        # The minimal scanout's frame-status flags are reviewed in pc386's table (#504),
+        # which this one extends, so a fit that reports one finds exactly one basis.
+        self.assertEqual({b['name'] for b in TABLE.BASES if b['rule'] == 'CDC-50001'} &
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'},
+                         {'min-scanout-frame-started-ok', 'min-scanout-frame-underflow'})
+        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES)
+        self.assertIs(TABLE.select_bases({'parameters': {}}), TABLE.BASES)
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {'presenter_removed': True}}), ())
+        self.assertEqual(TABLE.toggle_assignment({'parameters': {}}), ())
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
@@ -175,7 +181,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
         self.assertEqual(pcp5.MACHINE.abi_minor, 1)
         self.assertEqual(pcp5.SEED, 11)
-        self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
@@ -227,7 +233,6 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.CORE_ID, pcp5.MACHINE.core_id)
         self.assertTrue(spec.board.per_model_clocks(spec))
         self.assertTrue(spec.board.has_window(spec))
-        self.assertTrue(spec.board.minimal_scanout(spec))
 
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -245,18 +250,65 @@ class Pcp5ProducerTests(unittest.TestCase):
         clock = spec.model_clock('pcp5')['clock']
         self.assertEqual(clock * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
 
-    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+    def test_record_keeps_reduced_bases_and_no_toggle_assignment(self):
         removed = {'parameters': {'core_id': 'fes.pcp5', 'presenter_removed': True}}
-        kept = {'parameters': {'core_id': 'fes.pcp5'}}
+        plain = {'parameters': {'core_id': 'fes.pcp5'}}
         self.assertEqual(TABLE.toggle_assignment(removed), ())
-        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        self.assertEqual(TABLE.toggle_assignment(plain), ())
         selected = TABLE.select_bases(removed)
-        self.assertLess(len(selected), len(TABLE.BASES))
-        self.assertTrue(PC386.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        self.assertIs(selected, TABLE.BASES)
         names = {entry['name'] for entry in selected}
         self.assertIn('pcp5-hierarchy-tension', names)
         self.assertIn('pcp5-x87-adder-pipeline', names)
-        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+        self.assertIs(TABLE.select_bases(plain), TABLE.BASES)
+
+    def test_board_prepare_calls_machine_component_files_without_native_kwarg(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        delegate = spec.board.delegate
+        repo_root = delegate.ROOT
+        paths = {
+            delegate.BOARD + "display/build.py",
+            *(delegate.BOARD + "shared-rtl/" + name for name in delegate.SHELL_FILES),
+            delegate.COMMON + "rtl/fes_display_cdc.v",
+            *(delegate.COMMON + "generated/" + name
+              for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
+            delegate.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
+            delegate.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            *(delegate.BOARD + "scanout/" + name
+              for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
+            spec.MAILBOX_SOURCE,
+        }
+        sources = {path: (repo_root / path).read_bytes() for path in paths}
+        standard_v = (ROOT / "boards/de25nano/pc386/fes_de25_pc386_standard.v").read_bytes()
+        observed = {}
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+
+            def fake_prepare(prepared_spec, archive, out, revision=None, model=None, **_):
+                files, derived, _ = delegate.component_files(prepared_spec, sources, model=model)
+                observed["files"] = files
+                observed["derived"] = derived
+                hps = out / "combined/hps"
+                cdc = "fes_display_cdc.v"
+                staged = hps / "project/fes_mailbox" / cdc
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(files[cdc])
+                record = {delegate.RECORD: {
+                    "staged_source_sha256": {"fes_mailbox/" + cdc: derived[cdc]["sha256"]},
+                    "derivations": {cdc: derived[cdc]},
+                }}
+                for path in (hps / "inputs.json", out / "snapshot.json"):
+                    path.write_text(json.dumps(record))
+                return output, None, None, None
+
+            with patch.object(spec, "component_files", return_value=({"fes_de25_pc386_standard.v": standard_v}, {})), \
+                    patch.object(spec.board.registered, "prepare", side_effect=fake_prepare):
+                result = spec.board.prepare(spec, output / "vendor.tgz", output, model="pcp5")
+
+        self.assertEqual(result[0], output)
+        cdc_info = observed["derived"]["fes_display_cdc.v"]
+        self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
 
 
 if __name__ == '__main__':

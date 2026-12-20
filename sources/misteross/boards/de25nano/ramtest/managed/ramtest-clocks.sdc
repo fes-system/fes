@@ -6,9 +6,9 @@
 # peripheral and pixel clocks, and the PCM crossing as unrelated to the audio
 # clock it shares a PLL with: every path between them is one of the crossings
 # named here. No clock group is cut, so an unnamed crossing is timed.
-set fes_de25_standard_endpoint {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
-unset fes_de25_standard_endpoint
+unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
 # Explicit launch registers and first-stage D pins. Interstage paths and all
@@ -28,6 +28,8 @@ foreach {label source expected head second} {
         {gp_crossing|request_sync[0]} {gp_crossing|request_sync[1]}
     gp_reply {gp_crossing|reply_payload[23]} 1
         {gp_crossing|reply_sync[0]} {gp_crossing|reply_sync[1]}
+    ui_active {ui_active_source} 1
+        {ui_active_sync[0]} {ui_active_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -83,6 +85,33 @@ foreach {bit chain} {1 run_sync 2 pass_sync 3 fail_sync 4 stop_sync} {
         [get_collection_size $second] != 1} {error "DE25 RAM Tester status crossing changed"}
     set_false_path -from $launch -to $first
 }
+
+# The text screen's detail snapshot: a toggle into the pixel domain and its
+# acknowledgement back, each into a two-stage synchronizer whose first D pin
+# alone is cut, and a 183-bit payload the scanner holds from the toggle until
+# the acknowledgement returns. The payload keeps the bounds of the bundles
+# below.
+foreach {label source head second} {
+    detail_toggle {scanner|detail_toggle} {status_video|detail_sync[0]} {status_video|detail_sync[1]}
+    detail_ack {status_video|detail_ack} {scanner|detail_ack_sync[0]} {scanner|detail_ack_sync[1]}
+} {
+    set launch [get_registers "${base}|${source}"]
+    set first [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
+    set next [get_registers "${base}|${second}"]
+    if {[get_collection_size $launch] != 1 || [get_collection_size $first] != 1 ||
+        [get_collection_size $next] != 1} {error "DE25 RAM Tester $label crossing changed"}
+    set_false_path -from $launch -to $first
+}
+set launch [get_registers "${base}|scanner|detail_payload\[*\]"]
+set captures [get_registers "${base}|status_video|detail\[*\]"]
+if {[get_collection_size $launch] != 183 || [get_collection_size $captures] != 183} {
+    error "DE25 RAM Tester detail snapshot endpoints changed"
+}
+set_net_delay -max 10.000 -from $launch -to $captures
+set_data_delay 10.000 -from $launch -to $captures
+set_max_skew 10.000 -from $launch -to $captures
+set_max_delay 10.000 -from $launch -to $captures
+set_min_delay 0.000 -from $launch -to $captures
 
 # Bundles are held throughout their toggle round trip. A ten-nanosecond flight
 # is at most one fast system period, less than either two-stage control delay.

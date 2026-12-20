@@ -178,15 +178,11 @@ static void check_integer_store_precision_mask() {
         else m.fistp(dest);
         m.bytes({0x9b,0x0f,0x0b});
         m.run();
-        if (wide) {
-            check(m.rtl.pc==store+6 && m.word(dest)==2 && m.word(dest+4)==0 && !m.rtl.fp_st0_valid &&
-                  (m.rtl.fp_status&0x80a0)==0x80a0,"m64 FISTP lost its store/pop or deferred precision exception");
-        } else {
-            check(m.rtl.pc==store && m.word(dest)==untouched && m.word(dest+4)==untouched &&
-                  m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==0xa0000000 &&
-                  m.rtl.fp_st0[2]==0x4000 && (m.rtl.fp_status&0x80a0)==0,
-                  "unsupported m32 FISTP precision mask changed memory, stack or flags");
-        }
+        // Either width stores, pops and leaves the precision exception for the WAIT.
+        check(m.rtl.pc==store+6 && m.word(dest)==2 && m.word(dest+4)==(wide ? 0 : untouched) && !m.rtl.fp_st0_valid &&
+              (m.rtl.fp_status&0x80a0)==0x80a0,
+              wide ? "m64 FISTP lost its store/pop or deferred precision exception" :
+                     "m32 FISTP lost its store/pop or deferred precision exception");
     }
 }
 
@@ -538,8 +534,8 @@ static void check_store_fault() {
 }
 
 static void check_real_store_admission() {
-    enum Case { MaskedOverflow, UnsupportedOverflowMask, InvalidSNaN, InvalidEmpty };
-    for (bool wide : {false,true}) for (Case test : {MaskedOverflow,UnsupportedOverflowMask,InvalidSNaN,InvalidEmpty}) {
+    enum Case { MaskedOverflow, UnmaskedOverflow, InvalidSNaN, InvalidEmpty };
+    for (bool wide : {false,true}) for (Case test : {MaskedOverflow,UnmaskedOverflow,InvalidSNaN,InvalidEmpty}) {
         Machine m;
         constexpr unsigned source=0x800, control=0x810, dest=0x900, untouched=0xdeadbeef;
         if (test!=InvalidEmpty) {
@@ -548,7 +544,7 @@ static void check_real_store_admission() {
             m.word(source+8,test==InvalidSNaN ? 0x7fff : 0x4400);
             m.bytes({0xdb,0x2d}); m.imm(source); // FLD m80, retaining the raw encoding
         }
-        m.word(control,test==MaskedOverflow ? 0x037f : test==UnsupportedOverflowMask ? 0x0377 : 0x037e);
+        m.word(control,test==MaskedOverflow ? 0x037f : test==UnmaskedOverflow ? 0x0377 : 0x037e);
         m.bytes({0xd9,0x2d}); m.imm(control); // FLDCW
         unsigned store=m.cursor;
         m.word(dest,untouched); m.word(dest+4,untouched);
@@ -562,9 +558,10 @@ static void check_real_store_admission() {
         } else {
             check(m.word(dest)==untouched && m.word(dest+4)==untouched && bool(m.rtl.fp_st0_valid)==(test!=InvalidEmpty),
                   "suppressed real store changed memory or stack");
-            if (test==UnsupportedOverflowMask) {
-                check(m.rtl.pc==store && (m.rtl.fp_status&0x3f)==0,
-                      "store with unsupported overflow mask executed");
+            if (test==UnmaskedOverflow) {
+                // Nothing stored or popped, and the overflow alone left for the WAIT.
+                check(m.rtl.pc==store+6 && (m.rtl.fp_status&0x80bf)==0x8088,
+                      "unmasked real overflow did not surface at WAIT with its flag alone");
             } else {
                 check(m.rtl.pc==store+6 && (m.rtl.fp_status&0x41)==(test==InvalidEmpty ? 0x41 : 1),
                       "unmasked real invalid did not surface at WAIT");

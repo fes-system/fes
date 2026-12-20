@@ -3,7 +3,7 @@
 
 The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 (../pc386/build.py) with the 486DX's CPU and physical read cache replaced by
-the P5 (cores/fes-pcp5), EMS and the floppy controller stubbed (lean.py), at
+the P5 (cores/fes-pcp5), the EMS board stubbed (lean.py), at
 the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 48, 65.277778 MHz,
 with the high-clock RTL). Everything else
 is pc386's: the HPS DDR window, native capture, firmware, response FIFO storage,
@@ -44,6 +44,7 @@ SDC = pc.SDC
 BOARD_SDRAM = pc.BOARD_SDRAM
 WINDOW = pc.WINDOW
 MINIMAL_SCANOUT = pc.MINIMAL_SCANOUT
+STEREO_AUDIO = pc.STEREO_AUDIO
 ASSIGNMENTS = pc.ASSIGNMENTS
 # The P5's endpoint-tension table (signoff_bases.P5_HIERARCHY_TENSION) runs past
 # the Design Assistant's default of 5,000 displayed rows a rule (7,125 to 8,852
@@ -176,8 +177,8 @@ def board_component_files(standard, staged):
     """The board's component files, with the display reply in a hard-RAM mailbox when the package has them.
 
     staged receives the display crossing and its derivative, for the check of what prepare staged."""
-    def component(spec, sources, *, native=False, model=None):
-        files, derived, display = standard(spec, sources, native=native, model=model)
+    def component(spec, sources, *, model=None):
+        files, derived, display = standard(spec, sources, model=model)
         mailboxes = video_mailboxes(sources)
         if mailboxes is not None:
             name = mailboxes.DISPLAY_CDC

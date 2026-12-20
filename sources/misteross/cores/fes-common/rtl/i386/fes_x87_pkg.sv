@@ -9,10 +9,10 @@ package fes_x87_pkg;
         logic sign;
         logic signed [17:0] exponent; // biased; normal minimum is 1
         logic [63:0] significand;     // normalized except for zero
+        logic is_zero, is_denormal, is_inf, is_nan, is_unsupported;
     } unpack_t;
     typedef struct packed {
         op_t op;
-        logic [79:0] a, b;
         logic [1:0] pc, rc; // x87 CW bits 9:8 and 11:10
         logic [3:0] slot;
         unpack_t ua, ub; // shared registered front-end normalization
@@ -76,13 +76,42 @@ package fes_x87_pkg;
         n[0] = ~v2[1];
         return x == 0 ? 6'd0 : n;
     endfunction
+    function automatic unpack_t make_unpack(
+        input logic [79:0] x,
+        input logic [63:0] sig,
+        input logic signed [17:0] exp
+    );
+        unpack_t u;
+        u.sign = x[79];
+        u.exponent = exp;
+        u.significand = sig;
+        u.is_zero = is_zero(x);
+        u.is_denormal = is_denormal(x);
+        u.is_inf = is_inf(x);
+        u.is_nan = is_nan(x);
+        u.is_unsupported = is_unsupported(x);
+        return u;
+    endfunction
+    function automatic logic is_snan_u(input unpack_t u);
+        return u.is_nan && !u.significand[62];
+    endfunction
     function automatic logic [66:0] shr_sticky(input logic [66:0] x, input logic [17:0] n);
-        logic [66:0] y;
-        if (n >= 67) return {66'd0,|x};
-        y = x >> n;
-        for (int i = 0; i < 67; i++)
-            if (18'(i) < n) y[0] = y[0] | x[i];
-        return y;
+        logic [66:0] v;
+        logic [6:0] s;
+        logic st;
+        if (n >= 18'd67) return {66'd0, |x};
+        s = n[6:0];
+        v = x;
+        st = 1'b0;
+        if (s[6]) begin st |= |v[63:0]; v = {64'd0, v[66:64]}; end
+        if (s[5]) begin st |= |v[31:0]; v = {32'd0, v[66:32]}; end
+        if (s[4]) begin st |= |v[15:0]; v = {16'd0, v[66:16]}; end
+        if (s[3]) begin st |= |v[7:0];  v = {8'd0,  v[66:8]};  end
+        if (s[2]) begin st |= |v[3:0];  v = {4'd0,  v[66:4]};  end
+        if (s[1]) begin st |= |v[1:0];  v = {2'd0,  v[66:2]};  end
+        if (s[0]) begin st |= v[0];     v = {1'd0,  v[66:1]};  end
+        v[0] |= st;
+        return v;
     endfunction
     // x87 NaN propagation: quiet before signalling, then greatest payload;
     // equal payloads prefer the positive sign. Unsupported encodings take
@@ -98,5 +127,16 @@ package fes_x87_pkg;
         else n = a[79] ? b : a;
         n[62] = 1;
         return n;
+    endfunction
+    function automatic logic [79:0] nan_value_u(input unpack_t a, b);
+        unpack_t n;
+        if (a.is_unsupported || b.is_unsupported) return 80'hffffc000000000000000;
+        if (!a.is_nan) n = b;
+        else if (!b.is_nan) n = a;
+        else if (is_snan_u(a) != is_snan_u(b)) n = is_snan_u(a) ? b : a;
+        else if (a.significand[62:0] > b.significand[62:0]) n = a;
+        else if (a.significand[62:0] < b.significand[62:0]) n = b;
+        else n = a.sign ? b : a;
+        return {n.sign, 15'h7fff, n.significand[63], 1'b1, n.significand[61:0]};
     endfunction
 endpackage

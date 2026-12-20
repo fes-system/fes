@@ -1,4 +1,4 @@
-# fes.mister-shell 1.2 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.5 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -9,15 +9,12 @@
 # clock group is cut, so an unnamed crossing is timed. Every crossing the
 # shell makes is named here: a single-bit level or toggle enters one first
 # synchronizer stage, and a word held behind its toggle is a bounded bundle.
-set fes_de25_standard_endpoint {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
-unset fes_de25_standard_endpoint
+unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
-# One launch register into one first-stage D pin. The display's drained
-# synchronizer is not here: nothing in 1.0 reads the display's quiesced state
-# (the transport reports DISPLAY_BUSY from its own command handshake), so
-# synthesis removes it.
+# One launch register into one first-stage D pin.
 foreach {label source head} {
     core_reset {core_reset_source} {core_reset_sync[0]}
     gp_request {gp_crossing|request_toggle} {gp_crossing|request_sync[0]}
@@ -25,11 +22,21 @@ foreach {label source head} {
     gp_reply {gp_crossing|reply_toggle} {gp_crossing|reply_sync[0]}
     gp_reply_echo {gp_crossing|reply_seen} {gp_crossing|reply_echo[0]}
     video_ready {video_ready_source} {transport|video_ready_sync[0]}
-    picture_valid {scaler|valid} {transport|picture_valid_sync[0]}
-    picture_publish {scaler|pub_toggle} {scaler|pub_sync[0]}
-    execution {core_reset_sync[1]} {display|execution_sync[0]}
-    request {display|crossing|request_tag} {display|crossing|request_sync[0]}
-    response {display|crossing|response_tag} {display|crossing|response_sync[0]}
+    picture_valid {capture|pic_valid_r} {transport|picture_valid_sync[0]}
+    capture_reset {capture|reset_source} {capture|vid_reset_sync[0]}
+    capture_line {capture|wr_toggle} {capture|rd_toggle_sync[0]}
+    capture_ack {capture|rd_ack} {capture|wr_ack_sync[0]}
+    execution {exec_reset_source} {display|execution_sync[0]}
+    hdmi_vsync {display|memory|hdmi_vsync_toggle} {hdmi_vsync_sync[0]}
+    hdmi_line16 {display|memory|hdmi_line16_toggle} {hdmi_line16_sync[0]}
+    window_drained {window_control|drained_source} {window_control|drained_sync[0]}
+    window_held {window_control|held_source} {window_control|held_sync[0]}
+    window_fault_request {window_control|fault_request} {window_control|fault_request_sync[0]}
+    window_fault_ack {window_control|fault_ack} {window_control|fault_ack_sync[0]}
+    window_granted {window_control|granted} {window_control|granted_sync[0]}
+    window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
+    audio_toggle {audio_toggle} {audio_toggle_sync[0]}
+    audio_ack {audio_seen} {audio_ack_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -53,6 +60,14 @@ if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 set out_vs_head [get_pins -compatibility_mode -nocase "${base}|link|out_vs_sync[0]|d"]
 if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vsync synchronizer changed"}
 set_false_path -to $out_vs_head
+
+# The core's own vertical sync (VGA_VS, on CLK_VIDEO) enters clk_sys for the
+# UIO 0x42 frame counter. CLK_VIDEO is clk_sys's own clock in a one-PLL core
+# and a pll2 clock in a two-PLL core (1.5); only the first stage's D pin is
+# asynchronous ingress either way.
+set core_vs_head [get_pins -compatibility_mode -nocase "${base}|link|core_vs_sync[0]|d"]
+if {[get_collection_size $core_vs_head] != 1} {error "DE25 MiSTer shell core vsync synchronizer changed"}
+set_false_path -to $core_vs_head
 
 # hps_io's video_calc measures the core's raster and the output raster on
 # HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
@@ -81,72 +96,62 @@ set_false_path -from $calc_words -to $calc_dout
 # RESET is asynchronous to the core by upstream's contract (sys_top drives it
 # from its own clock). It is one machine-clock register, held for the whole
 # time the host keeps RUN clear; the core synchronizes it, or uses it as a
-# level, in its own clocks.
-set core_reset [get_registers "${base}|core_reset_sync[1]"]
+# level, in its own clocks. The cut applies only when RESET reaches a core
+# register, so a core whose RESET logic synthesis removes (NES uses it only for a
+# button the shell does not read) has no exception that covers no paths.
+set core_reset [get_registers "${base}|exec_reset_source"]
 if {[get_collection_size $core_reset] != 1} {error "DE25 MiSTer shell core reset register changed"}
-set_false_path -from $core_reset -to [get_registers "${base}|emu|*"]
+set core_reset_emu 0
+foreach_in_collection load [get_fanouts $core_reset] {
+    if {[string match "${base}|emu|*" [get_node_info -name $load]]} {incr core_reset_emu}
+}
+if {$core_reset_emu > 0} {
+    set_false_path -from $core_reset -to [get_registers "${base}|emu|*"]
+}
 
 # Held bundles. Each word is held from its toggle until the receiver has
-# copied it (the GP words), or for a whole source frame after it (the picture
-# geometry), or while the receiver's synchronized valid is high (the picture
-# size the transport reports). A ten-nanosecond flight is less than either
-# two-stage control delay. Keep physical net, data, skew and min/max path
-# bounds rather than cutting the payloads. Constant bits leave synthesis
-# with no register, so a bundle may be narrower than its declaration.
+# copied it (the GP words, capture descriptors, and HPS window control), or
+# while the receiver's synchronized valid is high (the picture size reported by
+# transport). A ten-nanosecond flight is less than either two-stage control delay.
+# Keep physical net, data, skew and min/max path bounds rather than cutting payloads.
 foreach {label source sink minimum maximum} {
     gp_request {gp_crossing|request_payload[*]} {gp_crossing|core_gpo[*]} 17 32
     gp_reply {gp_crossing|reply_payload[*]} {gp_crossing|gpi[*]} 17 32
-    picture_geometry {scaler|pub_width[*] scaler|pub_height[*] scaler|pub_aspect[*]}
-        {scaler|next_w[*] scaler|next_h[*] scaler|next_aspect[*]} 24 50
-    picture_size {scaler|src_w[*] scaler|src_h[*]} {transport|picture_q[*]} 18 24
-    command {display|crossing|payload[*]}
-        {display|crossing|pixel_opcode[*] display|crossing|pixel_index[*] display|crossing|pixel_argument[*]} 31 31
-    reply {display|crossing|returned_payload[*]}
-        {display|crossing|response_error display|crossing|response_data[*]} 17 17
+    capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
+        {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
+    picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
+    audio_sample {core_signed core_left[*] core_right[*]} {signed_q left_q[*] right_q[*]} 33 33
+    window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
+    window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {
     set patterns {}
     foreach name $source {lappend patterns "${base}|${name}"}
-    set launches [get_registers $patterns]
+    set launches [get_registers -nowarn $patterns]
     set patterns {}
     foreach name $sink {lappend patterns "${base}|${name}"}
-    set captures [get_registers $patterns]
-    foreach collection [list $launches $captures] {
-        set size [get_collection_size $collection]
-        if {$size < $minimum || $size > $maximum} {
-            error "DE25 MiSTer shell held $label bundle endpoints changed ($size)"
-        }
+    set captures [get_registers -nowarn $patterns]
+    set launch_size [get_collection_size $launches]
+    set capture_size [get_collection_size $captures]
+    if {$launch_size < $minimum || $launch_size > $maximum ||
+        $capture_size < $minimum || $capture_size > 64} {
+        error "DE25 MiSTer shell held $label bundle endpoints changed ($launch_size -> $capture_size)"
     }
     set_net_delay -max 10.000 -from $launches -to $captures
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label]} {
-        # The GP captures are enabled only after the toggle's two-stage
-        # synchronizer, so the word has been stable for at least two receiving
-        # clock edges. The core's IOPLL takes CLK_50M through the core clock
-        # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
-        # bound cannot be padded at every corner. Hold is checked one receiving
-        # edge earlier instead (a set_min_delay would override this).
+    if {[string match gp_* $label] || $label eq "capture_desc" || $label eq "audio_sample"} {
+        # The GP, capture-line, and audio-sample transfers are enabled only after
+        # the toggle's two-stage synchronizer, so the payload is held steady across
+        # two receiving clock edges. The core's IOPLL takes CLK_50M through the
+        # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys
+        # and a zero hold bound cannot be padded at every corner. Hold is checked
+        # one receiving edge earlier instead (set_min_delay would override this).
         set_multicycle_path -hold -end 1 -from $launches -to $captures
     } else {
         set_min_delay 0.000 -from $launches -to $captures
     }
 }
-
-# AUDIO_L/R/S as sys_top takes them: the shell registers them in the core's
-# I/O clock, then samples those into the machine clock by a plain register
-# stage. A sample can mix two adjacent core samples; the skew bound keeps that
-# to one machine-clock edge in a million. The later stages stay timed.
-set audio_launch [get_registers [list "${base}|core_left[*]" "${base}|core_right[*]" "${base}|core_signed"]]
-set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
-if {[get_collection_size $audio_launch] != 33 || [get_collection_size $audio_capture] != 33} {
-    error "DE25 MiSTer shell audio capture endpoints changed"
-}
-set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
-set_data_delay 10.000 -from $audio_launch -to $audio_capture
-set_max_skew 10.000 -from $audio_launch -to $audio_capture
-set_max_delay 10.000 -from $audio_launch -to $audio_capture
-set_min_delay 0.000 -from $audio_launch -to $audio_capture
 
 # The peripheral reset asserts no machine-clock state here: the core's reset
 # is the RUN synchronizer above. The shared PCM and I2S constraints follow,
@@ -214,6 +219,52 @@ set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctr
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 MiSTer shell I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
 
+# DDRAM (1.4). The core's DDRAM_* run in its own DDRAM_CLK, which the core
+# takes from its own IOPLL; fes_mister_ddram carries them to machine_clk in
+# three dual-clock FIFOs (commands and packed write beats in, returned beats
+# out) and one flush handshake. Each FIFO's Gray-coded pointer crosses as a
+# bounded bundle into a two-register synchroniser: its bits must arrive within
+# less than one period of either clock of each other (max skew 5 ns, under a
+# 7.5 ns DDRAM_CLK period at 133 MHz), and the pointer may lag by any whole
+# number of cycles, so its latency is bounded as the shell's other held
+# bundles are (10 ns). The core's IOPLL takes CLK_50M through the core clock
+# network, so its tree arrives 3-5 ns after machine_clk's: the setup bound
+# keeps that room, and hold is checked one receiving edge earlier, since a
+# pointer taken an edge early is one more whole cycle of lag the Gray rule
+# allows. The FIFO entries themselves stay in M20K between their write and
+# read. The flush request and its acknowledgement are levels into one first
+# stage each. A core that ties DDRAM_* off leaves no DDRAM_CLK registers and
+# none of these crossings.
+set ddram_head [get_pins -compatibility_mode -nocase -nowarn "${base}|ddram|flush_req_sync[0]|d"]
+if {[get_collection_size $ddram_head] > 1} {error "DE25 MiSTer shell DDRAM flush synchronizer changed"}
+if {[get_collection_size $ddram_head] == 1} {
+    foreach {label source head} {
+        ddram_flush {ddram|flush_req} {ddram|flush_req_sync[0]}
+        ddram_flush_ack {ddram|flush_ack} {ddram|flush_ack_sync[0]}
+    } {
+        set launches [get_registers "${base}|${source}"]
+        set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
+        if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
+            error "DE25 MiSTer shell $label synchronizer endpoints changed"
+        }
+        set_false_path -from $launches -to $first_d
+    }
+    foreach {fifo bits} {cmd_fifo 5 wdata_fifo 7 rdata_fifo 10} {
+        foreach {source sink} {wgray wgray_sync0 rgray rgray_sync0} {
+            set launches [get_registers "${base}|ddram|${fifo}|${source}[*]"]
+            set captures [get_registers "${base}|ddram|${fifo}|${sink}[*]"]
+            if {[get_collection_size $launches] != $bits || [get_collection_size $captures] != $bits} {
+                error "DE25 MiSTer shell DDRAM $fifo $source pointer endpoints changed"
+            }
+            set_net_delay -max 10.000 -from $launches -to $captures
+            set_data_delay 10.000 -from $launches -to $captures
+            set_max_skew 5.000 -from $launches -to $captures
+            set_max_delay 10.000 -from $launches -to $captures
+            set_multicycle_path -hold -end 1 -from $launches -to $captures
+        }
+    }
+}
+
 # SDRAM (1.1). The core drives the pins itself and forwards SDRAM_CLK through
 # the shell's altddio_out (sys/altddio_out.v), whose one form the port check
 # admits: the pin is the controller clock inverted, so the chips sample on the
@@ -227,12 +278,12 @@ if {[get_collection_size $sdram_reference] == 1} {
     # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
     # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
     # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
-    # 2.0 ns and hold 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and
-    # data-out hold tOH >= 2.1 ns. No board trace delay is documented, so the
-    # pin budget assumes zero external flight time for every signal. Which
-    # core edge captures a read word is the core's own design: its reviewed
-    # port constraints bind it, and without them a read is timed to the next
-    # edge and fails, as it should.
+    # 2.0 ns and hold 1.0 ns. No board trace delay is documented, so the pin
+    # budget assumes zero external flight time for every signal. The read is
+    # not timed here: its access time depends on the core's CAS latency and
+    # its capture edge on the core's controller, so build.py writes the read
+    # constraints after this file from the port's reviewed SDRAM table
+    # (config/port-sdram/<core_id>.toml), and refuses an SDRAM port without one.
     set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
         DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
     set sdram_data [get_ports {DRAM_DQ[*]}]
@@ -241,37 +292,76 @@ if {[get_collection_size $sdram_reference] == 1} {
     }
     set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
-    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
 
-# Fractional-clock and dynamic-reconfig wrapper CDC paths (guarded with -nowarn
-# so single-IOPLL mode stays quiet).
+# A core PLL of two IOPLLs (a cascade, or a first stage before a retunable HVIO
+# IOPLL): the first IOPLL's output, halved by mid_div, is the second's
+# reference (build.py MID_DIVIDER). Each PLL module has one mid_div at most.
+set mid_index 0
+foreach_in_collection mid_div [get_registers -nowarn "${base}|emu|*|mid_div"] {
+    set mid_name [get_object_info -name $mid_div]
+    create_generated_clock -name fes_mister_core_pll_mid${mid_index} -divide_by 2 \
+        -source [get_pins -compatibility_mode -nocase "${mid_name}|clk"] $mid_div
+    incr mid_index
+}
+unset mid_index
+
+# Fractional-clock and dynamic-reconfig wrapper CDC paths: each IOPLL lock
+# enters its first synchronizer stage. The captures are named as registers so
+# a lock gated in the wrapper (the HVIO lock behind a first stage) still
+# matches, and an HVIO IOPLL whose lock no synchronizer takes is an error.
+set hvio_lock_cut 0
 foreach {src dst} {
-    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
-    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
-    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync\[0\]|d}
+    u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
+    u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
+    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
+    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
 } {
-    set launch [get_registers -nowarn "${base}|emu|*|${src}"]
-    set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]
-    if {[get_collection_size $launch] > 0 && [get_collection_size $first_d] > 0} {
-        set_false_path -from $launch -to $first_d
+    set launch [get_keepers -nowarn "${base}|emu|*${src}"]
+    set first [get_keepers -nowarn "${base}|emu|*${dst}"]
+    if {[get_collection_size $launch] > 0 && [get_collection_size $first] > 0} {
+        set_false_path -from $launch -to $first
+        if {[string match u_hvio* $src]} {
+            incr hvio_lock_cut
+        }
     }
 }
+if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
+    $hvio_lock_cut == 0} {
+    error "DE25 MiSTer shell HVIO lock synchroniser changed"
+}
+unset hvio_lock_cut
 foreach pat {
     {u_casc|rst_sync[*]}
     {dps_rst_sync[*]}
+    {locked_sync[*]}
 } {
     set clr [get_pins -compatibility_mode -nocase -nowarn [list "${base}|emu|*|${pat}|aclr" "${base}|emu|*|${pat}|clrn"]]
     if {[get_collection_size $clr] > 0} {
         set_false_path -to $clr
     }
 }
-set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg"]
-set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll|permit_cal"]
-set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg"]
-if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_pin] > 0 &&
-    [get_collection_size $casc_permit_dst] > 0} {
-    set_false_path -from $casc_permit_src -through $casc_permit_pin -to $casc_permit_dst
+set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
+if {[get_collection_size $locked_first_d] > 0} {
+    set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
+    set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
+    # Each PLL module's wrapper has one of these (two modules may each have one).
+    foreach launch [list $ready_launch $avl_launch] {
+        if {[get_collection_size $launch] > 0} {
+            set_false_path -from $launch -to $locked_first_d
+        }
+    }
+}
+
+# A core's two PLL modules (1.5) are its two clock sources, as in upstream
+# MiSTer, where pll and pll2 run from separate oscillator inputs and the core
+# cuts them whole. Here both come from CLK_50M, so without a group Quartus
+# times every crossing between them against an edge relationship that does
+# not exist (PSX: 53.69 MHz video against 33.87 and 67.74 MHz). As
+# asynchronous groups, each crossing is a CDC finding instead, and the package
+# gate admits it only as a reviewed row of the shell's or the port's table.
+set core_pll_clocks [get_clocks -nowarn "${base}|emu|pll|*"]
+set core_pll2_clocks [get_clocks -nowarn "${base}|emu|pll2|*"]
+if {[get_collection_size $core_pll_clocks] > 0 && [get_collection_size $core_pll2_clocks] > 0} {
+    set_clock_groups -asynchronous -group $core_pll_clocks -group $core_pll2_clocks
 }

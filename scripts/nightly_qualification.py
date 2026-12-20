@@ -17,7 +17,8 @@ import tomllib
 import bundle
 import core_dev
 import core_ownership
-import ports
+import cores
+import native_core
 from core_dev_accept import candidate_arguments
 import recipes
 try:
@@ -30,6 +31,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HIL_WORKER_PATH = "scripts/powerboat/nightly-kit-worker.py"
 DE10_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de10-smoke.py"
+DE10_PC386_CHECK_PATH = "scripts/powerboat/nightly-pc386-smoke.py"
+DE10_PC386_CHECK_INPUTS = (
+    "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
+    "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
+)
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
@@ -99,7 +105,7 @@ def source_identities(paths):
     return {path: digest((ROOT / path).read_bytes()) for path in sorted(paths)}
 
 
-def validate_release(release):
+def validate_release(release, registry):
     if set(release) != {"board", "software_sha256", "cores"}:
         raise ValueError("release needs board, software_sha256 and ordered cores")
     hex_digest(release["software_sha256"])
@@ -107,7 +113,86 @@ def validate_release(release):
     if not isinstance(cores, list) or "fes.menu" not in cores or len(cores) != len(set(cores)):
         raise ValueError("release needs distinct cores including board MENU")
     for core in cores:
-        recipes.recipe_for(core, board=release["board"])
+        if core not in registry.get(release["board"], {}):
+            raise ValueError(f"release names {core}, which has no {release['board']} recipe")
+
+
+# Native core families pinned in config/cores.toml (ADR 0013) build in the tree
+# scripts/native_core.py assembles from the family commit and the fes_ref it
+# names, with that tree's own producer tooling. Kit software, the kit gate and
+# the release stay at the nightly main.
+ASSEMBLIES = "assemblies"
+
+
+def assembled_tree(store, native):
+    """The assembled tree for a pinned family, made once per family commit and kept."""
+    slot = digest(encoded([native.repo, native.commit]))
+    tree, record_path = store / ASSEMBLIES / slot, store / ASSEMBLIES / (slot + ".json")
+    if not tree.is_dir():
+        with tempfile.TemporaryDirectory(dir=store / ASSEMBLIES) as tmp:
+            record = native_core.assemble(ROOT, native.repo, native.commit, Path(tmp) / "tree")
+            if record["family"] != native.family:
+                raise ValueError(f"{native.repo} declares family {record['family']!r}, not {native.family!r}")
+            write(record_path, encoded(record))
+            (Path(tmp) / "tree").rename(tree)
+            sync_directory(tree.parent)
+    record = read(record_path)
+    head = subprocess.check_output(["git", "-C", tree, "rev-parse", "HEAD"], text=True).strip()
+    dirty = subprocess.check_output(["git", "-C", tree, "status", "--porcelain", "--untracked-files=all"], text=True)
+    if (head, record["repository"], record["commit"]) != (record["assembled_commit"], native.repo, native.commit) or dirty:
+        raise ValueError(f"assembled tree for {native.family} changed since assembly: {tree}")
+    return tree, record
+
+
+def native_recipes(tree, board):
+    """A board's recipes in an assembled tree, read from that tree's registry."""
+    return recipes.load_recipes(tree / recipes.REGISTRY_PATH.relative_to(ROOT), board=board,
+                                cores_path=None, fes_root=tree)
+
+
+def native_cells(store, sha, registry, pinned=None):
+    """Add each pinned family's recipes to registry; return {board/core: native} and family errors.
+
+    native is the request's record of where the cell is built from (repo,
+    commit, fes_ref, assembled) plus the tree and the family's simulations.
+    """
+    cells, errors = {}, {}
+    for family in (cores.natives() if pinned is None else pinned):
+        try:
+            tree, record = assembled_tree(store, family)
+            if not is_ancestor(record["fes_ref"], sha):
+                raise ValueError(f"fes_ref {record['fes_ref']} is not on the nightly main")
+            contract = cores.core_family.load(
+                tree / native_core.MISTEROSS / f"cores/fes-{family.family}/fes/core.toml")
+            native = dict(repo=family.repo, commit=family.commit, fes_ref=record["fes_ref"],
+                          assembled=record["assembled_commit"])
+            found = {}
+            for board in recipes.BOARDS:
+                for core, recipe in native_recipes(tree, board).items():
+                    if core not in contract["cores"]:
+                        continue
+                    if core in registry[board]:
+                        raise ValueError(f"{core} is also built from fes main")
+                    if recipe.hil_check:
+                        raise ValueError(f"{core}: a native family's own HIL check is not supported yet")
+                    found[board + "/" + core] = (board, core, recipe)
+            for name, (board, core, recipe) in found.items():
+                registry[board][core] = recipe
+                cells[name] = dict(native, tree=tree, simulations=tuple(sorted(contract["simulations"])))
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            errors[family.family] = str(error)
+    return cells, errors
+
+
+def held_cells(state, family_errors):
+    """Cells of families that could not be assembled tonight: they keep their qualified objects."""
+    repos = {cores.NATIVE_REPOSITORY.format(family=family) for family in family_errors}
+    return {name for name, cell in state["cells"].items() if cell.get("native", {}).get("repo") in repos}
+
+
+def request_native(native):
+    """The part of a native cell's build location that binds its kit request."""
+    return {key: native[key] for key in ("repo", "commit", "fes_ref", "assembled")}
 
 
 class AwaitingEvidence(ValueError):
@@ -196,8 +281,6 @@ def tree_identity(root, flush=False):
 
 def hil_requirements(recipe):
     kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
-    if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
-        kits = ["N/A"]
     check = recipe.hil_check
     requirements = dict(kits=kits, check=check, sha256=digest((ROOT / check).read_bytes()) if check else None)
     if kits != ["N/A"]:
@@ -205,6 +288,8 @@ def hil_requirements(recipe):
         adapters = ()
         if recipe.board == "de10-nano":
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
+            if recipe.core_id == "fes.pc386":
+                adapters += DE10_PC386_CHECK_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
@@ -261,11 +346,13 @@ def package_manifest(directory):
         return tomllib.loads(archive.extractfile(member).read().decode("utf-8"))
 
 
-def rebuild_reasons(store, sha, recipe, base, requested, registry):
+def rebuild_reasons(store, sha, recipe, base, requested, registry, native=None):
     """Why this cell's package must be rebuilt at sha; empty keeps the package.
 
     `base` is the build the cell holds (or is still qualifying): its commit,
     recipe digest and candidate directory. Shared inputs are not consulted.
+    A native family's cell rebuilds when its pin moves (ADR 0013), not when
+    fes main changes.
     """
     if base is None:
         return ["no package built yet"]
@@ -274,7 +361,12 @@ def rebuild_reasons(store, sha, recipe, base, requested, registry):
         reasons.append("rebuild requested")
     if base["recipe"] != core_ownership.recipe_digest(recipe):
         reasons.append("recipe changed")
-    changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
+    if native is not None or "native" in base:
+        if base.get("native") != (native and request_native(native)):
+            reasons.append("family pin moved" if native and "native" in base else "build location changed")
+        changed = []
+    else:
+        changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
     if changed:
         reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
     candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
@@ -311,7 +403,14 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, spool_only=False):
+def prepare_native(native, recipe, output):
+    """Prepare a native cell with its assembled tree's own core_dev."""
+    subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                    "--core", recipe.core_id, "--output", str(output)], cwd=native["tree"], check=True)
+    return read(output / "prepared.json")
+
+
+def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, spool_only=False, native=None):
     # Keep the prepared bytes for an offline HIL worker and retry an identical
     # input without moving the evidence request to the next day's main SHA.
     # The slot follows the build key alone, so a changed acceptance requirement
@@ -323,8 +422,12 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            result = core_dev.prepare(recipe.core_id, root, board=recipe.board)
-            if result["sources"]["misteross"] != sha or result["core_id"] != recipe.core_id:
+            if native is None:
+                result = core_dev.prepare(recipe.core_id, root, board=recipe.board)
+            else:
+                result = prepare_native(native, recipe, root)
+            if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
+                    or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
             # core_dev also stages an intermediate copy of linked video parts.
             intermediate = root / "resolved-video-parts"
@@ -349,17 +452,27 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
                 raise ValueError("damaged previous qualification")
             verify_evidence(store, read(prior / "qualification.json")["receipt"])
             return previous
-    request = dict(hil=hil, main=result["sources"]["misteross"], board=recipe.board, core=recipe.core_id,
-                   package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
+    # A native cell's package is built in its assembled tree; its kit runs the
+    # nightly main's host and kit software, like a MiSTer port's.
+    request = dict(hil=hil, main=sha if native else result["sources"]["misteross"], board=recipe.board,
+                   core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    if native:
+        request["native"] = request_native(native)
+        if result["sources"]["misteross"] != native["assembled"]:
+            raise ValueError("prepared candidate was built from a different assembled tree")
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
     # A byte-identical build reuses the package an earlier main sealed, and the
     # package records that main. The kit tests it at its recorded revision.
-    recorded = package_manifest(candidate).get("build", {}).get("revision", request["main"])
-    if recorded != request["main"]:
+    recorded = package_manifest(candidate).get("build", {}).get(
+        "revision", native["assembled"] if native else request["main"])
+    if native:
+        if recorded != native["assembled"]:
+            raise ValueError("native package records a revision other than its assembled tree")
+    elif recorded != request["main"]:
         if not is_ancestor(recorded, request["main"]):
             raise ValueError("package records a revision outside the nightly main")
         request["package_revision"] = recorded
@@ -533,13 +646,17 @@ BOARD_SIMULATION_FAMILIES = {
 }
 
 
-# A MiSTer port (config/ports.toml) compiles none of the units the CI
+# A MiSTer port (config/cores.toml) compiles none of the units the CI
 # simulation families cover: its core is the fork's, and the DE25 MiSTer shell
 # has no family of its own. Its kit gate is what qualifies it.
-PORT_PRODUCER = ports.PRODUCER_MODULE
+PORT_PRODUCER = cores.PRODUCER_MODULE
 
 
-def simulation_families(recipe, known):
+def simulation_families(recipe, known, native=None):
+    if native is not None:
+        # A family repository's own simulations, run by the nightly on its
+        # assembled tree; a receipt without them holds the cell back.
+        return native["simulations"]
     if getattr(recipe, "producer_module", None) == PORT_PRODUCER:
         return ()
     families = BOARD_SIMULATION_FAMILIES.get((recipe.board, recipe.core_id),
@@ -547,10 +664,11 @@ def simulation_families(recipe, known):
     return tuple(families) if families is not None else tuple(sorted(known))
 
 
-def simulation_blocker(receipt, recipe):
+def simulation_blocker(receipt, recipe, native=None):
     """Name what holds this cell back, or None when its own simulations passed."""
     families = receipt["families"]
-    failed = [family for family in simulation_families(recipe, families) if families.get(family) != "success"]
+    failed = [family for family in simulation_families(recipe, families, native)
+              if families.get(family) != "success"]
     if failed:
         return "full simulations did not pass for " + ", ".join(failed)
     if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
@@ -590,15 +708,13 @@ def batch(store, sha, config, simulations=None, requested=()):
             raise ValueError("configure the trusted farm executable: " + key)
     if not isinstance(config["releases"], dict) or not config["releases"]:
         raise ValueError("no release contracts configured")
-    for release in config["releases"].values():
-        validate_release(release)
     if (not re.fullmatch("[0-9a-f]{40}", sha) or git("rev-parse", "HEAD") != sha or
             git("status", "--porcelain", "--untracked-files=normal")):
         raise ValueError("qualification requires a clean checkout of the frozen SHA")
     subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", sha, "origin/main"], check=True)
     if store.is_relative_to(ROOT):
         raise ValueError("keep the durable qualification store outside the checkout")
-    for name in ("sets", "objects", "candidates", "requests", "verdicts", "evidence", "simulations"):
+    for name in ("sets", "objects", "candidates", "requests", "verdicts", "evidence", "simulations", ASSEMBLIES):
         (store / name).mkdir(parents=True, exist_ok=True)
     with (store / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -608,35 +724,44 @@ def batch(store, sha, config, simulations=None, requested=()):
         if state.get("main"):
             subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", state["main"], sha], check=True)
         state["main"] = sha
-        source = ROOT / "sources/misteross"
         failed = False
         registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
+        natives, family_errors = native_cells(store, sha, registry)
+        for family, error in family_errors.items():
+            # Its cells keep their qualified objects; other cells go on.
+            print(f"native family {family}: {error}", file=sys.stderr, flush=True)
+            failed = True
+        held = held_cells(state, family_errors)
         contracts = core_ownership.contract_registry()
         for board, registered in registry.items():
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
+                native = natives.get(name)
                 key = None
                 try:
                     pending = cell.get("pending") or {}
                     base = pending.get("base") or (cell.get("build") and
-                                                   {key: cell[key] for key in ("build", "built", "recipe")})
-                    reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts)
+                                                   {key: cell[key] for key in ("build", "built", "recipe", "native")
+                                                    if key in cell})
+                    reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts, native)
                     if reasons:
-                        blocker = simulation_blocker(receipt, recipe)
+                        blocker = simulation_blocker(receipt, recipe, native)
                         if blocker:
                             # Keep this cell's previous qualified object; other
                             # cells qualify independently of this failure.
                             raise ValueError(blocker)
                         print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
-                        base = dict(build=build_identity(sha, recipe), built=sha,
-                                    recipe=core_ownership.recipe_digest(recipe))
+                        built = native["assembled"] if native else sha
+                        base = dict(build=build_identity(built, recipe), built=built,
+                                    recipe=core_ownership.recipe_digest(recipe),
+                                    **({"native": request_native(native)} if native else {}))
                     key = acceptance_key(base["build"], recipe)
                     if not reasons and key == cell.get("key") and not pending:
                         continue
                     cell["pending"] = dict(pending, base=base)
                     identity = qualify(store, sha, recipe, config.get("accept"), base["build"], key,
-                                       cell.get("object"))
+                                       cell.get("object"), native=native)
                     state["cells"][name] = dict(key=key, object=identity, main=sha,
                                                 previous_main=cell.get("main"), **base)
                     print(f"{name}: qualified {identity}", flush=True)
@@ -646,16 +771,25 @@ def batch(store, sha, config, simulations=None, requested=()):
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
-        return int(publish_releases(store, sha, config, state, registry) or failed)
+        return int(publish_releases(store, sha, config, state, registry, held) or failed)
 
 
-def publish_releases(store, sha, config, state, registry):
+def publish_releases(store, sha, config, state, registry, held=frozenset()):
+    """Snapshot each board's qualified objects and publish every release that can complete.
+
+    held names cells of native families that could not be assembled tonight;
+    their earlier objects stay in the snapshot. A release that names a core
+    the farm does not know fails on its own.
+    """
     failed = False
     state_path = store / "state.json"
     boards = state.setdefault("boards", {})
+    known = {board: set(registry[board]) | {name.split("/", 1)[1] for name in held
+                                             if name.split("/", 1)[0] == board}
+             for board in recipes.BOARDS}
     for board in recipes.BOARDS:
         current = {}
-        for core in registry[board]:
+        for core in sorted(known[board]):
             cell = state["cells"].get(board + "/" + core, {})
             if "object" in cell:
                 current[core] = cell["object"]
@@ -666,6 +800,7 @@ def publish_releases(store, sha, config, state, registry):
         bootstrap = config.get("linux_bootstrap_artifacts", {}).get(name)
         track = state["releases"].setdefault(name, {"history": []})
         try:
+            validate_release(release, known)
             identity = release_set(store, release, reversed(boards[release["board"]]),
                                    config.get("admit"), bootstrap)
             if not track["history"] or track["history"][-1] != identity:
@@ -700,16 +835,21 @@ def retry_staged(store, binding, config):
     subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", "HEAD", "origin/main"], check=True)
     if git("status", "--porcelain"):
         raise ValueError("staged retries require a clean policy checkout")
-    for release in config["releases"].values():
-        validate_release(release)
     registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
+    natives, family_errors = native_cells(store, sha, registry)
     board, core = original["board"], original["core"]
+    if core not in registry[board]:
+        raise ValueError(f"{board}/{core} has no recipe tonight: " + "; ".join(
+            f"{family}: {error}" for family, error in family_errors.items()))
     recipe = registry[board][core]
+    native = natives.get(board + "/" + core)
+    if (native and request_native(native)) != original.get("native"):
+        raise ValueError("the family pin moved since the staged request; the nightly rebuilds it")
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
     require_pending_request(read(store / "state.json")["cells"][board + "/" + core], original)
     args = (store, sha, recipe, None, original["build"], original["inputs"], None)
-    replacement = qualify(*args, replaces=binding, spool_only=True)
+    replacement = qualify(*args, replaces=binding, spool_only=True, native=native)
     if not (store / "verdicts" / replacement).is_file():
         print("awaiting farm verdict for " + replacement, flush=True)
         return 4
@@ -723,14 +863,14 @@ def retry_staged(store, binding, config):
         if state["main"] != checkpoint:
             raise ValueError("nightly checkpoint changed since the staged request")
         require_pending_request(cell, original)
-        obj = qualify(*args, replaces=binding)
+        obj = qualify(*args, replaces=binding, native=native)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
                         key=digest(encoded([original["inputs"], hil_requirements(recipe)])),
                         **((cell.get("pending") or {}).get("base") or {}))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
-        return int(publish_releases(store, checkpoint, config, state, registry))
+        return int(publish_releases(store, checkpoint, config, state, registry, held_cells(state, family_errors)))
 
 
 

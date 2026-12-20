@@ -89,7 +89,10 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     wire reached_end = incremented >= end_sample;
     wire stop_voice = reached_end && ({1'b0, lsa} > end_sample ?
                                       incremented >= {1'b0, lsa} : !control[9] || end_sample == 0);
-    wire [15:0] fetch_position = peek_next ? next_position : voice.position;
+    // DECODE selects the look-ahead before the synchronous cache lookup.
+    // Keep the loop comparison off the sample address and reply-capture paths.
+    logic [15:0] lookahead_position;
+    wire [15:0] fetch_position = peek_next ? lookahead_position : voice.position;
     wire [20:0] base = {control[4:0], sa_low};
     wire [20:0] byte_offset = adpcm ? {6'b0, fetch_position[15:1]} :
                                control[7] ? {5'b0, fetch_position} : {4'b0, fetch_position, 1'b0};
@@ -653,6 +656,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     end
                     if (advancing) state <= STEP;
                     else begin
+                        lookahead_position <= next_position;
                         peek_next <= 1;
                         state <= LOOKUP;
                     end

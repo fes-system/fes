@@ -664,6 +664,16 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
 	mux.Handle("/api/", handler)
+	if *kitMode {
+		// The kit's own screen sets its wired address; this listener is
+		// loopback only.
+		if network := startKitNetwork(ctx, stderr); network != nil {
+			defer network.Close()
+			kitNetwork := hostapi.KitNetworkHandler(network)
+			mux.Handle("/api/v1/kit/network", kitNetwork)
+			mux.Handle("/api/v1/kit/network/", kitNetwork)
+		}
+	}
 	var contentServer *http.Server
 	if *contentListen != "" {
 		content, ok := fogcastService.(hostapi.ContentPageService)
@@ -693,6 +703,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		// The PIN is read only by the kit's own screen, over loopback.
 		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+		// Tenfoot's catalog manager installs starter games here, after it
+		// has checked them against the signed index.
+		mux.Handle("PUT /api/v1/library/starter-games/{id}", page.StarterGameHandler())
 	}
 	server := &http.Server{
 		Handler:           mux,

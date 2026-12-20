@@ -136,7 +136,7 @@ struct Bench {
         return 0;
     }
 
-    // ---- 8237 channel 1 and the PICs ----------------------------------------------
+    // ---- 8237 channels 1 & 5 and the PICs ----------------------------------------
     void dma1(uint32_t address, uint16_t count_minus_one, uint8_t mode) {
         out(0x0a, 0x05);                         // mask channel 1
         out(0x0c, 0);
@@ -146,6 +146,18 @@ struct Bench {
         out(0x0b, mode);
         out(0x0a, 0x01);                         // unmask
     }
+    void dma5(uint32_t byte_address, uint16_t word_count_minus_one, uint8_t mode) {
+        uint16_t word_addr = uint16_t(byte_address >> 1);
+        out(0xd4, 0x05);                         // mask channel 5
+        out(0xd8, 0);
+        out(0xc4, uint8_t(word_addr)); out(0xc4, uint8_t(word_addr >> 8));
+        out(0x8b, uint8_t(byte_address >> 16));
+        out(0xc6, uint8_t(word_count_minus_one)); out(0xc6, uint8_t(word_count_minus_one >> 8));
+        out(0xd6, mode);
+        out(0xd4, 0x01);                         // unmask channel 5
+    }
+    void mixer_write(uint8_t reg, uint8_t val) { out(base + 4, reg); out(base + 5, val); }
+    uint8_t mixer_read(uint8_t reg) { out(base + 4, reg); return in(base + 5); }
     void pic_init() {
         out(0x20, 0x11); out(0x21, 0x08); out(0x21, 0x04); out(0x21, 0x01);
         out(0xa0, 0x11); out(0xa1, 0x70); out(0xa1, 0x02); out(0xa1, 0x01);
@@ -156,16 +168,17 @@ struct Bench {
         if (top.intr) inta();
     }
     uint8_t expected_vector() const { return irq == 2 ? 0x71 : uint8_t(0x08 + irq); }
-    // Takes the interrupt, acknowledges the DSP at base+E and sends EOI.
-    bool take_irq(uint64_t limit, uint8_t *vector = nullptr) {
+    // Takes the interrupt, acknowledges the DSP (base+E or base+F) and sends EOI.
+    bool take_irq(uint64_t limit, uint8_t *vector = nullptr, bool ack16 = false) {
         if (!wait([&] { return bool(top.intr); }, limit)) return false;
         uint8_t v = inta();
         if (vector) *vector = v;
-        in(base + 0xe);
+        in(ack16 ? base + 0xf : base + 0xe);
         if (irq == 2) out(0xa0, 0x20);
         out(0x20, 0x20);
         return true;
     }
+    bool take_irq16(uint64_t limit, uint8_t *vector = nullptr) { return take_irq(limit, vector, true); }
     void speaker_on() { dsp_write(0xd1); }
 
     // The DAC at a clock, from the changes recorded since dac_changes was cleared.
@@ -192,7 +205,7 @@ void resources(uint16_t base, unsigned irq) {
           std::to_string(reset_clocks) + " clocks");
     b.dsp_write(0xe1);
     int major = b.dsp_read(), minor = b.dsp_read();
-    check("DSP version at " + where + " is 2.01", major == 2 && minor == 1, hex(major) + " " + hex(minor));
+    check("DSP version at " + where + " is 4.05", major == 4 && minor == 5, hex(major) + " " + hex(minor));
     uint16_t other = base == 0x220 ? 0x240 : 0x220;
     check("the other base (" + hex(other) + "h) reads FFh at " + where,
           b.in(other + 0xe) == 0xff && b.in(other + 0xc) == 0xff && b.in(other + 0x8) == 0xff);
@@ -208,7 +221,11 @@ void resources(uint16_t base, unsigned irq) {
     b.run(100);
     check("reading base+E acknowledges the IRQ at " + where, !b.top.intr && !(b.link.audio.irq));
     uint8_t status = b.in(base + 8);
-    check("OPL2 status at base+8 at " + where + " reads the OPL2's 06h low bits", (status & 0x1f) == 0x06, hex(status));
+    check("OPL3 status at base+8, base+0, base+2, 388h, 38Ah at " + where + " reads 00h low bits",
+          (status & 0x1f) == 0x00 && (b.in(base) & 0x1f) == 0x00 &&
+              (b.in(base + 2) & 0x1f) == 0x00 && (b.in(0x388) & 0x1f) == 0x00 &&
+              (b.in(0x38a) & 0x1f) == 0x00,
+          hex(status));
 }
 
 void commands() {
@@ -739,6 +756,316 @@ void mixer() {
     check("OPL2 single operator peak through the mixer about 4095/2", peak > 1900 && peak < 2150, std::to_string(peak));
 }
 
+void sb16_mixer_and_id() {
+    Bench b(0x220, 7);
+    b.dsp_reset();
+    b.pic_init();
+
+    // E3h: Creative copyright string.
+    b.dsp_write(0xe3);
+    std::string copyright;
+    for (int i = 0; i < 45; ++i) {
+        int ch = b.dsp_read();
+        if (ch < 0) break;
+        if (ch == 0) { copyright.push_back('\0'); break; }
+        copyright.push_back(char(ch));
+    }
+    const std::string expect = std::string("COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.") + '\0';
+    check("E3h returns the 45-byte SB16 copyright string", copyright == expect);
+
+    // CT1745 IRQ/DMA setup registers and 8-bit vs 16-bit IRQ status/ack.
+    check("CT1745 80h=04h (IRQ 7) and 81h=22h (DMA 1 + HDMA 5)",
+          b.mixer_read(0x80) == 0x04 && b.mixer_read(0x81) == 0x22,
+          hex(b.mixer_read(0x80)) + " " + hex(b.mixer_read(0x81)));
+    check("CT1745 82h idle is 20h", b.mixer_read(0x82) == 0x20, hex(b.mixer_read(0x82)));
+
+    b.dsp_write(0xf3);
+    b.wait([&] { return bool(b.top.intr); }, 100 * US);
+    check("F3h sets 16-bit IRQ bit in mixer 82h (22h)", b.mixer_read(0x82) == 0x22, hex(b.mixer_read(0x82)));
+    b.in(b.base + 0xe); // Must NOT clear 16-bit IRQ.
+    check("base+E read does not clear 16-bit IRQ", b.mixer_read(0x82) == 0x22 && b.top.intr);
+    uint8_t vec = 0;
+    bool got16 = b.take_irq16(100, &vec);
+    check("base+F read clears 16-bit IRQ (82h returns to 20h)",
+          got16 && vec == 0x0f && b.mixer_read(0x82) == 0x20 && !b.top.intr);
+
+    // Volume register writes and SB Pro aliases + 00h reset.
+    b.mixer_write(0x30, 0x80);
+    b.mixer_write(0x31, 0x48);
+    check("CT1745 30h/31h master volumes reflect in SB Pro 22h", b.mixer_read(0x22) == 0x84, hex(b.mixer_read(0x22)));
+    b.mixer_write(0x04, 0xa2);
+    check("SB Pro 04h maps to CT1745 voice L/R 32h/33h",
+          b.mixer_read(0x32) == 0xa8 && b.mixer_read(0x33) == 0x20,
+          hex(b.mixer_read(0x32)) + " " + hex(b.mixer_read(0x33)));
+    b.mixer_write(0x00, 0x00);
+    check("CT1745 00h resets volumes to full default (F8h/C0h)",
+          b.mixer_read(0x30) == 0xf8 && b.mixer_read(0x32) == 0xf8 && b.mixer_read(0x3b) == 0xc0);
+}
+
+void sb16_dma16_stereo() {
+    Bench b(0x220, 5);
+    b.dsp_reset();
+    b.pic_init();
+
+    // 22050 Hz, 16-bit signed stereo (B6h, mode 30h), 44 words per frame-block
+    // (22 stereo frames -> 1002 Hz square wave on Left, silence on Right).
+    const int frames = 22;
+    const int words = frames * 2;
+    for (int f = 0; f < frames; ++f) {
+        int16_t left = (f < frames / 2) ? 20000 : -20000;
+        int16_t right = 0;
+        uint32_t addr = 0x140000 + uint32_t(f * 4);
+        b.memory[addr]     = uint8_t(uint16_t(left));
+        b.memory[addr + 1] = uint8_t(uint16_t(left) >> 8);
+        b.memory[addr + 2] = uint8_t(uint16_t(right));
+        b.memory[addr + 3] = uint8_t(uint16_t(right) >> 8);
+    }
+    b.dma5(0x140000, uint16_t(words - 1), 0x59);   // auto-init mem -> dev, ch 5
+    b.dsp_write(0x41); b.dsp_write(0x56); b.dsp_write(0x22);  // 22050 Hz (big-endian)
+    b.link.left_samples.clear();
+    b.link.right_samples.clear();
+    uint64_t dacks16_before = b.link.dacks16;
+    b.dsp_write(0xb6); b.dsp_write(0x30);          // 16-bit auto-init signed stereo
+    b.dsp_write(uint8_t(words - 1)); b.dsp_write(0);
+
+    std::vector<uint64_t> irqs;
+    for (int k = 0; k < 20; ++k) {
+        if (!b.take_irq16(5 * MS)) break;
+        irqs.push_back(b.cycles);
+    }
+    check("B6h raises 16-bit IRQs on channel 5 at 22050 Hz stereo frame rate",
+          irqs.size() == 20 && (irqs.back() - irqs.front()) > 18 * MS && (irqs.back() - irqs.front()) < 20 * MS,
+          std::to_string(b.link.dacks16 - dacks16_before) + " 16-bit dacks");
+
+    double hz_l = 0, hz_r = 0;
+    int peak_l = 0, peak_r = 0;
+    tone(b.link.left_samples, 0, hz_l, peak_l);
+    tone(b.link.right_samples, 0, hz_r, peak_r);
+    check("SB16 16-bit stereo Left plays 1 kHz tone while silent Right stays < 50",
+          hz_l > 960 && hz_l < 1040 && peak_l > 8500 && peak_l < 11000 && peak_r < 50,
+          "L=" + std::to_string(hz_l) + "/" + std::to_string(peak_l) + " R=" + std::to_string(peak_r));
+
+    // D5h / D6h pause & resume 16-bit DMA, D9h exits auto-init.
+    b.dsp_write(0xd5);
+    uint64_t dacks_paused = b.link.dacks16;
+    b.run(500 * US);
+    bool paused_ok = (b.link.dacks16 - dacks_paused) <= 2;
+    b.dsp_write(0xd6);
+    b.run(500 * US);
+    bool resumed_ok = (b.link.dacks16 - dacks_paused) >= 15;
+    check("D5h pauses 16-bit DMA and D6h resumes it", paused_ok && resumed_ok);
+
+    b.dsp_write(0xd9);
+    bool last_irq = b.take_irq16(3 * MS);
+    uint64_t after_exit = b.link.dacks16;
+    b.run(3 * MS);
+    check("D9h exits 16-bit auto-init after the current block", last_irq && b.link.dacks16 == after_exit);
+
+    // 16-bit record (B8h signed): writes 0000h words to RAM via ch 5.
+    std::fill(b.memory.begin() + 0x150000, b.memory.begin() + 0x150020, 0xaa);
+    b.dma5(0x150000, 7, 0x45);                     // single dev -> mem, ch 5
+    b.dsp_write(0xb8); b.dsp_write(0x10); b.dsp_write(7); b.dsp_write(0);
+    bool rec_irq = b.take_irq16(5 * MS);
+    bool zeroes = std::all_of(b.memory.begin() + 0x150000, b.memory.begin() + 0x150010,
+                              [](uint8_t v) { return v == 0x00; });
+    check("B8h records 8 signed 16-bit silent words (0000h) and raises 16-bit IRQ",
+          rec_irq && zeroes && b.memory[0x150010] == 0xaa);
+
+    // B0h single-cycle unsigned 16-bit mono: 8000h -> 0, FFFFh -> +32767, 0001h -> -32767.
+    b.dsp_reset();
+    b.run(25 * MS);
+    for (int i = 0; i < 16; ++i) {
+        uint16_t u = (i < 8) ? 0xffffu : 0x0001u;
+        b.memory[0x151000 + i * 2] = uint8_t(u);
+        b.memory[0x151000 + i * 2 + 1] = uint8_t(u >> 8);
+    }
+    b.dma5(0x151000, 15, 0x49);                     // single mem -> dev, ch 5
+    b.dsp_write(0x41); b.dsp_write(0x56); b.dsp_write(0x22);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.dsp_write(0xb0); b.dsp_write(0x00); b.dsp_write(15); b.dsp_write(0);  // mono unsigned
+    bool u16_irq = b.take_irq16(5 * MS);
+    int peak_u16_l = 0, peak_u16_r = 0;
+    double dummy_hz = 0;
+    tone(b.link.left_samples, 0, dummy_hz, peak_u16_l);
+    tone(b.link.right_samples, 0, dummy_hz, peak_u16_r);
+    check("B0h unsigned 16-bit mono drives both channels and raises 16-bit IRQ",
+          u16_irq && peak_u16_l > 12000 && std::abs(peak_u16_l - peak_u16_r) < 100,
+          "L=" + std::to_string(peak_u16_l) + " R=" + std::to_string(peak_u16_r));
+}
+
+void sb16_dma8_stereo_and_panning() {
+    Bench b(0x220, 7);
+    b.dsp_reset();
+    b.pic_init();
+
+    // 8-bit stereo (C6h, mode 30h signed) at 11025 Hz: Right = +64/-64 square wave, Left = 0.
+    const int frames = 12;
+    const int bytes = frames * 2;
+    for (int f = 0; f < frames; ++f) {
+        int8_t left = 0;
+        int8_t right = (f < frames / 2) ? 64 : -64;
+        b.memory[0x160000 + f * 2] = uint8_t(left);
+        b.memory[0x160000 + f * 2 + 1] = uint8_t(right);
+    }
+    b.dma1(0x160000, uint16_t(bytes - 1), 0x59);
+    b.dsp_write(0x41); b.dsp_write(0x2b); b.dsp_write(0x11);  // 11025 Hz
+    b.link.left_samples.clear();
+    b.link.right_samples.clear();
+    b.dsp_write(0xc6); b.dsp_write(0x30); b.dsp_write(uint8_t(bytes - 1)); b.dsp_write(0);
+    for (int k = 0; k < 20; ++k) if (!b.take_irq(5 * MS)) break;
+    double hz_l = 0, hz_r = 0;
+    int peak_l = 0, peak_r = 0;
+    tone(b.link.left_samples, 0, hz_l, peak_l);
+    tone(b.link.right_samples, 0, hz_r, peak_r);
+    check("C6h 8-bit signed stereo plays Right channel (~919 Hz) while Left stays silent",
+          hz_r > 880 && hz_r < 960 && peak_r > 7000 && peak_r < 9500 && peak_l < 50,
+          "L=" + std::to_string(peak_l) + " R=" + std::to_string(hz_r) + "/" + std::to_string(peak_r));
+    b.dsp_write(0xda);
+    b.take_irq(5 * MS);
+
+    // Mixer voice panning (32h/33h) on mono 16-bit playback.
+    for (int f = 0; f < 22; ++f) {
+        int16_t s = (f < 11) ? 20000 : -20000;
+        b.memory[0x170000 + f * 2] = uint8_t(uint16_t(s));
+        b.memory[0x170000 + f * 2 + 1] = uint8_t(uint16_t(s) >> 8);
+    }
+    b.dma5(0x170000, 21, 0x59);
+    b.dsp_write(0x41); b.dsp_write(0x56); b.dsp_write(0x22);  // 22050 Hz
+    b.dsp_write(0xb6); b.dsp_write(0x10); b.dsp_write(21); b.dsp_write(0);  // mono signed
+    b.mixer_write(0x32, 0xf8); b.mixer_write(0x33, 0x00);     // mute Right voice
+    b.run(25 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(10 * MS);
+    int pl = 0, pr = 0;
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CT1745 voice panning 32h=F8h/33h=00h sends mono voice to Left only",
+          pl > 8500 && pr < 100, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+    b.mixer_write(0x32, 0x00); b.mixer_write(0x33, 0xf8);     // swap to Right only
+    b.run(25 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(10 * MS);
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CT1745 voice panning 32h=00h/33h=F8h swaps voice to Right only",
+          pr > 8500 && pl < 100, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+}
+
+void cdda_stereo_mixer_and_ct1745() {
+    Bench b(0x220, 5);
+    b.mixer_write(0x36, 0x80);
+    b.mixer_write(0x37, 0x48);
+    check("CT1745 CD 36h/37h volumes reflect in SB Pro 28h", b.mixer_read(0x28) == 0x84, hex(b.mixer_read(0x28)));
+    b.mixer_write(0x28, 0xa2);
+    check("SB Pro 28h maps to CT1745 CD L/R 36h/37h",
+          b.mixer_read(0x36) == 0xa8 && b.mixer_read(0x37) == 0x20,
+          hex(b.mixer_read(0x36)) + " " + hex(b.mixer_read(0x37)));
+    b.mixer_write(0x00, 0x00);
+    check("CT1745 00h resets CD 36h/37h to full default F8h",
+          b.mixer_read(0x36) == 0xf8 && b.mixer_read(0x37) == 0xf8);
+
+    // Feed 1 kHz stereo square wave on Left only (Right = 0) through cdda_left/cdda_right.
+    b.mixer_write(0x36, 0xf8); b.mixer_write(0x37, 0xf8);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    const uint64_t half_period = 50 * MS / 100; // 1 kHz at 100 MHz
+    for (uint64_t k = 0; k < 30 * MS; ++k) {
+        b.link.cdda_left = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.link.cdda_right = 0;
+        b.clock();
+    }
+    b.link.cdda_left = 0; b.link.cdda_right = 0;
+    double hz_l = 0, hz_r = 0;
+    int pl = 0, pr = 0;
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CD-DA stereo Left plays 1 kHz tone while Right stays < 50",
+          hz_l > 950 && hz_l < 1050 && pl > 8500 && pl < 11000 && pr < 50,
+          "L=" + std::to_string(hz_l) + "/" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Pan CD Left muted (36h=00h), CD Right full (37h=F8h) with Right tone.
+    b.mixer_write(0x36, 0x00); b.mixer_write(0x37, 0xf8);
+    b.run(25 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    for (uint64_t k = 0; k < 20 * MS; ++k) {
+        b.link.cdda_left = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.link.cdda_right = ((k / half_period) & 1u) ? 20000 : -20000;
+        b.clock();
+    }
+    b.link.cdda_left = 0; b.link.cdda_right = 0;
+    tone(b.link.left_samples, 0, hz_l, pl);
+    tone(b.link.right_samples, 0, hz_r, pr);
+    check("CT1745 CD panning 36h=00h/37h=F8h mutes Left CD-DA",
+          pl < 100 && pr > 8500, "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+}
+
+void opl3_stereo_and_4op() {
+    Bench b(0x220, 7);
+    auto write_p = [&](uint16_t port, uint8_t reg, uint8_t value) {
+        b.out(port, reg);
+        b.out(uint16_t(port + 1), value);
+    };
+    auto w0 = [&](uint8_t reg, uint8_t value) { write_p(0x388, reg, value); };
+    auto w1 = [&](uint8_t reg, uint8_t value) { write_p(0x38a, reg, value); };
+
+    // Bank 1 register 104h must not disturb Bank 0 timers.
+    w0(0x04, 0x60); w0(0x04, 0x80);
+    w0(0x02, 0xff);
+    w1(0x04, 0x01);                 // enable 4-op on pair (ch0, ch3)
+    b.run(200 * US);
+    check("Bank 1 104h write does not start Bank 0 timers", (b.in(0x388) & 0xe0) == 0,
+          hex(b.in(0x388)));
+    w1(0x04, 0x00);
+
+    // Enable OPL3 mode (newm = 1) via SB base+2/+3.
+    write_p(0x222, 0x05, 0x01);
+
+    // Bank 0 ch0 panned LEFT only (C0h = 11h: L=1, R=0, con=1).
+    w0(0x20, 0x01); w0(0x23, 0x01); w0(0x40, 0x3f); w0(0x43, 0x00);
+    w0(0x60, 0xf0); w0(0x63, 0xf0); w0(0x80, 0x00); w0(0x83, 0x00);
+    w0(0xc0, 0x11); w0(0xa0, 0x44); w0(0xb0, 0x32);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    double hz_l = 0, hz_r = 0; int pl = 0, pr = 0;
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 Bank 0 Left-only (C0h=11h) plays on Left while Right stays < 50",
+          pl > 1800 && pr < 50,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Mute Bank 0 ch0; play Bank 1 ch0 (chip ch9) panned RIGHT only (1C0h = 21h) via 38Ah/38Bh.
+    w0(0xb0, 0x00); w0(0x43, 0x3f);
+    w1(0x20, 0x01); w1(0x23, 0x01); w1(0x40, 0x3f); w1(0x43, 0x00);
+    w1(0x60, 0xf0); w1(0x63, 0xf0); w1(0x80, 0x00); w1(0x83, 0x00);
+    w1(0xe3, 0x06);                 // OPL3 waveform 6 (derived square)
+    w1(0xc0, 0x21); w1(0xa0, 0x44); w1(0xb0, 0x32);
+    b.run(20 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 Bank 1 Right-only (1C0h=21h, ws=6) plays on Right while Left stays < 50",
+          pr > 1800 && pl < 50,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+
+    // Silence Bank 1 ch0; test 4-op voice (104h = 01h) with alg 3 (C0h=01h, C3h=31h -> both L & R).
+    w1(0xb0, 0x00); w1(0x43, 0x3f);
+    w1(0x04, 0x01);
+    w0(0x20, 0x01); w0(0x23, 0x01); w0(0x28, 0x01); w0(0x2b, 0x01);
+    w0(0x40, 0x00); w0(0x43, 0x3f); w0(0x48, 0x3f); w0(0x4b, 0x3f);
+    w0(0x60, 0xf0); w0(0x63, 0xf0); w0(0x68, 0xf0); w0(0x6b, 0xf0);
+    w0(0x80, 0x00); w0(0x83, 0x00); w0(0x88, 0x00); w0(0x8b, 0x00);
+    w0(0xc0, 0x01); w0(0xc3, 0x31); // ch0 con=1, ch3 con=1 -> alg3 outputs a.s0 + b.s0 + b.s1 using ch3 pan
+    w0(0xa0, 0x44); w0(0xb0, 0x32);
+    b.run(20 * MS);
+    b.link.left_samples.clear(); b.link.right_samples.clear();
+    b.run(40 * MS);
+    tone(b.link.left_samples, 960, hz_l, pl);
+    tone(b.link.right_samples, 960, hz_r, pr);
+    check("OPL3 4-op voice (104h=01h, alg3) plays a.s0 on both L and R via ch3 panning",
+          pl > 1800 && pr > 1800,
+          "L=" + std::to_string(pl) + " R=" + std::to_string(pr));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -754,6 +1081,11 @@ int main(int argc, char **argv) {
     adpcm();
     opl2_timers();
     mixer();
+    sb16_mixer_and_id();
+    sb16_dma16_stereo();
+    sb16_dma8_stereo_and_panning();
+    cdda_stereo_mixer_and_ct1745();
+    opl3_stereo_and_4op();
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

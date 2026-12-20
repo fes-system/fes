@@ -7,7 +7,7 @@ own `SPDX-License-Identifier`; many first-party RTL files say
 Linux kernel modules under `image/kernel/` are `GPL-2.0` / `GPL-2.0-only`, as the
 kernel requires. Third-party code keeps its own licence.
 
-This page is the [#387](https://github.com/DeanoC/fes/issues/387) audit: what
+This page is the archive DeanoC/fes#387 audit: what
 FES ships, under which licence, whether the licence text travels with it, and
 where its corresponding source comes from. It was taken on 5 December 2026
 against `main` `c160aebc`. [Gaps](#gaps) lists what is not yet compliant.
@@ -57,11 +57,12 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
-| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 package |
-| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 package |
+| `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](../../sources/misteross/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
+| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
+| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
-| `image/firmware/rtl_bt`, `platform/embedded/tamago/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, TamaGo |
+| `image/firmware/rtl_bt`, `platform/embedded/tamago/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
 
 Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
 EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).
@@ -71,10 +72,11 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 | Path or source | Component | Licence | Shipped in |
 | --- | --- | --- | --- |
 | `sources/libmister-runtime/third_party/toml11` | toml11 | MIT | runtime |
-| `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | TamaGo entry |
+| `sources/libmister-runtime/third_party/tinysoundfont` | TinySoundFont | MIT | runtime |
+| `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | FesOS entry |
 | `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
 | `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
-| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/tamago/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, TamaGo |
+| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/tamago/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, FesOS |
 | Buildroot packages (`image/buildroot`) | Linux, BusyBox, C library, BlueZ, util-linux, ntfs-3g, dropbear, curl, zlib, libpng, freetype, imlib2 | GPL-2.0, LGPL, BSD, MIT and others | DE10 and DE25 Linux images |
 | Upstream MiSTer RBFs | fetched on the kit from MiSTer-devel by recipe; FES does not redistribute them | GPL | not shipped by FES |
 
@@ -83,11 +85,14 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 None of these block publishing source. They block shipping a v1 image or
 package that is compliant.
 
-1. **No core package carries notices.** Only `fes.ramtest` ships its licence
-   text and a source notice (`image/licenses/fes.ramtest/`). Every other
-   `.fcore` containing GPL or LGPL RTL (all first-party cores; FX68K makes the
-   Atari ST package GPL-3.0) needs its licence text and an exact-commit
-   corresponding-source notice. The TV80, T80pa and verilog-6502 permission
+1. **Core package notice coverage is incomplete.** RAM Tester ships its
+   notices in `image/licenses/fes.ramtest/`. The DE25 pc386 manifest carries
+   the LGPLv3 and MIT texts, links to all four full licence files and a
+   downloadable source archive at the build's exact commit. The full GPLv3
+   text is available through its pinned link to fit the runtime's 16 KiB
+   notice limit. The remaining `.fcore` producers containing GPL or
+   LGPL RTL still need their licence texts and exact-commit corresponding-
+   source notices. That includes Atari ST, whose FX68K is GPL-3.0. The TV80, T80pa and verilog-6502 permission
    notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
    `SOURCE.md` into every package from the rows above, as
    `image/scripts/ramtest-notices.py` does for RAM Tester.
@@ -115,7 +120,7 @@ package that is compliant.
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
    module the kit binaries link on DE10 and DE25 with its licence files, the Go
    standard library, the Go fonts' licence (nested in `golang.org/x/image`),
-   toml11 (compiled into `mister-runtime`), the GNU C Library 2.32 statically
+   toml11 and TinySoundFont (compiled into `mister-runtime`), the GNU C Library 2.32 statically
    linked into `pc386-native-capture-reader` (texts copied verbatim from the
    Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
    third-party data embedded in the Go binaries (SDL GameControllerDB and the
@@ -131,4 +136,4 @@ package that is compliant.
    open: the static capture reader needs an LGPL-2.1 §6 relink or source
    provision for glibc.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
-   from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).
+   from the release page (archive DeanoC/fes#1356).

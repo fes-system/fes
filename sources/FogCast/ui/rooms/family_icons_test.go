@@ -57,7 +57,6 @@ func catalogFamilyIcons(t *testing.T) (Options, map[string]string) {
 
 func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 	base, iconKeys := catalogFamilyIcons(t)
-	wantKeys := []string{iconKeys["fes.zx81"], iconKeys["fes.spectrum"], iconKeys["fes.atari-st"], iconKeys["fes.c64"]}
 	withIcons := func(o Options) Options {
 		o.CorePresentations, o.CoreIcon = base.CorePresentations, base.CoreIcon
 		return o
@@ -88,30 +87,13 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		}
 	}
 
-	// Welcome draws each machine on the kit with its icon.
-	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
-		machineEntry("zx81", "fes.zx81", ""), machineEntry("spectrum", "fes.spectrum", ""),
-		machineEntry("atari-st", "fes.atari-st", ""), machineEntry("c64", "fes.c64", ""),
-	}}}
-	svc.computers = []hostclient.ShelfComputer{
-		computerEntry("zx81", "fes.zx81", ""), computerEntry("spectrum", "fes.spectrum", ""),
-		computerEntry("atari-st", "fes.atari-st", ""), computerEntry("c64", "fes.c64", ""),
-	}
-	welcome := newRoom(t, examplePack(t, "example.welcome"), withIcons(Options{Services: svc, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 1, Steps: 4}}))
-	if err := welcome.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(welcome.Close)
-	f := stepUntil(t, welcome, func(f Frame) bool { return countKinds(f)[OpImage] >= len(wantKeys) })
-	checkOps(t, "welcome", f, 0, wantKeys...)
-
 	// The Games folders rows draw the icons they show without stretching.
 	folders := newRoom(t, examplePack(t, "example.setup-folders"), withIcons(Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased}))
 	if err := folders.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(folders.Close)
-	f = stepUntil(t, folders, func(f Frame) bool {
+	f := stepUntil(t, folders, func(f Frame) bool {
 		return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") && countKinds(f)[OpImage] > 0
 	})
 	checkOps(t, "setup-folders", f, 0)

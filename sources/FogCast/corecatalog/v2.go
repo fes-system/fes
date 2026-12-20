@@ -90,6 +90,13 @@ type IndexV2 struct {
 	Themes        []ThemeV2    `json:"themes"`
 	KitSoftware   []SoftwareV2 `json:"kit_software"`
 	OSImages      []OSImageV2  `json:"os_images"`
+	// Firmware is the firmware and disks the catalog serves for its cores
+	// (ADR 0014). Left out when empty: a kit too old to read it refuses an
+	// index that names it.
+	Firmware []FirmwareV2 `json:"firmware,omitempty"`
+	// StarterGames are free games a kit may install for a system, each with
+	// its licence text. Left out when empty, as Firmware.
+	StarterGames []StarterGameV2 `json:"starter_games,omitempty"`
 }
 
 type BlobRef struct {
@@ -366,6 +373,55 @@ type OSImageV2 struct {
 	Size         int64  `json:"size"`
 }
 
+// Firmware entry kinds: a core's named ROM, or a disk for a core (the
+// PC/XT's FreeDOS boot disk).
+const (
+	FirmwareKindROM  = "firmware"
+	FirmwareKindDisk = "disk"
+)
+
+// MaxFirmwareArchive bounds a firmware entry's archive.
+const MaxFirmwareArchive = 4 << 20
+
+// FirmwareV2 is one firmware image or disk FES may ship for a core, as the
+// same object a kit software bundle carries beside FES: the archive is a
+// plain tar of manifest.json, the image and any licence text. The entry
+// repeats what a launcher shows before downloading it; the kit refuses an
+// archive whose manifest disagrees.
+type FirmwareV2 struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	CoreID      string `json:"core_id"`
+	ROMID       string `json:"rom_id,omitempty"`
+	Licence     string `json:"licence"`
+	LicenceName string `json:"licence_name"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
+}
+
+// MaxStarterGameArchive bounds a starter game entry's archive.
+const MaxStarterGameArchive = 9 << 20
+
+// StarterGameV2 is one free game FES may install for a system. The archive
+// is a plain tar of manifest.json, the game file and its licence text; the
+// kit refuses one whose manifest disagrees with the entry. A game names its
+// system, not a core: any core for that system plays it.
+type StarterGameV2 struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	System      string `json:"system"`
+	Author      string `json:"author"`
+	Licence     string `json:"licence"`
+	LicenceName string `json:"licence_name"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
+}
+
 // LoadIndexV2 reads, bounds-checks, and validates a Catalog v2 JSON file.
 func LoadIndexV2(path string) (IndexV2, error) {
 	f, err := os.Open(path)
@@ -496,6 +552,35 @@ func validateIndexV2(idx IndexV2) error {
 			return fmt.Errorf("os_images[%d]: duplicate id %q", i, img.ID)
 		}
 		seenOS[img.ID] = true
+	}
+
+	seenFW := make(map[string]bool, len(idx.Firmware))
+	seenUse := make(map[[3]string]string, len(idx.Firmware))
+	for i, fw := range idx.Firmware {
+		if err := validateFirmwareV2(fw); err != nil {
+			return fmt.Errorf("firmware[%d]: %w", i, err)
+		}
+		if seenFW[fw.ID] {
+			return fmt.Errorf("firmware[%d]: duplicate id %q", i, fw.ID)
+		}
+		seenFW[fw.ID] = true
+		// One image per core and ROM, and one disk per core, as a bundle.
+		use := [3]string{fw.Kind, fw.CoreID, fw.ROMID}
+		if first, ok := seenUse[use]; ok {
+			return fmt.Errorf("firmware[%d]: %s already serves %s %s", i, first, fw.CoreID, fw.ROMID)
+		}
+		seenUse[use] = fw.ID
+	}
+
+	seenGame := make(map[string]bool, len(idx.StarterGames))
+	for i, game := range idx.StarterGames {
+		if err := validateStarterGameV2(game); err != nil {
+			return fmt.Errorf("starter_games[%d]: %w", i, err)
+		}
+		if seenGame[game.ID] {
+			return fmt.Errorf("starter_games[%d]: duplicate id %q", i, game.ID)
+		}
+		seenGame[game.ID] = true
 	}
 
 	return nil
@@ -769,6 +854,56 @@ func validateOSImageV2(img OSImageV2) error {
 	}
 	if !validCatalogURL(img.URL, true) || !digest.MatchString(img.SHA256) || img.Size < 1 || img.Size > 4<<30 {
 		return errors.New("invalid image artifact")
+	}
+	return nil
+}
+
+var firmwareIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+
+func validateFirmwareV2(fw FirmwareV2) error {
+	if !firmwareIDRE.MatchString(fw.ID) {
+		return errors.New("invalid id")
+	}
+	switch fw.Kind {
+	case FirmwareKindROM:
+		if !identRE.MatchString(fw.ROMID) {
+			return errors.New("invalid rom_id")
+		}
+	case FirmwareKindDisk:
+		if fw.ROMID != "" {
+			return errors.New("a disk names no rom_id")
+		}
+	default:
+		return errors.New("invalid kind")
+	}
+	if !coreV2RE.MatchString(fw.CoreID) {
+		return errors.New("invalid core_id")
+	}
+	for _, f := range []struct{ name, value string }{{"name", fw.Name}, {"version", fw.Version}, {"licence", fw.Licence}, {"licence_name", fw.LicenceName}} {
+		if err := cleanText(f.value, true, 128, false); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+	}
+	if !validCatalogURL(fw.URL, true) || !digest.MatchString(fw.SHA256) || fw.Size < 1 || fw.Size > MaxFirmwareArchive {
+		return errors.New("invalid archive")
+	}
+	return nil
+}
+
+func validateStarterGameV2(game StarterGameV2) error {
+	if !firmwareIDRE.MatchString(game.ID) {
+		return errors.New("invalid id")
+	}
+	if !identRE.MatchString(game.System) {
+		return errors.New("invalid system")
+	}
+	for _, f := range []struct{ name, value string }{{"name", game.Name}, {"version", game.Version}, {"author", game.Author}, {"licence", game.Licence}, {"licence_name", game.LicenceName}} {
+		if err := cleanText(f.value, true, 128, false); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+	}
+	if !validCatalogURL(game.URL, true) || !digest.MatchString(game.SHA256) || game.Size < 1 || game.Size > MaxStarterGameArchive {
+		return errors.New("invalid archive")
 	}
 	return nil
 }

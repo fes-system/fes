@@ -111,7 +111,7 @@ add_interface clock_fault conduit end
 add_interface_port clock_fault clock_fault export Input 1
 add_interface audio conduit end
 set_interface_property audio associatedClock machine_clk
-add_interface_port audio audio_sample sample Output 16
+add_interface_port audio audio_left left Output 16
 add_interface_port audio audio_right right Output 16
 add_interface_port audio exec_reset reset Output 1
 # Board SDRAM pins. The top level owns the DQ tri-state.

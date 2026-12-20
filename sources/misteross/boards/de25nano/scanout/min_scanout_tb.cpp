@@ -525,6 +525,15 @@ static void test_underflow_stop_drain_clear_restart() {
     equal(faulted.displayed(), 0, "underflow must not complete frame");
     require(e.read(FES_DE25_SCANOUT_FIRST_FAULT_STATE_OFFSET) & FES_DE25_SCANOUT_FIRST_FAULT_VALID_MASK,
             "first fault state valid bit");
+    require((e.read(FES_DE25_SCANOUT_FIRST_FAULT_OCCUPANCY_OFFSET) &
+             FES_DE25_SCANOUT_FIRST_FAULT_FIFO_COUNT_MASK) == 0,
+            "first fault fifo count should be zero on stall");
+    require((e.read(FES_DE25_SCANOUT_FIRST_FAULT_GAPS_OFFSET) &
+             FES_DE25_SCANOUT_FIRST_FAULT_HELD_COMMAND_AGE_MASK) > 0 ||
+            ((e.read(FES_DE25_SCANOUT_FIRST_FAULT_GAPS_OFFSET) >>
+              FES_DE25_SCANOUT_FIRST_FAULT_HELD_COMMAND_AGE_SHIFT) &
+             FES_DE25_SCANOUT_FIRST_FAULT_HELD_COMMAND_AGE_MASK) > 0,
+            "first fault gaps recorded");
     e.stop_and_drain();
     e.command(FES_DE25_SCANOUT_COMMAND_CLEAR);
     auto cleared = e.snapshot();
@@ -650,12 +659,55 @@ static void test_invalid_descriptors_and_error_paths() {
     std::cout << "PASS invalid_descriptors_and_error_paths\n";
 }
 
+static void test_midframe_response_stall_and_deep_credits() {
+    DualClockEndpoint e;
+    e.response_latency = 4;
+    e.check_pixels = true;
+    e.visible_slot = 1;
+    Descriptor d;
+    d.sequence = 1;
+    d.slot = 1;
+    e.submit(d);
+
+    bool reached_midframe = false;
+    for (unsigned i = 0; i < 400000; ++i) {
+        e.step_sys_cycles(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__pix_state == 2 &&
+            e.dut.rootp->fes_de25_min_scanout__DOT__v >= 100) {
+            reached_midframe = true;
+            break;
+        }
+    }
+    require(reached_midframe, "did not reach mid-frame active scanout");
+
+    // Simulate a 30 us (3000 clk_sys cycles) DDR read-response stall: exceeds the
+    // 2525-cycle gap that starved the 512-beat FIFO while exercising >256 credits.
+    e.responses = false;
+    unsigned max_outstanding = 0;
+    for (unsigned i = 0; i < 3000; ++i) {
+        e.step_sys_cycles(1);
+        const unsigned out = unsigned(e.dut.rootp->fes_de25_min_scanout__DOT__outstanding);
+        require(out <= 511u, "outstanding exceeded 511 beats");
+        if (out > max_outstanding) max_outstanding = out;
+    }
+    require(max_outstanding > 256u, "expected >256 in-flight beats during 30 us stall");
+
+    e.responses = true;
+    auto done = e.wait_displayed(1);
+    equal(done.errors(), 0, "30 us midframe stall must not error");
+    equal(done.underflows(), 0, "30 us midframe stall must not underflow");
+    e.stop_and_drain();
+    std::cout << "PASS midframe_response_stall_and_deep_credits (max_outstanding="
+              << max_outstanding << ")\n";
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     try {
         test_invalid_descriptors_and_error_paths();
         test_midframe_stop_and_4kib_boundaries();
         test_underflow_stop_drain_clear_restart();
+        test_midframe_response_stall_and_deep_credits();
         test_consecutive_60hz_and_crop960();
         std::cout << "PASS fes_de25_min_scanout dual-clock Verilator suite\n";
         return 0;

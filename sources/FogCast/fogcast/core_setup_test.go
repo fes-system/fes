@@ -48,7 +48,7 @@ func TestCoreSetupKeepsBundledFirmwareAsDerivedDefault(t *testing.T) {
 	s, _ := catalogServiceFixture(t)
 	ctx := context.Background()
 	image := bytes.Repeat([]byte{0x42}, 1024)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", "spectrum-firmware", image))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", "spectrum-firmware", image), "")
 	archive := libraryROMPackageFixture(t, "firmware",
 		func(data []byte) []byte {
 			return bytes.Replace(data, []byte(`id = "fes.zx81"`), []byte(`id = "fes.spectrum"`), 1)

@@ -171,7 +171,7 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	directDisc := false
 	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
 		game, err := s.catalog.Game(ctx, gameID)
-		if err != nil || !protocol.IsDirectCDPlatform(game.System) {
+		if err != nil || !protocol.IsDirectMediaPlatform(game.System) {
 			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 		}
 		entry, entryErr = s.directCDEntry(ctx, game)
@@ -479,6 +479,16 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
+			if selected.cd != nil {
+				if err := stageLaunchCD(ctx, machine, selected.cd); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
+			if selected.pc386 {
+				if err := s.prepareLaunchMidi(ctx, client, selected.machine); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			status, err = machine.LoadLibraryMachineCore(ctx, size, content, selected.entry.PackageID, *selected.machine)
 		} else {
 			status, err = library.LoadLibraryCore(ctx, size, content, selected.entry.PackageID)
@@ -509,6 +519,8 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 		// An older kit agent drops the floppy header and boots the drive
 		// empty: stop it, as for a package the kit should not be running.
 		rejection = launchFloppyMissingError()
+	} else if selected.machine != nil && !launchCDInserted(status, *selected.machine) {
+		rejection = launchCDMissingError()
 	}
 	if rejection != nil {
 		recoveryCtx, recoveryCancel := serviceTimeout(parent, s.coreLoadReconcileTimeout)

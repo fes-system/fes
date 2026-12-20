@@ -8,7 +8,8 @@ comes only from the guest's own files, read back from the saved ATA delta after 
 
   1. no kit access: the package's digest and manifest (core fes.pcp5, the given head), the pinned
      bench.img, the baseline record, the restore tool, the tools, a fresh evidence directory;
-  2. both ledger locks, the last ledger line FREE, a KIT D25 IN USE line;
+  2. both ledger locks, the last ledger line FREE, a KIT D25 IN USE line; under `de25_pool.py --run`
+     (DE25_POOL_HELD=1) the pool holds the locks and chose the kit, and its own claim line counts as FREE;
   3. the kit's MAC, a private FogCast host, the pre-state snapshot and its restore check against
      the baseline: unless all pass, nothing is installed or launched;
   4. the package imported and checked against the kit's ACTIVE bundle (a refusal ends the run),
@@ -80,19 +81,29 @@ KITS = {
             "address": "192.168.10.20", "mac": "02:40:91:cd:2a:a5", "api": "127.0.0.1:19947",
             "baseline": Path("/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json")},
 }
-OWNER = "Claude pcp5 session"
+# Ledger holder: --owner, else $DE25_OWNER, else this neutral default (never impersonate another session).
+DEFAULT_OWNER = "de25-pcp5-quake-run (unset owner)"
+OWNER = os.environ.get("DE25_OWNER") or DEFAULT_OWNER
 SCOPE = ("core-only diagnostic DOS Quake timedemo timing of a sealed fes.pcp5 package (not issue #40 "
          "qualification); package and pinned bench.img delivered through the private FogCast host; no "
          "kit-software install, no image or boot-config change, no QSPI/JIC/reimage; HDMI not used")
 FREE = "KIT D25 FREE (baseline verified)"
+# de25_pool.py --run holds both ledger locks and writes this claim before it starts the command.
+POOL_HELD = "DE25_POOL_HELD"
+
+
+def pool_claim():
+    return f"KIT D25 IN USE ({SERIAL}) \u2014 owner de25-pool-run"
 HDMI = "hdmi=NOT_CHECKED(not read by this runner)"
 CORE = "fes.pcp5"
 BENCH_SHA, BENCH_CYLINDERS = smoke.DISKS["bench"]
 GEOMETRY = f"{BENCH_CYLINDERS}/16/63"
 MEDIA_ROOT = "/media/fat/fogcast/core-data/media"
 FILES = (("qconsole", "ID1/QCONSOLE.LOG"), ("clock_a", "CLOCKA.LOG"), ("clock_b", "CLOCKB.LOG"))
-QUAKE = {"sound_off": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready",
-         "sound_on": "quake -condebug -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready"}
+QUAKE = {"sound_off": "quake -condebug -nojoy -nosound -nocdaudio +exec mode0.cfg "
+                      "+map start +toggleconsole +echo benchready",
+         "sound_on": "quake -condebug -nojoy -nocdaudio +exec mode0.cfg "
+                     "+map start +toggleconsole +echo benchready"}
 DOS_KEY_SECONDS = 0.15          # as de25_pc386_smoke.Smoke.keys
 QUAKE_KEY_SECONDS = 0.4         # as the k38 CBL run typed into the Quake console at about 5 FPS
 POLL_SECONDS = 10               # the session is read this often during a wait
@@ -497,7 +508,8 @@ class Session:
                 self.results["fixture"][self.args.demo + "_sha256"] = pak_demo(self.bench, self.args.demo)
         except (ValueError, subprocess.SubprocessError) as error:
             raise Abort(f"the fixture's Quake files could not be read: {error}") from None
-        for text in (*QUAKE.values(), console_demo(self.args.demo), "cd marks", "cd quakes", "time /t > clocka.log",
+        for text in (*QUAKE.values(), console_demo(self.args.demo), "cd marks", "cd quakes",
+                     benchmark.SB16_BLASTER_COMMAND, "time /t > clocka.log",
                      "time /t > clockb.log", "soundinfo", "vid_describecurrentmode", "quit", "y"):
             key_tokens(text)
 
@@ -566,7 +578,8 @@ class Session:
         self.note("LEDGER", f"flock -n {LOCKS[0]} and {LOCKS[1]} (held to the end); require the last '## ' line of "
                             f"{STATUS} to contain '{FREE}'")
         if not self.dry:
-            for path in LOCKS:
+            pooled = os.environ.get(POOL_HELD) == "1"
+            for path in () if pooled else LOCKS:
                 handle = path.open("a")
                 try:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -575,7 +588,9 @@ class Session:
                     raise Abort(f"{KIT_NAME} lock busy: {path}") from None
                 self.locks.append(handle)
             last = last_heading(STATUS.read_text())
-            if FREE not in last:
+            if pooled and os.environ.get("DE25_SERIAL") != SERIAL:
+                raise Abort(f"the pool holds {os.environ.get('DE25_SERIAL')}, not {SERIAL}")
+            if FREE not in last and not (pooled and pool_claim() in last):
                 raise Abort(f"the {KIT_NAME} ledger is not FREE: {last[:200]}")
             if json.loads(BASELINE.read_text()) != self.baseline:
                 raise Abort("the baseline record changed between the preflight and the claim")
@@ -808,6 +823,7 @@ class Session:
         self.wait(args.boot_wait, "FreeDOS boots from the managed ATA disk to its prompt", game)
         self.type_text("cd marks", pace=DOS_KEY_SECONDS, escape=True)
         self.type_text("cd quakes", pace=DOS_KEY_SECONDS, escape=True)
+        self.type_text(benchmark.SB16_BLASTER_COMMAND, pace=DOS_KEY_SECONDS, escape=True)
         clock_a = self.type_text("time /t > clocka.log", pace=DOS_KEY_SECONDS, escape=True)
         self.type_text(QUAKE[name], pace=DOS_KEY_SECONDS, escape=True)
         self.wait(args.ready_wait, "Quake loads the start map and opens its console (benchready)", game)
@@ -1044,6 +1060,8 @@ class Session:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kit", choices=tuple(KITS), default="J8G", help="the DE25 kit to claim")
+    parser.add_argument("--owner", default=None,
+                        help="ledger holder name written to the status ledger (default: $DE25_OWNER, then a neutral label)")
     parser.add_argument("--package", type=Path, required=True, help="the fes.pcp5 .fcore, named by its package ID")
     parser.add_argument("--package-sha256", required=True)
     parser.add_argument("--head", required=True, help="the 40-hex revision the package was built from")
@@ -1066,6 +1084,14 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="make the local checks and print every command and ledger line; contact nothing")
     args = parser.parse_args(argv)
+    global OWNER
+    OWNER = args.owner or os.environ.get("DE25_OWNER") or DEFAULT_OWNER
+    if os.environ.get(POOL_HELD) == "1":
+        # The pool chose the kit. Its ledger locks are held by the pool for the whole command.
+        held = [name for name, kit in KITS.items() if kit["serial"] == os.environ.get("DE25_SERIAL")]
+        if not held:
+            parser.error(f"{POOL_HELD}=1 without a DE25_SERIAL this runner knows")
+        args.kit = held[0]
     use_kit(args.kit)
     args.evidence = args.evidence.resolve()
 

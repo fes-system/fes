@@ -174,6 +174,8 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "persistent HDMI+PR shell bundle is currently active"
 	case protocol.CodeTransferFailed:
 		return "content transfer failed"
+	case protocol.CodeInvalidArchive:
+		return "archive is invalid"
 	case protocol.CodeKitLeaseDenied:
 		return "kit lease is foreign; HID is fail-closed"
 	case protocol.CodeKitLeaseBusy:
@@ -384,6 +386,10 @@ func writeSessionError(w http.ResponseWriter, err error) {
 			status = http.StatusBadRequest
 		}
 		message, phase := fogcast.SafeTargetDiagnostic(apiErr)
+		if apiErr.Code == protocol.CodeUpdateNoSpace {
+			// The kit's own space check; its message carries the sizes.
+			status, message = http.StatusInsufficientStorage, apiErr.Message
+		}
 		if message == "" {
 			message = publicErrorMessage(apiErr.Code)
 		}

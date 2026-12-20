@@ -50,8 +50,11 @@ struct Bench {
     std::vector<uint8_t> image = std::vector<uint8_t>(size_t(SECTORS) * 512);
     std::vector<uint8_t> memory = std::vector<uint8_t>(16u << 20);
     std::vector<uint32_t> dma_reads;               // CPU-port addresses read by DMA
-    std::vector<uint8_t> dma_device_bytes;         // bytes DACKed to the device
-    bool pending_read = false, dma_pending = false, ack_pending = false, vga_answered = false;
+    std::vector<uint8_t> dma_device_bytes;         // bytes DACKed to the 8-bit device
+    std::vector<uint16_t> dma16_device_words;      // words DACK16ed to the 16-bit device
+    std::vector<bool> dma16_device_tc;             // TC flags seen on DACK16
+    uint16_t dma16_record_next = 0;                // next word supplied on DACK16 read
+    bool pending_read = false, dma_pending = false, ack_pending = false, ack16_pending = false, vga_answered = false;
     uint64_t pending_address = 0;
     int64_t held_read_lba = -1;
     std::function<void()> each_clock;
@@ -72,6 +75,11 @@ struct Bench {
         top.extended_kib = 15360;
         top.sb_base_high = 0x22; top.sb_irq = 7; top.sb_dma = 1;
         top.ems_pages = 128;
+        top.cd_present = 0;
+        top.cd_hold = 0;
+        top.atapi_waitrequest = 0;
+        top.atapi_readdatavalid = 0;
+        top.atapi_readdata = 0;
         for (int n = 0; n < 4; ++n) clock();
         top.reset = 0;
         while (top.cmos_busy) clock();
@@ -143,6 +151,18 @@ struct Bench {
             ack_pending = true;
             if (top.dma_ack_write) dma_device_bytes.push_back(top.dma_ack_wdata);
             top.dma_ack_rdata = 0x5a;
+        }
+        top.dma_ack16_done = ack16_pending;
+        ack16_pending = false;
+        if (top.dma_ack16_valid && !top.dma_ack16_done) {
+            ack16_pending = true;
+            if (top.dma_ack16_write) {
+                dma16_device_words.push_back(top.dma_ack16_wdata);
+                dma16_device_tc.push_back(bool(top.dma_ack16_tc));
+            } else {
+                top.dma_ack16_rdata = dma16_record_next;
+                dma16_record_next = uint16_t(dma16_record_next + 0x1111u);
+            }
         }
         top.vga_done = top.vga_valid && !vga_answered;
         top.vga_rdata = 0x42;
@@ -451,26 +471,58 @@ void dma(Bench &b) {
           b.dma_device_bytes.size() >= 4 && b.dma_device_bytes[0] == 0xa0 && b.dma_device_bytes[3] == 0xa3);
     uint8_t status = b.in(0x08);
     check("DMA status shows channel 1 terminal count", status & 0x02, hex(status));
-    b.out(0x0c, 0);
-    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // controller 2 channel 5 address
+    b.out(0xda, 0);          // DMA controller 2 master clear
+    b.out(0xd8, 0);          // clear controller 2 byte pointer
+    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // controller 2 channel 5 word address 5678h
     b.out(0xd8, 0);
     check("DMA controller 2 registers read back at C0h + 2n", b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56);
-    // Controller 2 is its registers only: a block-mode software request on an
-    // unmasked channel 5 (which an 8237 would run to terminal count) is latched
-    // and readable, and nothing serves it.
-    b.out(0xc6, 0x03); b.out(0xc6, 0x00);  // channel 5 count: four words
-    b.out(0xd6, 0x81);                     // channel 5: block mode, verify
-    b.out(0xd4, 0x01);                     // unmask channel 5
-    b.out(0xd2, 0x05);
-    b.run(20000);
-    status = b.in(0xd0);
-    check("DMA controller 2 holds a channel 5 software request without serving it", status == 0x20, hex(status));
+    // Word-addressed 16-bit DMA controller 2 channel 5 playback (memory -> device).
+    // Page 8Bh = 25h (bit 0 ignored -> 24h) + word 5678h -> byte address 24ACF0h.
     b.out(0xd8, 0);
-    check("DMA controller 2 address and count do not move under a software request",
-          b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56 && b.in(0xc6) == 0x03 && b.in(0xc6) == 0x00);
-    b.out(0xda, 0);
+    b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // word address 5678h
+    b.out(0xc6, 0x03); b.out(0xc6, 0x00);  // 4 words (count = 3)
+    b.out(0x8b, 0x25);                     // channel 5 page (bit 0 masked off for 16-bit)
+    b.out(0xd6, 0x59);                     // single, increment, auto-init, read (mem -> dev), channel 5
+    for (int n = 0; n < 4; ++n) {
+        uint32_t addr = 0x24acf0 + uint32_t(n * 2);
+        b.memory[addr] = uint8_t(0x10 + n * 2);
+        b.memory[addr + 1] = uint8_t(0x80 + n);
+    }
+    b.out(0xd4, 0x01);                     // unmask channel 5
+    b.dma_reads.clear(); b.dma16_device_words.clear(); b.dma16_device_tc.clear();
+    b.top.dma_drq5 = 1;
+    b.wait([&] { return b.dma16_device_words.size() >= 5; }, 20000);
+    b.top.dma_drq5 = 0;
+    bool ch5_addrs = b.dma_reads.size() >= 10 &&
+                     b.dma_reads[0] == 0x24acf0 && b.dma_reads[1] == 0x24acf1 &&
+                     b.dma_reads[6] == 0x24acf6 && b.dma_reads[7] == 0x24acf7 &&
+                     b.dma_reads[8] == 0x24acf0 && b.dma_reads[9] == 0x24acf1;
+    check("DMA channel 5 splits 16-bit words at {page[7:1], addr, 0} and auto-inits", ch5_addrs,
+          b.dma_reads.empty() ? "none" : hex(b.dma_reads[0]) + ".." + hex(b.dma_reads.back()));
+    bool ch5_words = b.dma16_device_words.size() >= 5 &&
+                     b.dma16_device_words[0] == 0x8010 && b.dma16_device_words[3] == 0x8316 &&
+                     b.dma16_device_words[4] == 0x8010 && !b.dma16_device_tc[0] && b.dma16_device_tc[3];
+    check("DMA channel 5 delivers little-endian 16-bit words and TC on final word", ch5_words);
     status = b.in(0xd0);
-    check("DMA controller 2 master clear drops the request", status == 0x00, hex(status));
+    check("DMA controller 2 status shows channel 5 terminal count", status & 0x02, hex(status));
+
+    // 16-bit record (device -> memory) on channel 5.
+    b.out(0xda, 0);
+    b.out(0xd8, 0);
+    b.out(0xc4, 0x00); b.out(0xc4, 0x10);  // word address 1000h -> byte address 2000h
+    b.out(0xc6, 0x01); b.out(0xc6, 0x00);  // 2 words
+    b.out(0x8b, 0x30);                     // byte 302000h
+    b.out(0xd6, 0x45);                     // single, increment, no auto-init, write (dev -> mem), ch 5
+    b.dma16_record_next = 0xbeef;
+    b.memory[0x302000] = 0; b.memory[0x302001] = 0; b.memory[0x302002] = 0; b.memory[0x302003] = 0;
+    b.out(0xd4, 0x01);
+    b.top.dma_drq5 = 1;
+    b.wait([&] { return (b.in(0xd0) & 0x02) != 0; }, 20000);
+    b.top.dma_drq5 = 0;
+    bool ch5_rec = b.memory[0x302000] == 0xef && b.memory[0x302001] == 0xbe &&
+                   b.memory[0x302002] == 0x00 && b.memory[0x302003] == 0xd0;
+    check("DMA channel 5 writes 16-bit device record words to little-endian RAM", ch5_rec);
+    b.out(0xda, 0);
 }
 
 void kbc(Bench &b) {
@@ -1499,6 +1551,285 @@ void gameport(Bench &b) {
     b.top.controller_buttons = 0;
 }
 
+void atapi(Bench &b) {
+    // Absent ATAPI secondary drive floats FFh across 170h-177h and 376h.
+    bool open_bus = b.in(0x376) == 0xff;
+    for (uint16_t port = 0x170; port <= 0x177; ++port) open_bus = open_bus && b.in(port) == 0xff;
+    check("ATAPI absent floats FFh on 170h-177h and 376h", open_bus);
+
+    // Enable secondary ATAPI drive and reset to populate signature & task file.
+    b.top.cd_present = 1;
+    b.top.reset = 1;
+    b.run(4);
+    b.top.reset = 0;
+    while (b.top.cmos_busy) b.clock();
+    b.run(4);
+
+    check("ATAPI power-on exposes 14h/EBh signature and ready status",
+          b.in(0x174) == 0x14 && b.in(0x175) == 0xeb && b.in(0x177) == 0x50 && b.in(0x376) == 0x50,
+          hex(b.in(0x174)) + " " + hex(b.in(0x175)) + " " + hex(b.in(0x177)) + " " + hex(b.in(0x376)));
+
+    // Unmask cascade IRQ 2 on master PIC and IRQ 15 on slave PIC, then issue ECh IDENTIFY DEVICE.
+    pic_init(b);
+    b.out(0x21, 0xfb);
+    b.out(0xa1, 0x7f);
+    b.out(0x176, 0xa0);
+    b.out(0x177, 0xec);
+    b.out(0xa0, 0x0a);  // OCW3 read slave IRR
+    uint8_t irr_before = b.in(0xa0);
+    uint8_t st = b.in(0x177);  // Clears pending IRQ 15
+    b.out(0xa0, 0x0a);
+    uint8_t irr_after = b.in(0xa0);
+    check("ATAPI ECh aborts with 14h/EBh signature, ABRT, and IRQ 15 cleared by 177h read",
+          (irr_before & 0x80) == 0x80 && (irr_after & 0x80) == 0 && (st & 0x01) == 0x01 &&
+              b.in(0x171) == 0x04 && b.in(0x174) == 0x14 && b.in(0x175) == 0xeb,
+          hex(irr_before) + " " + hex(irr_after) + " " + hex(st) + " " + hex(b.in(0x171)));
+
+    // Restore absent state.
+    b.top.cd_present = 0;
+    b.top.reset = 1;
+    b.run(4);
+    b.top.reset = 0;
+    while (b.top.cmos_busy) b.clock();
+}
+
+void uart(Bench &b) {
+    constexpr uint16_t COM1 = 0x3f8;
+    constexpr uint16_t RBR = COM1 + 0, THR = COM1 + 0, DLL = COM1 + 0;
+    constexpr uint16_t IER = COM1 + 1, DLM = COM1 + 1;
+    constexpr uint16_t IIR = COM1 + 2, FCR = COM1 + 2;
+    constexpr uint16_t LCR = COM1 + 3, MCR = COM1 + 4;
+    constexpr uint16_t LSR = COM1 + 5, MSR = COM1 + 6, SCR = COM1 + 7;
+
+    // Reset state and COM2 open bus
+    check("UART reset register defaults",
+          b.in(LSR) == 0x60 && b.in(IIR) == 0x01 && b.in(IER) == 0x00 &&
+              b.in(LCR) == 0x00 && b.in(MCR) == 0x00 && b.in(MSR) == 0x00 && b.in(SCR) == 0x00,
+          hex(b.in(LSR)) + " " + hex(b.in(IIR)) + " " + hex(b.in(MSR)));
+    check("COM2 2F8h remains open bus FFh", b.in(0x2f8) == 0xff);
+
+    // SCR R/W, DLAB isolation, reserved-bit masking
+    b.out(SCR, 0x55);
+    bool scr_55 = b.in(SCR) == 0x55;
+    b.out(SCR, 0xaa);
+    bool scr_aa = b.in(SCR) == 0xaa;
+    b.out(SCR, 0x00);
+    check("UART SCR read/write", scr_55 && scr_aa && b.in(SCR) == 0x00);
+
+    b.out(IER, 0xff);
+    uint8_t ier_masked = b.in(IER);
+    b.out(IER, 0x00);
+    b.out(MCR, 0xff);
+    uint8_t mcr_masked = b.in(MCR);
+    b.out(MCR, 0x00);
+    check("UART masks upper reserved bits on IER and MCR", ier_masked == 0x0f && mcr_masked == 0x1f,
+          hex(ier_masked) + " " + hex(mcr_masked));
+
+    b.out(LCR, 0x83);  // DLAB = 1, 8N1
+    uint8_t dll_def = b.in(DLL), dlm_def = b.in(DLM);
+    b.out(DLL, 0x34);
+    b.out(DLM, 0x12);
+    uint8_t dll_rb = b.in(DLL), dlm_rb = b.in(DLM);
+    b.out(LCR, 0x03);  // DLAB = 0, 8N1
+    check("UART DLAB selects DLL/DLM with 9600-baud default",
+          dll_def == 0x0c && dlm_def == 0x00 && dll_rb == 0x34 && dlm_rb == 0x12 && b.in(IER) == 0x00,
+          hex(dll_def) + " " + hex(dlm_def) + " " + hex(dll_rb) + " " + hex(dlm_rb));
+
+    // 16550A FIFO identification
+    b.out(FCR, 0xc7);
+    uint8_t iir_fifo = b.in(IIR);
+    b.out(FCR, 0x00);
+    uint8_t iir_nofifo = b.in(IIR);
+    check("UART 16550A identification via FCR/IIR[7:6]",
+          (iir_fifo & 0xc0) == 0xc0 && (iir_nofifo & 0xc0) == 0x00,
+          hex(iir_fifo) + " " + hex(iir_nofifo));
+
+    // Modem loopback, deltas, TERI trailing edge only, MS IRQ
+    b.in(MSR);
+    b.out(MCR, 0x10);  // LOOP only
+    uint8_t msr_lo = b.in(MSR);
+    b.out(MCR, 0x1e);  // LOOP | OUT2(DCD) | OUT1(RI) | RTS(CTS) | DTR(DSR)
+    uint8_t msr_hi = b.in(MSR);
+    // Raising OUT1 (RI 0->1) must NOT set TERI; clearing OUT1 (RI 1->0) MUST set TERI.
+    b.out(MCR, 0x1a);  // drop OUT1 (RI 1->0)
+    uint8_t msr_teri = b.in(MSR);
+    uint8_t msr_cleared = b.in(MSR);
+    b.out(IER, 0x08);  // enable modem status IRQ
+    b.out(MCR, 0x1b);  // toggle DTR (DSR 0->1) with OUT2=1
+    uint8_t iir_ms = b.in(IIR);
+    b.in(MSR);
+    uint8_t iir_ms_clr = b.in(IIR);
+    b.out(IER, 0x00);
+    b.out(MCR, 0x00);
+    b.in(MSR);
+    check("UART modem loopback, deltas, TERI trailing edge, and MS IRQ",
+          (msr_lo & 0xf0) == 0x00 && msr_hi == 0xd9 && (msr_teri & 0x0f) == 0x04 &&
+              (msr_cleared & 0x0f) == 0x00 && iir_ms == 0x00 && iir_ms_clr == 0x01,
+          hex(msr_lo) + " " + hex(msr_hi) + " " + hex(msr_teri) + " " + hex(iir_ms));
+
+    // Non-FIFO loopback at 115,200 baud: timing, 7-bit masking, and overrun
+    b.out(LCR, 0x82);  // DLAB=1, 7N1
+    b.out(DLL, 0x01);
+    b.out(DLM, 0x00);
+    b.out(LCR, 0x02);  // DLAB=0, 7N1
+    b.out(FCR, 0x00);
+    b.out(MCR, 0x10);  // loopback
+    b.out(THR, 0xc5);  // 7-bit mask -> 0x45
+    b.run(6800);
+    uint8_t lsr_busy = b.in(LSR);
+    b.run(3200);
+    uint8_t lsr_done = b.in(LSR);
+    check("UART 115200 baud 7N1 TX/RX timing (busy at 69 us, done by 101 us)",
+          (lsr_busy & 0x41) == 0x00 && (lsr_done & 0x61) == 0x61,
+          hex(lsr_busy) + " " + hex(lsr_done));
+    // Send second byte without reading RBR to trigger overrun error (OE)
+    b.out(THR, 0xa3);  // 7-bit mask -> 0x23
+    b.run(11000);
+    uint8_t lsr_oe = b.in(LSR);
+    uint8_t lsr_oe_clr = b.in(LSR);
+    uint8_t rx_7bit = b.in(RBR);
+    check("UART non-FIFO 7-bit mask and overrun error cleared by LSR read",
+          (lsr_oe & 0x03) == 0x03 && (lsr_oe_clr & 0x03) == 0x01 && rx_7bit == 0x23,
+          hex(lsr_oe) + " " + hex(lsr_oe_clr) + " " + hex(rx_7bit));
+
+    // Switch to 8N1 for FIFO tests
+    b.out(LCR, 0x03);
+    b.out(FCR, 0xc7);  // FIFO on, clear RX/TX, trigger 14
+    for (unsigned i = 0; i < 16; ++i) b.out(THR, uint8_t(0xa0 + i));
+    // 16 chars at 115200 8N1 = ~1389 us -> wait 1600 us
+    b.run(160000);
+    // Now RX FIFO holds 16 bytes; 17th byte must set OE without corrupting queued bytes.
+    b.out(THR, 0xee);
+    b.run(12000);
+    uint8_t lsr_fifo_oe = b.in(LSR);
+    bool burst_ok = (lsr_fifo_oe & 0x03) == 0x03;
+    for (unsigned i = 0; i < 16; ++i) burst_ok = burst_ok && (b.in(RBR) == uint8_t(0xa0 + i));
+    burst_ok = burst_ok && ((b.in(LSR) & 0x01) == 0x00);
+    check("UART 16-byte FIFO burst order and 17th-byte overrun preservation", burst_ok, hex(lsr_fifo_oe));
+
+    // RX FIFO trigger level = 4 bytes
+    b.out(FCR, 0x47);  // trigger = 4, clear RX/TX
+    b.out(IER, 0x01);  // RDA/CTI enable
+    b.out(MCR, 0x18);  // LOOP | OUT2
+    for (unsigned i = 0; i < 3; ++i) b.out(THR, uint8_t(0x30 + i));
+    b.run(32000);
+    uint8_t iir_below = b.in(IIR);
+    b.out(THR, 0x33);
+    b.run(12000);
+    uint8_t iir_at_trig = b.in(IIR);
+    bool trig_dr = true;
+    for (unsigned i = 0; i < 4; ++i) trig_dr = trig_dr && (b.in(RBR) == uint8_t(0x30 + i));
+    uint8_t iir_after_drain = b.in(IIR);
+    check("UART RX FIFO trigger level 4 (RDA at 4 bytes, clears on drain)",
+          iir_below == 0xc1 && iir_at_trig == 0xc4 && trig_dr && iir_after_drain == 0xc1,
+          hex(iir_below) + " " + hex(iir_at_trig) + " " + hex(iir_after_drain));
+
+    // RX FIFO Character Timeout Interrupt (CTI): trigger 14, send 2 bytes, wait > 4 char times
+    b.out(FCR, 0xc7);  // trigger = 14, clear RX/TX
+    b.out(THR, 0x51);
+    b.out(THR, 0x52);
+    b.run(22000);  // 2 bytes arrive (~174 us), timeout not yet reached
+    uint8_t iir_pre_cti = b.in(IIR);
+    b.run(45000);  // > 4 char times (~347 us)
+    uint8_t iir_cti = b.in(IIR);
+    uint8_t cti_b0 = b.in(RBR);
+    uint8_t iir_cti_clr = b.in(IIR);
+    uint8_t cti_b1 = b.in(RBR);
+    check("UART RX FIFO character timeout interrupt (CTI IIR=CCh)",
+          iir_pre_cti == 0xc1 && iir_cti == 0xcc && cti_b0 == 0x51 && iir_cti_clr == 0xc1 && cti_b1 == 0x52,
+          hex(iir_pre_cti) + " " + hex(iir_cti) + " " + hex(iir_cti_clr));
+
+    // THRE IRQ: IER[1] 0->1 when THRE=1 fires immediately with OUT2=1; IIR read clears; OUT2=0 masks IRQ
+    b.out(IER, 0x00);
+    b.out(MCR, 0x10);  // LOOP, OUT2=0
+    b.out(IER, 0x02);  // enable THRE
+    uint8_t iir_thre_masked = b.in(IIR);
+    b.run(2);
+    bool irq_masked_ok = (iir_thre_masked == 0xc2) && !b.top.intr;
+    b.out(IER, 0x00);
+    b.out(MCR, 0x18);  // LOOP | OUT2=1
+    pic_init(b);
+    b.out(0x21, 0xef);  // unmask IRQ 4 only
+    b.out(0xa1, 0xff);
+    b.out(IER, 0x02);  // 0->1 edge fires THRE IRQ 4
+    b.run(10);
+    bool intr_before = b.top.intr;
+    uint8_t vec = intr_before ? b.inta() : 0x00;
+    uint8_t iir_thre_seen = b.in(IIR);  // reading C2h clears THRE pending
+    uint8_t iir_thre_clr = b.in(IIR);
+    b.out(0x20, 0x20);  // EOI
+    check("UART THRE IRQ, OUT2 gating, IIR clear, and PIC IRQ 4 vector 0Ch",
+          irq_masked_ok && intr_before && vec == 0x0c && iir_thre_seen == 0xc2 && iir_thre_clr == 0xc1,
+          hex(iir_thre_masked) + " " + hex(vec) + " " + hex(iir_thre_seen) + " " + hex(iir_thre_clr));
+
+    // Break interrupt in loopback: highest-priority RLS IRQ (C6h), BI+RXFE set, cleared by LSR read
+    b.out(FCR, 0xc7);
+    b.out(IER, 0x05);  // RDA + RLS
+    b.out(MCR, 0x18);  // LOOP | OUT2
+    b.out(LCR, 0x43);  // Set Break
+    b.run(4);
+    uint8_t iir_brk = b.in(IIR);
+    uint8_t lsr_brk = b.in(LSR);
+    uint8_t lsr_brk_clr = b.in(LSR);
+    uint8_t rbr_brk = b.in(RBR);
+    uint8_t iir_brk_clr = b.in(IIR);
+    b.out(LCR, 0x03);
+    check("UART loopback break sets BI+RXFE and RLS IRQ C6h cleared by LSR",
+          iir_brk == 0xc6 && (lsr_brk & 0x91) == 0x91 && (lsr_brk_clr & 0x90) == 0x00 &&
+              rbr_brk == 0x00 && iir_brk_clr == 0xc1,
+          hex(iir_brk) + " " + hex(lsr_brk) + " " + hex(lsr_brk_clr) + " " + hex(iir_brk_clr));
+
+    // Leave UART clean
+    b.out(IER, 0x00);
+    b.out(MCR, 0x00);
+    b.out(FCR, 0x00);
+    b.in(LSR);
+    b.in(MSR);
+    b.in(RBR);
+}
+
+void mpu401(Bench &b) {
+    // Ports 330h (data) and 331h (status/command), AT IRQ 2/9 (slave IR1 -> vector 71h).
+    const uint16_t DATA = 0x330, CMD = 0x331;
+    b.top.mpu_tx_pop = 0;
+    b.top.mpu_rx_push = 0;
+    b.top.mpu_rx_data = 0;
+
+    pic_init(b);
+    b.out(0x21, 0xfb);  // unmask cascade IR2 only
+    b.out(0xa1, 0xfd);  // unmask slave IR1 (IRQ 9) only
+
+    // Reset (FFh) in command mode queues FEh ACK and raises IRQ 9 -> vector 71h.
+    b.out(CMD, 0xff);
+    b.run(4);
+    bool intr_before = b.top.intr;
+    uint8_t vec = intr_before ? b.inta() : 0x00;
+    uint8_t status_ack = b.in(CMD);
+    uint8_t ack_ff = b.in(DATA);
+    b.out(0xa0, 0x20);
+    b.out(0x20, 0x20);
+    check("MPU-401 reset FFh returns FEh ACK and raises PIC IRQ 9 (vector 71h)",
+          intr_before && vec == 0x71 && (status_ack & 0x80) == 0 && ack_ff == 0xfe,
+          hex(vec) + " " + hex(status_ack) + " " + hex(ack_ff));
+
+    // Enter UART mode (3Fh) -> FEh ACK; write data byte to 330h -> mpu_tx_valid with exact byte.
+    b.out(CMD, 0x3f);
+    uint8_t ack_3f = b.in(DATA);
+    b.out(DATA, 0x90);
+    b.run(2);
+    bool tx_ok = b.top.mpu_tx_valid && b.top.mpu_tx_data == 0x90 && b.top.mpu_uart_mode;
+    b.top.mpu_tx_pop = 1;
+    b.run(1);
+    b.top.mpu_tx_pop = 0;
+    check("MPU-401 UART mode 3Fh ACKs FEh and TX data 90h appears on bridge",
+          ack_3f == 0xfe && tx_ok && !b.top.mpu_tx_valid,
+          hex(ack_3f) + " " + hex(b.top.mpu_tx_data));
+
+    // Return to command mode so bench leaves device idle.
+    b.out(CMD, 0xff);
+    b.run(2);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1515,6 +1846,9 @@ int main(int argc, char **argv) {
         pit(b);
         disk_and_record(b);
         gameport(b);
+        atapi(b);
+        uart(b);
+        mpu401(b);
     }
     std::printf("%s %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

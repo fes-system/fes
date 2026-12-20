@@ -30,7 +30,11 @@ static int running_endpoint(const struct fes_nano_cold *s)
 #endif
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD)return standard_mac_platform() && s->ddr_expected;
+#else
     if(configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD)return standard_mac_platform() && !s->ddr_expected;
+#endif
 #endif
     return (configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
@@ -73,13 +77,17 @@ int fes_nano_menu_mac_reset_mask(const struct fes_nano_cold *s,uint32_t *release
     *released=reset ? 0U:0x101U;
     return 1;
 }
-int fes_nano_menu_mac_source_safe(void)
+static int menu_mac_idle(void)
 {
-    return mac_controller_expected() && menu_mac.phase==MENU_NO_MAC && !mac_window.active &&
+    return mac_controller_expected() && menu_mac.phase==MENU_NO_MAC &&
         !fes_nano_owned_mac.active && !fes_nano_owned_mac.reservation && !fes_nano_owned_mac.confirmed &&
         !menu_mac.phy.begun && !menu_mac.phy.released && !menu_mac.vmid && !menu_mac.withdrawn &&
         (!menu_mac.generation || menu_mac.channel.phase==FES_CHANNEL_RETAINED) &&
         mac_handoff_reg(0x10d11024,0x101,0x101);
+}
+int fes_nano_menu_mac_source_safe(void)
+{
+    return !mac_window.active && menu_mac_idle();
 }
 static struct mac_transaction menu_view(unsigned live)
 {
@@ -113,14 +121,17 @@ static int menu_guard(void *p,uint64_t generation,unsigned revoked)
     if(p!=&menu_mac || !generation || generation!=menu_mac.generation || !live_endpoint() ||
        menu_mac.menu_generation!=mac_window.generation || revoked>1)return 0;
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    struct mac_transaction t=menu_view(!revoked || configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL);
+    struct mac_transaction t=menu_view(!revoked ||
+        configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+        configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD);
 #else
     struct mac_transaction t=menu_view(!revoked);
 #endif
     if(!mac_window_stable(&t))return 0;
     if(revoked){
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-        if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL)
+        if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+           configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD)
             return menu_mac.phase==MENU_REVOKED && menu_tables_valid_state(1) &&
                 FES_PROBE_LOAD64(NANO_MAC_TABLE_BASE+64)==0 && mac_window_stable(&t);
 #endif
@@ -272,10 +283,23 @@ static int menu_acquire(void *p,const struct fes_nano_mac_binding *b)
     defined(FES_NANO_SHARED_CORE_SHELL) && FES_NANO_SHARED_CORE_SHELL
     if(configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD){
         if(!standard_mac_enroll())return -1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        menu_mac.generation++;menu_mac.menu_generation=mac_window.generation;menu_mac.phase=MENU_MAPPING;
+        if(!menu_pr_shell_set_ste1(2U,(uint16_t)(2U+menu_mac.generation),0))return -1;
+        menu_mac.phase=MENU_PHY;
+        if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards) ||
+           fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation))return -1;
+        menu_mac.phase=MENU_READY;
+        NOTICE("FES_NANO_MENU_MAC_ACQUIRE menu=%llu grant=%llu vmid=%u cursor=%u frame=%u\n",
+            (unsigned long long)menu_mac.menu_generation,(unsigned long long)menu_mac.generation,
+            menu_mac.vmid,(mac_handoff.cursor+6U)&15U,seq);
+        return 0;
+#endif
     }else
 #endif
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL){
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+       configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD){
         if(!mac_window.displayed || mac_window.generation!=mac_handoff.generation ||
            !mac_window_owner(WINDOW_RUNNING) || !mac_window.active ||
            fes_nano_mac_window_progress()!=1)return -1;
@@ -328,7 +352,8 @@ static int menu_stop(void *p,const struct fes_nano_mac_binding *b)
        fes_nano_mac_phy_retire(&menu_mac.phy,&phy_guards))return -1;
     menu_mac.phase=MENU_REVOKED;
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL){
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+       configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD){
         uint16_t old_vmid=menu_mac.vmid ? menu_mac.vmid : 2U;
         if(!menu_pr_shell_set_ste1(old_vmid,0U,1U)){
             NOTICE("FES_NANO_MENU_MAC_STOP_FAIL step=withdraw_ste1 vmid=%u\n",old_vmid);
@@ -377,8 +402,14 @@ int fes_nano_menu_mac_admit(void)
     if(configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD){
         if(!mac_handoff.frozen || !fes_nano_owned_mac.initialized || !standard_mac_platform())return 0;
         if(menu_mac.phase!=MENU_NO_MAC)return standard_mac_witness() && standard_mac_gp() ? 1:-1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        return menu_mac.generation && mac_window.active && mac_window.completed==6 &&
+            mac_window.generation==mac_handoff.generation &&
+            menu_mac.channel.phase==FES_CHANNEL_RETAINED && standard_mac_gp() ? 1:0;
+#else
         return menu_mac.generation && !mac_window.active && mac_window.completed==16 &&
             menu_mac.channel.phase==FES_CHANNEL_RETAINED && standard_mac_gp() ? 1:0;
+#endif
     }
 #endif
     if(!mac_handoff.frozen ||
@@ -456,25 +487,40 @@ int fes_nano_standard_mac_scope(uint64_t generation,uint64_t owner,uint64_t brid
 {
     if(!standard_mac_selected())return 0;
     struct fes_nano_mac *m=&fes_nano_owned_mac;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    uint64_t expected_bridge=fes_nano_owned_bridges.state.generation;
+#else
+    uint64_t expected_bridge=fabric_generation;
+#endif
     if(!generation){
         unsigned stage;
         if(!owner || !m->initialized || m->failed || m->confirmed || m->active || m->reservation ||
-           m->binding.owner!=owner || !m->generation || bridge!=fabric_generation)stage=0;
+           m->binding.owner!=owner || !m->generation || bridge!=expected_bridge)stage=0;
         else if(!standard_mac_platform())stage=1;
         else if(!mac_window_owner(WINDOW_RUNNING))stage=2;
         else if(!standard_mac_gp())stage=3;
         else if(!standard_mac_containment(bridge,1))stage=4;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        else {
+            struct mac_transaction t=menu_view(1);
+            if(!mac_window_tables(&t))stage=5;
+            else if(!menu_mac_idle() || !mac_window.active || mac_window.completed!=6 ||
+                    mac_window.generation!=mac_handoff.generation)stage=6;
+            else return 1;
+        }
+#else
         else if(!mac_handoff_view(&source_retirement))stage=5;
         else if(!fes_nano_menu_mac_source_safe() || mac_window.completed!=16)stage=6;
         else return 1;
+#endif
         NOTICE("FES_NANO_STANDARD_MAC_UNAVAILABLE stage=%u selected=%u stop=%u id_stage=%u reader=%u handoff=%llu fabric=%llu window=%u\n",
             stage,(unsigned)standard_mac_selected(),fabric_stop.qualified,identity_probe.stage,identity_probe.reader,
-            (unsigned long long)mac_handoff.generation,(unsigned long long)fabric_generation,mac_window.completed);
+            (unsigned long long)mac_handoff.generation,(unsigned long long)expected_bridge,mac_window.completed);
         return 0;
     }
     if(!m->initialized || m->failed || !m->confirmed || !m->active || !m->reservation ||
        !generation || generation!=m->generation || owner!=m->binding.owner ||
-       bridge!=fabric_generation || !standard_mac_witness() || menu_mac.phase!=MENU_CONFIRMED)return 0;
+       bridge!=expected_bridge || !standard_mac_witness() || menu_mac.phase!=MENU_CONFIRMED)return 0;
     if(!standard_mac_gp() || !standard_mac_containment(bridge,0) || !menu_guard(&menu_mac,menu_mac.generation,0) ||
        fes_nano_mac_observe(m) || !standard_mac_gp() || !standard_mac_containment(bridge,0)){
         m->failed=1;return -1;

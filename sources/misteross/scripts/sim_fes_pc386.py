@@ -284,15 +284,17 @@ AT_RTL = (
     CORE / 'rtl/pc386_ram.sv',
     CORE / 'rtl/pc386_ata.sv',
     CORE / 'rtl/pc386_fdc.sv',
+    CORE / 'rtl/pc386_atapi.sv',
     CORE / 'rtl/pc386_gameport.sv',
-    CORE / 'rtl/pc386_dma2_registers.sv',
+    CORE / 'rtl/pc386_uart.sv',
+    CORE / 'rtl/pc386_mpu401.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
     OPL2_VENDOR / 'opl2_pkg.sv',
     *(OPL2_VENDOR / f'{name}.sv' for name in (
         'pipeline_sr', 'mem_simple_dual_port', 'mem_simple_dual_port_async_read', 'mem_single_bank',
-        'mem_single_bank_reset', 'ksl_add_rom', 'tremolo', 'vibrato',
+        'ksl_add_rom', 'tremolo', 'vibrato',
         'calc_phase_inc', 'calc_envelope_shift', 'calc_rhythm_phase', 'envelope_generator', 'phase_generator',
         'operator', 'control_operators', 'dac_prep', 'channels')),
     CORE / 'rtl/pc386_rate.sv',
@@ -314,6 +316,8 @@ MACHINE_RTL = AT_RTL + (
     CORE / 'rtl/pc386_ems.sv',
     CORE / 'rtl/pc386_port2.sv',
     CORE / 'rtl/pc386_floppy_verify.sv',
+    CORE / 'rtl/pc386_cdda.sv',
+    CORE / 'rtl/pc386_mpu401_bridge.sv',
     CORE / 'rtl/pc386_machine.sv',
     COMMON / 'rtl/fes_display_plane.v',
     COMMON / 'rtl/fes_display_cdc.v',
@@ -326,6 +330,7 @@ MACHINE_RTL = AT_RTL + (
 # port 0 and the disk's port 2 master (pc386_system.sv), at the sealed clock.
 SYSTEM_RTL = (*dict.fromkeys(CPU_RTL + MACHINE_RTL + AUDIO_RTL), COMMON / 'rtl/fes_computer_mailbox.v',
               COMMON / 'rtl/fes_computer_storage.v', CORE / 'rtl/pc386_floppy_media.sv',
+              CORE / 'rtl/pc386_atapi_media.sv',
               CORE / 'rtl/pc386_rom.sv', CORE / 'rtl/pc386_read_cache.sv', CORE / 'rtl/pc386_disk.sv',
               CORE / 'rtl/pc386_snapshot.sv', CORE / 'rtl/pc386_status.sv',
               CORE / 'rtl/pc386_native_pcm.sv', CORE / 'rtl/pc386_system.sv')
@@ -358,6 +363,13 @@ EXPECTED_INTA = 2 * ISA8 + OVERHEAD
 # clocks, so the bench's drive times stay short).
 FDC_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_fdc.sv')
 FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
+ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
+ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
+CDDA_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_cdda.sv')
+MPU401_RTL = (CORE / 'rtl/pc386_mpu401.sv',)
+MPU401_BRIDGE_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv', CORE / 'rtl/pc386_mpu401_bridge.sv')
+PORT2_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_port2.sv')
+LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
 VGA_RTL = (
     CORE / 'rtl/pc386_rate.sv',
     CORE / 'rtl/pc386_io.sv',
@@ -391,13 +403,15 @@ PLANE_RTL = PRESENTER_RTL + (
 VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'modey', 'modey-flip',
              'modey-split', 'modey-fade', 'mode12', 'final')
 # sim/vbe_test.asm's pictures and the checks it makes itself.
-VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
+VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual',
+             'vbe-15bpp', 'vbe-16bpp', 'final')
 VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 
 # The suites that build and run machine_tb (machine_testbench).
 MACHINE_SUITES = frozenset(('boot', 'vga', 'vbe', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
-                            'floppy-boot', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'))
+                            'floppy-boot', 'cd-boot', 'cdrom', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
+                            'cpu-profile', 'uart'))
 
 
 class SimError(RuntimeError):
@@ -429,6 +443,11 @@ def verilate(verilator: str, name: str, top: str, rtl: tuple[Path, ...], testben
              threads: int = 1) -> Path:
     output = OUTPUT / name / ('obj' if testbench else f'obj-{top}')
     output.mkdir(parents=True, exist_ok=True)
+    binary = output / ('V' + top if testbench else f'V{top}__ALL.a')
+    if binary.is_file() and linked:
+        bin_mtime = binary.stat().st_mtime
+        if any(Path(path).is_file() and Path(path).stat().st_mtime > bin_mtime for path in linked):
+            binary.unlink()
     includes = ' '.join(f'-I{path}' for path in (COMMON / 'sim/i386', CORE / 'sim', NUKED, *include))
     procassinit_supported = verilator_supports_procassinit(verilator)
     command = [verilator, '--cc', *(['--exe'] if testbench else []), '--build', '-j', str(jobs), '-O3', '--top-module', top,
@@ -455,7 +474,7 @@ def parse_boot(text: str) -> dict:
     report = {'post': [], 'debug': [], 'panic': [], 'io': {}, 'io_wait': {}, 'inta': {}, 'screen': [], 'end': None,
               'prompt_cycle': None, 'cpu_resets': 0, 'snaps': {}, 'present': {}, 'vga': {}, 'marks': {},
               'game_launch': None, 'opl2': None, 'opl2_mismatch': None, 'audio_samples': None, 'sb': None, 'mouse': None,
-              'ems': None, 'rtl_begin': None, 'floppy': [], 'cmos_shutdown': None}
+              'ems': None, 'rtl_begin': None, 'floppy': [], 'cd': [], 'cmos_shutdown': None}
     rtl = {'stops': [], 'pmode': [], 'gaps': [], 'smc': [], 'notes': [], 'counters': None}
     for line in text.splitlines():
         kind, _, rest = line.partition(' ')
@@ -477,6 +496,8 @@ def parse_boot(text: str) -> dict:
         elif kind in ('FLOPPY', 'FLOPPY-SWAP', 'FLOPPY-OUT'):
             report['floppy'].append(('swap ' if kind == 'FLOPPY-SWAP' else
                                      'out ' if kind == 'FLOPPY-OUT' else 'disk ') + rest)
+        elif kind in ('CD', 'CD-SWAP'):
+            report['cd'].append(('swap ' if kind == 'CD-SWAP' else 'disc ') + rest)
         elif kind == 'NOTE':
             rtl['notes'].append(rest)
         elif kind == 'RTL-BEGIN':
@@ -611,9 +632,9 @@ def machine_testbench(args, linked: list[Path], vbe: bool = False) -> Path:
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', CPU_RTL + (CORE / 'sim/cpu_profile.vlt',), None, [],
                    args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
-    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
+    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, atapi_cd_object(args), cpu],
                                {'VBE': "1'b1"} if vbe else None, top='pc386_machine', rtl=MACHINE_RTL,
-                               include=(cpu.parent,), threads=threads,
+                               include=(cpu.parent, LIBMISTER_RUNTIME_SRC), threads=threads,
                                flags=('-CFLAGS', '-DFES_PC386_VBE') if vbe else ())
 
 
@@ -632,8 +653,9 @@ def i486dx_machine_testbench(args, linked: list[Path], parameters: dict | None) 
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', rtl + (CORE / 'sim/cpu_profile.vlt',), None, [],
                    args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
-    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
-                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,), threads=threads)
+    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, atapi_cd_object(args), cpu],
+                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent, LIBMISTER_RUNTIME_SRC),
+                               threads=threads)
 
 
 PIPE_STAGES = ('ag_s', 'm1_s', 'm2_s', 'ex_s', 'wb_s')
@@ -877,7 +899,7 @@ def boot_suite(args) -> str:
 
 
 def run_boot(args, linked: list[Path]) -> dict:
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     disk = (freedos.build if args.rebuild_image else freedos.image)(args.download, args.jobs, args.image)
     testbench = machine_testbench(args, linked)
     suite = boot_suite(args)
@@ -997,7 +1019,7 @@ def run_rtl_stops(args, linked: list[Path]) -> dict:
         raise SimError('nasm failed on rtl_stop_test.asm\n' + result.stderr)
     disk = directory / 'rtl_stop_test.img'
     disk.write_bytes(binary.read_bytes().ljust(1 << 20, b'\0'))
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     runs = {}
     for cpu in ('oracle', 'rtl'):
@@ -1028,7 +1050,7 @@ A20_LAUNCH_SHUTDOWN = 0x09
 
 def run_a20(args, linked: list[Path]) -> dict:
     """A20TEST.COM at the FreeDOS prompt on the boot and games images."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     profiles = tuple(A20_CHECKS)
@@ -1092,7 +1114,7 @@ EMS_CHECKS = ('detect', 'frame', 'counts', 'allocate', 'pattern', 'alias', 'unma
 def run_ems(args, linked: list[Path]) -> dict:
     """EMSTEST.COM at the prompt of the games image's entry 3: the EMS board through FESEMS.SYS. With
     --cpu rtl the oracle boots and fes_i386_cpu runs from the prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     disk = fixture_with(args, f'ems{rtl}', 'ems_test.asm', 'EMSTEST.COM',
@@ -1138,7 +1160,7 @@ def run_floppy(args, linked: list[Path]) -> dict:
     configuration, the BIOS change line across four swaps, a write-protected
     disk, a 360K medium in the 1.2M drive, a format, and a write to B: that
     must reach the image."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     suite = f'floppy{rtl}'
@@ -1199,7 +1221,7 @@ def run_floppy(args, linked: list[Path]) -> dict:
 def run_floppy_boot(args, linked: list[Path]) -> dict:
     """Boot the FreeDOS floppy in A: with the launch's boot device set to A:,
     and run a command at its prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     suite = f'floppy-boot{rtl}'
@@ -1221,9 +1243,183 @@ def run_floppy_boot(args, linked: list[Path]) -> dict:
     return {'run': run, 'checks': run['floppy'] + [f'screen rows: {len(screen)}'], 'failures': failures}
 
 
+def make_eltorito_iso(boot_image: bytes, media_type: int, data_sectors: dict[int, bytes] | None = None,
+                      minimum_sectors: int = 32) -> bytes:
+    """Build a minimal ISO-9660 + El Torito bootable disc image (2048-byte sectors)."""
+    boot_lba = 20
+    boot_padded_len = ((max(len(boot_image), 2048) + 2047) // 2048) * 2048
+    boot_sectors = boot_padded_len // 2048
+    highest_lba = max([boot_lba + boot_sectors, minimum_sectors, *(k + 1 for k in (data_sectors or {}))])
+    buf = bytearray(highest_lba * 2048)
+
+    def put_both32(off: int, val: int) -> None:
+        buf[16 * 2048 + off:16 * 2048 + off + 4] = val.to_bytes(4, 'little')
+        buf[16 * 2048 + off + 4:16 * 2048 + off + 8] = val.to_bytes(4, 'big')
+
+    def put_both16(off: int, val: int) -> None:
+        buf[16 * 2048 + off:16 * 2048 + off + 2] = val.to_bytes(2, 'little')
+        buf[16 * 2048 + off + 2:16 * 2048 + off + 4] = val.to_bytes(2, 'big')
+
+    # LBA 16: ISO-9660 Primary Volume Descriptor
+    pvd = 16 * 2048
+    buf[pvd:pvd + 7] = b'\x01CD001\x01'
+    buf[pvd + 40:pvd + 72] = b'FESCD01'.ljust(32, b' ')
+    put_both32(80, highest_lba)
+    put_both16(120, 1)
+    put_both16(124, 1)
+    put_both16(128, 2048)
+
+    # LBA 17: El Torito Boot Record Volume Descriptor
+    br = 17 * 2048
+    buf[br:br + 7] = b'\x00CD001\x01'
+    buf[br + 7:br + 39] = b'EL TORITO SPECIFICATION'.ljust(32, b'\x00')
+    buf[br + 0x47:br + 0x4b] = (19).to_bytes(4, 'little')
+
+    # LBA 18: Volume Descriptor Set Terminator
+    buf[18 * 2048:18 * 2048 + 7] = b'\xffCD001\x01'
+
+    # LBA 19: El Torito Boot Catalog (Validation Entry + Initial/Default Entry)
+    cat = 19 * 2048
+    val = bytearray(32)
+    val[0] = 0x01
+    val[30] = 0x55
+    val[31] = 0xAA
+    words = [int.from_bytes(val[i:i + 2], 'little') for i in range(0, 32, 2)]
+    chk = (-sum(words)) & 0xffff
+    val[28:30] = chk.to_bytes(2, 'little')
+    buf[cat:cat + 32] = val
+
+    # rombios.c checks 512-byte sector_count at 0x26; 4 for 2048-byte no-emu image, 1 for floppy emulation boot sector.
+    sector_count = 4 if media_type == 0 else 1
+    ent = bytearray(32)
+    ent[0] = 0x88
+    ent[1] = media_type
+    ent[2:4] = (0x07c0).to_bytes(2, 'little')
+    ent[6:8] = sector_count.to_bytes(2, 'little')
+    ent[8:12] = boot_lba.to_bytes(4, 'little')
+    buf[cat + 32:cat + 64] = ent
+
+    # LBA 20+: Boot image and optional extra LBA data sectors
+    buf[boot_lba * 2048:boot_lba * 2048 + len(boot_image)] = boot_image
+    for lba, sector_bytes in (data_sectors or {}).items():
+        padded = sector_bytes[:2048].ljust(2048, b'\x00')
+        buf[lba * 2048:(lba + 1) * 2048] = padded
+    return bytes(buf)
+
+
+def write_eltorito_cue_bin(iso: bytes, directory: Path, stem: str) -> Path:
+    """Wrap a 2048-byte ISO image into a MODE1/2352 .bin + .cue pair."""
+    sync = b'\x00' + b'\xff' * 10 + b'\x00'
+    bin_path = directory / f'{stem}.bin'
+    cue_path = directory / f'{stem}.cue'
+    sectors = len(iso) // 2048
+    with bin_path.open('wb') as out:
+        for lba in range(sectors):
+            abs_lba = lba + 150
+            m, rem = divmod(abs_lba, 75 * 60)
+            s, f = divmod(rem, 75)
+            def bcd(x: int) -> int:
+                return ((x // 10) << 4) | (x % 10)
+            header = bytes((bcd(m), bcd(s), bcd(f), 0x01))
+            user = iso[lba * 2048:(lba + 1) * 2048]
+            out.write(sync + header + user + bytes(288))
+    cue_path.write_text(f'FILE "{bin_path.name}" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+    return cue_path
+
+
+def build_cd_noemu_iso(args, directory: Path) -> Path:
+    """Assemble cd_boot_test.asm into an El Torito no-emulation ISO with LBA 21 magic."""
+    nasm = test386.nasm(args.download, args.jobs)
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / 'cd_boot_test.bin'
+    result = subprocess.run([str(nasm), '-f', 'bin', '-o', str(binary), str(CORE / 'sim/cd_boot_test.asm')],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SimError('nasm failed on cd_boot_test.asm\n' + result.stderr)
+    data21 = b'FESCD01!' + bytes((i * 13 + 7) & 0xff for i in range(2040))
+    iso_bytes = make_eltorito_iso(binary.read_bytes(), media_type=0, data_sectors={21: data21}, minimum_sectors=32)
+    iso_path = directory / 'cd_noemu.iso'
+    iso_path.write_bytes(iso_bytes)
+    return iso_path
+
+
+def run_cd_boot(args, linked: list[Path]) -> dict:
+    """El Torito CD boot: no-emulation INT 13h 42h read and 1.44M FreeDOS floppy emulation."""
+    images = selected_firmware(args)
+    testbench = machine_testbench(args, linked)
+    rtl = '-rtl' if args.cpu == 'rtl' else ''
+    suite = f'cd-boot{rtl}'
+    disk = freedos.image(args.download, args.jobs, 'boot')
+    noemu_dir = OUTPUT / suite / 'noemu'
+    noemu_iso = build_cd_noemu_iso(args, noemu_dir)
+    print(f'Booting El Torito no-emulation CD on the {args.cpu} CPU', flush=True)
+    noemu_run = run_machine(testbench, f'{suite}/noemu',
+                            ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                             '--cd', str(noemu_iso), '--boot-device', '2',
+                             '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    failures = list(noemu_run['failures'])
+    lines = [entry['text'] for entry in noemu_run['debug'] if entry['port'] == '0e9']
+    if not any('CD NOEMU OK' in line for line in lines):
+        failures.append(f'no-emulation CD boot did not report CD NOEMU OK (got {lines})')
+    if args.cpu == 'rtl':
+        failures += rtl_failures(noemu_run, 'cd-boot no-emulation')
+
+    floppy_img = freedos.image(args.download, args.jobs, 'floppy-boot')
+    floppy_iso = OUTPUT / suite / 'cd_floppy144.iso'
+    floppy_iso.write_bytes(make_eltorito_iso(floppy_img.read_bytes(), media_type=2))
+    print(f'Booting El Torito 1.44M floppy-emulation CD on the {args.cpu} CPU', flush=True)
+    fd_run = run_machine(testbench, f'{suite}/floppy-emu',
+                         ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                          '--cd', str(floppy_iso), '--boot-device', '2',
+                          '--prompt', 'A:\\>', '--type', 'dir|', '--expect', 'bytes free',
+                          '--cpu', args.cpu], images)
+    failures.extend(fd_run['failures'])
+    screen = fd_run['screen']
+    if not any('A:\\>' in row for row in screen):
+        failures.append('floppy-emulation CD boot never reached the A: prompt')
+    if not any('FDBOOT' in row for row in screen):
+        failures.append("DIR did not show the emulated boot floppy's volume label FDBOOT")
+    failures += rtl_boot_failures(fd_run, args.cpu)
+    return {'noemu': noemu_run, 'floppy_emu': fd_run,
+            'checks': noemu_run['cd'] + fd_run['cd'] + lines + [f'screen rows: {len(screen)}'],
+            'failures': failures}
+
+
+def run_cdrom(args, linked: list[Path]) -> dict:
+    """Mount .iso and MODE1/2352 .cue/.bin images through machine_tb ATAPI CD window service."""
+    images = selected_firmware(args)
+    testbench = machine_testbench(args, linked)
+    suite = 'cdrom' + ('-rtl' if args.cpu == 'rtl' else '')
+    disk = freedos.image(args.download, args.jobs, 'boot')
+    iso_dir = OUTPUT / suite / 'iso'
+    iso_path = build_cd_noemu_iso(args, iso_dir)
+    cue_dir = OUTPUT / suite / 'cue'
+    cue_dir.mkdir(parents=True, exist_ok=True)
+    cue_path = write_eltorito_cue_bin(iso_path.read_bytes(), cue_dir, 'disc')
+
+    iso_run = run_machine(testbench, f'{suite}/iso',
+                          ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                           '--cd', str(iso_path), '--boot-device', '2',
+                           '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    cue_run = run_machine(testbench, f'{suite}/cue',
+                          ['--disk', str(disk), '--limit-seconds', str(min(args.limit_seconds, 12)),
+                           '--cd', str(cue_path), '--boot-device', '2',
+                           '--until-debug', 'CD NOEMU OK', '--cpu', args.cpu], images)
+    failures = list(iso_run['failures']) + list(cue_run['failures'])
+    iso_lines = [entry['text'] for entry in iso_run['debug'] if entry['port'] == '0e9']
+    cue_lines = [entry['text'] for entry in cue_run['debug'] if entry['port'] == '0e9']
+    if not any('CD NOEMU OK' in line for line in iso_lines):
+        failures.append(f'ISO CD boot failed (got {iso_lines})')
+    if not any('CD NOEMU OK' in line for line in cue_lines):
+        failures.append(f'CUE/BIN MODE1/2352 CD boot failed (got {cue_lines})')
+    return {'iso': iso_run, 'cue': cue_run,
+            'checks': iso_run['cd'] + cue_run['cd'] + iso_lines + cue_lines,
+            'failures': failures}
+
+
 def run_c2xx(args, linked: list[Path]) -> dict:
     """C2TEST.COM at the FreeDOS prompt: INT 15h C2xx with keyboard bytes at the 8042."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'c2xx' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'c2xx_test.asm', 'C2TEST.COM')
@@ -1250,9 +1446,9 @@ def default_limit_seconds(suite: str) -> int:
     """Return the suite's default simulated-time hang guard."""
     if suite == 'sound':
         return 14
-    if suite in ('floppy', 'floppy-boot'):
+    if suite in ('floppy', 'floppy-boot', 'cd-boot', 'cdrom'):
         return 30
-    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'):
+    if suite in ('boot', 'governor', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile', 'uart'):
         return 8
     if suite == 'rtl-stops':
         return 2
@@ -1268,7 +1464,7 @@ SHARE_CHECKS = ('create', 'del-open', 'ren-open', 'close', 'rename', 'delete', '
 def run_share(args, linked: list[Path]) -> dict:
     """SHRTEST.COM at the prompt of the games image's entry 4, which loads SHARE: delete and rename (#1777).
     With --cpu rtl the oracle boots and fes_i386_cpu runs from the prompt."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     rtl = '-rtl' if args.cpu == 'rtl' else ''
     disk = fixture_with(args, f'share{rtl}', 'share_test.asm', 'SHRTEST.COM',
@@ -1292,7 +1488,7 @@ def run_share(args, linked: list[Path]) -> dict:
 
 def run_wait(args, linked: list[Path]) -> dict:
     """WAITTEST.COM at the FreeDOS prompt: INT 15h AH=86h waits against PIT counter 0 and the BIOS tick."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'wait' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'wait_test.asm', 'WAITTEST.COM')
@@ -1317,7 +1513,7 @@ SPEAKER_CHECKS = ('post', 'rise', 'carrier', 'DONE')
 
 def run_speaker(args, linked: list[Path]) -> dict:
     """SPKTEST.COM at the FreeDOS prompt: PIT counter 2 as POST leaves it, and the carrier a count-only write gives."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'speaker' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'speaker_test.asm', 'SPKTEST.COM')
@@ -1336,13 +1532,38 @@ def run_speaker(args, linked: list[Path]) -> dict:
     return {'run': run, 'checks': lines, 'failures': failures}
 
 
+# UARTTEST.COM's checks, in the order it runs them.
+UART_CHECKS = ('bda', 'init', 'loop', 'irq', 'DONE')
+
+
+def run_uart(args, linked: list[Path]) -> dict:
+    """UARTTEST.COM at the FreeDOS prompt: COM1 NS16550A detection, INT 14h, 16-byte FIFO and IRQ 4."""
+    images = selected_firmware(args)
+    testbench = machine_testbench(args, linked)
+    suite = 'uart' + ('-rtl' if args.cpu == 'rtl' else '')
+    disk = fixture_with(args, suite, 'uart_test.asm', 'UARTTEST.COM')
+    print(f'Running UARTTEST.COM on the {args.cpu} CPU', flush=True)
+    run = run_machine(testbench, suite, ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                                         '--type', 'uarttest|', '--expect', 'UART DONE ok', '--cpu', args.cpu],
+                      images)
+    lines = [entry['text'] for entry in run['debug'] if entry['port'] == '0e9']
+    run['lines'] = lines
+    failures = run['failures'] + [line for line in lines if not line.endswith(' ok')]
+    names = [line.split()[1] for line in lines if line.startswith('UART ')]
+    if names != list(UART_CHECKS):
+        failures.append(f'UARTTEST.COM ran {names}, expected {list(UART_CHECKS)}')
+    if args.cpu == 'rtl':
+        failures += rtl_failures(run, 'uart run')
+    return {'run': run, 'checks': lines, 'failures': failures}
+
+
 # X87TEST.COM's checks, in the order it runs them.
 X87_CHECKS = ('equip', 'bios', 'bios-sw', 'raw', 'raw-ip', 'raw-sw', 'held', 'f1-cw', 'f1-sw', 'DONE')
 
 
 def run_x87(args, linked: list[Path]) -> dict:
     """X87TEST.COM at the FreeDOS prompt: the AT error path of the oracle's 387 (IRQ 13, ports F0h and F1h)."""
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     disk = fixture_with(args, 'x87', 'x87_test.asm', 'X87TEST.COM')
     print('Running X87TEST.COM on the oracle CPU', flush=True)
@@ -1366,12 +1587,19 @@ SCROLL_CHECKS = ('modeset', 'mode13', 'mode12', 'mode04', 'DONE')
 def run_scroll(args, linked: list[Path]) -> dict:
     """SCROLLT.COM at the FreeDOS prompt: INT 10h AH=00h keeps the caller's registers, and AH=07h
     from row 0 returns in each graphics memory model."""
-    images = firmware.images(args.download, args.jobs)
-    # The pc386 seal reads the ROM hex these images make and checks it against
-    # firmware.lock's pin (#1984 S1); writing it here confirms that pin on every
-    # host that runs this suite, CI's runners included.
-    rom = firmware.write_rom_hex(images)
-    print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches firmware.lock', flush=True)
+    images = selected_firmware(args)
+    # The pc386 seal reads the ROM hex and checks it against the locked pin;
+    # writing it here confirms that pin on every host that runs this suite.
+    if getattr(args, 'bochs_bios', False):
+        rom = firmware.write_rom_hex(images)
+        print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches firmware.lock', flush=True)
+    else:
+        from importlib import import_module
+        from scripts import pc386_quartus as producer
+        build = import_module('cores.fes-pc386.firmware.fes_at.build')
+        rom = build.simulation_rom(download=args.download, jobs=args.jobs, pinned=True)
+        producer.check_fes_rom(ROOT)
+        print(f'ROM hex {rom.name} {hashlib.sha256(rom.read_bytes()).hexdigest()} matches fes_at/roms.lock', flush=True)
     testbench = machine_testbench(args, linked)
     suite = 'scroll' + ('-rtl' if args.cpu == 'rtl' else '')
     disk = fixture_with(args, suite, 'scroll_test.asm', 'SCROLLT.COM')
@@ -1407,7 +1635,7 @@ def run_cpu_profile(args, linked: list[Path]) -> dict:
     """machine_tb --cpu-profile's short window: CPUPROF.COM at the FreeDOS prompt on the oracle, then the
     RTL from its fourth page flip, every clock sorted into a cause (scripts/pc386_cpu_profile.py)."""
     from scripts import pc386_cpu_profile as cpu_profile
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     suite = 'cpu-profile'
     disk = fixture_with(args, suite, 'cpu_profile_test.asm', 'CPUPROF.COM')
@@ -1605,8 +1833,14 @@ def governor_arguments(args) -> list[str]:
 def system_testbench(args) -> Path:
     """system_tb on pc386_system at the sealed clock and guest rates."""
     from scripts import pc386_quartus as producer
-    images = firmware.images(args.download, args.jobs)
-    rom = firmware.write_rom_hex(images)
+    if getattr(args, 'bochs_bios', False):
+        images = selected_firmware(args)
+        rom = firmware.write_rom_hex(images)
+    else:
+        from importlib import import_module
+        build = import_module('cores.fes-pc386.firmware.fes_at.build')
+        rom = build.simulation_rom(download=args.download, jobs=args.jobs, pinned=True)
+        producer.check_fes_rom(ROOT)
     # The bench checks the status ring, so it builds with it on.
     parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"', 'STATUS_RING': "1'b1"}
     # The OPL2 import declares a timescale and the CPU and KF imports do not.
@@ -1822,18 +2056,29 @@ def run_governor(args) -> dict:
     return {'runs': results, 'checks': checks, 'failures': failures}
 
 
-def video_machine(args, linked: list[Path], *, vbe=False):
-    """Keep the GPL ROM pair and its test results out of the locked firmware runs."""
-    if not getattr(args, 'fes_bios', False):
-        return firmware.images(args.download, args.jobs), machine_testbench(args, linked, vbe=vbe)
+def selected_firmware(args) -> dict:
+    """Build the FES AT BIOS and VGA BIOS images by default, or Bochs with --bochs-bios."""
+    if getattr(args, 'bochs_bios', False):
+        return firmware.images(args.download, args.jobs)
     from importlib import import_module
     build = import_module('cores.fes-pc386.firmware.fes_at.build')
-    testbench = machine_testbench(args, linked, vbe=True)
-    directory = OUTPUT / (wfw_suite(args) if args.suite == 'wfw' else args.suite) / 'rom'
-    images = {'bios': build.build(directory, args.download, args.jobs),
-              'vgabios': build.vga_image(directory, args.download, args.jobs)}
+    suite = getattr(args, 'suite', 'pc386')
+    if suite == 'wfw':
+        suite = wfw_suite(args)
+    directory = OUTPUT / suite / 'rom'
+    images = {
+        'bios': build.build(directory, args.download, args.jobs),
+        'vgabios': build.vga_image(directory, args.download, args.jobs),
+    }
     images['fes_at'] = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in images.items()}
-    return images, testbench
+    return images
+
+
+def video_machine(args, linked: list[Path], *, vbe=False):
+    """Select FES AT/VGA (with DISPI VBE) by default, or Bochs with --bochs-bios."""
+    if getattr(args, 'bochs_bios', False):
+        return selected_firmware(args), machine_testbench(args, linked, vbe=vbe)
+    return selected_firmware(args), machine_testbench(args, linked, vbe=True)
 
 
 def run_vga(args, linked: list[Path]) -> dict:
@@ -2038,6 +2283,136 @@ def run_floppy_verify(args) -> dict:
     return {'checks': [line] if result.returncode == 0 else [], 'failures': [] if result.returncode == 0 else [line]}
 
 
+def atapi_cd_object(args) -> Path:
+    """Shared MMC-1 / SFF-8020i ATAPI CD library object from libmister-runtime."""
+    source = LIBMISTER_RUNTIME_SRC / 'native/atapi_cd.cpp'
+    header = LIBMISTER_RUNTIME_SRC / 'native/atapi_cd.hpp'
+    gen = LIBMISTER_RUNTIME_SRC / 'native/generated/fes_pc386_atapi_cd.hpp'
+    output = OUTPUT / 'atapi-cd'
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / 'atapi_cd.o'
+    newest = max(p.stat().st_mtime for p in (source, header, gen))
+    if not target.is_file() or target.stat().st_mtime < newest:
+        log = output / 'atapi_cd.log'
+        compiler = oracle._compiler()
+        cmd = [compiler, '-std=c++14', '-O2', '-D_FILE_OFFSET_BITS=64', f'-I{LIBMISTER_RUNTIME_SRC}',
+               '-c', str(source), '-o', str(target)]
+        with log.open('w') as stream:
+            result = subprocess.run(cmd, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode:
+            raise SimError(f'compiling atapi_cd.cpp failed; see {log}')
+    return target
+
+
+def atapi_reference_objects(args) -> list[Path]:
+    """Bochs's ATA/ATAPI controller from the oracle's configured checkout, and the adapter."""
+    bochs = oracle.build_bochs(oracle.bochs_source(args.download), args.jobs)
+    output = OUTPUT / 'atapi-reference' / bochs.name
+    if output.parent.is_dir():
+        for stale in output.parent.iterdir():
+            if stale != output:
+                shutil.rmtree(stale) if stale.is_dir() else stale.unlink()
+    output.mkdir(parents=True, exist_ok=True)
+    flags = ['-std=c++17', '-O2', f'-I{bochs}', f'-I{bochs}/instrument/fes', f'-I{bochs}/gui', f'-I{bochs}/iodev',
+             f'-I{CORE / "sim"}']
+    sources = {'harddrv.o': bochs / 'iodev/harddrv.cc',
+               'cdrom.o': bochs / 'iodev/hdimage/cdrom.cc',
+               'atapi_reference.o': CORE / 'sim/atapi_reference.cpp'}
+    inputs = [CORE / 'sim/atapi_reference.h', bochs / 'iodev/harddrv.h',
+              bochs / 'iodev/hdimage/cdrom.h', bochs / 'config.h']
+    objects = []
+    for name, source in sources.items():
+        target = output / name
+        newest = max(path.stat().st_mtime for path in (source, *inputs))
+        if not target.is_file() or target.stat().st_mtime < newest:
+            log = output / (name + '.log')
+            with log.open('w') as stream:
+                result = subprocess.run([oracle._compiler(), *flags, '-c', str(source), '-o', str(target)],
+                                        cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+            if result.returncode:
+                raise SimError(f'compiling {source.name} failed; see {log}')
+        objects.append(target)
+    return objects + [bochs / 'fes-paramtree.o', atapi_cd_object(args)]
+
+
+def atapi_divergent_cases() -> list[str]:
+    """The ATAPI replay cases atapi_divergences.toml lists as differing from Bochs."""
+    entries = tomllib.loads(ATAPI_DIVERGENCES.read_text())['divergence']
+    return sorted({case for entry in entries for case in entry['cases']})
+
+
+def run_atapi(args) -> dict:
+    testbench = verilate(args.verilator, 'atapi-replay', 'pc386_atapi', ATAPI_RTL,
+                         CORE / 'sim/atapi_replay_tb.cpp', atapi_reference_objects(args), args.jobs,
+                         {'RATE_N': 1, 'RATE_D': 2, 'POLL_CLOCKS': 4},
+                         include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    listed = atapi_divergent_cases()
+    directory = OUTPUT / 'atapi'
+    shutil.rmtree(directory / 'cases', ignore_errors=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    print('Replaying the ATAPI cases on pc386_atapi and Bochs\'s controller', flush=True)
+    result = subprocess.run([str(testbench), '--dir', str(directory / 'cases'), '--divergent', ','.join(listed)],
+                            cwd=directory, capture_output=True, text=True)
+    (directory / 'replay.log').write_text(result.stdout + result.stderr)
+    report = parse_fdc(result.stdout, listed)
+    report['failures'] = [
+        f.replace('fdc_divergences.toml', 'atapi_divergences.toml').replace('the floppy replay ran no case',
+                                                                            'the ATAPI replay ran no case')
+        for f in report['failures']
+    ]
+    report['exit'] = result.returncode
+    if result.returncode:
+        detail = result.stderr.strip() or f'exit status {result.returncode}'
+        if result.returncode < 0 or not report['failures']:
+            report['failures'].append(f'atapi_replay_tb exited {result.returncode}: {detail}')
+    return report
+
+
+def run_cdda(args) -> dict:
+    cdda_tb = verilate(args.verilator, 'cdda', 'pc386_cdda', CDDA_RTL, CORE / 'sim/cdda_tb.cpp', [],
+                       args.jobs, {'CDDA_N': 1, 'CDDA_D': 20, 'POLL_DIV': 64},
+                       include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    cdda_dir = OUTPUT / 'cdda'
+    cdda_log = cdda_dir / 'cdda.log'
+    cdda_log.write_text('')
+    cdda_checks, cdda_failures, _ = run_checks([str(cdda_tb)], cdda_dir, cdda_log)
+
+    port2_tb = verilate(args.verilator, 'port2-arb', 'pc386_port2', PORT2_RTL, CORE / 'sim/port2_arb_tb.cpp', [],
+                        args.jobs, defines=('PC386_RAM_COLLISION',))
+    port2_dir = OUTPUT / 'port2-arb'
+    port2_log = port2_dir / 'port2_arb.log'
+    port2_log.write_text('')
+    port2_checks, port2_failures, _ = run_checks([str(port2_tb)], port2_dir, port2_log)
+
+    return {'checks': cdda_checks + port2_checks,
+            'failures': cdda_failures + port2_failures,
+            'exit': 1 if (cdda_failures or port2_failures) else 0}
+
+
+def run_mpu401(args) -> dict:
+    mpu_tb = verilate(args.verilator, 'mpu401', 'pc386_mpu401', MPU401_RTL, CORE / 'sim/mpu401_tb.cpp', [],
+                      args.jobs)
+    mpu_dir = OUTPUT / 'mpu401'
+    mpu_log = mpu_dir / 'mpu401.log'
+    mpu_log.write_text('')
+    mpu_checks, mpu_failures, _ = run_checks([str(mpu_tb)], mpu_dir, mpu_log)
+
+    bridge_tb = verilate(args.verilator, 'mpu401-bridge', 'pc386_mpu401_bridge',
+                         (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401_bridge.sv'),
+                         CORE / 'sim/mpu401_bridge_tb.cpp',
+                         [LIBMISTER_RUNTIME_SRC / 'native/mpu401.cpp'],
+                         args.jobs, {'POLL_DIV': 64},
+                         include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    bridge_dir = OUTPUT / 'mpu401-bridge'
+    bridge_log = bridge_dir / 'mpu401_bridge.log'
+    bridge_log.write_text('')
+    bridge_checks, bridge_failures, _ = run_checks([str(bridge_tb)], bridge_dir, bridge_log)
+
+    return {'checks': mpu_checks + bridge_checks,
+            'failures': mpu_failures + bridge_failures,
+            'exit': 1 if (mpu_failures or bridge_failures) else 0}
+
+
 def run_devices(args) -> dict:
     # A fast RTC (one guest second is 2^19 clocks) keeps the update test short.
     # The RAMs poison a read of the word being written, as M10K leaves it.
@@ -2089,6 +2464,7 @@ def run_opl2(args) -> dict:
     log.write_text('')
     report = {'checks': [], 'failures': [], 'runs': []}
     runs = [['--random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
+    runs += [['--opl3-random', str(seed), str(OPL2_SAMPLES)] for seed in OPL2_SEEDS]
     runs += [['--log', str(path)] for path in sorted((CORE / 'sim/fixtures').glob('*-opl2.log'))]
     for arguments in runs:
         checks, failures, stdout = run_checks([str(testbench), *arguments], OUTPUT / 'opl2', log)
@@ -2104,7 +2480,7 @@ def run_opl2(args) -> dict:
 
 SOUND_SECTIONS = ('start', 'speaker', 'cpu-speaker', 'opl2', 'sb-single', 'sb-auto', 'end')
 SOUND_TONES = {'speaker': 880.0, 'sb-single': 1000.0, 'sb-auto': 1000.0}
-SOUND_SCREEN = ('ADLIB OK', 'SB DSP 2.01', 'SB IRQS 6', 'SOUND DONE')
+SOUND_SCREEN = ('ADLIB OK', 'SB DSP 4.05', 'SB IRQS 6', 'SOUND DONE')
 
 
 def sound_disk(args) -> Path:
@@ -2130,7 +2506,7 @@ def tone(samples: list[int]) -> dict:
 
 
 def run_sound(args, linked: list[Path]) -> dict:
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     wav = OUTPUT / 'sound/sound.wav'
     opl2_log = OUTPUT / 'sound/sound-opl2.log'
@@ -2212,7 +2588,7 @@ def run_game(args, linked: list[Path]) -> dict:
     work.mkdir(parents=True, exist_ok=True)
     args.limit_seconds = args.limit_seconds_given or title.get('limit', 20.0)
     args.type, args.expect = title['launch'], ''
-    images = firmware.images(args.download, args.jobs)
+    images = selected_firmware(args)
     testbench = machine_testbench(args, linked)
     wav, opl2_log = work / f'{args.game}.wav', work / f'{args.game}-opl2.log'
     keys = [arg for seconds, text in ([key.split(':', 1) for key in args.game_keys] or title.get('keys', []))
@@ -2385,11 +2761,12 @@ def wfw_checks(report: dict) -> list[str]:
 def main() -> int:
     global oracle, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', choices=('devices', 'fdc', 'floppy-verify', 'floppy', 'floppy-boot', 'storage',
+    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'cdda', 'mpu401', 'floppy-verify', 'floppy', 'floppy-boot',
+                                            'cd-boot', 'cdrom', 'storage',
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
                                             'a20', 'c2xx', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
-                                            'cpu-profile',
+                                            'cpu-profile', 'uart',
                                             'sound', 'game', 'wfw', 'vga', 'vbe', 'system', 'governor', 'all'),
                         default='all',
                         help='simulation suite to run')
@@ -2433,7 +2810,9 @@ def main() -> int:
                         help="machine_tb's RTL CPU: the integer core (fes_i386_cpu), or the DE25's i486DX "
                              '(boards/de25nano/pc386/i486dx), built in machine-i486dx/')
     parser.add_argument('--fes-bios', action='store_true',
-                        help='vga, vbe and wfw: test the FES AT and VGA ROMs on the 486 with DISPI')
+                        help='select the FES AT and VGA ROMs (now the default across suites)')
+    parser.add_argument('--bochs-bios', action='store_true',
+                        help='use the legacy Bochs BIOS and LGPL VGABios instead of FES AT/VGA')
     parser.add_argument('--cpu-level', type=int, choices=(3, 4),
                         help='boot, game and wfw: the oracle\'s Bochs CPU level. 4 is the 486 oracle '
                              '(scripts/fes_i486_oracle.py), built and run under build/sim/fes-pc386-level4; with '
@@ -2452,17 +2831,19 @@ def main() -> int:
                              'oracle runs slower (about 3x at 4 threads), as each clock has too little RTL work to '
                              'split. Default 1')
     args = parser.parse_args()
-    if args.fes_bios and (args.suite not in ('vga', 'vbe', 'wfw') or args.cpu_level == 3 or args.cpu_core != 'i386'):
-        parser.error('--fes-bios selects the level-4 integer machine for vga, vbe and wfw')
+    if args.fes_bios and args.bochs_bios:
+        parser.error('--fes-bios and --bochs-bios are mutually exclusive')
+    if args.fes_bios and (args.cpu_level == 3 or args.cpu_core != 'i386'):
+        parser.error('--fes-bios selects the level-4 integer machine')
     args.cpu_level = args.cpu_level or (4 if args.fes_bios else 3)
     if args.threads < 1:
         parser.error('--threads is 1 or more')
     if args.threads > 1 and args.suite not in MACHINE_SUITES:
         parser.error('--threads builds machine_tb: ' + ', '.join(sorted(MACHINE_SUITES)) + ' only')
     if args.cpu == 'rtl' and args.suite not in ('boot', 'game', 'wfw', 'a20', 'c2xx', 'ems', 'share', 'wait',
-                                                'speaker', 'scroll', 'floppy', 'floppy-boot'):
-        parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy and '
-                     'floppy-boot suites only')
+                                                'speaker', 'scroll', 'floppy', 'floppy-boot', 'cd-boot', 'uart'):
+        parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy, '
+                     'floppy-boot, cd-boot and uart suites only')
     if args.x87_fitted and args.suite != 'game':
         parser.error('--x87-fitted is for the game suite; the x87 suite fits a 387 by itself')
     if args.oracle_profile and not (args.suite == 'game' and args.cpu == 'oracle'):
@@ -2495,7 +2876,7 @@ def main() -> int:
         return 2
     failed = False
     try:
-        suites = ('devices', 'fdc', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
+        suites = ('devices', 'fdc', 'atapi', 'cdda', 'mpu401', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
                   'sound') \
             if args.suite == 'all' \
             else (args.suite,)
@@ -2507,6 +2888,12 @@ def main() -> int:
                 report = run_devices(args)
             elif suite == 'fdc':
                 report = run_fdc(args)
+            elif suite == 'atapi':
+                report = run_atapi(args)
+            elif suite == 'cdda':
+                report = run_cdda(args)
+            elif suite == 'mpu401':
+                report = run_mpu401(args)
             elif suite == 'floppy-verify':
                 report = run_floppy_verify(args)
             elif suite == 'storage':
@@ -2541,6 +2928,10 @@ def main() -> int:
                 report = run_floppy(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'floppy-boot':
                 report = run_floppy_boot(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'cd-boot':
+                report = run_cd_boot(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'cdrom':
+                report = run_cdrom(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'ems':
                 report = run_ems(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'share':
@@ -2549,6 +2940,8 @@ def main() -> int:
                 report = run_wait(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'speaker':
                 report = run_speaker(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'uart':
+                report = run_uart(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'x87':
                 report = run_x87(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'scroll':

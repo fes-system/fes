@@ -7,12 +7,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -37,6 +41,138 @@ type BridgeMMIO interface {
 	Write32(offset, value uint32) error
 }
 
+// firmwareBatcher brackets a bounded data burst with the platform mapping guard.
+type firmwareBatcher interface {
+	WithFirmwareBatch(func(BridgeMMIO) error) error
+}
+
+// LoadFirmware probes the live upload endpoint and commits the supplied ROM
+// while the persona is held in reset. An unsupported endpoint needs no ROM.
+func (g *BridgeGP) LoadFirmware(ctx context.Context, image []byte) error {
+	return g.loadFirmware(ctx, image, nil)
+}
+
+// loadFirmware retains the caller deadline and the per-exchange timeout.
+func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func(string, int)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	exchange := func(op, index uint8, arg uint16) (uint16, error) {
+		return g.Exchange(ctx, op, index, arg)
+	}
+	kickLogged := false
+	kick := func() {
+		if g.kick != nil {
+			if err := g.kick(); err != nil && !errors.Is(err, wdt.ErrNotRunning) && !kickLogged {
+				fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE watchdog_kick_error=%q\n", err)
+				kickLogged = true
+			}
+		}
+	}
+	mark := func(step string, off int) {
+		if progress != nil {
+			progress(step, off)
+		}
+	}
+	info := func() (uint32, uint16, uint32, error) {
+		var words [5]uint16
+		for i := range words {
+			w, err := exchange(uint8(cg.FesFirmwareUploadOpcodeInfo), uint8(i), 0)
+			if err != nil {
+				if i != 0 {
+					w = 0
+				}
+				return 0, w, 0, err
+			}
+			words[i] = w
+		}
+		return uint32(words[cg.FesFirmwareUploadInfoBytesLow]) | uint32(words[cg.FesFirmwareUploadInfoBytesHigh])<<16, words[cg.FesFirmwareUploadInfoState], uint32(words[cg.FesFirmwareUploadInfoReceivedLow]) | uint32(words[cg.FesFirmwareUploadInfoReceivedHigh])<<16, nil
+	}
+	mark("probe", 0)
+	size, state, received, err := info()
+	if err != nil {
+		if uint32(state) == cg.FesComputerErrorInvalidOpcode && !g.Poisoned() {
+			if len(image) != 0 {
+				return fmt.Errorf("%w: persona does not accept firmware", ErrInvalidRequest)
+			}
+			return nil
+		}
+		return fmt.Errorf("firmware probe: %w", err)
+	}
+	if size == 0 || size > cg.FesFirmwareUploadMaxBytes {
+		return fmt.Errorf("%w: invalid firmware endpoint size %d", ErrCoreMismatch, size)
+	}
+	if len(image) == 0 {
+		return fmt.Errorf("%w: persona requires firmware_path", ErrInvalidRequest)
+	}
+	if uint32(len(image)) != size {
+		return fmt.Errorf("%w: firmware size %d differs from endpoint size %d", ErrCoreMismatch, len(image), size)
+	}
+	if uint32(state) == cg.FesFirmwareUploadStateReady && received == size {
+		mark("ready", len(image))
+		return nil
+	}
+	crc := crc32.ChecksumIEEE(image)
+	mark("begin", 0)
+	for i, word := range [...]uint16{uint16(size), uint16(size >> 16), uint16(crc), uint16(crc >> 16)} {
+		if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeBegin), uint8(i), word); err != nil {
+			return fmt.Errorf("firmware begin: %w", err)
+		}
+	}
+	for base := 0; base < len(image); base += 512 {
+		kick()
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
+		}
+		if base%(16*1024) == 0 {
+			mark("data", base)
+		}
+		end := min(base+512, len(image))
+		send := func(port BridgeMMIO) error {
+			for i := base; i < end; i += 2 {
+				word := uint16(image[i])
+				if i+1 < len(image) {
+					word |= uint16(image[i+1]) << 8
+				}
+				if _, err := g.exchangeLocked(ctx, uint8(cg.FesFirmwareUploadOpcodeData), uint8(i/2), word, true, port); err != nil {
+					return fmt.Errorf("firmware data offset %d: %w", i, err)
+				}
+			}
+			return nil
+		}
+		g.mu.Lock()
+		if batch, ok := g.io.(firmwareBatcher); ok {
+			if err := batch.WithFirmwareBatch(send); err != nil {
+				g.poisoned = true
+				g.mu.Unlock()
+				return fmt.Errorf("firmware batch: %w", err)
+			}
+		} else if err := send(g.io); err != nil {
+			g.mu.Unlock()
+			return err
+		}
+		g.mu.Unlock()
+
+		if err := g.uploadStatus(ctx); err != nil {
+			return fmt.Errorf("firmware chunk status: %w", err)
+		}
+		g.yield()
+	}
+	mark("commit", len(image))
+	if _, err := exchange(uint8(cg.FesFirmwareUploadOpcodeCommit), 0, 0); err != nil {
+		return fmt.Errorf("firmware commit: %w", err)
+	}
+	sizeAfter, state, received, err := info()
+	if err != nil {
+		return fmt.Errorf("firmware verification: %w", err)
+	}
+	if sizeAfter != size || uint32(state) != cg.FesFirmwareUploadStateReady || received != size {
+		return errors.New("firmware not ready after commit")
+	}
+	mark("ready", len(image))
+	return nil
+}
+
 // BridgeGPConfig configures a BridgeGP transport over fes_pr_bridge.computer.
 type BridgeGPConfig struct {
 	IO      BridgeMMIO
@@ -47,12 +183,16 @@ type BridgeGPConfig struct {
 
 // BridgeGP implements the fes_pr_bridge GP GPO/GPI handshake and persona identity discovery.
 type BridgeGP struct {
-	mu       sync.Mutex
-	io       BridgeMMIO
-	now      func() time.Time
-	yield    func()
-	timeout  time.Duration
-	poisoned bool
+	mu           sync.Mutex
+	io           BridgeMMIO
+	now          func() time.Time
+	yield        func()
+	timeout      time.Duration
+	poisoned     bool
+	kick         func() error
+	lastKeyboard [9]uint16
+	hasKeyboard  bool
+	keyEvents    computer.KeyboardEvents
 }
 
 // NewBridgeGP constructs a fail-closed GP mailbox client over fes_pr_bridge.computer.
@@ -87,6 +227,9 @@ func (g *BridgeGP) BeginSession() {
 	}
 	g.mu.Lock()
 	g.poisoned = false
+	g.lastKeyboard = [9]uint16{}
+	g.hasKeyboard = false
+	g.keyEvents.Reset()
 	g.mu.Unlock()
 }
 
@@ -100,11 +243,11 @@ func (g *BridgeGP) Poisoned() bool {
 	return g.poisoned
 }
 
-func (g *BridgeGP) checkStatus(ctx context.Context, lastTime *time.Time, start time.Time) error {
+func (g *BridgeGP) checkStatusIO(ctx context.Context, lastTime *time.Time, start time.Time, port BridgeMMIO) error {
 	if err := g.timely(ctx, lastTime, start); err != nil {
 		return err
 	}
-	v, err := g.io.Read32(bridgeComputerStatusOffset)
+	v, err := port.Read32(bridgeComputerStatusOffset)
 	if err != nil {
 		return err
 	}
@@ -136,12 +279,35 @@ func (g *BridgeGP) timely(ctx context.Context, lastTime *time.Time, start time.T
 
 // Exchange sends one GP command over fes_pr_bridge.computer (0x00 GPO / 0x04 GPI).
 func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument uint16) (uint16, error) {
+	return g.exchange(ctx, opcode, index, argument, false)
+}
+
+// uploadStatus fences each burst; an invalid slot makes its completed data ambiguous.
+func (g *BridgeGP) uploadStatus(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.poisoned {
+		return ErrPoisoned
+	}
+	start := g.now()
+	last := start
+	if err := g.checkStatusIO(ctx, &last, start, g.io); err != nil {
+		g.poisoned = true
+		return err
+	}
+	return nil
+}
+
+func (g *BridgeGP) exchange(ctx context.Context, opcode, index uint8, argument uint16, burst bool) (uint16, error) {
 	if g == nil {
 		return 0, fmt.Errorf("%w: nil BridgeGP", ErrInvalidRequest)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.exchangeLocked(ctx, opcode, index, argument, burst, g.io)
+}
 
+func (g *BridgeGP) exchangeLocked(ctx context.Context, opcode, index uint8, argument uint16, burst bool, port BridgeMMIO) (uint16, error) {
 	if g.poisoned {
 		return 0, fmt.Errorf("%w: GP exchange state is ambiguous", ErrPoisoned)
 	}
@@ -149,10 +315,12 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	start := g.now()
 	lastTime := start
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+			return 0, err
+		}
 	}
-	prev, err := g.io.Read32(bridgeComputerGpiOffset)
+	prev, err := port.Read32(bridgeComputerGpiOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -170,13 +338,13 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	}
 	word := reqMask | uint32(opcode)<<24 | uint32(index)<<16 | uint32(argument)
 
-	if err := g.io.Write32(bridgeComputerGpoOffset, word); err != nil {
+	if err := port.Write32(bridgeComputerGpoOffset, word); err != nil {
 		return 0, err
 	}
 	if err := g.timely(ctx, &lastTime, start); err != nil {
 		return 0, err
 	}
-	held, err := g.io.Read32(bridgeComputerGpoOffset)
+	held, err := port.Read32(bridgeComputerGpoOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -188,11 +356,13 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 	}
 
 	var confirmed uint32
-	for {
-		if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-			return 0, err
+	for polls := 0; ; polls++ {
+		if !burst || polls%64 == 63 {
+			if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+				return 0, err
+			}
 		}
-		obs, err := g.io.Read32(bridgeComputerGpiOffset)
+		obs, err := port.Read32(bridgeComputerGpiOffset)
 		if err != nil {
 			return 0, err
 		}
@@ -203,11 +373,15 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, fmt.Errorf("prshell: invalid GP response signature (%#x)", obs)
 		}
 		if ((obs & cg.FesComputerAckMask) != 0) != toggle {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		// Double-read confirmation to prevent torn GPI observation.
-		obs2, err := g.io.Read32(bridgeComputerGpiOffset)
+		obs2, err := port.Read32(bridgeComputerGpiOffset)
 		if err != nil {
 			return 0, err
 		}
@@ -215,17 +389,23 @@ func (g *BridgeGP) Exchange(ctx context.Context, opcode, index uint8, argument u
 			return 0, err
 		}
 		if obs2 != obs {
-			g.yield()
+			if !burst {
+				g.yield()
+			} else if polls%64 == 63 {
+				runtime.Gosched()
+			}
 			continue
 		}
 		confirmed = obs2
 		break
 	}
 
-	if err := g.checkStatus(ctx, &lastTime, start); err != nil {
-		return 0, err
+	if !burst {
+		if err := g.checkStatusIO(ctx, &lastTime, start, port); err != nil {
+			return 0, err
+		}
 	}
-	held, err = g.io.Read32(bridgeComputerGpoOffset)
+	held, err = port.Read32(bridgeComputerGpoOffset)
 	if err != nil {
 		return 0, err
 	}
@@ -286,6 +466,118 @@ func (g *BridgeGP) SetWallClock(ctx context.Context, local time.Time) error {
 	return nil
 }
 
+func validateComputerKeyboardRows(rows [9]uint16) error {
+	if uint32(rows[0])&cg.FesComputerKeyboardReservedRow0Mask != 0 ||
+		uint32(rows[cg.FesComputerKeyboardModifierRow])&^cg.FesComputerKeyboardModifierMask != 0 {
+		return fmt.Errorf("%w: invalid keyboard HID row bits", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// KeyboardHID sends changed rows of the 9-row USB HID bitmap via FesComputerOpcodeKeyboardHid.
+func (g *BridgeGP) KeyboardHID(ctx context.Context, rows [9]uint16) error {
+	if err := validateComputerKeyboardRows(rows); err != nil {
+		return err
+	}
+	dirty := !g.hasKeyboard
+	if !dirty {
+		for i, row := range rows {
+			if row != g.lastKeyboard[i] {
+				dirty = true
+				break
+			}
+		}
+	}
+	if !dirty {
+		return nil
+	}
+	for i, row := range rows {
+		if g.hasKeyboard && row == g.lastKeyboard[i] {
+			continue
+		}
+		if _, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeKeyboardHid), uint8(i), row); err != nil {
+			return err
+		}
+	}
+	g.lastKeyboard = rows
+	g.hasKeyboard = true
+	return nil
+}
+
+// KeyboardEvents updates the desired key snapshot for fes.keyboard.events and
+// immediately runs one service pass.
+func (g *BridgeGP) KeyboardEvents(ctx context.Context, rows [9]uint16) error {
+	if err := validateComputerKeyboardRows(rows); err != nil {
+		return err
+	}
+	g.keyEvents.SetDesired(rows)
+	return g.keyEvents.Service(func(opcode, index uint32, argument uint16) (uint16, error) {
+		return g.Exchange(ctx, uint8(opcode), uint8(index), argument)
+	})
+}
+
+// ServiceKeyboard flushes pending fes.keyboard.events transitions and settles queued counts.
+func (g *BridgeGP) ServiceKeyboard(ctx context.Context) (bool, error) {
+	if !g.keyEvents.Pending() {
+		return false, nil
+	}
+	err := g.keyEvents.Service(func(opcode, index uint32, argument uint16) (uint16, error) {
+		return g.Exchange(ctx, uint8(opcode), uint8(index), argument)
+	})
+	if err != nil {
+		return false, err
+	}
+	return g.keyEvents.Pending(), nil
+}
+
+// NeutralizeSimpleComputerKeyboard writes the active-low neutral 5-bit mask (0x1f)
+// to all 8 rows of fes.simple-computer.
+func (g *BridgeGP) NeutralizeSimpleComputerKeyboard(ctx context.Context) error {
+	for row := uint8(0); row < uint8(rag.FesSimpleComputerKeyboardRowCount); row++ {
+		if _, err := g.Exchange(ctx, uint8(rag.FesSimpleComputerOpcodeKeyboard), row, uint16(rag.FesSimpleComputerKeyboardNeutralRow)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ControllerButtons updates one fes.computer controller port bitmask.
+func (g *BridgeGP) ControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	if uint32(port) >= cg.FesComputerControllerPortCount ||
+		uint32(mask)&^cg.FesComputerControllerButtonMask != 0 {
+		return fmt.Errorf("%w: invalid controller port %d or buttons %#x", ErrInvalidRequest, port, mask)
+	}
+	_, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeControllerButtons), port, mask)
+	return err
+}
+
+// ApplicationControllerButtons updates one fes.application multi-port controller bitmask.
+func (g *BridgeGP) ApplicationControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	if uint32(port) >= rag.FesApplicationControllerPortCount ||
+		uint32(mask)&^rag.FesApplicationControllerButtonMask != 0 {
+		return fmt.Errorf("%w: invalid application controller port %d or buttons %#x", ErrInvalidRequest, port, mask)
+	}
+	_, err := g.Exchange(ctx, uint8(rag.FesApplicationOpcodeControllerButtons), port, mask)
+	return err
+}
+
+// SinglePadButtons updates the single-port button word (opcode 0x3, 8-bit mask)
+// used by fes.simple-game and fes.application.
+func (g *BridgeGP) SinglePadButtons(ctx context.Context, mask uint16) error {
+	_, err := g.Exchange(ctx, uint8(rag.FesGpOpcodeButtons), 0, mask&uint16(rag.FesGpButtonMask))
+	return err
+}
+
+// MouseRelative submits one signed 8-bit relative motion and button update.
+func (g *BridgeGP) MouseRelative(ctx context.Context, dx, dy int8, buttons uint8) error {
+	if uint32(buttons)&^cg.FesComputerMouseButtonMask != 0 {
+		return fmt.Errorf("%w: invalid mouse buttons %#x", ErrInvalidRequest, buttons)
+	}
+	arg := uint16(uint8(dx)) | uint16(uint8(dy))<<8
+	_, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeMouseRelative), buttons, arg)
+	return err
+}
+
 type capInterfaceSpec struct {
 	mask  uint32
 	id    string
@@ -317,6 +609,16 @@ func personaSystemName(p Persona) string {
 		return "pong"
 	case "fes.riscv":
 		return "riscv"
+	case "fes.atari-st":
+		return "atari-st"
+	case "fes.pc286":
+		return "pc286"
+	case "fes.sg1000":
+		return "sg1000"
+	case "fes.coleco":
+		return "coleco"
+	case "fes.sms":
+		return "sms"
 	default:
 		return p.ID
 	}
@@ -388,11 +690,18 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 		caps |= uint32(hi) << 16
 	}
 
+	wantsCapture := p.Capture != ""
 	requiresWindow := (abiTag == cg.FesComputerABITag && caps&cg.FesComputerCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesApplicationABITag && caps&rag.FesApplicationCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesSimpleComputerABITag && caps&rag.FesSimpleComputerCapabilityMemoryHpsDdr != 0)
 	if requiresWindow && !windowOpen {
 		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: persona %q declares fes.memory.hps-ddr without an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && !windowOpen {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q requires an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && abiTag != rag.FesGpABITag && !requiresWindow {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q missing HPS DDR memory capability", ErrInvalidRequest, p.ID)
 	}
 
 	desc := corepackage.Descriptor{
@@ -491,8 +800,50 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 			{rag.FesSimpleComputerCapabilityMemoryHpsDdr, rag.FesSimpleComputerInterfaceMemoryHpsDdrID, rag.FesSimpleComputerInterfaceMemoryHpsDdrMajor, rag.FesSimpleComputerInterfaceMemoryHpsDdrMinor},
 		}, desc.Interfaces)
 	}
+	if wantsCapture && abiTag == rag.FesGpABITag {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true})
+	}
+	if requiresWindow || wantsCapture {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0, Required: true})
+	}
+	if wantsCapture {
+		switch p.Capture {
+		case "pc386-native":
+			if abiTag != cg.FesComputerABITag || abiMajor != 1 || abiMinor != 1 || caps&cg.FesComputerCapabilityPc386Machine == 0 {
+				return corepackage.Descriptor{}, 0, fmt.Errorf("%w: pc386-native capture persona %q requires fes.computer 1.1 with fes.pc386.machine", ErrInvalidRequest, p.ID)
+			}
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.pc386-native", Major: 1, Minor: 0, Required: false})
+		case "de25-native":
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.de25-native", Major: 1, Minor: 0, Required: false})
+		default:
+			return corepackage.Descriptor{}, 0, fmt.Errorf("%w: unsupported PR persona capture value %q", ErrInvalidRequest, p.Capture)
+		}
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true})
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true})
+	}
 	sort.Slice(desc.Interfaces, func(i, j int) bool {
 		return desc.Interfaces[i].ID < desc.Interfaces[j].ID
 	})
 	return desc, caps, nil
+}
+
+// DescriptorHasRawCapture reports whether a PR persona descriptor declares a
+// supported DE25 CPU-HDMI raw capture interface (v1.0).
+func DescriptorHasRawCapture(desc corepackage.Descriptor) bool {
+	for _, it := range desc.Interfaces {
+		if (it.ID == "fes.capture.de25-native" || it.ID == "fes.capture.pc386-native") &&
+			it.Major == 1 && it.Minor == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func appendInterfaceUnique(ifaces []corepackage.Interface, next corepackage.Interface) []corepackage.Interface {
+	for _, it := range ifaces {
+		if it.ID == next.ID {
+			return ifaces
+		}
+	}
+	return append(ifaces, next)
 }

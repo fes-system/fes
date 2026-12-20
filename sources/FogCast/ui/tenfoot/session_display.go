@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
 	"strings"
 	"time"
@@ -20,6 +21,20 @@ func (a *App) SetMenuDisplay(display *gfx.MenuDisplay) {
 	a.menuDisplay = display
 }
 
+// SetNativeSessionDisplay enables kit session-display transitions (TV surround
+// and focused in-core room overlays) for a platform that drives the hardware
+// display plane directly without a Linux gfx.MenuDisplay.
+func (a *App) SetNativeSessionDisplay(enabled bool, picture func() image.Rectangle) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nativeSessionDisplay = enabled
+	a.nativeSessionPicture = picture
+}
+
+func (a *App) hasKitDisplayLocked() bool {
+	return a.menuDisplay != nil || a.nativeSessionDisplay
+}
+
 // Transition copy for the kit HDMI plane. It describes a pending open or
 // return of one session and is cleared when that session ends.
 const (
@@ -28,7 +43,7 @@ const (
 )
 
 func (a *App) needsSessionDisplayLocked() bool {
-	return a.menuDisplay != nil || a.localCores != nil
+	return a.hasKitDisplayLocked() || (a.localCores != nil && !a.nativeLocalOnly)
 }
 
 func (a *App) sessionDisplayOfferedLocked() bool {
@@ -138,7 +153,7 @@ func (a *App) launcherDisplayFocusedLocked() bool {
 // kit's HDMI while the machine keeps input. A surround that fails stays off
 // for the rest of that session.
 func (a *App) surroundOfferedLocked() bool {
-	return a.surround && !a.surroundFailed && a.menuDisplay != nil && a.session.State == "active" &&
+	return a.activeSessionEffectiveSettingsLocked().Surround && !a.surroundFailed && a.hasKitDisplayLocked() && a.session.State == "active" &&
 		hostclient.SessionDisplayCapable(a.session.CorePackage)
 }
 
@@ -168,7 +183,7 @@ func (a *App) sessionReturnDisplayLocked() protocol.SessionDisplay {
 // syncSurroundLocked shows or closes the surround while the machine has
 // input. Launcher transitions, an uncertain plane and Stop take precedence.
 func (a *App) syncSurroundLocked() {
-	if a.menuDisplay == nil || a.session.State != "active" || a.sessionDisplayBusy || a.sessionDisplayUncertain ||
+	if !a.hasKitDisplayLocked() || a.session.State != "active" || a.sessionDisplayBusy || a.sessionDisplayUncertain ||
 		a.roomDuringPlay || a.launcherDisplayFocusedLocked() || a.stopPhase == "stopping" || a.retryStopLock {
 		return
 	}

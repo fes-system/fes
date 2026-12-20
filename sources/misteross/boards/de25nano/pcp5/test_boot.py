@@ -180,14 +180,15 @@ class BootTests(unittest.TestCase):
             sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
             # Use the hardware producer's independent motherboard derivation.
             # The P5 adapter replaces the DX-specific system, CPU and cache.
-            files, _, _ = pc.elaboration(sources, "486sx", drop_presenter=True)
+            files, _, _ = pc.elaboration(sources, "486sx")
             files[pc.DX_READ_CACHE] = b"unused"
             self.assertNotIn("pc386_disk.sv", sim_files)
             self.assertNotIn("pc386_presenter.sv", sim_files)
             self.assertNotIn("pc386_snapshot.sv", sim_files)
-            dma2 = "cores/fes-pc386/rtl/pc386_dma2_registers.sv"
-            self.assertIn(dma2, pc.sealer.MACHINE_SOURCES)
-            self.assertEqual(sim_files[Path(dma2).name], fit.MODULE / dma2)
+            dma = "cores/fes-common/rtl/fes_dma8237.sv"
+            self.assertIn(dma, pc.sealer.MACHINE_SOURCES)
+            self.assertEqual(sim_files[Path(dma).name], fit.MODULE / dma)
+            self.assertNotIn("pc386_dma2_registers.sv", sim_files)
             cpu = {"pcp5_at_cpu.sv": sim_files["pcp5_at_cpu.sv"].read_bytes()}
             digests = {}
 
@@ -206,6 +207,112 @@ class BootTests(unittest.TestCase):
                                             "pc386_at_core.sv", "pc386_ata.sv",
                                             "fes_computer_storage.v", "pc386_de25_ata_paged.sv",
                                             "pc386_vga.sv", "pc386_vga_scanout.sv"})
+
+    def test_at_system_enables_status_ring_and_injects_input_com_on_default_disk(self):
+        path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
+        spec = importlib.util.spec_from_file_location("pcp5_at_system_test", path)
+        at_system = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(at_system)
+
+        cases = (
+            ("default production ROM", [], True),
+            ("--fes-bios boot", ["--fes-bios", "boot"], True),
+            ("explicit --disk", None, False),
+        )
+        for label, argv, expect_fixture in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                temp_dir = Path(temp)
+                base_disk = temp_dir / "freedos.img"
+                augmented_disk = temp_dir / "machine/disk.img"
+                custom_disk = (temp_dir / "custom.img").resolve()
+                cli = ["at_system.py", *(["--disk", str(custom_disk)] if argv is None else argv)]
+                fake_bios = SimpleNamespace(simulation_rom=lambda *_: temp_dir / "fes-at.hex")
+
+                with (patch("sys.argv", cli),
+                      patch.object(at_system.sim, "OUTPUT", temp_dir),
+                      patch.object(at_system, "sources", return_value=()),
+                      patch.object(at_system.sim, "verilator_supports_procassinit", return_value=False),
+                      patch.object(at_system.sim, "verilate") as mock_verilate,
+                      patch.object(at_system.sim.firmware, "images", return_value=()),
+                      patch.object(at_system.sim.firmware, "write_rom_hex"),
+                      patch.object(at_system.build.sealer, "check_rom"),
+                      patch.object(at_system.board, "at_bios", return_value=fake_bios),
+                      patch.object(at_system.sim.freedos, "image", return_value=base_disk),
+                      patch.object(at_system.sim, "fixture_with", return_value=augmented_disk) as mock_fixture,
+                      patch.object(at_system.subprocess, "call", return_value=0) as mock_call):
+                    self.assertEqual(at_system.main(), 0)
+
+                parameters = mock_verilate.call_args.args[7]
+                self.assertEqual(parameters["STATUS_RING"], "1'b1")
+                if expect_fixture:
+                    mock_fixture.assert_called_once()
+                    self.assertEqual(mock_fixture.call_args.args[1:], ("machine", "input_test.asm", "INPUT.COM", base_disk))
+                    expected_disk = augmented_disk
+                else:
+                    mock_fixture.assert_not_called()
+                    expected_disk = custom_disk
+                command = mock_call.call_args.args[0]
+                self.assertEqual(command[command.index("--disk") + 1], expected_disk)
+
+    def test_stage_calls_machine_board_component_files_without_native_kwarg(self):
+        pc = boot.pc
+        board = pc.board.delegate
+        repo_root = board.ROOT
+        paths = {
+            board.BOARD + "display/build.py",
+            *(board.BOARD + "shared-rtl/" + name for name in board.SHELL_FILES),
+            board.COMMON + "rtl/fes_display_cdc.v",
+            *(board.COMMON + "generated/" + name
+              for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
+            board.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
+            board.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            *(board.BOARD + "scanout/" + name
+              for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
+        }
+        sources = {path: (repo_root / path).read_bytes() for path in paths}
+        standard_v = (fit.MODULE / "boards/de25nano/pc386/fes_de25_pc386_standard.v").read_bytes()
+        observed = {}
+
+        with tempfile.TemporaryDirectory() as temp:
+            temp_dir = Path(temp)
+            output = temp_dir / "out"
+            output.mkdir()
+            args = SimpleNamespace(
+                revision="HEAD", vendor_archive=temp_dir / "vendor.tgz",
+                cache_root=temp_dir / "cache", output=output, seed=2, replay=None, clock="c48",
+            )
+
+            def fake_prepare(prepared_spec, archive, out, revision=None, model=None, **_):
+                files, derived, _ = board.component_files(prepared_spec, sources, model=model)
+                observed["files"] = files
+                observed["derived"] = derived
+                hps = out / "combined/hps"
+                mailbox = hps / "project/fes_mailbox"
+                mailbox.mkdir(parents=True, exist_ok=True)
+                (mailbox / "pc386_system.v").write_bytes(b"module pc386_system; endmodule\n")
+                cdc = "fes_display_cdc.v"
+                (mailbox / cdc).write_bytes(files[cdc])
+                record = {board.RECORD: {
+                    "staged_source_sha256": {"fes_mailbox/" + cdc: derived[cdc]["sha256"]},
+                    "derivations": {cdc: derived[cdc]},
+                }}
+                for path in (hps / "inputs.json", out / "snapshot.json"):
+                    path.write_text(json.dumps(record))
+                return out, None, None, None
+
+            with clocks.select(pc, "c48"), \
+                    patch.object(pc, "authenticate_front_end"), \
+                    patch.object(pc, "component_files", return_value=(
+                        {"fes_de25_pc386_standard.v": standard_v, "fes_de25_pc386_standard_hw.tcl": b""},
+                        {"pc386_system.v": {}},
+                    )), \
+                    patch.object(board, "prepare", side_effect=fake_prepare):
+                boot.stage(args, "c48", None)
+
+            receipt = json.loads((output / "shell-fit.json").read_text())
+        self.assertEqual(receipt["clock_profile"], "c48")
+        cdc_info = observed["derived"]["fes_display_cdc.v"]
+        self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
 
 
 if __name__ == "__main__":

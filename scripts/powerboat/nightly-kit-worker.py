@@ -2,10 +2,12 @@
 """Accept a digest-bound request from the protected qualification store on chip."""
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,12 @@ REPO = BASE / "fes-system"
 sys.path.insert(0, str(REPO / "scripts"))
 from core_dev_accept import candidate_arguments
 
+# Capture selection lives in the sibling de25_pool from this same checkout.
+_pool_spec = importlib.util.spec_from_file_location(
+    "_nightly_de25_pool", Path(__file__).resolve().parent / "de25_pool.py")
+de25_pool = importlib.util.module_from_spec(_pool_spec)
+_pool_spec.loader.exec_module(de25_pool)
+
 
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -32,8 +40,8 @@ def sha(data):
 
 
 # Family names from hil_requirements expand to the kits this worker can drive.
-# HILQ names J8G "D25"; CBL leads DE25 because it is normally on the shared
-# HDMI capture switch. Both DE25 ledgers use "KIT D25" headings.
+# HILQ names J8G "D25". Both DE25 ledgers use "KIT D25" headings. An automatic
+# DE25 cell takes its try order from de25_pool, whose capture kit defaults to J8G.
 TYPE_KITS = {"DE10": ["B", "A"], "DE25": ["CBL", "D25"]}
 DE25_KITS = {"TRWU8J8G": "D25", "TRWU8CBL": "CBL"}
 DE25_SERIALS = {kit: serial for serial, kit in DE25_KITS.items()}
@@ -93,18 +101,40 @@ def kit_wait_settings():
     return wait, poll
 
 
-def j8g_video_allowed():
-    allow = os.environ.get("FES_NIGHTLY_ALLOW_J8G_VIDEO", "")
-    if allow not in ("", "0", "1"):
-        raise ValueError("FES_NIGHTLY_ALLOW_J8G_VIDEO must be unset, empty, 0, or 1")
-    switch = os.environ.get("DE25_HDMI_SWITCH", "")
-    if switch not in ("", "CBL", "J8G"):
-        raise ValueError("DE25_HDMI_SWITCH must be unset, empty, CBL, or J8G")
-    return allow == "1" or switch == "J8G"
+def de25_try_kits(needs_video):
+    """HILQ kit order from de25_pool. Physical HDMI video is the capture kit only."""
+    require_hdmi = needs_video is None or needs_video is True or needs_video == "hdmi"
+    kits = []
+    for serial in de25_pool.eligible_boards(needs_video):
+        kit = DE25_KITS.get(serial)
+        if kit is None:
+            if require_hdmi:
+                raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
+            continue
+        if kit not in kits:
+            kits.append(kit)
+    if not kits:
+        raise ValueError("de25_pool returned no DE25 kit for this cell")
+    return kits
+
+
+def cell_video_mode(req):
+    if req["board"] != "de25-nano":
+        return "none"
+    video = req["hil"].get("video")
+    if video is False or video == "none":
+        return "none"
+    if video == "network":
+        return "network"
+    core = req.get("core", "")
+    # fes.menu/fes.ramtest check physical scanout; pc386/pcp5 use native capture in network mode.
+    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest"):
+        return "network"
+    return "hdmi"
 
 
 def cell_needs_video(req):
-    return req["board"] == "de25-nano" and req["hil"].get("video") is not False
+    return cell_video_mode(req) != "none"
 
 
 def kit_log(message):
@@ -118,6 +148,20 @@ def fetch(relative):
 def stage_hil_check(head, policy_head, hil, root):
     if not hil["check"]:
         return None
+    pc386_check = "scripts/powerboat/nightly-pc386-smoke.py"
+    if hil["check"] == pc386_check:
+        names = (pc386_check, "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py",
+                 "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
+                 "scripts/de25_quake_benchmark.py")
+        for name in names:
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(subprocess.check_output(["git", "-C", REPO, "show", policy_head + ":" + name]))
+            expected = hil["sha256"] if name == pc386_check else hil.get("smoke_adapters", {}).get(name)
+            if sha(dest.read_bytes()) != expected:
+                raise ValueError("registered pc386 HIL input differs from request: " + name)
+        checker = root / pc386_check
+        return checker
     if hil["check"] != "scripts/pcxt_dos_hil_acceptance.py":
         raise ValueError("no capture adapter for registered HIL check " + hil["check"])
     # Run the checker with the CGA font lock and bytes from the same main tree.
@@ -133,6 +177,46 @@ def stage_hil_check(head, policy_head, hil, root):
     return checker
 
 
+def stage_pc386_client(policy_head, root):
+    """Build the pc386 HIL client from the same frozen policy revision."""
+    if not re.fullmatch("[a-f0-9]{40}", policy_head):
+        raise ValueError("invalid pc386 client source revision")
+    root.mkdir(parents=True, exist_ok=True)
+    client = root / "fogcast"
+    with tempfile.TemporaryDirectory(dir=root, prefix="source-") as temporary:
+        source = Path(temporary)
+        archive = source / "source.tar"
+        subprocess.run(["git", "-C", REPO, "archive", "--format=tar", "--output", archive,
+                        policy_head, "sources/FogCast", "sources/misteross/expansion"],
+                       check=True, timeout=120)
+        with tarfile.open(archive, "r:") as source_archive:
+            for member in source_archive:
+                name = Path(member.name)
+                if name.is_absolute() or ".." in name.parts or not name.parts or name.parts[0] != "sources":
+                    raise ValueError("unsafe pc386 client source path")
+                destination = source / name
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                elif member.isfile():
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with source_archive.extractfile(member) as src, destination.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    destination.chmod(member.mode & 0o777)
+                else:
+                    raise ValueError("pc386 client source contains a link or special file")
+        env = dict(os.environ, GOWORK="off")
+        for name in ("GOFLAGS", "GOOS", "GOARCH", "GOARM", "GO386", "GOAMD64"):
+            env.pop(name, None)
+        with (root / "build.log").open("wb") as log:
+            subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
+                            "-o", client, "./cmd/fogcast"],
+                           cwd=source / "sources/FogCast", env=env, stdout=log,
+                           stderr=subprocess.STDOUT, check=True, timeout=900)
+    if not client.is_file() or not os.access(client, os.X_OK):
+        raise ValueError("pc386 FogCast client build did not produce an executable")
+    return client
+
+
 def accept(binding):
     if not re.fullmatch("[a-f0-9]{64}", binding):
         raise ValueError("invalid request digest")
@@ -142,6 +226,9 @@ def accept(binding):
     head, board, core = req["main"], req["board"], req["core"]
     if not re.fullmatch("[a-f0-9]{40}", head) or board not in ("de10-nano", "de25-nano"):
         raise ValueError("invalid main SHA or board")
+    if board == "de10-nano" and core == "fes.pc386" and (
+            req["hil"].get("check") != "scripts/powerboat/nightly-pc386-smoke.py"):
+        raise ValueError("DE10 pc386 needs its registered FreeDOS boot check")
     subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", "main"], check=True)
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
     # A reused byte-identical package records the main that first sealed it;
@@ -150,6 +237,11 @@ def accept(binding):
     if not re.fullmatch("[a-f0-9]{40}", kit_head):
         raise ValueError("invalid package revision")
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", kit_head, head], check=True)
+    policy_head = req.get("policy_main", head)
+    if board == "de10-nano" and core == "fes.pc386":
+        if not re.fullmatch("[a-f0-9]{40}", policy_head):
+            raise ValueError("invalid policy revision")
+        subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
     folder = BASE / "runs" / binding
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "lock").open("a") as lock:
@@ -160,7 +252,8 @@ def accept(binding):
         if len(list(folder.glob("*/failed"))) >= 2:
             raise ValueError("two failed kit attempts require operator investigation")
         slot = sha(canonical([board, core, req["build"]]))
-        build = folder / ("main-" + head[:8])
+        # The HILQ runner accepts only a build folder named for the head it runs.
+        build = folder / ("main-" + kit_head[:8])
         if not build.exists():
             with tempfile.TemporaryDirectory(dir=folder) as staging:
                 copy = Path(staging) / "candidate"
@@ -169,7 +262,16 @@ def accept(binding):
         provenance = {}
         candidate_arguments(build / "prepared.json", provenance)
         prepared = json.loads((build / "prepared.json").read_bytes())
-        if (prepared["sources"]["misteross"] != head or
+        # A native family's package is built in its assembled tree (ADR 0013);
+        # the kit still runs host and kit software at the nightly main.
+        native = req.get("native")
+        if native is not None and (set(native) != {"repo", "commit", "fes_ref", "assembled"} or
+                                   "package_revision" in req or
+                                   not all(re.fullmatch("[a-f0-9]{40}", native[k])
+                                           for k in ("commit", "fes_ref", "assembled"))):
+            raise ValueError("invalid native build location")
+        built = native["assembled"] if native else head
+        if (prepared["sources"]["misteross"] != built or
                 any(req[k] != provenance[k] for k in ("package_id", "prepared_sha256", "archive_sha256")) or
                 req["core"] != prepared["core_id"] or
                 sha((build / "simulations.json").read_bytes()) != req["simulations_sha256"]):
@@ -193,10 +295,6 @@ def accept(binding):
                                        "--jq", '.jobs[] | select(.name=="qualification") | .status'])
         if jobs.strip() not in (b"in_progress", b"completed"):
             raise ValueError("main nightly has not reached hardware qualification")
-        if board == "de10-nano" and core == "fes.pc386" and req["hil"]["kits"] == ["N/A"] and not req["hil"]["check"]:
-            return canonical(dict(request=req, request_sha256=binding, kit="N/A", restored=False,
-                                  smoke=dict(verdict="PASS", disposition="DE10 pc386 has no designated kit"),
-                                  simulations=simulation))
         if not archive.exists():
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):
@@ -206,32 +304,43 @@ def accept(binding):
         (build / "build.result").write_text(line)
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
-        checker = stage_hil_check(kit_head, req.get("policy_main", head), req["hil"], run / "checker")
+        checker = stage_hil_check(kit_head, policy_head, req["hil"], run / "checker")
+        client = None
+        if board == "de10-nano" and core == "fes.pc386":
+            subprocess.run([sys.executable, checker, "--preflight"], check=True, timeout=120)
+            client = stage_pc386_client(policy_head, run / "client")
+            inspected = json.loads(subprocess.check_output(
+                [client, "--json", "core-inspect", archive], timeout=30))
+            if inspected.get("package_id") != req["package_id"]:
+                raise ValueError("pc386 FogCast client inspected a different package")
+            (run / "client/inspection.json").write_bytes(canonical(inspected))
         wait_seconds, poll_seconds = kit_wait_settings()
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
         explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
-        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
-        automatic_de25_video = automatic_de25 and cell_needs_video(req)
-        j8g_video_selected = automatic_de25_video and j8g_video_allowed()
         explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
-        skip_video_j8g = automatic_de25_video and not j8g_video_selected
-        skip_video_cbl = j8g_video_selected and not explicit_cbl
-        kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
+        video_mode = cell_video_mode(req)
+        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
+        if automatic_de25 and video_mode == "hdmi" and not explicit_cbl:
+            drive = [kit for kit in de25_try_kits("hdmi") if kit in kits]
+            capture = de25_pool.SHORT[de25_pool.hdmi_switch()]
+            kit_log(f"DE25 video cells use {', '.join(drive)} because HDMI capture is on {capture}")
+        elif automatic_de25 and video_mode == "network":
+            drive = [kit for kit in de25_try_kits("network") if kit in kits]
+            kit_log(f"DE25 network-video cells use {', '.join(drive)}")
+        elif automatic_de25 and video_mode == "none":
+            drive = [kit for kit in de25_try_kits(False) if kit in kits]
+        else:
+            drive = list(kits)
+        if not drive:
+            raise ValueError("de25_pool returned no kit for this DE25 cell")
+        kit_log(f"wait start: kits={', '.join(drive)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
         poll_round = 0
         while True:
             poll_round += 1
-            for kit in kits:
-                if kit == "CBL" and skip_video_cbl:
-                    kit_log("kit CBL skipped: DE25 video cells use J8G because the HDMI switch is on J8G "
-                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
-                    continue
-                if kit == "D25" and skip_video_j8g:
-                    kit_log("kit D25 skipped: DE25 video cells use CBL because J8G is not selected "
-                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
-                    continue
+            for kit in drive:
                 heading, free = kit_is_free(kit)
                 kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
                 if not free:
@@ -255,6 +364,8 @@ def accept(binding):
                     (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
                     env["HILQ_HOME"] = str(overlay)
                     env["FES_NIGHTLY_CORE"] = core
+                    if client:
+                        env["HILQ_FOGCAST_BIN"] = str(client)
                 else:
                     # Keep the DE25 kit claim, exact-head package smoke and verified
                     # restore in HILQ. The source watcher selects the exact
@@ -262,6 +373,7 @@ def accept(binding):
                     # restore and release.
                     env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
+                               DE25_VIDEO_MODE=video_mode,
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:
@@ -283,7 +395,13 @@ def accept(binding):
                     raise ValueError(f"kit result identity mismatch in {evidence}")
                 if checker:
                     smoke["hil_check"] = json.loads((evidence / "out/hil-check.json").read_bytes())
+                    if board == "de10-nano" and core == "fes.pc386" and (
+                            smoke["hil_check"].get("verdict") != "PASS"
+                            or smoke["hil_check"].get("package_id") != req["package_id"]):
+                        raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
                     smoke["hil_check_sha256"] = req["hil"]["sha256"]
+                if client:
+                    smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
                 observed = evidence / "out/release-software.txt"
                 raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,
                                      kit=DE25_SERIALS.get(kit, kit),

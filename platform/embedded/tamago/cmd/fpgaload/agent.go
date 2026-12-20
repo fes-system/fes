@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"runtime"
 	"sync"
 	"time"
@@ -46,11 +47,14 @@ func startProgramAgent(
 	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
 	inputDiag agentapi.InputDiagnosticsProvider,
+	remoteInput agentapi.RemoteInputController,
+	devInput agentapi.DevelopmentInputController,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
 	bootSwitchCtrl *programBootSwitcher,
 	bootSwitchReboot func(),
+	contentPage func() (int, string),
 	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
@@ -152,38 +156,63 @@ func startProgramAgent(
 		if bootID == "" {
 			return func() {}, errors.New("native controllable agentapi requires non-empty boot ID")
 		}
+		triggerReboot := func(reason string) {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				if lease != nil {
+					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+						fmt.Printf("FES_NATIVE_%s_REBOOT_WARN quiesce=%v\n", reason, err)
+					}
+				}
+				fmt.Printf("FES_NATIVE_%s_REBOOT\n", reason)
+				if err := de25nano.Reset(); err != nil {
+					fmt.Printf("FES_NATIVE_%s_REBOOT_WARN reset=%v\n", reason, err)
+				}
+			}()
+		}
+		var snapshotStore agentapi.FlightSnapshotStore
+		if programStorageCtrl != nil {
+			snapshotStore = programStorageCtrl
+		}
+		flightDiag := agentapi.NewFlightRecorder(agentapi.FlightRecorderConfig{
+			Now: func() time.Time {
+				if t, ok := de25nano.WallTime(); ok {
+					return t
+				}
+				return time.Now()
+			},
+			Store:      snapshotStore,
+			ConsoleLog: serial.ConsoleLog(),
+		})
+		targetOpts := nativefabric.TargetServiceOptions{
+			Packages:            pkgStore,
+			BootSwitch:          bootSwitch,
+			OnBootSwitchReboot:  onBootSwitchReboot,
+			StorageExpander:     programStorageCtrl,
+			ConsoleLog:          serial.ConsoleLog(),
+			FlightDiag:          flightDiag,
+			FlightSnapshotStore: snapshotStore,
+			HDMI:                hdmiCtrl,
+			ContentPage:         contentPage,
+			Storage:             storageMetrics,
+			Watchdog:            wdtSup,
+			Clock:               de25nano.WallClock(),
+			SNTP:                sntpSyncer,
+			GIC:                 g,
+			Input:               inputDiag,
+			RemoteInput:         remoteInput,
+			DevInput:            devInput,
+			OnKitReboot:         func() { triggerReboot("KIT") },
+			OnDevReboot:         func() { triggerReboot("DEV") },
+		}
+		attachProgramContentAndMesh(&targetOpts, func() (*http.Client, error) {
+			return newProgramMeshHTTPClient(iface)
+		}, spec.TargetID)
 		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
 			TargetID: spec.TargetID,
 			Token:    token,
 			Port:     spec.Port,
-		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
-			Packages:           pkgStore,
-			BootSwitch:         bootSwitch,
-			OnBootSwitchReboot: onBootSwitchReboot,
-			StorageExpander:    programStorageCtrl,
-			ConsoleLog:         serial.ConsoleLog(),
-			HDMI:               hdmiCtrl,
-			Storage:            storageMetrics,
-			Watchdog:           wdtSup,
-			Clock:              de25nano.WallClock(),
-			SNTP:               sntpSyncer,
-			GIC:                g,
-			Input:              inputDiag,
-			OnDevReboot: func() {
-				go func() {
-					time.Sleep(250 * time.Millisecond)
-					if lease != nil {
-						if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
-							fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN quiesce=%v\n", err)
-						}
-					}
-					fmt.Println("FES_NATIVE_DEV_REBOOT")
-					if err := de25nano.Reset(); err != nil {
-						fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN reset=%v\n", err)
-					}
-				}()
-			},
-		}, func(err error) {
+		}, programNetworkBootOwner, bootID, targetOpts, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})
 	} else {
@@ -208,6 +237,7 @@ func startProgramAgent(
 			StorageExpander:      programStorageCtrl,
 			ConsoleLog:           serial.ConsoleLog(),
 			HDMI:                 hdmiCtrl,
+			ContentPage:          contentPage,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,
 			Clock:                de25nano.WallClock(),
@@ -789,6 +819,48 @@ func (s *programPackageStore) Select(ctx context.Context, coreID string, req pro
 		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
 	}
 	return apiErr
+}
+
+func (s *programPackageStore) Deselect(ctx context.Context, coreID, expectedID string) (bool, *protocol.APIError) {
+	var (
+		removed bool
+		apiErr  *protocol.APIError
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		removed, apiErr = s.store.Deselect(runCtx, coreID, expectedID)
+		return nil
+	})
+	if runErr != nil {
+		return false, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return removed, apiErr
+}
+
+func (s *programPackageStore) Remove(ctx context.Context, packageID string, protectedIDs map[string]struct{}) *protocol.APIError {
+	var apiErr *protocol.APIError
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		apiErr = s.store.Remove(runCtx, packageID, protectedIDs)
+		return nil
+	})
+	if runErr != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return apiErr
+}
+
+func (s *programPackageStore) PruneUnselected(ctx context.Context, protectedIDs map[string]struct{}) ([]string, *protocol.APIError) {
+	var (
+		pruned []string
+		apiErr *protocol.APIError
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		pruned, apiErr = s.store.PruneUnselected(runCtx, protectedIDs)
+		return nil
+	})
+	if runErr != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return pruned, apiErr
 }
 
 type programPRShellStore struct {

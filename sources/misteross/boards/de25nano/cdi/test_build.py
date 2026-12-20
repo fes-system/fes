@@ -68,8 +68,8 @@ class Component(unittest.TestCase):
 class BoardTop(unittest.TestCase):
     def test_stereo_gives_the_right_channel_its_own_wire(self):
         top = build.board.top_after(build)
-        self.assertIn(".right_sample(standard_audio_right),", top)
-        self.assertIn(".fes_scanout_audio_right(standard_audio_right),", top)
+        self.assertIn(".left_sample(standard_audio_left), .right_sample(standard_audio_right),", top)
+        self.assertIn(".fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),", top)
         self.assertIn(".outclk_2(machine_sdram_mem_clk), .outclk_3(machine_sdram_cap_clk),", top)
 
     def test_a_machine_without_stereo_keeps_its_top(self):

@@ -114,9 +114,10 @@ type ProgramLoader struct {
 	compatibility   *runtimeadmission.RuntimeCompatibility
 	menu            *menuProgramDriver
 	spectrum48      *uploadShellProgram
-	sharedCoreShell bool
-	de25Standard    bool
-	planCache       *preflightCache
+	sharedCoreShell     bool
+	de25Standard        bool
+	de25StandardScanout bool
+	planCache           *preflightCache
 }
 
 func NewProgramLoader(boot *HPSContextVerifier, compiledSource, control, configuration, computerRaw []byte) (*ProgramLoader, error) {
@@ -214,6 +215,8 @@ type selectedProgram struct {
 	tape             []byte
 	disk             []byte
 	standardCore     bool
+	standardScanout  bool
+	misterShell      bool
 	hasHPSWindow     bool
 	hasAtaPaged      bool
 	hasFirmware      bool
@@ -248,6 +251,10 @@ func (l *ProgramLoader) Preflight(selection *packagestore.Selection) (*StoredCon
 	case de25StandardProfile:
 		if l.de25Standard {
 			return l.preflightDE25Standard(selection)
+		}
+	case de25MisterShellProfile:
+		if l.de25Standard {
+			return l.preflightDE25MisterShell(selection)
 		}
 	}
 	p := l.platform

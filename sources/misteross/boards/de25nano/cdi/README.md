@@ -23,7 +23,7 @@ has no producer or recipe yet. It has never run on a kit.
 | Shell | `../shared-rtl/fes_cdi_core.sv`. It does five things: the firmware-upload endpoint, writing the ROMs through `cdi_490`'s load port while the machine is held; the mailbox with the session display and audio; resets; `fes_sdram_de25` for both chips; and a packer that writes the picture (the MCD212's, the FMV board's where VSD asks) as `FVC1` (BGRX8888) beats, four pixels a beat. |
 | Component | `fes_de25_cdi_standard.v` and `_hw.tcl`. They come from the ST's: the same transport, HPS window, capture writer and session display, with `fes_de25_raw_capture_dyn` given a 768-pixel stride and `FVC1`. |
 | Clocks | `machine_pll.ip`, from `CLOCK1_50` through one 3060 MHz VCO: 30 MHz for the machine, 12.289156 MHz for the audio master (48.0045 kHz, 94 ppm fast), 90 MHz for the SDRAM controller (rising edges on the machine's), and 90 MHz 10.008 ns later for the read capture. `cdi-clocks.sdc` is the ST's, with DRAM_CLK from output 2 and the capture multicycle on `dq_capture`. |
-| Spec | `build.py`, for `../machine/board.py`; `STEREO` gives the right channel a wire of its own. |
+| Spec | `build.py`, for `../machine/board.py`; `STEREO_AUDIO` gives left and right their own wires, as for pc386. |
 | Bench | `make sim`: `cdi_standard_bench.sv` and `standard_tb.cpp`, with the component and two timing-checking SDRAM chips. |
 | Contracts | `make test`: the files staged, the PLL's asked clocks, the capture phase against the read sample, the stride and the stereo top. |
 

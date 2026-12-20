@@ -13,7 +13,7 @@ import (
 func TestAtaDiskCommitDirtyAndPcFloppy(t *testing.T) {
 	want := wanted()
 	want.Minor = 1
-	want.Capabilities |= g.FesComputerCapabilityMediaAtaDisk | g.FesComputerCapabilityMediaPcFloppy
+	want.Capabilities |= g.FesComputerCapabilityMediaAtaDisk | g.FesComputerCapabilityMediaPcFloppy | g.FesComputerCapabilityMediaAtapiCd
 	f := fixture(want)
 
 	state := uint16(g.FesComputerMediaStateEmpty)
@@ -91,5 +91,12 @@ func TestAtaDiskCommitDirtyAndPcFloppy(t *testing.T) {
 	}
 	if commitWords[7] != uint16(g.FesComputerDiskCommitWriteProtectMask) {
 		t.Fatalf("floppy write-protect flag missing: %+v", commitWords)
+	}
+	if err := c.AtapiCdControl(context.Background(), uint16(g.FesComputerDiskControlPrepare)); err != nil {
+		t.Fatalf("AtapiCdControl(Prepare) failed: %v", err)
+	}
+	info, err := c.ReadAtapiCdInfo(context.Background())
+	if err != nil || info.ChunkSectors != uint16(g.FesComputerAtaDiskChunkSectors) {
+		t.Fatalf("ReadAtapiCdInfo got %+v err=%v", info, err)
 	}
 }

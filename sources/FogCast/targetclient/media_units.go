@@ -20,9 +20,19 @@ func (c *Client) InsertMedia(ctx context.Context, size int64, body io.Reader, b 
 func (c *Client) InsertMediaWithSave(ctx context.Context, size int64, body io.Reader, b protocol.MediaUnitBinding) (protocol.Status, error) {
 	return c.insertMedia(ctx, size, body, b, 450*time.Second)
 }
+func maxMediaBytesForUnit(unit uint8) int64 {
+	if unit == protocol.AtapiCdUnit {
+		return protocol.AtapiCdMaxBytes
+	}
+	return protocol.MaxComputerMediaBytes
+}
+
 func (c *Client) insertMedia(ctx context.Context, size int64, body io.Reader, b protocol.MediaUnitBinding, budget time.Duration) (protocol.Status, error) {
-	if !b.Valid() || size < 1 || size > protocol.MaxComputerMediaBytes || body == nil {
+	if !b.Valid() || size < 1 || size > maxMediaBytesForUnit(b.Unit) || body == nil {
 		return protocol.Status{}, protocol.MediaUnitRequestError()
+	}
+	if b.Unit == protocol.AtapiCdUnit && budget == 0 {
+		budget = max(2*time.Minute, time.Duration(size/(512<<10))*time.Second+30*time.Second)
 	}
 	status, err := c.mediaUnitRequestBudget(ctx, "/v1/development/insert-media", size, readOnlyReader{body}, b, nil, budget)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"runtime"
 	"sync"
 
@@ -66,21 +67,43 @@ type Store struct {
 	savesRoot        string
 	prefsPath        string
 	allowCreatePrefs bool
+	coreDataRoot     string
+	mediaDataRoot    string
+	diskImagesRoot   string
+	openBasePaths    map[string]int
 }
 
 // Selection contains only privately retained archive/linker bytes. No open
 // filesystem handle or mutable source slice escapes.
 type Selection struct {
-	store      *Store
-	generation uint64
-	archive    *corepackage.Archive
-	linked     *corepackage.LinkedArchive
-	metadata   []byte
-	tape       []byte
-	tapeFormat string
-	disk       []byte
-	diskFormat string
-	diskMeta   TapeRequest
+	store              *Store
+	generation         uint64
+	archive            *corepackage.Archive
+	linked             *corepackage.LinkedArchive
+	metadata           []byte
+	tape               []byte
+	tapeFormat         string
+	disk               []byte
+	diskFormat         string
+	diskMeta           TapeRequest
+	initialGameID      string
+	initialBaseMediaID string
+}
+
+// InitialGameID returns the library game ID bound to initial uploaded media, if any.
+func (p *Selection) InitialGameID() string {
+	if p == nil {
+		return ""
+	}
+	return p.initialGameID
+}
+
+// InitialBaseMediaID returns the base media digest bound to initial uploaded media, if any.
+func (p *Selection) InitialBaseMediaID() string {
+	if p == nil {
+		return ""
+	}
+	return p.initialBaseMediaID
 }
 
 // Metadata is a private copy of a bounded, explicitly selected attachment. Its
@@ -137,6 +160,45 @@ func (h *Handoff) SameStore(other *Handoff) bool {
 // current lease, resume storage or grant fabric access.
 func (s *Store) OwnsHandoff(h *Handoff) bool {
 	return s != nil && h != nil && h.store == s && h.selection != nil
+}
+
+func (s *Store) retainOpenBasePathLocked(p string) {
+	if s == nil || p == "" {
+		return
+	}
+	p = path.Clean(p)
+	if s.openBasePaths == nil {
+		s.openBasePaths = make(map[string]int)
+	}
+	s.openBasePaths[p]++
+}
+
+func (s *Store) isOpenBasePathLocked(p string) bool {
+	if s == nil || p == "" || len(s.openBasePaths) == 0 {
+		return false
+	}
+	return s.openBasePaths[path.Clean(p)] > 0
+}
+
+func (s *Store) releaseOpenBasePathLocked(p string) {
+	if s == nil || p == "" || s.openBasePaths == nil {
+		return
+	}
+	p = path.Clean(p)
+	if n := s.openBasePaths[p]; n <= 1 {
+		delete(s.openBasePaths, p)
+	} else {
+		s.openBasePaths[p] = n - 1
+	}
+}
+
+func (s *Store) releaseOpenBasePath(p string) {
+	if s == nil || p == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releaseOpenBasePathLocked(p)
 }
 
 func (h *Handoff) Receipt() sdcontrol.Receipt {
@@ -463,7 +525,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	}
 	if request.Tape != (TapeRequest{}) {
 		selection.tapeFormat = request.Tape.Format
-		if request.Tape.Format == AtaDiskFormat {
+		if request.Tape.Format == AtaDiskFormat || request.Tape.Format == AtapiCdFormat {
 			if err = validateRegularSize(ctx, files, request.Tape.Path, request.Tape.Size); err != nil {
 				return nil, err
 			}
@@ -477,7 +539,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	if request.Disk != (TapeRequest{}) {
 		selection.diskFormat = request.Disk.Format
 		selection.diskMeta = request.Disk
-		if request.Disk.Format == AtaDiskFormat {
+		if request.Disk.Format == AtaDiskFormat || request.Disk.Format == AtapiCdFormat {
 			if err = validateRegularSize(ctx, files, request.Disk.Path, request.Disk.Size); err != nil {
 				return nil, err
 			}

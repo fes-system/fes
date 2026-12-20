@@ -132,6 +132,16 @@ raises EXPEVT `0x1e0`, and BRCR.CMFA and CMFB change only when the guest writes
 them. Run `make -C ../../../cores/fes-common/rtl/sh4 test NO_USER_BREAK=1`
 with both `TEST_ONE_HOT_STAGE` values to check this.
 
+### MMU-off City diagnostic
+
+Add `--mmu-off` to the wet lean City project or synthesis invocation with
+`--lean-telemetry --no-jtag-loader`. It compiles out
+TLB translation and retains the direct address regions, cache controls,
+and QACR store queues. Boot code may clear the TLB arrays while AT is
+clear. A guest that sets MMUCR.AT stops with diagnostic fault 14 at the
+enabling instruction. Use the full-MMU build for software that uses
+virtual memory. The default profile still builds the full MMU.
+
 ## Opt-in AICA stereo audio
 
 The managed `project`, `synth` and `build` commands accept `--aica-audio` in the
@@ -930,20 +940,12 @@ the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
 
-With the standard display path, the board-SDRAM WIP build selects M20K storage for the HPS scanout
-interconnect’s 193-entry, 274-bit response FIFO. The producer checks the
-generated FIFO and its parent against the reviewed sources, records the
-original and derived parent digests in `combined/hps/generation.json`, and
-verifies the one-parameter change before and after the compile.
-
-The same build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
-441-bit AXI read-response FIFO. It checks the generated adapter, interconnect
+The board-SDRAM WIP build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
+447-bit AXI read-response FIFO with the minimal `clk_sys` scanout IP
+(`fes_de25_min_scanout`, without `fes_ctrl_cdc` and `fes_mem_cdc`). It checks the generated adapter, interconnect
 and FIFO sources and records the derived wrapper digest. The change applies
 inside the read FIFO wrapper, leaving the adapter and write FIFO settings intact.
 
-To build the managed variant with the minimal clk_sys scanout IP
-(`fes_de25_min_scanout`, eliminating `fes_ctrl_cdc` and `fes_mem_cdc`), pass
-`--minimal-scanout` (or `MANAGED_MINIMAL_SCANOUT=1` with `make fit-managed`).
 When `--gdrom` is also selected, `shared_resets.py` derives only the two
 100 MHz reset-release delays for `fes_gdrom_cdc`.
 
@@ -1119,3 +1121,51 @@ source to reproduce the fitted design, or replay the retained proof with
 `python3 -B scripts/dreamcast_mvc_9e/replay.py MANAGED MVC_POLY_EVIDENCE QUARTUS_ROOT`
 from the FES checkout. This standalone command produces a proof result.
 Native package admission also checks the board review, HPS I/O and seal inputs.
+
+### CPU HDMI framebuffer export experiment
+
+`make test-frame-export` exercises the Dreamcast Bank B video reader and
+the prototype fixed-slot HPS DDR writer. It models Avalon
+wait and response cycles, concurrent guest reads, a 4 MiB VRAM bank crossing,
+slot reuse and three formats. RGB565 uses `FV56`, BGRX8888 uses `FVC1`, and
+packed BGR888 uses `FV24`. The latter keeps the three native bytes per
+pixel and lets the runtime expand them before scaling. The first prototype
+copies 640-pixel rows of progressive 480-line frames or native 238-, 239-,
+and 240-line fields. Short fields are padded to 240 rows. The PVR's
+latched field address and source stride determine which lines are copied.
+
+The writer publishes completed slots only. It clears the old sequence before
+reuse, uses one buffer for the outbound burst, and waits for each response.
+It publishes the new sequence after
+pixels, format and dimensions have completed. A field that expires before
+source acquisition completes is discarded. The simulation includes failed
+memory transfers, invalid grants, and window hold/drain/regrant. The writer
+rebases only the three fixed capture slots to the managed HPS grant. On hold,
+it drains the offered burst through its response before reporting idle.
+
+When CPU HDMI owns a Dreamcast session, the runtime's screenshot request reads
+the last complete composed 720p output, including overlays and CRT effects.
+Frame and stripe delivery use the presented slot. Beam delivery waits for a
+complete update of the active slot. The prototype exporter publishes complete
+input frames. It does not emit a stripe progress watermark.
+
+This experiment is exercised through its simulation target. The playable
+Dreamcast recipe still uses native guest scanout. Board integration needs
+a Win Avalon port with write responses, the managed window-control
+interface and a field-admission pulse tied to the PVR's current field
+address. The shared output scanout and GD-ROM memory route remain in the
+intended board topology.
+
+The seed-4 CPU HDMI producer accepts `--cpu-hdmi` for project and
+synthesis measurements and selects MMU-off automatically. This profile
+replaces guest FPGA pixel scanout with the
+fixed-slot writer and feeds the same shared HDMI output plane from the CPU.
+It uses the board's managed window at `0x10400` and places the GD-ROM mailbox
+at `0x10440`. Its native boot diagnostic retains firmware reads and writes.
+CPU HDMI handles screenshots for this profile. The generated HPS AXI
+write-response metadata FIFO uses block RAM with the existing 16-entry
+depth and one-cycle empty latency. The build record binds the storage
+policy and verifies the generated network interface, wrapper, FIFO model
+and parent. The read-response FIFO retains its generated storage.
+Package export requires a fitted review of the writer, shared HPS routes,
+storage and placement.

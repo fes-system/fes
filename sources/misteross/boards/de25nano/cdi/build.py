@@ -19,7 +19,7 @@ SDC = BOARD + "cdi/cdi-clocks.sdc"
 MODELS = {"cdi490": None}
 WINDOW = True
 MINIMAL_SCANOUT = True
-STEREO = True
+STEREO_AUDIO = True
 # The 490's ROMs, as one image of the exact size the upload endpoint takes:
 # its 512 KiB system ROM, then its FMV board's 128 KiB ROM.
 FIRMWARE_BYTES = {"cdi490": 655360}
@@ -57,8 +57,8 @@ SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
            {CPU + name for name in CPU_FILES} |
            {COMMON + "rtl/sdram/" + name for name in SDRAM_FILES} |
            {BOARD + "spectrum/derive.py",
-            BOARD + "pc386/fes_de25_hps_window_control.v",
-            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+            BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
 
 
@@ -85,9 +85,9 @@ def component_files(sources):
         files[name] = sources[CPU + name]
     for name in SDRAM_FILES:
         files[name] = sources[COMMON + "rtl/sdram/" + name]
-    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["fes_de25_computer_transport.v"], record = derive.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, {"fes_de25_computer_transport.v": record}

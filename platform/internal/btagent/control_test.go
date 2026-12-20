@@ -862,3 +862,33 @@ func TestControlIPCCanceledRequestDoesNotCommitDelayedStartOrForget(t *testing.T
 		t.Fatalf("RunWithControl exit err: %v", fmt.Errorf("%w", err))
 	}
 }
+
+func TestExtendPairingKeepsTheOpenWindow(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := &agent{
+		bluezOwner: ":1.1",
+		adapters:   map[string]adapterInfo{"/org/bluez/hci0": {}},
+		devices:    map[string]devInfo{},
+		forgotten:  map[string]struct{}{"AA:BB:CC:DD:EE:FF": {}},
+		now:        func() time.Time { return now },
+	}
+	a.initSwitch2()
+	a.pairingUntil = now.Add(10 * time.Second)
+	defer a.stopPairingTimer()
+	st, err := a.startPairing(context.Background(), 2*time.Minute, true)
+	if err != nil {
+		t.Fatalf("extend: %v", err)
+	}
+	if !a.pairingUntil.Equal(now.Add(2*time.Minute)) || !st.PairingActive {
+		t.Fatalf("window not extended: until %v, status %+v", a.pairingUntil, st)
+	}
+	if _, ok := a.forgotten["AA:BB:CC:DD:EE:FF"]; !ok {
+		t.Fatal("extending a window cleared the forgotten list")
+	}
+	if _, err := a.startPairing(context.Background(), 30*time.Second, true); err != nil {
+		t.Fatalf("shorter extend: %v", err)
+	}
+	if !a.pairingUntil.Equal(now.Add(2 * time.Minute)) {
+		t.Fatalf("a shorter extend cut the window to %v", a.pairingUntil)
+	}
+}

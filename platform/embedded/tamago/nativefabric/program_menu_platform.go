@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
@@ -78,8 +79,10 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 	if err := p.inner.Present(ctx, snapshot); err != nil {
 		return p.service.Retire(err)
 	}
-	if view := p.service.Status(); view.State == ProgramRunning {
-		if err := p.service.PresentOverlay(ctx, p.framebuffer()); err != nil {
+	view := p.service.Status()
+	prDesc, _, _, _, prActive := p.service.prShellCoreStatus()
+	if view.State == ProgramRunning || (view.State == ProgramReady && prActive && prshell.DescriptorHasRawCapture(prDesc)) {
+		if err := p.service.PresentSessionDisplay(ctx, p.framebuffer()); err != nil {
 			return p.service.Retire(err)
 		}
 	}

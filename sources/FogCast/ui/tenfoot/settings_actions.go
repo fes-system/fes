@@ -1,8 +1,10 @@
 package tenfoot
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -56,36 +58,161 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openKitNameOSKLocked()
 		}
+	case netModeRow, netAddressRow, netGatewayRow, netDNSRow, netApplyRow, netKeepRow:
+		a.handleKitNetworkRowLocked(id, cmd)
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.toggleReducedMotionLocked()
 		}
+	case "menu-sounds":
+		switch cmd {
+		case CmdLeft, CmdRight, CmdSelect:
+			a.toggleMenuSoundsLocked()
+		}
+	case "resolution":
+		if !a.displayModesEnabled {
+			return
+		}
+		delta := 0
+		switch cmd {
+		case CmdLeft:
+			delta = -1
+		case CmdRight, CmdSelect:
+			delta = 1
+		}
+		if delta != 0 {
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setDisplayResolutionLocked(stepDisplayResolution(a.displayResolution, delta), true)
+			} else {
+				cur := a.currentScopeEffectiveSettingsLocked().DisplayResolution
+				next := stepDisplayResolution(cur, delta)
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.DisplayResolution {
+						ov.DisplayResolution = ""
+					} else {
+						ov.DisplayResolution = next
+					}
+				})
+				a.status = a.settingsScopeLabelLocked() + " resolution " + displayResolutionLabel(next)
+			}
+		}
+	case "refresh-rate":
+		if !a.displayModesEnabled {
+			return
+		}
+		delta := 0
+		switch cmd {
+		case CmdLeft:
+			delta = -1
+		case CmdRight, CmdSelect:
+			delta = 1
+		}
+		if delta != 0 {
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), true)
+			} else {
+				cur := a.currentScopeEffectiveSettingsLocked().DisplayRefresh
+				next := stepDisplayRefresh(cur, delta)
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.DisplayRefresh {
+						ov.DisplayRefresh = ""
+					} else {
+						ov.DisplayRefresh = next
+					}
+				})
+				a.status = a.settingsScopeLabelLocked() + " refresh " + displayRefreshLabel(next)
+			}
+		}
 	case "surround":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
-			a.setSurroundLocked(!a.surround, true)
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setSurroundLocked(!a.surround, true)
+			} else {
+				next := !a.currentScopeEffectiveSettingsLocked().Surround
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.Surround {
+						ov.Surround = nil
+					} else {
+						ov.Surround = boolPtr(next)
+					}
+				})
+			}
+		}
+	case "pc-midi-synth":
+		switch cmd {
+		case CmdLeft, CmdRight, CmdSelect:
+			a.setPcMidiSynthLocked(!a.pcMidiSynth, true)
 		}
 	case "cpu-hdmi-mode":
+		delta := 0
 		switch cmd {
 		case CmdLeft:
-			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, -1), true)
+			delta = -1
 		case CmdRight, CmdSelect:
-			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, 1), true)
+			delta = 1
+		}
+		if delta != 0 {
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, delta), true)
+			} else {
+				cur := a.currentScopeEffectiveSettingsLocked().CpuHdmiMode
+				next := stepCpuHdmiMode(cur, delta)
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.CpuHdmiMode {
+						ov.CpuHdmiMode = ""
+					} else {
+						ov.CpuHdmiMode = next
+					}
+				})
+			}
 		}
 	case "cpu-hdmi-crt":
+		delta := 0
 		switch cmd {
 		case CmdLeft:
-			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, -1), true)
+			delta = -1
 		case CmdRight, CmdSelect:
-			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, 1), true)
+			delta = 1
+		}
+		if delta != 0 {
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, delta), true)
+			} else {
+				cur := a.currentScopeEffectiveSettingsLocked().CpuHdmiCRT
+				next := stepCpuHdmiCRT(cur, delta)
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.CpuHdmiCRT {
+						ov.CpuHdmiCRT = ""
+					} else {
+						ov.CpuHdmiCRT = next
+					}
+				})
+			}
 		}
 	case "cpu-hdmi-scale":
+		delta := 0
 		switch cmd {
 		case CmdLeft:
-			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, -1), true)
+			delta = -1
 		case CmdRight, CmdSelect:
-			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, 1), true)
+			delta = 1
+		}
+		if delta != 0 {
+			if a.settingsScopeKind == SettingsScopeDefault {
+				a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, delta), true)
+			} else {
+				cur := a.currentScopeEffectiveSettingsLocked().CpuHdmiScale
+				next := stepCpuHdmiScale(cur, delta)
+				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
+					if next == parent.CpuHdmiScale {
+						ov.CpuHdmiScale = ""
+					} else {
+						ov.CpuHdmiScale = next
+					}
+				})
+			}
 		}
 	case "all-cores":
 		switch cmd {
@@ -254,6 +381,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.installKitSoftwareLocked()
 		}
+	case "os-image":
+		if cmd == CmdSelect {
+			a.selectOSImageLocked()
+		}
 	case "update-channel":
 		switch cmd {
 		case CmdLeft:
@@ -275,6 +406,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.startReleaseIdleLeaseLocked()
 		}
+	case "local-shell":
+		if cmd == CmdSelect {
+			a.settingsOpen = false
+			a.openConsoleLocked(time.Now())
+		}
 	case "storage-unused":
 		if cmd == CmdSelect {
 			a.removeUnusedMediaLocked()
@@ -289,9 +425,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		}
 	default:
 		if section, ok := strings.CutPrefix(id, settingsSectionRowPrefix); ok {
-			if cmd == CmdSelect || cmd == CmdRight {
+			if cmd == CmdSelect {
 				a.openSettingsSectionLocked(section)
 			}
+		} else if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
+			a.handleSettingsOverrideRowLocked(cmd, id)
 		} else if sourceID, ok := parseCatalogSourceRowID(id); ok {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
@@ -325,12 +463,10 @@ func (a *App) cycleThemeLocked(delta int) {
 	for _, c := range choices {
 		seen[c] = true
 	}
-	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
-		for _, item := range installed {
-			if !seen[item.ID] {
-				choices = append(choices, item.ID)
-				seen[item.ID] = true
-			}
+	for _, item := range a.listInstalledThemesLocked() {
+		if !seen[item.ID] {
+			choices = append(choices, item.ID)
+			seen[item.ID] = true
 		}
 	}
 	current := strings.ToLower(strings.TrimSpace(a.themeSpec))
@@ -342,7 +478,7 @@ func (a *App) cycleThemeLocked(delta int) {
 		idx = 0
 	}
 	nextSpec := choices[(idx+delta+len(choices))%len(choices)]
-	th, err := theme.ResolveWithDir(a.themesDir, nextSpec)
+	th, err := a.resolveThemeLocked(nextSpec)
 	if err != nil {
 		a.settingsStatus = err.Error()
 		a.status = a.settingsStatus
@@ -358,7 +494,12 @@ func (a *App) cycleUpdateChannelLocked(delta int) {
 	if idx < 0 {
 		idx = 0
 	}
-	a.updateChannel = channels[(idx+delta+len(channels))%len(channels)]
+	a.setUpdateChannelLocked(channels[(idx+delta+len(channels))%len(channels)])
+}
+
+// setUpdateChannelLocked saves the channel, tells the catalog and checks it.
+func (a *App) setUpdateChannelLocked(channel string) {
+	a.updateChannel = channel
 	setCatalogChannel := a.catalogSetChannel
 	nextChannel := a.updateChannel
 	a.persistPrefsLocked("update-channel")
@@ -503,6 +644,55 @@ func (a *App) setSurroundLocked(on bool, persist bool) {
 	a.status = "TV surround off"
 }
 
+func (a *App) setPcMidiSynthLocked(on bool, persist bool) {
+	a.pcMidiSynth = on
+	if persist {
+		a.pcMidiSynthExplicit = true
+	}
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(on)
+	}
+	if !persist {
+		return
+	}
+	a.persistPrefsLocked("pc-midi-synth")
+	if on {
+		a.status = "PC MIDI synth on"
+		return
+	}
+	a.status = "PC MIDI synth off"
+}
+
+func (a *App) syncPcMidiSynthAsyncLocked(on bool) {
+	if a.client == nil || a.client.Client == nil || a.cancel == nil || a.ctx == nil {
+		return
+	}
+	a.pcMidiSyncDesired = on
+	if a.pcMidiSyncRunning {
+		return
+	}
+	a.pcMidiSyncRunning = true
+	client := a.client
+	ctx := a.ctx
+	go func() {
+		for {
+			a.mu.Lock()
+			target := a.pcMidiSyncDesired
+			a.mu.Unlock()
+			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, _ = client.SetMidiEnabled(reqCtx, target)
+			cancel()
+			a.mu.Lock()
+			if a.pcMidiSyncDesired == target || a.ctx != ctx {
+				a.pcMidiSyncRunning = false
+				a.mu.Unlock()
+				return
+			}
+			a.mu.Unlock()
+		}
+	}()
+}
+
 // setAllCoresLocked lists or hides held-back cores. The core
 // catalog view and Home recents follow it at once. A room keeps the list it
 // was opened with, so a change from Settings rebuilds Home when Settings closes.
@@ -532,6 +722,12 @@ func (a *App) SetSurround(on bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.setSurroundLocked(on, false)
+}
+
+func (a *App) SetPcMidiSynth(on bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.setPcMidiSynthLocked(on, false)
 }
 
 func (a *App) SetReducedMotion(on bool) {

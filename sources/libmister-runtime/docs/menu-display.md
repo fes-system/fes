@@ -1,7 +1,7 @@
 # Local menu frame presentation
 
 This is an explicit diagnostic/library presentation path, with host software
-coverage and a [Kit A diagnostic](https://github.com/DeanoC/fes/pull/959#issuecomment-6316246790)
+coverage and a Kit A diagnostic (archive DeanoC/fes#959)
 of granted-slot presentation; the earlier
 [exact-artifact kit diagnostic pass](../../../docs/validation/2026-09-28-native-menu-kit-presentation.md)
 covered the retired copy path. Product-image acceptance remains pending. The FES image now installs and selects
@@ -328,13 +328,20 @@ on two consecutive readings, because those three settle over several frames.
 A loss takes the same bounded reactivation as a failed present: at most two
 menu reprograms in ten minutes. Once that budget is spent the loss is logged
 once and the display is left exactly as it is; nothing retries in a loop, and
-nothing is reprogrammed while a core session owns the display. A register
-that could not be read is not evidence of a loss and only logs; a display
+nothing is reprogrammed while a core session owns the display. A register that could not be read is not evidence of a loss and only logs; a display
 that cannot be read at all is logged on the first such sample and again when
 it becomes readable, not on every tick in between. Such a check also
 publishes nothing: `live` keeps whatever the registers last answered, because
 an unmeasured sample would otherwise overwrite a measured one and retract a
-give-up that is still in force.
+give-up that is still in force. On DE25, where the display reader also owns
+and latches faults on its scanout allocation (`LinuxDe25Menu::ReadInfo` / `Share`),
+a failed read against a faulted, unbootstrapped or retired allocation is treated
+as a lost picture rather than a transient bus miss: it publishes an unready
+faulted `live` sample (`enabled: false`, `faulted: true`, `scanout_frame:
+"unknown"`), enters the same bounded reactivation/latch path, and clears
+`menu_display.available` with the underlying error if reactivation is latched
+or the budget is exhausted (as does `menu_frame_grant` if it encounters an
+unready allocation).
 
 That budget window slides, so a condition a reprogram cannot clear would
 otherwise interrupt the idle Home twice every ten minutes forever. A

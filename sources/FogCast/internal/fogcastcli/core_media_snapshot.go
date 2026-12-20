@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -43,6 +45,27 @@ func snapshotCoreMedia(ctx context.Context, path string) (*coreMediaSnapshot, er
 // 512-byte sectors, the host's hard-disk route limit.
 func snapshotHardDisk(ctx context.Context, path string) (*coreMediaSnapshot, error) {
 	return snapshotMediaFile(ctx, path, catalog.MaxHardDiskMediaBytes, protocol.AdmitHardDiskImportSize, invalidHardDiskSnapshot())
+}
+
+func snapshotCd(ctx context.Context, path string) (*coreMediaSnapshot, error) {
+	if strings.EqualFold(filepath.Ext(path), ".cue") {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		plan, err := protocol.PlanCueDisc(path)
+		if err != nil {
+			return nil, err
+		}
+		stream, err := protocol.OpenCueDiscStream(plan)
+		if err != nil {
+			return nil, invalidCdSnapshot()
+		}
+		defer stream.Close()
+		return snapshotMediaReader(ctx, stream, plan.TotalBytes, catalog.MaxCdMediaBytes, invalidCdSnapshot())
+	}
+	return snapshotMediaFile(ctx, path, catalog.MaxCdMediaBytes, func(size int64) bool {
+		return protocol.AdmitAtapiCdSize(size) && size%int64(protocol.AtapiCdSectorBytes) == 0
+	}, invalidCdSnapshot())
 }
 
 func snapshotMediaFile(ctx context.Context, path string, limit int64, admit func(int64) bool, invalid error) (*coreMediaSnapshot, error) {
@@ -133,4 +156,8 @@ func invalidCoreMediaSnapshot() error {
 
 func invalidHardDiskSnapshot() error {
 	return &protocol.APIError{Code: protocol.CodeBadRequest, Message: fmt.Sprintf("hard-disk image must be a regular file of %d to %d bytes in whole %d-byte sectors", protocol.AtaDiskMinBytes, catalog.MaxHardDiskMediaBytes, protocol.AtaDiskSectorBytes)}
+}
+
+func invalidCdSnapshot() error {
+	return protocol.CdImageRequestError()
 }

@@ -103,5 +103,4 @@ lint_off -rule PROCASSINIT -file "*/fes-pc386/sim/plane_top.sv" -match "*'pixel_
 lint_off -rule PROCASSINIT -file "*/fes-pc386/sim/plane_top.sv" -match "*'timing_reset_sync'*"
 lint_off -rule PROCASSINIT -file "*/vendor/opl2_fpga/*.sv"
 lint_off -rule MULTIDRIVEN -file "*/vendor/opl2_fpga/channels.sv"
-lint_off -rule MULTIDRIVEN -file "*/vendor/opl2_fpga/mem_single_bank_reset.sv"
 lint_off -rule CASEINCOMPLETE -file "*/vendor/opl2_fpga/envelope_generator.sv"

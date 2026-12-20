@@ -23,6 +23,9 @@ type Spec struct {
 	Themes      []ThemeSpec    `toml:"themes" json:"themes,omitempty"`
 	KitSoftware []SoftwareSpec `toml:"kit_software" json:"kit_software,omitempty"`
 	OSImages    []OSImageSpec  `toml:"os_images" json:"os_images,omitempty"`
+	Firmware    []FirmwareSpec `toml:"firmware" json:"firmware,omitempty"`
+	// StarterGames name staged starter game object directories.
+	StarterGames []StarterGameSpec `toml:"starter_games" json:"starter_games,omitempty"`
 }
 
 // ContractSpec describes an ABI or required interface entry in a Spec.
@@ -140,6 +143,20 @@ type OSImageSpec struct {
 	ReleaseNotes string `toml:"release_notes" json:"release_notes,omitempty"`
 	Descriptor   string `toml:"descriptor" json:"descriptor"`
 	Payload      string `toml:"payload" json:"payload"`
+}
+
+// FirmwareSpec names one staged bundled-firmware object directory (ADR
+// 0014), as scripts/bundled_firmware.py writes it. The publisher checks it
+// as a kit would, packs it as one archive blob and lists it.
+type FirmwareSpec struct {
+	Dir string `toml:"dir" json:"dir"`
+}
+
+// StarterGameSpec names one staged starter game object directory
+// (internal/startergame). The publisher checks it as a kit would, packs it
+// as one archive blob and lists it.
+type StarterGameSpec struct {
+	Dir string `toml:"dir" json:"dir"`
 }
 
 // LoadSpec decodes a publisher .toml or .json spec, rejecting unknown fields.

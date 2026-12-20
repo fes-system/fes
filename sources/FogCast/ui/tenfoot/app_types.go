@@ -140,6 +140,7 @@ type Snapshot struct {
 	Preview             PreviewSnapshot
 	Theme               theme.Theme
 	DebugHUD            DebugHUDSnapshot
+	Console             ConsoleSnapshot
 	Room                RoomSnapshot
 	RoomPicker          RoomPickerSnapshot
 	Storage             FirmwarePickerSnapshot
@@ -148,6 +149,7 @@ type Snapshot struct {
 	FirmwareCard        FirmwareCardSnapshot
 	TapePicker          TapePickerSnapshot
 	ReducedMotion       bool
+	MenuSounds          bool
 	HostPresentsPaused  bool
 	HostLateAdopt       bool
 	sessionObservation  uint64

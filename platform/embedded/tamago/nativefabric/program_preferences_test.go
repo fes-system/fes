@@ -248,3 +248,37 @@ func TestProgramPreferencesAllowCreateMissingFile(t *testing.T) {
 		t.Fatalf("expected ErrPreferencesPending on persistent store, got %v", err)
 	}
 }
+
+func TestProgramPreferencesCheckpointPendingInSharedMode(t *testing.T) {
+	ctx := context.Background()
+	f, _, _ := newSharedMenuFixture(t)
+	f.r.f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{"home":"library","attract_enabled":false}`)}
+	prefs, err := LoadProgramPreferences(ctx, f.r.f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.AttachPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+
+	// No-op when nothing is pending.
+	if err := f.s.CheckpointPendingPreferences(ctx); err != nil {
+		t.Fatalf("CheckpointPendingPreferences(idle): %v", err)
+	}
+	if f.r.f.files.preferenceWrites != 0 {
+		t.Fatalf("writes when idle = %d, want 0", f.r.f.files.preferenceWrites)
+	}
+
+	if err := prefs.WritePreferences([]byte(`{"layout":"shelf"}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
+		t.Fatalf("WritePreferences: %v", err)
+	}
+	if err := f.s.CheckpointPendingPreferences(ctx); err != nil {
+		t.Fatalf("CheckpointPendingPreferences(pending): %v", err)
+	}
+	if prefs.PreferenceSaveState().Pending || prefs.PreferenceSaveState().Failed || f.r.f.files.preferenceWrites != 1 {
+		t.Fatalf("after checkpoint state=%+v writes=%d", prefs.PreferenceSaveState(), f.r.f.files.preferenceWrites)
+	}
+	if got := string(f.r.f.files.files[packagestore.PreferencesPath].Data); got != `{"layout":"shelf"}` {
+		t.Fatalf("flushed preferences = %q", got)
+	}
+}

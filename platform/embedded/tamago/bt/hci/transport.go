@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
@@ -64,11 +65,17 @@ type Transport struct {
 
 	evBuf       [maxHCIEventBytes]byte
 	evLen       int
+	evPkt       [maxHCIEventBytes]byte
 	evDispatch  [maxHCIEventBytes]byte
 	aclRxBuf    [maxACLRxBytes]byte
 	aclRxLen    int
+	aclPkt      [maxACLRxBytes]byte
 	aclDispatch [maxACLRxBytes]byte
 	cmdBuf      [maxHCICmdBytes]byte
+
+	// Optional bounded diagnostic sink for HCI control-plane errors and init.
+	// Never invoked on the hot ACL input path.
+	OnTrace func(string)
 
 	txRing      [maxACLTxQueue]aclTxFrame
 	txHead      int
@@ -98,6 +105,13 @@ func Open(bus usb.BusHost, dev usb.BusDevice) (*Transport, error) {
 	evEP, _ := iface.FindEndpoint(usb.TransferInterrupt, true)
 	aclInEP, _ := iface.FindEndpoint(usb.TransferBulk, true)
 	aclOutEP, _ := iface.FindEndpoint(usb.TransferBulk, false)
+
+	finishBusSplits(bus, time.Now)
+	for _, ep := range []usb.EndpointDescriptor{evEP, aclInEP, aclOutEP} {
+		// Best-effort CLEAR_FEATURE(ENDPOINT_HALT) before OpenPipe resets the
+		// dongle endpoint's data toggle to DATA0 to match the newly opened pipe.
+		_, _ = bus.ControlTransfer(dev.Address, 0x02, 0x01, 0, uint16(ep.Address), nil)
+	}
 
 	evPipe, err := bus.OpenPipe(dev.Address, evEP)
 	if err != nil {
@@ -210,6 +224,72 @@ func (t *Transport) queueDeferredEvent(ev []byte) {
 	t.deferredOverflow = append(t.deferredOverflow, append([]byte(nil), ev...))
 }
 
+func (t *Transport) tracef(format string, args ...any) {
+	if t == nil || t.OnTrace == nil {
+		return
+	}
+	t.OnTrace(fmt.Sprintf(format, args...))
+}
+
+type activeSplitDrainBus interface {
+	HasActiveSplit() bool
+	ServiceInFlightSplits() error
+}
+
+func finishBusSplits(bus usb.BusHost, nowFn func() time.Time) {
+	drain, ok := bus.(activeSplitDrainBus)
+	if !ok || !drain.HasActiveSplit() {
+		return
+	}
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	deadline := nowFn().Add(4 * time.Millisecond)
+	ready := bus.Ready()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for iter := 0; iter < 64 && drain.HasActiveSplit() && nowFn().Before(deadline); iter++ {
+		if ready != nil {
+			if timer == nil {
+				timer = time.NewTimer(125 * time.Microsecond)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(125 * time.Microsecond)
+			}
+			select {
+			case <-ready:
+			case <-timer.C:
+			}
+		} else {
+			time.Sleep(125 * time.Microsecond)
+		}
+		if err := drain.ServiceInFlightSplits(); err != nil {
+			return
+		}
+	}
+}
+
+func (t *Transport) finishActiveSplits() {
+	finishBusSplits(t.bus, t.now)
+}
+
+func isTransientSingleTTBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return (strings.Contains(msg, "single-TT hub") || strings.Contains(msg, "TT busy")) && strings.Contains(msg, "busy")
+}
+
 // SendCommand transmits one HCI command via USB EP0 Class Control OUT
 // (bmRequestType=0x20, bRequest=0x00) and waits synchronously for its matching
 // Command Complete (0x0E) or Command Status (0x0F) event. Any return parameters
@@ -221,20 +301,38 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 	binary.LittleEndian.PutUint16(t.cmdBuf[0:2], opcode)
 	t.cmdBuf[2] = byte(len(params))
 	copy(t.cmdBuf[3:3+len(params)], params)
-	if _, err := t.bus.ControlTransfer(t.addr, 0x20, 0x00, 0, uint16(t.ifaceNum), t.cmdBuf[:3+len(params)]); err != nil {
-		return 0, err
-	}
-
 	nowFn := t.now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	t.finishActiveSplits()
+	var ctrlErr error
+	busyDeadline := nowFn().Add(50 * time.Millisecond)
+	for attempt := 0; attempt < 8; attempt++ {
+		_, ctrlErr = t.bus.ControlTransfer(t.addr, 0x20, 0x00, 0, uint16(t.ifaceNum), t.cmdBuf[:3+len(params)])
+		if ctrlErr == nil || !isTransientSingleTTBusy(ctrlErr) || !nowFn().Before(busyDeadline) {
+			break
+		}
+		if attempt == 0 {
+			t.tracef("hci: cmd=%#04x transient single-TT busy, retrying", opcode)
+		}
+		_ = t.bus.Service()
+		time.Sleep(500 * time.Microsecond)
+	}
+	if ctrlErr != nil {
+		t.tracef("hci: cmd=%#04x control_transfer err=%v", opcode, ctrlErr)
+		return 0, ctrlErr
+	}
+
 	timeout := t.cmdTimeout
 	if timeout <= 0 {
 		timeout = defaultCmdTimeout
 	}
-	deadline := nowFn().Add(timeout)
+	defer t.finishActiveSplits()
+	startAt := nowFn()
+	deadline := startAt.Add(timeout)
 	ready := t.bus.Ready()
+	splitBus, hasSplitBus := t.bus.(interface{ HasInFlightSplit() bool })
 	var timer *time.Timer
 	defer func() {
 		if timer != nil {
@@ -246,10 +344,12 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 	var evBuf [maxHCIEventBytes]byte
 	for {
 		if err := t.bus.Service(); err != nil {
+			t.tracef("hci: cmd=%#04x bus_service err=%v", opcode, err)
 			return 0, err
 		}
 		n, err := t.pollEvent(evBuf[:])
 		if err != nil {
+			t.tracef("hci: cmd=%#04x poll_event err=%v", opcode, err)
 			return 0, err
 		}
 		if n >= 2 {
@@ -284,10 +384,20 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 			break
 		}
 		if ready != nil {
-			wait := min(rem, 2*time.Millisecond)
+			step := 2 * time.Millisecond
+			if hasSplitBus && splitBus.HasInFlightSplit() {
+				step = 50 * time.Microsecond
+			}
+			wait := min(rem, step)
 			if timer == nil {
 				timer = time.NewTimer(wait)
 			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 				timer.Reset(wait)
 			}
 			select {
@@ -298,6 +408,11 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 			time.Sleep(min(rem, 250*time.Microsecond))
 		}
 	}
+	var pipeInfo string
+	if dbg, ok := t.bus.(interface{ PipeDebug(uint8, uint8) string }); ok && t.evPipe != nil {
+		pipeInfo = " pipe={" + dbg.PipeDebug(t.addr, t.evPipe.Endpoint().Address) + "}"
+	}
+	t.tracef("hci: cmd=%#04x timeout elapsed=%v evLen=%d%s", opcode, nowFn().Sub(startAt), t.evLen, pipeInfo)
 	return 0, fmt.Errorf("bt/hci: timeout waiting for command %#04x", opcode)
 }
 
@@ -325,6 +440,12 @@ func (t *Transport) readLocalVersion() error {
 // disables Hold/Sniff/Park link policies for deterministic gaming latency, and
 // enters Page Scan only mode (0x02) for fast bonded controller reconnects.
 func (t *Transport) Initialize(fw FirmwareLoader) error {
+	if t.aclInPipe != nil {
+		// Throttle Bulk-IN ACL polling while streaming EP0 init/patch commands
+		// so continuous Bulk-IN NAK splits do not contend with Interrupt/EP0 on hub TTs.
+		t.aclInPipe.SetIntervalOverride(100 * time.Millisecond)
+		defer t.aclInPipe.SetIntervalOverride(0)
+	}
 	if err := t.sendStatusCommand(OpcodeReset, nil); err != nil {
 		return fmt.Errorf("bt/hci: initial reset: %w", err)
 	}
@@ -402,6 +523,11 @@ func (t *Transport) Initialize(fw FirmwareLoader) error {
 	if err := t.sendStatusCommand(OpcodeWriteSimplePairing, []byte{0x01}); err != nil {
 		return err
 	}
+	// Prefer Inquiry with RSSI + Extended Inquiry Result (0x02) so inquiry
+	// provides EIR names directly; tolerate controllers that reject mode 2.
+	if err := t.WriteInquiryMode(0x02); err != nil {
+		t.tracef("hci: Write_Inquiry_Mode(2) ignored err=%v", err)
+	}
 	// Gaming latency link policy: Enable Role Switch (bit 0) ONLY; disable
 	// Hold (bit 1), Sniff (bit 2), and Park (bit 3) to prevent power-save spikes.
 	policy := [2]byte{0x01, 0x00}
@@ -420,7 +546,15 @@ func (t *Transport) Initialize(fw FirmwareLoader) error {
 		return err
 	}
 	// Page Scan only when idle/menu so bonded DualSense / Switch Pro reconnect fast.
-	return t.WriteScanEnable(ScanPageOnly)
+	if err := t.WriteScanEnable(ScanPageOnly); err != nil {
+		return err
+	}
+	t.tracef("hci: init ok vid=%04x pid=%04x name=%q hci=%d rev=%#04x lmp=%#04x bdaddr=%02x:%02x:%02x:%02x:%02x:%02x acl_len=%d credits=%d",
+		t.spec.VendorID, t.spec.ProductID, t.spec.Name,
+		t.version.HCIVersion, t.version.HCIRevision, t.version.LMPSubversion,
+		t.bdAddr[5], t.bdAddr[4], t.bdAddr[3], t.bdAddr[2], t.bdAddr[1], t.bdAddr[0],
+		t.aclMaxLen, t.maxCredits)
+	return nil
 }
 
 // SendACL enqueues an ACL payload for connection handle, automatically
@@ -604,20 +738,40 @@ func (t *Transport) pollEvent(dst []byte) (int, error) {
 	if n, ok := t.popCompleteEvent(dst); ok {
 		return n, nil
 	}
+	mps := int(t.evPipe.Endpoint().MaxPacketSize)
 	for range 20 {
-		if t.evLen >= len(t.evBuf) {
-			t.evLen = 0
-		}
-		n, err := t.evPipe.PollInto(t.evBuf[t.evLen:])
+		n, err := t.evPipe.PollInto(t.evPkt[:])
 		if err != nil {
 			return 0, err
 		}
 		if n == 0 {
 			return 0, nil
 		}
+		if t.evLen >= 2 {
+			prevWant := 2 + int(t.evBuf[1])
+			if t.evLen < prevWant && t.evLen+n > prevWant {
+				t.tracef("hci: ev_resync_mismatch dropped=%d want=%d got=%d pktLen=%d old=%#02x new=%#02x",
+					t.evLen, prevWant, t.evLen+n, n, t.evBuf[0], t.evPkt[0])
+				t.evLen = 0
+			}
+		}
+		if t.evLen+n > len(t.evBuf) {
+			t.tracef("hci: ev_buf overflow evLen=%d pkt=%d", t.evLen, n)
+			t.evLen = 0
+		}
+		copy(t.evBuf[t.evLen:], t.evPkt[:n])
 		t.evLen += n
 		if evLen, ok := t.popCompleteEvent(dst); ok {
 			return evLen, nil
+		}
+		if mps > 0 && n < mps {
+			if n >= 2 && n == 2+int(t.evPkt[1]) {
+				t.tracef("hci: ev_resync_recover dropped=%d ev=%#02x len=%d", t.evLen-n, t.evPkt[0], n)
+				t.evLen = 0
+				return copy(dst, t.evPkt[:n]), nil
+			}
+			t.tracef("hci: ev_resync_drop evLen=%d pktLen=%d ev=%#02x", t.evLen, n, t.evBuf[0])
+			t.evLen = 0
 		}
 	}
 	return 0, nil
@@ -643,22 +797,48 @@ func (t *Transport) pollACL(dst []byte) (int, error) {
 		return n, nil
 	}
 	for range 20 {
-		if t.aclRxLen >= len(t.aclRxBuf) {
-			t.aclRxLen = 0
-		}
-		n, err := t.aclInPipe.PollInto(t.aclRxBuf[t.aclRxLen:])
+		n, err := t.aclInPipe.PollInto(t.aclPkt[:])
 		if err != nil {
 			return 0, err
 		}
 		if n == 0 {
 			return 0, nil
 		}
+		if t.aclRxLen+n > len(t.aclRxBuf) {
+			t.aclRxLen = 0
+		}
+		copy(t.aclRxBuf[t.aclRxLen:], t.aclPkt[:n])
 		t.aclRxLen += n
 		if aclLen, ok := t.popCompleteACL(dst); ok {
 			return aclLen, nil
 		}
 	}
 	return 0, nil
+}
+
+// ServiceACLOnly drains incoming ACL packets and advances queued ACL TX
+// frames without polling the HCI Event pipe or issuing control commands.
+// Safe on latency-sensitive scanout paths with zero heap allocations.
+func (t *Transport) ServiceACLOnly(onACL func(handle uint16, pb uint8, payload []byte)) error {
+	for range 8 {
+		n, err := t.pollACL(t.aclDispatch[:])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		if n >= 4 && onACL != nil {
+			hdr := binary.LittleEndian.Uint16(t.aclDispatch[0:2])
+			length := int(binary.LittleEndian.Uint16(t.aclDispatch[2:4]))
+			if 4+length <= n {
+				handle := hdr & 0x0fff
+				pb := uint8((hdr >> 12) & 0x03)
+				onACL(handle, pb, t.aclDispatch[4:4+length])
+			}
+		}
+	}
+	return t.pumpACLTx()
 }
 
 // Service pumps deferred and live HCI Events, drains incoming ACL Data packets

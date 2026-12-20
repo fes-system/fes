@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_neogeo.hpp"
+#include "native/sha256.hpp"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -82,24 +88,34 @@ public:
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (!(now & FesMisterShellGpCoreIdStrobeMask)) { gpi = FesMisterShellCoreMagic; return; }
+		const std::uint32_t base = (FesMisterShellGpVersion << FesMisterShellGpVersionShift) |
+			(wide ? FesMisterShellGpWideMask : 0);
 		const bool io = now & FesMisterShellGpUserSelectMask;
+		const bool file = now & FesMisterShellGpFileSelectMask;
 		const bool strobe = now & FesMisterShellGpStrobeMask;
-		if (!io) { count = -1; gpi = 0; return; }
+		if (!io && !file) { count = -1; gpi = base; return; }
 		std::uint16_t dout = gpi & 0xffffu;
-		if (strobe && !(old & FesMisterShellGpStrobeMask)) {
+		if (strobe && !(old & FesMisterShellGpStrobeMask) && file) {
+			const std::uint16_t word = now & 0xffffu;
+			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
+			dout = 0;
+		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
 			if (++count == 0) { command = word; dout = 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
+			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else dout = 0;
-			if (command == 0x1e && count == 1) status_word = word;
+			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x02 && count == 1) joystick = word;
+			if (command == 0x02 && count == 2) joystick_high = word;
 		}
-		gpi = (strobe ? FesMisterShellGpAckMask : 0) | dout;
+		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
-	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff;
+	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
+	std::vector<std::uint16_t> status_words;
 	bool dropped = false, video_ready = true;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
@@ -108,6 +124,10 @@ public:
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
 	bool uart_overflow = false;
+	bool wide = false;
+	std::uint16_t osd_mask = 0;
+	// Each file I/O command as the core received it, command word first.
+	std::vector<std::vector<std::uint16_t>> files;
 	std::vector<std::uint32_t> reads;
 };
 
@@ -142,14 +162,52 @@ void TestIdentifyReadsTheConfigurationStringAndHoldsReset()
 	assert((fake.gpo & FesMisterShellGpUserSelectMask) == 0);
 	assert(fake.gpo & FesMisterShellGpCoreIdStrobeMask);
 
-	assert(driver.SetButtons(context, 0x0011, 100).error.ok());
-	assert(fake.joystick == 0x0011);
+	// Template names no buttons: only the directions reach it.
+	assert(driver.SetButtons(context, kMisterShellPadUp | kMisterShellPadA, 100).error.ok());
+	assert(fake.joystick == 0x0008 && fake.joystick_high == 0);
 	const CoreDriverResult started = driver.Start(context, 100);
 	assert(started.error.ok() && started.execution_may_have_run);
 	assert(fake.run == 1 && fake.status_word == 0);
 	assert(driver.WaitVideoReady(100).ok());
 	assert(driver.Quiesce(context, 100).error.ok());
 	assert(fake.run == 0);
+}
+
+// NES names its J1 buttons and, in jn, the pad button behind each:
+// A, B, Select, Start, then L on FDS and R on the Zapper.
+void TestThePadReachesTheCoresJoystickThroughItsJnLine()
+{
+	const std::string nes = "NES;;J1,A,B,Select,Start,FDS,Mic,Zapper/Vaus Btn,PP/Mat 1;jn,A,B,Select,Start,L,,R|P;"
+		"jp,B,Y,Select,Start,L,,R|P;V,v1;";
+	auto joystick = [](const std::string& config, std::uint16_t pad) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(config)) if (pad & entry.first) bits |= entry.second;
+		return bits;
+	};
+	assert(joystick(nes, kMisterShellPadRight) == 0x1 && joystick(nes, kMisterShellPadLeft) == 0x2);
+	assert(joystick(nes, kMisterShellPadDown) == 0x4 && joystick(nes, kMisterShellPadUp) == 0x8);
+	assert(joystick(nes, kMisterShellPadA) == 0x10 && joystick(nes, kMisterShellPadB) == 0x20);
+	assert(joystick(nes, kMisterShellPadSelect) == 0x40 && joystick(nes, kMisterShellPadStart) == 0x80);
+	assert(joystick(nes, kMisterShellPadL) == 0x100 && joystick(nes, kMisterShellPadR) == 0x400);
+	assert(joystick(nes, kMisterShellPadX | kMisterShellPadY) == 0);
+	// Without jn the J1 names are matched; unknown names take no pad button.
+	assert(joystick("SMS;;J1,Fire 1,Fire 2,Pause;", kMisterShellPadA | kMisterShellPadStart) == 0);
+	assert(joystick("GB;;J1,A,B,Select,Start;", kMisterShellPadStart | kMisterShellPadB) == 0xa0);
+	assert(joystick("X;;J,a,b;", kMisterShellPadB) == 0x20);
+
+	FakeShell fake;
+	fake.config = nes;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.SetButtons(context, kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
+	assert(fake.joystick == 0x0480 && fake.joystick_high == 0);
+	assert(driver.NeutralizeButtons(context, 100).error.ok());
+	assert(fake.joystick == 0 && fake.joystick_high == 0);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()
@@ -370,9 +428,376 @@ void TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle()
 	assert(!display.Poisoned());
 }
 
+// Main_MiSTer's slot for the first file entry: its digit, else its place
+// among the first page's visible entries, counted from one.
+void TestTheFirstFileEntryIsWhereMainSendsAFile()
+{
+	MisterFileEntry entry;
+	assert(MisterFirstFileEntry("NES;SS3E000000:200000,UART31250,MIDI;FS,NESFDSNSF;H1F2,BIN,Load FDS BIOS;-;", 0, &entry));
+	assert(entry.slot == 1 && entry.extension == "NES");
+	// Hidden entries and other pages' entries are not counted; separators
+	// never are.
+	assert(MisterFirstFileEntry("Core;;-;H3O1,A,B;P1,Audio;P1O2,C,D;O3,E,F;F,BINROM,Load;", 1u << 3, &entry));
+	assert(entry.slot == 3 && entry.extension == "BIN");
+	// A file entry on another page counts there (Template_MiSTer's d0P1F1).
+	assert(MisterFirstFileEntry("Template;;-;O[2],TV Mode,NTSC,PAL;P1,Test Page 1;P1-;P1O[5],Opt,Off,On;d0P1F1,BIN;", 0, &entry));
+	assert(entry.slot == 1 && entry.extension == "BIN");
+	assert(MisterFirstFileEntry("Core;;O1,A,B;P2,Media;P2O2,C,D;P2F,ROM;", 0, &entry));
+	assert(entry.slot == 2 && entry.extension == "ROM");
+	// A visible h<n> entry counts.
+	assert(MisterFirstFileEntry("Core;;h3O1,A,B;FC,GB;", 1u << 3, &entry));
+	assert(entry.slot == 2 && entry.extension == "GB");
+	// An entry hidden by the mask is not the first file entry.
+	assert(MisterFirstFileEntry("Core;;H2F,ROM;F3,BIN;", 1u << 2, &entry));
+	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(!MisterFirstFileEntry("Template;;O1,Aspect ratio,4:3,16:9;", 0, &entry));
+	// A wildcard extension names no file type to send.
+	assert(!MisterFirstFileEntry("Core;;F,*;", 0, &entry));
+}
+
+void IdentifyAndStart(De25MisterShellCoreDriver& driver, const CoreDescriptor& descriptor)
+{
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.Start(context, 100).error.ok());
+}
+
+void TestAFileGoesToTheFirstEntryAsMainSendsIt()
+{
+	FakeShell fake;
+	fake.config = "NES;SS3E000000:200000;-;FS,NESFDSNSF;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const std::vector<std::uint8_t> bytes{0x4e, 0x45, 0x53, 0x1a, 0x01};
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert(fake.files.size() == 5);
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e4e, 0x4553}));
+	assert((fake.files[2] == std::vector<std::uint16_t>{0x53, 0xff}));
+	assert((fake.files[3] == std::vector<std::uint16_t>{0x54, 0x4e, 0x45, 0x53, 0x1a, 0x01}));
+	assert((fake.files[4] == std::vector<std::uint16_t>{0x53, 0}));
+	assert((fake.gpo & FesMisterShellGpFileSelectMask) == 0);
+	assert(!fake.dropped);
+}
+
+void TestAWideCoreTakesWordsLowByteFirst()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "Core;;H1F1,ROM;F2,BIN;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.LoadMedia({1, 2, 3}, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 2}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e42, 0x494e}));
+	assert((fake.files[3] == std::vector<std::uint16_t>{0x54, 0x0201, 0x0003}));
+}
+
+void TestACoreWithoutAFileEntryRefusesMedia()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::core_mismatch);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::unsupported_interface);
+	assert(driver.LoadMedia({}, 100).code == mister::ErrorCode::invalid_request);
+	assert(fake.files.empty());
+}
+
+std::vector<std::uint8_t> SnesRom(std::size_t size, std::uint32_t header, std::uint8_t mapper, std::uint8_t type,
+	std::uint8_t ram, std::uint8_t region)
+{
+	std::vector<std::uint8_t> rom(size);
+	for (std::size_t i = 0; i < size; ++i) rom[i] = std::uint8_t(i >> 15);
+	rom[header + 0x15] = mapper;
+	rom[header + 0x16] = type;
+	rom[header + 0x17] = 0x0a;
+	rom[header + 0x18] = ram;
+	rom[header + 0x19] = region;
+	rom[header + 0x1a] = 0x01;
+	rom[header + 0x1c] = 0x34; rom[header + 0x1d] = 0x12;
+	rom[header + 0x1e] = 0xcb; rom[header + 0x1f] = 0xed;
+	rom[header + 0x3c] = 0x00; rom[header + 0x3d] = 0x80;
+	rom[header & ~0x7fffu] = 0x78;  // sei at the reset vector
+	return rom;
+}
+
+std::uint32_t Le32(const std::vector<std::uint8_t>& bytes, std::size_t at)
+{
+	return bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | std::uint32_t(bytes[at + 3]) << 24;
+}
+
+void TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo()
+{
+	// 96 KiB LoROM with 8 KiB of RAM, behind a copier's 512 bytes.
+	std::vector<std::uint8_t> file(512, 0xee);
+	const auto rom = SnesRom(0x18000, 0x7fc0, 0x20, 0x02, 0x03, 0x01);
+	file.insert(file.end(), rom.begin(), rom.end());
+	const auto image = mister::native::MisterSnesImage(file);
+	assert(image.size() == 512 + 0x20000);
+	assert(image[0] == 0x37 && image[1] == 0 && image[2] == 0 && image[3] == 0);
+	assert(Le32(image, 4) == 0x7fc0 && Le32(image, 8) == 0x18000);
+	assert(std::equal(rom.begin(), rom.end(), image.begin() + 512));
+	// Past the ROM, Main repeats its last part: 0x18000 on reads 0x10000.
+	assert(std::equal(rom.begin() + 0x10000, rom.end(), image.begin() + 512 + 0x18000));
+}
+
+void TestTheSnesBlockNamesTheMapAndChip()
+{
+	// HiROM SA-1, PAL.
+	auto image = mister::native::MisterSnesImage(SnesRom(0x10000, 0xffc0, 0x23, 0x34, 0x03, 0x02));
+	assert(image[1] == 0x61 && image[3] == 1 && Le32(image, 4) == 0xffc0 && image.size() == 512 + 0x10000);
+	// LoROM DSP1.
+	image = mister::native::MisterSnesImage(SnesRom(0x8000, 0x7fc0, 0x20, 0x03, 0x00, 0x01));
+	assert(image[1] == 0x84 && image[3] == 0);
+	// No plausible header: only the size.
+	image = mister::native::MisterSnesImage(std::vector<std::uint8_t>(0x8000, 0));
+	assert(image[0] == 0 && image[1] == 0 && Le32(image, 4) == 0 && Le32(image, 8) == 0x8000);
+}
+
+void TestTheSnesCoreLoadsMainsImage()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "SNES;UART31250,MIDI;FS,SFCSMCBIN;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const auto rom = SnesRom(0x8000, 0x7fc0, 0x20, 0x02, 0x00, 0x01);
+	assert(driver.LoadMedia(rom, 100).ok());
+	const auto image = mister::native::MisterSnesImage(rom);
+	std::vector<std::uint8_t> sent;
+	for (const auto& words : fake.files)
+		if (words.size() > 1 && words[0] == 0x54)
+			for (std::size_t i = 1; i < words.size(); ++i) {
+				sent.push_back(std::uint8_t(words[i]));
+				sent.push_back(std::uint8_t(words[i] >> 8));
+			}
+	assert(sent == image);
+}
+
+void PutLe32(std::vector<std::uint8_t>* bytes, std::size_t at, std::uint32_t value)
+{
+	for (int i = 0; i < 4; ++i) (*bytes)[at + i] = std::uint8_t(value >> (8 * i));
+}
+
+// An FESNEO1 container: header, the three system ROMs filled 0xa0, 0xb0 and
+// 0xc0, then a .neo whose sections count up from 0x10, 0x20 and so on.
+std::vector<std::uint8_t> NeoGeoContainer(std::uint32_t flags, std::uint32_t ngh, std::uint32_t psize,
+	std::uint32_t ssize, std::uint32_t msize, std::uint32_t v1size, std::uint32_t v2size, std::uint32_t csize)
+{
+	std::vector<std::uint8_t> neo(4096 + psize + ssize + msize + v1size + v2size + csize, 0);
+	neo[0] = 'N'; neo[1] = 'E'; neo[2] = 'O'; neo[3] = 1;
+	const std::uint32_t sizes[] = {psize, ssize, msize, v1size, v2size, csize};
+	std::size_t at = 4096;
+	for (int s = 0; s < 6; ++s) {
+		PutLe32(&neo, 4 + 4 * s, sizes[s]);
+		for (std::uint32_t i = 0; i < sizes[s]; ++i) neo[at + i] = std::uint8_t(0x10 * (s + 1) + i);
+		at += sizes[s];
+	}
+	PutLe32(&neo, 40, ngh);
+	std::vector<std::uint8_t> container(32, 0);
+	std::memcpy(container.data(), kMisterNeoGeoMagic, 8);
+	PutLe32(&container, 8, flags);
+	PutLe32(&container, 12, kMisterNeoGeoSystemBytes);
+	PutLe32(&container, 16, kMisterNeoGeoLoBytes);
+	PutLe32(&container, 20, kMisterNeoGeoSfixBytes);
+	PutLe32(&container, 24, std::uint32_t(neo.size()));
+	container.insert(container.end(), kMisterNeoGeoSystemBytes, 0xa0);
+	container.insert(container.end(), kMisterNeoGeoLoBytes, 0xb0);
+	container.insert(container.end(), kMisterNeoGeoSfixBytes, 0xc0);
+	container.insert(container.end(), neo.begin(), neo.end());
+	return container;
+}
+
+void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
+{
+	// King of Fighters 94's NGH sets the ROM and P ROM waits.
+	const auto container = NeoGeoContainer(kMisterNeoGeoMvs, 0x055, 0x300, 0x80, 0x80, 0x100, 0x80, 0x200);
+	MisterNeoGeoLoad load;
+	assert(MisterNeoGeoPlan(container, &load).ok());
+	assert(load.mvs);
+	// An ADPCM-B ROM is present, so the ADPCM-A ROM is not played as PCM.
+	assert(load.config == (1u << 28 | 1u << 29));
+	const std::uint8_t order[] = {4, 8, 9, 16, 48, 15, 0, 2, 1};
+	assert(load.sections.size() == sizeof order);
+	for (std::size_t i = 0; i < sizeof order; ++i) assert(load.sections[i].index == order[i]);
+	// P is padded to whole MiB; the system ROMs follow the header.
+	assert(load.sections[0].size == 0x300 && load.sections[0].padded == 1u << 20);
+	assert(load.sections[6].offset == 32 && load.sections[6].size == kMisterNeoGeoSystemBytes);
+	assert(load.sections[8].kind == MisterNeoGeoKind::bytes);
+	// Blue's Journey's V ROMs are not mirrored: each fills 16 MiB with 0x08,
+	// and with no ADPCM-B ROM the core plays the ADPCM-A ROM as PCM.
+	const auto blue = NeoGeoContainer(0, 0x022, 0x100, 0, 0, 0x100, 0, 0x80);
+	assert(MisterNeoGeoPlan(blue, &load).ok());
+	assert(!load.mvs && load.config == 1u << 23);
+	assert(load.sections[1].index == 16 && load.sections[1].padded == 16u << 20 && load.sections[1].fill == 0x08);
+}
+
+void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
+{
+	MisterNeoGeoLoad load;
+	auto container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
+	container[0] = 'X';
+	assert(!MisterNeoGeoPlan(container, &load).ok());
+	container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
+	container.pop_back();
+	assert(!MisterNeoGeoPlan(container, &load).ok());
+	// Sprites past the one 64 MiB SDRAM chip: P ends at 3 MiB, so 61 MiB fit.
+	std::vector<std::uint8_t> big = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
+	const std::size_t neo_at = 32 + kMisterNeoGeoSystemBytes + kMisterNeoGeoLoBytes + kMisterNeoGeoSfixBytes;
+	PutLe32(&big, neo_at + 24, (61u << 20) + 2);
+	const mister::Error refused = MisterNeoGeoPlan(big, &load);
+	assert(!refused.ok() && refused.message.find("64 MiB") != std::string::npos);
+}
+
+void TestTheNeoGeoReordersAreMains()
+{
+	MisterNeoGeoSection fix{8, MisterNeoGeoKind::fix, 0, 128, 128, 0};
+	std::vector<std::uint8_t> bytes(128);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i);
+	std::vector<std::uint16_t> words;
+	// fix_convert: a tile line is [(10 18) (00 08)].
+	MisterNeoGeoWords(bytes, fix, 0, 128, &words);
+	assert(words[0] == (0x18 << 8 | 0x10) && words[1] == (0x08 << 8 | 0x00));
+	// spr_bswap, then spr_convert_dbl: output words 0-3 are input words 0x21,
+	// 0x20, 0x01 and 0x00 of the swapped data, whose word 0 holds bytes 0, 2.
+	MisterNeoGeoSection sprite{15, MisterNeoGeoKind::sprite, 0, 256, 256, 0};
+	std::vector<std::uint8_t> big(256);
+	for (std::size_t i = 0; i < big.size(); ++i) big[i] = std::uint8_t(i);
+	MisterNeoGeoWords(big, sprite, 0, 256, &words);
+	const auto swapped = [&](std::size_t word) {
+		// Word w of the swapped data: bytes 2w and 2w+1 after bytes 1 and 2
+		// of each 32-bit word trade places.
+		auto byte = [&](std::size_t b) { return big[(b & 3) == 1 ? b + 1 : (b & 3) == 2 ? b - 1 : b]; };
+		return std::uint16_t(byte(2 * word) | byte(2 * word + 1) << 8);
+	};
+	assert(words[0] == swapped(0x21) && words[1] == swapped(0x20));
+	assert(words[2] == swapped(0x01) && words[3] == swapped(0x00));
+	// The LO ROM goes a byte a word; padding takes the section's fill.
+	MisterNeoGeoSection lo{1, MisterNeoGeoKind::bytes, 0, 2, 4, 0x08};
+	MisterNeoGeoWords(bytes, lo, 0, 4, &words);
+	assert((words == std::vector<std::uint16_t>{0x00, 0x01, 0x08, 0x08}));
+}
+
+void TestTheNeoGeoCoreLoadsInResetAndRuns()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = "NEOGEO;;F1,NEO;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const auto container = NeoGeoContainer(kMisterNeoGeoMvs, 0x055, 0x100, 0x80, 0x80, 0x80, 0, 0x80);
+	assert(driver.LoadMedia(container, 100).ok());
+	// Downloads by index, in order, with their data words.
+	std::vector<std::pair<std::uint16_t, std::vector<std::uint16_t>>> downloads;
+	for (const auto& words : fake.files) {
+		if (words.size() == 2 && words[0] == 0x55) downloads.push_back({words[1], {}});
+		else if (!words.empty() && words[0] == 0x54)
+			downloads.back().second.insert(downloads.back().second.end(), words.begin() + 1, words.end());
+	}
+	const std::uint16_t order[] = {10, 4, 8, 9, 16, 15, 0, 2, 1, 10};
+	assert(downloads.size() == sizeof order / sizeof order[0]);
+	for (std::size_t i = 0; i < downloads.size(); ++i) assert(downloads[i].first == order[i]);
+	assert((downloads[0].second == std::vector<std::uint16_t>{0x8000, 0, 0, 0, 0}));
+	assert(downloads[1].second.size() == (1u << 20) / 2 && downloads[1].second[0] == (0x11 << 8 | 0x10));
+	assert(downloads[6].second.size() == kMisterNeoGeoSystemBytes / 2 && downloads[6].second[0] == 0xa0a0);
+	assert(downloads[8].second.size() == kMisterNeoGeoLoBytes && downloads[8].second[0] == 0xb0);
+	assert((downloads[9].second == std::vector<std::uint16_t>{0x8000, 0, (1u << 12 | 1u << 13 | 1u << 7), 0, 0}));
+	// The core runs as an MVS once its load is whole.
+	assert(fake.status_word == 0x2);
+}
+
+// A one-track FESPSX1 disc: the BIOS, then ten data sectors.
+std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
+{
+	std::vector<std::uint8_t> file(kPsxDiscMagic, kPsxDiscMagic + 8);
+	for (const std::uint32_t value : {1u, 10u, 0u, 0u, 1u})
+		for (int i = 0; i < 4; ++i) file.push_back(std::uint8_t(value >> (8 * i)));
+	file.resize(file.size() + kPsxBiosBytes + 10 * kRawSectorBytes, 0x5a);
+	char path[] = "/tmp/de25_mister_psx_XXXXXX";
+	const int fd = mkstemp(path);
+	assert(fd >= 0 && write(fd, file.data(), file.size()) == ssize_t(file.size()));
+	close(fd);
+	Sha256 hash;
+	hash.Update(file.data(), file.size());
+	FixedClock clock;
+	std::unique_ptr<RawCdFile> disc;
+	assert(RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, file.size(), Sha256Hex(hash.Final()),
+		clock, 100, bios, &disc).ok());
+	unlink(path);
+	return disc;
+}
+
+void TestThePsxCoreMountsItsDiscAndSavesItsCard()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = "PSX;SS3E000000:400000;H7S1,CUECHD,Load CD;F1,EXE,Load Exe;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios;
+	auto card = MisterPsxBlankMemcard();
+	card[5000] = 0x77;
+	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), card, 100).ok());
+	std::vector<std::uint8_t> saved;
+	// Main's "Save Memory Cards" is a status bit 13 pulse; the card follows.
+	assert(driver.ReadBackup(&saved, 100).ok());
+	assert(saved == card);
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Quiesce(context, 100).error.ok());
+	const std::vector<std::uint16_t> pulse{1u << 13, 0};
+	assert(std::search(fake.status_words.begin(), fake.status_words.end(), pulse.begin(), pulse.end()) !=
+		fake.status_words.end());
+	bool bios_sent = false, track_info_sent = false;
+	for (const auto& words : fake.files) {
+		if (words == std::vector<std::uint16_t>{0x55, 0xc0}) bios_sent = true;
+		if (words == std::vector<std::uint16_t>{0x55, 251}) track_info_sent = true;
+	}
+	assert(bios_sent && track_info_sent);
+	// Once held, the disc is gone and so is its card.
+	assert(!driver.ReadBackup(&saved, 100).ok());
+}
+
+void TestOnlyThePsxCoreTakesAPsxDisc()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios;
+	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), MisterPsxBlankMemcard(), 100).code ==
+		mister::ErrorCode::unsupported_interface);
+	assert(fake.files.empty());
+}
+
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
+	TestThePadReachesTheCoresJoystickThroughItsJnLine();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();
@@ -383,6 +808,19 @@ int main()
 	TestAnOlderImageHasNoConsole();
 	TestDisplayChannelExchangesOneCommandAtATime();
 	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
+	TestTheFirstFileEntryIsWhereMainSendsAFile();
+	TestAFileGoesToTheFirstEntryAsMainSendsIt();
+	TestAWideCoreTakesWordsLowByteFirst();
+	TestACoreWithoutAFileEntryRefusesMedia();
+	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
+	TestTheSnesBlockNamesTheMapAndChip();
+	TestTheSnesCoreLoadsMainsImage();
+	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
+	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
+	TestTheNeoGeoReordersAreMains();
+	TestTheNeoGeoCoreLoadsInResetAndRuns();
+	TestThePsxCoreMountsItsDiscAndSavesItsCard();
+	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");
 	return 0;
 }

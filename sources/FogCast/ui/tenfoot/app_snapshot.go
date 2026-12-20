@@ -152,7 +152,13 @@ func (a *App) Snapshot() Snapshot {
 		Controllers:         a.controllersSnapshotLocked(),
 		Session:             session,
 		GPUParked:           a.gpuParked,
-		Surround:            SurroundSnapshot{Active: a.surroundShownLocked()},
+		Surround: func() SurroundSnapshot {
+			surround := SurroundSnapshot{Active: a.surroundShownLocked()}
+			if surround.Active && a.nativeSessionPicture != nil {
+				surround.Picture = a.nativeSessionPicture()
+			}
+			return surround
+		}(),
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
@@ -170,6 +176,7 @@ func (a *App) Snapshot() Snapshot {
 		Preview:             a.previewSnapshotLocked(),
 		Theme:               a.theme.Complete(),
 		DebugHUD:            a.debugHUDSnapshotLocked(),
+		Console:             a.consoleSnapshotLocked(),
 		Room:                a.roomSnapshotLocked(true),
 		RoomPicker:          a.roomPickerSnapshotLocked(),
 		Storage:             a.driveSettingsSnapshotLocked(),
@@ -178,6 +185,7 @@ func (a *App) Snapshot() Snapshot {
 		FirmwareCard:        a.firmwareCardSnapshotLocked(),
 		TapePicker:          a.tapePickerSnapshotLocked(),
 		ReducedMotion:       a.reducedMotion,
+		MenuSounds:          a.menuSounds,
 		sessionObservation:  a.sessionObservation,
 		displayFrameRequest: a.pendingDisplayFrameLocked(),
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),
@@ -220,6 +228,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 			}
 		case settingsOSKTargetAddress:
 			snap.Prompt = "Target address"
+		case settingsOSKNetAddress:
+			snap.Prompt = "IP address (192.168.1.50/24)"
+		case settingsOSKNetGateway:
+			snap.Prompt = "Gateway (your router, 192.168.1.1)"
+		case settingsOSKNetDNS:
+			snap.Prompt = "DNS server (empty for the gateway)"
 		case settingsOSKTargetAgent:
 			snap.Prompt = "Agent password"
 			snap.Masked = true

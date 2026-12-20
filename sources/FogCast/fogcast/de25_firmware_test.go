@@ -253,7 +253,7 @@ func TestDE25PcxtTitleStartsFromTheBundledDiskBesideItsFirmware(t *testing.T) {
 	boot := freeDOSLike(t)
 	bundle := t.TempDir()
 	addBundledDisk(t, bundle, pcxtCoreID, boot)
-	s.LoadBundledFirmware(ctx, bundle)
+	s.LoadFirmware(ctx, bundle, "")
 	var body []byte
 	client.coreLoad = func(_ context.Context, _ int64, r io.Reader) (protocol.Status, error) {
 		body, _ = io.ReadAll(r)

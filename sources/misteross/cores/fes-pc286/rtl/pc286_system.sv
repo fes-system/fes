@@ -287,6 +287,12 @@ module pc286_system (
         .aux_byteenable(aux_byteenable), .aux_waitrequest(aux_waitrequest), .aux_readdatavalid(aux_readdatavalid),
         .fdc_address(29'd0), .fdc_burstcount(8'd0), .fdc_read(1'b0), .fdc_write(1'b0),
         .fdc_writedata(64'd0), .fdc_byteenable(8'd0), .fdc_waitrequest(), .fdc_readdatavalid(),
+        .atapi_address(29'd0), .atapi_burstcount(8'd1), .atapi_read(1'b0), .atapi_write(1'b0),
+        .atapi_writedata(64'd0), .atapi_byteenable(8'd0), .atapi_waitrequest(), .atapi_readdatavalid(),
+        .cdda_address(29'd0), .cdda_burstcount(8'd1), .cdda_read(1'b0), .cdda_write(1'b0),
+        .cdda_writedata(64'd0), .cdda_byteenable(8'd0), .cdda_waitrequest(), .cdda_readdatavalid(),
+        .mpu_address(29'd0), .mpu_burstcount(8'd1), .mpu_read(1'b0), .mpu_write(1'b0),
+        .mpu_writedata(64'd0), .mpu_byteenable(8'd0), .mpu_waitrequest(), .mpu_readdatavalid(),
         .address(p2_address), .burstcount(p2_burstcount), .read(p2_read), .write(p2_write),
         .writedata(p2_writedata), .byteenable(p2_byteenable), .waitrequest(p2_waitrequest),
         .readdatavalid(p2_readdatavalid)

@@ -1,5 +1,10 @@
 # DE25 CPU-Driven HDMI Capture-to-Scanout Path
 
+Persona switching, the live `de25-hdmi-pr-shell-v1` persona list, the
+optional manifest `capture` field, and the current FPGA-mux video path
+on PR-shell personas are in
+[DE25 PR-shell personas](../de25-pr-shell-personas.md).
+
 ## Overview and Motivation
 
 FES moves guest video scaling, pixel processing, and CRT simulation off FPGA logic onto Cortex-A76 cores on the DE25-Nano. On both DE10-Nano and DE25-Nano, the ADV7513 HDMI transmitter pins connect physically to the FPGA fabric, so "taking video out of the FPGA" means removing `pc386_presenter`, FPGA scaling line buffers, DSP blenders, and future CRT video-part IP while retaining a minimal FPGA DDR-to-HDMI scanout engine (`fes_de25_scanout` / `fes_de25_session_display`).
@@ -258,3 +263,69 @@ Key takeaways from Run 2 silicon telemetry:
      - **`fes_machine_pll|machine_pll_outclk0` (`120.51 MHz` target)**: Fmax `126.74 MHz` (setup `+0.206 ns`, hold `+0.002 ns`) -> `126.47 MHz` (setup `+0.389 ns`, hold `0.000 ns`)
      - **`fes_video_inst|video_clock|iopll_0_outclk0` (`74.25 MHz` target)**: Fmax `139.28 MHz` (setup `+0.261 ns`, hold `+0.004 ns`) -> `152.88 MHz` (`+13.60 MHz`, setup `+0.016 ns`, hold `+0.005 ns`)
      - **Timing & Signoff**: `TNS = 0.000` across all corners/clocks, `0` failed clocks, `0` SDC errors, `0` unreviewed signoff findings.
+
+### Packed BGR888 capture experiment
+
+The Dreamcast frame-export model writes `FV24` (magic `0x34325646`) for
+packed BGR888 with 2,400 bytes per slot row. This is the three-byte native
+pixel order, with row padding outside the published width. The presenter
+reads an exact row into its local buffer, expands BGR to BGRX, and uses the
+existing horizontal scaler and overlay path. The native AArch64 expansion
+handles groups of 16 pixels with a scalar tail. The model also emits the
+existing `FV56` and `FVC1` formats. It publishes only completed
+frames or complete bobbed-field inputs, so its hardware interface does not
+publish an in-progress stripe or guest raster beacon. This format is
+covered by simulation and CPU presenter unit tests.
+
+---
+
+## Network Screenshot and Frame Streaming (Raw & Display)
+
+To avoid gating non-scanout DE25 development and automated HIL on the single
+physical HDMI capture card, the runtime, target agent, and FogCast host expose
+read-only network frame capture and streaming endpoints:
+
+1. **Runtime IPC (`libmister-runtime`)**:
+   - `Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` accepts
+     `auto`, `raw`, or `display`.
+   - When `cpu_hdmi_active_`, `CpuHdmiWorker::QueueFrameCapture` coalesces
+     concurrent waiters (cap 16) and serves either the unscaled, uncomposited
+     capture buffer (`raw`: `FVC1`/`FV56`/`FVI1`/`FV24` with tear-free
+     sequence+magic verification before and after row reads) or the presented
+     display slot (`display`: `960x720` pillarboxed or `1280x720`). Static
+     screens are served immediately from `last_frame` when its trailer sequence
+     still matches.
+   - When `fes.dreamcast` is active without CPU-HDMI, `auto`/`raw` fall back
+     to `Hardware::QueueDreamcastFrame`.
+   - When idle on `MENU`, `auto`/`display` capture the active `MENU` display
+     slot via `Hardware::CaptureMenuFrame` (with `FES_DE25_DMA_POLL` bracketing);
+     `raw` returns `unsupported_target`.
+   - Daemon Protocol 2 operation `"capture_frame"` writes RGB24 bytes into a
+     sealed `memfd` (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`)
+     transferred over `SCM_RIGHTS`, alongside `"frame_capture"` metadata.
+     The `"capture"` error phase is accepted by `protocol_v2_validate.go`.
+2. **Target Agent (`mister-agent`)**:
+   - `GET /v1/display/frame?source=auto|raw|display&format=png|jpeg|raw&quality=N`
+     (Bearer-authenticated, **no kit lease required**, no `Coordinator`
+     transition lock). Returns `image/png` (`png.BestSpeed`), `image/jpeg`, or
+     raw RGB24 `application/octet-stream` with `X-FES-Frame-*` headers.
+   - `GET /v1/display/stream?source=auto|raw|display&format=mjpeg|raw&fps=N&quality=N`
+     (Bearer-authenticated, **no kit lease required**, max 4 concurrent streams,
+     per-frame `SetWriteDeadline(10s)` overriding `mister-agent`'s global
+     `WriteTimeout`). Streams either `multipart/x-mixed-replace; boundary=fes-frame`
+     JPEG frames or raw binary frames prefixed with a 32-byte little-endian
+     `FESF` header (`magic[4]`, `width u16`, `height u16`, `pixel_format u8`,
+     `source u8`, `reserved u16`, `sequence u32`, `mono_ns u64`,
+     `payload_bytes u32`, `reserved2 u32`).
+3. **FogCast Host & CLI**:
+   - `GET /api/v1/session/frame?target=<name>&source=...&format=...&quality=...`
+   - `GET /api/v1/session/stream?target=<name>&source=...&format=...&fps=...&quality=...`
+   - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
+     (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
+
+Physical HDMI capture remains required for scanout timing/scaling checks,
+`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
+use network frame capture and qualify Quake audio from the hardware
+`fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
+allowing them to run across multiple DE25 kits without a capture dongle.

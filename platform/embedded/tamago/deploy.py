@@ -7,10 +7,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -170,6 +172,26 @@ def build_fpgaload_command(args: argparse.Namespace, out_dir: Path) -> list[str]
     return fpgaload_cmd
 
 
+def build_bl31_nano_flags(args: argparse.Namespace) -> list[str]:
+    flags = [
+        "--nano-firmware-ocram",
+        "--nano-firmware-mmu",
+        "--nano-capability-observe",
+        "--nano-sdm-input-transfer",
+        "--nano-sdm-source-rearm",
+        "--nano-jitter",
+        "seed",
+        "--nano-mac-handoff",
+        "--nano-mac-table-trial",
+        "--nano-mac-coexistence-trial",
+        "--nano-mac-menu-supplier",
+        "--nano-worker-cpus",
+    ]
+    if args.pr_shell or args.parity_profile:
+        flags.extend(["--nano-pr-shell", "--nano-shared-sd"])
+    return flags
+
+
 def _build_artifact(args: argparse.Namespace) -> Path:
     out_dir = Path(args.output).resolve()
     if out_dir.exists():
@@ -218,20 +240,7 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         env=env,
         check=True,
     )
-    nano_flags = [
-        "--nano-firmware-ocram",
-        "--nano-firmware-mmu",
-        "--nano-capability-observe",
-        "--nano-sdm-input-transfer",
-        "--nano-sdm-source-rearm",
-        "--nano-mac-handoff",
-        "--nano-mac-table-trial",
-        "--nano-mac-coexistence-trial",
-        "--nano-mac-menu-supplier",
-        "--nano-worker-cpus",
-    ]
-    if args.pr_shell:
-        nano_flags.extend(["--nano-pr-shell", "--nano-shared-sd"])
+    nano_flags = build_bl31_nano_flags(args)
     subprocess.run(
         [
             sys.executable,
@@ -309,28 +318,98 @@ def deploy(args: argparse.Namespace) -> dict:
             except ValueError:
                 before_boot_id = ""
 
-    reboot_flag = "0" if args.no_reboot else "1"
-    up_started = time.monotonic()
-    st, _, raw = _http_request(
+    lease_token = ""
+    claim_body = json.dumps({
+        "request_id": secrets.token_hex(32),
+        "owner": "tamago-deploy",
+        "purpose": "boot-upload",
+    }).encode()
+    cst, _, craw = _http_request(
         opener,
-        f"{target}/v1/boot/upload?reboot={reboot_flag}",
+        f"{target}/v1/kit/claim",
         token,
         method="POST",
-        body=payload,
-        headers={
-            "Content-Type": "application/octet-stream",
-            "X-FES-SHA256": digest,
-            "X-FES-Reboot": reboot_flag,
-        },
-        timeout=args.upload_timeout,
+        body=claim_body,
+        headers={"Content-Type": "application/json"},
+        timeout=15.0,
     )
+    if cst != 200:
+        raise RuntimeError(f"POST /v1/kit/claim failed HTTP {cst}: {craw.decode(errors='replace')[:400]}")
+    lease_token = str(json.loads(craw).get("token", "") or "")
+    if not lease_token:
+        raise RuntimeError("POST /v1/kit/claim returned no lease token")
+
+    renew_stop = threading.Event()
+
+    def _renew_loop() -> None:
+        while not renew_stop.wait(20.0):
+            try:
+                _http_request(
+                    opener,
+                    f"{target}/v1/kit/renew",
+                    token,
+                    method="POST",
+                    headers={"X-FogCast-Kit-Lease": lease_token},
+                    timeout=10.0,
+                )
+            except Exception:  # noqa: BLE001
+                return
+
+    renew_thread = threading.Thread(target=_renew_loop, daemon=True)
+    renew_thread.start()
+
+    def _stop_renew() -> None:
+        renew_stop.set()
+        renew_thread.join(timeout=2.0)
+
+    def _release_lease() -> None:
+        _stop_renew()
+        if not lease_token:
+            return
+        try:
+            _http_request(
+                opener,
+                f"{target}/v1/kit/release",
+                token,
+                method="POST",
+                headers={"X-FogCast-Kit-Lease": lease_token},
+                timeout=10.0,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    reboot_flag = "0" if args.no_reboot else "1"
+    up_started = time.monotonic()
+    try:
+        st, _, raw = _http_request(
+            opener,
+            f"{target}/v1/boot/upload?reboot={reboot_flag}",
+            token,
+            method="POST",
+            body=payload,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-FES-SHA256": digest,
+                "X-FES-Reboot": reboot_flag,
+                "X-FogCast-Kit-Lease": lease_token,
+            },
+            timeout=args.upload_timeout,
+        )
+    except Exception:
+        _release_lease()
+        raise
+    _stop_renew()
     upload_s = time.monotonic() - up_started
     if st != 200:
+        _release_lease()
         raise RuntimeError(f"POST /v1/boot/upload failed HTTP {st}: {raw.decode(errors='replace')[:400]}")
 
     res = json.loads(raw)
     if not res.get("verified") or res.get("sha256") != digest or int(res.get("bytes", -1)) != len(payload):
+        _release_lease()
         raise RuntimeError(f"upload verification mismatch: {res}")
+    if args.no_reboot:
+        _release_lease()
 
     out: dict = {
         "artifact": str(artifact),
@@ -410,7 +489,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--build", action="store_true", help="Build DE25 u-boot.itb before uploading")
     ap.add_argument("--output", default=str(ROOT / "out/tamago-deploy"), help="Build output dir for --build")
     ap.add_argument("--hostname", default="de25-tamago", help="DHCP hostname for --build")
-    ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building")
+    ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building (includes PR shell and shared SD)")
     ap.add_argument(
         "--usb-input",
         choices=("uart-only", "boot-keyboard", "gamepad", "multi"),

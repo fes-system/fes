@@ -16,10 +16,11 @@ DIRECTORY = "c64"
 CORE_ID = "fes.c64"
 COMPONENT = "fes_de25_c64_standard"
 SDC = BOARD + "c64/c64-clocks.sdc"
-MODELS = {"pal": None, "nativepal": "FES_DE25_NATIVE_C64"}
+MODELS = {"pal": None}
 # The exact image the upload endpoint takes: BASIC, KERNAL, character and
 # 1541 ROMs in c64_rom's order.
-FIRMWARE_BYTES = {model: 36864 for model in MODELS}
+FIRMWARE_BYTES = {"pal": 36864}
+WINDOW = True
 # Synthesis choices in unchanged DE10 sources that the signoff lint refuses.
 # The SID keeps state through a warm reset (the oscillators' phase, as reSID
 # does), so its reset is also a hold; mapped onto register clock enables, its
@@ -46,51 +47,23 @@ WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v"
 COMMON_FILES = ("derive.py", "build.py")
 
 
-def is_native_model(model=None):
-    return model == "nativepal"
-
-
-def has_window(model=None):
-    return not is_native_model(model)
-
-
-def minimal_scanout(model=None):
-    return not is_native_model(model)
-
-
-def sdc(model=None):
-    return BOARD + "c64/" + ("c64-native-clocks.sdc" if is_native_model(model) else "c64-clocks.sdc")
-
-
-def sources(model=None):
-    base = (
-        {BOARD + "c64/" + name for name in COMMON_FILES} |
-        {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
-        {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_vic.v", "c64_ram.v",
-                                                 "c64_color_ram.v", "c64_d64_medium.sv")} |
-        {BOARD + "ramtest/sdram.v"} |
-        {CPU + name for name in CPU_FILES}
-    )
-    if is_native_model(model):
-        return base | {
-            BOARD + "c64/" + name
-            for name in ("fes_de25_c64_native.v", "fes_de25_c64_native_hw.tcl",
-                         "c64-native-clocks.sdc", "fes_de25_c64_picker.v")
-        } | {CORE + "c64_frame_store.sv", BOARD + "spectrum/derive.py", NATIVE_HEADER}
-    return base | {
-        BOARD + "c64/" + name
-        for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl",
-                     "c64-clocks.sdc", "signoff_bases.py")
-    } | {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} | {
-        BOARD + "pc386/fes_de25_hps_window_control.v",
-        BOARD + "pc386/generated/fes_de25_hps_window.vh",
+SOURCES = (
+    {BOARD + "c64/" + name for name in COMMON_FILES} |
+    {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
+    {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_vic.v", "c64_ram.v",
+                                             "c64_color_ram.v", "c64_d64_medium.sv")} |
+    {BOARD + "ramtest/sdram.v"} |
+    {CPU + name for name in CPU_FILES} |
+    {BOARD + "c64/" + name
+     for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl",
+                  "c64-clocks.sdc", "signoff_bases.py")} |
+    {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
+    {
+        BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+        BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
         COMMON + "rtl/fes_hps_ddr_guard.v",
     }
-
-
-NATIVE_HEADER = "sources/misteross/prototypes/de25_board_control/generated/fes_de25_computer.vh"
-NATIVE_SOURCES = {BOARD + "spectrum/derive.py", BOARD + "c64/fes_de25_c64_picker.v", NATIVE_HEADER}
-SOURCES = sources("pal")
+)
 
 
 def load(path, name):
@@ -103,21 +76,17 @@ def load(path, name):
 board = load(HERE.parent / "machine/board.py", "de25_c64_machine_board")
 
 
-def component_files(sources, *, native=False):
+def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "c64/derive.py", "c64_selected_derive")
     files, derived = {}, {}
-    if native:
-        files["fes_de25_c64_standard.v"] = sources[BOARD + "c64/fes_de25_c64_native.v"]
-        files["fes_de25_c64_standard_hw.tcl"] = sources[BOARD + "c64/fes_de25_c64_native_hw.tcl"]
-    else:
-        for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl"):
-            files[name] = sources[BOARD + "c64/" + name]
-        for name in WINDOW_SHARED_FILES:
-            files[name] = sources[BOARD + "shared-rtl/" + name]
-        files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
-        files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
-        files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
+    for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl"):
+        files[name] = sources[BOARD + "c64/" + name]
+    for name in WINDOW_SHARED_FILES:
+        files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     for name in SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in MACHINE_FILES:
@@ -125,49 +94,21 @@ def component_files(sources, *, native=False):
     for name in CPU_FILES:
         files[name] = sources[CPU + name]
     files["c64_machine_de25.sv"], derived["c64_machine_de25.sv"] = derive.retarget_machine(
-        sources[CORE + "c64_machine.sv"], native=native)
+        sources[CORE + "c64_machine.sv"])
     for name in derive.RAM_FILES:
         target = name.replace(".v", "_de25.v")
         files[target], derived[target] = derive.retarget_ram(name, sources[CORE + name])
     files["c64_d64_medium_de25.sv"], derived["c64_d64_medium_de25.sv"] = derive.retarget_medium(
         sources[CORE + "c64_d64_medium.sv"])
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
-    if native:
-        files["c64_vic.v"] = sources[CORE + "c64_vic.v"]
-        files["c64_frame_store_de25.sv"], derived["c64_frame_store_de25.sv"] = derive.retarget_frame_store(
-            sources[CORE + "c64_frame_store.sv"], native=True)
-    else:
-        files["c64_vic_de25.v"], derived["c64_vic_de25.v"] = derive.retarget_vic(sources[CORE + "c64_vic.v"])
+    files["c64_vic_de25.v"], derived["c64_vic_de25.v"] = derive.retarget_vic(sources[CORE + "c64_vic.v"])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
-    if native:
-        spectrum = board.module(sources, BOARD + "spectrum/derive.py", "c64_native_fetch_transport")
-        transport, record = spectrum.transport(sources[BOARD + "zx81-hps/fes_de25_computer.v"], native=True)
-        name = "fes_de25_computer_transport.v"
-        files[name] = transport.replace(b"FES_DE25_NATIVE_SPECTRUM48", b"FES_DE25_NATIVE_C64")
-        derived[name] = dict(record, derived_sha256=derive.sha(files[name]))
-        files["cpu6502.v"], derived["cpu6502.v"] = derive.retarget_cpu(sources[CPU + "cpu6502.v"])
-        header = "generated/fes_native_de25_computer.vh"
-        files[header] = sources[NATIVE_HEADER]
-        tcl = "fes_de25_c64_standard_hw.tcl"
-        files[tcl] += b"\nadd_fileset_file generated/fes_native_de25_computer.vh VERILOG_INCLUDE PATH generated/fes_native_de25_computer.vh\n"
-        name = "fes_de25_c64_picker.v"
-        files[name] = sources[BOARD + "c64/" + name]
-        files[tcl] += b"add_fileset_file fes_de25_c64_picker.v SYSTEM_VERILOG PATH fes_de25_c64_picker.v\n"
     return files, derived
 
 
 def project_files(sources):
     return {}
-
-
-def native_controls(build_id, payload_sha256):
-    """Reuse the fixed native aperture inventory, with the C64 ROM size."""
-    import json
-    spectrum = load(HERE.parent / "spectrum/build.py", "c64_native_control_map")
-    fields = json.loads(spectrum.native_controls(build_id, payload_sha256))
-    fields.update(scope="de25-native-c64-controls-v1", firmware_bytes=FIRMWARE_BYTES["nativepal"])
-    return (json.dumps(fields, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 if __name__ == "__main__":

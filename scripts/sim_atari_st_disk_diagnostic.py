@@ -36,7 +36,7 @@ RTL = [CORE + "sim/st_memory_sim_top.sv"] + [CORE + "rtl/" + name + ".sv" for na
     "st_system", "st_cpu", "st_machine", "st_memory", "st_video_adapter", "st_video",
     "st_io", "st_mfp", "st_acia", "st_ikbd", "st_ym2149", "st_floppy", "st_floppy_writer")]
 RTL += ["cores/fes-ramtest/rtl/sdram_addon_port.v", "cores/fes-common/rtl/fes_video_part_direct.v",
-        "cores/fes-common/rtl/fes_video_part_scanlines.v", "cores/fes-zx81/expansions/zonx_ay.v"]
+        "cores/fes-common/rtl/fes_video_part_scanlines.v", "cores/fes-common/rtl/ay/zonx_ay.v"]
 RTL += [CPU + name for name in ("fx68k.sv", "fx68kAlu.sv", "uaddrPla.sv")]
 DATA = [CPU + "microrom.mem", CPU + "nanorom.mem", "cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "sim/st_boot_disk_sim_top.sv"

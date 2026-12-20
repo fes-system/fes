@@ -23,6 +23,9 @@ const (
 	// 2 GiB for DE25 paged ATA); every other role keeps MaxCoreMediaBytes and
 	// its own contract limits.
 	MaxHardDiskMediaBytes  = protocol.AtaDiskPagedMaxBytes
+	// MaxCdMediaBytes bounds the cd role's imports (2048 B to 900 MiB for
+	// ATAPI CD-ROM images).
+	MaxCdMediaBytes        = protocol.AtapiCdMaxBytes
 	CoreMediaChunkBytes    = 64 << 10
 	legacyCoreMediaBytes   = 16 << 10
 	maxRemoteCassetteBytes = 16 << 10
@@ -93,13 +96,13 @@ func (r coreMediaContextReader) Read(p []byte) (int, error) {
 // ImportCoreMediaStream snapshots and hashes the exact body before reserving a
 // database writer. Memory usage is bounded by the chunk size.
 func (s *Store) ImportCoreMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
-	return s.importCoreMediaStream(ctx, size, body, MaxCoreMediaBytes, false)
+	return s.importCoreMediaStream(ctx, size, body, MaxCoreMediaBytes, false, nil)
 }
 
 // ImportRemoteCassetteStream records provenance only when the verified object
 // was newly created by the remote import. Existing bytes may be local imports.
 func (s *Store) ImportRemoteCassetteStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
-	return s.importCoreMediaStream(ctx, size, body, maxRemoteCassetteBytes, true)
+	return s.importCoreMediaStream(ctx, size, body, maxRemoteCassetteBytes, true, nil)
 }
 
 // ImportHardDiskMediaStream imports a raw hard-disk image: 1 MiB to 2 GiB in
@@ -108,10 +111,42 @@ func (s *Store) ImportHardDiskMediaStream(ctx context.Context, size int64, body 
 	if !protocol.AdmitHardDiskImportSize(size) {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
-	return s.importCoreMediaStream(ctx, size, body, MaxHardDiskMediaBytes, false)
+	return s.importCoreMediaStream(ctx, size, body, MaxHardDiskMediaBytes, false, nil)
 }
 
-func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.Reader, limit int64, remote bool) (resultMedia CoreMedia, created bool, err error) {
+// ImportCdMediaStream imports an ATAPI CD-ROM image (raw .iso or FESCD01 .cue/.bin container): 2048 bytes to 900 MiB.
+func (s *Store) ImportCdMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
+	if !protocol.AdmitAtapiCdSize(size) {
+		return CoreMedia{}, false, ErrInvalidCoreMedia
+	}
+	return s.importCoreMediaStream(ctx, size, body, MaxCdMediaBytes, false, validateCdSnapshot)
+}
+
+func validateCdSnapshot(file *os.File, size int64) error {
+	headLen := min(size, int64(protocol.FesCdHeaderBytes))
+	buf := make([]byte, headLen)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(file, buf); err != nil {
+		return ErrInvalidCoreMedia
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if len(buf) >= len(protocol.FesCdMagic) && string(buf[:len(protocol.FesCdMagic)]) == protocol.FesCdMagic {
+		if protocol.ValidateFesCdHeader(buf, size) != nil {
+			return ErrInvalidCoreMedia
+		}
+		return nil
+	}
+	if size%int64(protocol.AtapiCdSectorBytes) != 0 {
+		return ErrInvalidCoreMedia
+	}
+	return nil
+}
+
+func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.Reader, limit int64, remote bool, validate func(*os.File, int64) error) (resultMedia CoreMedia, created bool, err error) {
 	if size < 1 || size > limit || body == nil {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
@@ -139,6 +174,11 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 		return CoreMedia{}, false, err
 	}
 	media := CoreMedia{MediaID: fmt.Sprintf("%x", hash.Sum(nil)), Size: size}
+	if validate != nil {
+		if err := validate(snapshot.file, size); err != nil {
+			return CoreMedia{}, false, err
+		}
+	}
 	if _, err := snapshot.file.Seek(0, io.SeekStart); err != nil {
 		return CoreMedia{}, false, err
 	}
@@ -352,8 +392,8 @@ func validateCoreMediaSelection(role, id string) error {
 	if role == "" && id == "" {
 		return nil
 	}
-	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole) || protocol.ValidateDigest(id) != nil {
-		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk or floppy role and media digest, or both empty", ErrInvalidCoreMedia)
+	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole) || protocol.ValidateDigest(id) != nil {
+		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk, floppy or cd role and media digest, or both empty", ErrInvalidCoreMedia)
 	}
 	return nil
 }

@@ -247,6 +247,42 @@ class RealCardTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'FAT payload differs: /u-boot.itb'):
                         MEDIA.verify(root / 'pr-first.img', pr_inputs, self.vendor)
 
+    def test_boot_splash_disk_assembly_verification_and_tamper_guards(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            root = Path(temporary)
+            splash = root / 'splash.rbf'
+            splash.write_bytes(b'fixture de25 hps-first splash core rbf')
+            splash_inputs = replace(self.inputs, boot_splash=splash)
+            first = MEDIA.assemble(root / 'splash-first.img', splash_inputs, self.vendor)
+            second = MEDIA.assemble(root / 'splash-second.img', splash_inputs, self.vendor)
+            self.assertEqual(first, second)
+            self.assertEqual(first['boot_splash_sha256'], MEDIA.boot.digest(splash))
+            self.assertEqual(first['boot_script_sha256'],
+                             hashlib.sha256(MEDIA.boot_script.build_fit()).hexdigest())
+            self.assertTrue(first['boot_contract']['boot_script']['boot_splash']['enabled'])
+            self.assertIn('/splash.rbf', first['paths'])
+
+            device = str(root / 'splash-first.img') + '@@1048576'
+            extracted_splash = root / 'extracted-splash.rbf'
+            extracted_script = root / 'extracted-boot.scr.uimg'
+            MEDIA.media.run('mcopy', '-i', device, '::/splash.rbf', extracted_splash)
+            MEDIA.media.run('mcopy', '-i', device, '::/boot.scr.uimg', extracted_script)
+            self.assertEqual(extracted_splash.read_bytes(), splash.read_bytes())
+            self.assertEqual(extracted_script.read_bytes(), MEDIA.boot_script.build_fit())
+
+            # Tampering /splash.rbf on FAT must fail verify().
+            tampered_splash = root / 'tampered.rbf'
+            tampered_splash.write_bytes(b'tampered splash payload')
+            MEDIA.media.run('mcopy', '-o', '-i', device, tampered_splash, '::/splash.rbf')
+            with self.assertRaisesRegex(ValueError, 'FAT payload differs: /splash.rbf'):
+                MEDIA.verify(root / 'splash-first.img', splash_inputs, self.vendor)
+
+            # Restoring splash.rbf and reverting boot.scr.uimg to stock must fail verify().
+            MEDIA.media.run('mcopy', '-o', '-i', device, splash, '::/splash.rbf')
+            MEDIA.media.run('mcopy', '-o', '-i', device, self.boot / 'boot.scr.uimg', '::/boot.scr.uimg')
+            with self.assertRaisesRegex(ValueError, 'FAT payload differs: /boot.scr.uimg'):
+                MEDIA.verify(root / 'splash-first.img', splash_inputs, self.vendor)
+
     def test_existing_file_is_preserved_and_no_payload_can_select_another_board(self):
         with tempfile.TemporaryDirectory(dir=self.root) as temporary:
             root = Path(temporary);image = root / 'card.img';image.write_bytes(b'preserve')

@@ -11,6 +11,7 @@ from boards.de25nano.pc386.derive import retarget_window_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 PC386 = ROOT / 'boards/de25nano/pc386'
+SHARED_RTL = ROOT / 'boards/de25nano/shared-rtl'
 COMMON = ROOT / 'cores/fes-common'
 
 
@@ -24,7 +25,7 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
                 derived.write_bytes(retarget_window_guard(source.read_bytes())[0])
                 extra = (*extra, derived)
             subprocess.run(['verilator', '--cc', '--exe', '--build', '-O2', '-Wno-fatal', '--top-module', top,
-                            f'-I{PC386}', f'-I{COMMON / "generated"}', '--Mdir', work, str(PC386 / rtl),
+                            f'-I{PC386}', f'-I{SHARED_RTL}', f'-I{COMMON / "generated"}', '--Mdir', work, str(PC386 / rtl),
                             *map(str, extra), str(PC386 / bench)],
                            check=True, capture_output=True, text=True)
             for seed in seeds:
@@ -43,14 +44,17 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
                                seeds=('1', '2', '3'))
 
     def test_486dx_production_cache_capacity(self):
-        self.run_bench('fes_i486dx_read_cache', 'i486dx/fes_i486dx_read_cache.sv',
-                       'i486dx/sim/read_cache_tb.cpp',
-                       ('-GINDEX_BITS=13', '-GMAX_BURST=2', "-GBANK_HIGH_INDEX=1'b1", '-CFLAGS',
-                        '-DREAD_CACHE_INDEX_BITS=13 -DREAD_CACHE_MAX_BURST=2'),
-                       seeds=('1', '2', '3'))
+        for ram_mib in (16, 32):
+            with self.subTest(ram_mib=ram_mib):
+                self.run_bench('fes_i486dx_read_cache', 'i486dx/fes_i486dx_read_cache.sv',
+                               'i486dx/sim/read_cache_tb.cpp',
+                               ('-GINDEX_BITS=13', '-GMAX_BURST=2', "-GBANK_HIGH_INDEX=1'b1", f'-GRAM_MIB={ram_mib}',
+                                '-CFLAGS', f'-DREAD_CACHE_INDEX_BITS=13 -DREAD_CACHE_MAX_BURST=2 -DREAD_CACHE_RAM_MIB={ram_mib}'),
+                               seeds=('1', '2', '3'))
 
     def test_control_grant_rules(self):
-        self.run_bench('fes_de25_hps_window_control', 'fes_de25_hps_window_control.v', 'window_control_tb.cpp')
+        self.run_bench('fes_de25_hps_window_control', SHARED_RTL / 'fes_de25_hps_window_control.v',
+                       SHARED_RTL / 'window_control_tb.cpp')
 
     def test_arbiter(self):
         # Write gaps, guard-style cuts, 4 KiB crossings: three seeds.

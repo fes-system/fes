@@ -18,6 +18,9 @@ type settingsStorageState struct {
 	failed    bool
 	busy      bool
 	expanding bool
+	// restart is set when the last expand made a partition the kit only
+	// uses after a restart.
+	restart bool
 	// gen discards a reply that arrives after the section was opened again.
 	gen   int
 	usage hostclient.LibraryStorage
@@ -102,16 +105,16 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 // network and the PIN that page asks for.
 func (a *App) contentPageValueLocked() string {
 	page := a.storage.page
-	address := kitWiredAddress()
+	address := kitWiredAddressFrom(a.kitWiredStatusLocked())
 	if address == "" {
 		return fmt.Sprintf("no network  ·  PIN %s", page.PIN)
 	}
 	return fmt.Sprintf("http://%s:%d  ·  PIN %s", address, page.Port, page.PIN)
 }
 
-// kitWiredAddress is the kit's IPv4 address on its wired port, or "".
-func kitWiredAddress() string {
-	_, address, ok := strings.Cut(kitWiredStatus(), "·")
+// kitWiredAddressFrom parses the kit's IPv4 address from a wired-link status string.
+func kitWiredAddressFrom(status string) string {
+	_, address, ok := strings.Cut(status, "·")
 	if !ok {
 		return ""
 	}
@@ -205,6 +208,13 @@ func (a *App) expandDataPartitionLocked() {
 		return
 	}
 	a.settingsConfirm = ""
+	a.startDataPartitionExpandLocked()
+}
+
+// startDataPartitionExpandLocked runs the expand Settings confirmed, or the
+// one first-run setup starts on its own.
+func (a *App) startDataPartitionExpandLocked() {
+	st := &a.storage
 	st.expanding = true
 	st.gen++
 	gen, client, ctx := st.gen, a.client, a.ctx
@@ -226,6 +236,7 @@ func (a *App) expandDataPartitionLocked() {
 			return
 		}
 		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
+		a.storage.restart = result.RebootRequired
 		sizeBytes := targetBytes
 		if result.Storage.DiskTotalBytes > 0 {
 			sizeBytes = uint64(result.Storage.DiskTotalBytes)

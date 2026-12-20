@@ -2,27 +2,43 @@
 
 Every MiSTer port compiles the same shell, so these bases admit the shell's
 own findings for every port: its named crossings and the upstream hps_io it
-supplies. A port's findings inside its own core (emu) are in its own table,
+supplies, and reviewed advisories for the min-scanout menu reply hold and
+constant crop control (Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
 config/port-signoff/<core_id>.toml (Deano, 11 Dec 2026). Each crossing basis
 quotes the mister-shell-clocks.sdc lines that bound its rows, as compiled
 into the project, and says what qualifies them.
 """
 import re
 
-from boards.de25nano.scanout.machine_findings import E, nodes
+from boards.de25nano.scanout.machine_findings import E, advisory, nodes
 
 TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
-SOURCES = {}
+SOURCES = {
+    'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
+        'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
+    'boards/de25nano/scanout/fes_de25_min_scanout.v':
+        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
+    'boards/de25nano/scanout/clocks_min.sdc':
+        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
+}
 TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
+MACHINE = re.escape('fes_machine_pll|machine_pll_refclk')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
-# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL
-# in each plan build.py picks: the single IOPLL, the cascade's second stage
-# (u_s2) or the HVIO IOPLL of divider modulation and reconfiguration (u_hvio).
-CORE = E + (r'emu\|pll\|(?:fes_mister_core_pll|u_s2\|fes_mister_core_pll_s2|u_hvio\|fes_mister_core_pll_hvio)'
+WINDOW = E + re.escape('window_control|')
+MIN_SCANOUT_MEM = E + re.escape('display|memory|')
+MIN_SCANOUT_SDC = (
+    'set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}',
+    'source [file join [file dirname [info script]] clocks.sdc]',
+)
+# The core's clocks are its own IOPLLs' outputs, as the shell names each PLL
+# module's IOPLL (pll, and pll2 when the core has one) in the plan build.py
+# picks: the single IOPLL, the cascade's second stage (u_s2) or the HVIO IOPLL
+# of divider modulation and reconfiguration (u_hvio).
+CORE = E + (r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_s2\|fes_mister_core_pll2?_s2|u_hvio\|fes_mister_core_pll2?_hvio)'
             r'_outclk\d+')
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
@@ -58,14 +74,62 @@ GP_REPLY = ('Core to transport: the GP reply word. fes_mister_gp_crossing.v load
             'transport has copied it: gpi takes reply_payload only when the two-stage reply_sync has seen the '
             'new toggle. The bundle is bounded to 10 ns of flight and skew, less than the two-stage delay. '
             'Its width is the bits the core drives (the SDC requires 17 to 32 registers).')
-PICTURE_SIZE = ('Pixel to transport: the picture size. fes_mister_scaler.v holds src_w/src_h while its valid is '
-                'high; fes_mister_transport.v copies them into picture_q only while the two-stage '
-                'picture_valid_sync is high. The bundle is bounded to 10 ns of flight and skew.')
-PUBLISH = ('Core to pixel: the scaler\'s publish toggle into its three-stage pub_sync synchroniser, the '
-           'first stage\'s D pin a false path. The design assistant asks for a skew bound on a one-bit toggle.')
-DISPLAY_REPLY = ('Pixel to transport: the session display\'s reply word, held by the display behind its '
-                 'response toggle and copied once the two-stage response_sync has seen it (a CE-type bus). '
-                 'The bundle is bounded to 10 ns of flight and skew.')
+GP_REQUEST = ('Transport to core: the GP request word. fes_mister_gp_crossing.v loads request_payload only while '
+              'request_toggle equals its synchronised echo, flips the toggle, and holds the word until the core '
+              'has copied it: core_gpo takes request_payload only when the two-stage request_sync has seen the '
+              'new toggle (request_seen differs from it). Quartus reports this as a CE-type transfer under '
+              'request_seen and lists its skew and delays as unconstrained, but the held bundle\'s own '
+              'set_net_delay, set_data_delay, set_max_skew and set_max_delay of 10 ns cover every '
+              'request_payload to core_gpo path, which is less than the two-stage delay. Some fits report it '
+              '(a GBA fit on 19 Dec 2026, 21 bits wide) and others do not.')
+PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v holds pic_w_r/pic_h_r '
+                'steady while pic_valid_r is high; fes_mister_transport.v copies them into picture_q '
+                'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
+                'of flight and skew.')
+CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_bank, desc_y, desc_w, '
+                'desc_h, desc_beats). fes_mister_capture.v loads desc_* after any M20K write settles and '
+                'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
+                'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
+                'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
+AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_left, core_right). '
+                'fes_de25_mister_shell.v loads core_* in io_clk only while audio_toggle equals '
+                'its synchronised echo audio_ack_sync[1] and flips audio_toggle afterward, holding '
+                'all 33 bits until machine_clk copies them into signed_q/left_q/right_q after '
+                'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
+                'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
+                'arrives 3-5 ns after CLOCK1_50.')
+WINDOW_BASE = ('Peripheral to machine: the grant base. fes_de25_hps_window_control.v writes base_lo only '
+               'while granted is clear, so base_lo is settled long before granted crosses granted_sync '
+               'and base_machine copies it. Bounded to 10 ns of flight and skew.')
+WINDOW_FAULT = ('Machine to peripheral: the held fault record. fes_de25_hps_window_control.v launches '
+                'fault_launch alongside fault_request until fault_ack returns. Bounded to 10 ns of '
+                'flight and skew.')
+MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
+                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
+                    'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
+                    'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
+                    'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
+MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: arm_crop_sys is captured only on '
+                    'the clk_sys frame-arm edge that flips frame_arm_toggle_sys, held steady across the '
+                    'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
+                    'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
+                    'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_CROP_SINGLE_PATH = (MIN_SCANOUT_CROP + ' When the fitter leaves arm_crop_sys unduplicated, '
+                                'Quartus Pro 26.3 ignores set_max_skew on its one path (Warning 332182) and '
+                                'reports the crossing under CDC-50002, not CDC-50102; the net, data and max '
+                                'delay bounds still hold it. One rule or the other carries it (#622).')
+MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
+                     'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
+                     'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
+                     'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
+                     'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 CALC_INPUTS = ('Core and output raster to clk_100 (the shell\'s clk_sys): hps_io video_calc samples the core\'s '
                'vs/hs/de and the output vsync into vs_sync, hs_sync, de_sync and vs_hdmi_sync, each the first '
                'stage of a two-register synchroniser, only its D pin asynchronous (Deano, 11 Dec 2026). Upstream '
@@ -76,32 +140,156 @@ CALC_WORDS = ('clk_100 to the core\'s clock: video_calc\'s measurement words, re
 GP_HOLD = ('The GP bundles\' hold is checked one receiving edge earlier: each capture is enabled only after '
            'the toggle\'s two-stage synchroniser (Deano, 11 Dec 2026). Their setup is bounded by set_max_delay, '
            'which overrides a setup multicycle, so none is set.')
+CAPTURE_HOLD = ('The line descriptor bundle\'s hold is checked one receiving edge earlier: fes_mister_capture.v '
+                'captures rd_* only after the two-stage rd_toggle_sync synchroniser, while desc_* stays held '
+                'until rd_ack returns. A core IOPLL behind CLOCK1_50 moves its edges later, so hold is '
+                'checked one CLOCK1_50 edge earlier; setup is bounded by set_max_delay.')
+AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge earlier: fes_de25_mister_shell.v '
+              'captures {left_q, right_q, signed_q} only after the two-stage audio_toggle_sync synchroniser, '
+              'while {core_left, core_right, core_signed} stays held until audio_seen echoes back. A core '
+              'IOPLL behind CLOCK1_50 moves its edges later, so hold is checked one CLOCK1_50 edge '
+              'earlier; setup is bounded by set_max_delay.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
-                'asynchronous clear, the scaler\'s synchronous clear and, through its logic, clock enables. '
+                'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
+DDRAM_POINTER_HOLD = ('The DDRAM FIFOs\' Gray-coded pointers (fes_mister_ddram.v cmd_fifo, wdata_fifo, rdata_fifo: '
+                      'wgray and rgray into their *_sync0 first stages) cross as bundles bounded by set_max_skew 5 ns '
+                      'and a 10 ns net, data and max delay, as the shell\'s other held bundles. Hold is checked one '
+                      'receiving edge earlier: a pointer taken an edge early is one more whole cycle of lag, which the '
+                      'Gray rule allows, and a core IOPLL behind CLOCK1_50 moves its edges later. A core that ties '
+                      'DDRAM_* off has none of these rows; one that drives them has all six, as '
+                      'mister-shell-clocks.sdc requires of each pointer\'s endpoints.')
+MENU_REPLY_HOLD = (
+    'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
+    'fes_menu_control.response_data is a deliberate hold, written in the same cycle as response_valid '
+    'and sampled by fes_display_cdc into returned_payload. In this shell both sides of that CDC are '
+    'clk_sys. The reviewed row is this one register, 16 bits, recommended adjustment -1, with 9.219 ns '
+    'of minimum average slack. Removing the register would change every session display. Area is bounded '
+    'by the fit\'s resource report, not by this rule.')
+MENU_REPLY_PIPELINE = advisory(
+    'FLP-40006', 'min-scanout-menu-reply-hold', 0,
+    E + re.escape('display|control|response_data') + COPY, MENU_REPLY_HOLD)
+MENU_REPLY_PIPELINE['match'][1] = '-1'
+MENU_REPLY_PIPELINE['match'][3] = '16'
 
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
-    crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('scaler|src_w[*]'), reg('scaler|src_h[*]')),
-             reg('transport|picture_q[*]'), (PIXEL, SYS), 24, BUNDLE_SDC, PICTURE_SIZE),
+    # One row or none: which fits report it varies (GP_REQUEST).
+    {**crossing('CDC-50003', 'gp-request', reg('gp_crossing|request_payload[*]'), reg('gp_crossing|core_gpo[*]'),
+                (SYS, CORE), 1, BUNDLE_SDC, GP_REQUEST), 'minimum': 0},
+    crossing('CDC-50001', 'capture-desc',
+             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
+                                        reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),
+                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]')),
+             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
+                                        reg('capture|rd_y[*]'), reg('capture|rd_w[*]'),
+                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]')),
+             (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
+    crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
+             reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
+    crossing('CDC-50001', 'audio-sample',
+             '(?:%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]')),
+             '(?:%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]')),
+             (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
+    crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
+             WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
+    crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
+             WINDOW + r'machine_fault\[\d+\]', (MACHINE, SYS), None, BUNDLE_SDC, WINDOW_FAULT),
     crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync' + COPY,
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-output-vsync', reg('display|compositor|video[*]'), CALC + 'vs_hdmi_sync' + COPY,
+    crossing('CDC-50001', 'video-calc-output-vsync', MIN_SCANOUT_MEM + 'video_vs' + COPY, CALC + 'vs_hdmi_sync' + COPY,
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
              CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
-    crossing('CDC-50002', 'picture-publish', reg('scaler|pub_toggle'), reg('scaler|pub_sync[*]'),
-             (CORE, PIXEL), 1, FIRST_STAGE_SDC, PUBLISH),
-    {'rule': 'CDC-50102', 'name': 'display-reply', 'count': 2, 'sdc': BUNDLE_SDC, 'qualifier': DISPLAY_REPLY,
-     'match': {0: nodes(reg('display|crossing|returned_payload[*]')),
-               1: nodes('(?:%s|%s)' % (reg('display|crossing|response_data[*]'), reg('display|crossing|response_error'))),
-               2: PIXEL, 3: SYS, 5: re.escape('CE-Type CDC Bus')}},
+    # The fitter reports these two status crossings in some fits and treats them as
+    # synchronised in others (an NES fit on 16 Dec 2026 reported neither); each is
+    # reviewed for 0 or 1 rows, and its constraint is required either way (Deano, 16 Dec 2026).
+    {**crossing('CDC-50001', 'min-scanout-frame-started-ok', MIN_SCANOUT_MEM + 'frame_started_ok_pix',
+                MIN_SCANOUT_MEM + 'frame_started_ok_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
+                MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
+    {**crossing('CDC-50001', 'min-scanout-frame-underflow', MIN_SCANOUT_MEM + 'frame_underflow_pix',
+                MIN_SCANOUT_MEM + 'frame_underflow_cap', (PIXEL, SYS), 1, MIN_SCANOUT_SDC,
+                MIN_SCANOUT_FRAME_STATUS), 'minimum': 0},
+    {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'wr_gray_sync0\[\*\]'),
+               2: SYS, 3: PIXEL, 4: '2'}},
+    {'rule': 'CDC-50008', 'name': 'min-scanout-rd-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
+               2: PIXEL, 3: SYS, 4: '2'}},
+    # Quartus Pro reports the crop crossing under CDC-50102 or, in a fit that leaves arm_crop_sys
+    # unduplicated, under CDC-50002; each basis admits 0..1 rows (#622, as #614 for CDC-50001).
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_CROP,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: SYS, 3: PIXEL}},
+    {'rule': 'CDC-50002', 'name': 'min-scanout-arm-crop-single-path', 'count': 1, 'minimum': 0,
+     'sdc': MIN_SCANOUT_SDC, 'qualifier': MIN_SCANOUT_CROP_SINGLE_PATH,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: SYS, 3: PIXEL, 4: re.escape('Asynchronous transfer')}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_h_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-lane', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_lane_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_lane_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-v', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_v_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_v_cap\[\*\]'),
+               2: PIXEL, 3: SYS}},
     {'rule': 'TMC-20019', 'name': 'gp-hold-multicycle', 'count': 2,
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': GP_HOLD,
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': 1, 'sdc': (), 'qualifier': RESET_FANOUT,
+    {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'capture-desc-max-delay-no-min', 'count': 1,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
+               + r'desc_eof .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'audio-sample-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
+               + r'core_signed .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'audio-sample-max-delay-no-min', 'count': 1,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
+               + r'core_signed .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'ddram-pointer-hold-multicycle', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_multicycle_path -hold -end 1 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'ddram-pointer-max-delay-no-min', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_max_delay 10.000 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
+    advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
+        r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
+        + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
+        'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
+    MENU_REPLY_PIPELINE,
 )

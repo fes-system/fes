@@ -3,15 +3,19 @@ package nativefabric
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -44,13 +48,18 @@ type programPlay struct {
 // normal package-admission profile. The service still preflights every load.
 // No filesystem access is needed to read the cached catalog while SD is held.
 type ProgramBackend struct {
-	operation     sync.Mutex
-	viewMu        sync.RWMutex
-	wire          map[string]any
-	service       *ProgramService
-	entries       []ProgramEntry
-	session       ProgramSession
-	play          programPlay
+	operation       sync.Mutex
+	pollMu          sync.Mutex
+	pollDone        chan struct{}
+	pollWaiters     int
+	viewMu          sync.RWMutex
+	wire            map[string]any
+	service         *ProgramService
+	entries         []ProgramEntry
+	recents         []string
+	librarySettings hostclient.LibrarySettings
+	session         ProgramSession
+	play            programPlay
 	romLink       *hostclient.SessionROMLink
 	keyboard      *programKeyboard
 	inputAttached bool
@@ -62,6 +71,9 @@ type ProgramBackend struct {
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
 	storage       ProgramStorageHandler
+	contentPage   ProgramContentPageProvider
+	gameCovers    map[string]string
+	artwork       map[string]ProgramArtworkAsset
 	pendingMu     sync.Mutex
 	pendingLaunch *pendingMenuLaunch
 }
@@ -88,7 +100,10 @@ func NewProgramBackend(service *ProgramService, entries []ProgramEntry) (*Progra
 	if service == nil || service.state == nil || len(entries) > MaxProgramEntries {
 		return nil, errors.New("native program backend: ready service and bounded catalog required")
 	}
-	b := &ProgramBackend{service: service}
+	b := &ProgramBackend{
+		service:         service,
+		librarySettings: defaultProgramLibrarySettings(),
+	}
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		if !validProgramEntry(entry) || seen[entry.ID] {
@@ -119,6 +134,83 @@ func programResponse(r *http.Request, status int, value any) (*http.Response, er
 }
 func programError(r *http.Request, status int, code, message string) (*http.Response, error) {
 	return programResponse(r, status, map[string]any{"error": map[string]any{"code": code, "message": message}})
+}
+
+func httpBusyOrLockError(r *http.Request, err error) (*http.Response, error) {
+	if errors.Is(err, ErrProgramBusy) {
+		return programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+	}
+	return nil, err
+}
+
+func (b *ProgramBackend) tryLockPoll() (func(), bool) {
+	b.pollMu.Lock()
+	if b.pollWaiters > 0 || !b.operation.TryLock() {
+		waiters := b.pollWaiters > 0
+		b.pollMu.Unlock()
+		if waiters {
+			runtime.Gosched()
+		}
+		return nil, false
+	}
+	done := make(chan struct{})
+	b.pollDone = done
+	b.pollMu.Unlock()
+	return func() {
+		b.pollMu.Lock()
+		b.pollDone = nil
+		b.operation.Unlock()
+		waiters := b.pollWaiters > 0
+		b.pollMu.Unlock()
+		close(done)
+		if waiters {
+			runtime.Gosched()
+		}
+	}, true
+}
+
+func (b *ProgramBackend) lockOperation(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waiting := false
+	defer func() {
+		if waiting {
+			b.pollMu.Lock()
+			b.pollWaiters--
+			b.pollMu.Unlock()
+		}
+	}()
+	for {
+		b.pollMu.Lock()
+		if b.operation.TryLock() {
+			if waiting {
+				b.pollWaiters--
+				waiting = false
+			}
+			b.pollMu.Unlock()
+			return nil
+		}
+		done := b.pollDone
+		if done == nil {
+			if waiting {
+				b.pollWaiters--
+				waiting = false
+			}
+			b.pollMu.Unlock()
+			return ErrProgramBusy
+		}
+		if !waiting {
+			b.pollWaiters++
+			waiting = true
+		}
+		b.pollMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
 }
 func (b *ProgramBackend) snapshot() map[string]any {
 	v := b.service.Status()
@@ -157,6 +249,31 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
 	}
+	if v.State == ProgramReady {
+		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			pkg := &hostclient.SessionCorePackage{
+				CoreID:     desc.Core.ID,
+				PackageID:  pkgID,
+				Generation: gen,
+				ABI:        hostclient.SessionCoreABI{ID: desc.ABI.ID, Major: uint16(desc.ABI.Major), Minor: uint16(desc.ABI.Minor)},
+			}
+			hasCapture := prshell.DescriptorHasRawCapture(desc)
+			for _, it := range desc.Interfaces {
+				if it.ID == "fes.video.session-display" && !hasCapture {
+					continue
+				}
+				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
+					ID:    it.ID,
+					Major: uint16(it.Major),
+					Minor: uint16(it.Minor),
+				})
+			}
+			wire["state"] = "active"
+			wire["system"] = desc.Core.System
+			wire["media"] = "active"
+			wire["core_package"] = pkg
+		}
+	}
 	return wire
 }
 
@@ -170,8 +287,18 @@ func (b *ProgramBackend) publish() {
 }
 func (b *ProgramBackend) cached() map[string]any {
 	b.viewMu.RLock()
-	defer b.viewMu.RUnlock()
-	return b.wire
+	wire := b.wire
+	b.viewMu.RUnlock()
+	if wire == nil || wire["state"] == "idle" {
+		if _, _, _, _, ok := b.service.prShellCoreStatus(); ok {
+			return b.snapshot()
+		}
+	} else if wire["core_package"] != nil && b.service.Status().State == ProgramReady {
+		if _, _, _, _, ok := b.service.prShellCoreStatus(); !ok {
+			return b.snapshot()
+		}
+	}
+	return wire
 }
 
 // RoundTrip accepts catalog IDs only. Paths, package identities and generations
@@ -204,17 +331,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "/api/v1/session":
 			return programResponse(r, 200, b.cached())
 		case "/api/v1/games":
-			b.viewMu.RLock()
-			games := make([]hostclient.Game, 0, len(b.entries))
-			for _, e := range b.entries {
-				sys := e.System
-				if sys == "" {
-					sys = "native"
-				}
-				games = append(games, hostclient.Game{ID: e.ID, Title: e.Title, System: sys, Execution: "fpga_native", State: "available", RootOnline: true, Launchable: true})
-			}
-			b.viewMu.RUnlock()
-			return programResponse(r, 200, map[string]any{"games": games})
+			return b.handleGamesList(r)
+		case "/api/v1/games/window":
+			return b.handleGamesWindow(r)
 		case "/api/v1/platforms":
 			b.viewMu.RLock()
 			counts := map[string]int{}
@@ -249,10 +368,33 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programResponse(r, 200, map[string]any{"preferences": []any{}})
 		case "/api/v1/library/facets":
 			return programResponse(r, 200, map[string]any{"genres": []any{}, "years": []any{}})
+		case "/api/v1/library/releases":
+			return b.handleGameReleases(r)
+		case "/api/v1/library/hardware":
+			return b.handleHardware(r)
+		case "/api/v1/library/settings":
+			return b.handleLibrarySettings(r)
+		case "/api/v1/kit/local-cores":
+			return b.handleKitLocalCores(r)
+		}
+		if strings.HasPrefix(path, "/api/v1/presentation/games/") {
+			return b.handlePresentationGame(r)
+		}
+		if strings.HasPrefix(path, "/api/v1/presentation/artwork/") {
+			return b.handlePresentationArtwork(r)
+		}
+		if strings.HasPrefix(path, "/api/v1/games/") {
+			return b.handleGameByID(r)
 		}
 	}
-	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi") {
+	if (r.Method == http.MethodPatch || r.Method == http.MethodPut) && path == "/api/v1/library/settings" {
+		return b.handleLibrarySettings(r)
+	}
+	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi" && path != "/api/v1/session/display") {
 		return programError(r, 404, "UNSUPPORTED", "native operation unavailable")
+	}
+	if path == "/api/v1/session/display" {
+		return b.handleSessionDisplay(r)
 	}
 	if path == "/api/v1/session/cpu-hdmi" {
 		var data []byte
@@ -280,6 +422,12 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if !valid || binding.Stream {
 			return programError(r, 400, string(protocol.CodeBadRequest), protocol.CpuHdmiRequestError().Message)
 		}
+		if req.Action != "status" {
+			if err := b.lockOperation(r.Context()); err != nil {
+				return httpBusyOrLockError(r, err)
+			}
+			defer b.operation.Unlock()
+		}
 		status, apiErr := b.service.CpuHdmi(r.Context(), req, binding)
 		if apiErr != nil {
 			code := 503
@@ -293,8 +441,8 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return programResponse(r, 200, status)
 	}
-	if !b.operation.TryLock() {
-		return programError(r, 409, "BUSY", "another native operation is active")
+	if err := b.lockOperation(r.Context()); err != nil {
+		return httpBusyOrLockError(r, err)
 	}
 	defer b.operation.Unlock()
 	defer b.publish()
@@ -341,12 +489,15 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
 		var selected *ProgramEntry
+		b.viewMu.RLock()
 		for i := range b.entries {
 			if b.entries[i].ID == body.Game {
-				selected = &b.entries[i]
+				copyEntry := b.entries[i]
+				selected = &copyEntry
 				break
 			}
 		}
+		b.viewMu.RUnlock()
 		if selected == nil {
 			return programError(r, 404, "UNKNOWN_GAME", "catalog ID is unavailable")
 		}
@@ -369,6 +520,7 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			return programError(r, 409, "NATIVE_LAUNCH_FAILED", err.Error())
 		}
+		b.recordRecent(selected.ID)
 	} else {
 		if body.Game != "" {
 			return programError(r, 400, "INVALID_REQUEST", "stop does not select a game")
@@ -389,13 +541,59 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 				return nil
 			})
 			if err != nil {
-				return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
+				code := "NATIVE_RETURN_FAILED"
+				if b.service.Status().State == ProgramReady {
+					code = string(protocol.CodeSaveFailed)
+				}
+				return programError(r, 409, code, err.Error())
 			}
-		} else if v.State != ProgramReady {
+		} else if v.State == ProgramReady {
+			if prActive, _, _, _ := b.service.PRShellInputState(); prActive {
+				err := b.withInputPaused(r.Context(), func() error {
+					return b.service.PRShellStopToIdle(r.Context())
+				})
+				if err != nil {
+					return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
+				}
+				b.session, b.play = ProgramSession{}, programPlay{}
+				b.publish()
+			} else {
+				if err := b.service.FlushPendingPersistence(r.Context()); err != nil {
+					return programError(r, 409, string(protocol.CodeSaveFailed), err.Error())
+				}
+				b.session, b.play = ProgramSession{}, programPlay{}
+			}
+		} else {
 			return programError(r, 409, "NOT_READY", "native service is not ready")
 		}
 	}
 	return programResponse(r, 200, b.snapshot())
+}
+
+// StopSession stops any active core session through the same serialized path
+// used by Tenfoot so UI state and pending persistence stay consistent.
+func (b *ProgramBackend) StopSession(ctx context.Context) error {
+	if b == nil {
+		return errors.New("backend unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("stop session: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
 
 func uniqueProgramJSON(raw []byte) bool {
@@ -438,4 +636,66 @@ func uniqueProgramJSON(raw []byte) bool {
 	}
 	_, err := d.Token()
 	return err == io.EOF
+}
+
+func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, error) {
+	sessionIDs := r.Header.Values(protocol.HostSessionIDHeader)
+	contentTypes := r.Header.Values("Content-Type")
+	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+	if !valid || binding.Stream || len(sessionIDs) != 1 || strings.TrimSpace(sessionIDs[0]) == "" ||
+		len(contentTypes) != 1 || strings.ToLower(strings.TrimSpace(strings.Split(contentTypes[0], ";")[0])) != "application/json" {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var data []byte
+	var err error
+	if r.Body != nil {
+		data, err = io.ReadAll(io.LimitReader(r.Body, 129))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > 128 {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var req protocol.SessionDisplayRequest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+	display, ok := req.Display()
+	if !ok {
+		return programError(r, 400, string(protocol.CodeBadRequest), protocol.SessionDisplayRequestError().Message)
+	}
+
+	if err := b.lockOperation(r.Context()); err != nil {
+		return httpBusyOrLockError(r, err)
+	}
+	defer b.operation.Unlock()
+	defer b.publish()
+
+	v := b.service.Status()
+	_, _, _, _, prActive := b.service.prShellCoreStatus()
+	if v.State == ProgramRunning {
+		if sessionIDs[0] != b.play.ID || binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
+			return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
+		}
+	} else if !(v.State == ProgramReady && prActive) {
+		return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
+	}
+	if apiErr := b.service.SetSessionDisplay(r.Context(), display, binding); apiErr != nil {
+		code := 503
+		switch apiErr.Code {
+		case protocol.CodeBadRequest:
+			code = 400
+		case protocol.CodeBusy:
+			code = 409
+		}
+		return programError(r, code, string(apiErr.Code), apiErr.Message)
+	}
+	return programResponse(r, 200, b.snapshot())
 }

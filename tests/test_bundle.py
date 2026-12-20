@@ -137,6 +137,72 @@ class BundleTest(unittest.TestCase):
                 self.assertEqual(command[command.index("--gpu-router") + 1], "CUDA")
                 self.assertIn('options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]', command[2])
 
+    def test_de10_pc386_build_prepares_fes_at_firmware(self):
+        module = self.module()
+        recipe = module.recipe_for("fes.pc386")
+        cuda_env = {"FES_GPU_ROUTER": "CUDA", "CUDA_HOME": "/opt/cuda", "PATH": "/usr/bin"}
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "sources/misteross"
+            source.mkdir(parents=True)
+            with patch.object(module.subprocess, "run") as run_mock:
+                module._build_package(source, recipe=recipe, env=cuda_env)
+            self.assertEqual(len(run_mock.call_args_list), 2)
+            fw_cmd, build_cmd = [call.args[0] for call in run_mock.call_args_list]
+            self.assertEqual(fw_cmd, [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py",
+                                      "--rom", "--download"])
+            self.assertIn(recipe.producer_script, build_cmd)
+            self.assertIn("--gpu-router", build_cmd)
+            self.assertEqual(build_cmd[build_cmd.index("--gpu-router") + 1], "CUDA")
+
+    def test_oss_selection_and_authenticated_records_name_the_same_router(self):
+        """A producer that records its router gets the selected one in both records, not its HIP default."""
+        module = self.module()
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            scripts = source / "scripts"
+            scripts.mkdir()
+            (scripts / "__init__.py").write_text("", encoding="utf-8")
+            (scripts / "functional_execution.py").write_text(
+                "def execution_environment(home, tools):\n"
+                "    return {'HOME': str(home)}\n"
+                "def execution_inputs(paths, env, device=0):\n"
+                "    return {'toolchain': 'oss'}\n",
+                encoding="utf-8",
+            )
+            (scripts / "oss_router_fixture.py").write_text('''
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def _require_clean_source(root, **options):
+    return "https://github.com/fes-system/fes.git", "a" * 40
+
+
+def authenticate_tools(root, *, cache_root=None, gpu_router="HIP"):
+    return {"nextpnr": SimpleNamespace(path=Path("/opt/nextpnr/bin/nextpnr"), identity=f"nextpnr-{gpu_router}")}
+
+
+def create_build_record(root, repository, revision, tools, *, execution=None, identity_version=2,
+                        gpu_router="HIP"):
+    selection_only = (execution or {}).get("selection_only") is True
+    return (json.dumps({"format": 2, "repository": repository, "revision": revision, "identities": tools,
+                        "parameters": {"gpu_router": gpu_router, "selection_only": selection_only}},
+                       separators=(",", ":"), sort_keys=True) + "\\n").encode("utf-8")
+''', encoding="utf-8")
+            recipe = replace(module.recipe_for("fes.menu"), producer_script="scripts/oss_router_fixture.py",
+                             producer_module="scripts.oss_router_fixture", authenticate="authenticate_tools")
+            records = {}
+            for selection_only in (True, False):
+                with patch.object(module, "authenticate_misteross_origin"), \
+                        patch.object(module, "selected_gpu_router", return_value="CUDA"), \
+                        patch.object(module.artifact_cache, "functional_key", return_value="k"):
+                    records[selection_only] = json.loads(module.canonical_package_record(
+                        source, env={"PATH": os.environ["PATH"]}, recipe=recipe, selection_only=selection_only))
+            self.assertEqual(records[True]["parameters"], {"gpu_router": "CUDA", "selection_only": True})
+            self.assertEqual(records[False]["parameters"], {"gpu_router": "CUDA", "selection_only": False})
+            self.assertEqual(records[False]["identities"], {"nextpnr": "nextpnr-CUDA"})
+
     def test_de25_pc386_canonical_execution_uses_quartus_only_paths(self):
         module = self.module()
         with tempfile.TemporaryDirectory() as temporary:

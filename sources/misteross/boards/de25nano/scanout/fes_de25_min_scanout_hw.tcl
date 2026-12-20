@@ -16,7 +16,7 @@ add_parameter COMPLETE_FRAME_ACK BOOLEAN false
 set_parameter_property COMPLETE_FRAME_ACK HDL_PARAMETER true
 set_parameter_property COMPLETE_FRAME_ACK VISIBLE false
 
-add_parameter FIFO_ADDR_BITS INTEGER 9
+add_parameter FIFO_ADDR_BITS INTEGER 11
 set_parameter_property FIFO_ADDR_BITS HDL_PARAMETER true
 set_parameter_property FIFO_ADDR_BITS VISIBLE false
 

@@ -1,12 +1,12 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.1 bench: an upstream MiSTer emu (Template_MiSTer)
-// behind fes_de25_mister_shell. The host side is driven the way the runtime
-// drives it: the core magic, then Main-style user-I/O words over GPO/GPI with
-// the strobe/ack handshake, polling GPO_BUSY before every GPO write. Checks:
-// the transport identity, the magic, CONF_STR read back over UIO 0x14, a
-// status write over UIO 0x1E reaching the core, the 0x42 frame counter, and a
-// 720p picture of the measured native size, centred, in the right colour.
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fes.mister-shell 1.5 bench: an upstream MiSTer emu (Template_MiSTer)
+// behind fes_de25_mister_shell. The host side grants the HPS DDR capture window
+// through window_*, releases RUN, verifies the core magic, CONF_STR over UIO 0x14,
+// UIO 0x1E red-noise selection, raw FV56 (RGB565) frames + RAST beacons written
+// through win_* into HPS DDR, MENU_CONTROL(1, ...) crop toggle, UIO 0x42 frame
+// counter advance, and clean window quiesce on RUN=0.
 #include "Vfes_de25_mister_shell.h"
+#include "Vfes_de25_mister_shell___024root.h"
 #include <verilated.h>
 #include <algorithm>
 #include <cstdint>
@@ -17,9 +17,17 @@
 
 namespace {
 constexpr uint32_t kId = 0x00, kVersion = 0x04, kControl = 0x08, kGpo = 0x0c, kGpi = 0x10,
-                   kStatus = 0x14, kFault = 0x20, kPicture = 0x24;
+                   kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20, kPicture = 0x24;
 constexpr uint32_t kStrobe = 1u << 17, kUserSelect = 1u << 20, kFileSelect = 1u << 18,
                    kCoreIdStrobe = 1u << 31;
+constexpr uint32_t kWindowGrantBase = 0x80000000u;
+constexpr uint32_t kWindowGrantSpan = 0x10000000u;
+constexpr uint32_t kCaptureOffset = 0x00A00000u;
+constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
+constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
+constexpr uint32_t kCaptureStrideWords = 400u;
+constexpr uint32_t kFv56Magic = 0x36355646u;
+constexpr uint32_t kRastMagic = 0x52415354u;
 
 void check(bool ok, const std::string& message)
 {
@@ -32,88 +40,85 @@ void check(bool ok, const std::string& message)
 struct Bench {
 	Vfes_de25_mister_shell t;
 	// Edge times in picoseconds: 100 MHz system, 50 MHz CLK_50M, 74.25 MHz pixel.
-	uint64_t now = 0, next_sys = 5000, next_machine = 10000, next_pixel = 6734;
-	uint64_t sys_edges = 0;
-	// Output-frame observation.
-	unsigned h = 0, v = 0;
-	bool last_vs = false, last_hs = false;
+	uint64_t next_sys = 5000, next_machine = 10000, next_pixel = 6734;
+	uint64_t sys_edges = 0, machine_edges = 0;
 	uint64_t frames = 0;
-	unsigned min_x = 9999, max_x = 0, min_y = 9999, max_y = 0;
-	uint64_t lit = 0, wrong_colour = 0, de_count = 0, frame_de = 0;
+	bool last_vs = false;
+
+	// Simulated HPS DDR capture window backing store (6 MiB = 3 x 2 MiB slots).
+	std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0u);
+	uint32_t win_cur_addr = 0;
+	uint32_t win_rem = 0;
+	bool win_resp_next = false;
 
 	Bench()
 	{
 		t.clk_sys = t.machine_clk = t.pixel_clk = 0;
-		t.reset_n = 0;
-		t.pixel_reset_n = 0;
-		t.video_ready = 0;
-		t.stream_ready = 0;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = t.machine_reset_n = 0;
+		t.video_ready = t.stream_ready = 0;
 		t.clock_fault = 0;
 		t.computer_read = t.computer_write = 0;
 		t.computer_byteenable = 0xf;
 		t.scanout_read = t.scanout_write = 0;
+		t.scanout_byteenable = 0xf;
 		t.avm_waitrequest = 0;
 		t.avm_readdatavalid = 0;
+		t.window_read = t.window_write = 0;
+		t.window_byteenable = 0xf;
+		t.win_waitrequest = 0;
+		t.win_readdatavalid = 0;
+		t.win_writeresponsevalid = 0;
+		t.win_response = 0;
 		t.eval();
 		for (int i = 0; i < 40; ++i) sys_cycle();
-		t.reset_n = 1;
-		t.pixel_reset_n = 1;
-		t.video_ready = 1;
-		t.stream_ready = 1;
+		t.reset_n = t.pixel_reset_n = t.scanout_reset_n = t.machine_reset_n = 1;
+		t.video_ready = t.stream_ready = 1;
 		for (int i = 0; i < 40; ++i) sys_cycle();
-	}
-
-	void observe()
-	{
-		// Rising pixel edge just happened: sample the registered outputs.
-		if (t.video_de) {
-			++frame_de;
-			const unsigned rgb = t.video_rgb;
-			if (rgb) {
-				++lit;
-				if (h < min_x) min_x = h;
-				if (h > max_x) max_x = h;
-				if (v < min_y) min_y = v;
-				if (v > max_y) max_y = v;
-				if ((rgb & 0x00ffff) != 0) ++wrong_colour;  // red only
-			}
-			++h;
-		}
-		if (t.video_hs && !last_hs) {
-			if (h) ++v;
-			h = 0;
-		}
-		if (t.video_vs && !last_vs) {
-			++frames;
-			de_count = frame_de;
-			frame_de = 0;
-			v = 0;
-			h = 0;
-		}
-		last_hs = t.video_hs;
-		last_vs = t.video_vs;
-	}
-
-	void reset_observation()
-	{
-		min_x = min_y = 9999;
-		max_x = max_y = 0;
-		lit = wrong_colour = 0;
+		grant_window(kWindowGrantBase, 1u);
 	}
 
 	// Advance to the next clock edge of any clock.
 	void step()
 	{
-		uint64_t next = std::min(next_sys, std::min(next_machine, next_pixel));
-		now = next;
+		const uint64_t next = std::min(next_sys, std::min(next_machine, next_pixel));
+		if (next == next_machine) {
+			if (!t.machine_clk) {
+				t.win_writeresponsevalid = win_resp_next ? 1 : 0;
+				win_resp_next = false;
+				if (t.win_write && !t.win_waitrequest) {
+					if (win_rem == 0) {
+						win_cur_addr = t.win_address;
+						win_rem = t.win_burstcount;
+					}
+					const uint32_t offset = win_cur_addr - kWindowGrantBase;
+					check(offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes,
+					      "win_write escaped capture window: offset=" + std::to_string(offset));
+					const uint32_t word_base = (offset - kCaptureOffset) / 4u;
+					const uint32_t mask = t.win_byteenable;
+					for (unsigned lane = 0; lane < 4; ++lane) {
+						uint32_t next_word = capture_ddr[word_base + lane];
+						const uint32_t val = t.win_writedata[lane];
+						for (unsigned b = 0; b < 4; ++b) {
+							if ((mask >> (lane * 4 + b)) & 1u) {
+								const uint32_t bmask = 0xFFu << (b * 8);
+								next_word = (next_word & ~bmask) | (val & bmask);
+							}
+						}
+						capture_ddr[word_base + lane] = next_word;
+					}
+					win_cur_addr += 16u;
+					--win_rem;
+					if (win_rem == 0) win_resp_next = true;
+				}
+			}
+			t.machine_clk = !t.machine_clk;
+			next_machine += 10000;
+			if (t.machine_clk) ++machine_edges;
+		}
 		if (next == next_sys) {
 			t.clk_sys = !t.clk_sys;
 			next_sys += 5000;
 			if (t.clk_sys) ++sys_edges;
-		}
-		if (next == next_machine) {
-			t.machine_clk = !t.machine_clk;
-			next_machine += 10000;
 		}
 		bool pixel_rise = false;
 		if (next == next_pixel) {
@@ -122,7 +127,10 @@ struct Bench {
 			pixel_rise = t.pixel_clk;
 		}
 		t.eval();
-		if (pixel_rise) observe();
+		if (pixel_rise) {
+			if (t.video_vs && !last_vs) ++frames;
+			last_vs = t.video_vs;
+		}
 	}
 
 	// Run until the next rising system edge has been evaluated.
@@ -130,7 +138,6 @@ struct Bench {
 	{
 		const uint64_t start = sys_edges;
 		while (sys_edges == start) step();
-		// Leave the inputs to change while clk_sys is high.
 	}
 
 	void write(uint32_t address, uint32_t data)
@@ -151,6 +158,84 @@ struct Bench {
 		t.computer_read = 0;
 		check(t.computer_readdatavalid, "read did not complete in one clock");
 		return t.computer_readdata;
+	}
+
+	void window_write(uint32_t address, uint32_t value)
+	{
+		t.window_address = address;
+		t.window_writedata = value;
+		t.window_byteenable = 0xf;
+		t.window_write = 1;
+		t.eval();
+		for (int i = 0; i < 16; ++i) {
+			const bool accepted = !t.window_waitrequest;
+			sys_cycle();
+			if (accepted) {
+				t.window_write = 0;
+				check(t.window_writeresponsevalid && t.window_response == 0, "window write refused");
+				return;
+			}
+		}
+		check(false, "window write stalled");
+	}
+
+	uint32_t window_read(uint32_t address)
+	{
+		t.window_address = address;
+		t.window_read = 1;
+		t.eval();
+		for (int i = 0; i < 16; ++i) {
+			const bool accepted = !t.window_waitrequest;
+			sys_cycle();
+			if (accepted) {
+				t.window_read = 0;
+				check(t.window_readdatavalid && t.window_response == 0, "window read refused");
+				return t.window_readdata;
+			}
+		}
+		check(false, "window read stalled");
+		return 0;
+	}
+
+	void grant_window(uint32_t base, uint32_t generation)
+	{
+		bool ready = false;
+		for (int i = 0; i < 128; ++i) {
+			if ((window_read(0x08) & 0x06u) == 0x06u) { ready = true; break; }
+			sys_cycle();
+		}
+		check(ready, "window never reported held+drained before grant");
+		window_write(0x10, base);
+		window_write(0x14, 0);
+		window_write(0x18, kWindowGrantSpan);
+		window_write(0x1c, generation);
+		window_write(0x20, 0);
+		window_write(0x0c, 1);
+		check((window_read(0x08) & 0x09u) == 0x01u, "window grant failed");
+		check(window_read(0x24) == 0, "window reported fault on initial grant");
+		for (int i = 0; i < 16; ++i) sys_cycle();
+	}
+
+	uint32_t display_exchange(uint8_t opcode, uint8_t index, uint16_t arg, bool* error_out = nullptr)
+	{
+		const uint32_t prev_reply = read(kReply);
+		check(!(prev_reply & 0x80000000u), "display busy before command");
+		write(kDisplay, (uint32_t(opcode) << 24) | (uint32_t(index) << 16) | arg);
+		uint32_t reply = prev_reply;
+		for (int i = 0; i < 200; ++i) {
+			reply = read(kReply);
+			if (!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30))) break;
+			sys_cycle();
+		}
+		check(!(reply & 0x80000000u) && ((reply ^ prev_reply) & (1u << 30)), "display reply never arrived");
+		if (error_out) *error_out = bool(reply & (1u << 16));
+		else check(!(reply & (1u << 16)), "display command rejected");
+		return reply & 0xffffu;
+	}
+
+	uint32_t capture_word(unsigned slot, uint32_t byte_offset) const
+	{
+		return capture_ddr[(slot * kCaptureSlotBytes + byte_offset) / 4u];
 	}
 
 	void gpo(uint32_t value)
@@ -201,7 +286,7 @@ int main(int argc, char** argv)
 	Verilated::commandArgs(argc, argv);
 	Bench b;
 	check(b.read(kId) == 0x44324d53, "wrong transport identity");
-	check(b.read(kVersion) == 0x00010001, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x00010005, "wrong fes.mister-shell version");
 
 	// Release the core, then read the core magic as Main's first handshake does.
 	b.write(kControl, 1);
@@ -231,37 +316,79 @@ int main(int argc, char** argv)
 	b.exchange(kUserSelect, {0x1e, 1u << 3, 0, 0, 0, 0, 0, 0, 0});
 	check(b.read(kFault) == 0, "a transport fault was recorded");
 
-	// Let the scaler take the geometry, then watch two whole frames.
-	b.run_frames(4);
+	// Let capture measure the native geometry and commit complete FV56 frames to HPS DDR.
+	b.run_frames(5);
 	const uint32_t picture = b.read(kPicture);
 	const unsigned width = (picture >> 16) & 0xfff, height = picture & 0xfff;
 	std::cout << "native picture " << width << "x" << height << '\n';
 	check(b.read(kStatus) & 8, "PICTURE_VALID not set");
 	check(height == 240 && width >= 520 && width <= 540, "unexpected native size");
-	b.reset_observation();
-	b.run_frames(2);
-	std::cout << "output picture x " << b.min_x << ".." << b.max_x << " y " << b.min_y << ".." << b.max_y
-		  << ", " << b.lit << " lit pixels, " << b.de_count << " active per frame\n";
-	check(b.de_count == 1280u * 720u, "720p raster does not have 1280x720 active pixels");
-	check(b.min_y <= 2 && b.max_y >= 717, "picture does not fill the 720 lines (3x 240)");
-	check(b.min_x >= 155 && b.max_x <= 1124, "picture is not a centred 4:3 (960 wide)");
-	check(b.min_x <= 170 && b.max_x >= 1110, "picture is narrower than 960");
-	check(b.wrong_colour == 0, "status write did not select red noise");
-	check(b.lit > 960u * 720u / 4, "too few lit pixels for the noise picture");
 
-	// Template's "Full Screen" (status[122:121] = 1) is VIDEO_ARX = VIDEO_ARY = 0,
-	// upstream's full-screen ratio: the picture fills the 1280 columns.
-	b.exchange(kUserSelect, {0x1e, 1u << 3, 0, 0, 0, 0, 0, 0, 1u << 9});
-	b.run_frames(4);
-	b.reset_observation();
-	b.run_frames(2);
-	std::cout << "full screen x " << b.min_x << ".." << b.max_x << " y " << b.min_y << ".." << b.max_y << '\n';
-	check(b.min_x <= 2 && b.max_x >= 1277, "full screen picture does not fill the 1280 columns");
-	check(b.min_y <= 2 && b.max_y >= 717, "full screen picture does not fill the 720 lines");
-	check(b.wrong_colour == 0, "full screen lost the red noise");
+	bool found_fv56 = false;
+	uint64_t lit = 0, wrong_colour = 0;
+	for (int attempt = 0; attempt < 8 && !found_fv56; ++attempt) {
+		for (unsigned slot = 0; slot < 3 && !found_fv56; ++slot) {
+			const uint32_t seq = b.capture_word(slot, kCaptureSlotBytes - 64u);
+			const uint32_t dims = b.capture_word(slot, kCaptureSlotBytes - 60u);
+			const uint32_t fmt_seq = b.capture_word(slot, kCaptureSlotBytes - 24u);
+			const uint32_t fmt_magic = b.capture_word(slot, kCaptureSlotBytes - 20u);
+			const uint32_t rast = b.capture_word(0, kCaptureSlotBytes - 28u);
+			if (seq >= 2 && dims == ((height << 16) | width) && fmt_seq == seq &&
+			    fmt_magic == kFv56Magic && rast == kRastMagic) {
+				found_fv56 = true;
+				lit = 0;
+				wrong_colour = 0;
+				for (unsigned y = 0; y < height; ++y) {
+					const uint32_t row_base = (slot * kCaptureSlotBytes / 4u) + y * kCaptureStrideWords;
+					for (unsigned x = 0; x < width; ++x) {
+						const uint32_t w = b.capture_ddr[row_base + (x >> 1)];
+						const uint16_t px = uint16_t((x & 1u) ? (w >> 16) : (w & 0xffffu));
+						if (px) {
+							++lit;
+							if ((px & 0x07FFu) != 0) ++wrong_colour;
+						}
+					}
+				}
+			}
+		}
+		if (!found_fv56) b.run_frames(1);
+	}
+	std::cout << "FV56 capture lit=" << lit << " wrong_colour=" << wrong_colour << '\n';
+	check(found_fv56, "FV56 capture slot + RAST beacon did not commit cleanly");
+	check(wrong_colour == 0, "status write did not select red noise in FV56 pixels");
+	check(lit > uint64_t(width) * height / 4, "too few lit pixels captured in FV56");
+	check(b.window_read(0x24) == 0, "window reported fault during capture");
+
+	// Verify MENU_CONTROL(index=1) CPU-HDMI crop control lifecycle.
+	auto& root = *b.t.rootp;
+	bool err = false;
+	b.display_exchange(0x14, 1, 1, &err);
+	check(err, "cpu-hdmi accepted while display is quiesced");
+	b.display_exchange(0x13, 0, 1);  // MENU_CONFIGURE layout 1
+	b.display_exchange(0x14, 0, 1);  // MENU_CONTROL enable
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	b.display_exchange(0x14, 1, 9, &err);
+	check(err, "cpu-hdmi accepted invalid argument");
+	b.display_exchange(0x14, 1, 7);  // enable + suppress + crop_960
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__crop_960_sys == 1, "crop_960_sys did not assert");
+	b.display_exchange(0x14, 1, 0);
+	for (int i = 0; i < 8; ++i) b.sys_cycle();
+	check(root.fes_de25_mister_shell__DOT__crop_960_sys == 0, "crop_960_sys did not clear");
 
 	const auto frame1 = b.exchange(kUserSelect, {0x42});
 	check((frame1.at(0) & 0xff) != (frame0.at(0) & 0xff), "UIO 0x42 frame counter did not move");
+
+	// Quiesce via CONTROL.RUN=0 and verify the HPS window drains cleanly without faults.
+	b.write(kControl, 0);
+	bool drained = false;
+	for (int i = 0; i < 2048; ++i) {
+		if ((b.window_read(0x08) & 0x06u) == 0x06u) { drained = true; break; }
+		b.sys_cycle();
+	}
+	check(drained, "window did not report held+drained after RUN=0");
+	check(b.window_read(0x24) == 0, "window reported fault on shutdown");
+
 	std::cout << "fes.mister-shell bench: PASS\n";
 	return 0;
 }

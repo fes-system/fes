@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import socket
 import threading
 import time
 from urllib.error import HTTPError
@@ -590,6 +591,7 @@ def run_tenfoot_program(ctx):
     ctx.lock_disk()
     agent_target_id = "11111111-2222-4333-8444-555555555555"
     agent_token = secrets.token_urlsafe(32)
+    ssh_password = secrets.token_urlsafe(24)
     agent_boot = {
         "agent_port": 8080,
         "agent_target_id": agent_target_id,
@@ -599,6 +601,10 @@ def run_tenfoot_program(ctx):
         "agent_host": "fes-qemu.local",
         "agent_ota": True,
         "agent_packages": True,
+        "ssh_port": 2222,
+        "ssh_username": "fes",
+        "ssh_password": ssh_password,
+        "ssh_allow_fallback_entropy": True,
     }
     initial_mtime = ctx.prepare_disk(ctx.prepare_host(), extra_boot=agent_boot)
     initial = record["initial_preferences"].get("layout", "grid")
@@ -606,7 +612,14 @@ def run_tenfoot_program(ctx):
         raise RuntimeError("unsupported initial layout in existing disk")
     screenshots = record["screenshots"] = []
     boot_started = datetime.now(timezone.utc)
-    agent_host_port = ctx.free_tcp_port()
+    with contextlib.ExitStack() as port_holds:
+        def _reserve_port():
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.bind(("127.0.0.1", 0))
+            port_holds.enter_context(s)
+            return s.getsockname()[1]
+        agent_host_port = _reserve_port()
+        ssh_host_port = _reserve_port()
     def read_agent(path, port=agent_host_port):
         req = Request(f"http://127.0.0.1:{port}" + path,
                       headers={"Authorization": "Bearer " + agent_token})
@@ -617,17 +630,52 @@ def run_tenfoot_program(ctx):
     ota_sha = ""
     pkg_a_id = pkg_b_id = target_pkg_id = target_pkg_sha = ""
     with Guest(ctx.qemu, ctx.elf, output / "boot-1", ctx.command_record, disk=disk, display=ctx.display,
-               usb=args.input == "usb", hostfwd=f"tcp:127.0.0.1:{agent_host_port}-:8080") as guest:
+               usb=args.input == "usb",
+               hostfwd=[f"tcp:127.0.0.1:{agent_host_port}-:8080", f"tcp:127.0.0.1:{ssh_host_port}-:2222"]) as guest:
         first = ctx.ready(guest, initial)
+        guest.wait(lambda text: "FES_SSH_READY " in text, args.timeout, "SSH server ready")
         screenshots.append(guest.screenshot("initial"))
         if args.interactive:
             print(f"Agent HTTP forwarded at http://127.0.0.1:{agent_host_port}/v1/health", flush=True)
+            print(f"SSH forwarded at ssh -p {ssh_host_port} fes@127.0.0.1", flush=True)
             print(f"Screenshot: {output / screenshots[-1]['path']}", flush=True)
             guest.interactive()
             screenshots.append(guest.screenshot("final"))
         else:
             initial_slot, target_slot, ota_sha, pkg_a_id, pkg_b_id, target_pkg_id, target_pkg_sha = _exercise_tenfoot_agent(
                 ctx, guest, agent_host_port, agent_target_id, agent_token)
+            ssh_env = {
+                "GOWORK": "off",
+                "FES_LIVE_SSH_ADDR": f"127.0.0.1:{ssh_host_port}",
+                "FES_LIVE_SSH_USER": "fes",
+                "FES_LIVE_SSH_PASS": ssh_password,
+            }
+            ctx.checked("live-ssh-check",
+                        ["go", "test", "-v", "-count=1", "-timeout", "25s", "-run", "^TestLiveSSH$", "./sshd"],
+                        extra_env=ssh_env)
+            record["ssh"] = {"port": 2222, "host_port": ssh_host_port, "live_check": "passed"}
+            if args.input == "uart":
+                guest.wait(lambda text: "FES_LOCAL_SHELL_READY trigger=ctrl-]" in text, args.timeout, "local UART shell ready")
+                guest.serial.sendall(b"\x1d")
+                guest.wait(lambda text: "FES_LOCAL_SHELL_ENTER" in text and "local@" in text, args.timeout, "local UART shell prompt")
+                for cmd, marker in (
+                    (b"uname\r", "FES-TamaGo "),
+                    (b"ls /FES\r", "BOOT.JSON"),
+                    (b"fsck fat\r", "FAT32 (/):"),
+                    (b"find /FES -name \"*.JSON\"\r", "/FES/BOOT.JSON"),
+                    (b"grep -i input /FES/BOOT.JSON\r", "input"),
+                    (b"du -s /FES\r", "/FES"),
+                    (b"screenshot /FES/QSHOT.PNG\r", "saved /FES/QSHOT.PNG"),
+                    (b"hexdump -n 8 /FES/QSHOT.PNG\r", "89 50 4e 47"),
+                    (b"rm /FES/QSHOT.PNG\r", "local@"),
+                    (b"sync\r", "synced"),
+                    (b"echo LOCAL_SHELL_OK\r", "LOCAL_SHELL_OK"),
+                    (b"exit\r", "FES_LOCAL_SHELL_EXIT"),
+                ):
+                    offset = len(guest.text)
+                    guest.serial.sendall(cmd)
+                    guest.wait(lambda text, off=offset, m=marker: m in text[off:], args.timeout, f"local shell {marker}")
+                record["local_shell"] = {"trigger": "ctrl-]", "uart_check": "passed"}
             guest.press("right")
             record["input_events"] = [{"source": args.input, "key": "right"}]
             guest.wait(lambda text: any(f["seq"] > first["seq"] and f["focus"] != first["focus"]

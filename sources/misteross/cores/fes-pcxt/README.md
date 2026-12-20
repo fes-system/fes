@@ -898,14 +898,14 @@ It uses 6,280 routed `MISTRAL_COMB` cells, 3,628 FFs,
 RBF SHA-256: `92277530eeb51924e54ed57e231f34aac7fee0c362086294757c7ed1922820d3`.
 Timing-report SHA-256: `195393ce0ed5591951a48ae8f5b68a555861c9c4c301cd328f5083a0e37ea751`.
 The receipt records clean source inputs and the HIP backend; all input hashes
-match this source revision. The [Quartus 17.0.2 cross-check](https://github.com/DeanoC/fes/pull/836#issuecomment-6261235615)
+match this source revision. The Quartus 17.0.2 cross-check (archive DeanoC/fes#836)
 reconstructs the sampled paths at the same sites, pins and routes, at Slow
 1100 mV 100 °C. Its worst sampled system path reaches 93.23 MHz (−0.726 ns)
 with nextpnr launch/setup values. With TimeQuest's own launch/setup cells,
 the sampled pixel and ROM-phase paths reach 73.30 and 83.26 MHz respectively.
 These are sampled-path upper bounds, not whole-design Quartus signoff; clock
 uncertainty is also excluded. The old timer undercharges physical LUT pins
-and M10K clock-to-output. Timing closure remains open in [#840](https://github.com/DeanoC/fes/issues/840).
+and M10K clock-to-output. Timing closure remains open in archive DeanoC/fes#840.
 The later RTL checkpoint `e799cd7a` passes all reported fabric setup/hold checks
 on seeds 2 and 3 with reviewed nextpnr main `b9ffde2d` and Mistral `9ab65220`,
 at unchanged clocks; seed 1 fails. The complete 17187-row timing inventory,

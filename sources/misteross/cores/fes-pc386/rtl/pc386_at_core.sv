@@ -6,7 +6,9 @@
 //   061 port B        070-071 RTC      080 POST             081-08F DMA pages
 //   092 port A        0A0-0A1 PIC 2    0C0-0DF DMA 2        1F0-1F7, 3F6 ATA
 //   3F2, 3F4, 3F5, 3F7 floppy controller (pc386_fdc: IRQ 6, DMA channel 2)
-//   220-22F or 240-24F, 388-389 sound port                  3B0-3DF VGA port
+//   3F8-3FF COM1 UART (pc386_uart: NS16550A, IRQ 4)
+//   330-331 MPU-401 MIDI (pc386_mpu401: UART mode, IRQ 2/9)
+//   220-22F or 240-24F, 388-38B sound port                  3B0-3DF VGA port
 //   400-403, 500, E9 debug sink                             anything else FFh
 //
 // Every guest time base is a rational enable of the system clock; the
@@ -21,6 +23,7 @@ module pc386_at_core #(
     parameter integer US_N = 1, US_D = 100,            // 1 MHz: PS/2 pacing
     parameter integer DMA_N = 1, DMA_D = 24,           // 4.17 MHz DMA clock
     parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,  // 600 KB/s (4x CD-ROM)
     parameter bit VBE = 0                              // DISPI ports 1CEh-1CFh go to the VGA
 ) (
     input wire clk, reset,
@@ -45,13 +48,19 @@ module pc386_at_core #(
     output reg [7:0] dma_wdata,
     input wire dma_done,
     input wire [7:0] dma_rdata,
-    // On-board DMA devices on channels 1 and 3 (channel 2 is the floppy's)
+    // On-board DMA devices on channels 1, 3 (channel 2 is the floppy's) and
+    // channel 5 (16-bit controller 2, used by SB16).
     input wire [3:1] dma_drq,
     output reg dma_ack_valid, dma_ack_write, dma_ack_tc,
     output reg [1:0] dma_ack_channel,
     output reg [7:0] dma_ack_wdata,
     input wire dma_ack_done,
     input wire [7:0] dma_ack_rdata,
+    input wire dma_drq5,
+    output reg dma_ack16_valid, dma_ack16_write, dma_ack16_tc,
+    output reg [15:0] dma_ack16_wdata,
+    input wire dma_ack16_done,
+    input wire [15:0] dma_ack16_rdata,
     // VGA ports
     output wire vga_valid, vga_write,
     output wire [15:0] vga_port,
@@ -59,7 +68,7 @@ module pc386_at_core #(
     output wire [15:0] vga_wdata,
     input wire vga_done,
     input wire [15:0] vga_rdata,
-    // Sound port: the Sound Blaster base range and 388h-389h, isa8 cycles
+    // Sound port: the Sound Blaster base range and 388h-38Bh, isa8 cycles
     output wire sound_access, sound_write, sound_adlib,
     output wire [3:0] sound_address,
     output wire [7:0] sound_wdata,
@@ -135,6 +144,25 @@ module pc386_at_core #(
     input wire fdc_frozen,
     output wire fdc_busy, fdc_fenced,
     output wire [1:0] fdc_written,
+    // ATAPI CD-ROM on the secondary IDE channel (pc386_atapi, 170h-177h, 376h, IRQ 15)
+    input wire cd_present,
+    input wire cd_hold,
+    output wire cd_busy,
+    output wire [28:0] atapi_address,
+    output wire [7:0] atapi_burstcount,
+    output wire atapi_read, atapi_write,
+    output wire [63:0] atapi_writedata,
+    output wire [7:0] atapi_byteenable,
+    input wire atapi_waitrequest, atapi_readdatavalid,
+    input wire [63:0] atapi_readdata,
+    // MPU-401 MIDI (330h-331h, IRQ 2/9) bridge side
+    output wire mpu_tx_valid,
+    output wire [7:0] mpu_tx_data,
+    input wire mpu_tx_pop,
+    input wire mpu_rx_push,
+    input wire [7:0] mpu_rx_data,
+    output wire mpu_rx_full,
+    output wire mpu_uart_mode,
     // fes.media.ata-disk's fence, map clear and writer (pc386_ata)
     input wire disk_frozen,
     input wire disk_dirty_clear,
@@ -186,9 +214,13 @@ module pc386_at_core #(
     wire select_dma2 = io_cycle && port[15:5] == 11'h006;
     wire select_ata_block = io_cycle && port[15:3] == 13'h003e;
     wire select_ata_control = io_cycle && port == 16'h03f6;
+    wire select_atapi_block = io_cycle && port[15:3] == 13'h002e;
+    wire select_atapi_control = io_cycle && port == 16'h0376;
     wire select_gameport = io_cycle && port[15:3] == 13'h0040;
     wire select_fdc = io_cycle && port[15:3] == 13'h007e && (port[2:0] == 3'd2 || port[2] && port[1:0] != 2'd2);
-    wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:1] == 15'h01c4);
+    wire select_uart = io_cycle && port[15:3] == 13'h007f;
+    wire select_mpu401 = io_cycle && port[15:1] == 15'h0198;
+    wire select_sound = io_cycle && (port[15:4] == {4'h0, sb_base_high} || port[15:2] == 14'h00e2);
     wire select_debug = io_cycle && ((port >= 16'h0400 && port <= 16'h0403) || port == 16'h0500 || port == 16'h00e9);
     wire access = cycle_access && io_cycle;
     wire read_strobe = cycle_strobe && !cycle_write && io_cycle;
@@ -211,14 +243,14 @@ module pc386_at_core #(
     assign sound_wdata = cycle_wdata[7:0];
 
     // ---- Interrupts -------------------------------------------------------
-    wire pit_out0, pit_out1, pit_out2, irq1, irq6, irq12, irq8, irq14;
+    wire pit_out0, pit_out1, pit_out2, irq1, irq4, irq6, irq9, irq12, irq8, irq14, irq15;
     wire [7:0] pic_data;
     pc386_pic pic (
         .clk(clk), .reset(reset),
         .master_cs(cycle_cs && select_pic1), .slave_cs(cycle_cs && select_pic2),
         .read_strobe(read_strobe), .write_strobe(write_strobe), .inta_strobe(inta_strobe),
         .a0(port[0]), .wdata(cycle_wdata[7:0]), .rdata(pic_data),
-        .irq(device_irq | {1'b0, irq14, 1'b0, irq12, 3'b000, irq8, 1'b0, irq6, 4'b0000, irq1, pit_out0}),
+        .irq(device_irq | {irq15, irq14, 1'b0, irq12, 2'b00, irq9, irq8, 1'b0, irq6, 1'b0, irq4, 2'b00, irq1, pit_out0}),
         .intr(intr)
     );
 
@@ -255,23 +287,25 @@ module pc386_at_core #(
     );
     assign speaker = pit_out2 && speaker_enable;
 
-    // ---- DMA: controller 1 with a data path, controller 2 registers only ---
-    // Controller 2 is pc386_dma2_registers: it reads back as an 8237 does and
-    // runs no transfer, so a software request on channels 4-7 is not served.
-    // AT page registers 81h-8Fh are all readable; 87h, 83h, 81h and 82h page
-    // channels 0-3. The channel 4-7 pages (8Fh, 8Bh, 89h, 8Ah) are stored
-    // only.
+    // ---- DMA: 8-bit controller 1 (ch 0-3) and 16-bit controller 2 (ch 4-7) -
+    // AT page registers 81h-8Fh are all readable: 87h, 83h, 81h and 82h page
+    // controller 1 channels 0-3; 8Fh, 8Bh, 89h and 8Ah page controller 2
+    // channels 4-7 (word-addressed, {page[7:1], addr[15:0], 1'b0}).
     reg [7:0] pages [1:15];
     reg [1:0] page_channel;
-    reg page_first;
+    reg page_first, page_second;
     always @* begin
-        page_first = 1; page_channel = 0;
+        page_first = 0; page_second = 0; page_channel = 0;
         case (port[3:0])
-            4'h7: page_channel = 0;
-            4'h3: page_channel = 1;
-            4'h1: page_channel = 2;
-            4'h2: page_channel = 3;
-            default: page_first = 0;
+            4'h7: begin page_first = 1; page_channel = 0; end
+            4'h3: begin page_first = 1; page_channel = 1; end
+            4'h1: begin page_first = 1; page_channel = 2; end
+            4'h2: begin page_first = 1; page_channel = 3; end
+            4'hf: begin page_second = 1; page_channel = 0; end
+            4'hb: begin page_second = 1; page_channel = 1; end
+            4'h9: begin page_second = 1; page_channel = 2; end
+            4'ha: begin page_second = 1; page_channel = 3; end
+            default: begin end
         endcase
     end
     always @(posedge clk) if (access && cycle_write && select_page) pages[port[3:0]] <= cycle_wdata[7:0];
@@ -290,6 +324,11 @@ module pc386_at_core #(
     wire [1:0] dma1_kind, dma1_channel;
     reg dma1_ready, dma1_done;
     reg [7:0] dma1_rdata;
+    wire dma2_valid, dma2_write, dma2_tc, dma2_hold;
+    wire [23:0] dma2_address;
+    wire [1:0] dma2_kind, dma2_channel;
+    reg dma2_ready, dma2_done;
+    reg [7:0] dma2_rdata;
     /* verilator lint_off PINCONNECTEMPTY */
     fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0)) dma1 (
         .clk(clk), .reset(reset), .guest_ce(dma_tick),
@@ -305,46 +344,126 @@ module pc386_at_core #(
         .cycle_channel(dma1_channel), .cycle_write(dma1_write), .cycle_tc(dma1_tc),
         .cycle_rdata(dma1_rdata), .cycle_fault(2'b00), .fault(), .refresh_done()
     );
-    /* verilator lint_on PINCONNECTEMPTY */
-    pc386_dma2_registers dma2 (
-        .clk(clk), .reset(reset),
+    fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0), .WORD_ADDRESS(1)) dma2 (
+        .clk(clk), .reset(reset), .guest_ce(dma_tick),
         .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),
-        .reg_address(port[4:1]), .reg_wdata(cycle_wdata[7:0]), .reg_rdata(dma2_data)
+        .page_write(page_write && page_second),
+        .reg_address(select_page ? {2'b00, page_channel} : port[4:1]), .reg_wdata(cycle_wdata[7:0]),
+        .reg_rdata(dma2_data),
+        .drq({1'b0, 1'b0, dma_drq5}), .refresh_clock(1'b0), .hold_request(dma2_hold),
+        .granted(dma2_hold),
+        .cpu_waiting(1'b0), .cpu_done(1'b0),
+        .cycle_valid(dma2_valid), .cycle_ready(dma2_ready), .cycle_done(dma2_done),
+        .cycle_address(dma2_address), .cycle_wdata(), .cycle_kind(dma2_kind),
+        .cycle_channel(dma2_channel), .cycle_write(dma2_write), .cycle_tc(dma2_tc),
+        .cycle_rdata(dma2_rdata), .cycle_fault(2'b00), .fault(), .refresh_done()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
-    // Controller 1's memory cycles go to the CPU's DMA port, its device cycles
-    // to the on-board device's DACK: channel 2 to the floppy controller, the
-    // others out to the shell. Controller 2 runs no cycle at all.
-    reg dma1_busy;
+    // Both DMA controllers share the 8-bit CPU/EMS memory port. Controller 2
+    // runs 16-bit word transfers (channel 5 -> dma_ack16_*), splitting each
+    // memory beat into even/odd bytes held in dma2_word.
+    localparam [2:0]
+        DMA_IDLE = 3'd0, DMA_CTL1 = 3'd1,
+        DMA_CTL2_MEM_LO = 3'd2, DMA_CTL2_MEM_GAP = 3'd3, DMA_CTL2_MEM_HI = 3'd4,
+        DMA_CTL2_DEV = 3'd5;
+    reg [2:0] dma_arb_state;
+    reg dma_last_ctl;
+    reg [15:0] dma2_word;
+    wire dma1_req = dma1_valid && !dma1_ready;
+    wire dma2_req = dma2_valid && !dma2_ready;
+    wire take_dma2 = dma2_req && (!dma1_req || !dma_last_ctl);
     always @(posedge clk) begin
         dma1_ready <= 0;
         dma1_done <= 0;
+        dma2_ready <= 0;
+        dma2_done <= 0;
         if (reset) begin
-            dma1_busy <= 0; dma1_rdata <= 8'hff;
+            dma_arb_state <= DMA_IDLE; dma_last_ctl <= 0; dma2_word <= 0;
+            dma1_rdata <= 8'hff; dma2_rdata <= 8'hff;
             dma_valid <= 0; dma_write <= 0; dma_address <= 0; dma_wdata <= 0;
             dma_ack_valid <= 0; dma_ack_write <= 0; dma_ack_tc <= 0; dma_ack_channel <= 0; dma_ack_wdata <= 0;
+            dma_ack16_valid <= 0; dma_ack16_write <= 0; dma_ack16_tc <= 0; dma_ack16_wdata <= 0;
             fdc_dack_valid <= 0; fdc_dack_tc <= 0; fdc_dack_wdata <= 0;
-        end else if (!dma1_busy) begin
-            if (dma1_valid && !dma1_ready) begin
-                dma1_ready <= 1;
-                dma1_busy <= 1;
-                if (dma1_kind == 0) begin
-                    dma_valid <= 1; dma_write <= dma1_write; dma_address <= dma1_address; dma_wdata <= dma1_wdata;
-                end else if (dma1_channel == 2'd2) begin
-                    fdc_dack_valid <= 1; fdc_dack_tc <= dma1_tc; fdc_dack_wdata <= dma1_wdata;
-                end else begin
-                    dma_ack_valid <= 1; dma_ack_write <= dma1_write; dma_ack_tc <= dma1_tc;
-                    dma_ack_channel <= dma1_channel; dma_ack_wdata <= dma1_wdata;
+        end else case (dma_arb_state)
+            DMA_IDLE: begin
+                if (take_dma2) begin
+                    dma2_ready <= 1;
+                    dma_last_ctl <= 1;
+                    if (dma2_kind == 2'd0) begin
+                        dma_arb_state <= DMA_CTL2_MEM_LO;
+                        dma_valid <= 1; dma_write <= dma2_write;
+                        dma_address <= dma2_address; dma_wdata <= dma2_word[7:0];
+                    end else if (dma2_channel == 2'd1) begin
+                        dma_arb_state <= DMA_CTL2_DEV;
+                        dma_ack16_valid <= 1; dma_ack16_write <= dma2_write;
+                        dma_ack16_tc <= dma2_tc; dma_ack16_wdata <= dma2_word;
+                    end else begin
+                        dma2_word <= 16'hffff;
+                        dma2_rdata <= 8'hff;
+                        dma2_done <= 1;
+                    end
+                end else if (dma1_req) begin
+                    dma1_ready <= 1;
+                    dma_last_ctl <= 0;
+                    dma_arb_state <= DMA_CTL1;
+                    if (dma1_kind == 2'd0) begin
+                        dma_valid <= 1; dma_write <= dma1_write;
+                        dma_address <= dma1_address; dma_wdata <= dma1_wdata;
+                    end else if (dma1_channel == 2'd2) begin
+                        fdc_dack_valid <= 1; fdc_dack_tc <= dma1_tc; fdc_dack_wdata <= dma1_wdata;
+                    end else begin
+                        dma_ack_valid <= 1; dma_ack_write <= dma1_write; dma_ack_tc <= dma1_tc;
+                        dma_ack_channel <= dma1_channel; dma_ack_wdata <= dma1_wdata;
+                    end
                 end
             end
-        end else if ((dma_valid && dma_done) || (dma_ack_valid && dma_ack_done) || (fdc_dack_valid && fdc_dack_done)) begin
-            dma1_rdata <= dma_valid ? dma_rdata : fdc_dack_valid ? fdc_dack_rdata : dma_ack_rdata;
-            dma_valid <= 0;
-            dma_ack_valid <= 0;
-            fdc_dack_valid <= 0;
-            dma1_done <= 1;
-            dma1_busy <= 0;
-        end
+            DMA_CTL1: begin
+                if ((dma_valid && dma_done) || (dma_ack_valid && dma_ack_done) || (fdc_dack_valid && fdc_dack_done)) begin
+                    dma1_rdata <= dma_valid ? dma_rdata : fdc_dack_valid ? fdc_dack_rdata : dma_ack_rdata;
+                    dma_valid <= 0;
+                    dma_ack_valid <= 0;
+                    fdc_dack_valid <= 0;
+                    dma1_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            DMA_CTL2_MEM_LO: begin
+                if (dma_valid && dma_done) begin
+                    if (!dma2_write) dma2_word[7:0] <= dma_rdata;
+                    dma_valid <= 0;
+                    dma_arb_state <= DMA_CTL2_MEM_GAP;
+                end
+            end
+            DMA_CTL2_MEM_GAP: begin
+                dma_valid <= 1; dma_write <= dma2_write;
+                dma_address <= dma2_address | 24'd1; dma_wdata <= dma2_word[15:8];
+                dma_arb_state <= DMA_CTL2_MEM_HI;
+            end
+            DMA_CTL2_MEM_HI: begin
+                if (dma_valid && dma_done) begin
+                    if (!dma2_write) dma2_word[15:8] <= dma_rdata;
+                    dma2_rdata <= !dma2_write ? dma2_word[7:0] : 8'h00;
+                    dma_valid <= 0;
+                    dma2_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            DMA_CTL2_DEV: begin
+                if (dma_ack16_valid && dma_ack16_done) begin
+                    dma_ack16_valid <= 0;
+                    if (!dma2_write) begin
+                        dma2_word <= dma_ack16_rdata;
+                        dma2_rdata <= dma_ack16_rdata[7:0];
+                    end else begin
+                        dma2_rdata <= 8'h00;
+                    end
+                    dma2_done <= 1;
+                    dma_arb_state <= DMA_IDLE;
+                end
+            end
+            default: dma_arb_state <= DMA_IDLE;
+        endcase
     end
 
     // ---- 8042 ---------------------------------------------------------------
@@ -411,11 +530,48 @@ module pc386_at_core #(
         .frozen(fdc_frozen), .busy(fdc_busy), .fenced(fdc_fenced), .written(fdc_written)
     );
 
+    // ---- ATAPI CD-ROM (170h-177h, 376h, IRQ 15) ------------------------------
+    wire [15:0] atapi_data;
+    pc386_atapi #(.RESET_CLOCKS(ATA_RESET_CLOCKS), .RATE_N(CD_RATE_N), .RATE_D(CD_RATE_D)) atapi (
+        .clk(clk), .reset(reset),
+        .access(access && (select_atapi_block || select_atapi_control)), .write(cycle_write), .word(cycle_word),
+        .command_block(select_atapi_block), .reg_addr(port[2:0]), .wdata(cycle_wdata), .rdata(atapi_data),
+        .irq15(irq15),
+        .present(cd_present), .hold(cd_hold), .busy_out(cd_busy),
+        .mem_address(atapi_address), .mem_burstcount(atapi_burstcount), .mem_read(atapi_read),
+        .mem_write(atapi_write), .mem_writedata(atapi_writedata), .mem_byteenable(atapi_byteenable),
+        .mem_waitrequest(atapi_waitrequest), .mem_readdatavalid(atapi_readdatavalid), .mem_readdata(atapi_readdata)
+    );
+
     // ---- Gameport (200h-207h) -----------------------------------------------
     wire [7:0] gameport_data;
     pc386_gameport #(.US_N(US_N), .US_D(US_D)) gameport (
         .clk(clk), .reset(reset), .access(access && select_gameport), .write(cycle_write),
         .controller_buttons(controller_buttons), .rdata(gameport_data)
+    );
+
+    // ---- COM1 UART (3F8h-3FFh, IRQ 4) ---------------------------------------
+    wire [7:0] uart_data;
+    /* verilator lint_off PINCONNECTEMPTY */
+    pc386_uart #(.US_N(US_N), .US_D(US_D)) uart (
+        .clk(clk), .reset(reset),
+        .access(access && select_uart), .write(cycle_write), .address(port[2:0]),
+        .wdata(cycle_wdata[7:0]), .rdata(uart_data), .irq(irq4),
+        .rx_valid(1'b0), .rx_byte(8'h00),
+        .cts_in(1'b0), .dsr_in(1'b0), .ri_in(1'b0), .dcd_in(1'b0),
+        .tx_valid(), .tx_byte(), .dtr_out(), .rts_out()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    // ---- MPU-401 MIDI (330h-331h, IRQ 2/9) ----------------------------------
+    wire [7:0] mpu401_data;
+    pc386_mpu401 mpu401 (
+        .clk(clk), .reset(reset),
+        .access(access && select_mpu401), .write(cycle_write), .address(port[0]),
+        .wdata(cycle_wdata[7:0]), .rdata(mpu401_data), .irq(irq9),
+        .tx_valid(mpu_tx_valid), .tx_data(mpu_tx_data), .tx_pop(mpu_tx_pop),
+        .rx_push(mpu_rx_push), .rx_data(mpu_rx_data), .rx_full(mpu_rx_full),
+        .uart_mode_out(mpu_uart_mode)
     );
 
     // ---- Read data ----------------------------------------------------------
@@ -431,7 +587,10 @@ module pc386_at_core #(
         else if (select_page) cycle_rdata = {8'hff, pages[port[3:0]]};
         else if (select_dma2) cycle_rdata = {8'hff, dma2_data};
         else if (select_ata_block || select_ata_control) cycle_rdata = ata_data;
+        else if (select_atapi_block || select_atapi_control) cycle_rdata = atapi_data;
         else if (select_gameport) cycle_rdata = {8'hff, gameport_data};
+        else if (select_uart) cycle_rdata = {8'hff, uart_data};
+        else if (select_mpu401) cycle_rdata = {8'hff, mpu401_data};
         else if (select_fdc) cycle_rdata = {8'hff, fdc_data};
         else if (select_sound) cycle_rdata = {8'hff, sound_rdata};
     end

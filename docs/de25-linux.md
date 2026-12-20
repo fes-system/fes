@@ -22,12 +22,12 @@ into the separate `BOARD=de25-nano` release/card assembly stage:
   Powerboat or `fes-build-3090` under the shared
   [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).
   DE10 kits cannot satisfy a DE25 HIL gate.
-- **Linux-free alternative:** Build the opt-in TamaGo Tenfoot SD card with
+- **Linux-free alternative:** Build the opt-in FesOS Tenfoot SD card with
   `make de25-embedded-image` and check it with `make verify-de25-embedded-image`.
   See the [native launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
   for the required artifacts.
-- **Zero-QSPI Dual-Boot (Linux + TamaGo):** Convert a Linux SD image to boot
-  both Linux and TamaGo with `make de25-dualboot-image` and manage switching via
+- **Zero-QSPI Dual-Boot (Linux + FesOS):** Convert a Linux SD image to boot
+  both Linux and FesOS with `make de25-dualboot-image` and manage switching via
   `fes-os-select` (`docs/de25-dualboot.md`, see [DE25 dual-boot guide](de25-dualboot.md)).
 
 ---
@@ -228,6 +228,23 @@ python3 scripts/de25_boot_contract.py --image-output out/de25-nano-linux \
   microSD card >= 8 GB with MSEL in AS mode. Managed kit cards use the shared
   2 GiB FAT + 32 MiB read-only bootstrap ext4 layout and HPS-first QSPI
   bootstrap ([de25-reboot-bootstrap.md](de25-reboot-bootstrap.md)).
+- **U-Boot boot splash (default sealed core, `--boot-splash`, `--no-boot-splash` / `APPLIANCE_NO_BOOT_SPLASH`):**
+  [`scripts/appliance_media.py`](../scripts/appliance_media.py) and
+  [`scripts/de25_appliance.py`](../scripts/de25_appliance.py) stage the sealed
+  HPS-first DE25 splash core
+  [`sources/misteross/sealed/fes-de25-splash.core.rbf`](../sources/misteross/sealed/fes-de25-splash.core.rbf)
+  (built by
+  [`sources/misteross/boards/de25nano/splash/README.md`](../sources/misteross/boards/de25nano/splash/README.md))
+  as `/splash.rbf` alongside deterministic FDT FIT `/boot.scr.uimg`
+  ([`scripts/de25_boot_script.py`](../scripts/de25_boot_script.py)) by default on
+  DE25 managed appliance cards so stock U-Boot configures early 720p60 HDMI
+  before Linux boots. Pass `--boot-splash <path>` (`APPLIANCE_BOOT_SPLASH`) to
+  override with another `hps/linux-boot.core.rbf`, or `--no-boot-splash`
+  (`APPLIANCE_NO_BOOT_SPLASH=1`) to omit `/splash.rbf` and keep stock
+  `/boot.scr.uimg`. [`scripts/de25_owner_image.py`](../scripts/de25_owner_image.py)
+  and [`scripts/de25_boot_contract.py`](../scripts/de25_boot_contract.py) remain
+  opt-in (`allow_boot_splash=False` unless `boot_splash` is passed); QSPI, SPL,
+  TF-A BL31, `u-boot.itb`, kernel, DTB, and `/idle.rbf` remain unchanged.
 - **Console, SSH & network identity:** Serial console is `ttyS0` at 115200
   baud; dev login is `root` / `1` (Dropbear generates per-board SSH host keys
   at first boot); `/etc/fes-board` contains `de25-nano`. Before DHCP on `eth0`,

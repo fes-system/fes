@@ -506,7 +506,7 @@ class RecipeDataTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "recipes.toml"
             path.write_text(text)
-            return recipes.load_recipes(path, board=board, ports_path=None)
+            return recipes.load_recipes(path, board=board, cores_path=None)
 
     def test_board_namespaces_keep_defaults_and_reject_invalid_foreign_entries(self):
         document = self.document()
@@ -608,7 +608,9 @@ class RecipeDataTest(unittest.TestCase):
         )
         document["recipes"].append(fifth)
         loaded = self.load_document(document)
-        self.assertEqual(tuple(loaded), (*recipes.FORMAT2_RECIPES, "fes.fixture"))
+        # In-tree family rows (ADR 0013) follow the registry's own rows.
+        self.assertEqual(tuple(core for core in loaded if core != "fes.fixture"), tuple(recipes.FORMAT2_RECIPES))
+        self.assertIn("fes.fixture", loaded)
         self.assertEqual(loaded["fes.fixture"], recipes.Format2Recipe(**fifth))
         with patch.object(recipes, "FORMAT2_RECIPES", loaded):
             # The same invariants used for the real registry must accept a

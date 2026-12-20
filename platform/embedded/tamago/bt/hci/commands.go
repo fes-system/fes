@@ -35,6 +35,7 @@ const (
 	OpcodeWritePageTimeout     uint16 = 0x0c18
 	OpcodeWriteScanEnable      uint16 = 0x0c1a
 	OpcodeWriteClassOfDevice   uint16 = 0x0c24
+	OpcodeWriteInquiryMode     uint16 = 0x0c45
 	OpcodeWriteSimplePairing   uint16 = 0x0c56
 
 	// Informational (OGF 0x04)
@@ -118,6 +119,12 @@ func (t *Transport) WriteLocalName(name string) error {
 func (t *Transport) WriteClassOfDevice(cod uint32) error {
 	params := [3]byte{byte(cod), byte(cod >> 8), byte(cod >> 16)}
 	return t.sendStatusCommand(OpcodeWriteClassOfDevice, params[:])
+}
+
+// WriteInquiryMode selects Standard (0x00), RSSI (0x01), or Extended Inquiry
+// Response with RSSI (0x02) inquiry result events.
+func (t *Transport) WriteInquiryMode(mode byte) error {
+	return t.sendStatusCommand(OpcodeWriteInquiryMode, []byte{mode})
 }
 
 // AcceptConnectionRequest accepts an incoming BR/EDR connection. Role 0x00
@@ -206,7 +213,7 @@ func (t *Transport) IOCapabilityRequestReply(bdAddr [6]byte) error {
 	copy(params[0:6], bdAddr[:])
 	params[6] = 0x03 // NoInputNoOutput
 	params[7] = 0x00 // OOB data not present
-	params[8] = 0x04 // MITM not required, Dedicated Bonding
+	params[8] = 0x04 // MITM not required, General Bonding
 	return t.sendStatusCommand(OpcodeIOCapabilityRequestReply, params[:])
 }
 

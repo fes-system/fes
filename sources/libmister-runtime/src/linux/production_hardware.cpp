@@ -255,6 +255,7 @@ public:
  bool IdleDisplayHealthDue() const override {return hardware_->IdleDisplayHealthDue();}
  Error SetSessionDisplay(bool visible,bool launcher_focus) override {return hardware_->SetSessionDisplay(visible,launcher_focus);}
  Error ShareMenuWindow(int* fd) override {return hardware_->ShareMenuWindow(fd);}
+ Error CaptureMenuFrame(CapturedFrame* result) override {return hardware_->CaptureMenuFrame(result);}
  Error DuplicateNativeCaptureWindow(int* fd) override {return hardware_->DuplicateNativeCaptureWindow(fd);}
  Error MenuBackSlot(std::uint8_t* slot) const override {return hardware_->MenuBackSlot(slot);}
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
@@ -301,6 +302,10 @@ public:
 	}
 	Error PreparePc386Floppies(AdmittedCorePackage* package, const std::vector<InitialComputerMedia>& floppies) override
 	{ return hardware_->PreparePc386Floppies(package, floppies); }
+	Error PreparePc386Cd(AdmittedCorePackage* package, const Pc386CdImage& cd_image) override
+	{ return hardware_->PreparePc386Cd(package, cd_image); }
+	Error PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi) override
+	{ return hardware_->PreparePc386Midi(package, midi); }
 	Error PrepareInitialComputerMedia(AdmittedCorePackage* package, const InitialComputerMedia& media) override
 	{ return hardware_->PrepareInitialComputerMedia(package, media); }
 	Error RefreshInitialComputerMedia(AdmittedCorePackage* package) override
@@ -510,7 +515,8 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "unknown PR persona: " + persona_or_core_id, "admission"}, false, ""};
 		}
-		if (candidate->id == "idle" && requires_hps_window) {
+		const bool needs_window = requires_hps_window || !candidate->capture.empty();
+		if (candidate->id == "idle" && needs_window) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission"}, false, ""};
 		}
@@ -518,7 +524,7 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission"}, false, ""};
 		}
-		if (requires_hps_window && !de25_window_) {
+		if (needs_window && !de25_window_) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission"}, false, ""};
 		}
@@ -557,7 +563,8 @@ public:
 		}
 		if (st.core_running && de25_pr_bridge_driver_) {
 			const Error attached = hardware_->AttachPersistentShellDriver(
-				de25_pr_bridge_driver_.get(), active_desc, generation);
+				de25_pr_bridge_driver_.get(), active_desc, generation,
+				de25_shell_bundle_->package_id);
 			if (!attached.ok()) {
 				CleanupDetachedShellToIdleLocked(output);
 				return {attached, true, ""};

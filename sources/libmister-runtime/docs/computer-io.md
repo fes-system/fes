@@ -81,8 +81,8 @@ package declaring either one without the other is refused at compatibility. A
 computer that does not implement the plane leaves the session-display bit clear.
 The 1.1 entry has the same interfaces plus `fes.media.pcxt-floppy`, `fes.pc386.machine`,
 `fes.persistence.words` and `fes.rtc.wall-clock`, each 1.0, and
-`fes.media.ata-disk` 1.0 and `fes.media.pc-floppy` 1.0 when the DDR layout is
-latched and the window driver is available.
+`fes.media.ata-disk` 1.0, `fes.media.pc-floppy` 1.0 and `fes.media.atapi-cd` 1.0
+when the DDR layout is latched and the window driver is available.
 
 ## Lifecycle
 
@@ -111,7 +111,7 @@ before insertion, rejecting a mismatch before MediaBegin.
 After verified identity, ADV7513 audio packets follow the audio declaration
 exactly as for applications. A launch of a package with `fes.pc386.machine`
 and `fes.memory.hps-ddr` first zeroes the guest's memory through fes-window
-grants of 4 MiB: guest RAM, window `0x04000000..0x04FFFFFF`, and VRAM,
+grants of 4 MiB: guest RAM, window `0x04000000..0x05FFFFFF`, and VRAM,
 `0x00800000..0x0083FFFF`. It is logged as phase `guest_memory` with the time
 taken; a failure fails the launch. Only a launch clears memory, so a guest
 reset keeps it, as an AT's does. A library launch of a package with

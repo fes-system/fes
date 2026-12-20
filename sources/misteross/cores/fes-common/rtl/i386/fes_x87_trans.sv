@@ -77,7 +77,7 @@ module fes_x87_trans (
 
     typedef enum logic [3:0] {
         S_IDLE, S_INIT, S_FETCH, S_DEC, S_RDB, S_EX, S_ISSUE, S_WAIT, S_NORM, S_TDIV, S_TFIX, S_TW2, S_SEC,
-        S_DONE, S_PFIX
+        S_DONE, S_PFIX, S_PFIX2
     } state_e;
     state_e state;
 
@@ -88,13 +88,14 @@ module fes_x87_trans (
     logic [79:0] c_q;
     fes_x87_trans_rom rom (.clk, .pc, .word(uw), .address(c_addr), .constant(c_q));
     logic [79:0] temps [0:15];
-    logic [3:0]  t_raddr, t_waddr;
-    logic [79:0] t_q, t_wdata;
-    logic        t_we;
+    logic [3:0]  t_raddr, t_waddr_c;
+    logic [79:0] t_q, t_wdata_c;
+    logic        t_we_c;
     always_ff @(posedge clk) begin
-        if (t_we) temps[t_waddr] <= t_wdata;
+        if (t_we_c) temps[t_waddr_c] <= t_wdata_c;
         t_q <= temps[t_raddr];
     end
+    assign second = t_q;
 
     // ---- The word's fields. ----
     logic [4:0] u_op;
@@ -114,12 +115,23 @@ module fes_x87_trans (
     assign u_sect = uw[36:33];
 
     // ---- The state the microprogram sees. ----
+    // Disjoint datapath registers share storage:
+    //   acc   holds tr_r (S_TDIV/S_PFIX/S_PFIX2/S_TFIX), nr (S_NORM), and fin_sig (S_SEC/S_DONE).
+    //   exp_r holds p_e (S_TDIV/S_PFIX/S_PFIX2), ne (S_NORM), and fin_exp (S_SEC/S_DONE).
+    //   sign_r holds nsign (S_NORM) and fin_sign (S_SEC/S_DONE).
+    //   a_val[63:0] aliases tr_d during S_TDIV; b_val[64:0] aliases p_div during S_TDIV/S_PFIX/S_PFIX2/S_TFIX.
     logic [7:0]         j;
-    logic signed [17:0] e;
+    logic signed [17:0] e, exp_r;
+    logic [66:0]        acc;
+    logic               sign_r;
     logic               f_swap, f_sneg, f_cneg, f_c, f_m1;
     logic [1:0]         init_n;
     logic [79:0]        a_val, b_val, b_now;
     logic [15:0]        flags;
+    logic               ym_above_q, xm_above_q;
+    assign fin_sig = acc;
+    assign fin_exp = exp_r;
+    assign fin_sign = sign_r;
     always_comb begin
         flags = '0;
         flags[FL_SWAP] = f_swap;
@@ -134,7 +146,7 @@ module fes_x87_trans (
         flags[FL_EZ] = e == 18'sd0;
         flags[FL_EBIG] = e > 18'sd70;
         flags[FL_ESMALL] = e < -18'sd70;
-        flags[FL_YGTX] = ye > xe || (ye == xe && ym > xm);
+        flags[FL_YGTX] = ye > xe || (ye == xe && ym_above_q);
         flags[FL_M1] = f_m1;
         flags[FL_J64] = j == 8'd64;
         flags[FL_X63] = xe >= 18'sd63;
@@ -142,79 +154,22 @@ module fes_x87_trans (
 
     // The constant's address follows the word, so the constant is out a
     // clock after the word is; a temporary is read in S_DEC (a) and S_RDB (b).
-    // Mode 3 is FBLD's digit table: the row's top six bits, and the digit of
-    // the place that row is for as the low four.
+    // All other states keep u_sect addressed so `second = t_q` is ready on done.
     logic [3:0] digit;
     assign digit = bcd[4 * 5'(u_baddr[9:4] - BCD_ROW) +: 4];
     assign c_addr = u_bmode == 2'd2 ? u_baddr + {2'b0, j}
                   : u_bmode == 2'd3 ? {u_baddr[9:4], digit} : u_baddr;
     assign b_now = u_bmode == 2'd0 ? t_q : c_q;
     always_comb begin
-        t_raddr = u_a;
-        if (state == S_RDB) t_raddr = u_baddr[3:0];
-        if (state == S_ISSUE || state == S_WAIT || (state == S_EX && u_op == U_FIN)) t_raddr = u_sect;
+        if (state == S_DEC) t_raddr = u_a;
+        else if (state == S_RDB) t_raddr = u_baddr[3:0];
+        else t_raddr = u_sect;
     end
 
     // ---- Small combinational helpers. ----
-    function automatic logic [14:0] biased(input logic signed [17:0] v);
-        logic signed [17:0] b;
-        b = v + 18'sd16383;
-        biased = b[14:0];
-    endfunction
     function automatic logic is_zero(input logic [79:0] v);
         is_zero = v[78:0] == 79'd0;
     endfunction
-
-    // The backend's unrounded result, rounded to nearest even at 64 bits --
-    // or, for ADDRC, under the control word's RC.
-    // A zero comes back either as `special` with its value, when an operand
-    // was a zero, or as a zero significand, when the operands cancelled.
-    logic [79:0] rounded;
-    logic        r_inexact, up;
-    assign r_inexact = |raw.significand[2:0];
-    always_comb begin
-        logic [64:0] sum;
-        logic signed [17:0] ex;
-        if (u_op != U_ADDRC || rc == 2'd0)
-            up = raw.significand[2] && (raw.significand[1] || raw.significand[0] || raw.significand[3]);
-        else
-            up = r_inexact && (rc == 2'd1 ? raw.sign : rc == 2'd2 ? !raw.sign : 1'b0);
-        sum = {1'b0, raw.significand[66:3]} + 65'(up);
-        ex = raw.exponent + 18'(sum[64]);
-        if (raw.special) rounded = raw.value;
-        else if (raw.significand == 67'd0) rounded = {raw.sign, 79'd0};
-        else rounded = {raw.sign, ex[14:0], sum[64] ? 64'h8000_0000_0000_0000 : sum[63:0]};
-    end
-
-    // ---- The normaliser: shift left until bit 66 is set. ----
-    // LO and ITOF use it for a value of their own, and the reduction for its
-    // remainder, whose three bits below the 64-bit window are the rest.
-    logic [66:0]        nr;
-    logic signed [17:0] ne;      // the biased exponent of bit 66
-    logic               nsign;
-    logic               n_tred;
-    logic               n_fin;       // the remainder: hand the normalised value back as FIN does
-
-    // ---- The trigonometric reduction: |x| = q P + r, P = PM 2^-67. ----
-    // FPREM and FPREM1 run the same divider with y's significand as the
-    // divisor (`prem`), doubled where the exponent difference is -1, so that
-    // after x's 64 bits and n more the remainder is x 2^n mod the divisor,
-    // exactly, and the quotient's low three bits are what C0, C3 and C1 need.
-    logic [66:0] tr_r;
-    logic [63:0] tr_d;
-    logic [7:0]  tr_n;
-    logic [2:0]  tr_q;
-    logic [67:0] tr_next;
-    logic        tr_ge;
-    logic        prem, p_one;
-    logic [64:0] p_div;
-    logic signed [17:0] p_e;         // the biased exponent of the remainder's bit 63
-    logic [66:0] divisor;
-    assign divisor = prem ? {2'b0, p_div} : PM;
-    assign tr_next = {tr_r, tr_d[63]};
-    assign tr_ge = tr_next >= {1'b0, divisor};
-    logic [66:0] back;
-    assign back = divisor - tr_r;
 
     // The rest of the reduced argument: the three bits below the window.
     function automatic logic [79:0] rest_of(input logic [2:0] low, input logic signed [17:0] top);
@@ -232,8 +187,168 @@ module fes_x87_trans (
         end
     endfunction
 
-    // y truncated toward zero, for FSCALE: below 2^16 its integer part is in
-    // the significand's top sixteen bits; from 2^16 a scale past any exponent.
+    logic [7:0]         tr_n;
+    logic [2:0]         tr_q;
+    logic               prem, p_one, n_tred, n_fin;
+    logic [66:0]        divisor;
+    assign divisor = prem ? {2'b0, b_val[64:0]} : PM;
+
+    // ---- Shared 69-bit add/sub/compare unit. ----
+    logic       fin_backend;
+    logic [2:0] fin_kind;
+    assign fin_kind = u_dst[2:0];
+    assign fin_backend = u_op == U_FIN && fin_kind <= UF_DIV;
+
+    logic       r_inexact, up;
+    assign r_inexact = |raw.significand[2:0];
+    always_comb begin
+        if (u_op != U_ADDRC || rc == 2'd0)
+            up = raw.significand[2] && (raw.significand[1] || raw.significand[0] || raw.significand[3]);
+        else
+            up = r_inexact && (rc == 2'd1 ? raw.sign : rc == 2'd2 ? !raw.sign : 1'b0);
+    end
+
+    logic [63:0] lspl_m;
+    assign lspl_m = u_a[0] ? xm : b_now[63:0];
+
+    logic [68:0] wide_a, wide_b, wide_res;
+    logic        wide_sub;
+    always_comb begin
+        wide_sub = 1'b1;
+        wide_a = {1'b0, acc, a_val[63]};
+        wide_b = {2'b0, divisor};
+        case (state)
+            S_INIT: begin
+                wide_a = {5'd0, ym};
+                wide_b = {5'd0, xm};
+            end
+            S_WAIT: begin
+                wide_sub = 1'b0;
+                wide_a = {5'd0, raw.significand[66:3]};
+                wide_b = {68'd0, up};
+            end
+            S_TFIX, S_PFIX2: begin
+                wide_a = {2'b0, divisor};
+                wide_b = {2'b0, acc};
+            end
+            S_EX: begin
+                if (u_op == U_CMP) begin
+                    wide_a = {5'd0, a_val[63:0]};
+                    wide_b = {5'd0, b_now[63:0]};
+                end else if (u_op == U_LSPL) begin
+                    wide_a = {5'd0, SQRT2};
+                    wide_b = {5'd0, lspl_m};
+                end else if (u_op == U_FIN && fin_kind == UF_BELOW) begin
+                    wide_a = {5'd0, a_val[63:0]};
+                    wide_b = 69'd1;
+                end
+            end
+            default: ;
+        endcase
+        wide_res = wide_sub ? wide_a - wide_b : wide_a + wide_b;
+    end
+    wire tr_ge = !wide_res[68];
+    wire tr_diff_nz = wide_res[67:0] != 68'd0;
+    wire lspl_gt = wide_res[68];
+
+    // ---- Two shared 18-bit exponent add/sub units. ----
+    logic signed [17:0] exp_a2, exp_b2, exp_add2;
+    logic               exp_sub2;
+    always_comb begin
+        exp_a2 = $signed({3'b0, b_now[78:64]});
+        exp_b2 = 18'sd16383;
+        exp_sub2 = 1'b1;
+        if (state == S_EX && (u_op == U_TRED || u_op == U_PREM || u_op == U_FIN)) begin
+            exp_a2 = xe;
+            exp_b2 = 18'sd16383;
+            exp_sub2 = 1'b0;
+        end
+        exp_add2 = exp_sub2 ? exp_a2 - exp_b2 : exp_a2 + exp_b2;
+    end
+
+    logic signed [17:0] exp_a1, exp_b1, exp_add1;
+    logic               exp_sub1;
+    always_comb begin
+        exp_a1 = xe;
+        exp_b1 = 18'sd16383;
+        exp_sub1 = 1'b0;
+        case (state)
+            S_INIT: begin
+                exp_a1 = init_n == 2'd0 ? xe : ye;
+                exp_b1 = 18'sd16383;
+            end
+            S_WAIT: begin
+                if (u_op == U_FIN) begin
+                    exp_a1 = raw.exponent;
+                    exp_b1 = u_use_e ? e : 18'sd0;
+                end else begin
+                    exp_a1 = raw.exponent;
+                    exp_b1 = {17'd0, wide_res[64]};
+                end
+            end
+            S_NORM: begin
+                exp_a1 = exp_r;
+                exp_b1 = 18'sd1;
+                exp_sub1 = 1'b1;
+            end
+            S_EX: begin
+                case (u_op)
+                    U_SCALE: begin
+                        exp_a1 = $signed({3'b0, b_now[78:64]});
+                        exp_b1 = e;
+                        exp_sub1 = u_a[0];
+                    end
+                    U_LO: begin
+                        exp_a1 = $signed({3'b0, b_now[78:64]});
+                        exp_b1 = 18'sd21;
+                        exp_sub1 = 1'b1;
+                    end
+                    U_LSPL: begin
+                        exp_a1 = u_a[0] ? xe : exp_add2;
+                        exp_b1 = 18'sd1;
+                    end
+                    U_SETE: begin
+                        exp_a1 = u_a[2:0] == 3'd2 ? ye : xe;
+                        exp_b1 = u_a[2:0] == 3'd2 ? xe : ye;
+                        exp_sub1 = u_a[2:0] == 3'd2 || u_a[2:0] == 3'd3;
+                    end
+                    U_TRED: begin
+                        exp_a1 = xe;
+                        exp_b1 = 18'sd68;
+                    end
+                    U_PREM: begin
+                        exp_a1 = xe;
+                        exp_b1 = ye;
+                        exp_sub1 = 1'b1;
+                    end
+                    U_FIN: begin
+                        exp_a1 = fin_kind == UF_X ? exp_add2 : $signed({3'b0, a_val[78:64]});
+                        exp_b1 = u_use_e ? e : 18'sd0;
+                    end
+                    default: ;
+                endcase
+            end
+            default: ;
+        endcase
+        exp_add1 = exp_sub1 ? exp_a1 - exp_b1 : exp_a1 + exp_b1;
+    end
+    logic signed [17:0] prem_d;
+    logic [6:0]         prem_n;
+    assign prem_d = exp_add1;
+    assign prem_n = prem_d >= 18'sd64 ? (7'd32 | {2'b0, prem_d[4:0]}) : prem_d < 18'sd0 ? 7'd0 : 7'(prem_d[6:0]);
+
+    // The backend's unrounded result, rounded to nearest even at 64 bits --
+    // or, for ADDRC, under the control word's RC.
+    logic [79:0] rounded;
+    always_comb begin
+        logic [64:0] sum;
+        sum = wide_res[64:0];
+        if (raw.special) rounded = raw.value;
+        else if (raw.significand == 67'd0) rounded = {raw.sign, 79'd0};
+        else rounded = {raw.sign, exp_add1[14:0], sum[64] ? 64'h8000_0000_0000_0000 : sum[63:0]};
+    end
+
+    // y truncated toward zero, for FSCALE.
     logic signed [17:0] y_trunc;
     always_comb begin
         logic [15:0] whole;
@@ -248,44 +363,101 @@ module fes_x87_trans (
     logic signed [17:0] b_exp;       // b's unbiased exponent
     logic [8:0]         b_top;
     logic [3:0]         idx_shift;
+    logic [9:0]         idx_shifted;
     logic [8:0]         idx_whole;
     always_comb begin
-        logic signed [17:0] ex;
-        b_exp = $signed({3'b0, b_now[78:64]}) - 18'sd16383;
+        b_exp = exp_add2;
         b_top = b_now[63:55];
-        // J = round(|b| 2^k): the significand's top nine bits, shifted right
-        // by 8 - k - (b's exponent), plus the bit below.
+        // J = round(|b| 2^k): one 10-bit shift yields quotient and round bit.
         idx_shift = 4'(18'sd8 - 18'($signed({14'b0, u_dst})) - b_exp);
-        idx_whole = (b_top >> idx_shift) + 9'((b_top >> (idx_shift - 4'd1)) & 9'd1);
-        simple = b_now;
-        ex = '0;
+        idx_shifted = {b_top, 1'b0} >> idx_shift;
+        idx_whole = idx_shifted[9:1] + {8'd0, idx_shifted[0]};
         case (u_op)
             U_NEG: simple = {!b_now[79], b_now[78:0]};
             U_ABS: simple = {1'b0, b_now[78:0]};
             U_HI: simple = {b_now[79:43], 43'd0};
-            U_SCALE: begin
-                ex = $signed({3'b0, b_now[78:64]}) + (u_a[0] ? -e : e);
-                simple = is_zero(b_now) ? b_now : {b_now[79], ex[14:0], b_now[63:0]};
-            end
+            U_SCALE: simple = is_zero(b_now) ? b_now : {b_now[79], exp_add1[14:0], b_now[63:0]};
             default: simple = b_now;
         endcase
     end
 
+    // ---- Combinational temp-RAM write port (eliminates 85-bit staging FF). ----
+    always_comb begin
+        t_we_c = 1'b0;
+        t_waddr_c = u_dst;
+        t_wdata_c = simple;
+        if (!reset && !cancel) begin
+            case (state)
+                S_INIT: begin
+                    t_we_c = 1'b1;
+                    t_waddr_c = {2'b0, init_n};
+                    case (init_n)
+                        2'd0: t_wdata_c = {xs, exp_add1[14:0], xm};
+                        2'd1: t_wdata_c = {ys, exp_add1[14:0], ym};
+                        2'd2: t_wdata_c = {xs, 15'h3fff, xm};
+                        default: t_wdata_c = {ys, 15'h3fff, ym};
+                    endcase
+                end
+                S_EX: begin
+                    case (u_op)
+                        U_MOV, U_NEG, U_ABS, U_HI, U_SCALE: begin
+                            t_we_c = 1'b1;
+                            t_waddr_c = u_dst;
+                            t_wdata_c = simple;
+                        end
+                        U_LO: if (b_now[42:0] == 43'd0) begin
+                            t_we_c = 1'b1;
+                            t_waddr_c = u_dst;
+                            t_wdata_c = {b_now[79], 79'd0};
+                        end
+                        U_ITOF: if (e == 18'sd0) begin
+                            t_we_c = 1'b1;
+                            t_waddr_c = u_dst;
+                            t_wdata_c = 80'd0;
+                        end
+                        U_LSPL: begin
+                            t_we_c = 1'b1;
+                            t_waddr_c = u_dst;
+                            t_wdata_c = {1'b0, lspl_gt ? 15'h3ffe : 15'h3fff, lspl_m};
+                        end
+                        U_TRED: if (xe < -18'sd1) begin
+                            t_we_c = 1'b1;
+                            t_waddr_c = 4'd4;
+                            t_wdata_c = {1'b0, exp_add2[14:0], xm};
+                        end
+                        default: ;
+                    endcase
+                end
+                S_WAIT: if (raw_valid && u_op != U_FIN) begin
+                    t_we_c = 1'b1;
+                    t_waddr_c = u_dst;
+                    t_wdata_c = rounded;
+                end
+                S_NORM: if (!(n_fin && acc[66]) && (acc[66] || acc == 67'd0)) begin
+                    t_we_c = 1'b1;
+                    t_waddr_c = n_tred ? 4'd4 : u_dst;
+                    t_wdata_c = acc == 67'd0 ? 80'd0 : {sign_r, exp_r[14:0], acc[66:3]};
+                end
+                S_TW2: begin
+                    t_we_c = 1'b1;
+                    t_waddr_c = 4'd5;
+                    t_wdata_c = rest_of(acc[2:0], exp_r);
+                end
+                default: ;
+            endcase
+        end
+    end
+
     // ---- The request. ----
-    // RSUB is b - a: the operands change places.
-    logic       fin_backend;
-    logic [2:0] fin_kind;
-    assign fin_kind = u_dst[2:0];
-    assign fin_backend = u_op == U_FIN && fin_kind <= UF_DIV;
     assign req_valid = state == S_ISSUE;
-    assign req_a = u_op == U_RSUB ? b_val : a_val;
-    assign req_b = u_op == U_RSUB ? a_val : b_val;
+    assign req_a = {a_val[79] ^ (u_op == U_RSUB), a_val[78:0]};
+    assign req_b = b_val;
     always_comb begin
         logic [4:0] what;
         what = u_op == U_FIN ? (fin_kind == UF_ADD ? U_ADD : fin_kind == UF_SUB ? U_SUB
                                 : fin_kind == UF_MUL ? U_MUL : U_DIV) : u_op;
         req_op = what == U_MUL ? 3'(fes_x87_pkg::OP_MUL) : what == U_DIV ? 3'(fes_x87_pkg::OP_DIV)
-               : (what == U_ADD || what == U_ADDRC) ? 3'(fes_x87_pkg::OP_ADD) : 3'(fes_x87_pkg::OP_SUB);
+               : (what == U_ADD || what == U_ADDRC || what == U_RSUB) ? 3'(fes_x87_pkg::OP_ADD) : 3'(fes_x87_pkg::OP_SUB);
     end
 
     assign busy = state != S_IDLE;
@@ -293,7 +465,6 @@ module fes_x87_trans (
     assign negate = u_neg && flags[u_negf];
 
     always_ff @(posedge clk) begin
-        t_we <= 1'b0;
         done <= 1'b0;
         if (reset || cancel) begin
             state <= S_IDLE;
@@ -320,64 +491,44 @@ module fes_x87_trans (
                 end
                 // x, y, and each one's significand at exponent 0, signed.
                 S_INIT: begin
-                    t_we <= 1'b1;
-                    t_waddr <= {2'b0, init_n};
-                    case (init_n)
-                        2'd0: t_wdata <= {xs, biased(xe), xm};
-                        2'd1: t_wdata <= {ys, biased(ye), ym};
-                        2'd2: t_wdata <= {xs, 15'h3fff, xm};
-                        default: t_wdata <= {ys, 15'h3fff, ym};
-                    endcase
+                    if (init_n == 2'd0) begin
+                        ym_above_q <= !wide_res[68] && (wide_res[63:0] != 64'd0);
+                        xm_above_q <= wide_res[68];
+                    end
                     init_n <= init_n + 2'd1;
                     if (init_n == 2'd3) state <= S_FETCH;
                 end
-                // The word for `pc` is out of the ROM a clock after `pc`
-                // settles, so a taken branch costs this one clock.
                 S_FETCH: state <= S_DEC;
-                S_DEC: state <= S_RDB;         // the word is valid; a is being read
-                S_RDB: begin                   // a is out; b is being read
+                S_DEC: state <= S_RDB;
+                S_RDB: begin
                     a_val <= t_q;
                     state <= S_EX;
                 end
                 S_EX: begin
-                    b_val <= b_now;
                     pc <= pc + 9'd1;
                     state <= S_FETCH;
                     case (u_op)
                         U_ADD, U_SUB, U_RSUB, U_MUL, U_DIV, U_ADDRC: begin
+                            b_val <= b_now;
                             pc <= pc;
                             state <= S_ISSUE;
                         end
-                        U_MOV, U_NEG, U_ABS, U_HI, U_SCALE: begin
-                            t_we <= 1'b1;
-                            t_waddr <= u_dst;
-                            t_wdata <= simple;
-                        end
+                        U_MOV, U_NEG, U_ABS, U_HI, U_SCALE: ;
                         U_LO: begin
-                            // What HI cleared, as a value: the low 43 bits,
-                            // already 21 places up, then normalised.
-                            if (b_now[42:0] == 43'd0) begin
-                                t_we <= 1'b1;
-                                t_waddr <= u_dst;
-                                t_wdata <= {b_now[79], 79'd0};
-                            end else begin
-                                nr <= {b_now[42:0], 24'd0};
-                                ne <= $signed({3'b0, b_now[78:64]}) - 18'sd21;
-                                nsign <= b_now[79];
+                            if (b_now[42:0] != 43'd0) begin
+                                acc <= {b_now[42:0], 24'd0};
+                                exp_r <= exp_add1;
+                                sign_r <= b_now[79];
                                 n_tred <= 1'b0;
                                 pc <= pc;
                                 state <= S_NORM;
                             end
                         end
                         U_ITOF: begin
-                            if (e == 18'sd0) begin
-                                t_we <= 1'b1;
-                                t_waddr <= u_dst;
-                                t_wdata <= 80'd0;
-                            end else begin
-                                nr <= {e[17] ? 17'(-e) : 17'(e), 50'd0};
-                                ne <= 18'sd16383 + 18'sd16;
-                                nsign <= e[17];
+                            if (e != 18'sd0) begin
+                                acc <= {e[17] ? 17'(-e) : 17'(e), 50'd0};
+                                exp_r <= 18'sd16383 + 18'sd16;
+                                sign_r <= e[17];
                                 n_tred <= 1'b0;
                                 pc <= pc;
                                 state <= S_NORM;
@@ -385,76 +536,53 @@ module fes_x87_trans (
                         end
                         U_TIDX: j <= is_zero(b_now) ? 8'd0 : idx_whole[7:0];
                         U_LSPL: begin
-                            // The significand as a value in (sqrt 1/2, sqrt 2]
-                            // and the exponent that leaves.
-                            logic [63:0]        m;
-                            logic signed [17:0] ex;
-                            m = u_a[0] ? xm : b_now[63:0];
-                            ex = u_a[0] ? xe : b_exp;
-                            t_we <= 1'b1;
-                            t_waddr <= u_dst;
-                            t_wdata <= {1'b0, m > SQRT2 ? 15'h3ffe : 15'h3fff, m};
-                            e <= m > SQRT2 ? ex + 18'sd1 : ex;
-                            f_m1 <= m == 64'h8000_0000_0000_0000;
+                            e <= lspl_gt ? exp_add1 : (u_a[0] ? xe : b_exp);
+                            f_m1 <= lspl_m == 64'h8000_0000_0000_0000;
                         end
                         U_SETE: begin
                             case (u_a[2:0])
                                 3'd0: e <= xe;
                                 3'd1: e <= ye;
-                                3'd2: e <= ye - xe;
-                                3'd3: e <= xe - ye;
-                                3'd4: e <= xe + ye;
+                                3'd2, 3'd3, 3'd4: e <= exp_add1;
                                 3'd6: e <= y_trunc;
                                 default: e <= 18'sd0;
                             endcase
                         end
-                        U_CMP: f_c <= a_val[78:0] < b_now[78:0];
+                        U_CMP: f_c <= (a_val[78:64] < b_now[78:64]) || (a_val[78:64] == b_now[78:64] && wide_res[68]);
                         U_TRED: begin
                             pc <= pc;
                             if (xe >= -18'sd1) begin
-                                tr_r <= 67'd0;
-                                tr_d <= xm;
+                                acc <= 67'd0;
+                                a_val[63:0] <= xm;
                                 tr_q <= 3'd0;
-                                tr_n <= 8'(xe + 18'sd68);
+                                tr_n <= 8'(exp_add1[7:0]);
                                 state <= S_TDIV;
                             end else begin
-                                // Below pi/4 by its exponent alone: the
-                                // argument is its own remainder.
                                 f_swap <= 1'b0;
                                 f_sneg <= xs;
                                 f_cneg <= 1'b0;
-                                t_we <= 1'b1;
-                                t_waddr <= 4'd4;
-                                t_wdata <= {1'b0, biased(xe), xm};
-                                nr <= 67'd0;
+                                acc <= 67'd0;
                                 state <= S_TW2;
                             end
                         end
                         U_PREM: begin
-                            // The difference below zero gives x back, except
-                            // FPREM1 at -1 with x's significand above y's;
-                            // so does a divisor of infinity (exponent 16384).
-                            logic signed [17:0] d;
-                            logic [6:0]         n;
-                            d = xe - ye;
-                            n = d >= 18'sd64 ? (7'd32 | {2'b0, d[4:0]}) : d < 18'sd0 ? 7'd0 : 7'(d[6:0]);
                             pc <= pc;
-                            if (ye == 18'sd16384 || d < -18'sd1 || (d == -18'sd1 && !(u_a[0] && xm > ym))) begin
+                            if (ye == 18'sd16384 || prem_d < -18'sd1 || (prem_d == -18'sd1 && !(u_a[0] && xm_above_q))) begin
                                 fin_zero <= 1'b0;
-                                fin_sign <= xs;
-                                fin_exp <= xe + 18'sd16383;
-                                fin_sig <= {xm, 3'b000};
+                                sign_r <= xs;
+                                exp_r <= exp_add2;
+                                acc <= {xm, 3'b000};
                                 state <= S_SEC;
                             end else begin
                                 prem <= 1'b1;
-                                p_one <= u_a[0] && d < 18'sd64;
-                                prem_part <= d >= 18'sd64;
-                                p_div <= d < 18'sd0 ? {ym, 1'b0} : {1'b0, ym};
-                                p_e <= xe - 18'(n) + 18'sd16383;
-                                tr_r <= 67'd0;
-                                tr_d <= xm;
+                                p_one <= u_a[0] && prem_d < 18'sd64;
+                                prem_part <= prem_d >= 18'sd64;
+                                b_val[64:0] <= prem_d < 18'sd0 ? {ym, 1'b0} : {1'b0, ym};
+                                exp_r <= exp_add2 - {11'd0, prem_n};
+                                acc <= 67'd0;
+                                a_val[63:0] <= xm;
                                 tr_q <= 3'd0;
-                                tr_n <= 8'd64 + {1'b0, n};
+                                tr_n <= 8'd64 + {1'b0, prem_n};
                                 state <= S_TDIV;
                             end
                         end
@@ -468,31 +596,26 @@ module fes_x87_trans (
                         U_FIN: begin
                             pc <= pc;
                             second_mode <= u_secm;
-                            if (fin_backend) state <= S_ISSUE;
-                            else begin
-                                // a itself, or an eighth of a unit short of
-                                // or past it. A power of two's short side is
-                                // in the binade below, where the unit halves.
-                                logic signed [17:0] ex;
-                                ex = $signed({3'b0, a_val[78:64]}) + (u_use_e ? e : 18'sd0);
+                            if (fin_backend) begin
+                                b_val <= b_now;
+                                state <= S_ISSUE;
+                            end else begin
                                 fin_zero <= is_zero(a_val);
-                                fin_sign <= a_val[79] ^ negate;
-                                fin_exp <= ex;
-                                fin_sig <= {a_val[63:0], 3'b000};
+                                sign_r <= a_val[79] ^ negate;
+                                exp_r <= exp_add1;
+                                acc <= {a_val[63:0], 3'b000};
                                 if (fin_kind == UF_X) begin
-                                    // x itself, with the exponent it really has.
                                     fin_zero <= 1'b0;
-                                    fin_sign <= xs ^ negate;
-                                    fin_exp <= xe + 18'sd16383 + (u_use_e ? e : 18'sd0);
-                                    fin_sig <= {xm, 3'b000};
+                                    sign_r <= xs ^ negate;
+                                    acc <= {xm, 3'b000};
                                 end
-                                if (fin_kind == UF_ABOVE) fin_sig <= {a_val[63:0], 3'b001};
+                                if (fin_kind == UF_ABOVE) acc <= {a_val[63:0], 3'b001};
                                 if (fin_kind == UF_BELOW) begin
                                     if (a_val[62:0] == 63'd0) begin
-                                        fin_exp <= ex - 18'sd1;
-                                        fin_sig <= {64'hffff_ffff_ffff_ffff, 3'b110};
+                                        exp_r <= exp_add1 - 18'sd1;
+                                        acc <= {64'hffff_ffff_ffff_ffff, 3'b110};
                                     end else
-                                        fin_sig <= {a_val[63:0] - 64'd1, 3'b111};
+                                        acc <= {wide_res[63:0], 3'b111};
                                 end
                                 state <= S_SEC;
                             end
@@ -501,19 +624,14 @@ module fes_x87_trans (
                     endcase
                 end
                 S_ISSUE: if (req_ready) state <= S_WAIT;
-                // `raw` and `raw_valid` are the lanes' registered outputs, so
-                // this reads a settled value.
                 S_WAIT: if (raw_valid) begin
                     if (u_op == U_FIN) begin
                         fin_zero <= raw.special || raw.significand == 67'd0;
-                        fin_sign <= (raw.special ? raw.value[79] : raw.sign) ^ negate;
-                        fin_exp <= raw.exponent + (u_use_e ? e : 18'sd0);
-                        fin_sig <= raw.significand;
+                        sign_r <= (raw.special ? raw.value[79] : raw.sign) ^ negate;
+                        exp_r <= exp_add1;
+                        acc <= raw.significand;
                         state <= S_SEC;
                     end else begin
-                        t_we <= 1'b1;
-                        t_waddr <= u_dst;
-                        t_wdata <= rounded;
                         if (u_op == U_ADDRC) begin
                             rnd_pe <= r_inexact;
                             rnd_c1 <= up;
@@ -523,83 +641,70 @@ module fes_x87_trans (
                     end
                 end
                 S_NORM: begin
-                    if (n_fin && nr[66]) begin
+                    if (n_fin && acc[66]) begin
                         fin_zero <= 1'b0;
-                        fin_sign <= nsign;
-                        fin_exp <= ne;
-                        fin_sig <= nr;
                         state <= S_SEC;
-                    end else if (nr[66] || nr == 67'd0) begin
-                        t_we <= 1'b1;
-                        t_waddr <= n_tred ? 4'd4 : u_dst;
-                        t_wdata <= nr == 67'd0 ? 80'd0 : {nsign, ne[14:0], nr[66:3]};
+                    end else if (acc[66] || acc == 67'd0) begin
                         if (n_tred) state <= S_TW2;
                         else begin
                             pc <= pc + 9'd1;
                             state <= S_FETCH;
                         end
                     end else begin
-                        nr <= {nr[65:0], 1'b0};
-                        ne <= ne - 18'sd1;
+                        acc <= {acc[65:0], 1'b0};
+                        exp_r <= exp_add1;
                     end
                 end
-                // One quotient bit a clock: the significand's 64 bits, then
-                // the zeros below it down to the units of P.
                 S_TDIV: begin
-                    tr_r <= tr_ge ? 67'(tr_next - {1'b0, divisor}) : tr_next[66:0];
+                    acc <= tr_ge ? wide_res[66:0] : {acc[65:0], a_val[63]};
                     tr_q <= {tr_q[1:0], tr_ge};
-                    tr_d <= {tr_d[62:0], 1'b0};
+                    a_val[63:0] <= {a_val[62:0], 1'b0};
                     tr_n <= tr_n - 8'd1;
                     if (tr_n == 8'd1) state <= prem ? S_PFIX : S_TFIX;
                 end
-                // The remainder: FPREM1's completing step rounds the quotient
-                // to nearest, which takes the divisor less the remainder and
-                // the other sign (2r is compared with the divisor, not r with
-                // half of it, which would drop an odd divisor's low bit).
-                // `back` shares the reduction's P - r subtractor.
                 S_PFIX: begin
-                    logic       rup;
-                    logic [63:0] rem;
-                    rup = p_one && ({tr_r[64:0], 1'b0} > {1'b0, p_div}
-                                    || ({tr_r[64:0], 1'b0} == {1'b0, p_div} && tr_q[0]));
-                    rem = rup ? back[63:0] : tr_r[63:0];
+                    logic rup;
+                    rup = p_one && tr_ge && (tr_diff_nz || tr_q[0]);
                     prem_q <= tr_q + 3'(rup);
-                    if (rem == 64'd0) begin
+                    sign_r <= xs ^ rup;
+                    if (rup) begin
+                        state <= S_PFIX2;
+                    end else if (acc[63:0] == 64'd0) begin
                         fin_zero <= 1'b1;
-                        fin_sign <= xs ^ rup;
                         state <= S_SEC;
                     end else begin
-                        nr <= {rem, 3'b000};
-                        ne <= p_e;
-                        nsign <= xs ^ rup;
+                        acc <= {acc[63:0], 3'b000};
                         n_tred <= 1'b0;
                         n_fin <= 1'b1;
                         state <= S_NORM;
                     end
                 end
-                // An odd octant takes P - r; then the octant's three flags,
-                // and the remainder as a value: bit 66 is worth a half.
+                S_PFIX2: begin
+                    if (wide_res[63:0] == 64'd0) begin
+                        fin_zero <= 1'b1;
+                        state <= S_SEC;
+                    end else begin
+                        acc <= {wide_res[63:0], 3'b000};
+                        n_tred <= 1'b0;
+                        n_fin <= 1'b1;
+                        state <= S_NORM;
+                    end
+                end
                 S_TFIX: begin
-                    nr <= tr_q[0] ? back : tr_r;
-                    ne <= 18'sd16382;
-                    nsign <= 1'b0;
+                    acc <= tr_q[0] ? wide_res[66:0] : acc;
+                    exp_r <= 18'sd16382;
+                    sign_r <= 1'b0;
                     n_tred <= 1'b1;
                     f_swap <= tr_q[1] ^ tr_q[0];
                     f_sneg <= tr_q[2] ^ xs;
                     f_cneg <= tr_q[2] ^ tr_q[1];
                     state <= S_NORM;
                 end
-                // The remainder's rest, into T5.
                 S_TW2: begin
-                    t_we <= 1'b1;
-                    t_waddr <= 4'd5;
-                    t_wdata <= rest_of(nr[2:0], ne);
                     pc <= pc + 9'd1;
                     state <= S_FETCH;
                 end
-                // The other result's temporary has been read since S_ISSUE.
                 S_SEC: begin
-                    second <= t_q;
                     done <= 1'b1;
                     state <= S_DONE;
                 end

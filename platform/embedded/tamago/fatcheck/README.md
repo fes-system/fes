@@ -52,7 +52,7 @@ The [separate 25 MHz physical trial](../../../../docs/validation/2026-11-10-de25
 now passes the same file lifecycle and independent fresh recovery readback.
 Ordinary startup keeps its previous transport and write policy.
 
-From the TamaGo module, run:
+From the FesOS module, run:
 
 ```sh
 go test -race -count=1 -timeout 90s ./sdcontrol ./fatcheck

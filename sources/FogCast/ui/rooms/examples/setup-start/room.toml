@@ -1,0 +1,7 @@
+id = "example.setup-start"
+title = "Start"
+author = "FES"
+description = "First-run setup, step 4: the fork between the guided path (systems, your games and system files, picture and sound) and setting the kit up yourself."
+version = 1
+main = "main.lua"
+destination_panel = "none"

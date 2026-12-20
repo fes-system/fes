@@ -105,7 +105,13 @@ func (d *Destination) FillCopy() {
 		case "games_folders":
 			d.Status = "Open games folders."
 			d.Action = d.Status
-		case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume", "setup_swap_ab":
+		case "local_shell":
+			if d.Status == "" {
+				d.Status = "Open the local command shell."
+			}
+			d.Action = d.Status
+		case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume", "setup_swap_ab",
+			"setup_offline", "setup_update", "setup_channel", "setup_guided", "setup_manual":
 			// The setup room writes its own copy; Status keeps a fallback.
 			if d.Status == "" {
 				d.Status = "Continue setup."

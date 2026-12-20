@@ -9,6 +9,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // ProgramStartup is a RAM snapshot read before the menu contains storage.
@@ -27,6 +29,12 @@ type ProgramStartup struct {
 	// is reported in CoreRecordsError and leaves it nil.
 	CoreRecords      []corecatalog.CoreRecord
 	CoreRecordsError error
+	Rooms            []rooms.Pack
+	RoomsLabel       string
+	Themes           []theme.InstalledTheme
+	GameCovers       map[string]string
+	Artwork          map[string]ProgramArtworkAsset
+	ThumbCache       *ProgramThumbCache
 }
 
 // ReadProgramStartup uses only the current active store. writable and paired
@@ -65,6 +73,11 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 		entries = fesEntries
 	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 		return nil, errors.Join(fesErr, activeErr)
+	}
+	if fatEntries, fatErr := ReadFATCorePackageLibrary(ctx, store, entries); fatErr == nil {
+		entries = fatEntries
+	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+		return nil, errors.Join(fatErr, activeErr)
 	}
 	if gameEntries, gameErr := ReadFESData3GamesLibrary(ctx, store, entries); gameErr == nil {
 		entries = gameEntries
@@ -118,6 +131,30 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 	}
 	if writable && paired {
 		startup.PreferencesMode = "sd-checkpoint"
+	}
+	if paired {
+		if rPacks, rLabel, rErr := ReadStartupRooms(ctx, store); rErr != nil {
+			return nil, rErr
+		} else {
+			startup.Rooms = rPacks
+			startup.RoomsLabel = rLabel
+		}
+		if tList, tErr := ReadStartupThemes(ctx, store); tErr != nil {
+			return nil, tErr
+		} else {
+			startup.Themes = tList
+		}
+		if covers, assets, aErr := ReadStartupArtwork(ctx, store, entries); aErr != nil {
+			return nil, aErr
+		} else {
+			startup.GameCovers = covers
+			startup.Artwork = assets
+		}
+		if tc, tcErr := LoadStartupThumbCache(ctx, store); tcErr != nil {
+			return nil, tcErr
+		} else {
+			startup.ThumbCache = tc
+		}
 	}
 	if writable {
 		startup.Staged, err = ReadStagedPrograms(ctx, store, "FES/INSTALL.JSN")

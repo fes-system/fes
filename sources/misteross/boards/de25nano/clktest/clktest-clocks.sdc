@@ -2,9 +2,9 @@
 # shell as MENU and the managed RAM Tester. No clock group is cut: every CDC
 # synchronizer ingress and held-payload bundle between CLOCK0_50, CLOCK1_50
 # (PLL1/PLL2), and CLOCK2_50 is constrained explicitly here.
-set fes_de25_standard_endpoint {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
-unset fes_de25_standard_endpoint
+unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
 # Mailbox, display crossing, and transport health synchronizer ingresses.
@@ -33,10 +33,8 @@ foreach {label source expected head second} {
         {dps_en_sync[0]} {dps_en_sync[1]}
     dps_ctrl {dps_ctrl_en_src} 1
         {dps_ctrl_sync[0]} {dps_ctrl_sync[1]}
-    ui_active {ui_active_src} 1
-        {ui_active_sync[0]} {ui_active_sync[1]}
-    display_faulted {display_faulted_src} 1
-        {display_faulted_sync[0]} {display_faulted_sync[1]}
+    ui_active {ui_active_source} 1
+        {ui_active_mux_sync[0]} {ui_active_mux_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]

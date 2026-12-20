@@ -22,12 +22,14 @@ import (
 // UploadedSelection holds an in-memory validated core package and any linked
 // source ROM or initial unit-0 media decoded from an HTTP development upload.
 type UploadedSelection struct {
-	Archive    *corepackage.Archive
-	Linked     *corepackage.LinkedArchive
-	Tape       []byte
-	TapeFormat string
-	Disk       []byte
-	DiskFormat string
+	Archive            *corepackage.Archive
+	Linked             *corepackage.LinkedArchive
+	Tape               []byte
+	TapeFormat         string
+	Disk               []byte
+	DiskFormat         string
+	InitialGameID      string
+	InitialBaseMediaID string
 }
 
 // ParseUploadedCore reads an exact-sized development upload stream and decodes
@@ -97,14 +99,16 @@ func (s *Store) RetainUploaded(ctx context.Context, up UploadedSelection) (*Sele
 		return nil, ErrState
 	}
 	return &Selection{
-		store:      s,
-		generation: s.last.Generation,
-		archive:    up.Archive,
-		linked:     up.Linked,
-		tape:       bytes.Clone(up.Tape),
-		tapeFormat: up.TapeFormat,
-		disk:       bytes.Clone(up.Disk),
-		diskFormat: up.DiskFormat,
+		store:              s,
+		generation:         s.last.Generation,
+		archive:            up.Archive,
+		linked:             up.Linked,
+		tape:               bytes.Clone(up.Tape),
+		tapeFormat:         up.TapeFormat,
+		disk:               bytes.Clone(up.Disk),
+		diskFormat:         up.DiskFormat,
+		initialGameID:      up.InitialGameID,
+		initialBaseMediaID: up.InitialBaseMediaID,
 	}, nil
 }
 
@@ -263,6 +267,10 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 		default:
 			return UploadedSelection{}, errors.New("package store: initial disk uploaded for unsupported package")
 		}
+		if sent.InitialMedia != nil {
+			up.InitialGameID = sent.InitialMedia.GameID
+			up.InitialBaseMediaID = sent.InitialMedia.BaseMediaID
+		}
 	}
 	return up, nil
 }
@@ -310,9 +318,11 @@ func parseUploadedPcxtInitial(ctx context.Context, data []byte) (UploadedSelecti
 		return UploadedSelection{}, errors.New("package store: PC/XT initial media receipt differs from payload")
 	}
 	return UploadedSelection{
-		Archive:    archive,
-		Tape:       imgBytes,
-		TapeFormat: PcxtFloppyFormat,
+		Archive:            archive,
+		Tape:               imgBytes,
+		TapeFormat:         PcxtFloppyFormat,
+		InitialGameID:      sent.Media.GameID,
+		InitialBaseMediaID: sent.Media.BaseMediaID,
 	}, nil
 }
 

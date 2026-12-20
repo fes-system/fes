@@ -194,6 +194,8 @@ local function publish()
       destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
     elseif t.family then
       F.publish(t.family)
+    elseif t.action then
+      destination.set{ kind = "action", action = t.action, label = t.label, status = t.status, explain = t.explain }
     else
       local c = t.core
       destination.set{
@@ -294,9 +296,15 @@ local function load_continue()
   end)
 end
 
+-- maker_of is the first maker among a tile's cores, with that core's
+-- class; a tile whose cores name no maker (a MiSTer port's catalog row
+-- often names none) still takes its first core's class.
 local function maker_of(core_ids)
   for _, id in ipairs(core_ids) do
     if (core_maker[id] or "") ~= "" then return core_maker[id], core_class[id] end
+  end
+  for _, id in ipairs(core_ids) do
+    if core_class[id] then return "", core_class[id] end
   end
   return "", nil
 end
@@ -330,6 +338,14 @@ local function rebuild_tiles()
   end
   for _, c in ipairs(arcades) do
     tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1, key = tile_key("", c.label) }
+  end
+  if room.has_local_shell then
+    tiles[#tiles + 1] = {
+      action = "local_shell", label = "System Shell", mark = ">_", maker = "FES",
+      class = "utility", native = true, models = 1,
+      status = "Local console (no SSH/network)", explain = "Open the local command shell.",
+      key = tile_key("FES", "System Shell"),
+    }
   end
   -- table.sort without a Lua comparator runs no script instructions; the
   -- index suffix keeps keys unique and maps each back to its tile.
@@ -708,14 +724,16 @@ local function kit_name()
 end
 
 -- The banner names the setup steps Skip setup left, in words.
-local SKIPPED_WORDS = { controllers = "your controller", folders = "your games folders" }
+local SKIPPED_WORDS = { controllers = "your controller", update = "updates", folders = "your games folders" }
 local function banner_line()
   local left = {}
   for _, id in ipairs(room.setup.skipped or {}) do
     if SKIPPED_WORDS[id] then left[#left + 1] = SKIPPED_WORDS[id] end
   end
   if #left == 0 then return "Setup isn't finished." end
-  return "Setup isn't finished: " .. table.concat(left, " and ") .. "."
+  local last = table.remove(left)
+  if #left == 0 then return "Setup isn't finished: " .. last .. "." end
+  return "Setup isn't finished: " .. table.concat(left, ", ") .. " and " .. last .. "."
 end
 
 local function draw_continue(grid)
@@ -838,6 +856,9 @@ local function tile_body(grid, L, i, y, accent)
   retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
   if tile.family then
     F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
+  elseif tile.mark then
+    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
+    retro.text(grid, tile.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
   else
     retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
     retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })

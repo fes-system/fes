@@ -72,6 +72,42 @@ class NightlySpecTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(), {("de10_nano", "fes.sms"): {"archive": "/x"}})
 
+    def test_de10_pc386_needs_a_kit_pass_and_restore_to_stage(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Path(tmp.name)
+        identity = "a" * 64
+        obj = store / "objects" / identity
+        obj.mkdir(parents=True)
+        (store / "state.json").write_text(json.dumps({"cells": {"de10-nano/fes.pc386": {"object": identity}}}))
+        request = {"board": "de10-nano", "core": "fes.pc386", "package_id": "p",
+                   "prepared_sha256": "d", "main": "m",
+                   "hil": {"check": nightly_catalog.nq.DE10_PC386_CHECK_PATH, "sha256": "f" * 64}}
+        receipt = {"verdict": "PASS", "kit": "N/A", "restored": False, "hil_check_sha256": "f" * 64}
+        (obj / "prepared.json").write_text(json.dumps({"archive": {"path": "core.fcore", "sha256": "s"}}))
+
+        def candidate(_path, provenance):
+            provenance.update(package_id="p", prepared_sha256="d")
+
+        with patch.object(nightly_catalog.nq, "tree_identity", return_value=identity), \
+             patch.object(nightly_catalog.nq, "verify_evidence"), \
+             patch.object(nightly_catalog, "candidate_arguments", side_effect=candidate):
+            for kit, restored in (("N/A", False), ("A", False), ("TRWU8J8G", True)):
+                receipt.update(kit=kit, restored=restored)
+                (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+                with self.subTest(kit=kit, restored=restored), self.assertRaisesRegex(
+                        ValueError, "needs FreeDOS kit acceptance and verified restore"):
+                    nightly_catalog.qualified_cells(store)
+            receipt.update(kit="A", restored=True)
+            (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+            cells = nightly_catalog.qualified_cells(store)
+            self.assertEqual(cells[("de10_nano", "fes.pc386")]["object"], identity)
+            for value in (None, "e" * 64):
+                receipt["hil_check_sha256"] = value
+                (obj / "qualification.json").write_text(json.dumps(dict(request=request, receipt=receipt)))
+                with self.subTest(checker=value), self.assertRaisesRegex(ValueError, "needs FreeDOS"):
+                    nightly_catalog.qualified_cells(store)
+
 
 class KitSoftwareHistoryTest(unittest.TestCase):
     """kit-software keeps each promoted baseline bundle; stage reads the newest."""
@@ -143,7 +179,7 @@ class OSImageHistoryTest(unittest.TestCase):
         self.history = self.work / "history"
 
     def image(self, platform, version, data):
-        kind = "dualboot-fit" if platform.endswith(".tamago") else "appliance-rootfs"
+        kind = "dualboot-fit" if platform.endswith(".fesos") else "appliance-rootfs"
         payload = self.work / f"{platform}-{version}.bin"
         payload.write_bytes(data)
         descriptor = self.work / f"{platform}-{version}.json"
@@ -158,7 +194,7 @@ class OSImageHistoryTest(unittest.TestCase):
 
     def test_keeps_each_image_once_and_lists_the_newest(self):
         for day in range(1, 6):
-            for platform in ("de10-nano.linux", "de25-nano.tamago"):
+            for platform in ("de10-nano.linux", "de25-nano.fesos"):
                 d, p = self.image(platform, f"2026.12.0{day}", f"{platform}{day}".encode())
                 added = nightly_catalog.add_os_image(d, p, self.evidence, self.history,
                                                      published_at=f"2026-12-0{day}T00:00:00Z")
@@ -167,9 +203,9 @@ class OSImageHistoryTest(unittest.TestCase):
         rows = nightly_catalog.os_image_rows(self.history)
         self.assertEqual([r["id"] for r in rows], [
             "de10-nano.linux-2026.12.03", "de10-nano.linux-2026.12.04", "de10-nano.linux-2026.12.05",
-            "de25-nano.tamago-2026.12.03", "de25-nano.tamago-2026.12.04", "de25-nano.tamago-2026.12.05"])
+            "de25-nano.fesos-2026.12.03", "de25-nano.fesos-2026.12.04", "de25-nano.fesos-2026.12.05"])
         self.assertTrue(rows[-1]["payload"].endswith(".itb"))
-        self.assertEqual(Path(rows[-1]["payload"]).read_bytes(), b"de25-nano.tamago5")
+        self.assertEqual(Path(rows[-1]["payload"]).read_bytes(), b"de25-nano.fesos5")
         payload = Path(rows[0]["payload"])
         payload.chmod(0o644)
         payload.write_bytes(b"corrupt")

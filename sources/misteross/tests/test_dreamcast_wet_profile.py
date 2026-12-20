@@ -110,21 +110,28 @@ class DreamcastWetProfileTests(unittest.TestCase):
         self.assertEqual(baseline["tools"], tools)
         self.assertEqual(fixed["tools"], tools | {"pfg_native": native})
         self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
-        self.assertEqual(baseline["parameters"] | {
+        self.assertEqual({k: v for k, v in baseline["parameters"].items()
+                          if k != "minimal_scanout_cdc_review_policy"} | {
             managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
             "optimization_technique": "AREA",
             "dreamcast_hps_io_compatibility": managed.signoff.wet_hps_compat.POLICY,
             DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
         }, fixed["parameters"])
+        self.assertIs(baseline["parameters"]["minimal_scanout"], True)
+        self.assertEqual(baseline["parameters"]["minimal_scanout_cdc_review_policy"],
+                         managed.menu.min_scanout_findings.POLICY)
+        self.assertIs(fixed["parameters"]["minimal_scanout"], True)
+        self.assertNotIn("minimal_scanout_cdc_review_policy", fixed["parameters"])
+        self.assertNotIn("dreamcast_response_fifo", fixed["parameters"])
         self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
         self.assertTrue(DREAMCAST_WET_REVIEW_INPUTS <= fixed["source_inputs"].keys())
         self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
-        ordinary_minimal = json.loads(record(minimal_scanout=True))["parameters"]
-        self.assertEqual(ordinary_minimal["minimal_scanout_cdc_review_policy"],
-                         managed.menu.min_scanout_findings.POLICY)
-        wet_minimal = json.loads(record(**wet, minimal_scanout=True))["parameters"]
-        self.assertIs(wet_minimal["minimal_scanout"], True)
-        self.assertNotIn("minimal_scanout_cdc_review_policy", wet_minimal)
+        for bad in (
+            {k: v for k, v in fixed["parameters"].items() if k != "minimal_scanout"},
+            fixed["parameters"] | {"dreamcast_response_fifo": "dreamcast-scanout-response-m20k-v1"},
+        ):
+            with self.subTest(bad=sorted(bad)), self.assertRaisesRegex(ValueError, "requires minimal_scanout"):
+                managed.signoff.record_wet_profile(fixed | {"parameters": bad})
         for invalid in ({"wet_wip_profile": managed.WET_WIP_PROFILE}, {"pfg_native_identity": native}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "requires the native PFG identity"):
                 record(**invalid)
@@ -282,7 +289,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                         revision="1"*40, source_path="sources/misteross",
                         abi_definition=abi, abi_definition_sha256=closure[abi],
                         dependencies={}, tools={"quartus": "fixture"}, parameters={})
-        scanout = SimpleNamespace(capture=lambda _: {})
+        scanout = SimpleNamespace(capture=lambda *_, **__: {})
         with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)), \
                 patch.object(managed.menu, "captured_source_closure", return_value=(sorted(closure), closure)):
             def select(**flags):
@@ -813,7 +820,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         g = build.holly_gouraud
         selected = g.derive(stream)
         self.assertEqual(sha256(selected).hexdigest(),
-                         "4c1a525af92de385c8eb54c2eaba3808d9662783e498349f7c485edd6734a112")
+                         "c18dd6962d5e491b00b5952d6fceb7ea7b5da5500d454f1f2bed8c330205376e")
         self.assertEqual(sha256(rgba_bytes).hexdigest(),
                          "3361cead2e3eca3e3831c3c836ebf78720b3e68f0ac8cbb46ffa26cade9d6fb0")
         with self.assertRaisesRegex(ValueError, "reviewed streaming sampler"):
@@ -1021,7 +1028,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)), \
                 patch.object(managed.menu, "captured_source_closure", return_value=(sorted(closure), closure)):
             def record(selected):
-                return managed.build_record(SimpleNamespace(capture=lambda _: {}), envelope["repository"],
+                return managed.build_record(SimpleNamespace(capture=lambda *_, **__: {}), envelope["repository"],
                                             envelope["revision"], {}, {}, 4, icache_validity_tdp=selected)
 
             off, on = [json.loads(record(value)) for value in (False, True)]

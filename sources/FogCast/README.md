@@ -334,6 +334,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   keeps presents parked; they resume after Stop.
   See
   [docs/native-tenfoot-launcher/README.md](docs/native-tenfoot-launcher/README.md).
+  Optional Tenfoot menu UI sounds (`tenfoot.MenuAudioPlayer`,
+  `App.SetMenuAudio`, pre-synthesized 48 kHz stereo signed 16-bit PCM blips for
+  `move`, `confirm`, and `back`) are controlled by the default-off
+  `menu_sounds` preference (`Settings › Display › Menu sounds`). Command-triggered
+  sounds are queued under `App.mu` across both `HandleCommand` and Linux
+  delegated native keyboard UI dispatch (`handleNativeKeyboardUIOnly`) and
+  invoked after releasing `App.mu`. Hardware HDMI menu-audio playback wiring on
+  DE25/DE10 MENU cores is still pending (#211); without an injected player,
+  playback is a no-op.
 - A reproducible target image toolchain with a development image containing
   SSH and curl.
 - A separate reproducible `native-dev` image that packages the native runtime,
@@ -359,7 +368,7 @@ disarm. A non-trial boot, including factory fallback, republishes the running
 image's splash when FAT does not already match. The assembler still ships the
 fixed 1 GiB image; expanding leftover card capacity is an explicit live-card
 mutation (`fes-kit-data expand`, Tenfoot Settings → Storage → Data partition via
-`POST /api/v1/library/storage/expand`, or on bare-metal DE25 TamaGo
+`POST /api/v1/library/storage/expand`, or on bare-metal DE25 FesOS
 `POST /v1/storage/data-partition/expand` and `POST /api/v1/library/storage/expand`)
 gated on the update gate and never run automatically at boot. Build the operator
 client with `make build-fes-update`, then use `bin/fes-update --action status`
@@ -637,3 +646,15 @@ Tenfoot synchronizes held-direction repeat state between frame-loop input and
 asynchronous session-display handoffs. A failed surround transition can clear
 pending repeats without racing the frame tick; repeat delay and cadence are
 unchanged. The input helper releases its lock before command dispatch.
+
+### PC386 MPU-401 General MIDI
+
+`pc386` launches support optional General MIDI synthesis via TinySoundFont
+using user-supplied `.sf2` SoundFonts stored on the `FESDATA3` data partition
+(`/media/fat/fogcast/soundfonts`, bound via `appliancedata.DefaultBindNames`).
+Configure `[midi]` (`soundfont`, `enabled`, default `true`) in `fogcast.toml`,
+or toggle **PC MIDI synth** in tenfoot Settings (`GET`/`PUT /api/v1/settings/midi`).
+See [PC386 MPU-401 General MIDI synthesizer](docs/ARCHITECTURE.md#pc386-mpu-401-general-midi-synthesizer)
+for staging, auto-discovery (`default.sf2`), silent fallback, and admission
+behavior. This software path is unit-tested; exact-head DE10/DE25 HIL tracks
+separately from the merged PR #692 MPU-401 hardware.

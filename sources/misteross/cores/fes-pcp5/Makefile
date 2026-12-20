@@ -20,7 +20,7 @@ endif
 X87 := ../fes-common/rtl/i386
 FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.sv trans_pkg.sv trans_rom.sv trans.sv)
 RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
-PAGING_RTL := $(addprefix $(X87)/,fes_i386_pkg.sv fes_i386_tlb.sv) rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv
+PAGING_RTL := $(X87)/fes_i386_pkg.sv rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv
 .PHONY: sim quake-span bochs-lockstep at-fetch-timing
 
 sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq at-fetch-timing $(OUT)/divide/Vpcp5_divide page-walk page-map gate32 task32
@@ -117,7 +117,7 @@ $(OUT)/page-walk/Vpage_walk_tb: rtl/pcp5_page_walk.sv sim/page_walk_tb.sv
 page-map: $(OUT)/page-map/Vpage_map_tb
 	$<
 
-$(OUT)/page-map/Vpage_map_tb: $(addprefix $(X87)/,fes_i386_pkg.sv fes_i386_tlb.sv) rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv sim/page_map_tb.sv
+$(OUT)/page-map/Vpage_map_tb: $(X87)/fes_i386_pkg.sv rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv sim/page_map_tb.sv
 	mkdir -p $(OUT)/page-map
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --binary --timing --assert -j $(JOBS) -O2 --top-module page_map_tb \
 	    --Mdir $(OUT)/page-map $^
