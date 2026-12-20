@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/de25_mister_shell.hpp"
+#include "native/sha256.hpp"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -100,7 +103,7 @@ public:
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else dout = 0;
-			if (command == 0x1e && count == 1) status_word = word;
+			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x02 && count == 2) joystick_high = word;
 		}
@@ -110,6 +113,7 @@ public:
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
+	std::vector<std::uint16_t> status_words;
 	bool dropped = false, video_ready = true;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
@@ -584,6 +588,75 @@ void TestTheSnesCoreLoadsMainsImage()
 	assert(sent == image);
 }
 
+// A one-track FESPSX1 disc: the BIOS, then ten data sectors.
+std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
+{
+	std::vector<std::uint8_t> file(kPsxDiscMagic, kPsxDiscMagic + 8);
+	for (const std::uint32_t value : {1u, 10u, 0u, 0u, 1u})
+		for (int i = 0; i < 4; ++i) file.push_back(std::uint8_t(value >> (8 * i)));
+	file.resize(file.size() + kPsxBiosBytes + 10 * kRawSectorBytes, 0x5a);
+	char path[] = "/tmp/de25_mister_psx_XXXXXX";
+	const int fd = mkstemp(path);
+	assert(fd >= 0 && write(fd, file.data(), file.size()) == ssize_t(file.size()));
+	close(fd);
+	Sha256 hash;
+	hash.Update(file.data(), file.size());
+	FixedClock clock;
+	std::unique_ptr<RawCdFile> disc;
+	assert(RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, file.size(), Sha256Hex(hash.Final()),
+		clock, 100, bios, &disc).ok());
+	unlink(path);
+	return disc;
+}
+
+void TestThePsxCoreMountsItsDiscAndSavesItsCard()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = "PSX;SS3E000000:400000;H7S1,CUECHD,Load CD;F1,EXE,Load Exe;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios;
+	auto card = MisterPsxBlankMemcard();
+	card[5000] = 0x77;
+	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), card, 100).ok());
+	std::vector<std::uint8_t> saved;
+	// Main's "Save Memory Cards" is a status bit 13 pulse; the card follows.
+	assert(driver.ReadBackup(&saved, 100).ok());
+	assert(saved == card);
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Quiesce(context, 100).error.ok());
+	const std::vector<std::uint16_t> pulse{1u << 13, 0};
+	assert(std::search(fake.status_words.begin(), fake.status_words.end(), pulse.begin(), pulse.end()) !=
+		fake.status_words.end());
+	bool bios_sent = false, track_info_sent = false;
+	for (const auto& words : fake.files) {
+		if (words == std::vector<std::uint16_t>{0x55, 0xc0}) bios_sent = true;
+		if (words == std::vector<std::uint16_t>{0x55, 251}) track_info_sent = true;
+	}
+	assert(bios_sent && track_info_sent);
+	// Once held, the disc is gone and so is its card.
+	assert(!driver.ReadBackup(&saved, 100).ok());
+}
+
+void TestOnlyThePsxCoreTakesAPsxDisc()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios;
+	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), MisterPsxBlankMemcard(), 100).code ==
+		mister::ErrorCode::unsupported_interface);
+	assert(fake.files.empty());
+}
+
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
@@ -605,6 +678,8 @@ int main()
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
 	TestTheSnesBlockNamesTheMapAndChip();
 	TestTheSnesCoreLoadsMainsImage();
+	TestThePsxCoreMountsItsDiscAndSavesItsCard();
+	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");
 	return 0;
 }

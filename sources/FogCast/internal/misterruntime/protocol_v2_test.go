@@ -933,7 +933,7 @@ func TestProtocol2AcceptsAMisterShellPort(t *testing.T) {
 }
 
 // A port that loads files declares the blob and its stream; the runtime
-// offers both and reports the stream up to its own limit.
+// offers both and reports the stream up to its own limit, a raw CD's at most.
 func TestProtocol2AcceptsAMisterShellPortThatLoadsFiles(t *testing.T) {
 	r := misterShellResponse(t)
 	files := []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}, {ID: "fes.media.blob-stream", Major: 1, Required: true}}
@@ -947,6 +947,11 @@ func TestProtocol2AcceptsAMisterShellPortThatLoadsFiles(t *testing.T) {
 		MinBytes: 1, MaxBytes: uint32(protocol.MaxMediaStreamBytes), ChunkBytes: 512}
 	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
 		t.Fatalf("MiSTer shell port with files rejected: %v", err)
+	}
+	// The PSX core's bound disc raises the runtime's limit to a raw CD's.
+	r.Capabilities.MediaStream.MaxBytes = uint32(protocol.PceCDMaxBytes)
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
+		t.Fatalf("MiSTer shell raw-disc limit rejected: %v", err)
 	}
 	r.Capabilities.MediaStream.MaxBytes++
 	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err == nil {
