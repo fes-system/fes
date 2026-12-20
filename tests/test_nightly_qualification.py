@@ -44,7 +44,7 @@ class NightlyTest(unittest.TestCase):
                    side_effect=lambda argv, **kw: subprocess.CompletedProcess(argv, 0)
                    if argv[0] == "git" else self.fail("unexpected external command"))
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            core: nightly.recipes.recipe_for(core) for core in self.release["cores"]} if board == "de10-nano" else {})
+            core: nightly.recipes.recipe_for(core) for core in ("fes.menu", "fes.pong")} if board == "de10-nano" else {})
         # Commits (by fixture SHA) that changed something each core owns.
         self.changes = {}
         self.patch(nightly.core_ownership, "owned_changes", side_effect=lambda recipe, built, head, root: [
@@ -229,6 +229,40 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(self.run_batch(), 1)
         self.assertEqual(self.demo_requests(), [])
         self.assertEqual({r["core"] for _i, r in self.requests() if "core" in r}, {"fes.menu", "fes.pong"})
+
+    def test_failed_family_keeps_its_object_in_the_release_and_others_go_on(self):
+        self.pin_family()
+        self.release["cores"].append("fes.demo")
+        previous = self.seed()
+        demo = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]["object"]
+        # Tonight the family cannot be assembled, and Pong changed on main.
+        self.patch(nightly, "assembled_tree", side_effect=ValueError("fetch failed"))
+        self.sha = "2" * 40
+        self.changes["fes.pong"] = [self.sha]
+        self.keys["fes.pong"] = "new pong"
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built[-1], ("2" * 40, "fes.pong"))
+        for identity, request in self.requests():
+            if request.get("main") == self.sha and request.get("core") == "fes.pong":
+                self.answer(identity)
+        self.run_batch()
+        state = nightly.read(self.store / "state.json")
+        self.assertEqual(state["cells"]["de10-nano/fes.demo"]["object"], demo)
+        latest = next(i for i, r in self.requests() if "release" in r and any(
+            p["core"] == "fes.pong" and p["main"] == "2" * 40 for p in r["packages"]))
+        self.answer(latest)
+        self.run_batch()
+        current = nightly.read(self.store / "state.json")["releases"]["kit"]["current"]
+        self.assertNotEqual(current, previous)
+        packages = {row["core"]: row["object"] for row in nightly.load_lock(self.store, current)["packages"]}
+        self.assertEqual(packages["fes.demo"], demo)
+
+    def test_release_naming_an_unknown_core_fails_only_that_release(self):
+        self.release["cores"].append("fes.nothing")
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual({r["core"] for _i, r in self.requests() if "core" in r}, {"fes.menu", "fes.pong"})
+        track = nightly.read(self.store / "state.json")["releases"]["kit"]
+        self.assertIn("fes.nothing", track["pending"]["error"])
 
     def test_native_core_also_built_from_main_is_refused(self):
         self.pin_family()

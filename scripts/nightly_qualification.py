@@ -179,6 +179,12 @@ def native_cells(store, sha, registry, pinned=None):
     return cells, errors
 
 
+def held_cells(state, family_errors):
+    """Cells of families that could not be assembled tonight: they keep their qualified objects."""
+    repos = {cores.NATIVE_REPOSITORY.format(family=family) for family in family_errors}
+    return {name for name, cell in state["cells"].items() if cell.get("native", {}).get("repo") in repos}
+
+
 def request_native(native):
     """The part of a native cell's build location that binds its kit request."""
     return {key: native[key] for key in ("repo", "commit", "fes_ref", "assembled")}
@@ -720,8 +726,7 @@ def batch(store, sha, config, simulations=None, requested=()):
             # Its cells keep their qualified objects; other cells go on.
             print(f"native family {family}: {error}", file=sys.stderr, flush=True)
             failed = True
-        for release in config["releases"].values():
-            validate_release(release, registry)
+        held = held_cells(state, family_errors)
         contracts = core_ownership.contract_registry()
         for board, registered in registry.items():
             for core, recipe in registered.items():
@@ -761,16 +766,25 @@ def batch(store, sha, config, simulations=None, requested=()):
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
-        return int(publish_releases(store, sha, config, state, registry) or failed)
+        return int(publish_releases(store, sha, config, state, registry, held) or failed)
 
 
-def publish_releases(store, sha, config, state, registry):
+def publish_releases(store, sha, config, state, registry, held=frozenset()):
+    """Snapshot each board's qualified objects and publish every release that can complete.
+
+    held names cells of native families that could not be assembled tonight;
+    their earlier objects stay in the snapshot. A release that names a core
+    the farm does not know fails on its own.
+    """
     failed = False
     state_path = store / "state.json"
     boards = state.setdefault("boards", {})
+    known = {board: set(registry[board]) | {name.split("/", 1)[1] for name in held
+                                             if name.split("/", 1)[0] == board}
+             for board in recipes.BOARDS}
     for board in recipes.BOARDS:
         current = {}
-        for core in registry[board]:
+        for core in sorted(known[board]):
             cell = state["cells"].get(board + "/" + core, {})
             if "object" in cell:
                 current[core] = cell["object"]
@@ -781,6 +795,7 @@ def publish_releases(store, sha, config, state, registry):
         bootstrap = config.get("linux_bootstrap_artifacts", {}).get(name)
         track = state["releases"].setdefault(name, {"history": []})
         try:
+            validate_release(release, known)
             identity = release_set(store, release, reversed(boards[release["board"]]),
                                    config.get("admit"), bootstrap)
             if not track["history"] or track["history"][-1] != identity:
@@ -816,10 +831,11 @@ def retry_staged(store, binding, config):
     if git("status", "--porcelain"):
         raise ValueError("staged retries require a clean policy checkout")
     registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
-    natives = native_cells(store, sha, registry)[0]
-    for release in config["releases"].values():
-        validate_release(release, registry)
+    natives, family_errors = native_cells(store, sha, registry)
     board, core = original["board"], original["core"]
+    if core not in registry[board]:
+        raise ValueError(f"{board}/{core} has no recipe tonight: " + "; ".join(
+            f"{family}: {error}" for family, error in family_errors.items()))
     recipe = registry[board][core]
     native = natives.get(board + "/" + core)
     if (native and request_native(native)) != original.get("native"):
@@ -849,7 +865,7 @@ def retry_staged(store, binding, config):
                         **((cell.get("pending") or {}).get("base") or {}))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
-        return int(publish_releases(store, checkpoint, config, state, registry))
+        return int(publish_releases(store, checkpoint, config, state, registry, held_cells(state, family_errors)))
 
 
 
