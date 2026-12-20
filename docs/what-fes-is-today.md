@@ -84,7 +84,7 @@ Ports are pinned forks
 | `mister.template` | `fes-system/Template_MiSTer` | held-back |
 | `mister.nes` | `fes-system/NES_MiSTer` | v2 |
 | `mister.snes` | `fes-system/SNES_MiSTer` | held-back |
-| `mister.gba` | `fes-system/GBA_MiSTer` | held-back |
+| `mister.gba` | `fes-system/GBA_MiSTer` | v2 |
 
 Those four pins are the ports the farm is told to build. Runtime and
 FogCast also launch PSX discs (`mister.psx`) and Neo Geo `.neo`
@@ -180,7 +180,7 @@ progress, even when a demo, persona or host path already exists.
 | DE25 Linux images, dual-boot cards, and TamaGo as the intended primary DE25 OS | TamaGo has not passed the ADR 0004 exit gate; image builds still need `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; DE25 Linux is still required for recovery and HIL |
 | HDMI+PR shell builds the personas listed above; Linux and TamaGo can switch them | Persona presence is not kit-acceptance or a public release; ADR 0015's per-family persona contract waits for a working proof |
 | Native cores registered for DE10 and, where listed, DE25; default images ship MENU only | Most native families are still in this tree; no `fes-<family>` repository is pinned; `fes-distribution` is decided and not yet the live ship list |
-| MiSTer port pins for Template, NES, SNES and GBA on DE25 | SNES, GBA and Template are held-back; NES is v2 scope; PSX and Neo Geo launch paths exist without pins; PSX has no kit run recorded |
+| MiSTer port pins for Template, NES, SNES and GBA on DE25 | SNES and Template are held-back; NES and GBA are v2 scope (GBA: occasional white start, fes-system/fes#697); PSX and Neo Geo launch paths exist without pins; PSX has no kit run recorded |
 | Tenfoot first-run, Home, Systems, catalog install, and kit software updates | Catalog firmware and starter-game readers exist; the official spec still publishes neither; bundled firmware still ships in kit software |
 | PCP5 and pc386 recipes exist; pc386 is kit-accepted on DE25 for the recorded `486sx` package | PCP5 is development-only and absent from the catalog; DE25 `486dx` acceptance is pending; `fes.pc286` is experimental and held back |
 | Signed catalog v2, channels, and Tenfoot as the kit UI | A tagged public release is still tracked on current `fes-system/fes` issues and milestones |
