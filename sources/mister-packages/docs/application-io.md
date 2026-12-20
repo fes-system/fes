@@ -349,3 +349,24 @@ not showing, waits for completion, then submits it.
 These definitions and `testdata/menu-blitter-v1/exchanges.json` establish the
 wire contract; consumer support and exact-artifact hardware acceptance remain
 separate.
+
+## Menu audio
+
+An idle menu firmware that declares both `fes.video.menu-display` and
+`fes.audio.pcm-s16-stereo-48k` (existing capability bit 4, `0x10`) accepts
+`MenuAudio` (opcode 23) to feed a 2048-frame signed 16-bit stereo 48 kHz PCM
+FIFO for short UI sound effects.
+
+| Opcode | Index / argument | Reply and state |
+| --- | --- | --- |
+| MenuAudio 23 | Index 0, argument 0 | Info probe; always returns magic `0x4d41` even while disabled |
+| MenuAudio 23 | Index 1, argument 0 | Clear FIFO and staged left sample; returns `0` |
+| MenuAudio 23 | Index 2, signed 16-bit sample | Push mono frame `{sample, sample}`; returns `0` |
+| MenuAudio 23 | Index 3, signed 16-bit left | Stage left sample for the next stereo push; returns `0` |
+| MenuAudio 23 | Index 4, signed 16-bit right | Push stereo frame `{staged_left, right}`; returns `0` |
+
+Indices 1–4 require an enabled, non-quiesced, non-faulted menu; otherwise they
+reject with error 4 (`INVALID_STATE`). Quiesce, disable, or reset clears the
+FIFO and staged left sample and holds the I2S output silent. Unknown opcodes
+(when audio is absent), indices outside 0–4, and nonzero arguments on indices
+0–1 reject with existing errors 1/2/3 respectively.

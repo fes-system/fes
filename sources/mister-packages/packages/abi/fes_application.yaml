@@ -326,6 +326,24 @@ constants:
     value: 4
   - name: FesApplicationMenuBlitFaultReserved
     value: 5
+  # Menu audio PCM FIFO (requires fes.video.menu-display and
+  # fes.audio.pcm-s16-stereo-48k).
+  - name: FesApplicationOpcodeMenuAudio
+    value: 23
+  - name: FesApplicationMenuAudioInfoIndex
+    value: 0
+  - name: FesApplicationMenuAudioClearIndex
+    value: 1
+  - name: FesApplicationMenuAudioPushMonoIndex
+    value: 2
+  - name: FesApplicationMenuAudioLeftIndex
+    value: 3
+  - name: FesApplicationMenuAudioPushRightIndex
+    value: 4
+  - name: FesApplicationMenuAudioMagic
+    value: 0x4d41
+  - name: FesApplicationMenuAudioDepth
+    value: 2048
 interfaces:
   - id: fes.gamepad
     major: 1

@@ -2498,6 +2498,10 @@ void TestNativeMenuBlitterPresent(std::uint16_t declared_minor)
  assert(hardware.menu_display().blitter_minor==(has_blitter?declared_minor:0));
  assert((operations.granted==std::vector<std::uint64_t>{8388608,has_blitter?83886080u:8388608u})&&
   operations.Granted()&&operations.cleans==0);
+ {
+  const std::int16_t sample[2]={123,123};
+  assert(hardware.PlayMenuAudio(sample,1).code==mister::ErrorCode::unsupported_interface);
+ }
  if(!has_blitter) {
   // Minor 0 remains a CPU-only menu grant. No peer can opt the shared window
   // into list-only commits, so CPU presentation remains available afterwards.

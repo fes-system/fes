@@ -161,6 +161,14 @@ const (
 	FesApplicationMenuBlitFaultRect                  uint32 = 0x3
 	FesApplicationMenuBlitFaultSource                uint32 = 0x4
 	FesApplicationMenuBlitFaultReserved              uint32 = 0x5
+	FesApplicationOpcodeMenuAudio                    uint32 = 0x17
+	FesApplicationMenuAudioInfoIndex                 uint32 = 0x0
+	FesApplicationMenuAudioClearIndex                uint32 = 0x1
+	FesApplicationMenuAudioPushMonoIndex             uint32 = 0x2
+	FesApplicationMenuAudioLeftIndex                 uint32 = 0x3
+	FesApplicationMenuAudioPushRightIndex            uint32 = 0x4
+	FesApplicationMenuAudioMagic                     uint32 = 0x4d41
+	FesApplicationMenuAudioDepth                     uint32 = 0x800
 	FesApplicationInterfaceGamepadID                        = "fes.gamepad"
 	FesApplicationInterfaceGamepadMajor              uint16 = 1
 	FesApplicationInterfaceGamepadMinor              uint16 = 0
