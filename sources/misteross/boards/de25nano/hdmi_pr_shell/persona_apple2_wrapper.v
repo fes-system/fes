@@ -2,9 +2,9 @@
 `include "fes_computer.vh"
 `include "apple2_bus.vh"
 // Real Apple II+ core wrapper inside the Stage B2 DE25 PR slot
-// (`de25-hdmi-pr-shell-v1`). Uses uploaded 16 KiB firmware (fes.fabric.firmware-upload),
-// an M20K 143,360-byte Disk II store (fes.media.apple2-floppy), and direct
-// 720p60 apple2_video via fes_hdmi_pr_video_mux with zero HPS DDR window or board SDRAM dependence.
+// (`de25-hdmi-pr-shell-v1`, CPU-HDMI native capture). Uses uploaded 16 KiB firmware
+// (fes.fabric.firmware-upload), an M20K 143,360-byte Disk II store (fes.media.apple2-floppy),
+// and single-clock 560x192 FVI1 raw capture on 100 MHz clk (zero pixel_clk CDC).
 module hdmi_pr_realcore_slot_apple2 (
     input  wire         clk,
     input  wire         reset,
@@ -17,12 +17,12 @@ module hdmi_pr_realcore_slot_apple2 (
     input  wire [31:0]  gpo,
     output reg  [31:0]  gpi,
     input  wire         win_grant_valid,
-    output reg  [27:0]  win_address,
-    output reg  [7:0]   win_burstcount,
-    output reg          win_read,
-    output reg          win_write,
-    output reg  [127:0] win_writedata,
-    output reg  [15:0]  win_byteenable,
+    output wire [27:0]  win_address,
+    output wire [7:0]   win_burstcount,
+    output wire         win_read,
+    output wire         win_write,
+    output wire [127:0] win_writedata,
+    output wire [15:0]  win_byteenable,
     input  wire         win_waitrequest,
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
@@ -35,15 +35,14 @@ module hdmi_pr_realcore_slot_apple2 (
     localparam [127:0] APPLE2_BUILD_ID = 128'h000000000000000000000000c003000a;
     localparam [31:0]  FIRMWARE_BYTES = 32'd16384;
 
-    (* preserve, dont_merge *) reg         req_q, reset_q, grant_q;
-    (* preserve, dont_merge *) reg [7:0]   addr_q;
-    (* preserve, dont_merge *) reg [31:0]  gpo_q;
-    (* preserve, dont_merge *) reg         win_wait_q, win_rvalid_q, win_wresp_q;
-    (* preserve, dont_merge *) reg [127:0] win_rdata_q;
-    reg         pipe1_valid;
-    reg [7:0]   pipe1_addr;
-    reg [31:0]  counter;
-    reg         display_rsp_valid;
+    (* preserve, dont_merge *) reg        req_q, reset_q, grant_q;
+    (* preserve, dont_merge *) reg [7:0]  addr_q;
+    (* preserve, dont_merge *) reg [31:0] gpo_q;
+    reg        pipe1_valid;
+    reg [7:0]  pipe1_addr;
+    reg [31:0] counter;
+    reg        display_rsp_valid;
+    reg [63:0] machine_clocks;
 
     wire [31:0]  firmware_gpi, mailbox_gpo, mailbox_gpi;
     wire         exec_reset, firmware_ready_unused;
@@ -81,8 +80,8 @@ module hdmi_pr_realcore_slot_apple2 (
         .ENABLE_PORTS(1),
         .ENABLE_AUDIO(1),
         .ENABLE_APPLE2_FLOPPY(1),
-        .ENABLE_SESSION_DISPLAY(0),
-        .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_HPS_DDR_WINDOW(1),
         .ENABLE_MEDIA_BACKPRESSURE(0),
         .MEDIA_AW(18),
         .UNIT0_MIN(`FES_COMPUTER_APPLE2_FLOPPY_BYTES),
@@ -204,7 +203,7 @@ module hdmi_pr_realcore_slot_apple2 (
         .video_page2(page2),
         .video_hires(hires_mode),
         .annunciators(),
-        .video_clk(pixel_clk),
+        .video_clk(clk),
         .video_addr(video_addr),
         .video_data(video_data),
         .speaker(speaker),
@@ -272,103 +271,147 @@ module hdmi_pr_realcore_slot_apple2 (
         .slot_audio(slot_audio),
         .sample(core_audio)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
-    wire [7:0] v_r, v_g, v_b;
-    wire       v_de, v_hs, v_vs;
-    apple2_video video (
-        .pixel_clk(pixel_clk),
+    wire         cap_line_we, cap_frame_done;
+    wire [9:0]   cap_line_y;
+    wire [5:0]   cap_line_beat, pal_beat;
+    wire [127:0] cap_line_data, pal_data;
+
+    apple2_pr_raw_capture scanner (
+        .clk(clk),
+        .reset(reset_q),
         .text_mode(text_mode),
         .mixed_mode(mixed_mode),
         .page2(page2),
         .hires_mode(hires_mode),
         .ram_addr(video_addr),
         .ram_data(video_data),
-        .red(v_r),
-        .green(v_g),
-        .blue(v_b),
-        .de(v_de),
-        .hsync(v_hs),
-        .vsync(v_vs),
-        .frame_tick()
+        .line_we(cap_line_we),
+        .line_y(cap_line_y),
+        .line_beat(cap_line_beat),
+        .line_data(cap_line_data),
+        .frame_done(cap_frame_done),
+        .pal_beat(pal_beat),
+        .pal_data(pal_data)
     );
-    /* verilator lint_on PINCONNECTEMPTY */
 
+    wire         p0_reset, p0_drained;
+    wire [27:0]  p0_address;
+    wire [7:0]   p0_burstcount;
+    wire         p0_write, p0_waitrequest;
+    wire [127:0] p0_writedata;
+    wire [15:0]  p0_byteenable;
+
+    fes_de25_raw_capture #(
+        .FRAME_WIDTH(560),
+        .FRAME_HEIGHT(192),
+        .CAPTURE_BASE(28'h000A0000),
+        .SLOT_WORDS(28'h00020000),
+        .STRIDE_WORDS(16'd50),
+        .PALETTE_WORDS(7'd4),
+        .LINE_BEAT_BITS(6)
+    ) raw_capture (
+        .clk(clk),
+        .reset(p0_reset),
+        .line_we(cap_line_we),
+        .line_y(cap_line_y),
+        .line_beat(cap_line_beat),
+        .line_data(cap_line_data),
+        .frame_done(cap_frame_done),
+        .pal_beat(pal_beat),
+        .pal_data(pal_data),
+        .beacon_valid(1'b0),
+        .beacon_word(32'd0),
+        .clocks(machine_clocks),
+        .avm_address(p0_address),
+        .avm_burstcount(p0_burstcount),
+        .avm_write(p0_write),
+        .avm_writedata(p0_writedata),
+        .avm_byteenable(p0_byteenable),
+        .avm_waitrequest(p0_waitrequest)
+    );
+
+    wire [31:0] cap_win_address;
+    wire [2:0]  fault_port;
+    wire        fault_no_grant, fault_outside, window_idle;
+    fes_de25_hps_window_capture window (
+        .reset_n(!reset_q),
+        .hold(machine_reset),
+        .grant_valid(grant_q),
+        .grant_base(32'd0),
+        .fault_clear(reset_q),
+        .fault_port(fault_port),
+        .fault_no_grant(fault_no_grant),
+        .fault_outside(fault_outside),
+        .p0_clk(clk),
+        .p0_reset(p0_reset),
+        .p0_drained(p0_drained),
+        .p0_address(p0_address),
+        .p0_burstcount(p0_burstcount),
+        .p0_waitrequest(p0_waitrequest),
+        .p0_write(p0_write),
+        .p0_writedata(p0_writedata),
+        .p0_byteenable(p0_byteenable),
+        .win_address(cap_win_address),
+        .win_burstcount(win_burstcount),
+        .win_read(win_read),
+        .win_write(win_write),
+        .win_writedata(win_writedata),
+        .win_byteenable(win_byteenable),
+        .win_waitrequest(win_waitrequest),
+        .win_writeresponsevalid(win_writeresponsevalid),
+        .window_idle(window_idle)
+    );
+    assign win_address = cap_win_address[27:0];
+
+    /* verilator lint_off UNUSEDSIGNAL */
     wire unused_apple2 = ^{
+        pixel_reset_n, cap_win_address[31:28], win_readdata, win_readdatavalid, p0_drained,
         firmware_ready_unused, display_opcode, display_index, display_argument,
         unit0_size_unused, controller_buttons[15:13], controller_buttons[7:6],
         slot_devsel[7], slot_devsel[5:0], slot_iosel
     };
-    wire [31:0] win_rdata_fold = win_rdata_q[31:0] ^ win_rdata_q[63:32] ^
-                                 win_rdata_q[95:64] ^ win_rdata_q[127:96];
+    /* verilator lint_on UNUSEDSIGNAL */
 
     always @(posedge clk) begin
         req_q             <= pr_req;
         reset_q           <= reset;
-        grant_q           <= win_grant_valid;
+        grant_q           <= reset ? 1'b0 : win_grant_valid;
         addr_q            <= pr_address;
         gpo_q             <= reset ? 32'd0 : gpo;
-        win_wait_q        <= win_waitrequest;
-        win_rvalid_q      <= win_readdatavalid;
-        win_wresp_q       <= win_writeresponsevalid;
-        win_rdata_q       <= win_readdata;
         display_rsp_valid <= !reset_q && display_request;
 
         if (reset_q) begin
             counter        <= 32'd0;
+            machine_clocks <= 64'd0;
             pipe1_valid    <= 1'b0;
             pipe1_addr     <= 8'd0;
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
             audio_sample   <= 16'd0;
-            win_address    <= 28'd0;
-            win_burstcount <= 8'd0;
-            win_read       <= 1'b0;
-            win_write      <= 1'b0;
-            win_writedata  <= 128'd0;
-            win_byteenable <= 16'd0;
         end else begin
-            pipe1_valid  <= req_q;
-            pipe1_addr   <= addr_q;
-            pr_rsp_valid <= pipe1_valid;
+            machine_clocks <= machine_clocks + 64'd1;
+            pipe1_valid    <= req_q;
+            pipe1_addr     <= addr_q;
+            pr_rsp_valid   <= pipe1_valid;
             if (req_q) counter <= counter + 32'd1;
             if (pipe1_valid) begin
-                if (pipe1_addr == 8'd0) begin
-                    pr_rsp_data <= PERSONA_ID;
-                end else if (pipe1_addr == 8'd1) begin
-                    pr_rsp_data <= {16'd0, debug_pc_addr};
-                end else if (pipe1_addr == 8'hfe) begin
-                    pr_rsp_data <= win_rdata_fold ^ {28'd0, grant_q, win_wait_q, win_rvalid_q, win_wresp_q};
-                end else begin
-                    pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_apple2 ? 32'd0 : 32'd0);
-                end
+                case (pipe1_addr)
+                    8'd0:    pr_rsp_data <= PERSONA_ID;
+                    8'd1:    pr_rsp_data <= {16'd0, debug_pc_addr};
+                    8'd2:    pr_rsp_data <= {26'd0, window_idle, fault_no_grant, fault_outside, fault_port};
+                    default: pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_apple2 ? 32'd0 : 32'd0);
+                endcase
             end
             gpi          <= firmware_gpi;
             audio_sample <= core_audio;
-
-            if (req_q && addr_q == 8'hff) begin
-                win_address    <= gpo_q[27:0] ^ counter[27:0];
-                win_burstcount <= addr_q;
-                win_read       <= grant_q && gpo_q[0];
-                win_write      <= grant_q && gpo_q[1];
-                win_writedata  <= {win_rdata_q[95:0], gpo_q};
-                win_byteenable <= gpo_q[15:0] ^ counter[15:0];
-            end else begin
-                win_read  <= 1'b0;
-                win_write <= 1'b0;
-            end
         end
     end
 
-    (* preserve, dont_merge *) reg pix_reset_n_q;
     always @(posedge pixel_clk) begin
-        pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            machine_video <= {1'b1, v_vs, v_hs, v_de, v_r, v_g, v_b};
-            video_active  <= 1'b1;
-        end
+        machine_video <= 28'd0;
+        video_active  <= 1'b0;
     end
 endmodule
