@@ -172,8 +172,9 @@ FILE_BUSY to clear, and fails the transfer on FAULT's file bit. The shell
 strobes them into `hps_io` itself, holding for the core's `ioctl_wait` as the
 host would. An older image takes the words one GP handshake each. Host tests
 cover the driver, the display channel, the file path and admission. The 1.6
-burst has simulation coverage but no hardware acceptance yet; the earlier file
-loading and Neo Geo hardware evidence below covers the GP-handshake path only.
+burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
+Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
+10 to 15 s.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with

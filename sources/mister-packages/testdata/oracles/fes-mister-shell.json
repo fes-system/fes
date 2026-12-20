@@ -29,5 +29,5 @@
     "FesMisterShellFileCommitOffset": 48,
     "FesMisterShellCoreMagic": 1554391972
   },
-  "hardware_acceptance": "mister.psx de25-j8g (TRWU8J8G) kit PASS (boot, picture, HDMI audio)"
+  "hardware_acceptance": "mister.psx de25-j8g (TRWU8J8G) kit PASS (boot, picture, HDMI audio); 1.6 file burst: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }
