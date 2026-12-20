@@ -294,7 +294,16 @@ and `mister-runtime` (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
 `hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`,
 plus `hdmi-pr-shell-*` CLI subcommands) expose this opt-in session over protocol
 2 with automatic Tier-1 teardown before Tier-2 full-FPGA transitions and idle
-MENU restoration on `shutdown` / `stop`.
+MENU restoration on `shutdown` / `stop`. Protocol-2 `menu_audio` accepts
+strict base64-encoded 48 kHz interleaved stereo signed-16 PCM bursts (1–2048
+frames, up to 8192 bytes) and forwards them best-effort via
+`Runtime::PlayMenuAudio` -> `De25HdmiPrShellSession::PlayMenuAudio` ->
+`FesGp::PlayMenuAudio` (`try_to_lock`, non-poisoning) over `De25PrBridgeMmio`
+(`0x0c` magic `0x4d41` probe + packed `{L, R}` push, `0x08` W1S bit 0 clear).
+`menu_audio` leaves `status_.error` unchanged and works in both idle and
+in-session overlay contexts on DE25 PR-shell builds; `de10_gp` and
+`de25_computer` transports return `unsupported_interface` until DE10 `fes-menu`
+adds a PCM FIFO (#211).
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,
