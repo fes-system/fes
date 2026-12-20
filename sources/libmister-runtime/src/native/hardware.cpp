@@ -14,6 +14,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
 #include "native/ata_disk.hpp"
@@ -1452,9 +1453,11 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // A bound PSX disc is a raw CD stream.
-     result.media_stream.max_bytes = active_package_->info().descriptor.core.id == kMisterPsxCoreId ?
-      kRawCdMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
+     // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
+     // its FESNEO1 container.
+     const std::string& core = active_package_->info().descriptor.core.id;
+     result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
+      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1785,12 +1788,17 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
-	if (!cartridge.game_id.empty())
+	// A Neo Geo cartridge is bound to its library game only for its size:
+	// the core keeps no save.
+	const bool neogeo = active_package_ && active_package_->info().descriptor.core.id == kMisterNeoGeoCoreId;
+	if (!cartridge.game_id.empty() && !neogeo)
 		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	const std::uint32_t maximum = neogeo && !cartridge.game_id.empty() ? kMisterNeoGeoMaximumBytes :
+		generated::FesSimpleComputerMediaStreamMaxBytes;
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
 	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+		maximum, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};

@@ -396,7 +396,12 @@ The `neogeo` library launches `.neo` cartridges the same way, on the
 installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
 cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
 FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
-Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
+as a PSX disc's does, only so the container may pass the unbound stream's
+32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
+and it still refuses a cartridge whose P and sprites do not fit the shell's
+64 MiB SDRAM.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
