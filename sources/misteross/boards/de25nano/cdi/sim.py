@@ -23,6 +23,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import verilator_config  # noqa: E402
 sys.path.insert(0, str(BOARD / "spectrum"))
 import derive  # noqa: E402
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location("pc386_derive", BOARD / "pc386/derive.py")
+pc386_derive = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pc386_derive)
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
            "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP", "PINCONNECTEMPTY", "DECLFILENAME",
            "UNUSEDSIGNAL", "UNUSEDPARAM", "SYNCASYNCNET", "IMPLICITSTATIC", "VARHIDDEN", "CASEX",
@@ -34,12 +38,17 @@ def sources(output):
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
         (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes())
     transport = output / "fes_de25_computer_transport.v"
+    guard = output / "fes_hps_ddr_guard.v"
+    guard.write_bytes(pc386_derive.retarget_window_guard((COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes())[0])
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
     return [HERE / "cdi_standard_bench.sv", HERE / "fes_de25_cdi_standard.v", transport,
             SHARED / "fes_cdi_core.sv", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
-            BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
+            BOARD / "pc386/fes_de25_hps_window.v", BOARD / "pc386/fes_de25_window_arbiter.v",
+            BOARD / "pc386/fes_de25_window_unpack.v", cdi.RTL / "cdi_disc_ring.sv",
+            ROOT / "cores/fes-pc386/rtl/pc386_atapi_media.sv", cdi.RUNTIME / "native/atapi_cd.cpp",
+            BOARD / "shared-rtl/fes_de25_hps_window_control.v", guard,
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
             *cdi.MACHINE, cdi.RTL / "cdi_memory.sv", cdi.RTL / "cdi_core.sv", *cdi.FMV,
@@ -71,7 +80,8 @@ def run():
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *(f"-G{k}={v}" for k, v in params.items() if k in declared),
                     *["-I" + str(path) for path in includes(output)],
-                    "-CFLAGS", f"-O2 -std=c++17 -DSTEPS={cdi.CORE_STEPS} -DCAP_STEP={cap_step}",
+                    "-CFLAGS", f"-O2 -std=c++17 -DSTEPS={cdi.CORE_STEPS} -DCAP_STEP={cap_step} "
+                    f"-I{cdi.RUNTIME} -D_FILE_OFFSET_BITS=64",
                     *map(str, sources(output))], check=True, cwd=ROOT)
     subprocess.run([str(output / "Vcdi_standard_bench")], check=True, cwd=output)
 

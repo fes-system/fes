@@ -20,8 +20,8 @@
 // connects the plane. Verilator -Wall rejects a first module whose name
 // differs from the filename, so that check is off for the core only.
 // ENABLE_ATA_DISK, ENABLE_PERSISTENCE, ENABLE_PC386_MACHINE, ENABLE_WALL_CLOCK,
-// ENABLE_PCXT_FLOPPY and ENABLE_PC_FLOPPY are the 1.1 interfaces on capability
-// bits 16..20 and 22. Any of them makes the endpoint minor 1, answering
+// ENABLE_PCXT_FLOPPY, ENABLE_PC_FLOPPY and ENABLE_ATAPI_CD are the 1.1
+// interfaces on capability bits 16..20, 22 and 25. Any of them makes the endpoint minor 1, answering
 // identity word 16. Storage opcodes go to fes_computer_storage over the
 // storage port, held until it replies, as menu opcodes go to the display
 // plane. The persistence opcodes need both of its bits. execution_accepted
@@ -778,7 +778,9 @@ module fes_computer_mailbox_core #(
                 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK): begin
                     if (opcode >= 7'(`FES_COMPUTER_OPCODE_DATA_CONTROL) &&
                         opcode <= 7'(`FES_COMPUTER_OPCODE_DATA_INFO) ? !DATA :
-                        opcode == 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK) ? !ENABLE_WALL_CLOCK : !ENABLE_ATA_DISK)
+                        opcode == 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK) ? !ENABLE_WALL_CLOCK :
+                        // Disk operations: the ATA disk's, or the CD drive's alone.
+                        !(ENABLE_ATA_DISK || ENABLE_ATAPI_CD))
                         reject(E_OPCODE);
                     else begin
                         defer_ack = 1'b1;

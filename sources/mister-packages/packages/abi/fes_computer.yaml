@@ -747,8 +747,8 @@ interfaces:
     major: 1
     minor: 0
     capability_bit: 24
-  # ATAPI CD-ROM drive on unit 3 beside fes.media.ata-disk on unit 0.
-  # Requires fes.memory.hps-ddr and fes.media.ata-disk.
+  # ATAPI CD-ROM drive on unit 3, with or without fes.media.ata-disk on
+  # unit 0. Requires fes.memory.hps-ddr.
   - id: fes.media.atapi-cd
     major: 1
     minor: 0

@@ -29,6 +29,7 @@ BENCHES = {
     'fmv_sound': ('cdi_fmv_audio', (RTL / 'cdi_fmv_audio.sv', RTL / 'cdi_fmv_demux.sv', RTL / 'cdi_fmv_fifo.sv', RTL / 'cdi_fmv_mp2.sv'), 'fmv_audio_tb.cpp'),
     'fmv_window': ('cdi_fmv_window', (RTL / 'cdi_fmv_window.sv',), 'fmv_window_tb.cpp'),
     'fmv_memory': ('cdi_fmv_memory', (RTL / 'cdi_fmv_memory.sv',), 'fmv_memory_tb.cpp'),
+    'disc_ring': ('cdi_disc_ring', (RTL / 'cdi_disc_ring.sv',), 'disc_ring_tb.cpp'),
     'fmv_parse': ('cdi_fmv_parse', (RTL / 'cdi_fmv_parse.sv',), 'fmv_parse_tb.cpp'),
     'fmv_recon': ('cdi_fmv_recon', (RTL / 'cdi_fmv_recon.sv', RTL / 'cdi_fmv_idct.sv'), 'fmv_recon_tb.cpp'),
     'm48t08': ('cdi_m48t08', (RTL / 'cdi_m48t08.sv',), 'm48t08_tb.cpp'),
@@ -44,6 +45,13 @@ PARAMS = {'fmv_ctrl': {'HZ': 1000000}, 'fmv_regs': {'HZ': 1000000}, 'fmv_audio':
 # Arguments a unit bench is run with (the decoder's benches read the window from its RTL; the audio's
 # bench checks its sound at the player's clock).
 ARGS = {'fmv_mp2': (str(RTL / 'cdi_fmv_mp2.sv'),), 'fmv_sound': ('sound', '30000000', str(RTL / 'cdi_fmv_mp2.sv'))}
+# The disc ring's bench links the runtime's own CD service and reads the ring's layout.
+RUNTIME = ROOT.parent / 'libmister-runtime/src'
+GENERATED = ROOT / 'cores/fes-common/generated'
+LINKED = {'disc_ring': (RUNTIME / 'native/atapi_cd.cpp',)}
+INCLUDES = {'disc_ring': (f'-I{GENERATED}',)}
+CXXFLAGS = {'disc_ring': f' -I{RUNTIME} -D_FILE_OFFSET_BITS=64'}
+PARAMS['disc_ring'] = {'BASE': "32'h30000000", 'RETRY_CLOCKS': 1000000}
 MACHINE = BENCHES['machine'][1]
 SDRAM_RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SDRAM_SIM = ROOT / 'cores/fes-common/sim/sdram'
@@ -109,9 +117,9 @@ def main(argv=None):
         subprocess.run([
             args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall',
             '--top-module', top, '--Mdir', str(output),
-            *(f'-G{k}={v}' for k, v in PARAMS.get(case, {}).items()),
-            *(str(path) for path in rtl), str(SIM / bench),
-            '-CFLAGS', '-O2 -std=c++17',
+            *(f'-G{k}={v}' for k, v in PARAMS.get(case, {}).items()), *INCLUDES.get(case, ()),
+            *(str(path) for path in rtl), str(SIM / bench), *(str(path) for path in LINKED.get(case, ())),
+            '-CFLAGS', '-O2 -std=c++17' + CXXFLAGS.get(case, ''),
         ], check=True)
         subprocess.run([str(output / ('V' + top)), *ARGS.get(case, ())], check=True)
     return 0

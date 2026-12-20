@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "fes_computer.vh"
+`include "fes_pc386_atapi_cd.vh"
 // The CD-i 490 player for a board without linked ROM lanes (fes.computer 1.0
 // with fes.fabric.firmware-upload). The machine is cores/fes-cdi's cdi_490
 // (cdi_core with the FMV board in its digital-video slot); this is its shell:
@@ -33,12 +34,22 @@
 // MPEG audio (44.1, 48 or 32 kHz, on the machine's clock) are repeated or
 // dropped, not resampled.
 //
-// Not connected yet: the disc (the tray is shut on an empty drive) and the
-// pointers (both held off the picture). The FMV board's MPEG audio comes
+// The disc. The runtime serves it (fes.media.atapi-cd, unit 3, with no ATA
+// disk beside it): pc386_atapi_media answers the unit's DiskInfo and
+// DiskControl, every other Disk operation is answered as a unit with no disk
+// interface, and cdi_disc_ring reads the disc's frames from the runtime's CD
+// page and ring through cd_* (a 64-bit word-addressed master in the HPS DDR
+// window at CD_BASE, held by cd_hold, the window port's reset, until it is
+// granted).
+//
+// Not connected yet: the pointers (both held off the picture). The FMV board's MPEG audio comes
 // in cdi_490's two channels, summed there with the MCD221's.
 // No FPGA-family primitive belongs here.
 module fes_cdi_core #(
     parameter [127:0] BUILD_ID = 128'd0,
+    // The CD page's byte address on cd_* (its window offset, plus whatever
+    // base the board's window takes).
+    parameter [31:0] CD_BASE = 32'(`FES_PC386_ATAPI_CD_CONTROL_OFFSET),
     // fes_sdram_de25's timing: the board's.
     parameter integer SDRAM_CLK_PS = 11111,
     parameter integer SDRAM_CAS = 3,
@@ -85,9 +96,28 @@ module fes_cdi_core #(
     output wire         dram_we_n,
     input  wire [15:0]  dq_i,
     output wire [15:0]  dq_o,
-    output wire         dq_oe
+    output wire         dq_oe,
+    // The disc's window port: 64-bit words, the window's word addresses.
+    input  wire         cd_hold,
+    output wire [28:0]  cd_address,
+    output wire         cd_read,
+    output wire         cd_write,
+    output wire [63:0]  cd_writedata,
+    output wire [7:0]   cd_byteenable,
+    input  wire         cd_waitrequest,
+    input  wire         cd_readdatavalid,
+    input  wire [63:0]  cd_readdata
 );
     localparam integer ROM_BYTES = 655360;
+    localparam [15:0] E_INDEX = 16'(`FES_COMPUTER_ERROR_INVALID_INDEX);
+    localparam [15:0] E_ARGUMENT = 16'(`FES_COMPUTER_ERROR_INVALID_ARGUMENT);
+    localparam [15:0] E_STATE = 16'(`FES_COMPUTER_ERROR_INVALID_STATE);
+
+    wire        storage_request, storage_response_valid, storage_response_error;
+    wire [6:0]  storage_opcode;
+    wire [7:0]  storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire        cd_active;
 
     wire [31:0] mailbox_gpo, mailbox_gpi;
     wire [19:0] firmware_write_addr;
@@ -103,7 +133,7 @@ module fes_cdi_core #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_core #(
-        .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1)
+        .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .ENABLE_ATAPI_CD(1)
     ) gp_mailbox (
         .clk(clk), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
@@ -120,11 +150,49 @@ module fes_cdi_core #(
         .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
+        .storage_request(storage_request), .storage_opcode(storage_opcode), .storage_index(storage_index),
+        .storage_argument(storage_argument), .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error), .storage_response_data(storage_response_data),
         .execution_accepted()
     );
+    // The CD drive, unit 3; its drain waits for the disc's access in flight.
+    wire other_request;
+    reg  other_valid = 1'b0, other_error = 1'b0;
+    reg  [15:0] other_data = 16'd0;
+    pc386_atapi_media cd_unit (
+        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .storage_request(other_request), .storage_response_valid(other_valid),
+        .storage_response_error(other_error), .storage_response_data(other_data),
+        .cd_present(), .cd_busy(cd_active)
+    );
     /* verilator lint_on PINCONNECTEMPTY */
+    // Every other Disk operation: units 0..7 but 3 have no disk interface
+    // (docs/computer-io.md). DiskInfo reads 0 (a unit of 8 or more is an
+    // invalid index, a nonzero argument invalid); DiskControl and DiskCommit
+    // name such a unit, an invalid index; DiskDirty has no disk to be frozen.
+    // One reply for each request: the mailbox drops it the clock after.
+    always @(posedge clk) begin
+        other_valid <= other_request && !other_valid;
+        if (other_request && !other_valid) begin
+            other_error <= 1'b1;
+            other_data <= E_STATE;
+            case (storage_opcode)
+                7'(`FES_COMPUTER_OPCODE_DISK_INFO):
+                    if (storage_index[7:6] != 2'd0) other_data <= E_INDEX;
+                    else if (storage_argument != 16'd0) other_data <= E_ARGUMENT;
+                    else begin
+                        other_error <= 1'b0;
+                        other_data <= 16'd0;
+                    end
+                7'(`FES_COMPUTER_OPCODE_DISK_DIRTY):
+                    if (storage_index > 8'd127) other_data <= E_INDEX;
+                    else if (storage_argument != 16'd0) other_data <= E_ARGUMENT;
+                default: other_data <= E_INDEX;
+            endcase
+        end
+    end
 
     // The controller's reset: asserted with cold_reset, released on mem_clk.
     (* preserve, dont_merge *) reg [1:0] mem_release = 2'b00;
@@ -142,6 +210,21 @@ module fes_cdi_core #(
     always @(posedge clk) machine_reset <= !machine_release[1] || exec_reset || reset_hold;
     assign machine_held = machine_reset;
 
+    wire        disc_present, media_req, media_valid;
+    wire [19:0] disc_frames, media_frame;
+    wire [23:0] disc_leadout;
+    wire [7:0]  media_data;
+    /* verilator lint_off PINCONNECTEMPTY */
+    cdi_disc_ring #(.BASE(CD_BASE)) disc (
+        .clk(clk), .reset(machine_reset), .hold(cd_hold), .active(cd_active),
+        .disc_present(disc_present), .disc_frames(disc_frames), .disc_leadout(disc_leadout),
+        .media_req(media_req), .media_frame(media_frame), .media_valid(media_valid), .media_data(media_data),
+        .mem_address(cd_address), .mem_read(cd_read), .mem_write(cd_write), .mem_writedata(cd_writedata),
+        .mem_byteenable(cd_byteenable), .mem_waitrequest(cd_waitrequest),
+        .mem_readdatavalid(cd_readdatavalid), .mem_readdata(cd_readdata), .errors()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
     wire        mem_ready, req_valid, req_ready, req_write, rd_valid, refresh_allow;
     wire [25:0] req_addr;
     wire [3:0]  refresh_owed;
@@ -158,8 +241,9 @@ module fes_cdi_core #(
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be), .rd_valid(rd_valid), .rd_data(rd_data),
         .refresh_allow(refresh_allow), .refresh_owed(refresh_owed),
         .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
-        .disc_present(1'b0), .disc_frames(20'd0), .disc_leadout(24'd0),
-        .media_req(), .media_frame(), .media_valid(1'b0), .media_data(8'd0), .tray_open(),
+        .disc_present(disc_present), .disc_frames(disc_frames), .disc_leadout(disc_leadout),
+        .media_req(media_req), .media_frame(media_frame), .media_valid(media_valid), .media_data(media_data),
+        .tray_open(),
         .red(red), .green(green), .blue(blue), .hsync(), .vsync(), .hblank(hblank), .vblank(vblank),
         .pixel_ce(pixel_ce), .audio_ce(), .audio_left(audio_left), .audio_right(audio_right),
         .ram_late(), .queue_full(), .ram_wait(), .rom_wait(), .halted(), .stopped(),

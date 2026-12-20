@@ -74,8 +74,9 @@ interfaces declares ABI 1.1, and a 1.0 manifest declares none. The ATA disk is
 a unit-0 medium and requires `fes.memory.hps-ddr`. The PC floppy
 (`fes.media.pc-floppy`) occupies units 1 and 2 and requires the ATA disk,
 whose Disk operations it shares; it is not a unit-0 medium. The ATAPI CD-ROM
-(`fes.media.atapi-cd`) occupies unit 3 and requires both `fes.media.ata-disk`
-and `fes.memory.hps-ddr`; it is not a unit-0 medium. `fes.persistence.words`
+(`fes.media.atapi-cd`) occupies unit 3 and requires `fes.memory.hps-ddr`; it
+needs no ATA disk beside it (the CD-i has none), and it is not a unit-0
+medium. `fes.persistence.words`
 requires exactly one registered layout, and the only one in this registry is
 `fes.pc386.machine`; each requires the other.
 Expansion interfaces such as `fes.expansion.apple2-bus`,
@@ -660,8 +661,9 @@ way, before the ATA disk. The durable record is `fes.pc386-floppy.image` 1.0
 ## ATAPI CD-ROM
 
 `fes.media.atapi-cd` 1.0 (bit 25) is a secondary-IDE ATAPI CD-ROM drive on
-unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.media.ata-disk` and
-`fes.memory.hps-ddr` and keeps ABI 1.1. Disc data does not pass through
+unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.memory.hps-ddr` and keeps
+ABI 1.1. It does not require `fes.media.ata-disk`: pc386 has both, and the
+CD-i has the CD drive alone. Disc data does not pass through
 `DiskCommit`: the runtime maps `[0x02000000, 0x02500000)`
 (`FesComputerAtapiCdWindowOffset`, `FesComputerAtapiCdWindowBytes`) via an
 uncached read-write window grant and serves MMC-1 commands through the

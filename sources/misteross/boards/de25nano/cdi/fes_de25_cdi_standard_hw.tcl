@@ -15,6 +15,7 @@ set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_cdi_standard
 add_fileset_file fes_de25_cdi_standard.v VERILOG PATH fes_de25_cdi_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v
+    fes_de25_hps_window.v fes_de25_window_arbiter.v fes_de25_window_unpack.v
     fes_de25_raw_capture_dyn.v fes_sdram.v fes_sdram_de25.v
     fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
@@ -27,7 +28,7 @@ foreach file {fes_firmware_upload.v fes_computer_mailbox.v fes_de25_min_session_
     cdi_fmv_idct.sv cdi_fmv_window.sv cdi_fmv_audio.sv cdi_fmv_mp2.sv cdi_core.sv cdi_memory.sv cdi_machine.sv cdi_mcd212.sv cdi_mcd212_control.sv
     cdi_mcd212_picture.sv cdi_slave.sv cdi_hc05i8_host.sv cdi_m48t08.sv cdi_drive.sv cdi_mcd221.sv
     cdi_adpcm.sv fes_68070.sv fes_68070_onchip.sv fes_68070_dma.sv fes_68070_i2c.sv fes_68070_uart.sv
-    fes_68070_timer.sv fes_68070_cpu.sv} {
+    fes_68070_timer.sv fes_68070_cpu.sv cdi_disc_ring.sv pc386_atapi_media.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
@@ -35,7 +36,8 @@ foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
 }
 # Portable shared RTL includes these by basename, as the DE10 build's include
 # path does. Qsys must emit them beside that RTL, rather than in generated/.
-foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh fes_firmware_upload.vh} {
+foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh fes_firmware_upload.vh
+    fes_pc386_atapi_cd.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
 foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n
@@ -84,7 +86,8 @@ foreach {signal direction width} {address Output 32 burstcount Output 7 read Out
     waitrequest Input 1 readdata Input 128 readdatavalid Input 1 response Input 2} {
     add_interface_port avm avm_$signal $signal $direction $width
 }
-# Write-only 128-bit HPS DDR capture window master in machine_clk.
+# The HPS DDR window master in machine_clk: the capture's writes and the disc's
+# reads and writes.
 foreach {name width} {win 128} {
     add_interface $name avalon start
     set_interface_property $name associatedClock machine_clk

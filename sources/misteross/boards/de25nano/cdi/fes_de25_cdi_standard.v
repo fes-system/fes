@@ -3,9 +3,16 @@
 // scanout display path, the board SDRAM (both chips: the DRAM in one, the
 // system ROM in the other) and raw-frame FVC1 (BGRX8888) HPS DDR capture, a
 // field at a time, for Cortex-A76 CPU HDMI scaling and overlay compositing.
+// The HPS DDR window has two ports (pc386's window and arbiter, its third port
+// unused): port 0 the capture's 128-bit write bursts, port 1 the disc's 64-bit
+// reads and writes of the runtime's CD page and ring. No more than
+// WRITES_OWED write bursts are left unanswered on the window master (the
+// bridge takes 16): a new one waits at its start.
 // machine_clk is the player's 30 MHz; the SDRAM conduit brings the
 // controller's 90 MHz (mem_clk, rising edges on machine_clk's) and its read
 // capture clock (cap_clk) from the same PLL.
+`include "fes_application.vh"
+`include "fes_pc386_atapi_cd.vh"
 module fes_de25_cdi_standard #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
@@ -41,7 +48,7 @@ module fes_de25_cdi_standard #(
     output wire [31:0] window_readdata,
     output wire window_readdatavalid, window_writeresponsevalid, window_waitrequest,
     output wire [1:0] window_response,
-    // Single write-only capture window master in machine_clk (128-bit F2SDRAM).
+    // The window master in machine_clk (128-bit F2SDRAM).
     output wire [31:0] win_address,
     output wire [7:0] win_burstcount,
     output wire win_read, win_write,
@@ -103,13 +110,13 @@ module fes_de25_cdi_standard #(
     wire grant_valid, fault_clear, fault_no_grant, fault_outside, window_idle;
     wire [31:0] grant_base;
     wire [2:0] fault_port;
-    wire p0_reset, p0_drained;
+    wire p0_reset, p0_drained, p1_reset, p1_drained, p2_reset, p2_drained;
     wire mailbox_exec_reset;
-    wire [1:0] restart_held;
-    fes_de25_window_reset_hold #(.COPIES(2)) reset_hold (
+    wire [2:0] restart_held;
+    fes_de25_window_reset_hold #(.COPIES(3)) reset_hold (
         .clk(machine_clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .execution_held(mailbox_exec_reset),
-        .ports_held(p0_drained), .held(restart_held)
+        .ports_held(p0_drained && p1_drained && p2_drained), .held(restart_held)
     );
     wire window_hold = mailbox_exec_reset || restart_held[0];
     wire core_reset_hold = !transport_ready_sync[1] || restart_held[1];
@@ -220,7 +227,9 @@ module fes_de25_cdi_standard #(
     reg  [63:0]  machine_clocks = 64'd0;
     always @(posedge machine_clk) machine_clocks <= machine_clocks + 64'd1;
 
-    fes_cdi_core #(.BUILD_ID(BUILD_ID)) core (
+    // pc386's window takes the DE10 window's addresses (FES_APPLICATION_HPS_DDR_WINDOW_BASE on).
+    fes_cdi_core #(.BUILD_ID(BUILD_ID),
+                   .CD_BASE(32'(`FES_APPLICATION_HPS_DDR_WINDOW_BASE) + 32'(`FES_PC386_ATAPI_CD_CONTROL_OFFSET))) core (
         .clk(machine_clk), .mem_clk(mem_clk), .cap_clk(cap_clk),
         .cold_reset(!machine_reset_n), .reset_hold(core_reset_hold),
         .gpo(machine_gpo), .gpi(machine_gpi), .exec_reset(mailbox_exec_reset),
@@ -237,9 +246,16 @@ module fes_de25_cdi_standard #(
         .display_quiesced(display_quiesced),
         .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
         .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n), .dram_cas_n(dram_cas_n),
-        .dram_we_n(dram_we_n), .dq_i(dram_dq_i), .dq_o(dram_dq_o), .dq_oe(dram_dq_oe)
+        .dram_we_n(dram_we_n), .dq_i(dram_dq_i), .dq_o(dram_dq_o), .dq_oe(dram_dq_oe),
+        .cd_hold(p1_reset), .cd_address(p1_address), .cd_read(p1_read), .cd_write(p1_write),
+        .cd_writedata(p1_writedata), .cd_byteenable(p1_byteenable), .cd_waitrequest(p1_waitrequest),
+        .cd_readdatavalid(p1_readdatavalid), .cd_readdata(p1_readdata)
     );
 
+    wire [28:0] p1_address;
+    wire        p1_read, p1_write, p1_waitrequest, p1_readdatavalid;
+    wire [63:0] p1_writedata, p1_readdata;
+    wire [7:0]  p1_byteenable;
     wire [27:0] p0_address;
     wire [7:0]  p0_burstcount;
     wire        p0_write, p0_waitrequest;
@@ -267,23 +283,96 @@ module fes_de25_cdi_standard #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    fes_de25_hps_window_capture window (
-        .reset_n(machine_reset_n), .hold(window_hold),
-        .grant_valid(grant_valid), .grant_base(grant_base),
-        .fault_clear(fault_clear), .fault_port(fault_port),
-        .fault_no_grant(fault_no_grant), .fault_outside(fault_outside),
+    wire [31:0]  w0_address, w1_address, w2_address, m_address;
+    wire [7:0]   w0_burstcount, w1_burstcount, w2_burstcount, m_burstcount;
+    wire         w0_read, w0_write, w0_waitrequest, w0_readdatavalid;
+    wire         w1_read, w1_write, w1_waitrequest, w1_readdatavalid;
+    wire         w2_read, w2_write, w2_waitrequest, w2_readdatavalid;
+    wire [127:0] w0_writedata, w0_readdata;
+    wire [63:0]  w1_writedata, w1_readdata, w2_writedata, w2_readdata;
+    wire [15:0]  w0_byteenable;
+    wire [7:0]   w1_byteenable, w2_byteenable;
+    wire         m_read, m_write, m_waitrequest;
+    wire [127:0] m_writedata;
+    wire [15:0]  m_byteenable;
+    /* verilator lint_off PINCONNECTEMPTY */
+    fes_de25_hps_window window (
+        .reset_n(machine_reset_n), .hold(window_hold), .grant_valid(grant_valid), .grant_base(grant_base),
+        .fault_clear(fault_clear), .fault_port(fault_port), .fault_no_grant(fault_no_grant),
+        .fault_outside(fault_outside),
         .p0_clk(machine_clk), .p0_reset(p0_reset), .p0_drained(p0_drained),
-        .p0_address(p0_address), .p0_burstcount(p0_burstcount),
-        .p0_waitrequest(p0_waitrequest), .p0_write(p0_write),
-        .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),
-        .win_address(win_address), .win_burstcount(win_burstcount),
-        .win_read(win_read), .win_write(win_write),
-        .win_writedata(win_writedata), .win_byteenable(win_byteenable),
-        .win_waitrequest(win_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),
-        .window_idle(window_idle)
+        .p0_address(p0_address + 28'(`FES_APPLICATION_HPS_DDR_WINDOW_BASE >> 4)),
+        .p0_burstcount(p0_burstcount), .p0_waitrequest(p0_waitrequest),
+        .p0_readdata(), .p0_readdatavalid(), .p0_read(1'b0),
+        .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_write(p0_write),
+        .p1_clk(machine_clk), .p1_reset(p1_reset), .p1_drained(p1_drained),
+        .p1_address(p1_address), .p1_burstcount(8'd1), .p1_waitrequest(p1_waitrequest),
+        .p1_readdata(p1_readdata), .p1_readdatavalid(p1_readdatavalid), .p1_read(p1_read),
+        .p1_writedata(p1_writedata), .p1_byteenable(p1_byteenable), .p1_write(p1_write),
+        .p2_clk(machine_clk), .p2_reset(p2_reset), .p2_drained(p2_drained),
+        .p2_address(29'd0), .p2_burstcount(8'd1), .p2_waitrequest(),
+        .p2_readdata(), .p2_readdatavalid(), .p2_read(1'b0),
+        .p2_writedata(64'd0), .p2_byteenable(8'd0), .p2_write(1'b0),
+        .m0_address(w0_address), .m0_burstcount(w0_burstcount), .m0_read(w0_read), .m0_write(w0_write),
+        .m0_writedata(w0_writedata), .m0_byteenable(w0_byteenable), .m0_waitrequest(w0_waitrequest),
+        .m0_readdata(w0_readdata), .m0_readdatavalid(w0_readdatavalid),
+        .m1_address(w1_address), .m1_burstcount(w1_burstcount), .m1_read(w1_read), .m1_write(w1_write),
+        .m1_writedata(w1_writedata), .m1_byteenable(w1_byteenable), .m1_waitrequest(w1_waitrequest),
+        .m1_readdata(w1_readdata), .m1_readdatavalid(w1_readdatavalid),
+        .m2_address(w2_address), .m2_burstcount(w2_burstcount), .m2_read(w2_read), .m2_write(w2_write),
+        .m2_writedata(w2_writedata), .m2_byteenable(w2_byteenable), .m2_waitrequest(w2_waitrequest),
+        .m2_readdata(w2_readdata), .m2_readdatavalid(w2_readdatavalid)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
+    // The arbiter's reset: the window's, released on machine_clk.
+    (* preserve, dont_merge *) reg [1:0] arb_release = 2'b00;
+    always @(posedge machine_clk or negedge machine_reset_n)
+        if (!machine_reset_n) arb_release <= 2'b00;
+        else arb_release <= {arb_release[0], 1'b1};
+    wire arb_idle;
+    fes_de25_window_arbiter arbiter (
+        .clk(machine_clk), .reset(!arb_release[1] || restart_held[2]),
+        .s0_address(w0_address), .s0_burstcount(w0_burstcount), .s0_read(w0_read), .s0_write(w0_write),
+        .s0_writedata(w0_writedata), .s0_byteenable(w0_byteenable), .s0_waitrequest(w0_waitrequest),
+        .s0_readdata(w0_readdata), .s0_readdatavalid(w0_readdatavalid),
+        .s1_address(w1_address), .s1_burstcount(w1_burstcount), .s1_read(w1_read), .s1_write(w1_write),
+        .s1_writedata(w1_writedata), .s1_byteenable(w1_byteenable), .s1_waitrequest(w1_waitrequest),
+        .s1_readdata(w1_readdata), .s1_readdatavalid(w1_readdatavalid),
+        .s2_address(w2_address), .s2_burstcount(w2_burstcount), .s2_read(w2_read), .s2_write(w2_write),
+        .s2_writedata(w2_writedata), .s2_byteenable(w2_byteenable), .s2_waitrequest(w2_waitrequest),
+        .s2_readdata(w2_readdata), .s2_readdatavalid(w2_readdatavalid),
+        .m_address(m_address), .m_burstcount(m_burstcount), .m_read(m_read), .m_write(m_write),
+        .m_writedata(m_writedata), .m_byteenable(m_byteenable), .m_waitrequest(m_waitrequest),
+        .m_readdata(win_readdata), .m_readdatavalid(win_readdatavalid),
+        .m_writeresponsevalid(win_writeresponsevalid), .idle(arb_idle)
+    );
+    // At most WRITES_OWED write bursts unanswered: a write burst's first beat
+    // waits while that many are owed; reads and a burst's later beats do not.
+    localparam [4:0] WRITES_OWED = 5'd12;
+    reg [4:0] writes_owed = 5'd0;
+    reg [7:0] beats_left = 8'd0;
+    wire      burst_start = beats_left == 8'd0;
+    wire      write_stall = m_write && burst_start && writes_owed >= WRITES_OWED;
+    wire      write_beat = win_write && !win_waitrequest;
+    assign win_address = m_address;
+    assign win_burstcount = m_burstcount;
+    assign win_read = m_read;
+    assign win_write = m_write && !write_stall;
+    assign win_writedata = m_writedata;
+    assign win_byteenable = m_byteenable;
+    assign m_waitrequest = win_waitrequest || write_stall;
+    always @(posedge machine_clk) begin
+        if (!arb_release[1] || restart_held[2]) begin
+            writes_owed <= 5'd0;
+            beats_left <= 8'd0;
+        end else begin
+            if (write_beat) beats_left <= burst_start ? m_burstcount - 8'd1 : beats_left - 8'd1;
+            writes_owed <= writes_owed + {4'd0, write_beat && burst_start} - {4'd0, win_writeresponsevalid};
+        end
+    end
+    assign window_idle = arb_idle;
 
-    wire unused = ^{win_response, win_readdatavalid, win_readdata};
+    wire unused = ^{win_response};
     fes_de25_hps_window_control window_control (
         .clk_sys(clk_sys), .reset_n(reset_n), .address(window_address), .read(window_read),
         .write(window_write), .byteenable(window_byteenable), .writedata(window_writedata),
@@ -291,7 +380,7 @@ module fes_de25_cdi_standard #(
         .writeresponsevalid(window_writeresponsevalid), .response(window_response),
         .waitrequest(window_waitrequest), .machine_clk(machine_clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .grant_base(grant_base), .fault_clear(fault_clear),
-        .machine_drained(window_idle && p0_drained), .machine_held(window_hold),
+        .machine_drained(window_idle && p0_drained && p1_drained && p2_drained), .machine_held(window_hold),
         .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
     );
 

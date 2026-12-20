@@ -10,16 +10,33 @@
 // in BGRX order. A hold keeps the ROM, the SDRAM keeps its refresh through
 // it, and the player starts again from the same ROM.
 //
+// The disc. The runtime's CD service (libmister-runtime's
+// AtapiCdWindowService, linked in) runs on the window's CD page with a
+// made-up disc. The capability word declares the CD drive (bit 25) alone;
+// unit 3 answers DiskInfo, Prepare and Commit, and every other unit is one
+// with no disk interface. The player's disc client finds the disc (its
+// length and lead-out) through the window, the capture writing beside it, and
+// again after a hold. The window's memory answers reads 20..60 machine clocks
+// late and write bursts 400..600 late, with waitrequest now and then. The
+// capture's steady writes leave only a few bursts unanswered at that, so a
+// last phase answers writes after 30000 clocks: the window master then
+// leaves no more than 12 write bursts unanswered, and does reach 12.
+//
 // Clocks: the SDRAM controller's 90 MHz cut into STEPS steps, the read
 // capture clock on step CAP_STEP, the machine's 30 MHz with its rising edges
 // on the 90's; the peripheral 100 MHz and the pixel 74.25 MHz unrelated.
 #include "Vcdi_standard_bench.h"
+#include "native/atapi_cd.hpp"
 #include "verilated.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <deque>
 #include <iostream>
+#include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -52,6 +69,13 @@ constexpr uint32_t kRomBytes = 655360;     // the system ROM and the FMV board's
 // weight 63 the mix gives ((v - 16) * 63 >> 6) + 16 of each, f4, 3f, 10
 // (cdi_mcd212_picture); as BGRX.
 constexpr uint32_t kPixel = 0x00f43f10u;
+// The CD page and ring (fes.fabric.pc386-atapi-cd) in the window.
+constexpr uint32_t kCdOffset = 0x02000000u;
+constexpr uint32_t kCdBytes = 0x00500000u;
+constexpr uint32_t kDiscFrames = 3000;
+constexpr uint32_t kOpDiskInfo = 0x10, kOpDiskControl = 0x11, kOpDiskCommit = 0x16, kOpDiskDirty = 0x17;
+constexpr uint32_t kErrorIndex = 2, kErrorArgument = 3;
+constexpr uint32_t kMediaEmpty = 1, kMediaReady = 3;   // a unit with no disk interface reads 0
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "de25 cd-i standard: " << message << '\n';
@@ -69,6 +93,32 @@ uint32_t crc32(const std::vector<uint8_t>& bytes) {
         for (int bit = 0; bit < 8; ++bit) c = (c & 1u) ? (c >> 1) ^ 0xedb88320u : c >> 1;
     }
     return c ^ 0xffffffffu;
+}
+
+std::unique_ptr<mister::native::AtapiCdDisc> make_disc(uint32_t frames) {
+    using namespace mister::native;
+    std::vector<uint8_t> data(size_t(frames) * 2352);
+    for (uint32_t lba = 0; lba < frames; ++lba) {
+        uint8_t* sector = &data[size_t(lba) * 2352];
+        std::memset(sector + 1, 0xff, 10);
+        sector[15] = 2;
+    }
+    AtapiCdTrack t;
+    t.number = 1;
+    t.control = 0x14;
+    t.sector_size = 2352;
+    t.user_offset = 24;
+    t.start_lba = 0;
+    t.end_lba = frames;
+    std::vector<std::vector<uint8_t>> files;
+    files.push_back(std::move(data));
+    return AtapiCdDisc::FromMemoryFiles(std::move(files), {t}, frames);
+}
+
+uint32_t bcd(uint32_t v) { return (v / 10) << 4 | (v % 10); }
+uint32_t leadout(uint32_t frames) {
+    const uint32_t t = frames + 150;
+    return bcd(t / 4500) << 16 | bcd(t / 75 % 60) << 8 | bcd(t % 75);
 }
 
 using Words = std::vector<uint16_t>;
@@ -116,9 +166,17 @@ struct Board {
     uint64_t grid = 0, machine_clocks = 0;
     bool toggle = false;
     std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0);
+    std::vector<uint8_t> cd = std::vector<uint8_t>(kCdBytes, 0);
+    mister::native::AtapiCdWindowService service;
+    bool serving = false;
+    std::mt19937 rng{25};
+    struct Read { uint32_t address; unsigned beats; uint64_t due; };
+    std::deque<Read> reads;
+    std::deque<uint64_t> responses;    // when each write burst is answered
     uint32_t win_cur_addr = 0;
-    uint8_t win_rem = 0;
-    bool win_resp_next = false;
+    unsigned win_rem = 0, owed = 0, max_owed = 0, cd_reads = 0;
+    uint64_t write_beats = 0;
+    bool slow = false;   // write bursts answered after more than a captured line's time
 
     Board() {
         dut.reset_n = 0;
@@ -153,34 +211,62 @@ struct Board {
         run_clocks(16);
         grant_window(kWindowGrantBase, 1);
     }
-    // The capture window master, seen as the machine clock rises.
+    int pick(int lo, int hi) { return lo + int(rng() % uint32_t(hi - lo + 1)); }
+    // The window's memory, as the machine clock rises: the beat it answers
+    // now, and the command or write beat it takes (waitrequest as the
+    // master saw it through the last clock).
     void window() {
-        dut.win_writeresponsevalid = win_resp_next ? 1 : 0;
-        win_resp_next = false;
-        if (!dut.win_write || dut.win_waitrequest) return;
+        dut.win_writeresponsevalid = 0;
+        if (!responses.empty() && responses.front() <= machine_clocks) {
+            responses.pop_front();
+            dut.win_writeresponsevalid = 1;
+            --owed;
+        }
+        dut.win_readdatavalid = 0;
+        if (!reads.empty() && reads.front().due <= machine_clocks) {
+            Read& r = reads.front();
+            const uint32_t offset = r.address - kWindowGrantBase;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                uint32_t v = 0;
+                if (offset >= kCdOffset && offset + 16u <= kCdOffset + kCdBytes)
+                    std::memcpy(&v, &cd[offset - kCdOffset + lane * 4u], 4);
+                dut.win_readdata[lane] = v;
+            }
+            dut.win_readdatavalid = 1;
+            r.address += 16u;
+            if (--r.beats == 0) reads.pop_front();
+        }
+        if (dut.win_waitrequest) return;
+        if (dut.win_read) {
+            reads.push_back({dut.win_address, dut.win_burstcount, machine_clocks + uint64_t(pick(20, 60))});
+            const uint32_t offset = dut.win_address - kWindowGrantBase;
+            if (offset >= kCdOffset && offset < kCdOffset + kCdBytes) ++cd_reads;
+        }
+        if (!dut.win_write) return;
         if (win_rem == 0) {
             win_cur_addr = dut.win_address;
             win_rem = dut.win_burstcount;
+            max_owed = std::max(max_owed, ++owed);
         }
         const uint32_t offset = win_cur_addr - kWindowGrantBase;
-        if (offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes) {
-            const uint32_t word_base = (offset - kCaptureOffset) / 4u;
-            const uint32_t mask = dut.win_byteenable;
-            for (unsigned lane = 0; lane < 4; ++lane) {
-                uint32_t next_word = capture_ddr[word_base + lane];
-                const uint32_t val = dut.win_writedata[lane];
-                for (unsigned b = 0; b < 4; ++b) {
-                    if ((mask >> (lane * 4 + b)) & 1u) {
-                        const uint32_t bmask = 0xFFu << (b * 8);
-                        next_word = (next_word & ~bmask) | (val & bmask);
-                    }
+        const uint32_t mask = dut.win_byteenable;
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            const uint32_t val = dut.win_writedata[lane];
+            for (unsigned b = 0; b < 4; ++b) {
+                if (!((mask >> (lane * 4 + b)) & 1u)) continue;
+                const uint8_t byte = uint8_t(val >> (b * 8));
+                const uint32_t at = offset + lane * 4u + b;
+                if (at >= kCaptureOffset && at < kCaptureOffset + kCaptureTotalBytes) {
+                    uint32_t& word = capture_ddr[(at - kCaptureOffset) / 4u];
+                    word = (word & ~(0xffu << (at % 4 * 8))) | (uint32_t(byte) << (at % 4 * 8));
+                } else if (at >= kCdOffset && at < kCdOffset + kCdBytes) {
+                    cd[at - kCdOffset] = byte;
                 }
-                capture_ddr[word_base + lane] = next_word;
             }
         }
         win_cur_addr += 16u;
-        --win_rem;
-        if (win_rem == 0) win_resp_next = true;
+        ++write_beats;
+        if (--win_rem == 0) responses.push_back(machine_clocks + uint64_t(slow ? pick(30000, 30400) : pick(400, 600)));
     }
     // Advance to the next edge of any clock: 1 a machine rise, 2 a peripheral
     // rise, 0 anything else.
@@ -208,7 +294,13 @@ struct Board {
         dut.machine_clk = machine;
         dut.eval();
         ++grid;
-        if (rise) ++machine_clocks;
+        if (rise) {
+            ++machine_clocks;
+            // waitrequest for the next clock, one in eight.
+            dut.win_waitrequest = pick(0, 7) == 0;
+            dut.eval();
+            if (serving && machine_clocks % 15000 == 0) service.Poll(cd.data(), cd.size());
+        }
         return rise ? 1 : 0;
     }
     void run_clocks(uint64_t clocks) {
@@ -344,6 +436,9 @@ struct Board {
             const int slot = newest(&seq);
             if (slot >= 0 && seq > after) return unsigned(slot);
         }
+        std::cerr << "window fault " << std::hex << window_read(0x24) << " status " << window_read(0x08) << std::dec
+                  << ", write beats " << write_beats << ", owed " << owed << " (at most " << max_owed
+                  << "), CD reads " << cd_reads << ", writes_owed " << unsigned(dut.writes_owed) << '\n';
         fail(std::string("no new FVC1 frame ") + what);
     }
     // Frames until one is 768x280 and the colour at every pixel; the
@@ -379,6 +474,33 @@ int main(int argc, char** argv) {
     std::cout << "capabilities " << std::hex << capabilities << std::dec << '\n';
     // Audio (bit 3), the HPS DDR window (bit 12) and the session display (bit 13).
     require((capabilities & 0x3008) == 0x3008, "capability word");
+    // The CD drive (bit 25) and no ATA disk (bit 16) beside it.
+    const uint16_t high = board.ok(1, 16, 0, "capabilities high");
+    std::cout << "capabilities high " << std::hex << high << std::dec << '\n';
+    require((high & 0x0201) == 0x0200, "the CD drive alone in the high capability word");
+    // A high capability needs ABI 1.1, which identity proves against the package.
+    require(board.ok(1, 6, 0, "ABI minor") == 1, "ABI minor 1 for the high capability word");
+
+    // The runtime's CD service, a disc in its drive; unit 3 made ready as
+    // the runtime does it (Prepare, the disc, Commit).
+    board.service.Init(board.cd.data(), board.cd.size());
+    board.serving = true;
+    require(board.ok(kOpDiskInfo, 3 * 8 + 5, 0, "CD state") == kMediaEmpty, "the CD unit starts empty");
+    board.ok(kOpDiskControl, 3, 0, "CD prepare");
+    board.service.device().InsertDisc(make_disc(kDiscFrames));
+    board.ok(kOpDiskControl, 3, 1, "CD commit");
+    require(board.ok(kOpDiskInfo, 3 * 8 + 5, 0, "CD state") == kMediaReady, "the CD unit is ready");
+    // Every other unit has no disk interface.
+    require(board.ok(kOpDiskInfo, 0 * 8 + 5, 0, "unit 0 state") == 0, "unit 0 reads 0");
+    require(board.ok(kOpDiskInfo, 7 * 8 + 2, 0, "unit 7 maximum") == 0, "unit 7 reads 0");
+    board.refused(kOpDiskInfo, 8 * 8, 0, kErrorIndex, "DiskInfo of unit 8");
+    board.refused(kOpDiskInfo, 0, 1, kErrorArgument, "DiskInfo with an argument");
+    board.refused(kOpDiskControl, 0, 0, kErrorIndex, "Prepare of unit 0");
+    board.refused(kOpDiskCommit, 0, 0, kErrorIndex, "DiskCommit of unit 0");
+    board.refused(kOpDiskDirty, 0, 0, kErrorState, "DiskDirty with no disk");
+    board.refused(kOpDiskDirty, 128, 0, kErrorIndex, "DiskDirty past its words");
+    board.refused(kOpDiskDirty, 0, 1, kErrorArgument, "DiskDirty with an argument");
+    std::cout << "CD unit and the units without a disk answered\n";
 
     require(board.ok(kInfo, 0, 0, "bytes") == 0, "ROM size");
     require(board.ok(kInfo, 1, 0, "bytes high") == kRomBytes >> 16, "ROM size high");
@@ -403,6 +525,13 @@ int main(int argc, char** argv) {
     // a hold needs it quiesced.
     board.ok(0x14, 0, 0, "display quiesce");
     board.colour("first run");
+    // The disc client has found the disc through the window.
+    for (int i = 0; i < 100 && !board.dut.disc_present; ++i) board.run_clocks(20000);
+    std::cout << "disc: present " << int(board.dut.disc_present) << ", " << board.dut.disc_frames
+              << " frames, lead-out " << std::hex << board.dut.disc_leadout << std::dec << ", "
+              << board.cd_reads << " CD reads, at machine clock " << board.machine_clocks << '\n';
+    require(board.dut.disc_present && board.dut.disc_frames == kDiscFrames &&
+            board.dut.disc_leadout == leadout(kDiscFrames), "the player did not find the disc");
 
     // A hold keeps the ROM in SDRAM and its refresh; the player starts again.
     // A hold resets the capture writer, which starts its frames again from
@@ -413,6 +542,24 @@ int main(int argc, char** argv) {
     board.run_clocks(200000);
     board.ok(2, 0, 1, "second release");
     board.colour("second run", true);
+    for (int i = 0; i < 100 && !board.dut.disc_present; ++i) board.run_clocks(20000);
+    require(board.dut.disc_present && board.dut.disc_frames == kDiscFrames, "the disc was not found after the hold");
+    std::cout << "disc found again after the hold; at most " << board.max_owed
+              << " write bursts unanswered\n";
+    require(board.max_owed <= 12, "more than 12 write bursts left unanswered");
+    board.slow = true;
+    board.max_owed = 0;
+    board.run_clocks(400000);
+    board.slow = false;
+    board.run_clocks(10000);
+    std::cout << "write bursts answered after 30000 clocks: at most " << board.max_owed << " unanswered\n";
+    require(board.max_owed == 12, "the window master did not hold its write bursts to 12");
+    // The held writes held nothing else up: the capture is still exact and
+    // the disc's status is still read.
+    const unsigned reads_before = board.cd_reads;
+    board.colour("after the slow writes");
+    std::cout << "CD reads after the slow writes: " << board.cd_reads - reads_before << '\n';
+    require(board.cd_reads > reads_before && board.dut.disc_present, "the disc was not read after the slow writes");
     require(board.window_read(0x24) == 0, "window reported fault during capture");
     require(board.read(kFault) == 0, "transport fault");
     std::cout << "SDRAM: " << board.dut.refreshes << " refreshes in " << board.machine_clocks

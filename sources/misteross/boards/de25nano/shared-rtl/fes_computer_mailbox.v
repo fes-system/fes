@@ -20,12 +20,13 @@
 // connects the plane. Verilator -Wall rejects a first module whose name
 // differs from the filename, so that check is off for the core only.
 // ENABLE_ATA_DISK, ENABLE_PERSISTENCE, ENABLE_PC386_MACHINE,
-// ENABLE_WALL_CLOCK and ENABLE_PCXT_FLOPPY are the 1.1 interfaces on
-// capability bits 16..20. Any of them makes the endpoint minor 1, answering
-// identity word 16. Storage opcodes go to fes_computer_storage over the
-// storage port, held until it replies, as menu opcodes go to the display
-// plane. The persistence opcodes need both of its bits. execution_accepted
-// pulses for every accepted Execution request, closing restore staging.
+// ENABLE_WALL_CLOCK, ENABLE_PCXT_FLOPPY and ENABLE_ATAPI_CD are the 1.1
+// interfaces on capability bits 16..20 and 25. Any of them makes the
+// endpoint minor 1, answering identity word 16. Storage opcodes go to
+// fes_computer_storage over the storage port, held until it replies, as menu
+// opcodes go to the display plane. The persistence opcodes need both of its
+// bits. execution_accepted pulses for every accepted Execution request,
+// closing restore staging.
 // ENABLE_KEYBOARD_EVENTS is fes.keyboard.events on bit 24, in place of
 // ENABLE_KEYBOARD's rows: its two opcodes are checked here and answered by
 // the machine's keyboard over the storage port.
@@ -58,6 +59,7 @@ module fes_computer_mailbox_core #(
     parameter bit ENABLE_PC386_MACHINE = 0,
     parameter bit ENABLE_PCXT_MACHINE = 0,
     parameter bit ENABLE_WALL_CLOCK = 0,
+    parameter bit ENABLE_ATAPI_CD = 0,
     parameter bit ENABLE_MEDIA_BACKPRESSURE = 0,
     parameter bit ENABLE_KEYBOARD_EVENTS = 0,
     parameter integer MEDIA_AW = 18,
@@ -156,6 +158,7 @@ module fes_computer_mailbox_core #(
         (ENABLE_WALL_CLOCK ? `FES_COMPUTER_INTERFACE_RTC_WALL_CLOCK_CAPABILITY_MASK : 32'd0) |
         (ENABLE_PC386_MACHINE ? `FES_COMPUTER_INTERFACE_PC386_MACHINE_CAPABILITY_MASK : 32'd0) |
         (ENABLE_PCXT_FLOPPY ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_CAPABILITY_MASK : 32'd0) |
+        (ENABLE_ATAPI_CD ? `FES_COMPUTER_INTERFACE_MEDIA_ATAPI_CD_CAPABILITY_MASK : 32'd0) |
         (PCXT_WRITE ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_WRITE_CAPABILITY_MASK : 32'd0) |
         (ENABLE_PCXT_MACHINE ? `FES_COMPUTER_INTERFACE_PCXT_MACHINE_CAPABILITY_MASK : 32'd0) |
         (ENABLE_KEYBOARD_EVENTS ? `FES_COMPUTER_INTERFACE_KEYBOARD_EVENTS_CAPABILITY_MASK : 32'd0);
@@ -856,7 +859,9 @@ module fes_computer_mailbox_core #(
                 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK): begin
                     if (opcode >= 7'(`FES_COMPUTER_OPCODE_DATA_CONTROL) &&
                         opcode <= 7'(`FES_COMPUTER_OPCODE_DATA_INFO) ? !DATA :
-                        opcode == 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK) ? !ENABLE_WALL_CLOCK : !ENABLE_ATA_DISK)
+                        opcode == 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK) ? !ENABLE_WALL_CLOCK :
+                        // Disk operations: the ATA disk's, or the CD drive's alone.
+                        !(ENABLE_ATA_DISK || ENABLE_ATAPI_CD))
                         reject(E_OPCODE);
                     else begin
                         defer_ack = 1'b1;

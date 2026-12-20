@@ -614,7 +614,7 @@ SHARED_RTL = {
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
-    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
+    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
 APPLE2_SCRIPTS = frozenset({'apple2_slots.py', 'build_apple2_slot_card.py'})
@@ -702,7 +702,7 @@ def fpga_cores(path):
         if parts[2] == 'spectrum':
             # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
+                return ('spectrum', 'c64', 'pc386', 'pcp5', 'cdi'), 'DE25 Spectrum derivations, shared with C64 native, pc386, pcp5 and the CD-i'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -713,7 +713,13 @@ def fpga_cores(path):
             return ('c64',), 'DE25 C64 integration and its derivations'
         if parts[2] == 'pcxt':
             return ('pcxt',), 'DE25 PC/XT integration and its derivations'
+        if parts[2] == 'cdi':
+            return ('cdi',), 'DE25 CD-i shell and its simulation'
         if parts[2] == 'pc386':
+            # The CD-i shell reads its disc through pc386's window and its derived guard.
+            if parts[3:] in (('fes_de25_hps_window.v',), ('fes_de25_window_arbiter.v',),
+                             ('fes_de25_window_unpack.v',), ('derive.py',)):
+                return ('pc386', 'pcp5', 'cdi'), 'DE25 AT window and guard derivation, shared with the CD-i shell'
             if (relative.suffix in ('.v', '.sv', '.vh', '.svh')
                     or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
@@ -722,7 +728,7 @@ def fpga_cores(path):
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
                 return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
-            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine builder'
+            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 standard machine builder'
         if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
             # The ramtest producer suite tests these; the Dreamcast build loads them.
             return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
@@ -732,7 +738,11 @@ def fpga_cores(path):
                 # The Dreamcast producer captures both and its combined shell builds the menu pattern.
                 return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
             if name == 'fes_menu_control.v':
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 local display, menu and standard machine consumers'
+            if name == 'fes_cdi_core.sv':
+                return ('cdi',), 'DE25 CD-i machine shell'
+            if name in ('fes_de25_hps_window_capture.v', 'fes_de25_raw_capture_dyn.v'):
+                return ('zx81', 'atari-st', 'c64', 'pcxt', 'cdi'), 'DE25 HPS DDR video capture consumers'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
                 return ('atari-st',), 'DE25 Atari ST machine shell'
             if name in ('fes_c64_core.v', 'fes_c64_firmware_rom.v'):
@@ -743,13 +753,15 @@ def fpga_cores(path):
                 return ('spectrum', 'atari-st'), 'DE25 board SDRAM media store'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 standard machine shell'
             if (parts[3:] == ('generated', 'fes_de25_hps_window.vh')
                     or name in ('fes_de25_hps_window_control.v', 'window_control_tb.cpp')):
                 # Every DE25 machine's HPS DDR window, and the Dreamcast CPU HDMI capture.
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
-            if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4', 'cdi'), 'DE25 HPS window consumers'
+            if name == 'fes_computer_mailbox.v':
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 computer mailbox consumers'
+            if name == 'fes_display_plane.v':
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
                         'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
@@ -758,7 +770,7 @@ def fpga_cores(path):
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
         if (parts[2] in ('scanout', 'zx81-hps', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'shared DE25 board, scanout, HPS and Quartus closure'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4', 'cdi'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
         return ('pong', 'ramtest', 'riscv'), 'shared fixed-raster clock consumers'
@@ -870,6 +882,8 @@ def fpga_cores(path):
                 ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
                 ('sim', 'pc386_verilator_5054.vlt')):
             return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
+        if parts[1:] == ('fes-pc386', 'rtl', 'pc386_atapi_media.sv'):
+            return ('pc386', 'pcp5', 'cdi'), 'AT ATAPI CD unit, also the CD-i shell\'s unit 3'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
                 or parts[2:] == ('sim', 'system_tb.cpp'))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
@@ -973,16 +987,19 @@ BENCH_INPUTS = {
         'fes_68070_i2c.sv', 'fes_68070_dma.sv')} | {
         COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
     # The CD-i machine bench compiles the whole SCC68070, so a change to it
-    # runs that bench as well as the processor's own.
+    # runs that bench as well as the processor's own. Its DE25 shell sim
+    # compiles pc386's window, guard derivation and ATAPI CD unit.
     'cdi': frozenset(COMMON + 'rtl/m68070/' + name for name in (
         'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
-        'fes_68070_i2c.sv', 'fes_68070_dma.sv')),
+        'fes_68070_i2c.sv', 'fes_68070_dma.sv')) | frozenset('boards/de25nano/pc386/' + name for name in (
+        'fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v', 'derive.py')) | {
+        'cores/fes-pc386/rtl/pc386_atapi_media.sv'},
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
     'dreamcast': 'sh4', 'x87': 'de25-x87', 'spectrum': 'spectrum', 'atari-st': 'atari-st',
-    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81',
+    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81', 'cdi': 'cdi',
 }
 
 

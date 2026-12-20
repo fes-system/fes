@@ -273,6 +273,11 @@ sim-fes-de25-clktest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/clktest/sim.py
 
+.PHONY: sim-fes-de25-cdi
+sim-fes-de25-cdi:
+	$(require_local_sim)
+	$(PYTHON) boards/de25nano/cdi/sim.py
+
 .PHONY: sim-fes-m68070
 sim-fes-m68070:
 	$(require_local_sim)

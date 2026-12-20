@@ -66,7 +66,13 @@ module cdi_standard_bench #(
     // Mute level for the audio serializer: any machine hold.
     output wire exec_reset,
     output wire ui_active, display_faulted, display_quiesced,
-    output wire [31:0] violations, refreshes
+    output wire [31:0] violations, refreshes,
+    // The disc as the player sees it, and the window master's unanswered
+    // write bursts, for the bench to check.
+    output wire        disc_present,
+    output wire [19:0] disc_frames,
+    output wire [23:0] disc_leadout,
+    output wire [4:0]  writes_owed
 );
     wire dram_clk, dram_cke, dram_ras_n, dram_cas_n, dram_we_n, dram_dq_oe;
     wire [12:0] dram_addr;
@@ -121,4 +127,8 @@ module cdi_standard_bench #(
     assign dram_dq_i = stage[RETURN_STEPS - 1];
     assign violations = chip_violations[0] + chip_violations[1] + bus_violations;
     assign refreshes = chip_refreshes[0];
+    assign disc_present = component.core.disc.disc_present;
+    assign disc_frames = component.core.disc.disc_frames;
+    assign disc_leadout = component.core.disc.disc_leadout;
+    assign writes_owed = component.writes_owed;
 endmodule
