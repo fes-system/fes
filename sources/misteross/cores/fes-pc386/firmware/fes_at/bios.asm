@@ -49,6 +49,7 @@ saved_vbe    equ 0x60
 floppy_media_maxc equ 0x64          ; 2 bytes (selected max_cyl per drive 0..1)
 floppy_media_eot  equ 0x66          ; 2 bytes (selected spt/EOT per drive 0..1)
 floppy_media_rate equ 0x68          ; 2 bytes (selected CCR rate per drive 0..1)
+above16m_64k      equ 0x6a          ; 2 bytes (CMOS 34h-35h: 64 KiB blocks above 16 MiB)
 cd_present        equ 0x70
 cd_emu_active     equ 0x71
 cd_boot_drive     equ 0x72
@@ -156,6 +157,12 @@ post:
     mov al, 0x18
     call cmos_read
     mov [es:ext_kib+1], al
+    mov al, 0x34
+    call cmos_read
+    mov [es:above16m_64k], al
+    mov al, 0x35
+    call cmos_read
+    mov [es:above16m_64k+1], al
     mov word [0x41a], 0x1e
     mov word [0x41c], 0x1e
     mov word [0x480], 0x1e

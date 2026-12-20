@@ -30,7 +30,7 @@ protected readback pass without power cycling. The failed procedure is consumed;
 complete repeated-cycle qualification remains open. The preceding physical
 failure remains separately retained; neither run isolates function latency.
 
-This is the Linux-free, opt-in experiment tracked by [#1867](https://github.com/DeanoC/fes/issues/1867).
+This is the Linux-free, opt-in experiment tracked by archive DeanoC/fes#1867.
 It describes the current implementation and the remaining qualification work.
 It is not authenticated secure boot, a completed security review or permission
 to resume a stopped board. Production Linux defaults are unchanged.
@@ -360,7 +360,7 @@ remains unqualified after the next MENU preparation failure.
 | Qualified fresh recovery boot | New boot/session authority permits only the recovery gate's explicit readback/restoration class |
 | JTAG/SDM reset unproven or recovery gate fails | Stop, close owned host handles and preserve trace; physical intervention may remain necessary |
 
-[PR #1938](https://github.com/DeanoC/fes/pull/1938) separately qualifies a
+PR #1938 (archive DeanoC/fes#1938) separately qualifies a
 program-bound fresh SPL witness and original-FIT restoration/readback without
 power cycling. It does not prove SDM reset, retire the old source for runtime
 reuse or resume the old native session. USB reset only repairs host transport;

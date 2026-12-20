@@ -442,7 +442,7 @@ kernel SysRq console path rather than an assumed login.
 When network restore fails, keep the DE25 claim and both locks. Before using a
 serial reboot, verify that Stop completed and J8G returned to MENU. An HPS
 reset can leave an older HPS-window bitstream running and stall the next boot
-([#2245](https://github.com/DeanoC/fes/issues/2245)). If Stop fails or the
+(archive DeanoC/fes#2245). If Stop fails or the
 fabric state is unknown, use the receive-only probe and arrange the authorized
 J8G power cycle.
 
@@ -509,7 +509,7 @@ Under the DE25 claim and both ledger locks it runs, all through `fes-update`:
 1. G1: update from baseline image A to B, through reboot, trial and confirm.
 2. G2: rollback from B to A, through trial and confirm. The post-confirm
    software refresh must settle without `fes-kit-software acknowledge`
-   ([#1469](https://github.com/DeanoC/fes/issues/1469)). A blocked operation or
+   (archive DeanoC/fes#1469). A blocked operation or
    a `recovery-required` lease fails the step at once.
 3. G3: update to B again, but the client is stopped once activation is
    accepted, so the trial is never confirmed. This is the hung-boot case: the
@@ -532,14 +532,14 @@ timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
 held.
 
 Both baseline image A and bundle must already carry the post-confirm refresh
-fix ([#2541](https://github.com/DeanoC/fes/pull/2541)): it lives partly in the
+fix (archive DeanoC/fes#2541): it lives partly in the
 image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
 first pass is recorded in
 [validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
 
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
 the trial guard covers boot only
-([#2535](https://github.com/DeanoC/fes/issues/2535)).
+(archive DeanoC/fes#2535).
 
 ## Adding DE25 kits to the pool
 

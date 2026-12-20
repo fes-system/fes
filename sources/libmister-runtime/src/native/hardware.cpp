@@ -2217,7 +2217,7 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 // memory (#1408). A guest reset never comes back here, so it keeps memory.
 Error NativeHardware::ClearPc386GuestMemory()
 {
-	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct { std::uint64_t offset, bytes; } regions[] = {

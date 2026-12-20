@@ -115,7 +115,7 @@ and its lease was released. Gamepad movement was checked in simulation only.
 [The integration record](../../../../../../docs/validation/riscv-timing-alu-2026-10-11.json)
 binds the package, compiler, simulation, capture and cleanup evidence. This
 does not establish factory-image or full hardware acceptance or resolve
-[the intermittent video report](https://github.com/DeanoC/fes/issues/673).
+the intermittent video report (archive DeanoC/fes#673).
 
 From `sources/misteross`:
 

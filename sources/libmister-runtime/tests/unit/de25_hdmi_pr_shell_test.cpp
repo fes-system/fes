@@ -1407,8 +1407,14 @@ void PersonaDriverTests()
 	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(drv.AtaDiskMaxBytes() == FesDe25AtaPagedMaxBytes);
 	assert(active_desc.core.id == "fes.pc386" && active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
-	assert(!win_ops.recorded_zero_regions.empty());
-	for (const auto& reg : win_ops.recorded_zero_regions) assert(reg.all_zero);
+	assert(win_ops.recorded_zero_regions.size() == 9);
+	for (std::size_t at = 0; at < 8; ++at) {
+		const auto& reg = win_ops.recorded_zero_regions[at];
+		assert(reg.offset == 0x04000000u + (at << 22) && reg.bytes == 4u << 20 && reg.all_zero);
+	}
+	assert(win_ops.recorded_zero_regions[8].offset == 0x00800000u &&
+		win_ops.recorded_zero_regions[8].bytes == 256u << 10 &&
+		win_ops.recorded_zero_regions[8].all_zero);
 	assert(session.ActiveDescriptor(&active_desc));
 
 	// 3. zx81 persona: media unit 0 discovered, keyboard HID works.

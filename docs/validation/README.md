@@ -1,6 +1,14 @@
 # Validation Records & Evidence Archive
 
-Human-readable validation summaries (`.md`) and lightweight test/matrix fixtures referenced by CI stay in Git. Bulk payloads (screenshots, video/audio captures, compressed archives, raw logs, and >100 KiB dumps) are archived off-repo on Wizball NAS:
+Dated records under `docs/validation/` describe what a named artifact did on a
+named day. They are not current instructions. Current core standing lives in
+[core status](../core-status.md) and the [support matrix](../support-matrix.md).
+
+[ADR 0002](../adr/0002-validation-payload-archival-off-repo.md) archives bulk
+validation payloads off-repo. Git keeps this README, `ARCHIVE.md` pointers, and
+the records that current documentation, the support matrix, or CI still link to
+or read. Unreferenced dated receipts, logs, screenshots and captures were
+removed from the tip; recover them from git history.
 
 - **Snapshot prior to cleanup (`76c6748e2`, 2026-12-01):** `wizball:/beast/archive/fes-validation/snapshot-2026-12-01-76c6748e2` (13,376 files, verified by `SHA256SUMS`).
 - **New evidence records:** Archive bulky directories with `python3 scripts/archive_validation.py --record <local-dir> --name <YYYY-MM-DD-slug> --pointer-dir docs/validation/<YYYY-MM-DD-slug>` before committing.

@@ -142,9 +142,9 @@ A matched TRWU8CBL diagnostic boot (boot ID `91c8655b9adace10`, 24 November
 boot. The C64 disk uploaded in about 3.03 seconds on both runs and execution
 was verified about 3.95 seconds after FPGA activation. The USB keyboard
 launched all four sessions and returned the first three. The final C64
-return and Park used UART. [#2207](https://github.com/DeanoC/fes/issues/2207)
+return and Park used UART. archive DeanoC/fes#2207
 tracks the earlier C64 launch stall and
-[#2206](https://github.com/DeanoC/fes/issues/2206) tracks keyboard return and
+archive DeanoC/fes#2206 tracks keyboard return and
 Park. This capture used experimental SD boot with volatile JTAG startup.
 
 The SDK's optional `--lifecycle-trace` records launch checkpoints and the
@@ -257,8 +257,8 @@ restored factory QSPI, cold-booted Terasic Linux, reinstalled native R1 and
 cold-booted the fresh launcher. The physical keyboard installed ZX81,
 launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
-[R1 trial](https://github.com/DeanoC/fes/pull/2026) ·
-[Lifecycle qualification](https://github.com/DeanoC/fes/issues/1867)
+R1 trial (archive DeanoC/fes#2026) ·
+Lifecycle qualification (archive DeanoC/fes#1867)
 Bare-metal TamaGo needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
 trials need no separate human approval. Flash, JTAG and QSPI writes still
 need the owner's direct message.

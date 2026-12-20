@@ -1,8 +1,8 @@
 # ZX81 family game corpus
 
 Status: **approved** as written on 30 November 2026
-([#2329 comment](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195)), with the
-[reference amendment](#amendment-1-december-2026-reference-rom) below. Part of [#2329](https://github.com/DeanoC/fes/issues/2329)
+(#2329 comment (archive DeanoC/fes#2329)), with the
+[reference amendment](#amendment-1-december-2026-reference-rom) below. Part of archive DeanoC/fes#2329
 (Machines → ZX81 family). The ZX81 family has no game corpus on any board.
 DE10 doesn't have one either. A tier 1 cell needs "a precommitted game corpus
 [that] passes against a reference emulator" ([forward plan](forward-plan.md),
@@ -50,8 +50,8 @@ freezes. If either image does not run on the 1 KiB ZX81, replace it with a
 verified title that fits before any kit claim.
 
 Out of scope, as in the tracker: Zon X sound and 16K RAM-pack carts, which wait
-on the expansions ([#1568](https://github.com/DeanoC/fes/issues/1568),
-[#1875](https://github.com/DeanoC/fes/issues/1875)). The baseline cell has no
+on the expansions (archive DeanoC/fes#1568,
+archive DeanoC/fes#1875). The baseline cell has no
 sound hardware, so no case has an audio objective. Every case still checks
 that the audio stream stays silent and never glitches the session. None of
 these titles needs a joystick: the Bob's Stuff titles read a ZXpand joystick,
@@ -178,7 +178,7 @@ replace it with a verified 1 KiB title before the matrix freezes.
 
 ## Amendment, 1 December 2026: reference ROM
 
-Approved by Deano on [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290649897)
+Approved by Deano on archive DeanoC/fes#2329
 before any kit claim.
 
 **Gate result.** EightyOne 1.41 under Wine, on `Xvfb`, passed the gate on the
@@ -205,7 +205,7 @@ glyphs are the same), so a cell is compared by its character code, not by its
 normal ones. The 95% rule for static screens applies to codes.
 
 The first Kit D25 run found an open-ROM blocker, tracked in
-[#2527](https://github.com/DeanoC/fes/issues/2527). Its results go in a dated
+archive DeanoC/fes#2527. Its results go in a dated
 validation record when the corpus is rerun, not in this plan.
 
 ## Amendment, 1 December 2026: Z1–Z4 deferred on DE25
@@ -247,7 +247,7 @@ merges. Then they run unchanged, with the objectives above. Until then:
 - DE10 runs all six cases. Its packages run the user's Sinclair or Timex ROM.
 
 **Lifted, 3 December 2026.** The open-ROM fix,
-[#2536](https://github.com/DeanoC/fes/pull/2536), merged. The first claim
+archive DeanoC/fes#2536, merged. The first claim
 on its packages found a second cause: every DE25 ZX81-family package ran
 16 KiB of RAM, and both titles fail at 16 KiB on either ROM. Deano approved
 giving each DE25 model its stock RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000,
@@ -265,7 +265,7 @@ held (a tick is about 79 ms at 50 Hz). Crossing a bar takes N held for
 exactly two ticks: one tick or three loses the player. On Kit D25 the
 controller sends keys through the host's session input API. In claim K7 the
 key reached the core with about a tick of jitter
-([#2613](https://github.com/DeanoC/fes/issues/2613)), although the holds
+(archive DeanoC/fes#2613), although the holds
 sent were steady. About half the crossings succeeded, against about 90% in
 EightyOne with the same controller logic. Two runs made 52 crossings each, with 54 and 55
 losses, and never reached the bottom. A
@@ -344,9 +344,9 @@ verified restore. Never substitute a DE10 kit for D25 or the other way round.
 ## Items closed before the first kit claim
 
 - The DE25 ZX80, TS1000 and TS1500 packages landed in
-  [#2433](https://github.com/DeanoC/fes/pull/2433). They were resealed and
+  archive DeanoC/fes#2433. They were resealed and
   passed smoke and conformance on Kit D25 in
-  [#2510](https://github.com/DeanoC/fes/pull/2510).
+  archive DeanoC/fes#2510.
 - The EightyOne feasibility gate: see the amendment above.
 - Second TS1500 and ZX80 titles: not needed. Deano approved the matrix with
   one title each.
@@ -355,4 +355,4 @@ verified restore. Never substitute a DE10 kit for D25 or the other way round.
   collision ("GAME OVER"), so "lose a life" and "game over" are the same event.
   Left alone, the game goes back to the front end.
 - Deano's approval of the matrix:
-  [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195).
+  archive DeanoC/fes#2329.

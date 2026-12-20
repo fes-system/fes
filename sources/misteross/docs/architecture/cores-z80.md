@@ -489,14 +489,14 @@ The existing BASIC and expansion simulations remain part of `make sim-fes-zx81`.
 
 `make build-fes-zx81-quartus MODEL=zx81|zx80|ts1000|ts1500` runs
 `scripts/build_fes_zx81_quartus.py`, the Quartus Prime Lite 17.0.2 producer for
-the ZX81 family (design and decisions D1-D6: DeanoC/fes#1873). It
+the ZX81 family (design and decisions D1-D6: archive DeanoC/fes#1873). It
 authenticates `quartus_sh` against `cores/fes-zx81/quartus.lock` and Quartus's
 own front end reads the RTL; no Yosys or nextpnr is involved. The board shell is
 the same `cores/fes-zx81/rtl/top.v` (`QUARTUS=1`: HPS I2C at
 `HPSINTERFACEPERIPHERALI2C_X52_Y60_N111` with assign-to-Z pads, two
 `altera_pll` cells for the 52.224/12.288 MHz system and audio clocks and the
 74.25 MHz pixel clock). It is built without the expansion socket; the carts
-move into the shell separately (DeanoC/fes#1875).
+move into the shell separately (archive DeanoC/fes#1875).
 
 The ROM lanes come from `cores/fes-zx81/quartus/zx81_rom_link.v` instead of
 `rtl/zx81_rom_link.v`: the same 1024x10 lanes and two-stage read, as blank

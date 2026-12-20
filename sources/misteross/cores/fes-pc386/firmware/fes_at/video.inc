@@ -77,15 +77,31 @@ box:
     add di, 160
     ret
 
+; Returns total extended memory above 1 MiB in KiB (EAX). DS must be EBDA.
+ext_kib_total:
+    push edx
+    movzx eax, word [ext_kib]
+    cmp eax, 0x3c00
+    jbe .low_ok
+    mov eax, 0x3c00
+.low_ok:
+    movzx edx, word [above16m_64k]
+    shl edx, 6
+    add eax, edx
+    pop edx
+    ret
+
 decimal:
-    mov si, 10
+    movzx eax, ax
+decimal32:
+    mov esi, 10
     xor cx, cx
 .digit:
-    xor dx, dx
-    div si
+    xor edx, edx
+    div esi
     push dx
     inc cx
-    test ax, ax
+    test eax, eax
     jnz .digit
     mov ah, bl
 .out:
@@ -235,10 +251,10 @@ show_post:
     mov ah, 15
     call cpu_name
     text 6,2,7,'Memory Size     : '
-    mov ax, [ext_kib]
-    add ax, 1024
+    call ext_kib_total
+    add eax, 1024
     mov bl, 15
-    call decimal
+    call decimal32
     mov al, 'K'
     stosw
     test byte [settings], QUICK_TEST
@@ -255,7 +271,10 @@ show_post:
     text 11,28,15,' System Configuration '
     text 13,5,7,'Base Memory  : 639K'
     text 14,5,7,'Extended RAM : '
-    number 14,20,7,[ext_kib]
+    cursor 14,20
+    call ext_kib_total
+    mov bl, 7
+    call decimal32
     mov al, 'K'
     stosw
     ; ATA model and geometry have been copied out of the scratch sector.
