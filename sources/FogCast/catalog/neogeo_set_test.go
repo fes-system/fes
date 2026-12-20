@@ -146,6 +146,25 @@ func TestNeoGeoSplitCloneUsesItsParentZip(t *testing.T) {
 	}
 }
 
+// A clone zip that holds all its ROMs never reads its parent's, so a damaged
+// parent beside it does not block it.
+func TestNeoGeoCompleteCloneIgnoresADamagedParent(t *testing.T) {
+	root, bios, _ := neoGeoFiles(t, neoGeoMVSSystem)
+	dir := filepath.Join(root, "games")
+	writeZip(t, filepath.Join(dir, "vliner53.zip"),
+		zipMember{"epr_53.p1", pattern(0x80000, 9)}, zipMember{"s-1.s1", pattern(0x20000, 2)},
+		zipMember{"m-1.m1", pattern(0x10000, 3)}, zipMember{"c-1.c1", pattern(0x80000, 4)},
+		zipMember{"c-2.c2", pattern(0x80000, 5)})
+	if err := os.WriteFile(filepath.Join(dir, "vliner.zip"), []byte("not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	image, err := OpenNeoGeo(context.Background(), root, "games/vliner53.zip", bios)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Close()
+}
+
 func TestNeoGeoSetRefusals(t *testing.T) {
 	root, bios, _ := neoGeoFiles(t, neoGeoMVSSystem)
 	dir := filepath.Join(root, "games")

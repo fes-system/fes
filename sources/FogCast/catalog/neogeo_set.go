@@ -54,6 +54,12 @@ func classifyNeoGeoSet(source io.ReaderAt, sourceSize int64, set *mameneogeo.Set
 // Each ROM is found by CRC, then by name, in the zip and then in its
 // parent's zip beside it (a split set).
 func openNeoGeoSet(ctx context.Context, dir *os.Root, name string) ([][]byte, error) {
+	var opened []*os.File
+	defer func() {
+		for _, f := range opened {
+			f.Close()
+		}
+	}()
 	named := neoGeoSet(name)
 	if named == nil {
 		return nil, errors.New("the zip is not named after a MAME Neo Geo set")
@@ -64,33 +70,47 @@ func openNeoGeoSet(ctx context.Context, dir *os.Root, name string) ([][]byte, er
 	if !neoGeoSetFamilyFits(named) {
 		return nil, neoGeoSetTooLarge(named)
 	}
-	var archives []*zip.Reader
-	for _, file := range []string{name, named.Parent + ".zip"} {
-		if file == ".zip" {
-			continue
-		}
+	open := func(file string) (*zip.Reader, error) {
 		f, err := dir.Open(file)
-		if errors.Is(err, os.ErrNotExist) && file != name {
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
 		info, err := f.Stat()
+		if err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("%s is not a regular file", file)
+		}
+		var archive *zip.Reader
+		if err == nil {
+			archive, err = zip.NewReader(f, info.Size())
+			if err != nil {
+				err = fmt.Errorf("%s: %w", file, err)
+			}
+		}
 		if err != nil {
+			f.Close()
 			return nil, err
 		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file", file)
-		}
-		archive, err := zip.NewReader(f, info.Size())
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		archives = append(archives, archive)
+		opened = append(opened, f)
+		return archive, nil
 	}
+	own, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	archives := []*zip.Reader{own}
 	set, members, missing := resolveNeoGeoSet(named, archives)
+	// The parent's zip is read only for ROMs this one lacks (a split set), so
+	// a damaged parent never blocks a self-contained clone.
+	if set == nil && named.Parent != "" {
+		parent, err := open(named.Parent + ".zip")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if parent != nil {
+			archives = append(archives, parent)
+			set, members, missing = resolveNeoGeoSet(named, archives)
+		}
+	}
 	if set == nil {
 		more := ""
 		if len(missing) > 3 {
