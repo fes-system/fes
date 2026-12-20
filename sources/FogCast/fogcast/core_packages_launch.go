@@ -331,11 +331,12 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		binding.Stream = media.stream
 		// The DE10 upstream-binary profiles keep cartridge saves per game. A
 		// MiSTer port behind the DE25 shell shares their core ids but not their
-		// save path, so the profile, not the id, decides.
+		// save path, so the profile, not the id, decides. The Neo Geo port's
+		// binding only lets its cartridge pass the stream's 32 MiB.
 		profile := status.CorePackage.ProgrammingProfile
 		if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
 			(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
-			protocol.MisterPsxActive(status.CorePackage)) {
+			protocol.MisterPsxActive(status.CorePackage) || protocol.MisterNeoGeoActive(status.CorePackage)) {
 			binding.GameID, binding.BaseMediaID = entry.GameID, media.mediaID
 		}
 		mediaCtx := ctx

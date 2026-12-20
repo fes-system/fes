@@ -63,6 +63,8 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 		{name: "MiSTer shell unbound file stays within the stream limit", profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: MaxMediaStreamBytes + 1, want: false},
 		{name: "MiSTer shell bound PSX disc", profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
 		{name: "MiSTer shell disc respects advertised maximum", profile: MisterShellProfile, max: uint32(MaxMediaStreamBytes), size: MaxMediaStreamBytes + 1, bound: true, want: false},
+		{name: "MiSTer shell bound Neo Geo cartridge past 32 MiB", profile: MisterShellProfile, max: 128 << 20, size: 89 << 20, bound: true, want: true},
+		{name: "MiSTer shell Neo Geo cartridge within its advertised 128 MiB", profile: MisterShellProfile, max: 128 << 20, size: 128<<20 + 1, bound: true, want: false},
 		{name: "NES cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 16 + 40*1024, want: true},
 		{name: "NES rejects above cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 17 + 40*1024, want: false},
 		{name: "GBA volatile diagnostic", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: GbaDiagnosticROMBytes, want: true},
@@ -180,6 +182,23 @@ func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
 	} {
 		if got := MisterPsxActive(test.p); got != test.want {
 			t.Errorf("%s: MisterPsxActive = %v", test.name, got)
+		}
+	}
+}
+
+func TestNeoGeoCartridgesBindOnlyOnTheShellNeoGeoPort(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		p    *CorePackageStatus
+		want bool
+	}{
+		{"shell Neo Geo", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterNeoGeoCore}, true},
+		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, false},
+		{"Neo Geo id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterNeoGeoCore}, false},
+		{"no package", nil, false},
+	} {
+		if got := MisterNeoGeoActive(test.p); got != test.want {
+			t.Errorf("%s: MisterNeoGeoActive = %v", test.name, got)
 		}
 	}
 }
