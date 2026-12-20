@@ -90,11 +90,19 @@ struct Time final : Clock {
 };
 
 struct BundlePersonaSpec {
+	BundlePersonaSpec() = default;
+	BundlePersonaSpec(std::string id_, std::string core_id_, std::string file_,
+		std::uint32_t hardware_id_, std::string bytes_, std::string capture_ = {})
+		: id(std::move(id_)), core_id(std::move(core_id_)), file(std::move(file_)),
+		  hardware_id(hardware_id_), bytes(std::move(bytes_)), capture(std::move(capture_)) {}
 	std::string id;
 	std::string core_id;
 	std::string file;
 	std::uint32_t hardware_id = 0;
 	std::string bytes;
+	std::string capture;
+	bool emit_capture = false;
+	bool capture_non_string = false;
 };
 
 struct BundleDir {
@@ -291,8 +299,14 @@ struct BundleDir {
 			const std::string psha = ShaHex(s.bytes);
 			if (!first) personas_json += ",";
 			first = false;
+			personas_json += "{";
+			if (s.capture_non_string) {
+				personas_json += "\"capture\":123,";
+			} else if (s.emit_capture || !s.capture.empty()) {
+				personas_json += "\"capture\":\"" + s.capture + "\",";
+			}
 			personas_json +=
-				"{\"core_id\":\"" + s.core_id + "\","
+				"\"core_id\":\"" + s.core_id + "\","
 				"\"file\":\"" + s.file + "\","
 				"\"hardware_id\":" + std::to_string(s.hardware_id) + ","
 				"\"id\":\"" + s.id + "\","
@@ -631,6 +645,46 @@ void BundleValidationTests()
 			BundleDir b;
 			b.persona_in_static_params = true;
 			refused(b, "static_shell parameter set differs");
+		}
+		{
+			for (const std::string& cap : {std::string(), std::string("de25-native"), std::string("pc386-native")}) {
+				BundleDir b;
+				b.specs[1].emit_capture = true;
+				b.specs[1].capture = cap;
+				b.Materialize();
+				std::unique_ptr<De25HdmiPrShellBundle> bundle;
+				assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+				assert(bundle->FindPersona("zx81")->capture == cap);
+			}
+		}
+		{
+			BundleDir b;
+			b.specs[0].emit_capture = true;
+			b.specs[0].capture = "";
+			b.Materialize();
+			std::unique_ptr<De25HdmiPrShellBundle> bundle;
+			assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+			assert(bundle->FindPersona("idle")->capture.empty());
+		}
+		{
+			BundleDir b;
+			b.specs[1].capture_non_string = true;
+			refused(b, "capture field must be a string");
+		}
+		{
+			BundleDir b;
+			b.specs[1].capture = "vga-raw";
+			refused(b, "unsupported persona capture value");
+		}
+		{
+			BundleDir b;
+			b.specs[0].capture = "de25-native";
+			refused(b, "idle persona cannot declare capture");
+		}
+		{
+			BundleDir b;
+			b.specs[0].capture = "pc386-native";
+			refused(b, "idle persona cannot declare capture");
 		}
 	}
 	std::cout << "bundle validation & tamper detection pass\n";
@@ -1760,6 +1814,174 @@ void PersonaDriverTests()
 	assert(session.StopToIdle(clk.NowMs() + 500).ok());
 	assert(!session.ActiveDescriptor(&active_desc));
 	assert(session.Shutdown(clk.NowMs() + 500).ok());
+
+	// 6. Capture-capable personas auto-open HPS DDR window, synthesize required
+	// scanout/capture/session-display interfaces across all 4 ABIs, preserve
+	// session-display, and fail closed on invalid configurations.
+	{
+		BundleDir cb;
+		cb.specs = {
+			{"idle", "fes.menu", "persona_idle.rbf", 0xc0030001u, "idle-persona-bytes"},
+			{"zx81", "fes.zx81", "persona_zx81.rbf", 0xc0030002u, "zx81-cap-bytes", "de25-native"},
+			{"486sx", "fes.pc386", "persona_486sx.rbf", 0xc0030003u, "pc386-cap-bytes", "pc386-native"},
+			{"coleco", "fes.coleco", "persona_coleco.rbf", 0xc003000du, "coleco-cap-bytes", "de25-native"},
+			{"sms", "fes.sms", "persona_sms.rbf", 0xc003000eu, "sms-cap-bytes", "de25-native"},
+			{"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-cap-bytes", "de25-native"},
+			{"legacy", "fes.zx81", "persona_legacy.rbf", 0xc003000fu, "legacy-bytes"},
+		};
+		cb.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> cbundle;
+		assert(OpenDe25HdmiPrShellBundle(cb.dir, &cbundle).ok());
+		std::array<std::uint32_t, 4> cbuild_words{};
+		assert(cbundle->ControlBuildWords(&cbuild_words).ok());
+
+		mister_test::de25_pr::Endpoint cendpoint;
+		SessionMmioOps cmmio_ops(cendpoint);
+		SessionOps cops(paths, clk, cendpoint);
+		cops.startup = &cmmio_ops;
+		cops.expected_base = cb.shell_bytes;
+		cops.expected_persona = cb.specs[0].bytes;
+		cops.loaded_hw_persona = cb.specs[0].hardware_id;
+		cops.control_build_id = cbundle->control_build_id;
+		mister_test::de25_menu::Operations cmenu_ops;
+		LinuxDe25Menu cmenu(clk, cmenu_ops);
+		LinuxDe25FpgaManager cfpga(clk, lease, paths, cops, &cmenu);
+		StubScanout cscanout;
+		StubWindowOps cwin_ops(cendpoint, cbuild_words);
+		De25HpsWindow cwin(cwin_ops);
+		DiskWindow cdisk_win(cwin);
+		PersonaMockBridge cphys_gp;
+		De25PrBridgeMmio cbridge_gp(cphys_gp);
+		FesGp cgp(cbridge_gp, clk, FesGpTransport::de25_pr_bridge);
+		FesGpCoreDriver cdrv(cgp);
+		De25HdmiPrShellSession csession(clk, cfpga, cscanout, &cwin, &cgp, &cdrv, &cdisk_win);
+
+		assert(csession.Start(*cbundle, clk.NowMs() + 500).ok());
+
+		CoreDescriptor desc;
+		std::uint32_t ccaps32 = 0;
+		std::uint16_t ccaps = 0;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[1].hardware_id;
+		cphys_gp.ack = false;
+		assert(DiscoverDe25PrPersonaDescriptor(cgp, *cbundle->FindPersona("zx81"), false, clk.NowMs() + 500, &desc, &ccaps32).code ==
+			ErrorCode::invalid_request);
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60;
+		assert(DiscoverDe25PrPersonaDescriptor(cgp, *cbundle->FindPersona("zx81"), true, clk.NowMs() + 500, &desc, &ccaps32).code ==
+			ErrorCode::invalid_request);
+
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 1;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[2].hardware_id;
+		assert(DiscoverDe25PrPersonaDescriptor(cgp, *cbundle->FindPersona("486sx"), true, clk.NowMs() + 500, &desc, &ccaps32).code ==
+			ErrorCode::invalid_request);
+
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr |
+			FesComputerCapabilityPc386Machine;
+		assert(DiscoverDe25PrPersonaDescriptor(cgp, *cbundle->FindPersona("486sx"), true, clk.NowMs() + 500, &desc, &ccaps32).code ==
+			ErrorCode::invalid_request);
+
+		auto has_iface = [](const CoreDescriptor& d, const char* id, std::uint16_t major, std::uint16_t minor, bool req) {
+			return std::any_of(d.interfaces.begin(), d.interfaces.end(), [&](const CoreInterface& item) {
+				return item.id == id && item.major == major && item.minor == minor && item.required == req;
+			});
+		};
+
+		// fes.computer 1.0 (zx81, de25-native)
+		cops.expected_persona = cb.specs[1].bytes;
+		cops.loaded_hw_persona = cb.specs[1].hardware_id;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[1].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("zx81", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(csession.Status().window_open && cwin.IsOpen());
+		assert(has_iface(desc, kDe25HpsWindowInterfaceID, 1, 0, true));
+		assert(has_iface(desc, FesComputerInterfaceMemoryHpsDdrID, 1, 0, true));
+		assert(has_iface(desc, "fes.fabric.de25-scanout", 1, 3, true));
+		assert(has_iface(desc, FesComputerInterfaceVideoSessionDisplayID, 1, 0, true));
+		assert(has_iface(desc, "fes.capture.de25-native", 1, 0, false));
+
+		// fes.computer 1.1 (486sx, pc386-native)
+		cops.expected_persona = cb.specs[2].bytes;
+		cops.loaded_hw_persona = cb.specs[2].hardware_id;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 1;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr |
+			FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine;
+		cphys_gp.build_lo = cb.specs[2].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("486sx", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(csession.Status().window_open && cwin.IsOpen());
+		assert(has_iface(desc, "fes.capture.pc386-native", 1, 0, false));
+		assert(has_iface(desc, FesComputerInterfaceVideoSessionDisplayID, 1, 0, true));
+
+		// fes.application 1.0 (coleco, de25-native)
+		cops.expected_persona = cb.specs[3].bytes;
+		cops.loaded_hw_persona = cb.specs[3].hardware_id;
+		cphys_gp.abi_tag = FesApplicationAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesApplicationCapabilityVideoFixed720p60 | FesApplicationCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[3].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("coleco", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(csession.Status().window_open && cwin.IsOpen());
+		assert(has_iface(desc, kDe25HpsWindowInterfaceID, 1, 0, true));
+		assert(has_iface(desc, "fes.fabric.de25-scanout", 1, 3, true));
+		assert(has_iface(desc, FesComputerInterfaceVideoSessionDisplayID, 1, 0, true));
+		assert(has_iface(desc, "fes.capture.de25-native", 1, 0, false));
+
+		// fes.simple-computer 1.0 (sms, de25-native)
+		cops.expected_persona = cb.specs[4].bytes;
+		cops.loaded_hw_persona = cb.specs[4].hardware_id;
+		cphys_gp.abi_tag = FesSimpleComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesSimpleComputerCapabilityVideoFixed720p60 | FesSimpleComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[4].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("sms", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(csession.Status().window_open && cwin.IsOpen());
+		assert(has_iface(desc, kDe25HpsWindowInterfaceID, 1, 0, true));
+		assert(has_iface(desc, "fes.fabric.de25-scanout", 1, 3, true));
+		assert(has_iface(desc, FesComputerInterfaceVideoSessionDisplayID, 1, 0, true));
+		assert(has_iface(desc, "fes.capture.de25-native", 1, 0, false));
+
+		// fes.simple-game 1.0 (pong, de25-native — synthesizes memory.hps-ddr)
+		cops.expected_persona = cb.specs[5].bytes;
+		cops.loaded_hw_persona = cb.specs[5].hardware_id;
+		cphys_gp.abi_tag = FesGpAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesGpCapabilityGamepad | FesGpCapabilityVideoFixed720p60;
+		cphys_gp.build_lo = cb.specs[5].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("pong", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(csession.Status().window_open && cwin.IsOpen());
+		assert(has_iface(desc, FesComputerInterfaceMemoryHpsDdrID, 1, 0, true));
+		assert(has_iface(desc, kDe25HpsWindowInterfaceID, 1, 0, true));
+		assert(has_iface(desc, "fes.fabric.de25-scanout", 1, 3, true));
+		assert(has_iface(desc, FesComputerInterfaceVideoSessionDisplayID, 1, 0, true));
+		assert(has_iface(desc, "fes.capture.de25-native", 1, 0, false));
+
+		// Legacy non-capture persona still strips session-display.
+		cops.expected_persona = cb.specs[6].bytes;
+		cops.loaded_hw_persona = cb.specs[6].hardware_id;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityVideoSessionDisplay;
+		cphys_gp.build_lo = cb.specs[6].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("legacy", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(!csession.Status().window_open && !cwin.IsOpen());
+		assert(!De25Declares(desc, FesComputerInterfaceVideoSessionDisplayID));
+
+		assert(csession.Shutdown(clk.NowMs() + 500).ok());
+	}
 
 	close(lease);
 	std::string cmd = "rm -rf -- '" + root + "'";

@@ -20,7 +20,7 @@ import de25_pool  # noqa: E402
 import verify_tamago_2b as v2b  # noqa: E402
 
 
-def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str]:
+def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
     token = "unit-test-token-0123456789abcdef"
     pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
     state = {
@@ -30,6 +30,7 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
         "gen": 0,
         "lease_token": "",
         "logs": "FES dual-boot: cleared one-shot next in FES/BOOT.CFG\nFES_NATIVE_AGENT_READY\n",
+        "post_calls": [],
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -88,6 +89,7 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
                 return
             n = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(n) if n > 0 else b""
+            state["post_calls"].append((self.path, self.headers.get("X-FogCast-Kit-Lease", "")))
             if self.path == "/v1/kit/claim":
                 state["lease_token"] = "mock-lease-2b"
                 self._json(200, {"token": state["lease_token"], "status": {"state": "held", "generation": "g1"}})
@@ -146,12 +148,15 @@ def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threa
             if self.path == "/v1/development/reboot":
                 self._json(200, {"state": "idle"})
                 return
+            if self.path == "/v1/boot/os":
+                self._json(200, {"active": "tamago", "default": "linux", "next": "linux", "rebooting": True})
+                return
             self._json(404, {"error": {"code": "not_found"}})
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
-    return srv, t, token
+    return srv, t, token, state
 
 
 class VerifyTamago2BTests(unittest.TestCase):
@@ -271,7 +276,7 @@ class VerifyTamago2BTests(unittest.TestCase):
 
     def test_exercise_tamago_http_checks_boot_os_and_routes(self) -> None:
         pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
-        srv, thread, token = _mock_tamago_server(boot_next="")
+        srv, thread, token, _ = _mock_tamago_server(boot_next="")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -293,7 +298,7 @@ class VerifyTamago2BTests(unittest.TestCase):
             thread.join(timeout=2)
 
         # Still fails if GET /v1/boot/os reports uncleared next="tamago".
-        srv_bad, thread_bad, token_bad = _mock_tamago_server(boot_next="tamago")
+        srv_bad, thread_bad, token_bad, _ = _mock_tamago_server(boot_next="tamago")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -311,6 +316,67 @@ class VerifyTamago2BTests(unittest.TestCase):
             srv_bad.shutdown()
             srv_bad.server_close()
             thread_bad.join(timeout=2)
+
+    def test_cleanup_return_to_linux_passes_kit_lease(self) -> None:
+        # 1. Reuses existing lease token for both POST /v1/stop and POST /v1/boot/os.
+        srv, thread, token, state = _mock_tamago_server(boot_next="")
+        try:
+            state["lease_token"] = "existing-lease-tok"
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                try:
+                    runner._lease_token = "existing-lease-tok"
+                    ok = runner.cleanup_return_to_linux(f"http://127.0.0.1:{srv.server_port}", token)
+                    self.assertTrue(ok)
+                    self.assertEqual(runner._lease_token, "")
+                    self.assertEqual(
+                        state["post_calls"],
+                        [
+                            ("/v1/stop", "existing-lease-tok"),
+                            ("/v1/boot/os", "existing-lease-tok"),
+                        ],
+                    )
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+        # 2. Claims a fresh lease when none is held and passes it to both stop and boot/os.
+        srv2, thread2, token2, state2 = _mock_tamago_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                try:
+                    self.assertEqual(runner._lease_token, "")
+                    ok = runner.cleanup_return_to_linux(f"http://127.0.0.1:{srv2.server_port}", token2)
+                    self.assertTrue(ok)
+                    self.assertEqual(runner._lease_token, "")
+                    self.assertEqual(
+                        state2["post_calls"],
+                        [
+                            ("/v1/kit/claim", ""),
+                            ("/v1/stop", "mock-lease-2b"),
+                            ("/v1/boot/os", "mock-lease-2b"),
+                        ],
+                    )
+                finally:
+                    runner.logf.close()
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            thread2.join(timeout=2)
 
 
 if __name__ == "__main__":

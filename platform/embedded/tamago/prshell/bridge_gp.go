@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
@@ -182,13 +183,16 @@ type BridgeGPConfig struct {
 
 // BridgeGP implements the fes_pr_bridge GP GPO/GPI handshake and persona identity discovery.
 type BridgeGP struct {
-	mu       sync.Mutex
-	io       BridgeMMIO
-	now      func() time.Time
-	yield    func()
-	timeout  time.Duration
-	poisoned bool
-	kick     func() error
+	mu           sync.Mutex
+	io           BridgeMMIO
+	now          func() time.Time
+	yield        func()
+	timeout      time.Duration
+	poisoned     bool
+	kick         func() error
+	lastKeyboard [9]uint16
+	hasKeyboard  bool
+	keyEvents    computer.KeyboardEvents
 }
 
 // NewBridgeGP constructs a fail-closed GP mailbox client over fes_pr_bridge.computer.
@@ -223,6 +227,9 @@ func (g *BridgeGP) BeginSession() {
 	}
 	g.mu.Lock()
 	g.poisoned = false
+	g.lastKeyboard = [9]uint16{}
+	g.hasKeyboard = false
+	g.keyEvents.Reset()
 	g.mu.Unlock()
 }
 
@@ -459,6 +466,118 @@ func (g *BridgeGP) SetWallClock(ctx context.Context, local time.Time) error {
 	return nil
 }
 
+func validateComputerKeyboardRows(rows [9]uint16) error {
+	if uint32(rows[0])&cg.FesComputerKeyboardReservedRow0Mask != 0 ||
+		uint32(rows[cg.FesComputerKeyboardModifierRow])&^cg.FesComputerKeyboardModifierMask != 0 {
+		return fmt.Errorf("%w: invalid keyboard HID row bits", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// KeyboardHID sends changed rows of the 9-row USB HID bitmap via FesComputerOpcodeKeyboardHid.
+func (g *BridgeGP) KeyboardHID(ctx context.Context, rows [9]uint16) error {
+	if err := validateComputerKeyboardRows(rows); err != nil {
+		return err
+	}
+	dirty := !g.hasKeyboard
+	if !dirty {
+		for i, row := range rows {
+			if row != g.lastKeyboard[i] {
+				dirty = true
+				break
+			}
+		}
+	}
+	if !dirty {
+		return nil
+	}
+	for i, row := range rows {
+		if g.hasKeyboard && row == g.lastKeyboard[i] {
+			continue
+		}
+		if _, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeKeyboardHid), uint8(i), row); err != nil {
+			return err
+		}
+	}
+	g.lastKeyboard = rows
+	g.hasKeyboard = true
+	return nil
+}
+
+// KeyboardEvents updates the desired key snapshot for fes.keyboard.events and
+// immediately runs one service pass.
+func (g *BridgeGP) KeyboardEvents(ctx context.Context, rows [9]uint16) error {
+	if err := validateComputerKeyboardRows(rows); err != nil {
+		return err
+	}
+	g.keyEvents.SetDesired(rows)
+	return g.keyEvents.Service(func(opcode, index uint32, argument uint16) (uint16, error) {
+		return g.Exchange(ctx, uint8(opcode), uint8(index), argument)
+	})
+}
+
+// ServiceKeyboard flushes pending fes.keyboard.events transitions and settles queued counts.
+func (g *BridgeGP) ServiceKeyboard(ctx context.Context) (bool, error) {
+	if !g.keyEvents.Pending() {
+		return false, nil
+	}
+	err := g.keyEvents.Service(func(opcode, index uint32, argument uint16) (uint16, error) {
+		return g.Exchange(ctx, uint8(opcode), uint8(index), argument)
+	})
+	if err != nil {
+		return false, err
+	}
+	return g.keyEvents.Pending(), nil
+}
+
+// NeutralizeSimpleComputerKeyboard writes the active-low neutral 5-bit mask (0x1f)
+// to all 8 rows of fes.simple-computer.
+func (g *BridgeGP) NeutralizeSimpleComputerKeyboard(ctx context.Context) error {
+	for row := uint8(0); row < uint8(rag.FesSimpleComputerKeyboardRowCount); row++ {
+		if _, err := g.Exchange(ctx, uint8(rag.FesSimpleComputerOpcodeKeyboard), row, uint16(rag.FesSimpleComputerKeyboardNeutralRow)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ControllerButtons updates one fes.computer controller port bitmask.
+func (g *BridgeGP) ControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	if uint32(port) >= cg.FesComputerControllerPortCount ||
+		uint32(mask)&^cg.FesComputerControllerButtonMask != 0 {
+		return fmt.Errorf("%w: invalid controller port %d or buttons %#x", ErrInvalidRequest, port, mask)
+	}
+	_, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeControllerButtons), port, mask)
+	return err
+}
+
+// ApplicationControllerButtons updates one fes.application multi-port controller bitmask.
+func (g *BridgeGP) ApplicationControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	if uint32(port) >= rag.FesApplicationControllerPortCount ||
+		uint32(mask)&^rag.FesApplicationControllerButtonMask != 0 {
+		return fmt.Errorf("%w: invalid application controller port %d or buttons %#x", ErrInvalidRequest, port, mask)
+	}
+	_, err := g.Exchange(ctx, uint8(rag.FesApplicationOpcodeControllerButtons), port, mask)
+	return err
+}
+
+// SinglePadButtons updates the single-port button word (opcode 0x3, 8-bit mask)
+// used by fes.simple-game and fes.application.
+func (g *BridgeGP) SinglePadButtons(ctx context.Context, mask uint16) error {
+	_, err := g.Exchange(ctx, uint8(rag.FesGpOpcodeButtons), 0, mask&uint16(rag.FesGpButtonMask))
+	return err
+}
+
+// MouseRelative submits one signed 8-bit relative motion and button update.
+func (g *BridgeGP) MouseRelative(ctx context.Context, dx, dy int8, buttons uint8) error {
+	if uint32(buttons)&^cg.FesComputerMouseButtonMask != 0 {
+		return fmt.Errorf("%w: invalid mouse buttons %#x", ErrInvalidRequest, buttons)
+	}
+	arg := uint16(uint8(dx)) | uint16(uint8(dy))<<8
+	_, err := g.Exchange(ctx, uint8(cg.FesComputerOpcodeMouseRelative), buttons, arg)
+	return err
+}
+
 type capInterfaceSpec struct {
 	mask  uint32
 	id    string
@@ -571,11 +690,18 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 		caps |= uint32(hi) << 16
 	}
 
+	wantsCapture := p.Capture != ""
 	requiresWindow := (abiTag == cg.FesComputerABITag && caps&cg.FesComputerCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesApplicationABITag && caps&rag.FesApplicationCapabilityMemoryHpsDdr != 0) ||
 		(abiTag == rag.FesSimpleComputerABITag && caps&rag.FesSimpleComputerCapabilityMemoryHpsDdr != 0)
 	if requiresWindow && !windowOpen {
 		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: persona %q declares fes.memory.hps-ddr without an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && !windowOpen {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q requires an open HPS DDR window", ErrInvalidRequest, p.ID)
+	}
+	if wantsCapture && abiTag != rag.FesGpABITag && !requiresWindow {
+		return corepackage.Descriptor{}, 0, fmt.Errorf("%w: capture persona %q missing HPS DDR memory capability", ErrInvalidRequest, p.ID)
 	}
 
 	desc := corepackage.Descriptor{
@@ -674,8 +800,50 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 			{rag.FesSimpleComputerCapabilityMemoryHpsDdr, rag.FesSimpleComputerInterfaceMemoryHpsDdrID, rag.FesSimpleComputerInterfaceMemoryHpsDdrMajor, rag.FesSimpleComputerInterfaceMemoryHpsDdrMinor},
 		}, desc.Interfaces)
 	}
+	if wantsCapture && abiTag == rag.FesGpABITag {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true})
+	}
+	if requiresWindow || wantsCapture {
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0, Required: true})
+	}
+	if wantsCapture {
+		switch p.Capture {
+		case "pc386-native":
+			if abiTag != cg.FesComputerABITag || abiMajor != 1 || abiMinor != 1 || caps&cg.FesComputerCapabilityPc386Machine == 0 {
+				return corepackage.Descriptor{}, 0, fmt.Errorf("%w: pc386-native capture persona %q requires fes.computer 1.1 with fes.pc386.machine", ErrInvalidRequest, p.ID)
+			}
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.pc386-native", Major: 1, Minor: 0, Required: false})
+		case "de25-native":
+			desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.capture.de25-native", Major: 1, Minor: 0, Required: false})
+		default:
+			return corepackage.Descriptor{}, 0, fmt.Errorf("%w: unsupported PR persona capture value %q", ErrInvalidRequest, p.Capture)
+		}
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true})
+		desc.Interfaces = appendInterfaceUnique(desc.Interfaces, corepackage.Interface{ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1, Minor: 0, Required: true})
+	}
 	sort.Slice(desc.Interfaces, func(i, j int) bool {
 		return desc.Interfaces[i].ID < desc.Interfaces[j].ID
 	})
 	return desc, caps, nil
+}
+
+// DescriptorHasRawCapture reports whether a PR persona descriptor declares a
+// supported DE25 CPU-HDMI raw capture interface (v1.0).
+func DescriptorHasRawCapture(desc corepackage.Descriptor) bool {
+	for _, it := range desc.Interfaces {
+		if (it.ID == "fes.capture.de25-native" || it.ID == "fes.capture.pc386-native") &&
+			it.Major == 1 && it.Minor == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func appendInterfaceUnique(ifaces []corepackage.Interface, next corepackage.Interface) []corepackage.Interface {
+	for _, it := range ifaces {
+		if it.ID == next.ID {
+			return ifaces
+		}
+	}
+	return append(ifaces, next)
 }

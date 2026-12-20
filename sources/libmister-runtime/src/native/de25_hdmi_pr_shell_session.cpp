@@ -205,6 +205,17 @@ void AppendInterfacesFromCaps(std::uint32_t caps, const CapInterfaceSpec* table,
 	}
 }
 
+void AppendUniqueInterface(std::vector<CoreInterface>* out, const CoreInterface& iface)
+{
+	const bool exists = std::any_of(out->begin(), out->end(),
+		[&](const CoreInterface& item) {
+			return item.id == iface.id &&
+				item.major == iface.major &&
+				item.minor == iface.minor;
+		});
+	if (!exists) out->push_back(iface);
+}
+
 Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u;
@@ -353,6 +364,7 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 		caps |= static_cast<std::uint32_t>(caps_high) << 16;
 	}
 
+	const bool wants_capture = !persona.capture.empty();
 	const bool requires_hps_window =
 		(abi_tag == FesComputerAbiTag && (caps & FesComputerCapabilityMemoryHpsDdr)) ||
 		(abi_tag == FesApplicationAbiTag && (caps & FesApplicationCapabilityMemoryHpsDdr)) ||
@@ -360,6 +372,19 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 	if (requires_hps_window && !window_open) {
 		return SessionFailure(ErrorCode::invalid_request,
 			"PR persona declares fes.memory.hps-ddr without an open HPS DDR window",
+			"admission");
+	}
+	if (wants_capture && !window_open) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR capture persona requires an open HPS DDR window",
+			"admission");
+	}
+	if (wants_capture &&
+		(abi_tag == FesComputerAbiTag || abi_tag == FesApplicationAbiTag ||
+			abi_tag == FesSimpleComputerAbiTag) &&
+		!requires_hps_window) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR capture persona must declare fes.memory.hps-ddr",
 			"admission");
 	}
 
@@ -515,6 +540,33 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 			sizeof(kSimpleComputerTable) / sizeof(kSimpleComputerTable[0]), &desc.interfaces);
 	}
 
+	if (wants_capture && abi_tag == FesGpAbiTag) {
+		AppendUniqueInterface(&desc.interfaces, {FesComputerInterfaceMemoryHpsDdrID, 1, 0, true});
+	}
+	if (requires_hps_window || wants_capture) {
+		AppendUniqueInterface(&desc.interfaces, {kDe25HpsWindowInterfaceID, 1, 0, true});
+	}
+	if (wants_capture) {
+		if (persona.capture == "pc386-native") {
+			if (abi_tag != FesComputerAbiTag || abi_major != 1 || abi_minor != 1 ||
+				!(caps & FesComputerCapabilityPc386Machine)) {
+				return SessionFailure(ErrorCode::invalid_request,
+					"pc386-native capture persona requires fes.computer 1.1 with fes.pc386.machine",
+					"admission");
+			}
+			AppendUniqueInterface(&desc.interfaces, {"fes.capture.pc386-native", 1, 0, false});
+		} else if (persona.capture == "de25-native") {
+			AppendUniqueInterface(&desc.interfaces, {"fes.capture.de25-native", 1, 0, false});
+		} else {
+			return SessionFailure(ErrorCode::invalid_request,
+				"unsupported PR persona capture value: " + persona.capture,
+				"admission");
+		}
+		AppendUniqueInterface(&desc.interfaces, {"fes.fabric.de25-scanout", 1, 3, true});
+		AppendUniqueInterface(&desc.interfaces,
+			{FesComputerInterfaceVideoSessionDisplayID, 1, 0, true});
+	}
+
 	std::sort(desc.interfaces.begin(), desc.interfaces.end(),
 		[](const CoreInterface& left, const CoreInterface& right) {
 			return left.id < right.id;
@@ -628,11 +680,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	const auto* target = bundle_->FindPersona(persona_id_or_core_id);
 	if (!target)
 		return SessionFailure(ErrorCode::invalid_request, "unknown PR persona: " + persona_id_or_core_id, "admission");
-	if (target->hardware_id == kIdlePersonaId && requires_hps_window)
+	const bool needs_window = requires_hps_window || !target->capture.empty();
+	if (target->hardware_id == kIdlePersonaId && needs_window)
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission");
 	if (target->hardware_id == kIdlePersonaId && !firmware_path.empty())
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission");
-	if (requires_hps_window && !hps_window_)
+	if (needs_window && !hps_window_)
 		return SessionFailure(ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission");
 
 	ComputerMediaSnapshot prevalidated_fw;
@@ -675,7 +728,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	// Step B: hot-swap the PR slot, granting the HPS DDR window (if needed)
 	// while fes_pr_control is verified FROZEN before PR_RESUME.
 	std::function<Error()> before_resume;
-	if (requires_hps_window) {
+	if (needs_window) {
 		before_resume = [&]() -> Error { return hps_window_->Open(build_words_); };
 	}
 	const auto swapped = fpga_.ProgramTwoTierSlot(
@@ -684,7 +737,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		poisoned_ = true;
 		return swapped.error;
 	}
-	window_open_ = requires_hps_window;
+	window_open_ = needs_window;
 
 	// Step C: verify GP identity and start non-idle personas, attaching the
 	// runtime FesGpCoreDriver + machine initialization when wired.
@@ -711,8 +764,24 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				}
 				if (fw_bytes > 0) upload_fw = &fallback_fw;
 			}
+			CoreDescriptor gp_desc = discovered;
+			const bool gp_declares_session_display =
+				(discovered.abi.id == generated::FesComputerABIID &&
+					(caps32 & generated::FesComputerCapabilityVideoSessionDisplay)) ||
+				(discovered.abi.id == generated::FesApplicationABIID &&
+					(caps32 & generated::FesApplicationCapabilityVideoSessionDisplay)) ||
+				(discovered.abi.id == generated::FesSimpleComputerABIID &&
+					(caps32 & generated::FesSimpleComputerCapabilityVideoSessionDisplay));
+			if (!gp_declares_session_display) {
+				gp_desc.interfaces.erase(
+					std::remove_if(gp_desc.interfaces.begin(), gp_desc.interfaces.end(),
+						[](const CoreInterface& item) {
+							return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+						}),
+					gp_desc.interfaces.end());
+			}
 			CoreDriverContext drv_ctx;
-			drv_ctx.descriptor = &discovered;
+			drv_ctx.descriptor = &gp_desc;
 			drv_ctx.expected_core = target->core_id;
 			gp_driver_->BeginSession();
 			error = gp_driver_->Identify(drv_ctx, deadline).error;
@@ -744,14 +813,17 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				poisoned_ = true;
 				return error;
 			}
-			// Keep session-display withheld from the advertised active descriptor until
-			// the persistent shell path establishes active_package_ and the session menu.
-			discovered.interfaces.erase(
-				std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
-					[](const CoreInterface& item) {
-						return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
-					}),
-				discovered.interfaces.end());
+			// Keep session-display withheld from legacy non-capture personas until
+			// they attach their own session menu. Capture personas bind directly to
+			// the persistent shell scanout plane.
+			if (target->capture.empty()) {
+				discovered.interfaces.erase(
+					std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
+						[](const CoreInterface& item) {
+							return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+						}),
+					discovered.interfaces.end());
+			}
 			active_descriptor_ = std::move(discovered);
 			has_active_descriptor_ = true;
 			core_running_ = true;

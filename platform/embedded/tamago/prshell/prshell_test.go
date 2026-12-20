@@ -22,6 +22,7 @@ import (
 	rag "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type fakePrIO struct {
@@ -122,6 +123,7 @@ type fakeBridgeIO struct {
 	firmwareReady   bool
 	corruptFirmware bool
 	commands        []uint32
+	exchanges       [][3]uint32
 }
 
 func (b *fakeBridgeIO) Read32(off uint32) (uint32, error) {
@@ -161,6 +163,7 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 	var resp uint16
 	var gpError uint32
 	b.commands = append(b.commands, opcode)
+	b.exchanges = append(b.exchanges, [3]uint32{opcode, index, uint32(arg)})
 	switch opcode {
 	case cg.FesFirmwareUploadOpcodeInfo:
 		if b.firmwareSize == 0 {
@@ -205,6 +208,10 @@ func (b *fakeBridgeIO) Write32(off, val uint32) error {
 		} else {
 			b.firmwareReady = true
 		}
+	case cg.FesComputerOpcodeKeyboardEvent:
+		resp = uint16(cg.FesComputerKeyboardStatusAcceptedMask)
+	case cg.FesComputerOpcodeKeyboardStatus:
+		resp = 0
 	case cg.FesComputerOpcodeIdentity:
 		bhex := make([]byte, 16)
 		raw, _ := hex.DecodeString(strings.Repeat("0", 24) + hex32(b.persona))
@@ -1535,4 +1542,534 @@ func TestFirmwareBatchGuard(t *testing.T) {
 		}
 		t.Logf("batches=%d yields=%d MMIO/data word=%.3f", b.batches, yields, float64(b.reads+b.writes)/98304)
 	}
+}
+
+func TestBridgeGPInputAndValidation(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// KeyboardHID dirty-row delta + validation.
+	var badRow [9]uint16
+	badRow[0] = 0x1
+	if err := gp.KeyboardHID(ctx, badRow); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid row0 error, got %v", err)
+	}
+	var badMod [9]uint16
+	badMod[8] = 0x100
+	if err := gp.KeyboardHID(ctx, badMod); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid mod error, got %v", err)
+	}
+	var r1 [9]uint16
+	r1[1] = 0x0008 // usage 0x13 ('p')
+	if err := gp.KeyboardHID(ctx, r1); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 9 {
+		t.Fatalf("initial KeyboardHID sent %d exchanges, want 9", len(io.exchanges))
+	}
+	io.exchanges = nil
+	if err := gp.KeyboardHID(ctx, r1); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 0 {
+		t.Fatalf("unchanged KeyboardHID sent %d exchanges, want 0", len(io.exchanges))
+	}
+	r2 := r1
+	r2[1] = 0
+	if err := gp.KeyboardHID(ctx, r2); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{cg.FesComputerOpcodeKeyboardHid, 1, 0} {
+		t.Fatalf("delta KeyboardHID exchanges=%v", io.exchanges)
+	}
+
+	// ControllerButtons, ApplicationControllerButtons, SinglePadButtons, MouseRelative.
+	io.exchanges = nil
+	if err := gp.ControllerButtons(ctx, 2, 0); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid port error, got %v", err)
+	}
+	if err := gp.ControllerButtons(ctx, 0, 0x0105); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid computer buttons error, got %v", err)
+	}
+	if err := gp.ControllerButtons(ctx, 0, 0x0055); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.ApplicationControllerButtons(ctx, 1, 0x55); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.SinglePadButtons(ctx, 0x03ff); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.MouseRelative(ctx, -2, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.MouseRelative(ctx, 0, 0, 0x4); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected invalid mouse button error, got %v", err)
+	}
+	want := [][3]uint32{
+		{cg.FesComputerOpcodeControllerButtons, 0, 0x0055},
+		{rag.FesApplicationOpcodeControllerButtons, 1, 0x55},
+		{rag.FesGpOpcodeButtons, 0, 0x00ff},
+		{cg.FesComputerOpcodeMouseRelative, 1, uint32(uint16(uint8(0xfe)) | uint16(3)<<8)},
+	}
+	if len(io.exchanges) != len(want) {
+		t.Fatalf("got %d exchanges %v, want %v", len(io.exchanges), io.exchanges, want)
+	}
+	for i := range want {
+		if io.exchanges[i] != want[i] {
+			t.Fatalf("exchange[%d] = %v, want %v", i, io.exchanges[i], want[i])
+		}
+	}
+
+	// KeyboardEvents + ServiceKeyboard.
+	io.exchanges = nil
+	var evRows [9]uint16
+	evRows[1] = 0x0008 // usage 0x13 ('p')
+	if err := gp.KeyboardEvents(ctx, evRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{cg.FesComputerOpcodeKeyboardEvent, 0x13, cg.FesComputerKeyboardEventPress} {
+		t.Fatalf("KeyboardEvents press exchanges=%v", io.exchanges)
+	}
+	if pending, err := gp.ServiceKeyboard(ctx); err != nil || pending {
+		t.Fatalf("ServiceKeyboard=(%t,%v), want (false,nil)", pending, err)
+	}
+}
+
+func TestSessionInputRoutingAndNeutralize(t *testing.T) {
+	pr := newFakePrIO(strings.Repeat("0", 32))
+	pr.status = cg.FesDe25PrControlStatusRunning
+	io := &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Test fes.computer with keyboard.hid + gamepad.ports + mouse.relative.
+	sess := &Session{
+		gp:             gp,
+		active:         true,
+		coreRunning:    true,
+		hasDescriptor:  true,
+		observedCaps32: cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts | cg.FesComputerCapabilityMouseRelative,
+	}
+	sess.activeDesc.ABI.ID = cg.FesComputerABIID
+	if abi, caps, ok := sess.ActiveCaps(); !ok || abi != cg.FesComputerABIID || caps != sess.observedCaps32 {
+		t.Fatalf("ActiveCaps=(%q,%#x,%t)", abi, caps, ok)
+	}
+	var rows [9]uint16
+	rows[1] = 0x0008
+	if err := sess.Keyboard(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.ControllerButtons(ctx, 0, 0x01); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.MouseRelative(ctx, 4, -4, 2); err != nil {
+		t.Fatal(err)
+	}
+	io.exchanges = nil
+	if err := sess.NeutralizeInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Expect 1 changed keyboard row + 2 controller ports + 1 mouse neutral = 4 exchanges.
+	if len(io.exchanges) != 4 {
+		t.Fatalf("computer NeutralizeInput exchanges=%v, want 4", io.exchanges)
+	}
+
+	// Test fes.application single-pad and fes.simple-computer neutralize.
+	sess.activeDesc.ABI.ID = rag.FesApplicationABIID
+	sess.observedCaps32 = rag.FesApplicationCapabilityGamepad
+	io.exchanges = nil
+	if err := sess.ControllerButtons(ctx, 0, 0x11); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.ControllerButtons(ctx, 1, 0x11); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != 1 || io.exchanges[0] != [3]uint32{rag.FesGpOpcodeButtons, 0, 0x11} {
+		t.Fatalf("application single-pad exchanges=%v", io.exchanges)
+	}
+
+	sess.activeDesc.ABI.ID = rag.FesSimpleComputerABIID
+	sess.observedCaps32 = rag.FesSimpleComputerCapabilityKeyboard
+	io.exchanges = nil
+	if err := sess.NeutralizeInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(io.exchanges) != int(rag.FesSimpleComputerKeyboardRowCount) {
+		t.Fatalf("simple-computer NeutralizeInput count=%d, want 8", len(io.exchanges))
+	}
+	for i, ex := range io.exchanges {
+		if ex != [3]uint32{rag.FesSimpleComputerOpcodeKeyboard, uint32(i), rag.FesSimpleComputerKeyboardNeutralRow} {
+			t.Fatalf("simple-computer neutral[%d]=%v", i, ex)
+		}
+	}
+}
+
+func TestBundleManifestCaptureValidation(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateManifestPersona := func(members map[string][]byte, id string, key string, val any) {
+		t.Helper()
+		var man map[string]any
+		if err := json.Unmarshal(members["manifest.json"], &man); err != nil {
+			t.Fatal(err)
+		}
+		personas := man["personas"].([]any)
+		for _, entry := range personas {
+			m := entry.(map[string]any)
+			if m["id"] == id {
+				m[key] = val
+			}
+		}
+		delete(man, "package_id")
+		rawNoPkg, _ := json.Marshal(man)
+		mv, err := parseStrictJSONObject(rawNoPkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mc, err := canonicalJSON(mv, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		man["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+		manRaw, _ := json.Marshal(man)
+		members["manifest.json"] = manRaw
+		delete(members, "manifest.sig")
+		delete(members, "signature.json")
+	}
+	verifyMembers := func(members map[string][]byte) (*Bundle, error) {
+		digests := make(map[string]memberDigest, len(members))
+		for k, v := range members {
+			digests[k] = memberDigest{
+				size:   uint64(len(v)),
+				sha256: sha256Hex(v),
+				data:   v,
+			}
+		}
+		return verifyMemberMap(digests, VerifyOptions{}, "test", true)
+	}
+
+	// Valid de25-native and pc386-native capture fields.
+	members := makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", "de25-native")
+	updateManifestPersona(members, "486sx", "capture", "pc386-native")
+	bundle, err := verifyMembers(members)
+	if err != nil {
+		t.Fatalf("expected valid capture manifest, got: %v", err)
+	}
+	zx, ok := bundle.FindPersona("zx81")
+	if !ok || zx.Capture != "de25-native" {
+		t.Fatalf("zx81 capture = %q (ok=%t), want de25-native", zx.Capture, ok)
+	}
+	sx, ok := bundle.FindPersona("486sx")
+	if !ok || sx.Capture != "pc386-native" {
+		t.Fatalf("486sx capture = %q (ok=%t), want pc386-native", sx.Capture, ok)
+	}
+
+	// Unknown capture value rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", "bogus")
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for bogus capture, got %v", err)
+	}
+
+	// Non-string capture value rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "zx81", "capture", 123)
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for non-string capture, got %v", err)
+	}
+
+	// Idle persona declaring capture rejected.
+	members = makeSyntheticBundleMembers(t, priv)
+	updateManifestPersona(members, "idle", "capture", "de25-native")
+	if _, err := verifyMembers(members); !errors.Is(err, ErrInvalidBundle) {
+		t.Fatalf("expected ErrInvalidBundle for idle capture, got %v", err)
+	}
+}
+
+func TestDiscoverPersonaCaptureAcrossABIs(t *testing.T) {
+	ctx := context.Background()
+	hasIface := func(ifaces []corepackage.Interface, id string, maj, min int64, req bool) bool {
+		for _, it := range ifaces {
+			if it.ID == id && it.Major == maj && it.Minor == min && it.Required == req {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name      string
+		abiTag    uint16
+		caps      uint32
+		capture   string
+		window    bool
+		wantErr   bool
+		wantCapID string
+		wantDDR   bool
+	}{
+		{
+			name:      "computer de25-native",
+			abiTag:    uint16(cg.FesComputerABITag),
+			caps:      cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "computer pc386-native",
+			abiTag:    uint16(cg.FesComputerABITag),
+			caps:      cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityPc386Machine,
+			capture:   "pc386-native",
+			window:    true,
+			wantCapID: "fes.capture.pc386-native",
+			wantDDR:   true,
+		},
+		{
+			name:    "computer pc386-native missing machine cap",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityMemoryHpsDdr,
+			capture: "pc386-native",
+			window:  true,
+			wantErr: true,
+		},
+		{
+			name:    "computer capture without window open",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityMemoryHpsDdr,
+			capture: "de25-native",
+			window:  false,
+			wantErr: true,
+		},
+		{
+			name:    "computer capture missing hps-ddr cap",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityKeyboardHid,
+			capture: "de25-native",
+			window:  true,
+			wantErr: true,
+		},
+		{
+			name:      "application de25-native",
+			abiTag:    uint16(rag.FesApplicationABITag),
+			caps:      rag.FesApplicationCapabilityMemoryHpsDdr | rag.FesApplicationCapabilityGamepad,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "simple-computer de25-native",
+			abiTag:    uint16(rag.FesSimpleComputerABITag),
+			caps:      rag.FesSimpleComputerCapabilityMemoryHpsDdr | rag.FesSimpleComputerCapabilityKeyboard,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:      "simple-game de25-native synthesizes hps-ddr",
+			abiTag:    uint16(rag.FesGpABITag),
+			caps:      rag.FesGpCapabilityGamepad,
+			capture:   "de25-native",
+			window:    true,
+			wantCapID: "fes.capture.de25-native",
+			wantDDR:   true,
+		},
+		{
+			name:    "legacy computer omits capture and session-display",
+			abiTag:  uint16(cg.FesComputerABITag),
+			caps:    cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid,
+			capture: "",
+			window:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Persona{
+				ID:         "core",
+				CoreID:     "fes.zx81",
+				File:       "persona_core.rbf",
+				SHA256:     strings.Repeat("1", 64),
+				Size:       16,
+				HardwareID: 0xc0030002,
+				Capture:    tc.capture,
+			}
+			pr := newFakePrIO(hex32(p.HardwareID))
+			pr.status = cg.FesDe25PrControlStatusReady | cg.FesDe25PrControlStatusRunning
+			io := &fakeBridgeIO{
+				pr:      pr,
+				gpi:     cg.FesComputerSignature,
+				abiTag:  tc.abiTag,
+				caps:    tc.caps,
+				persona: p.HardwareID,
+			}
+			gp, err := NewBridgeGP(BridgeGPConfig{IO: io, Yield: func() {}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			desc, _, err := DiscoverPersona(ctx, gp, p, tc.window)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DiscoverPersona: %v", err)
+			}
+			if tc.capture == "" {
+				if DescriptorHasRawCapture(desc) {
+					t.Fatalf("unexpected raw capture on legacy descriptor: %+v", desc.Interfaces)
+				}
+				if hasIface(desc.Interfaces, "fes.video.session-display", 1, 0, true) {
+					t.Fatalf("unexpected session-display on legacy descriptor: %+v", desc.Interfaces)
+				}
+				return
+			}
+			if !DescriptorHasRawCapture(desc) {
+				t.Fatalf("DescriptorHasRawCapture=false, interfaces=%+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, tc.wantCapID, 1, 0, false) {
+				t.Fatalf("missing %s in %+v", tc.wantCapID, desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.fabric.de25-hps-window", 1, 0, true) {
+				t.Fatalf("missing fes.fabric.de25-hps-window in %+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.fabric.de25-scanout", 1, 3, true) {
+				t.Fatalf("missing fes.fabric.de25-scanout 1.3 in %+v", desc.Interfaces)
+			}
+			if !hasIface(desc.Interfaces, "fes.video.session-display", 1, 0, true) {
+				t.Fatalf("missing fes.video.session-display in %+v", desc.Interfaces)
+			}
+			if tc.wantDDR && !hasIface(desc.Interfaces, "fes.memory.hps-ddr", 1, 0, true) {
+				t.Fatalf("missing fes.memory.hps-ddr in %+v", desc.Interfaces)
+			}
+		})
+	}
+}
+
+func TestSwitchPersonaAutoOpensWindowForCaptureAndExposesBackends(t *testing.T) {
+	ctx := context.Background()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := makeSyntheticBundleMembers(t, priv)
+	var man map[string]any
+	if err := json.Unmarshal(members["manifest.json"], &man); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range man["personas"].([]any) {
+		m := entry.(map[string]any)
+		if m["id"] == "zx81" {
+			m["capture"] = "de25-native"
+		}
+	}
+	delete(man, "package_id")
+	rawNoPkg, _ := json.Marshal(man)
+	mv, err := parseStrictJSONObject(rawNoPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc, err := canonicalJSON(mv, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man["package_id"] = domainDigest("fes-hdmi-pr-shell-bundle-v1", mc)
+	manRaw, _ := json.Marshal(man)
+	members["manifest.json"] = manRaw
+	delete(members, "manifest.sig")
+	delete(members, "signature.json")
+
+	digests := make(map[string]memberDigest, len(members))
+	for k, v := range members {
+		digests[k] = memberDigest{size: uint64(len(v)), sha256: sha256Hex(v), data: v}
+	}
+	bundle, err := verifyMemberMap(digests, VerifyOptions{}, "test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prIO := newFakePrIO(bundle.ControlBuildID)
+	prCtrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bIO := &fakeBridgeIO{
+		pr:      prIO,
+		gpi:     cg.FesComputerSignature,
+		persona: 0xc0030002,
+		caps:    cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid,
+	}
+	gp, err := NewBridgeGP(BridgeGPConfig{IO: bIO, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := &fakeSessionHardware{pr: prIO, bridge: bIO}
+	sess, err := NewSession(SessionConfig{
+		FPGA:      hw,
+		PRControl: prCtrl,
+		Scanout:   hw,
+		HPSWindow: hw,
+		GP:        gp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Start(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := sess.CpuHdmiBackends(); ok {
+		t.Fatal("CpuHdmiBackends must be false while idle")
+	}
+	// Pass requiresHPSWindow=false; Target.Capture="de25-native" must auto-open it.
+	// Override caps after ProgramPersona runs via a small wrapper? Instead check
+	// via hw directly using a capture-aware fake FPGA below.
+	hw.bridge.persona = 0xc0030002
+	var capFPGA captureFakeFPGA
+	capFPGA.fakeSessionHardware = hw
+	sess.fpga = &capFPGA
+	st, err := sess.SwitchPersonaWithFirmware(ctx, "zx81", false, nil)
+	if err != nil {
+		t.Fatalf("SwitchPersonaWithFirmware(zx81): %v", err)
+	}
+	if !st.WindowOpen || !hw.IsOpen() {
+		t.Fatalf("expected HPS window auto-opened for capture persona, st=%+v winOpen=%t", st, hw.IsOpen())
+	}
+	gotScan, gotWin, ok := sess.CpuHdmiBackends()
+	if !ok || gotScan != hw || gotWin != hw {
+		t.Fatalf("CpuHdmiBackends = (%v, %v, %t)", gotScan, gotWin, ok)
+	}
+	if _, err := sess.StopToIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := sess.CpuHdmiBackends(); ok {
+		t.Fatal("CpuHdmiBackends must be false after StopToIdle")
+	}
+}
+
+type captureFakeFPGA struct {
+	*fakeSessionHardware
+}
+
+func (c *captureFakeFPGA) ProgramPersona(_ context.Context, p Persona) error {
+	c.partialLoads++
+	c.bridge.persona = p.HardwareID
+	c.bridge.caps = cg.FesComputerCapabilityMemoryHpsDdr | cg.FesComputerCapabilityKeyboardHid
+	return nil
 }

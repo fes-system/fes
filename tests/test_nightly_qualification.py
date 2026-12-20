@@ -44,7 +44,7 @@ class NightlyTest(unittest.TestCase):
                    side_effect=lambda argv, **kw: subprocess.CompletedProcess(argv, 0)
                    if argv[0] == "git" else self.fail("unexpected external command"))
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            core: nightly.recipes.recipe_for(core) for core in self.keys} if board == "de10-nano" else {})
+            core: nightly.recipes.recipe_for(core) for core in ("fes.menu", "fes.pong")} if board == "de10-nano" else {})
         # Commits (by fixture SHA) that changed something each core owns.
         self.changes = {}
         self.patch(nightly.core_ownership, "owned_changes", side_effect=lambda recipe, built, head, root: [
@@ -52,6 +52,8 @@ class NightlyTest(unittest.TestCase):
         self.manifest = dict(COMPATIBLE)
         self.patch(nightly, "package_manifest", side_effect=self.package_manifest)
         self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
+        self.natives = []
+        self.patch(nightly.cores, "natives", side_effect=lambda: self.natives)
 
     def package_manifest(self, directory):
         (directory / "core.fcore").stat()  # The real reader opens the archive.
@@ -158,6 +160,120 @@ class NightlyTest(unittest.TestCase):
         self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
         self.run_batch()
         self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
+
+    def pin_family(self, commit="c" * 40, assembled="a" * 40, fes_ref="1" * 40):
+        """Pin a native family 'demo' whose one core builds in a fake assembled tree."""
+        self.natives = [nightly.cores.Native("demo", "https://github.com/fes-system/fes-demo", commit)]
+        self.assembled = assembled
+        self.keys["fes.demo"] = "demo@" + assembled
+        tree = self.store.parent / "assembled-tree"
+        self.patch(nightly, "assembled_tree", side_effect=lambda store, native: (tree, dict(
+            fes_ref=fes_ref, assembled_commit=self.assembled, repository=native.repo, commit=native.commit)))
+        demo = replace(nightly.recipes.recipe_for("fes.pong"), core_id="fes.demo")
+        self.patch(nightly, "native_recipes", side_effect=lambda tree, board: {
+            "fes.demo": demo} if board == "de10-nano" else {})
+        self.patch(nightly.cores.core_family, "load", return_value=dict(
+            cores=("fes.demo",), simulations={"demo": {"full": ("sim-fes-demo",)}}))
+
+        def prepare_native(native, recipe, output):
+            main, self.sha = self.sha, native["assembled"]
+            try:
+                return self.prepare(recipe.core_id, output, recipe.board)
+            finally:
+                self.sha = main
+        self.patch(nightly, "prepare_native", side_effect=prepare_native)
+        self.families["demo"] = "success"
+        return demo
+
+    def demo_requests(self):
+        return [(i, r) for i, r in self.requests() if r.get("core") == "fes.demo"]
+
+    def test_native_cell_builds_in_its_assembled_tree_and_kit_runs_main(self):
+        self.pin_family()
+        self.assertEqual(self.run_batch(), 1)
+        ((_, request),) = self.demo_requests()
+        self.assertEqual(request["main"], self.sha)
+        self.assertEqual(request["native"], dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,
+                                                 fes_ref="1" * 40, assembled="a" * 40))
+        self.assertNotIn("package_revision", request)
+        self.assertIn(("a" * 40, "fes.demo"), self.built)
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]
+        self.assertEqual((cell["pending"]["base"]["built"], cell["pending"]["base"]["native"]["commit"]),
+                         ("a" * 40, "c" * 40))
+
+    def test_native_cell_rebuilds_when_its_pin_moves_not_when_main_moves(self):
+        self.pin_family()
+        self.seed()
+        builds = list(self.built)
+        self.sha = "2" * 40
+        self.changes["fes.demo"] = [self.sha]  # fes main paths are not the family's
+        self.assertEqual(self.run_batch(), 0)
+        self.assertEqual(self.built, builds)
+        self.pin_family(commit="d" * 40, assembled="b" * 40)
+        self.sha = "3" * 40
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built[-1], ("b" * 40, "fes.demo"))
+        self.assertTrue(any(r["native"]["commit"] == "d" * 40 for _i, r in self.demo_requests()))
+
+    def test_native_cell_needs_its_family_simulations(self):
+        self.pin_family()
+        del self.families["demo"]
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.demo_requests(), [])
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]
+        self.assertIn("full simulations did not pass for demo", cell["pending"]["error"])
+
+    def test_family_off_the_nightly_main_holds_back_only_its_cells(self):
+        self.pin_family(fes_ref="9" * 40)
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older != "9" * 40)
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.demo_requests(), [])
+        self.assertEqual({r["core"] for _i, r in self.requests() if "core" in r}, {"fes.menu", "fes.pong"})
+
+    def test_failed_family_keeps_its_object_in_the_release_and_others_go_on(self):
+        self.pin_family()
+        self.release["cores"].append("fes.demo")
+        previous = self.seed()
+        demo = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]["object"]
+        # Tonight the family cannot be assembled, and Pong changed on main.
+        self.patch(nightly, "assembled_tree", side_effect=ValueError("fetch failed"))
+        self.sha = "2" * 40
+        self.changes["fes.pong"] = [self.sha]
+        self.keys["fes.pong"] = "new pong"
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built[-1], ("2" * 40, "fes.pong"))
+        for identity, request in self.requests():
+            if request.get("main") == self.sha and request.get("core") == "fes.pong":
+                self.answer(identity)
+        self.run_batch()
+        state = nightly.read(self.store / "state.json")
+        self.assertEqual(state["cells"]["de10-nano/fes.demo"]["object"], demo)
+        latest = next(i for i, r in self.requests() if "release" in r and any(
+            p["core"] == "fes.pong" and p["main"] == "2" * 40 for p in r["packages"]))
+        self.answer(latest)
+        self.run_batch()
+        current = nightly.read(self.store / "state.json")["releases"]["kit"]["current"]
+        self.assertNotEqual(current, previous)
+        packages = {row["core"]: row["object"] for row in nightly.load_lock(self.store, current)["packages"]}
+        self.assertEqual(packages["fes.demo"], demo)
+
+    def test_release_naming_an_unknown_core_fails_only_that_release(self):
+        self.release["cores"].append("fes.nothing")
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual({r["core"] for _i, r in self.requests() if "core" in r}, {"fes.menu", "fes.pong"})
+        track = nightly.read(self.store / "state.json")["releases"]["kit"]
+        self.assertIn("fes.nothing", track["pending"]["error"])
+
+    def test_native_core_also_built_from_main_is_refused(self):
+        self.pin_family()
+        self.patch(nightly, "native_recipes", side_effect=lambda tree, board: {
+            "fes.pong": nightly.recipes.recipe_for("fes.pong")} if board == "de10-nano" else {})
+        self.patch(nightly.cores.core_family, "load", return_value=dict(
+            cores=("fes.pong",), simulations={"demo": {}}))
+        registry = {board: nightly.recipes.load_recipes(board=board) for board in nightly.recipes.BOARDS}
+        cells, errors = nightly.native_cells(self.store, self.sha, registry)
+        self.assertEqual(cells, {})
+        self.assertIn("also built from fes main", errors["demo"])
 
     def seed(self):
         self.assertEqual(self.run_batch(), 1)
@@ -358,7 +474,7 @@ class NightlyTest(unittest.TestCase):
         self.keys["fes.pong"] = "fes.pong"  # keep the test producer's archive identical
         changed = replace(original, hil_kits=("A",), hil_check="scripts/pcxt_dos_hil_acceptance.py")
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            "fes.pong": changed} if board == "de10-nano" else {})
+            "fes.menu": nightly.recipes.recipe_for("fes.menu"), "fes.pong": changed} if board == "de10-nano" else {})
         builds = list(self.built)
         self.sha = "2" * 40  # The acceptance change landed on a later main.
         policy = "4" * 40
@@ -396,7 +512,7 @@ class NightlyTest(unittest.TestCase):
         original = nightly.recipes.recipe_for("fes.pong")
         changed = replace(original, hil_kits=("A",))
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            "fes.pong": changed} if board == "de10-nano" else {})
+            "fes.menu": nightly.recipes.recipe_for("fes.menu"), "fes.pong": changed} if board == "de10-nano" else {})
         self.sha = "2" * 40
         policy = "4" * 40
         self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
@@ -411,6 +527,17 @@ class NightlyTest(unittest.TestCase):
         cell = state["cells"]["de10-nano/fes.pong"]
         self.assertNotIn("pending", cell)
         self.assertEqual(cell["main"], self.sha)  # The staging nightly, not the artifact's main.
+
+    def test_retry_staged_keeps_a_native_cell_on_its_pin(self):
+        self.pin_family()
+        self.assertEqual(self.run_batch(), 1)
+        ((binding, request),) = self.demo_requests()
+        self.assertEqual(nightly.retry_staged(self.store, binding, self.config), 4)
+        replacement = next(r for _i, r in self.requests() if r.get("replaces") == binding)
+        self.assertEqual(replacement["native"], request["native"])
+        self.pin_family(commit="d" * 40, assembled="b" * 40)
+        with self.assertRaisesRegex(ValueError, "family pin moved"):
+            nightly.retry_staged(self.store, binding, self.config)
 
     def test_policy_revision_is_stable_and_absent_when_unchanged(self):
         hil = dict(check=None, worker_sha256="w", smoke_adapters={"adapter.py": "a"})

@@ -433,6 +433,7 @@ struct MenuDisplayInfo {
  std::uint16_t pixel_format=0;
  MenuRect picture;
  bool configured=false,enabled=false,pending=false,quiesced=false,faulted=false;
+ std::uint8_t displayed_slot=0;
  std::uint32_t displayed_sequence=0,underflows=0;
  // Timing of the present that produced this info, for frame-time
  // diagnostics: writing back the client's pixels, the slot submit, and the

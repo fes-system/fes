@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -235,6 +237,10 @@ func (p *programService) hdmiPrShellStartLocked(
 
 	p.viewMu.Lock()
 	p.prShellActive = true
+	p.prShellRunning = false
+	p.prShellDesc = corepackage.Descriptor{}
+	p.prShellCaps = 0
+	p.prShellGen++
 	p.prShellPackageID = bundle.PackageID
 	p.view.State = ProgramReady
 	p.view.Generation++
@@ -280,15 +286,53 @@ func (p *programService) hdmiPrShellSwitchLocked(
 			return session.Status(), prShellSessionAPIError(err)
 		}
 	}
+	p.viewMu.Lock()
+	prevRunning := p.prShellRunning
+	p.viewMu.Unlock()
+	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
+
 	st, err := session.SwitchPersonaWithFirmware(ctx, req.Persona, requiresWindow, firmware)
 	st.Supported = true
+	desc, hasDesc := session.ActiveDescriptor()
+	_, caps32, capsOK := session.ActiveCaps()
+	nowRunning := st.Active && !st.Poisoned && st.CoreRunning && hasDesc && capsOK
 	p.viewMu.Lock()
 	if st.PackageID == "" {
 		st.PackageID = p.prShellPackageID
 	}
+	pkgID := p.prShellPackageID
+	changed := err == nil || p.prShellRunning != nowRunning || (nowRunning && (p.prShellDesc.Build.ID != desc.Build.ID || p.prShellCaps != caps32))
+	if nowRunning {
+		p.prShellRunning = true
+		p.prShellDesc = desc
+		p.prShellCaps = caps32
+	} else {
+		p.prShellRunning = false
+		p.prShellDesc = corepackage.Descriptor{}
+		p.prShellCaps = 0
+	}
+	if changed {
+		p.prShellGen++
+	}
+	gen := p.prShellGen
 	p.viewMu.Unlock()
 	if err != nil {
+		if nowRunning && !changed && prevRunning && prevCpuHdmi {
+			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
+		}
 		return st, prShellSessionAPIError(err)
+	}
+	if nowRunning {
+		if cps := buildPRShellCorePackageStatus(desc, pkgID, gen); protocol.CpuHdmiCapable(cps) {
+			if startErr := p.startPRShellCpuHdmiLocked(ctx, cpuhdmi.DefaultConfig()); startErr != nil {
+				fmt.Printf("FES_NATIVE_PR_SHELL_CPU_HDMI_ERR persona=%s err=%v\n", req.Persona, startErr)
+				return st, &protocol.APIError{Code: protocol.CodeUnavailable, Message: startErr.Error(), Phase: "display"}
+			}
+		}
 	}
 	return st, nil
 }
@@ -297,14 +341,39 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 	if !p.prShellActive {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
+	prevCfg, prevCpuHdmi := p.activeCpuHdmiConfig()
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
+
 	st, err := session.StopToIdle(ctx)
 	st.Supported = true
+	desc, hasDesc := session.ActiveDescriptor()
+	_, caps32, capsOK := session.ActiveCaps()
+	nowRunning := st.Active && !st.Poisoned && st.CoreRunning && hasDesc && capsOK
 	p.viewMu.Lock()
 	if st.PackageID == "" {
 		st.PackageID = p.prShellPackageID
 	}
+	changed := err == nil || p.prShellRunning != nowRunning || (nowRunning && (p.prShellDesc.Build.ID != desc.Build.ID || p.prShellCaps != caps32))
+	if nowRunning {
+		p.prShellRunning = true
+		p.prShellDesc = desc
+		p.prShellCaps = caps32
+	} else {
+		p.prShellRunning = false
+		p.prShellDesc = corepackage.Descriptor{}
+		p.prShellCaps = 0
+	}
+	if changed {
+		p.prShellGen++
+	}
 	p.viewMu.Unlock()
 	if err != nil {
+		if nowRunning && !changed && prevCpuHdmi {
+			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
+		}
 		return st, prShellSessionAPIError(err)
 	}
 	return st, nil
@@ -314,6 +383,10 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	if !p.prShellActive {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
 	}
+	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
+	}
+	p.resetSessionDisplayState()
 	if err := p.pauseNetwork(ctx); err != nil {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
 	}
@@ -330,12 +403,22 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	p.publish(view)
 
 	if err := session.Shutdown(ctx); err != nil {
+		p.viewMu.Lock()
+		p.prShellRunning = false
+		p.prShellDesc = corepackage.Descriptor{}
+		p.prShellCaps = 0
+		p.prShellGen++
+		p.viewMu.Unlock()
 		opErr = p.fail(err)
 		return session.Status(), prShellSessionAPIError(err)
 	}
 
 	p.viewMu.Lock()
 	p.prShellActive = false
+	p.prShellRunning = false
+	p.prShellDesc = corepackage.Descriptor{}
+	p.prShellCaps = 0
+	p.prShellGen++
 	p.prShellPackageID = ""
 	p.viewMu.Unlock()
 
@@ -560,6 +643,117 @@ func (p *programService) presentPRShellMenuFrame(ctx context.Context, frame *std
 		return errors.New("native pr-shell: complete tightly packed 1280x720 frame required")
 	}
 	return present(ctx, frame)
+}
+
+func (s *ProgramService) prShellCoreStatus() (corepackage.Descriptor, string, uint32, uint64, bool) {
+	if s == nil || s.state == nil {
+		return corepackage.Descriptor{}, "", 0, 0, false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if !p.prShellActive || !p.prShellRunning {
+		return corepackage.Descriptor{}, "", 0, 0, false
+	}
+	return p.prShellDesc, p.prShellPackageID, p.prShellCaps, p.prShellGen, true
+}
+
+// PRShellBusy reports whether a PR-shell lifecycle transition currently holds the service.
+func (s *ProgramService) PRShellBusy() bool {
+	return s != nil && s.state != nil && s.state.prShellBusy.Load()
+}
+
+// PRShellInputState returns a non-blocking snapshot of the active PR-shell persona
+// input state for ProgramMultiInputPlatform and ProgramBackend.
+func (s *ProgramService) PRShellInputState() (active bool, generation uint64, abiID string, caps uint32) {
+	if s == nil || s.state == nil {
+		return false, 0, "", 0
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if !p.prShellActive || !p.prShellRunning {
+		return false, 0, "", 0
+	}
+	return true, p.prShellGen, p.prShellDesc.ABI.ID, p.prShellCaps
+}
+
+func (s *ProgramService) withPRShellSession(ctx context.Context, fn func(*prshell.Session) error) error {
+	p, _, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	p.viewMu.Lock()
+	sess := p.prShellSession
+	active := p.prShellActive && p.prShellRunning
+	p.viewMu.Unlock()
+	if !active || sess == nil {
+		return ErrProgramSession
+	}
+	return fn(sess)
+}
+
+// PRShellKeyboard delivers a 9-row USB HID bitmap to the active PR-shell persona.
+func (s *ProgramService) PRShellKeyboard(ctx context.Context, rows [9]uint16) error {
+	return s.withPRShellSession(ctx, func(sess *prshell.Session) error {
+		return sess.Keyboard(ctx, rows)
+	})
+}
+
+// PRShellServiceKeyboard advances pending fes.keyboard.events on the active PR-shell persona.
+func (s *ProgramService) PRShellServiceKeyboard(ctx context.Context) (bool, error) {
+	var pending bool
+	err := s.withPRShellSession(ctx, func(sess *prshell.Session) error {
+		var e error
+		pending, e = sess.ServiceKeyboard(ctx)
+		return e
+	})
+	return pending, err
+}
+
+// PRShellControllerButtons updates one controller port on the active PR-shell persona.
+func (s *ProgramService) PRShellControllerButtons(ctx context.Context, port uint8, mask uint16) error {
+	return s.withPRShellSession(ctx, func(sess *prshell.Session) error {
+		return sess.ControllerButtons(ctx, port, mask)
+	})
+}
+
+// PRShellMouseRelative submits one relative mouse update to the active PR-shell persona.
+func (s *ProgramService) PRShellMouseRelative(ctx context.Context, dx, dy int8, buttons uint8) error {
+	return s.withPRShellSession(ctx, func(sess *prshell.Session) error {
+		return sess.MouseRelative(ctx, dx, dy, buttons)
+	})
+}
+
+// PRShellNeutralizeInput clears keyboard, controller, and mouse inputs on the active PR-shell persona.
+func (s *ProgramService) PRShellNeutralizeInput(ctx context.Context) error {
+	return s.withPRShellSession(ctx, func(sess *prshell.Session) error {
+		return sess.NeutralizeInput(ctx)
+	})
+}
+
+// PRShellStopToIdle transitions an active non-idle PR-shell persona back to idle.
+func (s *ProgramService) PRShellStopToIdle(ctx context.Context) error {
+	p, _, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	p.prShellBusy.Store(true)
+	defer p.prShellBusy.Store(false)
+	p.viewMu.Lock()
+	active := p.prShellActive && p.prShellRunning
+	sess := p.prShellSession
+	p.viewMu.Unlock()
+	if !active || sess == nil {
+		return nil
+	}
+	_, apiErr := p.hdmiPrShellStopToIdleLocked(ctx, sess)
+	if apiErr != nil {
+		return errors.New(apiErr.Message)
+	}
+	return nil
 }
 
 func prShellBundleAPIError(err error) *protocol.APIError {

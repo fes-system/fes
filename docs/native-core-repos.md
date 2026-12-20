@@ -2,8 +2,27 @@
 
 This document describes how a native core family is built from its own
 repository ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). It
-is the contract that the Spectrum pilot is built to. Until the first family
-repository exists, `config/cores.toml` refuses native rows.
+is the contract that the Spectrum pilot is built to.
+
+## Pinning a family
+
+A family repository is pinned in `config/cores.toml` like a MiSTer port:
+
+```toml
+[[cores]]
+family = "spectrum"
+origin = "native"
+repo = "https://github.com/fes-system/fes-spectrum"
+commit = "<40-hex commit>"
+```
+
+The repository is always `fes-system/fes-<family>`. A family is either in-tree
+(listed in `config/core-recipes.toml` `families`) or pinned, never both, so the
+PR that pins a family's repository deletes its in-tree copy.
+`scripts/cores.py check` fetches each pinned commit and runs assembly's checks
+on it: `fes/core.toml` is valid, pins `fes_ref` and names the row's family, and
+every file sits inside the family's roots. `scripts/cores.py pin` moves a
+family's pin the same way it moves a port's.
 
 ## Layout of a family repository
 
@@ -37,15 +56,22 @@ version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
 cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+# optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
+hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
-[simulations]      # family name -> make targets (scripts/ci_simulations.py form)
-spectrum = ["sim-fes-spectrum-smoke"]
+[simulations.spectrum]   # simulation family -> make targets per CI tier
+full = ["sim-fes-spectrum"]          # nightly and manual runs
+smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full
 ```
+
+Every listed core needs at least one recipe, and every recipe names a listed
+core. `scripts/ci_simulations.py` takes each simulation family's targets from
+here; a family name it also declares itself is refused.
 
 The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
@@ -53,18 +79,52 @@ describes what fes publishes, not how a core is built.
 
 ## Assembly
 
-`scripts/native_core.py assemble` is planned with these steps:
+`scripts/native_core.py assemble --repo <family repository> --commit <sha>
+--output <dir> [--fes <local fes repository>]`:
 
-1. Fetch the family repository at its pinned commit and read `fes/core.toml`.
-2. Export fes at the family's `fes_ref`.
-3. Copy the family tree into `sources/misteross`, refusing paths outside the
-   allowed roots and paths fes already has.
-4. Write `fes/core.mk` to `sources/misteross/cores/fes-<family>/core.mk`. The
-   misteross Makefile includes `cores/*/core.mk`.
-5. Merge the family's recipes into the recipe registry.
+1. Fetches the family repository at the commit and checks `fes/core.toml`,
+   which must pin `fes_ref`.
+2. Exports fes at `fes_ref` (`git archive` of the local fes repository).
+3. Copies the family tree into `sources/misteross`, refusing paths outside the
+   allowed roots, paths fes already has, links and submodules. Repository
+   files such as `README*`, `LICENSE*` and `.github/` are not copied.
+4. Places `fes/core.toml` at `cores/fes-<family>/fes/core.toml`, where an
+   in-tree family file lives, and `fes/core.mk` at `cores/fes-<family>/core.mk`.
+   The misteross Makefile includes every `cores/*/core.mk`.
+5. Adds the family file to the recipe registry's `families` list, so its
+   recipes, simulations and personas are read like an in-tree family's.
+6. Writes `native-core-assembly.json` (repository, commit, family, `fes_ref`,
+   files) at the top of the output.
 
-The farm builds a native cell from that tree. The cell identity names the
-family repository, the pinned commit and `fes_ref`. A family repository's CI
+Assembling today's in-tree Spectrum files as a family repository against a fes
+commit without them gives back the same `sources/misteross` tree.
+
+## Farm cells
+
+The nightly farm (`scripts/nightly_qualification.py`) builds a pinned family's
+cores from its assembled tree:
+
+- It assembles each pinned family commit once, against the farm's fes clone,
+  and keeps the tree in the qualification store. `fes_ref` must be on the
+  nightly main.
+- The family's recipes come from that tree's registry. A core that fes main
+  also builds is refused, and so is a family recipe with its own HIL check
+  (not supported yet).
+- The cell is prepared by the tree's own `scripts/core_dev.py`, so the
+  producers at `fes_ref` build it. The package records the family repository
+  and the assembled commit. The assembled commit can be reproduced exactly
+  from the family commit, which names its `fes_ref`.
+- The cell rebuilds when the pin moves. A change on fes main does not rebuild
+  it.
+- The cell waits for its family's simulations (the keys of `[simulations]` in
+  `fes/core.toml`) to pass in the nightly simulation receipt. Until the
+  nightly runs them on the assembled tree, native cells are held back.
+- The kit request names `native` (repo, commit, `fes_ref`, assembled commit).
+  The kit worker checks the prepared package against the assembled commit and
+  runs the kit's host and kit software at the nightly main, like a MiSTer
+  port's.
+
+A family repository's CI
 does the same assembly against its own `fes_ref` and runs its smoke sims and
 Python tests (reusable `core-ci.yml`, at a `core-workflows-v1` tag). The fes
 nightly also runs every family's smoke sims against fes main. That run is
@@ -81,9 +141,15 @@ Each step is its own fes PR:
    - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
      `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
    - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
-     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`
-     (these move with the family, or become shell-owned if the persona is
-     generic)
+     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`.
+     Personas move with their family (Deano, 2026-12-19): they live in
+     `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
+     names each module in `hdmi_pr_personas`, and the shell build reads that
+     list. The shell still builds every persona in one sealed root project, so
+     once families have their own repositories it assembles each family at its
+     pin before building. Shell-provided helpers the personas share
+     (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
+     `hdmi_pr_shell/`.
 2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
    moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
    Behaviour does not change.
@@ -91,9 +157,12 @@ Each step is its own fes PR:
    rows in `config/core-recipes.toml` and its entries in
    `scripts/ci_simulations.py` are read from
    `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
-   schema as above minus `fes_ref`.
-4. **Assembly tool and native rows.** `scripts/native_core.py`,
-   `config/cores.toml` accepts `origin = "native"`, and the farm builds
+   schema as above minus `fes_ref`. The registry names each in-tree family
+   file in its top-level `families` list, so a producer under the read audit
+   reads named files and never lists directories
+   (`sources/misteross/scripts/core_family.py`).
+4. **Assembly tool and native rows.** `scripts/native_core.py` (done),
+   then `config/cores.toml` accepts `origin = "native"` and the farm builds
    native cells. Tests use a throwaway local repository.
 5. **Gate (Deano):** create `fes-system/fes-spectrum` from a filtered history,
    pin it, and delete the in-tree copy in the same PR.

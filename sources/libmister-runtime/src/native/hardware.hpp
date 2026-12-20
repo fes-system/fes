@@ -129,7 +129,8 @@ public:
 	void SetHpsWindow(De25HpsWindow*);
 	void SetPrShellDriver(CoreDriver* driver) { pr_shell_driver_ = driver; }
 	Error AttachPersistentShellDriver(CoreDriver* driver,
-		const CoreDescriptor& descriptor, std::uint64_t generation);
+		const CoreDescriptor& descriptor, std::uint64_t generation,
+		const std::string& package_id = {});
 	Error DetachPersistentShellDriver(std::uint64_t deadline_ms);
 	Error Shutdown();
 	HardwareResult QuiesceIdleForPersistentShell();
@@ -214,6 +215,7 @@ private:
 	HardwareResult LoadCoreInternal(std::unique_ptr<AdmittedCorePackage>,std::uint64_t,bool);
  HardwareResult LoadSplashIdle();
  Error RevokeMenuWindow();
+ const CoreDescriptor* ActiveSessionDescriptor() const;
  void SetSessionDisplayInputFocus(bool launcher_focus);
  bool MenuReactivationAllowed();
  bool ReadIdleDisplayLive(MenuDisplayLive*);

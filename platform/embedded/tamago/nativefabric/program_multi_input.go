@@ -103,6 +103,12 @@ type ProgramMultiInputPlatform struct {
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
 	ctrlPorts         [usbhub.MaxPlayerPorts]uint16
+	prActive              bool
+	prGen                 uint64
+	prUseKeyEvents        bool
+	prRetryKB             *[8]byte
+	prRetryPad            *usbhub.GamepadUpdate
+	prRetryMouse          *usbhub.MouseUpdate
 	nativeControllers     bool
 	misterShell           bool
 	nativeMouse           bool
@@ -340,9 +346,12 @@ func (p *ProgramMultiInputPlatform) Next(ctx context.Context) (tenfoot.PlatformI
 	if p.fault != nil {
 		return tenfoot.PlatformInput{}, p.fault
 	}
-	if p.inputReady != nil && p.backend.service.Status().State == ProgramRunning {
-		if frame, handled, err := p.runGameplayFastPath(ctx); handled {
-			return frame, err
+	if p.inputReady != nil {
+		prRunning, _, _, _ := p.backend.service.PRShellInputState()
+		if p.backend.service.Status().State == ProgramRunning || prRunning {
+			if frame, handled, err := p.runGameplayFastPath(ctx); handled {
+				return frame, err
+			}
 		}
 	}
 	frame, err := p.base.Next(ctx)
@@ -384,7 +393,13 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 		return nil
 	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount); port++ {
-		if err := p.backend.service.ControllerButtons(ctx, p.session, port, 0); err != nil {
+		var err error
+		if p.prActive {
+			err = p.backend.service.PRShellControllerButtons(ctx, port, 0)
+		} else {
+			err = p.backend.service.ControllerButtons(ctx, p.session, port, 0)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -396,14 +411,35 @@ func (p *ProgramMultiInputPlatform) neutralizeMouse(ctx context.Context) error {
 	if !p.nativeMouse {
 		return nil
 	}
-	if err := p.backend.service.MouseRelative(ctx, p.session, 0, 0, 0); err != nil {
+	var err error
+	if p.prActive {
+		err = p.backend.service.PRShellMouseRelative(ctx, 0, 0, 0)
+	} else {
+		err = p.backend.service.MouseRelative(ctx, p.session, 0, 0, 0)
+	}
+	if err != nil {
 		return err
 	}
 	p.mouseButtons = 0
 	return nil
 }
 
+func (p *ProgramMultiInputPlatform) writeCoreRows(ctx context.Context, rows [9]uint16) error {
+	if p.prActive {
+		return p.backend.service.PRShellKeyboard(ctx, rows)
+	}
+	return p.keyboard.state.writeRows(ctx, rows)
+}
+
 func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
+	if p.prActive {
+		if err := p.backend.service.PRShellNeutralizeInput(ctx); err != nil {
+			return err
+		}
+		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
+		p.mouseButtons = 0
+		return nil
+	}
 	if err := p.keyboard.state.writeRows(ctx, [9]uint16{}); err != nil {
 		return err
 	}
@@ -418,7 +454,13 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, ne
 		if next[port] == p.ctrlPorts[port] {
 			continue
 		}
-		if err := p.backend.service.ControllerButtons(ctx, p.session, port, next[port]); err != nil {
+		var err error
+		if p.prActive {
+			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
+		} else {
+			err = p.backend.service.ControllerButtons(ctx, p.session, port, next[port])
+		}
+		if err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]

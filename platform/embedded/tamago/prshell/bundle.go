@@ -140,13 +140,14 @@ type VerifyOptions struct {
 
 // Persona describes one partially reconfigurable slot persona in a sealed bundle.
 type Persona struct {
-	ID          string
-	CoreID      string
-	File        string
-	SHA256      string
-	Size        uint64
-	HardwareID  uint32
-	Payload     []byte
+	ID         string
+	CoreID     string
+	File       string
+	SHA256     string
+	Size       uint64
+	HardwareID uint32
+	Capture    string
+	Payload    []byte
 }
 
 // Bundle holds one cryptographically verified DE25 persistent HDMI+PR shell bundle.
@@ -1332,6 +1333,19 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 			!okD || !isLowerHex(psha, 64) || !okE || psize == 0 || !okF || hwid == 0 || hwid > 0xffffffff {
 			return nil, fmt.Errorf("%w: invalid persona metadata", ErrInvalidBundle)
 		}
+		var capture string
+		if capVal, hasCap := entry.field("capture"); hasCap {
+			if capVal.kind != kindString {
+				return nil, fmt.Errorf("%w: persona capture field must be a string for %q", ErrInvalidBundle, pid)
+			}
+			capture = capVal.s
+			if capture != "" && capture != "de25-native" && capture != "pc386-native" {
+				return nil, fmt.Errorf("%w: unsupported persona capture value %q for %q", ErrInvalidBundle, capture, pid)
+			}
+			if capture != "" && (pid == "idle" || uint32(hwid) == IdlePersonaID) {
+				return nil, fmt.Errorf("%w: idle persona cannot declare capture", ErrInvalidBundle)
+			}
+		}
 		if _, dup := seenIDs[pid]; dup {
 			return nil, fmt.Errorf("%w: duplicate persona %q", ErrInvalidBundle, pid)
 		}
@@ -1380,6 +1394,7 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 			SHA256:     psha,
 			Size:       psize,
 			HardwareID: uint32(hwid),
+			Capture:    capture,
 			Payload:    rbfBytes,
 		})
 	}

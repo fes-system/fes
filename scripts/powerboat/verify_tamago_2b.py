@@ -623,6 +623,38 @@ class Runner:
             self._lease_thread.join(timeout=2.0)
             self._lease_thread = None
 
+    def cleanup_return_to_linux(self, base_url: str, tok: str, owner: str = "verify-tamago-2b-cleanup") -> bool:
+        """Stop any active core and request reboot back to Linux under a kit lease."""
+        try:
+            cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
+            try:
+                self.http_req(
+                    base_url,
+                    tok,
+                    "POST",
+                    "/v1/stop",
+                    body=None,
+                    headers={"X-FogCast-Kit-Lease": cleanup_lease},
+                    timeout=30.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            st_b, _, _ = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/boot/os",
+                body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
+                headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
+                timeout=15.0,
+            )
+            return st_b == 200
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            self.stop_lease_renewal()
+            self._lease_token = ""
+
     def exercise_tamago_http(self, base_url: str, tok: str, fcore_bytes: bytes, expected_pkg_id: str) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-tamago-2b")
@@ -1040,23 +1072,7 @@ class Runner:
                     if not tamago_base_url and self.uart is not None:
                         tamago_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if tamago_base_url:
-                        try:
-                            cleanup_lease = self._lease_token or self.claim_lease(tamago_base_url, tamago_tok, "verify-tamago-2b-cleanup")
-                            st_b, _, _ = self.http_req(
-                                tamago_base_url,
-                                tamago_tok,
-                                "POST",
-                                "/v1/boot/os",
-                                body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
-                                headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
-                                timeout=15.0,
-                            )
-                            reboot_sent = st_b == 200
-                        except Exception:  # noqa: BLE001
-                            pass
-                        finally:
-                            self.stop_lease_renewal()
-                            self._lease_token = ""
+                        reboot_sent = self.cleanup_return_to_linux(tamago_base_url, tamago_tok)
                     if not reboot_sent and self.uart is not None:
                         utext_now = self.uart_text(boot_off)
                         if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):

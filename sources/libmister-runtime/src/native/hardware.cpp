@@ -153,9 +153,13 @@ std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
 // applications, and a MiSTer core behind fes.mister-shell (whose shell
 // carries the display channel).
 bool HasSessionDisplay(const CoreDescriptor& descriptor) {
+ const bool pr_shell_simple_game=
+  descriptor.abi.id==generated::FesGpABIID&&
+  descriptor.target.programming_profile=="de25-hdmi-pr-shell-v1";
  if(descriptor.abi.id!=generated::FesSimpleComputerABIID&&
   descriptor.abi.id!=generated::FesComputerABIID&&
   descriptor.abi.id!=generated::FesApplicationABIID&&
+  !pr_shell_simple_game&&
   descriptor.abi.id!=generated::FesMisterShellABIID)return false;
  for(const auto& interface:descriptor.interfaces)
   if((interface.id==generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
@@ -522,7 +526,8 @@ FesGpCoreDriver* NativeHardware::ActiveFesGpDriver() const
 }
 
 Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
-	const CoreDescriptor& descriptor, std::uint64_t generation)
+	const CoreDescriptor& descriptor, std::uint64_t generation,
+	const std::string& package_id)
 {
 	if (driver == nullptr)
 		return {ErrorCode::invalid_request, "missing PR shell driver", "admission"};
@@ -586,6 +591,39 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 		active_input_recipe_ = recipe;
 		has_active_input_recipe_ = true;
 	}
+	if (HasSessionDisplay(descriptor) && menu_display_ && menu_window_) {
+		MenuDisplayInfo info;
+		const Error disp_err = menu_display_->ReadInfo(deadline, &info);
+		if (!disp_err.ok() || !info.enabled || !info.configured || info.quiesced || info.faulted) {
+			(void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			active_driver_ = nullptr;
+			active_context_ = {};
+			pr_shell_descriptor_.reset();
+			has_active_input_recipe_ = false;
+			menu_status_ = {};
+			session_display_focused_ = false;
+			menu_underflow_streak_ = 0;
+			return disp_err.ok()
+				? Error{ErrorCode::io_failed, "persistent shell scanout is unavailable for session display", "menu"}
+				: disp_err;
+		}
+		menu_status_ = {};
+		menu_status_.available = true;
+		menu_status_.session = true;
+		menu_status_.core_generation = generation;
+		menu_status_.package_id = package_id;
+		menu_status_.geometry = info.geometry;
+		menu_status_.frame_mapping = menu_window_->FrameMapping();
+		menu_status_.displayed_sequence = info.displayed_sequence;
+		menu_status_.live.scanout_frame = MenuScanoutFrame::unknown;
+		menu_slot_ = info.displayed_slot;
+		menu_underflow_streak_ = 0;
+		session_display_focused_ = false;
+	} else {
+		menu_status_ = {};
+		session_display_focused_ = false;
+		menu_underflow_streak_ = 0;
+	}
 	return {};
 }
 
@@ -602,6 +640,9 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 		active_context_ = {};
 	}
 	pr_shell_descriptor_.reset();
+	menu_status_ = {};
+	session_display_focused_ = false;
+	menu_underflow_streak_ = 0;
 	keyboard_pending_ = false;
 	has_active_input_recipe_ = false;
 	if (!input_err.ok()) return WithPhase(input_err, "input");
@@ -1308,26 +1349,41 @@ Capabilities NativeHardware::capabilities() const
     result.programming_profiles.push_back("de25-hdmi-pr-shell-v1");
     std::sort(result.programming_profiles.begin(), result.programming_profiles.end());
    }
-   if (pr_shell_descriptor_->abi.id == generated::FesApplicationABIID) {
-    SupportedABI* app_abi = nullptr;
+   auto merge_pr_shell_abi = [&](const std::string& abi_id, std::uint16_t abi_major,
+       std::uint16_t abi_minor, const std::vector<SupportedInterface>& base_ifaces) {
+    SupportedABI* target = nullptr;
     for (auto& abi : result.abis) {
-     if (abi.id == generated::FesApplicationABIID) {
-      app_abi = &abi;
+     if (abi.id == abi_id && abi.major == abi_major) {
+      target = &abi;
       break;
      }
     }
-    if (app_abi == nullptr) {
+    if (target == nullptr) {
      SupportedABI added;
-     added.id = generated::FesApplicationABIID;
-     added.major = generated::FesApplicationABIMajor;
-     added.minor = generated::FesApplicationABIMinor;
+     added.id = abi_id;
+     added.major = abi_major;
+     added.minor = abi_minor;
+     added.interfaces = base_ifaces;
      result.abis.push_back(std::move(added));
-     app_abi = &result.abis.back();
+     target = &result.abis.back();
+    } else {
+     if (target->minor < abi_minor) target->minor = abi_minor;
+     for (const auto& iface : base_ifaces) {
+      bool present = false;
+      for (const auto& existing : target->interfaces) {
+       if (existing.id == iface.id && existing.major == iface.major &&
+           existing.minor == iface.minor) {
+        present = true;
+        break;
+       }
+      }
+      if (!present) target->interfaces.push_back(iface);
+     }
     }
     for (const auto& declared : pr_shell_descriptor_->interfaces) {
      if (!declared.required) continue;
      bool present = false;
-     for (const auto& existing : app_abi->interfaces) {
+     for (const auto& existing : target->interfaces) {
       if (existing.id == declared.id && existing.major == declared.major &&
           existing.minor == declared.minor) {
        present = true;
@@ -1335,10 +1391,10 @@ Capabilities NativeHardware::capabilities() const
       }
      }
      if (!present) {
-      app_abi->interfaces.push_back({declared.id, declared.major, declared.minor});
+      target->interfaces.push_back({declared.id, declared.major, declared.minor});
      }
     }
-    std::sort(app_abi->interfaces.begin(), app_abi->interfaces.end(),
+    std::sort(target->interfaces.begin(), target->interfaces.end(),
      [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
     std::sort(result.abis.begin(), result.abis.end(),
      [](const SupportedABI& a, const SupportedABI& b) {
@@ -1346,45 +1402,24 @@ Capabilities NativeHardware::capabilities() const
       if (a.major != b.major) return a.major < b.major;
       return a.minor < b.minor;
      });
+   };
+   if (pr_shell_descriptor_->abi.id == generated::FesApplicationABIID) {
+    merge_pr_shell_abi(generated::FesApplicationABIID, generated::FesApplicationABIMajor,
+     generated::FesApplicationABIMinor, {});
    } else if (pr_shell_descriptor_->abi.id == generated::FesGpABIID) {
-    SupportedABI simple_game;
-    simple_game.id = generated::FesGpABIID;
-    simple_game.major = generated::FesGpABIMajor;
-    simple_game.minor = generated::FesGpABIMinor;
-    simple_game.interfaces = {
-     {generated::FesGpInterfaceGamepadID, 1, 0},
-     {generated::FesGpInterfacePersistenceWordsID, 1, 0},
-     {generated::FesGpInterfacePongProgressID, 1, 0},
-     {generated::FesGpInterfaceVideoFixed720p60ID, 1, 0},
-    };
-    result.abis.push_back(std::move(simple_game));
-    std::sort(result.abis.begin(), result.abis.end(),
-     [](const SupportedABI& a, const SupportedABI& b) {
-      if (a.id != b.id) return a.id < b.id;
-      if (a.major != b.major) return a.major < b.major;
-      return a.minor < b.minor;
+    merge_pr_shell_abi(generated::FesGpABIID, generated::FesGpABIMajor,
+     generated::FesGpABIMinor, {
+      {generated::FesGpInterfaceGamepadID, 1, 0},
+      {generated::FesGpInterfacePersistenceWordsID, 1, 0},
+      {generated::FesGpInterfacePongProgressID, 1, 0},
+      {generated::FesGpInterfaceVideoFixed720p60ID, 1, 0},
      });
+   } else if (pr_shell_descriptor_->abi.id == generated::FesSimpleComputerABIID) {
+    merge_pr_shell_abi(generated::FesSimpleComputerABIID,
+     generated::FesSimpleComputerABIMajor, generated::FesSimpleComputerABIMinor, {});
    } else if (pr_shell_descriptor_->abi.id == generated::FesComputerABIID) {
-    const bool has_pc_floppy = std::any_of(
-     pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),
-     [](const CoreInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaPcFloppyID; });
-    const bool has_atapi_cd = std::any_of(
-     pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),
-     [](const CoreInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaAtapiCdID; });
-    auto ensure_shell_iface = [&](const char* iface_id) {
-     for (auto& abi : result.abis) {
-      if (abi.id != generated::FesComputerABIID) continue;
-      const bool already = std::any_of(abi.interfaces.begin(), abi.interfaces.end(),
-       [&](const SupportedInterface& iface) { return iface.id == iface_id; });
-      if (!already) {
-       abi.interfaces.push_back({iface_id, 1, 0});
-       std::sort(abi.interfaces.begin(), abi.interfaces.end(),
-        [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
-      }
-     }
-    };
-    if (has_pc_floppy) ensure_shell_iface(generated::FesComputerInterfaceMediaPcFloppyID);
-    if (has_atapi_cd) ensure_shell_iface(generated::FesComputerInterfaceMediaAtapiCdID);
+    merge_pr_shell_abi(generated::FesComputerABIID, generated::FesComputerABIMajor,
+     generated::FesComputerABIMinor, {});
    }
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
@@ -3688,7 +3723,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 
 Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
 {
- if(!active_package_||!HasSessionDisplay(active_package_->info().descriptor)||
+ const CoreDescriptor* desc=ActiveSessionDescriptor();
+ if(!desc||!HasSessionDisplay(*desc)||
   !menu_status_.session||!menu_display_||!menu_window_)
   return {ErrorCode::unsupported_interface,"session display is inactive","menu"};
  if(!visible&&launcher_focus)
@@ -3698,9 +3734,9 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
   if(launcher_focus&&!session_display_focused_) {
    // Neutralize held machine keys and controllers before handing navigation
    // to the UI. There is no execution hold here: the machine keeps running.
-   const std::string& abi=active_package_->info().descriptor.abi.id;
+   const std::string& abi=desc->abi.id;
    Error error;
-   const bool gamepad=RequiresFesGamepad(active_package_->info().descriptor);
+   const bool gamepad=RequiresFesGamepad(*desc);
    if(gamepad&&input_delivery_enabled_) {
     input_delivery_enabled_->store(false);
     input_.SetButtonDeliveryEnabled(false);
@@ -3728,7 +3764,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
   // DE10 regrants retained pixels. A per-frame DE25 allocation starts with
   // cleared slots and hardware front slot0, while its logical sequence continues.
   Error error;
-  if (!HasDe25DreamcastWindow(active_package_->info().descriptor)) {
+  if (!HasDe25DreamcastWindow(*desc)) {
    error=menu_window_->Activate(false,false);
    if(error.ok()&&menu_window_->FreshSlotsOnActivate())menu_slot_=0;
    if(error.ok())error=menu_display_->Enable(deadline);
@@ -3743,6 +3779,12 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
   menu_underflow_streak_=0;menu_status_.available=true;menu_status_.error={};
   return {};
  }
+ // A persistent HDMI+PR shell owns scanout across persona switches and
+ // overlay hides until ShutdownHdmiPrShell. Only release input focus here.
+ if(pr_shell_descriptor_!=nullptr) {
+  SetSessionDisplayInputFocus(false);
+  return {};
+ }
  // The owner retires a scanout allocation with REAP, which retires a live
  // HPS window first and answers EAGAIN while its guest ports run. A running
  // window machine therefore keeps its session display until it stops, which
@@ -3751,7 +3793,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
   return {ErrorCode::busy,"a running HPS-window machine keeps its session display until it stops","menu"};
  const Error revoked=RevokeMenuWindow();
  MenuDisplayInfo info;
- const Error error=menu_display_->Quiesce(deadline,&active_package_->info().descriptor,&info);
+ const Error error=menu_display_->Quiesce(deadline,desc,&info);
  menu_status_.available=false;
  if(!error.ok()||!revoked.ok()){
   menu_status_.error=revoked.ok()?error:revoked;
@@ -3883,11 +3925,15 @@ Error NativeHardware::RevokeMenuWindow()
  }
  return error;
 }
+const CoreDescriptor* NativeHardware::ActiveSessionDescriptor() const
+{
+ return active_package_ ? &active_package_->info().descriptor : pr_shell_descriptor_.get();
+}
 void NativeHardware::SetSessionDisplayInputFocus(bool launcher_focus)
 {
  session_display_focused_=launcher_focus;
- if(input_delivery_enabled_&&active_package_&&
-  RequiresFesGamepad(active_package_->info().descriptor)) {
+ const CoreDescriptor* desc=ActiveSessionDescriptor();
+ if(input_delivery_enabled_&&desc&&RequiresFesGamepad(*desc)) {
   const bool enabled=!launcher_focus;
   input_delivery_enabled_->store(enabled);
   input_.SetButtonDeliveryEnabled(enabled);
@@ -4129,7 +4175,7 @@ Error NativeHardware::FailMenuPresent(const Error& error)
   // its guest ports run, latching revoke_failed and stranding Stop. Keep the
   // scanout allocation pinned and the plane unavailable until Stop quiesces
   // the machine and releases the window before the menu's revoke.
-	  if(hps_window_&&hps_window_->IsOpen()) {
+	  if((hps_window_&&hps_window_->IsOpen())||pr_shell_descriptor_!=nullptr) {
    menu_status_.error=error;
    SetSessionDisplayInputFocus(true);
    return menu_status_.error;

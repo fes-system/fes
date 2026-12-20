@@ -153,7 +153,7 @@ static void admission(void)
     }
     for (unsigned fault=0;fault<5;fault++) {
         struct test t;init(&t);
-        if (fault==0) t.h.regs[0x40/4]=0;
+        if (fault==0) t.h.regs[0x40/4]=0x12345678U;
         if (fault==1) t.h.regs[0x48/4]&=~(1U<<19);
         if (fault==2) t.h.regs[0x4c/4]=128U<<16;
         if (fault==3) t.h.regs[8/4]=1U<<5;
@@ -161,6 +161,28 @@ static void admission(void)
         assert(fes_nano_usb_platform_acquire(&t.usb,17,0));
         assert(t.usb.failed && t.usb.active);no_retry(&t);
     }
+}
+static void absent_controller(void)
+{
+    const uint32_t ids[]={0U,0xffffffffU};
+    for (unsigned i=0;i<2;i++) {
+        struct test t;init(&t);
+        t.h.regs[0x40/4]=ids[i];
+        int err=fes_nano_usb_platform_acquire(&t.usb,17,0);
+        assert(err==FES_NANO_USB_ERR_ABSENT);
+        assert(!t.usb.failed && !t.cold.failed && t.cold.valid==1);
+        assert(!t.usb.active && !t.usb.confirmed && t.usb.generation==0);
+        assert((t.h.per0&FES_NANO_USB_RESET)==FES_NANO_USB_RESET);
+        assert(fes_nano_cold_owns(&t.cold,17,7)==1);
+        assert(!fes_nano_usb_platform_observe(&t.usb,17,0));
+    }
+    struct test t;init(&t);
+    t.h.regs[0x40/4]=0U;
+    t.h.stuck_stop=FES_NANO_USB_RESET;
+    int err=fes_nano_usb_platform_acquire(&t.usb,17,0);
+    assert(err && err!=FES_NANO_USB_ERR_ABSENT);
+    assert(t.usb.failed && t.cold.failed && t.usb.active);
+    no_retry(&t);
 }
 static void interrupted(void)
 {
@@ -218,4 +240,4 @@ static void confirmation(void)
     assert(!fes_nano_usb_platform_stop(&t.usb,17,2));
     assert(!t.usb.active && !t.usb.confirmed && t.usb.generation==3);
 }
-int main(void) {cycles();failures();admission();interrupted();paired_resets();confirmation();puts("PASS USB-only trusted acquire/observe/drain/reset, stale ownership and interrupted MMIO; no hardware acceptance");return 0;}
+int main(void) {cycles();failures();admission();absent_controller();interrupted();paired_resets();confirmation();puts("PASS USB-only trusted acquire/observe/drain/reset, stale ownership and interrupted MMIO; no hardware acceptance");return 0;}

@@ -44,6 +44,7 @@ SDC = pc.SDC
 BOARD_SDRAM = pc.BOARD_SDRAM
 WINDOW = pc.WINDOW
 MINIMAL_SCANOUT = pc.MINIMAL_SCANOUT
+STEREO_AUDIO = pc.STEREO_AUDIO
 ASSIGNMENTS = pc.ASSIGNMENTS
 # The P5's endpoint-tension table (signoff_bases.P5_HIERARCHY_TENSION) runs past
 # the Design Assistant's default of 5,000 displayed rows a rule (7,125 to 8,852

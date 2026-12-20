@@ -124,6 +124,7 @@ type programService struct {
 	workerPool         *smp.Pool
 	cpuHdmi                   programCpuHdmi
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
+	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
 	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
 	preferences    *ProgramPreferences
@@ -140,6 +141,10 @@ type programService struct {
 	prShellSession        *prshell.Session
 	prShellPresentFrame   func(context.Context, *stdimage.RGBA) error
 	prShellActive         bool
+	prShellRunning        bool
+	prShellGen            uint64
+	prShellDesc           corepackage.Descriptor
+	prShellCaps           uint32
 	prShellBusy           atomic.Bool
 	prShellPackageID      string
 	prShellLoadingPkgID   string

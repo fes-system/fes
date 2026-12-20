@@ -18,11 +18,11 @@ SDC = BOARD + "ramtest/managed/ramtest-clocks.sdc"
 MINIMAL_SCANOUT = True
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 MODELS = {"sdram": None, "sdram100c2": None, "sdram100c3": None, "sdram133c3": None}
-# The de25-board composite's read window, the most demanding of the locked
-# -5, -6 and -75 grades (ISSI IS42/45VM16320G Rev. 0A, Table 11; the Stage B
-# record, docs/validation/2026-12-03-fes-sdram-s3b): access time tAC per CAS
-# latency and output hold tOH, in ps. parts.toml does not hold the ISSI grades'.
-READ_WINDOW_PS = {2: (8000, 2100), 3: (6000, 2100)}
+# The board SDRAM's read window, the fitted IS42VM16320G-6 (ISSI IS42/45VM16320G
+# Rev. 0A, Table 11; parts.toml's de25-board entry, which
+# tests/test_fes_sdram_de25.py keeps equal): access time tAC per CAS latency
+# and output hold tOH, in ps.
+READ_WINDOW_PS = {2: (8000, 2500), 3: (5500, 2500)}
 # The chips' power-up wait at every rate: 10500 clocks of the 52.222 MHz
 # machine clock (19148 ps), at least 100 us.
 POWERUP_PS = 10500 * 19148
@@ -97,6 +97,12 @@ def sdram_timing(model=None):
             "setup_multicycle": (sample - first) // clk + 1}
 
 
+def sdram_label(model=None):
+    """The screen's 14-character rate and CAS latency, in whole MHz: the RAM tester font has no point."""
+    entry = CLOCKS.MODEL_CLOCKS[selected(model)]
+    return f"{round(entry['hz'] / 1e6):>3} MHZ CAS {entry['cas']}".ljust(14)
+
+
 def sdram_header(model=None):
     timing = sdram_timing(model)
     return (f"// The {selected(model)} model's SDRAM timing (ramtest_managed/build.py, model_clocks.py).\n"
@@ -104,7 +110,8 @@ def sdram_header(model=None):
             f"`define FES_RAMTEST_SDRAM_CAS {timing['cas']}\n"
             f"`define FES_RAMTEST_SDRAM_READ_SAMPLE_PS {timing['read_sample_ps']}\n"
             f"`define FES_RAMTEST_SDRAM_CAPTURE_PS {timing['capture_ps']}\n"
-            f"`define FES_RAMTEST_SDRAM_POWERUP_CYCLES {timing['powerup_cycles']}\n").encode()
+            f"`define FES_RAMTEST_SDRAM_POWERUP_CYCLES {timing['powerup_cycles']}\n"
+            f"`define FES_RAMTEST_SDRAM_LABEL \"{sdram_label(model)}\"\n").encode()
 
 
 def sdram_constraints(model=None):
@@ -112,8 +119,8 @@ def sdram_constraints(model=None):
     for its CAS latency and the capture registers' read window."""
     timing = sdram_timing(model)
     return f"""# The {selected(model)} model's SDRAM read path (ramtest_managed/build.py).
-# ISSI IS42/45VM16320G Rev. 0A, Table 11, the de25-board composite of the
-# -5, -6 and -75 grades: at CAS latency {timing['cas']}, access time tAC <= {timing['access_ps'] / 1000:.3f} ns and
+# ISSI IS42/45VM16320G Rev. 0A, Table 11, the fitted -6 grade (parts.toml's
+# de25-board): at CAS latency {timing['cas']}, access time tAC <= {timing['access_ps'] / 1000:.3f} ns and
 # data-out hold tOH >= {timing['hold_ps'] / 1000:.3f} ns, against the DRAM_CLK edge that launches the word.
 set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {timing['hold_ps'] / 1000:.3f} $sdram_data
