@@ -12,8 +12,8 @@ the sole purpose of programming logic devices manufactured by
 Altera and sold by Altera or its authorized distributors.-->
 <ipxact:component xmlns:altera="http://www.altera.com/XMLSchema/IPXact2014/extensions" xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2014">
   <ipxact:vendor>Altera</ipxact:vendor>
-  <ipxact:library>machine_pll_sweep112</ipxact:library>
-  <ipxact:name>machine_pll_sweep112</ipxact:name>
+  <ipxact:library>machine_pll</ipxact:library>
+  <ipxact:name>machine_pll</ipxact:name>
   <ipxact:version>21.1.0</ipxact:version>
   <ipxact:busInterfaces>
     <ipxact:busInterface>
@@ -791,7 +791,7 @@ Altera and sold by Altera or its authorized distributors.-->
   <ipxact:vendorExtensions>
     <altera:entity_info>
       <ipxact:vendor>Altera</ipxact:vendor>
-      <ipxact:library>machine_pll_sweep112</ipxact:library>
+      <ipxact:library>machine_pll</ipxact:library>
       <ipxact:name>altera_iopll</ipxact:name>
       <ipxact:version>21.1.0</ipxact:version>
     </altera:entity_info>
@@ -2265,40 +2265,40 @@ Altera and sold by Altera or its authorized distributors.-->
       </ipxact:parameters>
     </altera:altera_system_parameters>
     <altera:altera_interface_boundary>
-      <altera:interface_mapping altera:name="core_avl_address" altera:internal="machine_pll_sweep112.core_avl_address" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_address" altera:internal="machine_pll.core_avl_address" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_address" altera:internal="core_avl_address"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="core_avl_clk" altera:internal="machine_pll_sweep112.core_avl_clk" altera:type="clock" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_clk" altera:internal="machine_pll.core_avl_clk" altera:type="clock" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_clk" altera:internal="core_avl_clk"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="core_avl_read" altera:internal="machine_pll_sweep112.core_avl_read" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_read" altera:internal="machine_pll.core_avl_read" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_read" altera:internal="core_avl_read"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="core_avl_readdata" altera:internal="machine_pll_sweep112.core_avl_readdata" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_readdata" altera:internal="machine_pll.core_avl_readdata" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_readdata" altera:internal="core_avl_readdata"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="core_avl_write" altera:internal="machine_pll_sweep112.core_avl_write" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_write" altera:internal="machine_pll.core_avl_write" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_write" altera:internal="core_avl_write"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="core_avl_writedata" altera:internal="machine_pll_sweep112.core_avl_writedata" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="core_avl_writedata" altera:internal="machine_pll.core_avl_writedata" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="core_avl_writedata" altera:internal="core_avl_writedata"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="locked" altera:internal="machine_pll_sweep112.locked" altera:type="conduit" altera:dir="end">
+      <altera:interface_mapping altera:name="locked" altera:internal="machine_pll.locked" altera:type="conduit" altera:dir="end">
         <altera:port_mapping altera:name="locked" altera:internal="locked"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="outclk0" altera:internal="machine_pll_sweep112.outclk0" altera:type="clock" altera:dir="start">
+      <altera:interface_mapping altera:name="outclk0" altera:internal="machine_pll.outclk0" altera:type="clock" altera:dir="start">
         <altera:port_mapping altera:name="outclk_0" altera:internal="outclk_0"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="outclk1" altera:internal="machine_pll_sweep112.outclk1" altera:type="clock" altera:dir="start">
+      <altera:interface_mapping altera:name="outclk1" altera:internal="machine_pll.outclk1" altera:type="clock" altera:dir="start">
         <altera:port_mapping altera:name="outclk_1" altera:internal="outclk_1"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="outclk2" altera:internal="machine_pll_sweep112.outclk2" altera:type="clock" altera:dir="start">
+      <altera:interface_mapping altera:name="outclk2" altera:internal="machine_pll.outclk2" altera:type="clock" altera:dir="start">
         <altera:port_mapping altera:name="outclk_2" altera:internal="outclk_2"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="refclk" altera:internal="machine_pll_sweep112.refclk" altera:type="clock" altera:dir="end">
+      <altera:interface_mapping altera:name="refclk" altera:internal="machine_pll.refclk" altera:type="clock" altera:dir="end">
         <altera:port_mapping altera:name="refclk" altera:internal="refclk"></altera:port_mapping>
       </altera:interface_mapping>
-      <altera:interface_mapping altera:name="reset" altera:internal="machine_pll_sweep112.reset" altera:type="reset" altera:dir="end">
+      <altera:interface_mapping altera:name="reset" altera:internal="machine_pll.reset" altera:type="reset" altera:dir="end">
         <altera:port_mapping altera:name="rst" altera:internal="rst"></altera:port_mapping>
       </altera:interface_mapping>
     </altera:altera_interface_boundary>

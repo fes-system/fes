@@ -103,7 +103,7 @@ MODEL_CLOCKS = {
     "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
     "sweep112c3": sweep_model(112000000, "112.0", 8929, 3, 160, "12.307692", "sweep112",
-                              "c80d884620f8d4d0b871518ad7f54a43705701ebb29add6958b68836430f5103"),
+                              "9bb744e0fd6072ee2a74085e1fd3f97c9b8c29343fcb2f69b9f5263e7e8bfa16"),
     "sweep126c3": sweep_model(126000000, "126.0", 7937, 3, 160, "12.292683", "sweep126",
-                              "26d5b3b6b8e19b270f2befa6c2f801671323921a0acc7f40d15c9a357992248e"),
+                              "a689aa9dca28dee1e836bc8ff20afa5c82cbaf8c1eb6594f3318385977c75973"),
 }
