@@ -32,10 +32,13 @@ public:
 
 	void Start(Hardware* hardware);
 	void Stop();
+	bool Running() const { return running_.load(); }
 	Error Capture(std::uint32_t after_seq, CapturedAudioChunk* result);
 
 	// Test-only: publish a chunk without the producer thread.
 	void PublishForTest(const CapturedAudioChunk& chunk);
+	// Test-only: mmap this capture-window fd when no Hardware is attached.
+	void UseWindowFdForTest(int fd);
 	std::uint64_t DroppedChunks() const { return dropped_.load(); }
 
 private:
@@ -61,6 +64,7 @@ private:
 	std::atomic<std::uint64_t> dropped_{0};
 
 	int window_fd_ = -1;
+	int test_window_fd_ = -1;
 	void* pcm1_map_ = nullptr;
 	std::uint32_t pcm1_last_ = 0;
 	std::uint64_t last_live_ns_ = 0;

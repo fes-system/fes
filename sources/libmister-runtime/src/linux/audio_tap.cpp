@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/audio_tap.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -35,6 +36,34 @@ std::uint32_t LoadU32(const volatile std::uint32_t* p)
 {
 	return *p;
 }
+
+#if defined(__linux__)
+void WindowFence()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	__asm__ volatile("dmb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+#endif
+}
+
+// IEEE CRC-32 of the 256 mono PCM1 samples, matching the FPGA publisher
+// and scripts/pc386_native_capture_reader.c.
+std::uint32_t Pcm1Crc32(const std::uint32_t* words, std::size_t count)
+{
+	std::uint32_t crc = 0xffffffffu;
+	for (std::size_t i = 0; i < count; ++i) {
+		std::uint32_t word = words[i];
+		for (int byte = 0; byte < 4; ++byte) {
+			crc ^= word & 0xffu;
+			for (int bit = 0; bit < 8; ++bit)
+				crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+			word >>= 8;
+		}
+	}
+	return ~crc;
+}
+#endif
 
 } // namespace
 
@@ -94,6 +123,11 @@ void AudioTap::PublishForTest(const CapturedAudioChunk& chunk)
 	Publish(chunk);
 }
 
+void AudioTap::UseWindowFdForTest(int fd)
+{
+	test_window_fd_ = fd;
+}
+
 Error AudioTap::Capture(std::uint32_t after_seq, CapturedAudioChunk* result)
 {
 	if (!result) return {ErrorCode::invalid_request, "missing audio capture output", "capture"};
@@ -127,11 +161,18 @@ Error AudioTap::Capture(std::uint32_t after_seq, CapturedAudioChunk* result)
 bool AudioTap::MapPcm1()
 {
 #if defined(__linux__)
-	if (pcm1_map_ || !hardware_) return pcm1_map_ != nullptr;
+	if (pcm1_map_) return true;
 	int fd = -1;
-	const Error opened = hardware_->DuplicateNativeCaptureWindow(&fd);
-	if (!opened.ok() || fd < 0) {
-		if (fd >= 0) close(fd);
+	if (hardware_) {
+		const Error opened = hardware_->DuplicateNativeCaptureWindow(&fd);
+		if (!opened.ok() || fd < 0) {
+			if (fd >= 0) close(fd);
+			return false;
+		}
+	} else if (test_window_fd_ >= 0) {
+		fd = fcntl(test_window_fd_, F_DUPFD_CLOEXEC, 0);
+		if (fd < 0) return false;
+	} else {
 		return false;
 	}
 	void* map = mmap(nullptr, kPcm1ViewBytes, PROT_READ, MAP_SHARED, fd,
@@ -184,17 +225,24 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 	}
 	const volatile std::uint32_t* slot =
 		words + ((sequence - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
-	if (LoadU32(slot) != sequence || LoadU32(slot + 1) != kPcm1Magic ||
-		LoadU32(slot + 5) != kSampleRate)
+	if (LoadU32(slot) != sequence) return false;
+	WindowFence();
+	if (LoadU32(slot + 1) != kPcm1Magic || LoadU32(slot + 5) != kSampleRate)
+		return false;
+	const std::uint32_t crc = LoadU32(slot + 6);
+	std::uint32_t pcm[kPcm1Samples / 2];
+	for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
+		pcm[i] = LoadU32(slot + 16 + i);
+	WindowFence();
+	if (LoadU32(slot) != sequence || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
 		return false;
 	std::int16_t stereo[kPcm1Samples * 2];
-	const auto* samples = reinterpret_cast<const volatile std::int16_t*>(slot + 16);
+	const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
 	for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
 		const std::int16_t s = samples[i];
 		stereo[i * 2] = s;
 		stereo[i * 2 + 1] = s;
 	}
-	if (LoadU32(slot) != sequence) return false;
 	pcm1_last_ = sequence;
 	chunk->source = "pcm1";
 	chunk->frames = kPcm1Samples;

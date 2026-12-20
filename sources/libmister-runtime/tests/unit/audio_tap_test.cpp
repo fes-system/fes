@@ -4,9 +4,88 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+constexpr std::uint32_t kPcm1Slots = 64;
+constexpr std::uint32_t kPcm1SlotBytes = 1024;
+constexpr std::uint32_t kPcm1Samples = 256;
+constexpr std::uint32_t kPcm1Head = kPcm1Slots * kPcm1SlotBytes;
+constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
+constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
+constexpr std::uint32_t kPcm1Magic = 0x314d4350u;
+
+std::uint32_t Pcm1Crc32(const std::uint32_t* words, std::size_t count)
+{
+	std::uint32_t crc = 0xffffffffu;
+	for (std::size_t i = 0; i < count; ++i) {
+		std::uint32_t word = words[i];
+		for (int byte = 0; byte < 4; ++byte) {
+			crc ^= word & 0xffu;
+			for (int bit = 0; bit < 8; ++bit)
+				crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+			word >>= 8;
+		}
+	}
+	return ~crc;
+}
+
+#if defined(__linux__)
+int MakePcm1Window(bool valid_crc)
+{
+	const int fd = memfd_create("audio-tap-pcm1", MFD_CLOEXEC);
+	assert(fd >= 0);
+	const off_t bytes = static_cast<off_t>(kPcm1WindowOffset + kPcm1ViewBytes);
+	assert(ftruncate(fd, bytes) == 0);
+	void* map = mmap(nullptr, kPcm1ViewBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+		static_cast<off_t>(kPcm1WindowOffset));
+	assert(map != MAP_FAILED);
+	auto* words = static_cast<std::uint32_t*>(map);
+	std::uint32_t* slot = words;
+	std::int16_t* samples = reinterpret_cast<std::int16_t*>(slot + 16);
+	for (std::uint32_t i = 0; i < kPcm1Samples; ++i)
+		samples[i] = static_cast<std::int16_t>(1000 + i);
+	slot[0] = 1;
+	slot[1] = kPcm1Magic;
+	slot[5] = 48000;
+	slot[6] = valid_crc ? Pcm1Crc32(slot + 16, kPcm1Samples / 2) : 0xdeadbeefu;
+	std::uint32_t* head = words + kPcm1Head / 4;
+	head[0] = 1;
+	head[1] = kPcm1Magic;
+	assert(munmap(map, kPcm1ViewBytes) == 0);
+	return fd;
+}
+
+bool WaitForSource(mister::AudioTap* tap, const char* source, mister::CapturedAudioChunk* out)
+{
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+	std::uint32_t after = 0;
+	while (std::chrono::steady_clock::now() < deadline) {
+		mister::CapturedAudioChunk chunk;
+		if (tap->Capture(after, &chunk).ok()) {
+			after = chunk.sequence;
+			if (chunk.source == source) {
+				*out = chunk;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+#endif
+
+} // namespace
 
 int main()
 {
@@ -50,6 +129,44 @@ int main()
 
 	tap.Stop();
 	drop.Stop();
+
+#if defined(__linux__)
+	{
+		const int fd = MakePcm1Window(true);
+		mister::AudioTap live;
+		live.UseWindowFdForTest(fd);
+		live.Start(nullptr);
+		mister::CapturedAudioChunk chunk;
+		assert(WaitForSource(&live, "pcm1", &chunk));
+		assert(chunk.frames == kPcm1Samples);
+		assert(chunk.pcm.size() == kPcm1Samples * 4u);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(chunk.pcm.data());
+		assert(stereo[0] == 1000 && stereo[1] == 1000);
+		assert(stereo[2] == 1001 && stereo[3] == 1001);
+		live.Stop();
+		close(fd);
+	}
+	{
+		const int fd = MakePcm1Window(false);
+		mister::AudioTap bad;
+		bad.UseWindowFdForTest(fd);
+		bad.Start(nullptr);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+		std::uint32_t after = 0;
+		bool saw_silence = false;
+		while (std::chrono::steady_clock::now() < deadline) {
+			mister::CapturedAudioChunk chunk;
+			if (!bad.Capture(after, &chunk).ok()) continue;
+			after = chunk.sequence;
+			assert(chunk.source != "pcm1");
+			if (chunk.source == "silence") saw_silence = true;
+		}
+		assert(saw_silence);
+		bad.Stop();
+		close(fd);
+	}
+#endif
+
 	std::puts("audio_tap_test: all checks passed");
 	return 0;
 }

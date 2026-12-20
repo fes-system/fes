@@ -33,9 +33,11 @@ auth, no kit lease, max 4 concurrent streams) and the host proxy
 is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
 `mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
 with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
-forwards those samples (mono upmixed to stereo); otherwise, including idle
-MENU, the stream emits timed silence rather than closing. Slow clients
-drop oldest tap chunks and never stall playback.
+forwards those samples (mono upmixed to stereo) after publication fences
+and a payload CRC check; otherwise, including idle MENU, the stream emits
+timed silence rather than closing. Stopping or replacing a core unmaps
+the tap before the HPS window is revoked. Slow clients drop oldest tap
+chunks and never stall playback.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
 the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`

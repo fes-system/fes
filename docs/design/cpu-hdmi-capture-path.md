@@ -329,8 +329,10 @@ read-only network frame capture and streaming endpoints:
      1 s ring, drop-oldest, producer never waits). Live samples come from
      the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
      when that ring is mapped; otherwise the tap emits timed 20 ms silence
-     so a host can keep A/V clocks moving. Slow or disconnected HTTP
-     clients skip dropped history and never stall playback.
+     so a host can keep A/V clocks moving. PCM1 blocks are accepted only
+     after publication fences and a matching payload CRC. Core stop or
+     replace unmaps the tap before the HPS window is revoked. Slow or
+     disconnected HTTP clients skip dropped history and never stall playback.
    - `GET /v1/audio/stream?format=pcm|wav|raw|fesa` (Bearer-authenticated,
      **no kit lease required**, max 4 concurrent audio streams, per-chunk
      `SetWriteDeadline(10s)`). Default `pcm` and `raw` are headerless

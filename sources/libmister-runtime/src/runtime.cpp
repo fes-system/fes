@@ -2583,6 +2583,10 @@ public:
 	void RetireCoreGeneration()
 	{
 		capture_.Retire();
+		if (audio_tap_active_ || audio_tap_.Running()) {
+			audio_tap_.Stop();
+			audio_tap_active_ = false;
+		}
 		if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 			(void)cpu_hdmi_.Stop();
 			cpu_hdmi_active_ = false;

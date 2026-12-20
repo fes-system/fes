@@ -3820,6 +3820,38 @@ int main(int argc, char** argv)
 		assert(f.runtime.CaptureAudio(chunk.sequence, &next).ok());
 		assert(next.sequence != chunk.sequence);
 	}
+#if defined(__linux__)
+	{
+		Fixture f;
+		const int fd = memfd_create("runtime-audio-window", MFD_CLOEXEC);
+		assert(fd >= 0);
+		assert(ftruncate(fd, 0x01005000 + 64 * 1024 + 4096) == 0);
+		std::atomic<int> dups{0};
+		f.hardware.duplicate_native_capture_window = [&](int* out) {
+			*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+			if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+			dups.fetch_add(1);
+			return mister::Error{};
+		};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		const auto mapped_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() == 0 && std::chrono::steady_clock::now() < mapped_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() >= 1);
+		const int mapped = dups.load();
+		assert(f.runtime.Stop().ok());
+		mister::CapturedAudioChunk after;
+		assert(f.runtime.CaptureAudio(0, &after).ok());
+		const auto remap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() <= mapped && std::chrono::steady_clock::now() < remap_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() > mapped);
+		close(fd);
+	}
+#endif
 	puts("runtime_test: all groups passed");
 	return 0;
 }
