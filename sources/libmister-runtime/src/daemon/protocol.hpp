@@ -84,6 +84,8 @@ struct Request {
 	std::vector<InitialComputerMedia> floppies;
 	bool has_cd_image = false;
 	Pc386CdImage cd_image;
+	bool has_midi = false;
+	Pc386MidiConfig midi;
 	std::uint64_t keyboard_matrix = 0;
 	std::uint8_t controller_port = 0;
 	std::uint16_t controller_buttons = 0;

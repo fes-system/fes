@@ -2598,7 +2598,7 @@ on FAT outside every rootfs. Replacing the system image does not wipe
 
 When leftover card capacity has already been formatted as partition 3 with
 label `FESDATA3`, agent startup bind-mounts that ext4 volume over
-`/media/fat/fogcast/{cache,saves,core-data,launcher-cache,evidence,disk-images}`
+`/media/fat/fogcast/{cache,saves,core-data,launcher-cache,evidence,disk-images,soundfonts}`
 and `/media/fat/games`. Existing FAT files in these trees are copied onto p3 only
 when the p3 destination is absent; each copied file is published only after a
 complete same-directory temporary has been written and closed, and existing
@@ -6284,3 +6284,34 @@ worker (after quiescing any active CD-DA stream) before altering mailbox media s
 `.iso` images and canonical `FESCD01` containers built from single- or multi-file
 `.cue`/`.bin` sheets are admitted uniformly across CLI import, catalog validation,
 launch staging, and live disc swaps.
+
+### PC386 MPU-401 General MIDI synthesizer
+
+`pc386` cores declaring `fes.pc386.machine` `1.0` pair the MPU-401 hardware
+transport with a software General MIDI synthesizer (`TsfMpu401Sink`, backed by
+vendored MIT-licensed TinySoundFont) inside `mister-runtime`:
+
+```text
+tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, default On)
+  -> hostclient / internal/hostapi (GET/PUT /api/v1/settings/midi, serialized async updates)
+  -> fogcast.Service ([midi] soundfont, enabled=true default in fogcast.toml; mtime+size+SHA-256 cache)
+  -> targetclient (X-FogCast-Midi-Enabled, X-FogCast-SoundFont headers on launch;
+       POST /v1/library/soundfonts/probe & /v1/library/soundfonts)
+  -> internal/httpapi + internal/misterruntime (stages RIFF/sfbk <sha256>.sf2 into /media/fat/fogcast/soundfonts,
+       bound from FESDATA3 ext4 p3 via appliancedata.DefaultBindNames; LRU cap of 4 host-staged digests,
+       never evicting default.sf2 or user-placed .sf2 files)
+  -> mister-runtime (load_library_core optional "midi" object -> PreparePc386Midi validates/loads explicit
+       SoundFont during admission before core replacement -> TsfMpu401Sink renders 48 kHz stereo -3 dB PCM,
+       32-voice cap, ch 10 drum bank 128, GM/GS/XG SysEx resets)
+```
+
+No SoundFont binary is bundled in the repository or OS image. When `[midi]`
+`soundfont` is empty, `mister-runtime` auto-discovers
+`/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
+`*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,
+it logs the error and falls back silently to a no-audio sink. An explicitly
+configured `soundfont_path` fails closed during `PreparePc386Midi` admission
+before quiescing or reprogramming any running core. Hardware validation status:
+unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
+software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
+`DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).
