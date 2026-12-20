@@ -302,5 +302,45 @@ class SimulationMatrixTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [])
 
 
+class CorePlanTest(unittest.TestCase):
+    """What a family repository's CI (.github/workflows/core-ci.yml) runs."""
+
+    def test_plan_lists_smoke_targets_and_family_tests(self):
+        case = NativeCoreTest()
+        case.setUp()
+        try:
+            repo, commit = case.family({"tests/test_demo_state.py": "# state\n"})
+            plan = native_core.ci_plan(str(repo), commit)
+            self.assertEqual(plan, {"family": "demo", "fes_ref": case.fes_ref,
+                                    "smoke": [{"simulation": "demo", "target": "sim-fes-demo-smoke"}],
+                                    "tests": ["tests.test_demo_build", "tests.test_demo_state"]})
+            result = subprocess.run([sys.executable, str(Path(native_core.__file__)), "ci-plan",
+                                     "--repo", str(repo), "--commit", commit], capture_output=True, text=True)
+            self.assertEqual(json.loads(result.stdout), plan)
+            outside, commit = case.family({"scripts/shared.py": "# not the family's\n"})
+            with self.assertRaisesRegex(native_core.AssemblyError, "outside the demo family"):
+                native_core.ci_plan(str(outside), commit)
+        finally:
+            case.tearDown()
+
+    def test_reusable_workflow_assembles_at_fes_ref_and_runs_the_plan(self):
+        workflow = (Path(native_core.__file__).resolve().parents[1] / ".github/workflows/core-ci.yml").read_text()
+        import yaml
+        document = yaml.safe_load(workflow)
+        self.assertEqual(set(document[True]), {"workflow_call"})
+        self.assertEqual(document[True]["workflow_call"]["inputs"]["tools_ref"]["default"], "core-workflows-v1")
+        self.assertEqual(document["permissions"], {"contents": "read"})
+        self.assertEqual(set(document["jobs"]), {"plan", "tests", "simulation"})
+        self.assertIn("native_core.py ci-plan --repo family", workflow)
+        for job in ("tests", "simulation"):
+            steps = "\n".join(str(step) for step in document["jobs"][job]["steps"])
+            self.assertIn("native_core.py assemble --fes .fes-tools --repo family", steps)
+            self.assertIn("'fetch-depth': 0", steps)
+        self.assertIn("make -C .fes-assembled/sources/misteross $TARGETS", workflow)
+        self.assertIn("hashFiles('.fes-assembled/scripts/ci_verilator.sh')", workflow)
+        self.assertNotIn("persist-credentials: true", workflow)
+        self.assertEqual(workflow.count("persist-credentials: false"), workflow.count("actions/checkout@"))
+
+
 if __name__ == "__main__":
     unittest.main()
