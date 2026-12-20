@@ -31,11 +31,11 @@ module pc386_mpu401_bridge #(
     input  wire               rx_full,
     input  wire               uart_mode,
     // DDR port 2 master (bursts <= 16 beats for PCM, single beats for control/MIDI)
-    output reg  [28:0]        mem_address,
-    output reg  [7:0]         mem_burstcount,
-    output reg                mem_read,
-    output reg                mem_write,
-    output reg  [63:0]        mem_writedata,
+    output wire [28:0]        mem_address,
+    output wire [7:0]         mem_burstcount,
+    output wire               mem_read,
+    output wire               mem_write,
+    output wire [63:0]        mem_writedata,
     output wire [7:0]         mem_byteenable,
     input  wire               mem_waitrequest,
     input  wire               mem_readdatavalid,
@@ -45,25 +45,28 @@ module pc386_mpu401_bridge #(
     output reg  signed [15:0] midi_right
 );
     localparam [31:0] WIN_BASE = `FES_APPLICATION_HPS_DDR_WINDOW_BASE + `FES_PC386_MPU401_WINDOW_OFFSET;
-    localparam [31:0] CTL_BASE = WIN_BASE + `FES_PC386_MPU401_CONTROL_OFFSET;
+    localparam [15:0] CTL_OFF  = 16'(`FES_PC386_MPU401_CONTROL_OFFSET >> 3);
 
-    localparam [28:0] HOST_CTL_WORD  = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_HOST_CTL_OFFSET >> 3);
-    localparam [28:0] HOST_TXC_WORD  = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_HOST_TX_CONSUMED_OFFSET >> 3);
-    localparam [28:0] HOST_RXP_WORD  = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_HOST_RX_PRODUCED_OFFSET >> 3);
-    localparam [28:0] HOST_PCMP_WORD = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_HOST_PCM_PRODUCED_OFFSET >> 3);
+    // 16-bit 64-bit-word offsets inside the 512 KiB MPU-401 window.
+    localparam [15:0] HOST_CTL_OFF  = CTL_OFF + 16'(`FES_PC386_MPU401_HOST_CTL_OFFSET >> 3);
+    localparam [15:0] HOST_TXC_OFF  = CTL_OFF + 16'(`FES_PC386_MPU401_HOST_TX_CONSUMED_OFFSET >> 3);
+    localparam [15:0] HOST_RXP_OFF  = CTL_OFF + 16'(`FES_PC386_MPU401_HOST_RX_PRODUCED_OFFSET >> 3);
+    localparam [15:0] HOST_PCMP_OFF = CTL_OFF + 16'(`FES_PC386_MPU401_HOST_PCM_PRODUCED_OFFSET >> 3);
 
-    localparam [28:0] CORE_TXP_WORD  = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_CORE_TX_PRODUCED_OFFSET >> 3);
-    localparam [28:0] CORE_RXC_WORD  = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_CORE_RX_CONSUMED_OFFSET >> 3);
-    localparam [28:0] CORE_PCMC_WORD = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_CORE_PCM_CONSUMED_OFFSET >> 3);
-    localparam [28:0] CORE_STAT_WORD = CTL_BASE[31:3] + 29'(`FES_PC386_MPU401_CORE_STATUS_OFFSET >> 3);
+    localparam [15:0] CORE_TXP_OFF  = CTL_OFF + 16'(`FES_PC386_MPU401_CORE_TX_PRODUCED_OFFSET >> 3);
+    localparam [15:0] CORE_RXC_OFF  = CTL_OFF + 16'(`FES_PC386_MPU401_CORE_RX_CONSUMED_OFFSET >> 3);
+    localparam [15:0] CORE_PCMC_OFF = CTL_OFF + 16'(`FES_PC386_MPU401_CORE_PCM_CONSUMED_OFFSET >> 3);
+    localparam [15:0] CORE_STAT_OFF = CTL_OFF + 16'(`FES_PC386_MPU401_CORE_STATUS_OFFSET >> 3);
 
-    localparam [28:0] TX_RING_BASE  = WIN_BASE[31:3] + 29'(`FES_PC386_MPU401_TX_RING_OFFSET >> 3);
-    localparam [28:0] RX_RING_BASE  = WIN_BASE[31:3] + 29'(`FES_PC386_MPU401_RX_RING_OFFSET >> 3);
-    localparam [28:0] PCM_RING_BASE = WIN_BASE[31:3] + 29'(`FES_PC386_MPU401_PCM_RING_OFFSET >> 3);
+    localparam [15:0] TX_RING_OFF  = 16'(`FES_PC386_MPU401_TX_RING_OFFSET >> 3);
+    localparam [15:0] RX_RING_OFF  = 16'(`FES_PC386_MPU401_RX_RING_OFFSET >> 3);
+    localparam [15:0] PCM_RING_OFF = 16'(`FES_PC386_MPU401_PCM_RING_OFFSET >> 3);
 
-    localparam [31:0] TX_SLOTS       = `FES_PC386_MPU401_TX_RING_SLOTS;
     localparam [31:0] PCM_RING_WORDS = `FES_PC386_MPU401_PCM_RING_WORDS;
     localparam [8:0]  PCM_WATERMARK  = 9'(`FES_PC386_MPU401_PCM_START_WATERMARK_WORDS);
+
+    localparam integer POLL_W = (POLL_DIV <= 2) ? 1 : $clog2(POLL_DIV);
+    localparam [POLL_W-1:0] POLL_LAST = POLL_W'(POLL_DIV - 1);
 
     assign mem_byteenable = 8'hff;
 
@@ -92,18 +95,18 @@ module pc386_mpu401_bridge #(
         .rdata(pcm_rdata)
     );
 
-    // Host state
+    // Host state (truncated to exact ring modulo+1 widths)
     reg [15:0] active_gen;
-    reg [31:0] host_tx_consumed;
-    reg [31:0] host_rx_produced;
-    reg [31:0] host_pcm_produced;
+    reg [11:0] host_tx_consumed;
+    reg [10:0] host_rx_produced;
+    reg [15:0] host_pcm_produced;
 
-    // Core state
+    // Core state (32-bit published cursors match host ABI; internal cursors minimal)
     reg [31:0] tx_produced;
     reg [31:0] rx_consumed;
-    reg [31:0] pcm_fetched;
+    reg [15:0] pcm_fetched;
     reg [31:0] pcm_consumed;
-    reg [31:0] pcm_underruns;
+    reg [15:0] pcm_underruns;
     reg [3:0]  pcm_pub_accum;
     reg        tx_overflow;
     reg        primed;
@@ -117,7 +120,7 @@ module pc386_mpu401_bridge #(
     reg        poll_due;
     reg        tx_pop_bridge;
 
-    reg [15:0] poll_timer;
+    reg [POLL_W-1:0] poll_timer;
 
     // FSM states
     localparam [2:0]
@@ -128,7 +131,7 @@ module pc386_mpu401_bridge #(
         S_PCM_REQ    = 3'd4,
         S_PCM_WAIT   = 3'd5;
 
-    // Sub-opcodes for single-beat reads/writes
+    // Sub-opcodes (mutually exclusive by FSM state)
     localparam [2:0]
         ROP_CTL  = 3'd0,
         ROP_TXC  = 3'd1,
@@ -144,82 +147,212 @@ module pc386_mpu401_bridge #(
         WOP_STAT = 3'd4;
 
     reg [2:0] state;
-    reg [2:0] read_op;
-    reg [2:0] write_op;
+    reg [2:0] op;
     reg [4:0] burst_rem;
     reg [1:0] poll_step;
 
     assign in_pcm_rx = (state == S_PCM_WAIT);
-    assign busy_out  = (state != S_IDLE) || mem_read || mem_write;
+    assign busy_out  = (state != S_IDLE);
+
+    // Combinational Avalon-MM master outputs driven from stable registered state.
+    assign mem_read       = (state == S_READ_REQ) || (state == S_PCM_REQ);
+    assign mem_write      = (state == S_WRITE_REQ);
+    assign mem_burstcount = (state == S_PCM_REQ) ? {3'd0, burst_rem} : 8'd1;
+
+    reg [15:0] addr_off;
+    always @* begin
+        if (state == S_PCM_REQ) begin
+            addr_off = PCM_RING_OFF + {1'b0, pcm_fetched[14:0]};
+        end else if (state == S_WRITE_REQ) begin
+            case (op)
+                WOP_TXD:  addr_off = TX_RING_OFF + {5'd0, tx_produced[10:0]};
+                WOP_TXP:  addr_off = CORE_TXP_OFF;
+                WOP_RXC:  addr_off = CORE_RXC_OFF;
+                WOP_PCMC: addr_off = CORE_PCMC_OFF;
+                default:  addr_off = CORE_STAT_OFF;
+            endcase
+        end else begin
+            case (op)
+                ROP_CTL:  addr_off = HOST_CTL_OFF;
+                ROP_TXC:  addr_off = HOST_TXC_OFF;
+                ROP_RXP:  addr_off = HOST_RXP_OFF;
+                ROP_PCMP: addr_off = HOST_PCMP_OFF;
+                default:  addr_off = RX_RING_OFF + {6'd0, rx_consumed[9:0]};
+            endcase
+        end
+    end
+    assign mem_address = {WIN_BASE[31:19], addr_off + WIN_BASE[18:3]};
+
+    reg [31:0] stat_lo;
+    reg [15:0] stat_hi;
+    always @* begin
+        case (op)
+            WOP_TXP: begin
+                stat_lo = tx_produced;
+                stat_hi = {15'd0, uart_mode};
+            end
+            WOP_RXC: begin
+                stat_lo = rx_consumed;
+                stat_hi = 16'd0;
+            end
+            WOP_PCMC: begin
+                stat_lo = pcm_consumed;
+                stat_hi = 16'd0;
+            end
+            default: begin
+                stat_lo = {16'd0, pcm_underruns};
+                stat_hi = {14'd0, primed, tx_overflow};
+            end
+        endcase
+    end
+    assign mem_writedata = (op == WOP_TXD) ? {system_clocks, tx_data} : {stat_hi, active_gen, stat_lo};
 
     // Inactive host drains guest TX immediately so the guest never stalls.
     assign tx_pop = (!host_active && tx_valid) || tx_pop_bridge;
 
     // Available space / ring wrap computation for PCM bursts (max 16 beats)
-    wire [31:0] pcm_avail_32 = host_pcm_produced - pcm_fetched;
-    wire [31:0] pcm_ring_queued = host_pcm_produced - pcm_consumed;
-    wire [15:0] pcm_to_end   = PCM_RING_WORDS[15:0] - {1'b0, pcm_fetched[14:0]};
-    wire [5:0]  buf_free     = 6'd32 - buf_words;
-    wire [4:0]  pcm_avail_cap = (|pcm_avail_32[31:4]) ? 5'd16 : {1'b0, pcm_avail_32[3:0]};
-    wire [4:0]  pcm_end_cap   = (|pcm_to_end[15:4])   ? 5'd16 : {1'b0, pcm_to_end[3:0]};
-    wire [4:0]  buf_free_cap  = (|buf_free[5:4])      ? 5'd16 : {1'b0, buf_free[3:0]};
-    wire [4:0]  burst_ab      = (pcm_avail_cap < pcm_end_cap) ? pcm_avail_cap : pcm_end_cap;
-    wire [4:0]  next_burst_5  = (burst_ab < buf_free_cap)     ? burst_ab      : buf_free_cap;
-    wire [7:0]  next_burst    = {3'd0, next_burst_5};
+    wire [15:0] pcm_avail_16    = host_pcm_produced - pcm_fetched;
+    wire [15:0] pcm_ring_queued = host_pcm_produced - pcm_consumed[15:0];
+    wire [15:0] pcm_to_end      = PCM_RING_WORDS[15:0] - {1'b0, pcm_fetched[14:0]};
+    wire [5:0]  buf_free        = 6'd32 - buf_words;
+    wire [4:0]  pcm_avail_cap   = (|pcm_avail_16[15:4]) ? 5'd16 : {1'b0, pcm_avail_16[3:0]};
+    wire [4:0]  pcm_end_cap     = (|pcm_to_end[15:4])   ? 5'd16 : {1'b0, pcm_to_end[3:0]};
+    wire [4:0]  buf_free_cap    = (|buf_free[5:4])      ? 5'd16 : {1'b0, buf_free[3:0]};
+    wire [4:0]  burst_ab        = (pcm_avail_cap < pcm_end_cap) ? pcm_avail_cap : pcm_end_cap;
+    wire [4:0]  next_burst_5    = (burst_ab < buf_free_cap)     ? burst_ab      : buf_free_cap;
 
-    wire tx_ring_full = (tx_produced - host_tx_consumed) >= TX_SLOTS;
-    wire pcm_can_fetch = host_active && pcm_enable && (buf_words <= 6'd16) &&
-                         (host_pcm_produced != pcm_fetched) && (next_burst_5 != 5'd0);
-    wire rx_can_fetch  = host_active && (rx_consumed != host_rx_produced) && !rx_full;
+    wire [11:0] tx_used      = tx_produced[11:0] - host_tx_consumed;
+    wire        tx_ring_full = tx_used[11];
+    wire        pcm_can_fetch = host_active && pcm_enable && (buf_words <= 6'd16) &&
+                                (host_pcm_produced != pcm_fetched) && (next_burst_5 != 5'd0);
+    wire        rx_can_fetch  = host_active && (rx_consumed[10:0] != host_rx_produced) && !rx_full;
 
+    // Shared synchronous clear strobes so Quartus maps resets to LAB SCLR.
+    wire ctl_valid = (mem_readdata[31:0] == `FES_PC386_MPU401_MAGIC) &&
+                     (mem_readdata[47:32] != 16'd0) &&
+                     mem_readdata[49];
+    wire gen_reset = (state == S_READ_WAIT) && mem_readdatavalid && (op == ROP_CTL) &&
+                     ctl_valid && (!host_active || mem_readdata[47:32] != active_gen);
+    wire buf_flush = reset || gen_reset || !host_active || !pcm_enable;
+    wire buf_nonempty = primed || (buf_words != 6'd0) || cur_word_valid;
+
+    // Generation-reset cursors and status counters
+    always @(posedge clk) begin
+        if (reset || gen_reset) begin
+            host_tx_consumed  <= 12'd0;
+            host_rx_produced  <= 11'd0;
+            host_pcm_produced <= 16'd0;
+            tx_produced       <= 32'd0;
+            rx_consumed       <= 32'd0;
+            pcm_fetched       <= 16'd0;
+            pcm_consumed      <= 32'd0;
+            pcm_underruns     <= 16'd0;
+            pcm_pub_accum     <= 4'd0;
+            tx_overflow       <= 1'b0;
+        end else begin
+            if (!host_active || !pcm_enable) begin
+                if (buf_nonempty)
+                    pcm_fetched <= pcm_consumed[15:0];
+            end else begin
+                if (state == S_PCM_WAIT && mem_readdatavalid)
+                    pcm_fetched <= pcm_fetched + 16'd1;
+                if (audio_request && primed) begin
+                    if (!cur_word_valid) begin
+                        if (pcm_underruns != 16'hffff)
+                            pcm_underruns <= pcm_underruns + 16'd1;
+                    end else if (frame_half) begin
+                        pcm_consumed  <= pcm_consumed + 32'd1;
+                        pcm_pub_accum <= pcm_pub_accum + 4'd1;
+                    end
+                end
+            end
+
+            if (state == S_IDLE && !hold && !txp_dirty && !rxc_dirty && !pcmc_dirty &&
+                !stat_dirty && host_active && tx_valid && !tx_pop_bridge && tx_ring_full) begin
+                tx_overflow <= 1'b1;
+            end
+            if (state == S_WRITE_REQ && !mem_waitrequest && op == WOP_TXD) begin
+                tx_produced <= tx_produced + 32'd1;
+            end
+            if (state == S_READ_WAIT && mem_readdatavalid) begin
+                case (op)
+                    ROP_TXC:  if (mem_readdata[47:32] == active_gen) host_tx_consumed  <= mem_readdata[11:0];
+                    ROP_RXP:  if (mem_readdata[47:32] == active_gen) host_rx_produced  <= mem_readdata[10:0];
+                    ROP_PCMP: if (mem_readdata[47:32] == active_gen) host_pcm_produced <= mem_readdata[15:0];
+                    ROP_RXD:  rx_consumed <= rx_consumed + 32'd1;
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    // PCM smoothing buffer pointers and playback output
+    always @(posedge clk) begin
+        if (buf_flush) begin
+            buf_wptr       <= 5'd0;
+            buf_rptr       <= 5'd0;
+            buf_words      <= 6'd0;
+            cur_word_valid <= 1'b0;
+            frame_half     <= 1'b0;
+            primed         <= 1'b0;
+            midi_left      <= 16'sd0;
+            midi_right     <= 16'sd0;
+        end else begin
+            if (do_prefetch)
+                cur_word_valid <= 1'b1;
+
+            if (do_buf_write && !do_prefetch)      buf_words <= buf_words + 6'd1;
+            else if (!do_buf_write && do_prefetch) buf_words <= buf_words - 6'd1;
+            if (do_buf_write) buf_wptr <= buf_wptr + 5'd1;
+            if (do_prefetch)  buf_rptr <= buf_rptr + 5'd1;
+
+            // Unmute once host DDR watermark (64 words) and local prefetch (16 words) are ready
+            if (!primed && (pcm_ring_queued >= {7'd0, PCM_WATERMARK}) && (buf_words >= 6'd16))
+                primed <= 1'b1;
+
+            if (audio_request) begin
+                if (!primed) begin
+                    midi_left  <= 16'sd0;
+                    midi_right <= 16'sd0;
+                end else if (!cur_word_valid) begin
+                    midi_left  <= 16'sd0;
+                    midi_right <= 16'sd0;
+                    primed     <= 1'b0;
+                end else if (!frame_half) begin
+                    midi_left  <= $signed(pcm_rdata[15:0]);
+                    midi_right <= $signed(pcm_rdata[31:16]);
+                    frame_half <= 1'b1;
+                end else begin
+                    midi_left      <= $signed(pcm_rdata[47:32]);
+                    midi_right     <= $signed(pcm_rdata[63:48]);
+                    frame_half     <= 1'b0;
+                    cur_word_valid <= 1'b0;
+                end
+            end
+        end
+    end
+
+    // Host control, dirty flags, poll timer, and DDR port 2 FSM
     always @(posedge clk) begin
         rx_push       <= 1'b0;
         tx_pop_bridge <= 1'b0;
 
         if (reset) begin
-            state            <= S_IDLE;
-            read_op          <= ROP_CTL;
-            write_op         <= WOP_TXP;
-            mem_address      <= 29'd0;
-            mem_burstcount   <= 8'd1;
-            mem_read         <= 1'b0;
-            mem_write        <= 1'b0;
-            mem_writedata    <= 64'd0;
-            burst_rem        <= 5'd0;
-            poll_timer       <= 16'd0;
-            poll_due         <= 1'b0;
-            poll_step        <= 2'd0;
-
-            host_active      <= 1'b0;
-            pcm_enable       <= 1'b0;
-            active_gen       <= 16'd0;
-            host_tx_consumed <= 32'd0;
-            host_rx_produced <= 32'd0;
-            host_pcm_produced<= 32'd0;
-
-            tx_produced      <= 32'd0;
-            rx_consumed      <= 32'd0;
-            pcm_fetched      <= 32'd0;
-            pcm_consumed     <= 32'd0;
-            pcm_underruns    <= 32'd0;
-            pcm_pub_accum    <= 4'd0;
-            tx_overflow      <= 1'b0;
-            primed           <= 1'b0;
-            last_uart_mode   <= 1'b0;
-
-            txp_dirty        <= 1'b0;
-            rxc_dirty        <= 1'b0;
-            pcmc_dirty       <= 1'b0;
-            stat_dirty       <= 1'b0;
-
-            buf_wptr         <= 5'd0;
-            buf_rptr         <= 5'd0;
-            buf_words        <= 6'd0;
-            cur_word_valid   <= 1'b0;
-            frame_half       <= 1'b0;
-            rx_data          <= 8'd0;
-            midi_left        <= 16'sd0;
-            midi_right       <= 16'sd0;
+            state          <= S_IDLE;
+            op             <= ROP_CTL;
+            burst_rem      <= 5'd0;
+            poll_timer     <= '0;
+            poll_due       <= 1'b0;
+            poll_step      <= 2'd0;
+            host_active    <= 1'b0;
+            pcm_enable     <= 1'b0;
+            active_gen     <= 16'd0;
+            last_uart_mode <= 1'b0;
+            txp_dirty      <= 1'b0;
+            rxc_dirty      <= 1'b0;
+            pcmc_dirty     <= 1'b0;
+            stat_dirty     <= 1'b0;
+            rx_data        <= 8'd0;
         end else begin
             // Track uart_mode transitions for CoreTxProduced publication
             if (host_active && (uart_mode != last_uart_mode)) begin
@@ -229,158 +362,76 @@ module pc386_mpu401_bridge #(
 
             // Periodic poll timer
             if (!hold) begin
-                if (poll_timer + 16'd1 >= POLL_DIV[15:0]) begin
-                    poll_timer <= 16'd0;
+                if (poll_timer == POLL_LAST) begin
+                    poll_timer <= '0;
                     poll_due   <= 1'b1;
                 end else begin
-                    poll_timer <= poll_timer + 16'd1;
+                    poll_timer <= poll_timer + 1'b1;
                 end
             end
 
-            // PCM buffer prefetch (pc386_ram registers and holds pcm_rdata)
-            if (do_prefetch) begin
-                cur_word_valid <= 1'b1;
-            end
-
-            // Update buf_words on simultaneous write/prefetch (unless flushed below)
-            if (do_buf_write && !do_prefetch) buf_words <= buf_words + 6'd1;
-            else if (!do_buf_write && do_prefetch) buf_words <= buf_words - 6'd1;
-            if (do_buf_write) buf_wptr <= buf_wptr + 5'd1;
-            if (do_prefetch)  buf_rptr <= buf_rptr + 5'd1;
-
-            // Unmute once host DDR watermark (64 words) and local prefetch (16 words) are ready
-            if (host_active && pcm_enable && !primed &&
-                (pcm_ring_queued >= {23'd0, PCM_WATERMARK}) && (buf_words >= 6'd16)) begin
-                primed     <= 1'b1;
-                stat_dirty <= 1'b1;
-            end
-
-            // 48 kHz audio frame consumption
+            // Status dirty triggers matching PCM/buffer state transitions
             if (!host_active || !pcm_enable) begin
-                midi_left      <= 16'sd0;
-                midi_right     <= 16'sd0;
-                if (primed || buf_words != 6'd0 || cur_word_valid) begin
-                    primed         <= 1'b0;
-                    buf_wptr       <= 5'd0;
-                    buf_rptr       <= 5'd0;
-                    buf_words      <= 6'd0;
-                    cur_word_valid <= 1'b0;
-                    frame_half     <= 1'b0;
-                    pcm_fetched    <= pcm_consumed;
-                    if (host_active) stat_dirty <= 1'b1;
-                end
-            end else if (audio_request) begin
-                if (!primed) begin
-                    midi_left  <= 16'sd0;
-                    midi_right <= 16'sd0;
-                end else if (!cur_word_valid) begin
-                    midi_left     <= 16'sd0;
-                    midi_right    <= 16'sd0;
-                    pcm_underruns <= pcm_underruns + 32'd1;
-                    primed        <= 1'b0;
-                    stat_dirty    <= 1'b1;
-                end else begin
-                    if (!frame_half) begin
-                        midi_left  <= $signed(pcm_rdata[15:0]);
-                        midi_right <= $signed(pcm_rdata[31:16]);
-                        frame_half <= 1'b1;
-                    end else begin
-                        midi_left      <= $signed(pcm_rdata[47:32]);
-                        midi_right     <= $signed(pcm_rdata[63:48]);
-                        frame_half     <= 1'b0;
-                        cur_word_valid <= 1'b0;
-                        pcm_consumed   <= pcm_consumed + 32'd1;
-                        if (pcm_pub_accum == 4'd15) begin
-                            pcm_pub_accum <= 4'd0;
-                            pcmc_dirty    <= 1'b1;
-                        end else begin
-                            pcm_pub_accum <= pcm_pub_accum + 4'd1;
-                        end
-                    end
+                if (host_active && buf_nonempty)
+                    stat_dirty <= 1'b1;
+            end else begin
+                if (!primed && (pcm_ring_queued >= {7'd0, PCM_WATERMARK}) && (buf_words >= 6'd16))
+                    stat_dirty <= 1'b1;
+                if (audio_request && primed) begin
+                    if (!cur_word_valid)
+                        stat_dirty <= 1'b1;
+                    else if (frame_half && pcm_pub_accum == 4'd15)
+                        pcmc_dirty <= 1'b1;
                 end
             end
 
-            // DDR port 2 FSM
             case (state)
                 S_IDLE: begin
-                    mem_read  <= 1'b0;
-                    mem_write <= 1'b0;
                     if (!hold) begin
                         if (txp_dirty && host_active) begin
-                            txp_dirty      <= 1'b0;
-                            mem_address    <= CORE_TXP_WORD;
-                            mem_burstcount <= 8'd1;
-                            mem_writedata  <= {15'd0, uart_mode, active_gen, tx_produced};
-                            mem_write      <= 1'b1;
-                            write_op       <= WOP_TXP;
-                            state          <= S_WRITE_REQ;
+                            txp_dirty <= 1'b0;
+                            op        <= WOP_TXP;
+                            state     <= S_WRITE_REQ;
                         end else if (rxc_dirty && host_active) begin
-                            rxc_dirty      <= 1'b0;
-                            mem_address    <= CORE_RXC_WORD;
-                            mem_burstcount <= 8'd1;
-                            mem_writedata  <= {16'd0, active_gen, rx_consumed};
-                            mem_write      <= 1'b1;
-                            write_op       <= WOP_RXC;
-                            state          <= S_WRITE_REQ;
+                            rxc_dirty <= 1'b0;
+                            op        <= WOP_RXC;
+                            state     <= S_WRITE_REQ;
                         end else if (pcmc_dirty && host_active) begin
-                            pcmc_dirty     <= 1'b0;
-                            mem_address    <= CORE_PCMC_WORD;
-                            mem_burstcount <= 8'd1;
-                            mem_writedata  <= {16'd0, active_gen, pcm_consumed};
-                            mem_write      <= 1'b1;
-                            write_op       <= WOP_PCMC;
-                            state          <= S_WRITE_REQ;
+                            pcmc_dirty <= 1'b0;
+                            op         <= WOP_PCMC;
+                            state      <= S_WRITE_REQ;
                         end else if (stat_dirty && host_active) begin
-                            stat_dirty     <= 1'b0;
-                            mem_address    <= CORE_STAT_WORD;
-                            mem_burstcount <= 8'd1;
-                            mem_writedata  <= {14'd0, primed, tx_overflow, active_gen, pcm_underruns};
-                            mem_write      <= 1'b1;
-                            write_op       <= WOP_STAT;
-                            state          <= S_WRITE_REQ;
+                            stat_dirty <= 1'b0;
+                            op         <= WOP_STAT;
+                            state      <= S_WRITE_REQ;
                         end else if (host_active && tx_valid && !tx_pop_bridge) begin
                             if (tx_ring_full) begin
                                 // Drop byte so guest never wedges on a full ring.
                                 tx_pop_bridge <= 1'b1;
-                                if (!tx_overflow) begin
-                                    tx_overflow <= 1'b1;
-                                    stat_dirty  <= 1'b1;
-                                end
+                                if (!tx_overflow)
+                                    stat_dirty <= 1'b1;
                             end else begin
-                                mem_address    <= TX_RING_BASE + {18'd0, tx_produced[10:0]};
-                                mem_burstcount <= 8'd1;
-                                mem_writedata  <= {system_clocks, tx_data};
-                                mem_write      <= 1'b1;
-                                write_op       <= WOP_TXD;
-                                state          <= S_WRITE_REQ;
+                                op    <= WOP_TXD;
+                                state <= S_WRITE_REQ;
                             end
                         end else if (pcm_can_fetch) begin
-                            mem_address    <= PCM_RING_BASE + {14'd0, pcm_fetched[14:0]};
-                            mem_burstcount <= next_burst;
-                            mem_read       <= 1'b1;
-                            burst_rem      <= next_burst[4:0];
-                            state          <= S_PCM_REQ;
+                            burst_rem <= next_burst_5;
+                            state     <= S_PCM_REQ;
                         end else if (rx_can_fetch) begin
-                            mem_address    <= RX_RING_BASE + {19'd0, rx_consumed[9:0]};
-                            mem_burstcount <= 8'd1;
-                            mem_read       <= 1'b1;
-                            read_op        <= ROP_RXD;
-                            state          <= S_READ_REQ;
+                            op    <= ROP_RXD;
+                            state <= S_READ_REQ;
                         end else if (poll_due) begin
-                            poll_due       <= 1'b0;
-                            mem_burstcount <= 8'd1;
-                            mem_read       <= 1'b1;
-                            state          <= S_READ_REQ;
+                            poll_due <= 1'b0;
+                            state    <= S_READ_REQ;
                             if (!host_active) begin
-                                mem_address <= HOST_CTL_WORD;
-                                read_op     <= ROP_CTL;
-                                poll_step   <= 2'd0;
+                                op        <= ROP_CTL;
+                                poll_step <= 2'd0;
                             end else begin
                                 case (poll_step)
-                                    2'd0: begin mem_address <= HOST_CTL_WORD;  read_op <= ROP_CTL;  poll_step <= 2'd1; end
-                                    2'd1: begin mem_address <= HOST_TXC_WORD;  read_op <= ROP_TXC;  poll_step <= 2'd2; end
-                                    2'd2: begin mem_address <= HOST_RXP_WORD;  read_op <= ROP_RXP;  poll_step <= 2'd3; end
-                                    default: begin mem_address <= HOST_PCMP_WORD; read_op <= ROP_PCMP; poll_step <= 2'd0; end
+                                    2'd0: begin op <= ROP_CTL;  poll_step <= 2'd1; end
+                                    2'd1: begin op <= ROP_TXC;  poll_step <= 2'd2; end
+                                    2'd2: begin op <= ROP_RXP;  poll_step <= 2'd3; end
+                                    default: begin op <= ROP_PCMP; poll_step <= 2'd0; end
                                 endcase
                             end
                         end
@@ -389,10 +440,8 @@ module pc386_mpu401_bridge #(
 
                 S_WRITE_REQ: begin
                     if (!mem_waitrequest) begin
-                        mem_write <= 1'b0;
-                        if (write_op == WOP_TXD) begin
+                        if (op == WOP_TXD) begin
                             tx_pop_bridge <= 1'b1;
-                            tx_produced   <= tx_produced + 32'd1;
                             txp_dirty     <= 1'b1;
                         end
                         state <= S_IDLE;
@@ -400,87 +449,46 @@ module pc386_mpu401_bridge #(
                 end
 
                 S_READ_REQ: begin
-                    if (!mem_waitrequest) begin
-                        mem_read <= 1'b0;
-                        state    <= S_READ_WAIT;
-                    end
+                    if (!mem_waitrequest)
+                        state <= S_READ_WAIT;
                 end
 
                 S_READ_WAIT: begin
                     if (mem_readdatavalid) begin
-                        case (read_op)
-                            ROP_CTL: begin
-                                if (mem_readdata[31:0] == `FES_PC386_MPU401_MAGIC &&
-                                    mem_readdata[47:32] != 16'd0 &&
-                                    mem_readdata[49]) begin
-                                    if (!host_active || mem_readdata[47:32] != active_gen) begin
-                                        // New host generation: reset all ring cursors & buffer.
-                                        host_active       <= 1'b1;
-                                        active_gen        <= mem_readdata[47:32];
-                                        pcm_enable        <= mem_readdata[48];
-                                        host_tx_consumed  <= 32'd0;
-                                        host_rx_produced  <= 32'd0;
-                                        host_pcm_produced <= 32'd0;
-                                        tx_produced       <= 32'd0;
-                                        rx_consumed       <= 32'd0;
-                                        pcm_fetched       <= 32'd0;
-                                        pcm_consumed      <= 32'd0;
-                                        pcm_underruns     <= 32'd0;
-                                        pcm_pub_accum     <= 4'd0;
-                                        tx_overflow       <= 1'b0;
-                                        primed            <= 1'b0;
-                                        last_uart_mode    <= uart_mode;
-                                        buf_wptr          <= 5'd0;
-                                        buf_rptr          <= 5'd0;
-                                        buf_words         <= 6'd0;
-                                        cur_word_valid    <= 1'b0;
-                                        frame_half        <= 1'b0;
-                                        txp_dirty         <= 1'b1;
-                                        rxc_dirty         <= 1'b1;
-                                        pcmc_dirty        <= 1'b1;
-                                        stat_dirty        <= 1'b1;
-                                    end else begin
-                                        pcm_enable <= mem_readdata[48];
-                                    end
+                        if (op == ROP_CTL) begin
+                            if (ctl_valid) begin
+                                if (!host_active || mem_readdata[47:32] != active_gen) begin
+                                    host_active    <= 1'b1;
+                                    active_gen     <= mem_readdata[47:32];
+                                    pcm_enable     <= mem_readdata[48];
+                                    last_uart_mode <= uart_mode;
+                                    txp_dirty      <= 1'b1;
+                                    rxc_dirty      <= 1'b1;
+                                    pcmc_dirty     <= 1'b1;
+                                    stat_dirty     <= 1'b1;
                                 end else begin
-                                    host_active <= 1'b0;
-                                    pcm_enable  <= 1'b0;
+                                    pcm_enable <= mem_readdata[48];
                                 end
+                            end else begin
+                                host_active <= 1'b0;
+                                pcm_enable  <= 1'b0;
                             end
-                            ROP_TXC: begin
-                                if (mem_readdata[47:32] == active_gen)
-                                    host_tx_consumed <= mem_readdata[31:0];
-                            end
-                            ROP_RXP: begin
-                                if (mem_readdata[47:32] == active_gen)
-                                    host_rx_produced <= mem_readdata[31:0];
-                            end
-                            ROP_PCMP: begin
-                                if (mem_readdata[47:32] == active_gen)
-                                    host_pcm_produced <= mem_readdata[31:0];
-                            end
-                            ROP_RXD: begin
-                                rx_data     <= mem_readdata[7:0];
-                                rx_push     <= 1'b1;
-                                rx_consumed <= rx_consumed + 32'd1;
-                                rxc_dirty   <= 1'b1;
-                            end
-                            default: ;
-                        endcase
+                        end else if (op == ROP_RXD) begin
+                            rx_data   <= mem_readdata[7:0];
+                            rx_push   <= 1'b1;
+                            rxc_dirty <= 1'b1;
+                        end
                         state <= S_IDLE;
                     end
                 end
 
                 S_PCM_REQ: begin
-                    if (!mem_waitrequest) begin
-                        mem_read <= 1'b0;
-                        state    <= S_PCM_WAIT;
-                    end
+                    if (!mem_waitrequest)
+                        state <= S_PCM_WAIT;
                 end
 
                 S_PCM_WAIT: begin
                     if (mem_readdatavalid) begin
-                        pcm_fetched <= pcm_fetched + 32'd1;
                         if (burst_rem == 5'd1) begin
                             burst_rem <= 5'd0;
                             state     <= S_IDLE;
@@ -494,6 +502,4 @@ module pc386_mpu401_bridge #(
             endcase
         end
     end
-
-    // All signals consumed; keep module tidy under Verilator lint.
 endmodule
