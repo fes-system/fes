@@ -40,6 +40,7 @@ SHELL_FILES = (
 def source_roots() -> set[str]:
     return {
         "boards/de25nano/pcxt/derive.py",
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/fes_pcxt_firmware.v",
@@ -145,7 +146,6 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_pcxt_firmware.v",
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
-        common_root / "rtl/fes_hps_ddr_guard.v",
     )
     slot_v = (
         SHELL_RTL / "pcxt_pr_window_memory.v",
@@ -163,9 +163,15 @@ def stage_sources(project: Path, output: Path) -> str:
     ):
         shutil.copyfile(rel, dst / rel.name)
 
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_root / "rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_pcxt',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
         *(Path(p).name for p in common_sv),
@@ -173,7 +179,7 @@ def stage_sources(project: Path, output: Path) -> str:
         *(p.name for p in pr_shared_sv),
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_pcxt/{sv}')
-    for v in (*shared_v, *slot_v):
+    for v in (*shared_v, dst / "fes_hps_ddr_guard.v", *slot_v):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pcxt/{v.name}')
     qsf_lines.append('set_instance_assignment -name MAX_FANOUT 256 -to slot_inst|machine_reset')
     qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to slot_inst|machine|cpu|cpu|u_biu_core')

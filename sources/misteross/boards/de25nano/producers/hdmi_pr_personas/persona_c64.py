@@ -39,6 +39,7 @@ SHELL_FILES = (
 def source_roots() -> set[str]:
     return {
         "boards/de25nano/c64/derive.py",
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
@@ -79,11 +80,15 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "c64_d64_medium.sv").write_bytes(derived_medium)
     derived_vic, _ = c64_derive.retarget_vic((c64_rtl / "c64_vic.v").read_bytes())
     (dst / "c64_vic.v").write_bytes(derived_vic)
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
         BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
         cpu_dir / "cpu6502.v",
         cpu_dir / "cpu6502_alu.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
@@ -121,6 +126,7 @@ def stage_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_c64',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|machine|sid"',
     ]
     for sv in (

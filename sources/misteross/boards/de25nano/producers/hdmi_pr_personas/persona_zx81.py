@@ -39,6 +39,7 @@ def source_roots() -> set[str]:
     roots.update(("boards/de25nano/zx81", "boards/de25nano/zx81-hps", "cores/fes-zx81/openrom"))
     roots.update(_common.repo_rel(path) for path in zx81_firmware.INPUTS)
     roots.update((
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_zx81_min_core.v",
         "boards/de25nano/shared-rtl/fes_zx81_raw_capture.v",
         "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
@@ -66,7 +67,6 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_zx81_raw_capture.v",
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/zx81_machine.sv",
         BOARD / "shared-rtl/zx81_machine_clock.v",
@@ -82,6 +82,11 @@ def stage_sources(project: Path, output: Path) -> str:
     ):
         shutil.copyfile(rel, dst / rel.name)
 
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
     shutil.copyfile(BOARD / "zx81-hps/tape_store.v", dst / "zx81_tape_store.v")
     dpram_derived, _ = zx81_bld.retarget_ram((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_dpram.v").read_bytes())
     (dst / "zx81_dpram.v").write_bytes(dpram_derived)
@@ -91,6 +96,7 @@ def stage_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name SEARCH_PATH fes_zx81',
         'set_global_assignment -name MIF_FILE fes_zx81/zx8x.mif',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')

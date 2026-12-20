@@ -628,6 +628,7 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                         f'-I{pcxt_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_pcxt',
                         *rtl_files,
                     ],
@@ -647,9 +648,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -711,6 +713,7 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{c64_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_c64',
                         *(str(c64_dir / name) for name in (
                             'cpu6502.v', 'cpu6502_alu.v',
@@ -744,9 +747,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -815,9 +819,10 @@ class ProducerUnitTests(unittest.TestCase):
                     [
                         'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ', '-Wno-SYNCASYNCNET',
                         f'-I{spec_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_spectrum',
                         *(str(spec_dir / name) for name in (
                             'fes_z80_alu.sv', 'fes_z80_engine.sv', 'fes_z80_bus.sv', 'fes_z80_nmos.sv',
@@ -862,6 +867,7 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                         f'-I{pcxt_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_pcxt',
                         *rtl_files,
                     ],
@@ -881,9 +887,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -945,6 +952,7 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{c64_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_c64',
                         *(str(c64_dir / name) for name in (
                             'cpu6502.v', 'cpu6502_alu.v',
@@ -978,9 +986,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -1975,8 +1984,9 @@ int main(int argc, char** argv) {
                 [
                     'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ', '-Wno-SYNCASYNCNET',
                     f'-I{spec_dir}',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_spectrum',
                     '--Mdir', str(work / 'obj-spectrum'),
                     *(str(spec_dir / name) for name in (
@@ -2277,6 +2287,7 @@ int main(int argc, char** argv) {
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                     f'-I{c64_dir}',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_c64',
                     '--Mdir', str(work / 'obj-c64'),
                     *(str(c64_dir / name) for name in (
@@ -2729,10 +2740,11 @@ int main(int argc, char** argv) {
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                    '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                    '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                     '--x-initial', 'unique', '--x-assign', 'unique',
                     f'-I{st_dir}',
                     '-DQUARTUS=1',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                     '--Mdir', str(work / 'obj-atari-st'),
                     *(str(st_dir / name) for name in (
@@ -3570,6 +3582,132 @@ int main(int argc, char** argv) {{
                     )
                     self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
                     self.assertIn(f'PASS {pid}_pr_slot', res.stdout)
+
+    def test_capture_window_guard_resets_under_pr_uninitialized_flops(self):
+        import importlib.util
+        import re
+        from boards.de25nano.pc386 import derive as pc386_derive
+
+        def load_py(path: Path, name: str):
+            spec = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec)
+            assert spec.loader is not None
+            spec.loader.exec_module(module)
+            return module
+
+        persona_paths = {
+            'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
+            'spectrum': MISTEROSS / 'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py',
+            'c64': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_c64.py',
+            'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
+            'atari_st': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_atari_st.py',
+        }
+        for pid, ppath in persona_paths.items():
+            mod = load_py(ppath, f'pr_guard_test_{pid}')
+            self.assertIn('boards/de25nano/pc386/derive.py', mod.source_roots(), pid)
+            with tempfile.TemporaryDirectory() as temp:
+                work = Path(temp)
+                qsf = mod.stage_sources(work, work / 'out')
+                self.assertIn(
+                    'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
+                    qsf,
+                    pid,
+                )
+                staged_guards = list(work.rglob('fes_hps_ddr_guard.v'))
+                self.assertEqual(len(staged_guards), 1, f'{pid}: {staged_guards}')
+                self.assertIn(
+                    'input  wire                reset, hold,',
+                    staged_guards[0].read_text(encoding='utf-8'),
+                    pid,
+                )
+
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            guard_derived, _ = pc386_derive.retarget_window_guard(
+                (MISTEROSS / 'cores/fes-common/rtl/fes_hps_ddr_guard.v').read_bytes()
+            )
+            guard_txt = guard_derived.decode('utf-8')
+            guard_noinit = re.sub(r'(reg\s+(?:\[[^\]]+\]\s+)?\w+)\s*=\s*[^;]+;', r'\1;', guard_txt)
+            guard_noinit = re.sub(r'initial\s+begin.*?end', '', guard_noinit, flags=re.S)
+            (work / 'fes_hps_ddr_guard.v').write_text(guard_noinit, encoding='utf-8')
+
+            cap_txt = (MISTEROSS / 'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v').read_text(encoding='utf-8')
+            cap_noinit = re.sub(r'(reg\s+(?:\[[^\]]+\]\s+)?\w+)\s*=\s*[^;]+;', r'\1;', cap_txt)
+            (work / 'fes_de25_hps_window_capture.v').write_text(cap_noinit, encoding='utf-8')
+
+            tb_path = work / 'tb.cpp'
+            tb_path.write_text(
+                r'''
+#include "Vfes_de25_hps_window_capture.h"
+#include "verilated.h"
+#include <cstdio>
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* t = new Vfes_de25_hps_window_capture;
+    auto tick = [&]() {
+        t->p0_clk = 0; t->eval();
+        t->p0_clk = 1; t->eval();
+    };
+    t->reset_n = 0; t->hold = 1; t->grant_valid = 0; t->grant_base = 0; t->fault_clear = 1;
+    t->p0_address = 0x000A0000; t->p0_burstcount = 1; t->p0_write = 0; t->p0_byteenable = 0xffff;
+    t->win_waitrequest = 0; t->win_writeresponsevalid = 0;
+    for (int i = 0; i < 10; ++i) tick();
+    t->reset_n = 1; t->grant_valid = 1; t->fault_clear = 0; t->hold = 0;
+    for (int i = 0; i < 20; ++i) tick();
+    if (t->p0_reset != 0 || t->p0_waitrequest != 0 || t->p0_drained != 1 ||
+        t->fault_port != 0 || t->fault_no_grant != 0 || t->fault_outside != 0 || t->window_idle != 1) {
+        std::fprintf(stderr, "FAIL pre: reset=%d wq=%d drained=%d fault=%d ng=%d out=%d idle=%d\n",
+                     t->p0_reset, t->p0_waitrequest, t->p0_drained,
+                     t->fault_port, t->fault_no_grant, t->fault_outside, t->window_idle);
+        return 1;
+    }
+    t->p0_write = 1;
+    int accepted = 0, win_writes = 0;
+    for (int i = 0; i < 100; ++i) {
+        tick();
+        if (t->p0_write && !t->p0_waitrequest) accepted++;
+        if (t->win_write && !t->win_waitrequest) { win_writes++; t->win_writeresponsevalid = 1; }
+        else { t->win_writeresponsevalid = 0; }
+    }
+    if (accepted != 100 || win_writes != 100 || t->fault_port != 0 || t->p0_waitrequest != 0) {
+        std::fprintf(stderr, "FAIL post: accepted=%d win_writes=%d wq=%d fault=%d\n",
+                     accepted, win_writes, t->p0_waitrequest, t->fault_port);
+        return 1;
+    }
+    std::printf("PASS pr_guard_reset accepted=%d win_writes=%d\n", accepted, win_writes);
+    return 0;
+}
+''',
+                encoding='utf-8',
+            )
+            build = subprocess.run(
+                [
+                    'verilator', '--cc', '--exe', '--build', '-j', '4',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
+                    '--x-initial', 'unique', '--x-assign', 'unique',
+                    '-Wno-WIDTH', '-Wno-UNUSED',
+                    '--top-module', 'fes_de25_hps_window_capture',
+                    '--Mdir', str(work / 'obj'),
+                    str(tb_path),
+                    str(work / 'fes_de25_hps_window_capture.v'),
+                    str(work / 'fes_hps_ddr_guard.v'),
+                ],
+                cwd=work,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(build.returncode, 0, msg=build.stdout + build.stderr)
+            for seed in (0, 1, 2):
+                res = subprocess.run(
+                    [str(work / 'obj' / 'Vfes_de25_hps_window_capture'), f'+verilator+rand+reset+{seed}'],
+                    cwd=work,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=f'seed={seed}: {res.stdout}{res.stderr}')
+                self.assertIn('PASS pr_guard_reset accepted=100 win_writes=100', res.stdout)
 
 
 if __name__ == '__main__':

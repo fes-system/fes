@@ -47,19 +47,20 @@ COMMON_FILES = (
     "vendor/kf8259/KF8259_Control_Logic.sv", "vendor/kf8259/KF8259_In_Service.sv",
     "vendor/kf8259/KF8259_Interrupt_Request.sv", "vendor/kf8259/KF8259_Priority_Resolver.sv",
     "vendor/kf8253/KF8253.sv", "vendor/kf8253/KF8253_Control_Logic.sv", "vendor/kf8253/KF8253_Counter.sv",
-    "rtl/fes_dma8237.sv", "rtl/fes_hps_ddr_guard.v",
+    "rtl/fes_dma8237.sv",
 )
 
 
-def load_derive():
-    spec = importlib.util.spec_from_file_location("pcxt_derive", BOARD / "pcxt/derive.py")
+def load_derive(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def main():
-    derive = load_derive()
+    derive = load_derive(BOARD / "pcxt/derive.py", "pcxt_derive")
+    pc386_derive = load_derive(BOARD / "pc386/derive.py", "pc386_derive")
     rom_files = derive.control_rom((CORE / "vendor/mcl86/mcl86_ucode.mem").read_bytes())
 
     parent = ROOT / "build/sim/de25-hdmi-pr-pcxt"
@@ -68,6 +69,10 @@ def main():
     try:
         for name, data in rom_files.items():
             (work / name).write_bytes(data)
+        guard_derived, _ = pc386_derive.retarget_window_guard(
+            (COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes()
+        )
+        (work / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
         sources = [
             SHELL / "persona_pcxt_wrapper.v",
@@ -78,6 +83,7 @@ def main():
             SHARED / "fes_pcxt_firmware.v",
             SHARED / "fes_de25_raw_capture_dyn.v",
             SHARED / "fes_de25_hps_window_capture.v",
+            work / "fes_hps_ddr_guard.v",
             *(CORE / path for path in MACHINE_FILES),
             *(COMMON / path for path in COMMON_FILES),
         ]
@@ -101,6 +107,7 @@ def main():
         subprocess.run(
             ["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall",
              *["-Wno-" + w for w in (*WAIVERS, *extra)],
+             "-DFES_HPS_DDR_GUARD_RESET=1",
              "--top-module", "hdmi_pr_realcore_slot_pcxt",
              "--Mdir", str(work),
              *["-I" + str(p) for p in includes],

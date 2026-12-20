@@ -40,6 +40,7 @@ SHELL_FILES = (
 def source_roots() -> set[str]:
     return {
         "boards/de25nano/atari-st/derive.py",
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/fes_st_rom_sdram.v",
@@ -101,6 +102,11 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "fx68k.sv").write_bytes(cpu_derived)
     low_derived, _ = st_derive.retarget_native_low_stream((st_rtl / "st_native_low_video.sv").read_bytes())
     (dst / "st_native_low_video.sv").write_bytes(low_derived)
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     # Quartus reads 68000 microcode/nanocode ROM images by bare filename during elaboration.
     for mem_name in ("microrom.mem", "nanorom.mem"):
@@ -125,7 +131,6 @@ def stage_sources(project: Path, output: Path) -> str:
         st_rtl / "st_media_writer.sv",
         st_rtl / "st_media_port.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
         BOARD / "shared-rtl/fes_st_rom_sdram.v",
@@ -143,6 +148,7 @@ def stage_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_atari_st',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name MAX_FANOUT 256 -to "slot_inst|machine_reset"',
         'set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to "slot_inst|system|machine|cpu|cpu|excUnit|alu|row[*]"',
     ]
