@@ -82,6 +82,7 @@ struct Env {
     uint32_t got_a_rresp = 0;
 
     void clear_inputs() {
+        dut.a_hold_b = 0;
         dut.a_win_address = 0;
         dut.a_win_burstcount = 1;
         dut.a_win_read = 0;
@@ -414,6 +415,39 @@ int main(int argc, char** argv) {
     if (!env.wresp_q.empty()) die("responses did not drain in A_PRIORITY Test 3", env.cycle);
     if (env.got_a_wresp != env.seen_a_writes) die("A write response mismatch in A_PRIORITY Test 3", env.cycle);
     if (env.got_b_wresp != env.seen_b_bursts) die("B write response mismatch in A_PRIORITY Test 3", env.cycle);
+
+    // Test 4 (a_hold_b): blocks new Port B bursts when !b_active, even with Port A idle,
+    // while allowing an already-started multi-beat Port B burst to finish uninterrupted.
+    uint32_t hold_b_start = env.seen_b_bursts;
+    env.dut.a_win_read = 0;
+    env.dut.a_win_write = 0;
+    env.dut.a_hold_b = 1;
+    env.dut.b_win_write = 1;
+    env.dut.b_win_burstcount = 4;
+    env.dut.b_win_address = 0x00C00000u;
+    env.dut.b_win_byteenable = 0xFFFFu;
+    for (int i = 0; i < 8; ++i) {
+        env.step(0, 1, 2);
+    }
+    if (env.seen_b_bursts != hold_b_start) die("a_hold_b failed to block new Port B burst", env.cycle);
+    // Drop a_hold_b to start a 4-beat burst, then re-assert a_hold_b mid-burst.
+    env.dut.a_hold_b = 0;
+    env.step(0, 1, 2); // Beat 1 accepted, b_burst_rem = 3
+    if (env.seen_b_bursts != hold_b_start + 1) die("Port B burst failed to start once a_hold_b cleared", env.cycle);
+    env.dut.a_hold_b = 1;
+    for (int beat = 1; beat < 4; ++beat) {
+        env.step(0, 1, 2);
+    }
+    // Now burst is complete and a_hold_b is still 1: no second burst may start.
+    for (int i = 0; i < 4; ++i) {
+        env.step(0, 1, 2);
+    }
+    if (env.seen_b_bursts != hold_b_start + 1) die("a_hold_b failed to block subsequent Port B burst", env.cycle);
+    env.dut.a_hold_b = 0;
+    env.dut.b_win_write = 0;
+    for (int i = 0; i < 20 && !env.wresp_q.empty(); ++i) env.step(0, 1, 1);
+    if (!env.wresp_q.empty()) die("responses did not drain in a_hold_b Test 4", env.cycle);
+    if (env.got_b_wresp != env.seen_b_bursts) die("B write response mismatch in a_hold_b Test 4", env.cycle);
 #else
     // Test 3: Fairness — continuous 1-beat A writes and B writes must alternate cleanly.
     uint32_t fair_a = env.seen_a_writes;

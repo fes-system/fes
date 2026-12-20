@@ -19,6 +19,7 @@ module fes_pr_window_capture_arbiter #(
     input  wire         reset,
 
     // Port A: Machine RAM/ROM/media client (read/write, single-beat)
+    input  wire         a_hold_b,
     input  wire [27:0]  a_win_address,
     input  wire [7:0]   a_win_burstcount,
     input  wire         a_win_read,
@@ -67,7 +68,7 @@ module fes_pr_window_capture_arbiter #(
     wire a_req  = a_win_read || a_win_write;
     wire a_elig = a_req && !(a_win_write && wresp_full);
     wire b_active = (b_burst_rem != 8'd0);
-    wire b_elig = b_active || (b_win_write && !wresp_full);
+    wire b_elig = b_active || (b_win_write && !wresp_full && !a_hold_b);
 
     wire sel_b = b_active ? 1'b1 :
                  (a_elig && b_elig) ? (A_PRIORITY ? 1'b0 : ~last_grant) :

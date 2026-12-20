@@ -83,6 +83,21 @@ def retarget_atari_st_io_100mhz(source: bytes) -> bytes:
     return source.replace(before, after)
 
 
+def retarget_atari_st_machine_hps_ddr(source: bytes) -> bytes:
+    """Suppress the 8 us bus timeout on valid ST RAM/ROM backed by shared HPS DDR."""
+    before = (
+        b"                    end else if (phi1 || phi2)\n"
+        b"                        timeout_halves <= timeout_halves + 1'b1;\n"
+    )
+    after = (
+        b"                    end else if ((phi1 || phi2) && target != RAM && target != ROM)\n"
+        b"                        timeout_halves <= timeout_halves + 1'b1;\n"
+    )
+    if source.count(before) != 1:
+        raise ValueError("st_machine HPS DDR bus timeout retarget contract changed")
+    return source.replace(before, after)
+
+
 def stage_sources(project: Path, output: Path) -> str:
     """Stage derived Atari 520ST RTL (100 MHz machine + HPS DDR window + raw FV56 capture) into project/fes_atari_st/."""
     del output
@@ -95,7 +110,7 @@ def stage_sources(project: Path, output: Path) -> str:
     sys_derived, _ = st_derive.retarget_system((st_rtl / "st_system.sv").read_bytes())
     (dst / "st_system.sv").write_bytes(retarget_atari_st_system_100mhz(sys_derived))
     mach_derived, _ = st_derive.retarget_machine((st_rtl / "st_machine.sv").read_bytes())
-    (dst / "st_machine.sv").write_bytes(mach_derived)
+    (dst / "st_machine.sv").write_bytes(retarget_atari_st_machine_hps_ddr(mach_derived))
     io_derived, _ = st_derive.retarget_io((st_rtl / "st_io.sv").read_bytes())
     (dst / "st_io.sv").write_bytes(retarget_atari_st_io_100mhz(io_derived))
     cpu_derived, _ = st_derive.retarget_cpu((fx_dir / "fx68k.sv").read_bytes())

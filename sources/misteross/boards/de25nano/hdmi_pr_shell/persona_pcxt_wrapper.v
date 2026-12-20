@@ -687,7 +687,7 @@ module hdmi_pr_realcore_slot_pcxt (
     wire [2:0]   cap_fault_port;
     wire         cap_fault_no_grant, cap_fault_outside, cap_window_idle;
 
-    fes_de25_hps_window_capture #(.MAX_OUTSTANDING_WRITES(1)) cap_window (
+    fes_de25_hps_window_capture cap_window (
         .reset_n(!reset_q),
         .hold(video_hold_src),
         .grant_valid(grant_q),
@@ -716,9 +716,10 @@ module hdmi_pr_realcore_slot_pcxt (
         .window_idle(cap_window_idle)
     );
 
-    fes_pr_window_capture_arbiter #(.A_PRIORITY(1'b1)) win_arbiter (
+    fes_pr_window_capture_arbiter win_arbiter (
         .clk(clk),
         .reset(reset_q),
+        .a_hold_b(1'b0),
         .a_win_address(mem_win_address),
         .a_win_burstcount(mem_win_burstcount),
         .a_win_read(mem_win_read),
