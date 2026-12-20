@@ -359,6 +359,7 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_pcxt_package.py', ['pcxt']),
                             ('pc386/derive.py', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
+                            ('producers/build_cdi_package.py', ['cdi']),
                             ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
                             ('machine/board.py', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
                             ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),

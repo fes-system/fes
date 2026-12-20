@@ -229,6 +229,7 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
+                 'fes.cdi': ('computer', 'boards/de25nano/producers/build_cdi_package.py'),
                  }.get(params['core_id'])
     if mister_port(params):
         selection = ('computer', MISTER_PORT_RECIPE)

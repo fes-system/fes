@@ -15,8 +15,14 @@ as the [Atari ST](../atari-st/README.md) has it. It provides:
 - the CD drive, `fes.media.atapi-cd` with no ATA disk: unit 3 is pc386's
   ATAPI unit, and the player reads the runtime's CD service through HPS DDR.
 
-It has a simulated component and a Quartus project on the shared builder. It
-has no producer or recipe yet. It has never run on a kit.
+It has a simulated component and a package producer,
+`../producers/build_cdi_package.py`, on the shared machine producer. It has no
+recipe in the release catalog and has never run on a kit. The package declares
+fes.computer 1.1: the shell's video, audio and session display (no keyboard
+and no gamepad ports, which the mailbox does not report), HPS DDR, the CD
+drive and the window. Identity requires the mailbox to report exactly these
+capabilities (low word `0x3009`, high word `0x0200`). The sim and the
+producer's tests both check that.
 
 ## What is here
 
@@ -65,9 +71,13 @@ Mutations it catches:
 
 - **No pointers.** Both pointers are held off the picture.
   `fes.pointer.absolute` is the next step.
-- **The runtime will not start the CD service yet.** It does so only for a
-  package that declares `fes.media.atapi-cd` required, at ABI 1.1, and this
-  lane has no producer. The bench drives the service directly.
+- **The CD service has not been started by the runtime.** The package
+  declares `fes.media.atapi-cd` required at ABI 1.1, which is what the
+  runtime starts it for, but no package has been loaded. The bench drives
+  the service directly.
+- **The standalone `make build` stops before the fit.** The shared machine
+  builder asks for the timed reset profile, which only a build with a package
+  identity may use. Build through the producer instead.
 - **The window and the CD unit have not been through Quartus.** The SDC's
   window-control entries are pc386's; every port is on `machine_clk`, so
   the window adds no crossing.

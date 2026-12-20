@@ -692,6 +692,8 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
+            if name == 'build_cdi_package.py':
+                return ('cdi',), 'DE25 CD-i package producer'
             if name == 'build_hdmi_pr_shell_package.py':
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
