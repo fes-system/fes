@@ -28,13 +28,14 @@ For each model:
   the model generates. The shared FIFO reset derivation checks it.
 
 A sweep model ("sweep" present) measures the read window on the kit instead
-of sampling at one fixed point (sweep_control.v): its capture clock starts in
-phase with the machine clock (capture_ps 0, no read_sample_ps) and moves at
-run time through the PLL's HVIO reconfiguration bus, which its IP enables
-(gui_en_hvio_reconf) and the board top wires to the tester (pll_outputs). Its
-"sweep" holds phase_steps, the phase steps per clock (8 per VCO period: 8 x
-the capture output's C counter), and clock_min and clock_max, the whole clocks
-after a READ that the sample may start in. parent_sha256 is None until the
+of sampling at one fixed point (sweep_control.v): its capture clock, output 2
+of the machine PLL, starts in phase with the machine clock (capture_ps 0, no
+read_sample_ps) and moves at run time by whole VCO periods, live, through the
+PLL's HVIO reconfiguration bus (capture_step.v), which its IP enables
+(gui_en_hvio_reconf) and the board top wires to the tester on the capture
+clock (pll_outputs). Its "sweep" holds phase_steps, the phase steps per clock
+(one per VCO period: the capture output's C counter), and clock_min and
+clock_max, the whole clocks after a READ that the sample may start in. parent_sha256 is None until the
 model's parent is generated and reviewed; the board flow refuses such a model.
 
 ramtest_managed/build.py, scanout/audio_reference.py and
@@ -50,11 +51,12 @@ PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 # Stage A's parent with the SDRAM conduit's cap_clk input added. No model's clock names a module in it.
 PARENT_SHA256 = "ef1886576985f104450e36691e2616c441761fe3bea01489f7423ba760fa62ab"
 
-# A sweep model's capture clock comes from a second instance of its PLL
-# (machine/board.py, fes_capture_pll), which also takes the HVIO
-# reconfiguration bus: the machine PLL leaves output 2 open and its bus idle.
-SWEEP_PLL_OUTPUTS = (".outclk_2(), .core_avl_clk(machine_clk), .core_avl_address(9'd0), .core_avl_read(1'b0),"
-                     " .core_avl_readdata(), .core_avl_write(1'b0), .core_avl_writedata(8'd0),")
+# A sweep model's capture clock is the machine PLL's output 2, which also
+# clocks the PLL's HVIO reconfiguration bus that moves it (machine/board.py).
+SWEEP_PLL_OUTPUTS = (".outclk_2(machine_sdram_cap_clk), .core_avl_clk(machine_sdram_cap_clk),"
+                     " .core_avl_address(capture_pll_avl_address), .core_avl_read(capture_pll_avl_read),"
+                     " .core_avl_readdata(capture_pll_avl_readdata), .core_avl_write(capture_pll_avl_write),"
+                     " .core_avl_writedata(capture_pll_avl_writedata),")
 
 
 def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):
@@ -98,14 +100,13 @@ MODEL_CLOCKS = {
     # 30; the two models share one IP), and 112 and 126 MHz at CAS 3, which
     # measure how far the read path closes for MiSTer ports (Archie runs its
     # SDRAM at 126 MHz CAS 3): VCO 2800 and 3150 MHz with N 1, as the 100 MHz
-    # IP has (an N 5 VCO raised the cross-PLL clock uncertainty from 0.06 to
-    # about 1.6 ns), output 2's C counter 25.
-    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
+    # IP has, output 2's C counter 25.
+    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 30, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
-    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
+    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 30, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
-    "sweep112c3": sweep_model(112000000, "112.0", 8928, 3, 200, "12.280702", "sweep112",
+    "sweep112c3": sweep_model(112000000, "112.0", 8928, 3, 25, "12.280702", "sweep112",
                               "e42ed998a636829b3ad2fa5be34a47e3ce8b5b57d83fe35c12cd21e0e0015bd2"),
-    "sweep126c3": sweep_model(126000000, "126.0", 7936, 3, 200, "12.304688", "sweep126",
+    "sweep126c3": sweep_model(126000000, "126.0", 7936, 3, 25, "12.304688", "sweep126",
                               "a84136db5c9814ce1b1e01328d829b2f8054feff8338262c911b90f9c5414039"),
 }

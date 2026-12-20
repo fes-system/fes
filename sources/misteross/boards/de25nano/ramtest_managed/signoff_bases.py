@@ -18,7 +18,7 @@ SOURCES = {
         '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
         '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
-    'boards/de25nano/ramtest_managed/build.py': 'bdecb05ab4228a289e455949a163f29e7c5a44cb7020c535d3a44178756fb22b',
+    'boards/de25nano/ramtest_managed/build.py': '503d12dae58e2814267bfbe4ced42c0c4605a719688b0a2ca6b45bb03c6bc0d5',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -57,20 +57,20 @@ MIN_SCANOUT_FRAME_STATUS = (
     'net, data, skew and max delay to 9.500 ns.')
 
 SWEEP_PHY = E + re.escape('sdram|sweep.phy|')
-CAPTURE = 'fes_capture_pll|machine_pll_outclk2'
+CAPTURE = 'fes_machine_pll|machine_pll_outclk2'
 MACHINE = 'fes_machine_pll|machine_pll_outclk0'
 SWEEP_SDC = ('source [file join [file dirname [info script]] ramtest-sdram.sdc]',)
 SWEEP_READ_INPUTS = ('Sweep models only (owner\'s decision, 2026-12-19): the DQ pins into the read-capture '
                      'registers are not timed (set_false_path -from $sdram_data -to $sdram_capture in '
                      'ramtest-sdram.sdc), because where the word can be sampled is what the sweep measures on '
-                     'the kit at every capture phase. The capture clock comes from fes_capture_pll, so the tool '
-                     'sees it as unrelated to DRAM_CLK.')
+                     'the kit at every capture phase. The capture clock, the machine PLL\'s output 2, moves '
+                     'against DRAM_CLK at run time.')
 SWEEP_HANDOFF = ('Sweep models only (owner\'s decision, 2026-12-20): fes_sdram_de25_sweep hands each captured '
                  'word to the machine clock at a rising edge (rise_q) or a falling edge then a rising edge '
                  '(fall_q), chosen from the phase so it lands half a clock to a whole clock after the capture '
                  'edge, and the word holds for a whole clock. ramtest-sdram.sdc holds every handoff path to '
                  'set_max_delay of half a clock and set_min_delay 0, which then hold at every phase. Both '
-                 'clocks come from CLOCK1_50 through two PLLs, which the tool sees as unrelated.')
+                 'clocks are outputs of the machine PLL, the capture clock moved at run time.')
 
 HELD_SDC = ('    set_max_skew 10.000 -from $launches -to $captures',
             '    set_max_delay 10.000 -from $launches -to $captures')
@@ -122,12 +122,11 @@ BASES = (
      'match': {0: nodes(SWEEP_PHY + r'dq_capture\[\d+\]'), 1: nodes(SWEEP_PHY + r'rise_q\[\d+\]'),
                2: re.escape(CAPTURE), 3: re.escape(MACHINE)}},
     {'rule': 'CDC-50002', 'name': 'sweep-capture-lock', 'count': 1, 'minimum': 0, 'sdc': SWEEP_SDC,
-     'qualifier': ('Sweep models only: fes_capture_pll\'s lock, a level, enters fes_de25_capture_pll_phase '
-                   'through a two-stage machine-clock synchroniser (lock_sync); ramtest-sdram.sdc cuts the '
-                   'first stage\'s D pin alone. The phase setter acts on the lock only after both stages, and '
-                   'times out if it does not return.'),
-     'match': {0: re.escape('fes_capture_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg'),
-               1: nodes(E + re.escape('capture_phase|lock_sync[0]')), 3: re.escape(MACHINE)}},
+     'qualifier': ('Sweep models only: the machine PLL\'s lock, a level, enters fes_de25_capture_step '
+                   'through a two-stage capture-clock synchroniser (lock_sync); ramtest-sdram.sdc cuts the '
+                   'first stage\'s D pin alone. The stepper acts on the lock only after both stages.'),
+     'match': {0: re.escape('fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg'),
+               1: nodes(E + re.escape('capture_phase|lock_sync[0]')), 3: re.escape(CAPTURE)}},
     {'rule': 'CDC-50007', 'name': 'sweep-handoff-fall', 'count': 1, 'minimum': 0, 'sdc': SWEEP_SDC,
      'qualifier': SWEEP_HANDOFF,
      'match': {0: nodes(SWEEP_PHY + r'dq_capture\[\*\]'), 1: nodes(SWEEP_PHY + r'fall_q\[\*\]'),

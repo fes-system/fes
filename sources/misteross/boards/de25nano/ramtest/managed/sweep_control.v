@@ -8,32 +8,34 @@
 // A position passes when every word reads back exactly. A position is
 // cap_clock whole clocks (CLOCK_MIN to CLOCK_MAX) plus cap_phase steps of
 // CLK_PS / PHASE_STEPS after the clock edge that registers a READ
-// (fes_sdram_de25_sweep). For each position the sweep moves the capture clock
-// through the PLL's C counter (phase_mux and counter_preset, in eighths of a
-// VCO period and whole VCO periods, as fes_de25_capture_pll_phase writes them; one VCO
-// period is 8 steps), waits SETTLE clocks, and only then reads. No read is
-// in flight while the clock moves. The PLL takes a phase only by relocking
-// (fes_de25_capture_pll_phase), so step_ack comes after the relock.
+// (fes_sdram_de25_sweep). PHASE_STEPS is the capture counter's C, so a step
+// is one VCO period. The capture clock moves only through
+// fes_de25_capture_step: home brings it to phase 0, and each step moves it on
+// STEP phases (mod PHASE_STEPS; STEP and PHASE_STEPS are coprime), so
+// PHASE_STEPS steps visit every phase of a clock once and come back. After
+// each move the sweep waits SETTLE clocks, and only then reads. No read is in
+// flight while the clock moves.
 //
-// The eye is kept per 8 steps (one VCO period): 2'b11 every step passed,
-// 2'b01 some did, 2'b00 none. Positions are linear, p = (cap_clock -
-// CLOCK_MIN) * PHASE_STEPS + cap_phase. After the sweep the capture clock is
-// set to the middle of the longest run of passing positions, and done rises;
-// found says whether there was one. The window's start, its width and the
-// chosen sample are also given in decimal picoseconds (5 digits each), the
-// start and the sample after the DRAM_CLK edge that launches the word
-// (CAS - 0.5 clocks after the READ is registered).
+// The eye holds one cell per position, p = (cap_clock - CLOCK_MIN) *
+// PHASE_STEPS + cap_phase: 2'b11 when it passed, 2'b00 when not. After the
+// sweep the capture clock is set to the middle of the longest run of passing
+// positions, and done rises; found says whether there was one. The window's
+// start, its width and the chosen sample are also given in decimal picoseconds
+// (5 digits each), the start and the sample after the DRAM_CLK edge that
+// launches the word (CAS - 0.5 clocks after the READ is registered).
 //
-// It starts only while run_permitted is high and hold_requested low. Either
-// one changing mid-sweep stops it: it finishes the write burst it has open,
-// takes back every read word and write response already accepted, drops any
-// pending PLL step and then sits quiet. It runs again from the start only
-// after run_permitted has gone low (the next execution release), as the scan
-// does.
+// It starts only while run_permitted is high and hold_requested low, and
+// starts by homing the capture clock, so that the phase it counts is the
+// PLL's whatever happened before. Either one changing mid-sweep stops it: it
+// finishes the write burst it has open, takes back every read word and write
+// response already accepted, drops any pending request and then sits quiet. It
+// runs again from the start only after run_permitted has gone low (the next
+// execution release), as the scan does.
 module fes_de25_ramtest_sweep #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
-    parameter integer PHASE_STEPS = 240,
+    parameter integer PHASE_STEPS = 30,
+    parameter integer STEP = 11,
     parameter integer CLOCK_MIN = 2,
     parameter integer CLOCK_MAX = 4,
     parameter integer WORDS = 1024,
@@ -42,22 +44,21 @@ module fes_de25_ramtest_sweep #(
     // Derived; do not override.
     parameter integer CLOCKS = CLOCK_MAX - CLOCK_MIN + 1,
     parameter integer POSITIONS = CLOCKS * PHASE_STEPS,
-    parameter integer CELLS = POSITIONS / 8
+    parameter integer CELLS = POSITIONS
 ) (
     input wire clk, reset_n, calibrated, run_permitted, hold_requested,
     output reg done = 1'b0,
     output reg found = 1'b0,
-    // Low while traffic or a PLL step of the sweep may be outstanding.
+    // Low while traffic or a capture clock move of the sweep may be outstanding.
     output wire quiet,
     output reg [7:0] cap_phase = 8'd0,
     output reg [3:0] cap_clock = CLOCK_MIN,
-    // The capture PLL's C counter, through fes_de25_capture_pll_phase.
+    // The capture clock's moves, through fes_de25_capture_step: each request
+    // a level held until its acknowledgement rises.
     input wire pll_ready,
-    input wire [31:0] pll_initial,
     output reg step_req = 1'b0,
-    output reg [2:0] phase_mux = 3'd0,
-    output reg [7:0] counter_preset = 8'd0,
-    input wire step_ack,
+    output reg home_req = 1'b0,
+    input wire step_ack, home_ack,
     output reg [2*CELLS-1:0] eye = 0,
     output reg [19:0] window_start_ps = 20'd0,
     output reg [19:0] window_width_ps = 20'd0,
@@ -78,7 +79,7 @@ module fes_de25_ramtest_sweep #(
     localparam integer STEP_FS = (CLK_PS * 1000 + PHASE_STEPS / 2) / PHASE_STEPS;
     localparam integer FIRST_PS = CLOCK_MIN * CLK_PS - (2 * CAS - 1) * CLK_PS / 2;
     generate
-        if (PHASE_STEPS % 8 != 0 || PHASE_STEPS > 256 || WORDS % BURST != 0 || WORDS > 4096 ||
+        if (PHASE_STEPS < 2 || PHASE_STEPS > 255 || STEP % PHASE_STEPS == 0 || WORDS % BURST != 0 || WORDS > 4096 ||
             CLOCK_MIN < CAS || CLOCK_MAX > 13 || CLOCK_MIN > CLOCK_MAX || POSITIONS > 1023) begin : bad_parameters
             fes_de25_ramtest_sweep_parameters mismatch ();
         end
@@ -96,7 +97,7 @@ module fes_de25_ramtest_sweep #(
     localparam [3:0] S_IDLE = 4'd0, S_WRITE = 4'd1, S_WRITE_WAIT = 4'd2, S_STEP = 4'd3,
                      S_SETTLE = 4'd4, S_READ = 4'd5, S_READ_WAIT = 4'd6, S_NEXT = 4'd7,
                      S_CHOOSE = 4'd8, S_DECIMAL = 4'd9, S_DONE = 4'd10, S_DRAIN = 4'd11,
-                     S_HELD = 4'd12;
+                     S_HELD = 4'd12, S_HOME = 4'd13, S_RUNS = 4'd14, S_SEEK = 4'd15;
     reg [3:0] state = S_IDLE;
     wire stopping = hold_requested || !run_permitted;
     reg drain_writes = 1'b0;          // S_DRAIN waits for write responses, else read words
@@ -107,21 +108,26 @@ module fes_de25_ramtest_sweep #(
     reg [8:0] responses = 9'd0;       // write bursts not yet answered
     reg [4:0] pass = 5'd0;
     reg [15:0] settle = 16'd0;
-    reg [9:0] position = 10'd0;
+    reg [9:0] position = 10'd0;       // the cell of cap_clock and cap_phase
+    reg [7:0] visited = 8'd0;         // phases of this clock read so far
     reg ok = 1'b1;
-    reg cell_all = 1'b1, cell_any = 1'b0;
     reg [9:0] run_start = 10'd0, run_length = 10'd0;
     reg [9:0] best_start = 10'd0, best_length = 10'd0;
     reg [9:0] chosen = 10'd0;
+    reg [7:0] chosen_phase = 8'd0;
     assign quiet = state == S_IDLE || state == S_DONE || state == S_HELD;
 
-    // The PLL setting for a phase: the counter's initial phase plus the step,
-    // wrapped to one clock that starts at the initial preset, so the preset
-    // stays in the range the IP's own setting uses (first + 0 to C - 1).
-    wire [10:0] initial_eighths = {pll_initial[18:11], pll_initial[21:19]};
-    wire [10:0] wrap_base = {pll_initial[18:11], 3'd0};
-    wire [10:0] eighths_raw = initial_eighths + {3'd0, cap_phase};
-    wire [10:0] eighths = eighths_raw >= wrap_base + PHASE_STEPS ? eighths_raw - PHASE_STEPS : eighths_raw;
+    // The phase a step leaves, and the cell of a clock and phase.
+    localparam integer MOVE_INT = STEP % PHASE_STEPS;
+    localparam [8:0] MOVE = MOVE_INT[8:0];
+    localparam [8:0] COUNT = PHASE_STEPS[8:0];
+    wire [8:0] ahead = {1'b0, cap_phase} + MOVE;
+    wire [8:0] wrapped = ahead >= COUNT ? ahead - COUNT : ahead;
+    function [9:0] cell_of;
+        input [3:0] which_clock;
+        input [7:0] which_phase;
+        cell_of = (which_clock - CLOCK_MIN) * PHASE_STEPS + which_phase;
+    endfunction
 
     // The decimal conversion: one value at a time, femtoseconds down to whole
     // picoseconds, by repeated subtraction.
@@ -151,15 +157,6 @@ module fes_de25_ramtest_sweep #(
         endcase
     endfunction
 
-    // Move to a position: its clock and phase, and the PLL write.
-    task go_to;
-        input [9:0] p;
-        begin
-            cap_clock <= CLOCK_MIN + p / PHASE_STEPS;
-            cap_phase <= p % PHASE_STEPS;
-        end
-    endtask
-
     // Reset is a synchronous override after the state machine, so only the
     // registers it names take it: the rest take no enable from reset_n, which
     // also drives asynchronous clears elsewhere (Design Assistant LNT-30010).
@@ -169,16 +166,24 @@ module fes_de25_ramtest_sweep #(
                 issued <= 12'd0;
                 responses <= 9'd0;
                 beat <= 5'd0;
-                position <= 10'd0;
                 best_length <= 10'd0;
                 run_length <= 10'd0;
-                cell_all <= 1'b1;
-                cell_any <= 1'b0;
                 eye <= 0;
                 found <= 1'b0;
                 choosing <= 1'b0;
-                go_to(10'd0);
-                state <= S_WRITE;
+                cap_clock <= CLOCK_MIN;
+                state <= S_HOME;
+            end
+            S_HOME: begin
+                // A request rises only once both acknowledgements are low.
+                if (stopping) begin
+                    home_req <= 1'b0;
+                    state <= S_HELD;
+                end else if (home_req && home_ack) begin
+                    home_req <= 1'b0;
+                    cap_phase <= 8'd0;
+                    state <= S_WRITE;
+                end else if (!home_ack && !step_ack) home_req <= 1'b1;
             end
             S_WRITE: begin
                 if (!write || !waitrequest) begin
@@ -208,22 +213,25 @@ module fes_de25_ramtest_sweep #(
                 if (stopping) begin
                     drain_writes <= 1'b1;
                     state <= S_DRAIN;
-                end else if (responses == BURSTS) state <= S_STEP;
+                end else if (responses == BURSTS) begin
+                    visited <= 8'd0;
+                    position <= cell_of(CLOCK_MIN, cap_phase);
+                    settle <= SETTLE;
+                    state <= S_SETTLE;
+                end
             end
             S_STEP: begin
-                // Hold the request until the controller acknowledges it.
+                // Hold the request until the stepper acknowledges it.
                 if (stopping) begin
                     step_req <= 1'b0;
                     state <= S_HELD;
-                end else if (step_ack) begin
+                end else if (step_req && step_ack) begin
                     step_req <= 1'b0;
+                    cap_phase <= wrapped[7:0];
+                    position <= cell_of(cap_clock, wrapped[7:0]);
                     settle <= SETTLE;
                     state <= S_SETTLE;
-                end else begin
-                    step_req <= 1'b1;
-                    phase_mux <= eighths[2:0];
-                    counter_preset <= eighths[10:3];
-                end
+                end else if (!step_ack && !home_ack) step_req <= 1'b1;
             end
             S_SETTLE: begin
                 if (stopping) state <= S_HELD;
@@ -232,7 +240,7 @@ module fes_de25_ramtest_sweep #(
                     returned <= 12'd0;
                     pass <= 5'd0;
                     ok <= 1'b1;
-                    state <= choosing ? S_DECIMAL : S_READ;
+                    state <= choosing ? (cap_phase == chosen_phase ? S_DECIMAL : S_SEEK) : S_READ;
                 end else settle <= settle - 1'b1;
             end
             S_READ: begin
@@ -275,12 +283,28 @@ module fes_de25_ramtest_sweep #(
                 end
             end
             S_NEXT: begin
-                // Record the position, then move on.
-                if (position[2:0] == 3'd7)
-                    eye[2*position[9:3] +: 2] <= {cell_all && ok, cell_any || ok};
-                cell_all <= position[2:0] == 3'd7 ? 1'b1 : cell_all && ok;
-                cell_any <= position[2:0] == 3'd7 ? 1'b0 : cell_any || ok;
-                if (ok) begin
+                // Record the position, then move on: a step at a time through
+                // the clock's phases, then to the next clock at the same phase.
+                eye[2*position +: 2] <= {ok, ok};
+                if (visited == PHASE_STEPS - 1) begin
+                    visited <= 8'd0;
+                    if (cap_clock == CLOCK_MAX) begin
+                        position <= 10'd0;
+                        state <= S_RUNS;
+                    end else begin
+                        cap_clock <= cap_clock + 1'b1;
+                        position <= cell_of(cap_clock + 1'b1, cap_phase);
+                        settle <= SETTLE;
+                        state <= S_SETTLE;
+                    end
+                end else begin
+                    visited <= visited + 1'b1;
+                    state <= S_STEP;
+                end
+            end
+            S_RUNS: begin
+                // The longest run of passing cells, in position order.
+                if (eye[2*position + 1]) begin
                     if (run_length == 10'd0) run_start <= position;
                     run_length <= run_length + 1'b1;
                     if (run_length + 1'b1 > best_length) begin
@@ -289,22 +313,27 @@ module fes_de25_ramtest_sweep #(
                     end
                 end else run_length <= 10'd0;
                 if (position == POSITIONS - 1) state <= S_CHOOSE;
-                else begin
-                    position <= position + 1'b1;
-                    go_to(position + 1'b1);
-                    state <= S_STEP;
-                end
+                else position <= position + 1'b1;
             end
             S_CHOOSE: begin
                 chosen <= best_start + best_length / 2;
-                go_to(best_start + best_length / 2);
+                cap_clock <= CLOCK_MIN + (best_start + best_length / 2) / PHASE_STEPS;
+                chosen_phase <= (best_start + best_length / 2) % PHASE_STEPS;
                 found <= best_length != 10'd0;
                 choosing <= 1'b1;
                 conv_index <= 2'd0;
                 conv_digit <= 3'd0;
                 conv_count <= 4'd0;
                 conv_load <= 1'b1;
-                state <= S_STEP;
+                state <= S_SEEK;
+            end
+            S_SEEK: begin
+                // Step until the capture clock is at the chosen phase.
+                if (stopping) state <= S_HELD;
+                else if (cap_phase == chosen_phase) begin
+                    settle <= SETTLE;
+                    state <= S_SETTLE;
+                end else state <= S_STEP;
             end
             S_DECIMAL: begin
                 // conv_value is one more than the value, so that "more than
@@ -349,6 +378,7 @@ module fes_de25_ramtest_sweep #(
             read <= 1'b0;
             write <= 1'b0;
             step_req <= 1'b0;
+            home_req <= 1'b0;
             choosing <= 1'b0;
         end
     end
