@@ -386,8 +386,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	targetOpts.ContentPage = contentPageProvider
 	devInputProxy := &programDevInputProxy{}
 	remoteInputProxy := &programRemoteInputProxy{}
+	frameCapture := shell.NewFrameCapture()
 	targetOpts.DevInput = devInputProxy
 	targetOpts.RemoteInput = remoteInputProxy
+	targetOpts.MenuFrameCapture = frameCapture
 	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, wiredCfg, targetOpts)
 	if err != nil {
 		panic(err)
@@ -704,7 +706,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, remoteInputProxy, devInputProxy, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, &sharedInputDiagnostics, remoteInputProxy, devInputProxy, frameCapture, programVolume, programWritableFS, programWritableVol, bootSwitch, targetOpts.OnBootSwitchReboot, contentPageProvider, lease)
 	if err != nil {
 		panic(err)
 	}
@@ -718,7 +720,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		bootSwitch.FinalizeStartupTrial(context.Background())
 		startOSImageFollower(app, iface, bootSwitch, targetOpts.OnBootSwitchReboot)
 	}
-	frameCapture := shell.NewFrameCapture()
 	shellRuntime.setFrameCapture(frameCapture, func() (*image.RGBA, string) {
 		return device.Framebuffer(), "tenfoot"
 	})

@@ -56,3 +56,44 @@ func TestFrameCapturePublishAndPaused(t *testing.T) {
 		t.Fatalf("unexpected async capture: err=%v src=%q px=%v", asyncErr, asyncSrc, asyncImg.RGBAAt(2, 3))
 	}
 }
+
+func TestFrameCaptureWithSequenceMonotonic(t *testing.T) {
+	fc := NewFrameCapture()
+	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
+
+	fc.Publish(src, "tenfoot")
+	fc.Publish(src, "tenfoot")
+
+	var seq1, seq2 uint32
+	done := make(chan error, 1)
+	go func() {
+		_, _, s, err := fc.CaptureWithSequence(context.Background())
+		seq1 = s
+		done <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !fc.want.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	fc.Publish(src, "tenfoot")
+	if err := <-done; err != nil {
+		t.Fatalf("first CaptureWithSequence: %v", err)
+	}
+
+	go func() {
+		_, _, s, err := fc.CaptureWithSequence(context.Background())
+		seq2 = s
+		done <- err
+	}()
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !fc.want.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	fc.Publish(src, "tenfoot")
+	if err := <-done; err != nil {
+		t.Fatalf("second CaptureWithSequence: %v", err)
+	}
+	if seq1 != 3 || seq2 != 4 {
+		t.Fatalf("expected sequences 3 and 4, got %d and %d", seq1, seq2)
+	}
+}

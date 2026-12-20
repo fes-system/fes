@@ -209,6 +209,7 @@ type ServiceConfig struct {
 	ConsoleLog           ConsoleLogReader
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
+	DisplayFrame         DisplayFrameController
 	RemoteInput          RemoteInputController
 	DevInput             DevelopmentInputController
 	OnDevReboot          func()
@@ -370,6 +371,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.ConsoleLog != nil {
 		rootHandler = newLogsMux(rootHandler, cfg.ConsoleLog, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.DisplayFrame != nil {
+		rootHandler = newDisplayFrameMux(rootHandler, cfg.DisplayFrame, cfg.Token, cfg.AllowUnauthenticated)
 	}
 	if cfg.Packages != nil {
 		protectedIDs := func() map[string]struct{} {

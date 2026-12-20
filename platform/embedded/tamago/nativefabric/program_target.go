@@ -70,6 +70,7 @@ type TargetServiceOptions struct {
 	FlightSnapshotStore agentapi.FlightSnapshotStore
 	ContentCache        *agentapi.ContentCache
 	MeshContent         *agentapi.MeshContentStore
+	MenuFrameCapture    agentapi.MenuFrameCapturer
 	OnKitReboot         func()
 	ContentPage         func() (port int, pin string)
 }
@@ -101,6 +102,7 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		ConsoleLog:      opts.ConsoleLog,
 		Capabilities:    target,
 		Development:     controllableProgramTarget{programTarget: target},
+		DisplayFrame:    programDisplayFrame{service: s, menuCapture: opts.MenuFrameCapture},
 		HdmiPrShell:     opts.HdmiPrShell,
 		HdmiPrShellStore: opts.HdmiPrShellStore,
 		FlightDiag:      opts.FlightDiag,
@@ -285,6 +287,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		ConsoleLog:         opts.ConsoleLog,
 		Capabilities:       target,
 		Development:        target,
+		DisplayFrame:       programDisplayFrame{service: b.service, menuCapture: opts.MenuFrameCapture},
 		OnDevReboot:        opts.OnDevReboot,
 		HdmiPrShell:        opts.HdmiPrShell,
 		HdmiPrShellStore:   opts.HdmiPrShellStore,

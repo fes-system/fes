@@ -92,3 +92,9 @@ func resolveHostPtr(addr uint64) unsafe.Pointer {
 	}
 	panic(fmt.Sprintf("smp: unregistered host CPU-HDMI buffer address %#x", addr))
 }
+
+// ResolveCpuHdmiPointer converts a flat uint64 address inside a registered
+// CPU-HDMI buffer into a checkptr-safe unsafe.Pointer on host test builds.
+func ResolveCpuHdmiPointer(addr uint64) unsafe.Pointer {
+	return resolveHostPtr(addr)
+}

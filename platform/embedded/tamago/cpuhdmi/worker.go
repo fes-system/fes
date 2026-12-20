@@ -256,6 +256,11 @@ type Worker struct {
 	ovHasFrame bool
 	ovView     OverlayView
 	ovSeq      atomic.Uint64
+
+	capMu          sync.Mutex
+	rawWaiters     []chan frameCaptureResult
+	displayWaiters []chan frameCaptureResult
+	autoWaiters    []chan frameCaptureResult
 }
 
 // NewWorker creates a Worker in the idle state.
@@ -393,6 +398,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 	cropSupported := true
 	cropArmed := false
 	defer func() {
+		w.mu.Lock()
+		w.running = false
+		w.mu.Unlock()
+		w.drainFrameWaiters(ErrCaptureStopped)
 		if cropArmed {
 			_ = w.backend.SetScanoutCrop(false)
 		}
@@ -453,6 +462,80 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 	}
 	spinDur := time.Duration(spinUS) * time.Microsecond
 
+	serviceFrameWaiters := func(allowDisplay bool) {
+		rawBatch, dispBatch, autoBatch := w.takeFrameWaiters()
+		if len(rawBatch) == 0 && len(dispBatch) == 0 && len(autoBatch) == 0 {
+			return
+		}
+		var dispFrame CapturedFrame
+		var dispErr error
+		dispCaptured := false
+		ensureDisplay := func() (CapturedFrame, error) {
+			if dispCaptured {
+				return dispFrame, dispErr
+			}
+			dispCaptured = true
+			if !allowDisplay || !hasActiveSlot {
+				dispErr = errors.New("cpuhdmi: no displayed frame available")
+				return CapturedFrame{}, dispErr
+			}
+			w.mu.Lock()
+			dispSeq := w.status.LastDisplayedSequence
+			w.mu.Unlock()
+			dispFrame, dispErr = captureDisplayFrameRGB24(mapping, activeSlot, activeSlotCropped, dispSeq)
+			return dispFrame, dispErr
+		}
+
+		if len(rawBatch) > 0 || len(autoBatch) > 0 {
+			var rawFrame CapturedFrame
+			gotRaw := false
+			for attempt := 0; attempt < maxRawCaptureRetries && !gotRaw; attempt++ {
+				if hasLastFrame {
+					curSeq := w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerSeqWord)
+					curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerMagicWord))
+					if curSeq == lastFrame.sequence && fmtOK && curFmt == lastFrame.format {
+						var palPtr *[256]uint32
+						if lastFrame.format == FormatIndex8 {
+							palPtr = &lastFramePalette
+						}
+						if cf, ok := captureRawFrameRGB24(w.backend, mapping, lastFrame, palPtr); ok {
+							rawFrame = cf
+							gotRaw = true
+							break
+						}
+					}
+				}
+				var zeroInit [CaptureSlotCount]uint32
+				if newest, ok := chooseNewestFrame(w.backend, &zeroInit, 0); ok {
+					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil); ok {
+						rawFrame = cf
+						gotRaw = true
+						break
+					}
+				}
+			}
+			if gotRaw {
+				fulfillWaiters(rawBatch, rawFrame, nil)
+				fulfillWaiters(autoBatch, rawFrame, nil)
+			} else {
+				fulfillWaiters(rawBatch, CapturedFrame{}, errors.New("cpuhdmi: raw frame unavailable or raced"))
+				if len(autoBatch) > 0 {
+					if allowDisplay && hasActiveSlot {
+						df, err := ensureDisplay()
+						fulfillWaiters(autoBatch, df, err)
+					} else {
+						fulfillWaiters(autoBatch, CapturedFrame{}, errors.New("cpuhdmi: no capture or display frame available"))
+					}
+				}
+			}
+		}
+
+		if len(dispBatch) > 0 {
+			df, err := ensureDisplay()
+			fulfillWaiters(dispBatch, df, err)
+		}
+	}
+
 	for !w.stopReq.Load() {
 		latestOvSeq := w.ovSeq.Load()
 		if latestOvSeq != overlayGenSeen {
@@ -499,6 +582,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		overlayOnlyRefresh := false
 		if !found {
+			serviceFrameWaiters(hasActiveSlot)
 			overlayDirty := lastRenderedOvGen != overlayGenSeen
 			if !overlayDirty {
 				if cfg.Mode == ModeBeam && hasActiveSlot && w.now().Sub(lastScanoutPoll) >= time.Millisecond {
@@ -675,6 +759,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			if frame.format == FormatIndex8 {
 				lastFramePalette = framePalette
 			}
+			serviceFrameWaiters(true)
 
 			if overlayOnlyRefresh {
 				w.mu.Lock()
@@ -925,6 +1010,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if frame.format == FormatIndex8 {
 			lastFramePalette = framePalette
 		}
+		serviceFrameWaiters(true)
 
 		var dist uint64 = 1
 		if lastPresented != 0 {

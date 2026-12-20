@@ -325,3 +325,18 @@ read-only network frame capture and streaming endpoints:
 
 Physical HDMI capture remains required for scanout timing/scaling checks,
 `fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+
+4. **Bare-Metal TamaGo DE25 (`platform/embedded/tamago/`)**:
+   - Mirrors the same wire contract on `agentapi`: Bearer-authenticated,
+     no-kit-lease, non-`ReadOnly`-gated `GET /v1/display/frame` and
+     `GET /v1/display/stream` (max 4 concurrent streams, per-frame
+     `SetWriteDeadline(10s)`, `multipart/x-mixed-replace` or 32-byte LE `FESF`).
+   - `cpuhdmi.Worker.CaptureFrame` coalesces up to 16 concurrent waiters via
+     `smp.ResolveCpuHdmiPointer`, serves unscaled/uncomposited `FVC1`/`FV56`/`FVI1`
+     raw frames (tear-free trailer checks, static `last_frame` reuse) or
+     presented `960x720`/`1280x720` display slots, and drains waiters cleanly on
+     stop.
+   - `nativefabric.ProgramService.CaptureFrame` routes active CPU-HDMI cores
+     and PR-shell personas without taking `s.state.operation`, rejects active
+     non-CPU-HDMI cores, and falls back to `shell.FrameCapture.CaptureWithSequence`
+     on idle `MENU` (`raw` refused). Live DE25 kit HIL remains pending.
