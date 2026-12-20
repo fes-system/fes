@@ -403,7 +403,20 @@ module pcp5_at_memory #(
     phase_t phase;
     logic master_dma, master_walk, store, mask_a20, split, paged_split;
     wire owns_cpu = !master_dma && !master_walk;
-    wire take_dma = dma_valid && !hold;
+    // Let a CPU store's cache update settle before granting a DMA beat. A
+    // channel-5 read can follow a mixed audio sample store in adjacent clocks.
+    logic cpu_store_quiesce, cpu_store_commit_pending;
+    always_ff @(posedge clk) begin
+        if (reset) begin cpu_store_quiesce <= 0; cpu_store_commit_pending <= 0; end
+        else begin
+            if (store_pulse && !master_dma) cpu_store_quiesce <= 1;
+            else if (cpu_store_quiesce && cache_idle && !ram_store_pending) cpu_store_quiesce <= 0;
+            if (store_pulse && !master_dma) cpu_store_commit_pending <= 0;
+            else if (cpu_commit) cpu_store_commit_pending <= 1;
+        end
+    end
+    wire take_dma = dma_valid && !hold && !ram_store_pending && !cpu_store_quiesce &&
+                    !cpu_store_commit_pending && !store_pulse && !(pending_cpu && request_write);
     wire [1:0] last_byte = operand_be[2] ? 2'd3 : operand_be[1] ? 2'd1 : 2'd0;
     wire [12:0] operand_end = {1'b0,operand_address[11:0]} + {11'd0,last_byte};
     wire crosses_page = operand_end[12];

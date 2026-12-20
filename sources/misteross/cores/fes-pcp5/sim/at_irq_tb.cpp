@@ -1801,6 +1801,46 @@ void x87_store_forwarding() {
           run.stored[12]==0x123,
           "x87 loads behind stores to their dword read the wrong values");
 }
+// Channel 5 reaches the P5 memory port as ordered byte reads. A transfer
+// requested just after an x87 sample store commits must see the new dword,
+// even if the RAM write is still held by the memory unit.
+void x87_store_before_dma_read() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xdb,0xe3,                         // FNINIT
+                 0xbb,0x84,0x70,0,0,               // MOV EBX,7084h
+                 0xd9,0x03,                         // FLD dword [EBX]
+                 0xbb,0x80,0x70,0,0,               // MOV EBX,7080h
+                 0xd9,0x1b,                         // FSTP dword [EBX]
+                 0xeb,0xfe});                       // loop
+    m.put_dword(0x7084,float_bits(2.0f));
+    m.put_dword(0x7080,0x3f800000);                 // old value: 1.0f
+    m.until([&]{return m.cpu.pc==start;});
+    m.until([&]{return m.cpu.pc==start+14;});       // FSTP is at the head
+    bool committed=false;
+    for (unsigned n=0;n<200 && !committed;++n) {
+        if (m.cpu.commit_event) committed=true;
+        else m.tick();
+    }
+    check(committed,"x87 sample store did not commit");
+    m.cpu.dma_addr=0x7083; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+    bool store_seen=m.cpu.store_event;
+    for (unsigned n=0;n<100 && !store_seen;++n) {
+        check(!m.dma_accepted,"DMA passed the committed x87 store");
+        m.tick(); store_seen=m.cpu.store_event;
+    }
+    check(store_seen,"x87 sample store never reached the cache");
+    m.until([&]{return m.dma_accepted;});
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<20;++n) m.tick();
+    if (m.dma_data!=0x40 || m.dword(0x7080)!=0x40000000)
+        std::cerr<<"x87 DMA sample: byte="<<std::hex<<unsigned(m.dma_data)<<" dword="<<m.dword(0x7080)<<"\n";
+    check(m.dma_data==0x40 && m.dword(0x7080)==0x40000000,"DMA read did not see the x87 sample store");
+    check(m.ram[0x7081]==0x00 && m.ram[0x7082]==0x00 && m.ram[0x7083]==0x40,
+          "x87 sample store left a stale byte after DMA read");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4517,6 +4557,7 @@ int main() {
         paged_packet_line_crossing();
         x87_instruction_clocks();
         x87_store_forwarding();
+        x87_store_before_dma_read();
         x87_fxch_pairs_unmasked();
         x87_fxch_pair_status();
         memory_alu_clocks();
