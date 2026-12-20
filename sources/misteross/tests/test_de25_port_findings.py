@@ -203,9 +203,16 @@ class FrameStatusTests(unittest.TestCase):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
-    def test_only_the_frame_status_crop_and_gp_request_crossings_may_be_absent(self):
+    # The DDRAM Gray pointers' held-bundle exceptions are reported in some
+    # fits and not others, 0..6 rows each.
+    DDRAM = {'ddram-pointer-hold-multicycle': 'TMC-20019', 'ddram-pointer-max-delay-no-min': 'TMC-20021'}
+
+    def test_only_the_frame_status_crop_gp_request_and_ddram_pointer_crossings_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
-                         set(self.OPTIONAL_CROSSINGS))
+                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM))
+        for name, rule in self.DDRAM.items():
+            basis = self.by_name[name]
+            self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 6))
         for name, rule in self.OPTIONAL_CROSSINGS.items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))

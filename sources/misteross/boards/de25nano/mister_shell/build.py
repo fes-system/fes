@@ -40,7 +40,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 3)
+INTERFACE = ("fes.mister-shell", 1, 4)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -77,7 +77,8 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 SYS_HELPERS = ("iir_filter.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_de25_mister_shell_hw.tcl",
+               "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
+               "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
                    "sys/" + name for name in SYS_HELPERS), "port.py", "build.py")
@@ -95,7 +96,7 @@ IP_FILES = ("fes_mister_core_pll.ip",)
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_capture.v")
+             "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -231,13 +232,6 @@ def rename_pll_cfg_instance(files, *, expected=None):
     return result, (renamed[0] if renamed else None)
 
 
-# The emu outputs of the memories the shell holds idle (fes_de25_mister_shell.v).
-# A core may only tie them to constants outside any `ifdef, as Template_MiSTer
-# does: a core that uses DDRAM would build and then not run. The refusal goes
-# with the shell version that connects that memory (1.1 connected SDRAM).
-IDLE_MEMORIES = {
-    "DDRAM": ("DDRAM_CLK", "DDRAM_BURSTCNT", "DDRAM_ADDR", "DDRAM_DIN", "DDRAM_BE", "DDRAM_RD", "DDRAM_WE"),
-}
 # Upstream forwards SDRAM_CLK through a Cyclone V altddio_out. The shell's
 # sys/altddio_out.v stands in for it in exactly one form, the inverted clock
 # every upstream SDRAM controller uses; mister-shell-clocks.sdc declares the
@@ -280,17 +274,6 @@ def _emu_tie_offs(tree):
         raise PortSpecError("fes.mister-shell 1.1 needs exactly one module emu in the listed files; found " + str(len(tops)))
     text = _unconditional(COMMENTS.sub("", tops[0].read_text(errors="replace")))
     return tops[0], {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
-
-
-def _memory_problems(tree):
-    """A problem for each memory the shell holds idle whose emu outputs the core does not tie to constants."""
-    try:
-        top, tied = _emu_tie_offs(tree)
-    except PortSpecError as error:
-        return [str(error)]
-    return [f"{top.relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
-            f"not tied off); fes.mister-shell 1.1 holds {memory} idle"
-            for memory, names in IDLE_MEMORIES.items() if not set(names) <= tied]
 
 
 def _group(text, at):
@@ -352,8 +335,8 @@ def _ddio_problems(tree):
         problems.append("fes.mister-shell 1.1 forwards one SDRAM clock; found " + "; ".join(found))
     try:
         _, tied = _emu_tie_offs(tree)
-    except PortSpecError:
-        return problems  # _memory_problems reports it
+    except PortSpecError as error:
+        return problems + [str(error)]
     if not found and not set(SDRAM_OUTPUTS) <= tied:
         # Without the cell the shell's constraints cannot find the SDRAM
         # clock, and the pins would go untimed.
@@ -401,10 +384,6 @@ def _inspect(tree, *, reconfig_profiles=None):
     try:
         files = _port_files(tree)
     except (port.PortError, PortSpecError) as error:
-        problems.append(str(error))
-    try:
-        problems += _memory_problems(tree)
-    except port.PortError as error:
         problems.append(str(error))
     try:
         problems += _ddio_problems(tree)

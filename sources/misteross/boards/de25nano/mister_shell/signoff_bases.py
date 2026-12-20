@@ -151,6 +151,13 @@ AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge ear
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
+DDRAM_POINTER_HOLD = ('The DDRAM FIFOs\' Gray-coded pointers (fes_mister_ddram.v cmd_fifo, wdata_fifo, rdata_fifo: '
+                      'wgray and rgray into their *_sync0 first stages) cross as bundles bounded by set_max_skew 5 ns '
+                      'and a 10 ns net, data and max delay, as the shell\'s other held bundles. Hold is checked one '
+                      'receiving edge earlier: a pointer taken an edge early is one more whole cycle of lag, which the '
+                      'Gray rule allows, and a core IOPLL behind CLOCK1_50 moves its edges later. A core that ties '
+                      'DDRAM_* off has none of these rows; one that drives them has all six, as '
+                      'mister-shell-clocks.sdc requires of each pointer\'s endpoints.')
 MENU_REPLY_HOLD = (
     'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
     'fes_menu_control.response_data is a deliberate hold, written in the same cycle as response_valid '
@@ -264,6 +271,18 @@ BASES = (
      'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
                + r'core_signed .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'ddram-pointer-hold-multicycle', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_multicycle_path -hold -end 1 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'ddram-pointer-max-delay-no-min', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_max_delay 10.000 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},

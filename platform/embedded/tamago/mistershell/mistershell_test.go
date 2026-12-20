@@ -349,7 +349,7 @@ func TestDriverLifecycleMediaButtonsAndUart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open(wide=%v): %v", wide, err)
 		}
-		if io.fault != 0 || drv.Minor() != 3 || drv.Wide() != wide || drv.CoreName() != "NES" {
+		if io.fault != 0 || drv.Minor() != g.FesMisterShellABIMinor || drv.Wide() != wide || drv.CoreName() != "NES" {
 			t.Fatalf("unexpected open state fault=%#x minor=%d wide=%v core=%q", io.fault, drv.Minor(), drv.Wide(), drv.CoreName())
 		}
 		if err := drv.Start(context.Background()); err != nil {
