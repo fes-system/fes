@@ -48,7 +48,8 @@ public:
 			break;
 		case FesMisterShellStatusOffset:
 			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0) |
-				(Burst() ? FesMisterShellStatusFileReady : 0) | (file_busy ? FesMisterShellStatusFileBusy : 0);
+				(Burst() ? FesMisterShellStatusFileReady : 0) | (file_busy ? FesMisterShellStatusFileBusy : 0) |
+				(two_chips ? FesMisterShellStatusSdramTwoChips : 0);
 			break;
 		case FesMisterShellFaultOffset: *value = fault; break;
 		case FesMisterShellUartOffset:
@@ -128,6 +129,7 @@ public:
 			else dout = 0;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x02 && count == 1) joystick = word;
+			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
 			if (command == 0x02 && count == 2) joystick_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
@@ -153,6 +155,9 @@ public:
 	std::vector<std::uint16_t> bank;
 	int commits = 0;
 	bool file_busy = false;
+	// 1.7: STATUS SDRAM_TWO_CHIPS, and the last UIO_SET_MEMSZ word.
+	bool two_chips = false, memsz_in_reset = false;
+	std::uint16_t memsz = 0;
 };
 
 CoreDescriptor Descriptor()
@@ -693,7 +698,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	// King of Fighters 94's NGH sets the ROM and P ROM waits.
 	const auto container = NeoGeoContainer(kMisterNeoGeoMvs, 0x055, 0x300, 0x80, 0x80, 0x100, 0x80, 0x200);
 	MisterNeoGeoLoad load;
-	assert(MisterNeoGeoPlan(container, &load).ok());
+	assert(MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
 	assert(load.mvs);
 	// An ADPCM-B ROM is present, so the ADPCM-A ROM is not played as PCM.
 	assert(load.config == (1u << 28 | 1u << 29));
@@ -707,7 +712,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	// Blue's Journey's V ROMs are not mirrored: each fills 16 MiB with 0x08,
 	// and with no ADPCM-B ROM the core plays the ADPCM-A ROM as PCM.
 	const auto blue = NeoGeoContainer(0, 0x022, 0x100, 0, 0, 0x100, 0, 0x80);
-	assert(MisterNeoGeoPlan(blue, &load).ok());
+	assert(MisterNeoGeoPlan(blue, kMisterNeoGeoSdramChipBytes, &load).ok());
 	assert(!load.mvs && load.config == 1u << 23);
 	assert(load.sections[1].index == 16 && load.sections[1].padded == 16u << 20 && load.sections[1].fill == 0x08);
 }
@@ -717,16 +722,23 @@ void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
 	MisterNeoGeoLoad load;
 	auto container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	container[0] = 'X';
-	assert(!MisterNeoGeoPlan(container, &load).ok());
+	assert(!MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
 	container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	container.pop_back();
-	assert(!MisterNeoGeoPlan(container, &load).ok());
-	// Sprites past the one 64 MiB SDRAM chip: P ends at 3 MiB, so 61 MiB fit.
+	assert(!MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
+	// Sprites past one 64 MiB SDRAM chip: P ends at 3 MiB, so 61 MiB fit.
 	std::vector<std::uint8_t> big = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	const std::size_t neo_at = 32 + kMisterNeoGeoSystemBytes + kMisterNeoGeoLoBytes + kMisterNeoGeoSfixBytes;
 	PutLe32(&big, neo_at + 24, (61u << 20) + 2);
-	const mister::Error refused = MisterNeoGeoPlan(big, &load);
+	const mister::Error refused = MisterNeoGeoPlan(big, kMisterNeoGeoSdramChipBytes, &load);
 	assert(!refused.ok() && refused.message.find("64 MiB") != std::string::npos);
+	// Two chips (1.7) give it 128 MiB: the size check passes, and the
+	// container's missing sprite bytes are what refuse it.
+	const mister::Error two = MisterNeoGeoPlan(big, 2 * kMisterNeoGeoSdramChipBytes, &load);
+	assert(!two.ok() && two.message.find("shorter") != std::string::npos);
+	PutLe32(&big, neo_at + 24, (125u << 20) + 2);
+	const mister::Error over = MisterNeoGeoPlan(big, 2 * kMisterNeoGeoSdramChipBytes, &load);
+	assert(!over.ok() && over.message.find("128 MiB") != std::string::npos);
 }
 
 // A bound container is read whole from the staged file, past the stream
@@ -814,6 +826,42 @@ void TestTheNeoGeoCoreLoadsInResetAndRuns()
 	assert((downloads[9].second == std::vector<std::uint16_t>{0x8000, 0, (1u << 12 | 1u << 13 | 1u << 7), 0, 0}));
 	// The core runs as an MVS once its load is whole.
 	assert(fake.status_word == 0x2);
+	// A one-chip image sends no memory size.
+	assert(fake.memsz == 0);
+}
+
+// fes.mister-shell 1.7: an image built with both SDRAM chips says so in
+// STATUS; the core is told it has a 128 MB module while held in reset.
+void TestATwoChipImageGivesTheNeoGeoCore128MB()
+{
+	for (const bool two : {false, true}) {
+		FakeShell fake;
+		fake.wide = true;
+		fake.two_chips = two;
+		fake.config = "NEOGEO;;F1,NEO;";
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		unsigned chips = 0;
+		assert(shell.SdramChips(&chips).ok() && chips == (two ? 2u : 1u));
+		const auto container = NeoGeoContainer(0, 0x055, 0x100, 0x80, 0x80, 0x80, 0, 0x80);
+		assert(driver.LoadMedia(container, 100).ok());
+		assert(fake.memsz == (two ? 0x8003 : 0));
+		assert(!two || fake.memsz_in_reset);
+	}
+	// An image older than 1.7 has no such bit: one chip.
+	FakeShell old;
+	old.version = 0x00010006;
+	old.two_chips = true;
+	FixedClock clock;
+	De25MisterShellSpi shell(old, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	unsigned chips = 0;
+	assert(shell.SdramChips(&chips).ok() && chips == 1);
 }
 
 // A one-track FESPSX1 disc: the BIOS, then ten data sectors.
@@ -912,6 +960,7 @@ int main()
 	TestTheNeoGeoReordersAreMains();
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
+	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");

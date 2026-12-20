@@ -14,10 +14,10 @@ namespace generated {
 
 constexpr const char* FesMisterShellABIID = "fes.mister-shell";
 constexpr std::uint16_t FesMisterShellABIMajor = 1u;
-constexpr std::uint16_t FesMisterShellABIMinor = 6u;
+constexpr std::uint16_t FesMisterShellABIMinor = 7u;
 constexpr std::uint16_t FesMisterShellABITag = 5u;
 constexpr std::uint32_t FesMisterShellIdentity = 0x44324d53u;
-constexpr std::uint32_t FesMisterShellVersion = 0x10006u;
+constexpr std::uint32_t FesMisterShellVersion = 0x10007u;
 constexpr std::uint32_t FesMisterShellPeripheralOffset = 0x10300u;
 constexpr std::uint32_t FesMisterShellSpan = 0x40u;
 constexpr std::uint32_t FesMisterShellAddressBits = 0x6u;
@@ -42,6 +42,7 @@ constexpr std::uint32_t FesMisterShellStatusPictureValid = 0x8u;
 constexpr std::uint32_t FesMisterShellStatusFault = 0x10u;
 constexpr std::uint32_t FesMisterShellStatusFileReady = 0x20u;
 constexpr std::uint32_t FesMisterShellStatusFileBusy = 0x40u;
+constexpr std::uint32_t FesMisterShellStatusSdramTwoChips = 0x80u;
 constexpr std::uint32_t FesMisterShellFaultGpoBusy = 0x1u;
 constexpr std::uint32_t FesMisterShellFaultPartial = 0x2u;
 constexpr std::uint32_t FesMisterShellFaultAddress = 0x4u;
