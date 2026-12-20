@@ -78,6 +78,9 @@ func matchingRuntimeABI(abis []RuntimeABI, required ABIContract) *RuntimeABI {
 			}
 			continue
 		}
+		if protocol.MisterShellABIServes(candidate.ID, candidate.Major, candidate.Minor, required.ID, required.Major, required.Minor) {
+			return candidate
+		}
 		if candidate.ID == required.ID && candidate.Major == required.Major && candidate.Minor == required.Minor {
 			return candidate
 		}
