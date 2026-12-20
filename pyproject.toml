@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fes"
 version = "0.0.0"
-description = "FPGA Entertainment System workspace tooling"
+description = "FPGA Emulation System workspace tooling"
 requires-python = ">=3.11"
 
 [tool.setuptools.packages.find]

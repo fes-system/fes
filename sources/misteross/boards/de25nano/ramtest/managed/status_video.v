@@ -21,6 +21,7 @@
 module fes_de25_ramtest_video #(
     // The board SDRAM's rate and CAS latency, 14 characters (" 52 MHZ CAS 2").
     parameter [8*14-1:0] LABEL = " 52 MHZ CAS 2 ",
+    parameter integer SCANS = 4,
     parameter integer SWEEP_CELLS = 0,
     parameter integer SWEEP_ROW_CELLS = 30,
     parameter integer SWEEP_CLOCK_MIN = 2,
@@ -31,7 +32,7 @@ module fes_de25_ramtest_video #(
     input wire [4:0] result_flags,
     // {pattern[2:0], address[31:0], errors[31:0], first error address[31:0],
     //  expected[15:0], read[15:0], bad bits[15:0], read latency min[15:0], max[15:0]}
-    input wire [178:0] detail_payload,
+    input wire [182:0] detail_payload,
     input wire detail_toggle,
     output reg detail_ack = 1'b0,
     // {found, eye[2*SWEEP_CELLS-1:0], window start, width, sample (5 BCD digits each)}
@@ -56,7 +57,7 @@ module fes_de25_ramtest_video #(
     // pass; no binary multi-bit transition may synthesize a passing result.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] pass_sync = 0, fail_sync = 0, stop_sync = 0, run_sync = 0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] detail_sync = 0;
-    (* preserve *) reg [178:0] detail = 179'd0;
+    (* preserve *) reg [182:0] detail = 183'd0;
     always @(posedge pixel_clk) begin
         pass_sync <= {pass_sync[0], result_flags[2]};
         fail_sync <= {fail_sync[0], result_flags[3]};
@@ -70,6 +71,7 @@ module fes_de25_ramtest_video #(
     end
     wire [2:0] status = fail_sync[1] ? 3'd3 : stop_sync[1] ? 3'd4 :
                         pass_sync[1] ? 3'd2 : run_sync[1] ? 3'd1 : 3'd0;
+    wire [3:0]  scan     = detail[182:179];
     wire [2:0]  pattern  = detail[178:176];
     wire [31:0] address  = detail[175:144];
     wire [31:0] errors   = detail[143:112];
@@ -210,6 +212,7 @@ module fes_de25_ramtest_video #(
                     default: begin line = {"SDRAM 128M WAIT", {21{8'd32}}}; ink_rgb = 24'h8080ff; end
                 endcase
             end
+            5'd6:  line = {"SCAN ", hex(scan), " OF ", hex(SCANS[3:0]), {25{8'd32}}};
             5'd7:  line = {"PATTERN ", hex({1'b0, pattern} + 4'd1), " OF 8", {22{8'd32}}};
             5'd8:  line = {"ADDRESS  ", hex8(address), {19{8'd32}}};
             5'd9:  line = {"ERRORS   ", hex8(errors), {19{8'd32}}};
