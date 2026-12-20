@@ -674,6 +674,23 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "capture_audio") {
+		const char* const fields[] = {"protocol", "operation", "after_seq"};
+		Error e;
+		if (!HasOnly(root, fields, 3, &e)) return e;
+		parsed->audio_after_seq = 0;
+		if (const json::Value* after = Find(root, "after_seq")) {
+			if (after->type == json::Type::unsigned_integer && after->unsigned_value <= 0xffffffffull)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->unsigned_value);
+			else if (after->type == json::Type::integer && after->integer_value >= 0 &&
+				after->integer_value <= 0xffffffffll)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->integer_value);
+			else
+				return Invalid("capture_audio after_seq must be a uint32");
+		}
+		parsed->operation = Operation::capture_audio;
+		return {};
+	}
 	if (operation == "capture_frame") {
 		const char* const fields[] = {"protocol", "operation", "source"};
 		Error e;

@@ -26,6 +26,16 @@ kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
 exports `DE25_VIDEO_MODE=network`.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.
+Any DE25 kit can also open a network audio stream without HDMI capture hardware:
+`GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
+auth, no kit lease, max 4 concurrent streams) and the host proxy
+`GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
+is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
+`mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
+with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
+forwards those samples (mono upmixed to stereo); otherwise, including idle
+MENU, the stream emits timed silence rather than closing. Slow clients
+drop oldest tap chunks and never stall playback.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
 the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`

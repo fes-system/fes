@@ -323,5 +323,43 @@ read-only network frame capture and streaming endpoints:
    - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
      (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
 
+4. **Network audio stream** (alongside the frame endpoints above):
+   - Runtime Protocol 2 `"capture_audio"` copies the next 48 kHz stereo
+     `s16le` chunk from a bounded non-blocking tap (`AudioTap`: 50-chunk /
+     1 s ring, drop-oldest, producer never waits). Live samples come from
+     the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
+     when that ring is mapped; otherwise the tap emits timed 20 ms silence
+     so a host can keep A/V clocks moving. Slow or disconnected HTTP
+     clients skip dropped history and never stall playback.
+   - `GET /v1/audio/stream?format=pcm|wav|raw|fesa` (Bearer-authenticated,
+     **no kit lease required**, max 4 concurrent audio streams, per-chunk
+     `SetWriteDeadline(10s)`). Default `pcm` and `raw` are headerless
+     `s16le` stereo at 48 kHz. `wav` writes a streaming 44-byte PCM WAV
+     header (`data` size `0xffffffff`) then the same samples. `fesa`
+     prefixes each chunk with a 32-byte little-endian header (`magic[4]`,
+     `version u8`, `format u8`, `channels u8`, `reserved u8`,
+     `sample_rate u32`, `sequence u32`, `mono_ns u64`, `payload_bytes u32`,
+     `reserved2 u32`). `mono_ns` is `time.Now().UnixNano()`, matching
+     `FESF` frames from `/v1/display/stream`.
+   - Idle / no live PCM: the stream stays open and emits timed silence
+     chunks (`source=silence`) rather than failing, so muxing with
+     `/v1/display/stream` continues while MENU is idle. Capture fails with
+     a JSON error only when the runtime is not healthy.
+   - FogCast host proxy: `GET /api/v1/session/audio/stream?target=<name>&format=...`
+   - Example synced record (replace host, token, and target). MJPEG plus
+     WAV are the ffmpeg-friendly pair; `fesa`/`FESF` are for capture tools
+     that need sequence and `mono_ns`:
+
+```
+ffmpeg \
+  -headers "Authorization: Bearer $TOKEN" \
+  -f mpjpeg -i "http://KIT:PORT/v1/display/stream?format=mjpeg&fps=15" \
+  -headers "Authorization: Bearer $TOKEN" \
+  -f wav -i "http://KIT:PORT/v1/audio/stream?format=wav" \
+  -c:v libx264 -c:a aac -shortest capture.mkv
+```
+
 Physical HDMI capture remains required for scanout timing/scaling checks,
-`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks
+that need the analog/HDMI sink itself. Network audio lets a kit without
+HDMI capture hardware still record the runtime PCM tap.

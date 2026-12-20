@@ -639,6 +639,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
+// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+struct CapturedAudioChunk {
+	Error error;
+	std::string source;          // "pcm1", "silence"
+	std::uint32_t sample_rate = 48000;
+	std::uint16_t channels = 2;
+	std::uint32_t frames = 0;    // stereo frames in pcm
+	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
+	std::string pcm;             // frames * channels * 2 bytes, little-endian
+};
+
 // Single raw, display, or idle MENU frame copied out as packed RGB24.
 struct CapturedFrame {
 	Error error;
@@ -1065,6 +1077,9 @@ public:
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
+    // Copies the next tap chunk after `after_seq` (0 = wait for the next live
+    // chunk). Slow callers skip dropped history; the producer never blocks.
+    Error CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result);
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,

@@ -7,6 +7,7 @@
 #include "libmister-runtime/runtime.h"
 #include "linux/cpu_hdmi.hpp"
 #include "linux/native_capture.hpp"
+#include "linux/audio_tap.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -323,6 +324,7 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
 			capture_.Retire();
+			audio_tap_.Stop();
 			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 				(void)cpu_hdmi_.Stop();
 				cpu_hdmi_active_ = false;
@@ -1592,6 +1594,22 @@ public:
 		Log("eject_media", system, core, error.ok() ? "running" : "request", error);
 		return error;
 	}
+
+    Error CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result)
+    {
+        if (!result) return Invalid("missing audio capture output");
+        *result = {};
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (!started_ || stopping_ || pending_fault_generation_)
+                return Busy("audio capture requires a healthy running runtime");
+            if (!audio_tap_active_) {
+                audio_tap_.Start(&hardware_);
+                audio_tap_active_ = true;
+            }
+        }
+        return audio_tap_.Capture(after_seq, result);
+    }
 
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
     {
@@ -3037,6 +3055,8 @@ public:
 	std::deque<KeyboardHidRows> keyboard_snapshots_;
 	const std::string test_capture_reader_;
 	NativeCaptureWorker capture_;
+	AudioTap audio_tap_;
+	bool audio_tap_active_ = false;
 	CpuHdmiWorker cpu_hdmi_;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
@@ -3065,6 +3085,10 @@ Runtime::~Runtime() = default;
 Error Runtime::CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
 {
     return impl_->CaptureFrame(source, result);
+}
+Error Runtime::CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result)
+{
+    return impl_->CaptureAudio(after_seq, result);
 }
 Error Runtime::CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
     std::uint64_t generation, std::string* ppm)

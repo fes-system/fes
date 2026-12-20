@@ -3808,6 +3808,18 @@ int main(int argc, char** argv)
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::display, &out).ok());
 		assert(out.source == "menu");
 	}
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		assert(chunk.sample_rate == 48000 && chunk.channels == 2 && chunk.frames > 0);
+		assert(chunk.pcm.size() == static_cast<std::size_t>(chunk.frames) * 4u);
+		assert(chunk.sequence != 0 && chunk.monotonic_ns != 0);
+		mister::CapturedAudioChunk next;
+		assert(f.runtime.CaptureAudio(chunk.sequence, &next).ok());
+		assert(next.sequence != chunk.sequence);
+	}
 	puts("runtime_test: all groups passed");
 	return 0;
 }

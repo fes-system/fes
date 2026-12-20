@@ -2061,3 +2061,19 @@ coalesces concurrent waiters (up to 16), serves static screens directly from
 (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`) and returns it via
 `SCM_RIGHTS` with `"frame_capture"` metadata for `mister-agent`'s
 `/v1/display/frame` and `/v1/display/stream` endpoints.
+
+### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
+
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
+48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
+non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
+IPC consumers, and a full ring drops the oldest chunk. Live samples are
+read from the pc386 native-capture `PCM1` ring at HPS window offset
+`0x01005000` when that ring is mapped (mono upmixed to stereo). When no
+live ring is present, including idle MENU, the tap emits timed 20 ms
+silence so stream clocks keep moving. Daemon Protocol 2 operation
+`capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
+`memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
+(`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
+`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`/v1/audio/stream` endpoint.

@@ -79,6 +79,31 @@ void TestCaptureFrameProtocol()
 	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42})") != std::string::npos);
 }
 
+void TestCaptureAudioProtocol()
+{
+	Request parsed;
+	assert(Parse(R"({"protocol":2,"operation":"capture_audio"})", &parsed).ok());
+	assert(parsed.operation == Operation::capture_audio && parsed.audio_after_seq == 0);
+	assert(Parse(R"({"protocol":2,"operation":"capture_audio","after_seq":17})", &parsed).ok());
+	assert(parsed.audio_after_seq == 17);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","after_seq":-1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","after_seq":"1"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","extra":true})", ErrorCode::invalid_request);
+
+	Status current;
+	mister::daemon::AudioCaptureReply reply;
+	reply.source = "silence";
+	reply.sample_rate = 48000;
+	reply.channels = 2;
+	reply.frames = 960;
+	reply.byte_count = 3840;
+	reply.sequence = 9;
+	reply.monotonic_ns = 123456789ull;
+	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
+}
+
 void TestNativeCaptureProtocol()
 {
 	const std::string id(64,'a'), package(64,'b'), ticket(64,'c');
@@ -2071,6 +2096,7 @@ int main(int argc, char** argv)
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
  TestCaptureFrameProtocol();
+ TestCaptureAudioProtocol();
  TestCpuHdmiProtocolParsingAndEncoding();
  TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
