@@ -110,7 +110,7 @@ func TestCoreDiskGeometryCommand(t *testing.T) {
 	pkg, media := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	var got []map[string]any
 	reply := func(geometry any) map[string]any {
-		entry := map[string]any{"game_id": "dos", "title": "DOS", "core_id": "fes.pc386", "package_id": pkg, "media_id": media, "media_role": "hard-disk"}
+		entry := map[string]any{"game_id": "dos", "title": "DOS", "core_id": "fes.pc386", "package_id": pkg, "media": []any{map[string]any{"unit": 0, "role": "hard-disk", "media_id": media}}}
 		if geometry != nil {
 			entry["disk_geometry"] = geometry
 		}
@@ -189,17 +189,17 @@ func TestCoreDiskGeometryCommand(t *testing.T) {
 
 func TestCoreMediaSelectAcceptsHardDiskRole(t *testing.T) {
 	pkg, media := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	var body map[string]string
+	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
-		json.NewEncoder(w).Encode(map[string]any{"game_id": "dos", "package_id": pkg, "media_id": media, "media_role": "hard-disk"})
+		json.NewEncoder(w).Encode(map[string]any{"game_id": "dos", "package_id": pkg, "media": []any{map[string]any{"unit": 0, "role": "hard-disk", "media_id": media}}})
 	}))
 	defer server.Close()
 	var out, stderr bytes.Buffer
 	if code := Run(context.Background(), []string{"--api", server.URL, "--json", "core-media-select", "dos", pkg, "none", media, "hard-disk"}, &out, &stderr, nil); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if body["media_role"] != "hard-disk" || body["media_id"] != media {
+	if body["unit"] != float64(0) || body["media_role"] != "hard-disk" || body["media_id"] != media {
 		t.Fatalf("body %v", body)
 	}
 }

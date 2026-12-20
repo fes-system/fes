@@ -23,7 +23,7 @@ func TestCreateBlankStDiskCommand(t *testing.T) {
 			t.Error(err)
 		}
 		w.WriteHeader(http.StatusCreated)
-		io.WriteString(w, `{"media_id":"`+media+`","size":409600,"name":"SIDE","tracks":80,"heads":1,"sectors":10,"created":true,"entry":{"game_id":"atari-desk","package_id":"`+pkg+`","media_role":"disk","media_id":"`+media+`"}}`)
+		io.WriteString(w, `{"media_id":"`+media+`","size":409600,"name":"SIDE","tracks":80,"heads":1,"sectors":10,"created":true,"entry":{"game_id":"atari-desk","package_id":"`+pkg+`","media":[{"unit":0,"role":"disk","media_id":"`+media+`"}]}}`)
 	}))
 	defer server.Close()
 	if !validCommand([]string{"create-blank-st-disk", "side", "80", "1", "10", "bind", "atari-desk", pkg, "none"}) || validCommand([]string{"create-blank-st-disk"}) {

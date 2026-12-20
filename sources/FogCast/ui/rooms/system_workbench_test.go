@@ -90,7 +90,8 @@ func workbenchSetupLabel(coreID string) string {
 func TestSystemWorkbenchSelectedModelMediaAndEditionKeepExactEntry(t *testing.T) {
 	pkg, media := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
 	base := preparedComputer("spectrum-title", "Spectrum title", "fes.spectrum-plus3")
-	base.PackageID, base.MediaID, base.MediaRole, base.VariantCount = pkg, media, "disk", 2
+	base.PackageID, base.VariantCount = pkg, 2
+	base.Media = []hostclient.SlotMedia{{Unit: 1, Role: "disk", MediaID: media}}
 	edition := base
 	edition.ID, edition.Region, edition.VariantCount = "spectrum-edition", "Europe", 0
 	base.Variants = []hostclient.Game{edition}
@@ -140,9 +141,10 @@ func TestSystemWorkbenchNamesSavedMediaByRole(t *testing.T) {
 	} {
 		t.Run(tc.core+"/"+tc.role, func(t *testing.T) {
 			game := preparedComputer("saved-media", "Saved machine", tc.core)
-			game.PackageID, game.MediaID, game.MediaRole = strings.Repeat("a", 64), strings.Repeat("b", 64), tc.role
+			game.PackageID = strings.Repeat("a", 64)
+			game.Media = []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: strings.Repeat("b", 64)}}
 			r := loadSystemWorkbench(t, &fakeServices{games: []hostclient.Game{game}}, game.ID, tc.core)
-			want := tc.label + "  ·  " + game.MediaID[:8]
+			want := tc.label + "  ·  " + game.Media[0].MediaID[:8]
 			frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Saved machine") && frameHas(f, workbenchSetupLabel(tc.core)) })
 			if !frameHas(frame, want) {
 				t.Fatalf("saved %s media lacks its own label %q:\n%s", tc.role, want, frameText(frame))

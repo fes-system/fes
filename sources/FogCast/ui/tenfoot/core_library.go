@@ -691,9 +691,21 @@ func (a *App) createCoreLibraryGameLocked() {
 		roms[r.ID] = id
 	}
 	installedSetup, setup := s.InstalledSetup, *s.Setup
-	req := hostclient.CoreSetupRequest{CoreReference: *s.Ref, Title: s.Title, ROMs: roms, MediaRole: s.MediaRole, MediaID: s.MediaID}
+	var media []hostclient.SlotMedia
+	if s.MediaID != "" && s.MediaRole != "" {
+		unit := uint8(0)
+		for _, cap := range setup.Capabilities.Media {
+			if cap.Role == s.MediaRole {
+				unit = mediaCapUnit(cap)
+				break
+			}
+		}
+		media = []hostclient.SlotMedia{{Unit: unit, Role: s.MediaRole, MediaID: s.MediaID}}
+	}
+	mediaRole := s.MediaRole
+	req := hostclient.CoreSetupRequest{CoreReference: *s.Ref, Title: s.Title, ROMs: roms, Media: media}
 	disks := s.SetDisks
-	if len(disks) == 0 || disks[0].MediaID != s.MediaID || (s.MediaRole != protocol.DiskRole && s.MediaRole != protocol.CassetteRole) {
+	if len(disks) == 0 || disks[0].MediaID != s.MediaID || (mediaRole != protocol.DiskRole && mediaRole != protocol.CassetteRole) {
 		disks = nil
 	}
 	setNote := ""
@@ -701,7 +713,7 @@ func (a *App) createCoreLibraryGameLocked() {
 		var entry hostclient.CoreEntry
 		var err error
 		if installedSetup {
-			entry, err = a.client.CreateInstalledCoreEntry(ctx, setup, req.Title, roms, req.MediaRole, req.MediaID)
+			entry, err = a.client.CreateInstalledCoreEntry(ctx, setup, req.Title, roms, media)
 		} else {
 			var result hostclient.CoreSetupResult
 			result, err = a.client.CreateCoreSetupEntry(ctx, req)
@@ -713,11 +725,13 @@ func (a *App) createCoreLibraryGameLocked() {
 		// The game is added. Its disk names and the rest of its set are kept
 		// after; an older host that takes neither still has the game.
 		if len(disks) == 1 {
-			_, _ = a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, entry.MediaID, disks[0].Name)
+			if primary, ok := entry.PrimaryMedia(); ok {
+				_, _ = a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, primary.Unit, primary.MediaID, disks[0].Name)
+			}
 			return nil
 		}
 		if _, err := a.keepDiskSet(ctx, entry, disks); err != nil {
-			setNote = " Its other " + setWord(req.MediaRole) + "s were not kept: " + err.Error()
+			setNote = " Its other " + setWord(mediaRole) + "s were not kept: " + err.Error()
 		}
 		return nil
 	}, func() {

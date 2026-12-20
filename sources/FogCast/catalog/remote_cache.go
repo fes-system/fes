@@ -31,7 +31,7 @@ type RemoteCacheUsage struct {
 // pending selection was consumed. Protect retained SAVE rows explicitly:
 // their FK cascades on deletion and is not a protection against data loss.
 const mediaUnreferenced = `
- NOT EXISTS (SELECT 1 FROM core_entries e WHERE e.media_id = m.media_id)
+ NOT EXISTS (SELECT 1 FROM core_entry_media em WHERE em.media_id = m.media_id)
  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.media_id = m.media_id)
  AND NOT EXISTS (SELECT 1 FROM core_entry_roms r WHERE r.media_id = m.media_id)
  AND NOT EXISTS (SELECT 1 FROM core_expansions e WHERE e.media_id = m.media_id)

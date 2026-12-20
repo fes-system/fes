@@ -148,18 +148,20 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 // keepDiskSet records disk 1's file name and disks 2 to N on a title whose
 // disk 1 is already selected.
 func (a *App) keepDiskSet(ctx context.Context, entry hostclient.CoreEntry, disks []importedDisk) (hostclient.CoreEntry, error) {
-	if len(disks) == 0 || entry.MediaID != disks[0].MediaID {
-		return entry, fmt.Errorf("the game's first %s changed", setWord(entry.MediaRole))
+	primary, ok := entry.PrimaryMedia()
+	if len(disks) == 0 || !ok || primary.MediaID != disks[0].MediaID {
+		return entry, fmt.Errorf("the game's first %s changed", setWord(primary.Role))
 	}
-	named, err := a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, entry.MediaID, disks[0].Name)
+	named, err := a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, primary.Unit, primary.MediaID, disks[0].Name)
 	if err != nil {
 		return entry, err
 	}
+	namedPrimary, _ := named.Slot(primary.Unit)
 	more := make([]hostclient.SetMedia, 0, len(disks)-1)
 	for _, d := range disks[1:] {
 		more = append(more, hostclient.SetMedia{MediaID: d.MediaID, MediaName: d.Name})
 	}
-	return a.client.SetCoreEntryMediaSet(ctx, named.GameID, named.PackageID, named.MediaID, setIDs(named.MoreMedia), more)
+	return a.client.SetCoreEntryMediaSet(ctx, named.GameID, named.PackageID, namedPrimary.Unit, namedPrimary.MediaID, setIDs(namedPrimary.More), more)
 }
 
 func setIDs(more []hostclient.SetMedia) []string {
@@ -199,25 +201,27 @@ func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMedia
 		if err != nil {
 			return err
 		}
-		if current.PackageID != pkg || current.MediaID != expected || current.MediaRole != role {
+		primary, ok := current.PrimaryMedia()
+		if current.PackageID != pkg || !ok || primary.MediaID != expected || primary.Role != role {
 			return fmt.Errorf("Machine setup changed. Close the picker and refresh the room.")
 		}
 		added, word := disks[0], setWord(role)
-		if added.MediaID == current.MediaID {
+		if added.MediaID == primary.MediaID {
 			return fmt.Errorf("That %s is already this game's %s 1.", word, word)
 		}
-		more := append([]hostclient.SetMedia(nil), current.MoreMedia...)
+		more := append([]hostclient.SetMedia(nil), primary.More...)
 		for _, m := range more {
 			if m.MediaID == added.MediaID {
 				return fmt.Errorf("That %s is already in this game's set.", word)
 			}
 		}
 		more = append(more, hostclient.SetMedia{MediaID: added.MediaID, MediaName: added.Name})
-		entry, err = a.client.SetCoreEntryMediaSet(ctx, game, pkg, current.MediaID, setIDs(current.MoreMedia), more)
+		entry, err = a.client.SetCoreEntryMediaSet(ctx, game, pkg, primary.Unit, primary.MediaID, setIDs(primary.More), more)
 		return err
 	}, func() {
 		a.systemMediaSavedLocked(entry)
-		s.Status = fmt.Sprintf("Added as %s %d of %d. Back returns to the room.", setWord(role), len(entry.MoreMedia)+1, len(entry.MoreMedia)+1)
+		primary, _ := entry.PrimaryMedia()
+		s.Status = fmt.Sprintf("Added as %s %d of %d. Back returns to the room.", setWord(role), len(primary.More)+1, len(primary.More)+1)
 	})
 }
 
@@ -226,14 +230,15 @@ func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMedia
 // index of the disk after the one in the drive. A disk with no file name
 // cannot be put in by name and is left out.
 func setDiskRows(entry hostclient.CoreEntry, inDrive string) (rows []TapePickerRow, next int) {
-	if len(entry.MoreMedia) == 0 || (entry.MediaRole != protocol.DiskRole && entry.MediaRole != protocol.CassetteRole) {
+	primary, ok := entry.PrimaryMedia()
+	if !ok || len(primary.More) == 0 || (primary.Role != protocol.DiskRole && primary.Role != protocol.CassetteRole) {
 		return nil, -1
 	}
 	word := "Disk"
-	if entry.MediaRole == protocol.CassetteRole {
+	if primary.Role == protocol.CassetteRole {
 		word = "Tape"
 	}
-	disks := append([]hostclient.SetMedia{{MediaID: entry.MediaID, MediaName: entry.MediaName}}, entry.MoreMedia...)
+	disks := append([]hostclient.SetMedia{{MediaID: primary.MediaID, MediaName: primary.Name}}, primary.More...)
 	current := 0
 	if inDrive != "" {
 		current = -1

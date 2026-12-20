@@ -86,16 +86,17 @@ func ReadProgramC64DiskSet(ctx context.Context, store *packagestore.Store, entri
 	if err != nil {
 		return nil, err
 	}
-	set := &ProgramC64DiskSet{entry: hostclient.CoreEntry{
-		GameID: entry.ID, PackageID: entry.Request.PackageID, MediaRole: protocol.DiskRole,
-		MediaID: first.SHA256, MediaName: names[0],
-	}}
+	slot := hostclient.SlotMedia{Unit: protocol.C64DiskUnit, Role: protocol.DiskRole, MediaID: first.SHA256, Name: names[0]}
+	set := &ProgramC64DiskSet{}
 	for i, image := range images {
 		media := hostclient.SetMedia{MediaID: requests[i].SHA256, MediaName: names[i]}
 		set.disks = append(set.disks, retainedC64Disk{media: media, image: image})
 		if i != 0 {
-			set.entry.MoreMedia = append(set.entry.MoreMedia, media)
+			slot.More = append(slot.More, media)
 		}
+	}
+	set.entry = hostclient.CoreEntry{
+		GameID: entry.ID, PackageID: entry.Request.PackageID, Media: []hostclient.SlotMedia{slot},
 	}
 	return set, nil
 }
@@ -109,9 +110,10 @@ func (b *ProgramBackend) AttachC64DiskSet(set *ProgramC64DiskSet) error {
 	if b.c64Disks != nil || b.service.Status().State != ProgramReady {
 		return ErrProgramSession
 	}
+	slot, ok := set.entry.Slot(protocol.C64DiskUnit)
 	for _, entry := range b.entries {
-		if entry.ID == set.entry.GameID && entry.Request.PackageID == set.entry.PackageID &&
-			entry.Request.Tape.Format == packagestore.C64DiskFormat && entry.Request.Tape.SHA256 == set.entry.MediaID {
+		if ok && entry.ID == set.entry.GameID && entry.Request.PackageID == set.entry.PackageID &&
+			entry.Request.Tape.Format == packagestore.C64DiskFormat && entry.Request.Tape.SHA256 == slot.MediaID {
 			b.c64Disks = set
 			return nil
 		}

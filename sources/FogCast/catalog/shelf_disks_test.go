@@ -16,11 +16,11 @@ func TestShelfDiskMarkFollowsItsEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, "disk", media.MediaID)
+	made, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	game, err := s.CreateCoreMediaEntry(ctx, "A game", "fes.atari-st", pkg, "disk", media.MediaID)
+	game, err := s.CreateCoreMediaEntry(ctx, "A game", "fes.atari-st", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestShelfDiskMarkFollowsItsEntry(t *testing.T) {
 	if got, err = s.ShelfDisks(ctx, "fes.atari-st"); err != nil || len(got) != 0 {
 		t.Fatalf("shelf after removal: %v %v", got, err)
 	}
-	again, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, "disk", media.MediaID)
+	again, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}})
 	if err != nil || again.GameID != made.GameID {
 		t.Fatalf("recreated: %+v %v", again, err)
 	}
@@ -80,11 +80,11 @@ func TestShelfDisksAreNotFamilyTitles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, "disk", media.MediaID)
+	made, err := s.CreateCoreMediaEntry(ctx, "Work disk", "fes.atari-st", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	game, err := s.CreateCoreMediaEntry(ctx, "A game", "fes.atari-st", pkg, "disk", media.MediaID)
+	game, err := s.CreateCoreMediaEntry(ctx, "A game", "fes.atari-st", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}

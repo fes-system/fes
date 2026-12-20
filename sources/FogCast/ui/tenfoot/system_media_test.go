@@ -33,8 +33,8 @@ func TestSystemMediaImportSavesNextStartWithCapturedSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pkg, prior, next := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-			var selected map[string]string
-			var named map[string]string
+			var selected map[string]any
+			var named map[string]any
 			nameRequests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -47,7 +47,7 @@ func TestSystemMediaImportSavesNextStartWithCapturedSelection(t *testing.T) {
 					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: tc.size})
 				case "/api/v1/library/core-entries/my-machine/media":
 					json.NewDecoder(r.Body).Decode(&selected)
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", CoreID: tc.core, PackageID: pkg, MediaRole: tc.role, MediaID: next})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", CoreID: tc.core, PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: next}}})
 				case "/api/v1/library/core-entries/my-machine/media-name":
 					nameRequests++
 					json.NewDecoder(r.Body).Decode(&named)
@@ -55,7 +55,9 @@ func TestSystemMediaImportSavesNextStartWithCapturedSelection(t *testing.T) {
 						http.NotFound(w, r)
 						return
 					}
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", PackageID: pkg, MediaID: named["media_id"], MediaName: named["media_name"]})
+					id, _ := named["media_id"].(string)
+					name, _ := named["media_name"].(string)
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: id, Name: name}}})
 				case "/api/v1/games":
 					io.WriteString(w, `{"games":[]}`)
 				default:
@@ -101,7 +103,7 @@ func TestSystemMediaRefusesStaleEntryBeforeOfferingImports(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/library/core-entries/my-machine" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		}
-		json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", CoreID: "fes.c64", PackageID: pkg, MediaID: strings.Repeat("c", 64)})
+		json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", CoreID: "fes.c64", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("c", 64)}}})
 	}))
 	defer server.Close()
 	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)

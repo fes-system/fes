@@ -63,6 +63,13 @@ func (a *App) openSystemMediaLocked(action rooms.Action) {
 
 // openSystemMediaModeLocked opens the next-start media picker, or with
 // addDisk the picker that adds a disk after the game's last.
+func mediaCapUnit(cap protocol.CoreMediaCapability) uint8 {
+	if cap.Unit != nil {
+		return *cap.Unit
+	}
+	return 0
+}
+
 func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 	if a.client == nil || a.session.State == "active" || a.stopPhase == "stopping" || a.retryStopLock || a.launch.Phase == "launching" {
 		a.status = "Stop the machine before choosing media for its next start."
@@ -85,17 +92,18 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 		if err != nil {
 			return err
 		}
-		if entry.PackageID != action.PackageID || entry.CoreID != action.CoreID || entry.MediaID != action.ExpectedMediaID {
+		primary, hasPrimary := entry.PrimaryMedia()
+		if entry.PackageID != action.PackageID || entry.CoreID != action.CoreID || primary.MediaID != action.ExpectedMediaID {
 			return fmt.Errorf("Machine setup changed. Close the picker and refresh the room.")
 		}
 		if addDisk {
-			if entry.MediaRole != protocol.DiskRole && entry.MediaRole != protocol.CassetteRole {
+			if !hasPrimary || (primary.Role != protocol.DiskRole && primary.Role != protocol.CassetteRole) {
 				return fmt.Errorf("Choose this game's first disk or tape before adding another.")
 			}
-			if len(entry.MoreMedia)+1 >= maxSetDisks {
-				return fmt.Errorf("This game already has %d %ss.", maxSetDisks, setWord(entry.MediaRole))
+			if len(primary.More)+1 >= maxSetDisks {
+				return fmt.Errorf("This game already has %d %ss.", maxSetDisks, setWord(primary.Role))
 			}
-			role = entry.MediaRole
+			role = primary.Role
 		}
 		setup, err = a.client.InstalledCoreSetup(ctx, action.PackageID)
 		return err
@@ -131,7 +139,7 @@ func (a *App) systemMediaRowsLocked() []FirmwarePickerRow {
 
 func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 	if row.Kind == "clear-media" {
-		a.saveSystemMediaLocked("", "")
+		a.saveSystemMediaLocked(0, "", "")
 		return
 	}
 	if !strings.HasPrefix(row.Kind, "media:") {
@@ -146,20 +154,21 @@ func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 	s.Status = "Choose a file from this launcher or a saved media drive."
 }
 
-func (a *App) saveSystemMediaLocked(role, id string) {
+func (a *App) saveSystemMediaLocked(unit uint8, role, id string) {
 	s := &a.coreLibrary
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
 	var entry hostclient.CoreEntry
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		var err error
-		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, id)
+		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, id)
 		return err
 	}, func() { a.systemMediaSavedLocked(entry) })
 }
 
 func (a *App) systemMediaSavedLocked(entry hostclient.CoreEntry) {
 	s := &a.coreLibrary
-	s.ExpectedMediaID = entry.MediaID
+	primary, _ := entry.PrimaryMedia()
+	s.ExpectedMediaID = primary.MediaID
 	s.PickID, s.Path = "", ""
 	s.Files = nil
 	s.Index = 0
@@ -210,7 +219,8 @@ func (a *App) importSystemMediaLocked(path string) {
 			if err != nil {
 				return err
 			}
-			if entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, disks[0].MediaID); err != nil {
+			unit := mediaCapUnit(*capability)
+			if entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, disks[0].MediaID); err != nil {
 				return err
 			}
 			entry, err = a.keepDiskSet(ctx, entry, disks)
@@ -235,7 +245,8 @@ func (a *App) importSystemMediaLocked(path string) {
 		if err != nil {
 			return err
 		}
-		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, media.MediaID)
+		unit := mediaCapUnit(*capability)
+		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, media.MediaID)
 		if err != nil {
 			return err
 		}
@@ -244,7 +255,7 @@ func (a *App) importSystemMediaLocked(path string) {
 			// The filename is display text, and a disk set's Next disk needs
 			// it to put this disk back. Older hosts may not expose the route,
 			// or take only cassette names, so keep the selection either way.
-			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, media.MediaID, name)
+			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
 		return nil
 	}, func() { a.systemMediaSavedLocked(entry) })

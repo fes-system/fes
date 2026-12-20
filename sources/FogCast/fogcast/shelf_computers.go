@@ -89,7 +89,7 @@ func (s *Service) ShelfComputers(ctx context.Context) ([]ShelfComputer, []Comput
 		next := shelfCandidate{card: ShelfComputer{
 			GameID: entry.GameID, Title: entry.Title, CoreID: entry.CoreID, PackageID: entry.PackageID,
 			Ready: ready, UnavailableReason: reason,
-		}, mediaID: entry.MediaID}
+		}, hasMedia: entry.HasMedia()}
 		if prev, ok := best[entry.CoreID]; !ok || betterShelfComputer(next, prev) {
 			best[entry.CoreID] = next
 		}
@@ -148,11 +148,11 @@ func (s *Service) shelfComputerLaunchReady(ctx context.Context, entry catalog.Co
 	if pending && !fetchable {
 		return false
 	}
-	if protocol.RequiresCoreMedia(descriptor) && !(descriptor.ROM != nil && descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && !pending {
+	if protocol.RequiresCoreMedia(descriptor) && !(descriptor.ROM != nil && descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && !pending {
 		return false
 	}
-	if entry.MediaID != "" || entry.MediaRole != "" {
-		if err := s.validateCoreEntryMedia(ctx, descriptor, entry.MediaRole, entry.MediaID); err != nil {
+	if entry.HasMedia() {
+		if err := s.validateCoreEntrySlots(ctx, descriptor, entry.Media); err != nil {
 			return false
 		}
 	}
@@ -172,15 +172,15 @@ func (s *Service) shelfComputerLaunchReady(ctx context.Context, entry catalog.Co
 }
 
 type shelfCandidate struct {
-	card    ShelfComputer
-	mediaID string
+	card     ShelfComputer
+	hasMedia bool
 }
 
 func betterShelfComputer(next, prev shelfCandidate) bool {
 	if next.card.Ready != prev.card.Ready {
 		return next.card.Ready
 	}
-	nextBare, prevBare := next.mediaID == "", prev.mediaID == ""
+	nextBare, prevBare := !next.hasMedia, !prev.hasMedia
 	if nextBare != prevBare {
 		return nextBare
 	}

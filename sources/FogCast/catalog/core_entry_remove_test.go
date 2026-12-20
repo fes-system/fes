@@ -294,14 +294,14 @@ func TestRemoveCoreEntryPreservesUserIdentityFromGeneratedHelpers(t *testing.T) 
 		t.Fatal(err)
 	}
 	kit := KitHostEntryIdentity{Identity: strings.Repeat("b", 64)}
-	if _, err := s.CreateKitHostEntry(ctx, "My ZX81", "fes.zx81", pkg, "", "", kit); !errors.Is(err, ErrCoreEntryConflict) {
+	if _, err := s.CreateKitHostEntry(ctx, "My ZX81", "fes.zx81", pkg, nil, kit); !errors.Is(err, ErrCoreEntryConflict) {
 		t.Fatalf("generated helper claimed retained title: %v", err)
 	}
 	saved, err := s.ListZX81Saves(ctx, user.GameID)
 	if err != nil || len(saved) != 1 || saved[0].Name != "My save" {
 		t.Fatalf("saved tape changed: %+v %v", saved, err)
 	}
-	helper, err := s.CreateKitHostEntry(ctx, "Generated ZX81", "fes.zx81", pkg, "", "", kit)
+	helper, err := s.CreateKitHostEntry(ctx, "Generated ZX81", "fes.zx81", pkg, nil, kit)
 	if err != nil {
 		t.Fatal(err)
 	}

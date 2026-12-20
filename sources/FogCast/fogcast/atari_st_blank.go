@@ -58,7 +58,7 @@ func (s *Service) CreateBlankAtariStDisk(parent context.Context, req BlankAtariS
 	if !req.Bind {
 		return result, nil
 	}
-	entry, err := s.SelectCoreEntryMedia(parent, req.GameID, req.ExpectedPackageID, req.ExpectedMediaID, protocol.DiskRole, media.MediaID)
+	entry, err := s.SelectCoreEntryMedia(parent, req.GameID, req.ExpectedPackageID, protocol.AtariStFloppyUnit, req.ExpectedMediaID, protocol.DiskRole, media.MediaID)
 	if err != nil {
 		return BlankAtariStDisk{}, err
 	}
@@ -75,7 +75,8 @@ func (s *Service) admitBlankAtariStDisk(ctx context.Context, req BlankAtariStReq
 	if err != nil {
 		return err
 	}
-	if entry.PackageID != req.ExpectedPackageID || entry.MediaID != req.ExpectedMediaID {
+	slot, _ := entry.Slot(protocol.AtariStFloppyUnit)
+	if entry.PackageID != req.ExpectedPackageID || slot.MediaID != req.ExpectedMediaID {
 		return mapCoreEntryError(catalog.ErrCoreEntryConflict)
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)

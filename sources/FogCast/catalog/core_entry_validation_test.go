@@ -15,18 +15,25 @@ func TestValidateCoreEntryRejectsMalformedPersistedSelections(t *testing.T) {
 	cases := map[string]func(*CoreEntry){
 		"game":             func(e *CoreEntry) { e.GameID = "../bad" },
 		"package":          func(e *CoreEntry) { e.PackageID = "bad" },
-		"unpaired media":   func(e *CoreEntry) { e.MediaRole = protocol.CassetteRole },
-		"unsupported role": func(e *CoreEntry) { e.MediaRole, e.MediaID = "unsupported", strings.Repeat("b", 64) },
-		"orphan name":      func(e *CoreEntry) { e.MediaName = "valid.p" },
+		"unpaired media":   func(e *CoreEntry) { e.Media = []SlotMedia{{Unit: 0, Role: protocol.CassetteRole}} },
+		"unsupported role": func(e *CoreEntry) { e.Media = []SlotMedia{{Unit: 0, Role: "unsupported", MediaID: strings.Repeat("b", 64)}} },
+		"invalid unit":     func(e *CoreEntry) { e.Media = []SlotMedia{{Unit: 8, Role: protocol.CassetteRole, MediaID: strings.Repeat("b", 64)}} },
+		"duplicate unit": func(e *CoreEntry) {
+			e.Media = []SlotMedia{
+				{Unit: 0, Role: protocol.CassetteRole, MediaID: strings.Repeat("b", 64)},
+				{Unit: 0, Role: protocol.DiskRole, MediaID: strings.Repeat("c", 64)},
+			}
+		},
+		"orphan name": func(e *CoreEntry) { e.Media = []SlotMedia{{Unit: 0, Name: "valid.p"}} },
 		"invalid name": func(e *CoreEntry) {
-			e.MediaRole, e.MediaID, e.MediaName = protocol.CassetteRole, strings.Repeat("b", 64), "../bad.p"
+			e.Media = []SlotMedia{{Unit: 0, Role: protocol.CassetteRole, MediaID: strings.Repeat("b", 64), Name: "../bad.p"}}
 		},
 		"geometry on cassette": func(e *CoreEntry) {
-			e.MediaRole, e.MediaID = protocol.CassetteRole, strings.Repeat("b", 64)
+			e.Media = []SlotMedia{{Unit: 0, Role: protocol.CassetteRole, MediaID: strings.Repeat("b", 64)}}
 			e.DiskGeometry = &protocol.DiskGeometry{Cylinders: 1, Heads: 1, SectorsPerTrack: 1}
 		},
 		"invalid geometry": func(e *CoreEntry) {
-			e.MediaRole, e.MediaID = protocol.HardDiskRole, strings.Repeat("b", 64)
+			e.Media = []SlotMedia{{Unit: 0, Role: protocol.HardDiskRole, MediaID: strings.Repeat("b", 64)}}
 			e.DiskGeometry = &protocol.DiskGeometry{}
 		},
 	}
@@ -40,7 +47,7 @@ func TestValidateCoreEntryRejectsMalformedPersistedSelections(t *testing.T) {
 		})
 	}
 	valid := good
-	valid.MediaRole, valid.MediaID, valid.MediaName = protocol.CassetteRole, strings.Repeat("b", 64), "valid.p"
+	valid.Media = []SlotMedia{{Unit: 0, Role: protocol.CassetteRole, MediaID: strings.Repeat("b", 64), Name: "valid.p"}}
 	if err := ValidateCoreEntry(valid); err != nil {
 		t.Fatalf("valid cassette: %v", err)
 	}

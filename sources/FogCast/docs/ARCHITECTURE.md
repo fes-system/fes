@@ -6275,6 +6275,18 @@ Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
 the existing single-image `core_media` store and multi-disc `core_entry_media_set`
 entries; migration from prior schemas disables foreign-key cascades around the
 `core_entries` rebuild and checks `PRAGMA foreign_key_check` before commit.
+
+Catalog schema v32 replaces the single-slot `media_role`, `media_id`, and
+`media_name` columns on `core_entries` with `core_entry_media` keyed by
+`(game_id, unit)` and unit-scoped `core_entry_media_set` keyed by
+`(game_id, unit, position)`. Existing single-slot rows migrate once to their
+explicit unit (`cd -> 3`, `floppy -> 1`, Spectrum `disk -> 1`, others `-> 0`).
+`CoreEntry.Media []SlotMedia` carries all filled slots ordered by unit;
+`POST /api/v1/library/core-entries` accepts `media` (or `cartridge_media_id`),
+and `PUT .../media`, `PUT .../media-name`, and `PUT .../media-set` require an
+explicit `unit` (`0..7`). Multi-slot launches stage every filled pc386/AT slot
+(HDD unit 0, floppy A: unit 1, floppy B: unit 2, CD unit 3) into
+`LibraryMachineBinding`, and deliver non-machine slots in ascending unit order.
 The `pc386` runtime service runs the MMC-1 packet responder and CD-DA ring producer on an uncached RW
 grant (`FES_WINDOW_GRANT_RW_NC`) fenced with ARM `dsb sy` barriers and checks
 guest medium-removal locks (`PREVENT/ALLOW MEDIUM REMOVAL`) inside the serialized

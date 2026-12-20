@@ -122,15 +122,11 @@ func (d *hardDiskSource) Close() error {
 	return nil
 }
 
-// readHardDisk opens an entry's selected hard disk with its launch geometry:
-// the entry's override or the one its master boot record implies. A table
-// that implies none refuses the launch with the reason. No selection
-// launches with the drive empty.
-func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, maxBytes int64) (*hardDiskSource, error) {
-	if entry.MediaRole == "" && entry.MediaID == "" {
-		return nil, nil
-	}
-	if entry.MediaRole != protocol.HardDiskRole || protocol.ValidateDigest(entry.MediaID) != nil {
+// readHardDisk opens a hard-disk slot with its launch geometry: the entry's
+// override or the one its master boot record implies. A table that implies
+// none refuses the launch with the reason.
+func (s *Service) readHardDisk(ctx context.Context, slot catalog.SlotMedia, override *protocol.DiskGeometry, maxBytes int64) (*hardDiskSource, error) {
+	if slot.Role != protocol.HardDiskRole || protocol.ValidateDigest(slot.MediaID) != nil {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 			Message: "select a hard-disk image for this AT entry"}
 	}
@@ -138,11 +134,11 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, max
 	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	media, reader, err := store.OpenCoreMedia(ctx, entry.MediaID)
+	media, reader, err := store.OpenCoreMedia(ctx, slot.MediaID)
 	if err != nil {
 		return nil, mapCoreMediaError(err)
 	}
-	if media.MediaID != entry.MediaID || !protocol.AdmitAtaDiskSizeFor(media.Size, maxBytes) {
+	if media.MediaID != slot.MediaID || !protocol.AdmitAtaDiskSizeFor(media.Size, maxBytes) {
 		return nil, errors.Join(protocol.HardDiskRequestErrorFor(maxBytes), reader.Close())
 	}
 	sector := make([]byte, protocol.AtaDiskSectorBytes)
@@ -150,8 +146,8 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, max
 		return nil, errors.Join(canonicalError(protocol.CodeInternal, safeContextError(err)), reader.Close())
 	}
 	geometry, err := protocol.InferDiskGeometryFor(sector, media.Size, maxBytes)
-	if entry.DiskGeometry != nil {
-		geometry, err = *entry.DiskGeometry, nil
+	if override != nil {
+		geometry, err = *override, nil
 	}
 	if err != nil {
 		return nil, errors.Join(&protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: err.Error()}, reader.Close())
