@@ -1,4 +1,4 @@
-# fes.mister-shell 1.4 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.5 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -37,6 +37,10 @@ foreach {label source head} {
     window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
     audio_toggle {audio_toggle} {audio_toggle_sync[0]}
     audio_ack {audio_seen} {audio_ack_sync[0]}
+    file_commit_a {file_burst|commit_a} {file_burst|commit_a_sync[0]}
+    file_commit_b {file_burst|commit_b} {file_burst|commit_b_sync[0]}
+    file_done_a {file_burst|done_a} {file_burst|done_a_sync[0]}
+    file_done_b {file_burst|done_b} {file_burst|done_b_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -102,13 +106,15 @@ if {$core_reset_emu > 0} {
 }
 
 # Held bundles. Each word is held from its toggle until the receiver has
-# copied it (the GP words, capture descriptors, and HPS window control), or
+# copied it (the GP words, the file burst's bank counts, capture descriptors,
+# and HPS window control), or
 # while the receiver's synchronized valid is high (the picture size reported by
 # transport). A ten-nanosecond flight is less than either two-stage control delay.
 # Keep physical net, data, skew and min/max path bounds rather than cutting payloads.
 foreach {label source sink minimum maximum} {
     gp_request {gp_crossing|request_payload[*]} {gp_crossing|core_gpo[*]} 17 32
     gp_reply {gp_crossing|reply_payload[*]} {gp_crossing|gpi[*]} 17 32
+    file_count {file_burst|count_a[*] file_burst|count_b[*]} {file_burst|drain_count[*]} 11 22
     capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
@@ -132,8 +138,8 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label] || $label eq "capture_desc" || $label eq "audio_sample"} {
-        # The GP, capture-line, and audio-sample transfers are enabled only after
+    if {[string match gp_* $label] || $label in {file_count capture_desc audio_sample}} {
+        # The GP, file-bank, capture-line, and audio-sample transfers are enabled only after
         # the toggle's two-stage synchronizer, so the payload is held steady across
         # two receiving clock edges. The core's IOPLL takes CLK_50M through the
         # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys
@@ -224,7 +230,8 @@ set_false_path -from $i2s_lock -to $i2s_data
 # keeps that room, and hold is checked one receiving edge earlier, since a
 # pointer taken an edge early is one more whole cycle of lag the Gray rule
 # allows. The FIFO entries themselves stay in M20K between their write and
-# read. The flush request and its acknowledgement are levels into one first
+# read, as the file burst's banks do (1.5): a bank's words are written before
+# its commit toggle flips and read only after it has crossed. The flush request and its acknowledgement are levels into one first
 # stage each. A core that ties DDRAM_* off leaves no DDRAM_CLK registers and
 # none of these crossings.
 set ddram_head [get_pins -compatibility_mode -nocase -nowarn "${base}|ddram|flush_req_sync[0]|d"]

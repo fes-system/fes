@@ -11,10 +11,20 @@
 //   gp_out[19]    io_ss1        gp_in[19:18] io_ver (1)
 //   gp_out[20]    io_ss2        gp_in[31:20] 0 (no buttons, no HDMI interrupt)
 //   gp_out[31]    0: gp_in reads the core magic {24'h5CA623, 8'hA4}
+//
+// From 1.5 fes_mister_file_burst drives io_din and io_clk in the host's place
+// while it strobes a committed bank's words; the host keeps the file target
+// selected with its own strobe low meanwhile (file_selected).
 module fes_mister_hps_link (
     input  wire        clk,            // the core's clk_sys (HPS_BUS[36])
     input  wire [31:0] gp_out,         // whole words from fes_mister_gp_crossing
     output wire [31:0] gp_in,
+    // The file burst's handshake (1.5).
+    input  wire        file_active,
+    input  wire        file_clk,
+    input  wire [15:0] file_din,
+    output wire        file_selected,
+    output wire        io_ack_out,
     // HPS_BUS fields the shell drives.
     output wire [15:0] io_din,
     output wire        io_strobe,
@@ -32,16 +42,18 @@ module fes_mister_hps_link (
     localparam [31:0] CORE_MAGIC = {24'h5CA623, 8'hA4};
     localparam [1:0] IO_VER = 2'd1;
 
-    wire io_clk = gp_out[17];
+    wire io_clk = gp_out[17] | file_clk;
     wire io_ss0 = gp_out[18];
     wire io_ss1 = gp_out[19];
     wire io_ss2 = gp_out[20];
-    assign io_din  = gp_out[15:0];
+    assign io_din  = file_active ? file_din : gp_out[15:0];
     assign io_fpga = ~io_ss1 & io_ss0;
+    assign file_selected = io_fpga & ~gp_out[17];
     assign io_uio  = ~io_ss1 & io_ss2;
 
     reg rack = 1'b0;
     reg io_ack = 1'b0;
+    assign io_ack_out = io_ack;
     reg vs_wait = 1'b0;
     assign io_strobe = ~rack & io_clk;
     always @(posedge clk)

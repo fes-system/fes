@@ -447,7 +447,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.4 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.5 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -1001,6 +1001,13 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|clear_toggle": ["r16"],
                 f"{base}|audio_toggle": ["audio_toggle"],
                 f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|file_burst|commit_a": ["fca"],
+                f"{base}|file_burst|commit_b": ["fcb"],
+                f"{base}|file_burst|done_a": ["fda"],
+                f"{base}|file_burst|done_b": ["fdb"],
+                f"{base}|file_burst|count_a[*]": ["fna" + str(i) for i in range(11)],
+                f"{base}|file_burst|count_b[*]": ["fnb" + str(i) for i in range(11)],
+                f"{base}|file_burst|drain_count[*]": ["fnd" + str(i) for i in range(11)],
                 f"{base}|emu|*|video_calc|vid_htime[*]": ["w0"],
                 f"{base}|emu|*|video_calc|dout[*]": ["d0"],
                 f"{base}|gp_crossing|request_payload[*]": ["p" + str(i) for i in range(32)],
@@ -1058,6 +1065,10 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
                 f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|file_burst|commit_a_sync[0]|d": ["fca0d"],
+                f"{base}|file_burst|commit_b_sync[0]|d": ["fcb0d"],
+                f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
+                f"{base}|file_burst|done_b_sync[0]|d": ["fdb0d"],
                 f"{base}|audio_ack_sync[0]|d": ["aa0d"],
                 f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
                 f"{base}|emu|*|video_calc|vs_sync|d": ["vcs"],

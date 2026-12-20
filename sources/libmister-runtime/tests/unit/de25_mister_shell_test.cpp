@@ -30,6 +30,8 @@ public:
 // The shell's registers with a Template-shaped hps_io behind them: the core
 // magic while gp_out[31] is low, otherwise io_ack follows the strobe and a
 // user-I/O 0x14 command returns the configuration string a byte per word.
+// From 1.5 a committed file burst bank lands in the open file command at
+// once, as though the shell had strobed every word.
 class FakeShell final : public Mmio {
 public:
 	mister::Error Read32(std::uint32_t offset, std::uint32_t* value) override
@@ -45,7 +47,8 @@ public:
 			if (stale) { --stale; *value = gpi_before; } else *value = gpi;
 			break;
 		case FesMisterShellStatusOffset:
-			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0);
+			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0) |
+				(Burst() ? FesMisterShellStatusFileReady : 0) | (file_busy ? FesMisterShellStatusFileBusy : 0);
 			break;
 		case FesMisterShellFaultOffset: *value = fault; break;
 		case FesMisterShellUartOffset:
@@ -71,6 +74,23 @@ public:
 	{
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
+		if (Burst() && offset == FesMisterShellFileDataOffset) {
+			if (bank.size() == FesMisterShellFileBankWords) { fault |= FesMisterShellFaultFile; return {}; }
+			bank.push_back(std::uint16_t(value));
+			bank.push_back(std::uint16_t(value >> 16));
+			return {};
+		}
+		if (Burst() && offset == FesMisterShellFileCommitOffset) {
+			// The words drain only into a 0x54 command with the strobe low.
+			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
+				count >= 0 && !files.empty() && files.back()[0] == 0x54;
+			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
+			files.back().insert(files.back().end(), bank.begin(), bank.begin() + value);
+			count += int(value);
+			bank.clear();
+			++commits;
+			return {};
+		}
 		if (offset == FesMisterShellDisplayOffset) {
 			if (display_busy) { fault |= FesMisterShellFaultDisplayBusy; return {}; }
 			displays.push_back(value);
@@ -85,6 +105,7 @@ public:
 		gpo = value;
 		return {};
 	}
+	bool Burst() const { return (version & 0xffffu) >= 5; }
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (!(now & FesMisterShellGpCoreIdStrobeMask)) { gpi = FesMisterShellCoreMagic; return; }
@@ -129,6 +150,9 @@ public:
 	// Each file I/O command as the core received it, command word first.
 	std::vector<std::vector<std::uint16_t>> files;
 	std::vector<std::uint32_t> reads;
+	std::vector<std::uint16_t> bank;
+	int commits = 0;
+	bool file_busy = false;
 };
 
 CoreDescriptor Descriptor()
@@ -484,6 +508,46 @@ void TestAFileGoesToTheFirstEntryAsMainSendsIt()
 	assert(!fake.dropped);
 }
 
+// From 1.5 the data words of a file go through the shell's burst, a bank at
+// a time behind one 0x54 strobe; an older image takes them a word a strobe.
+// The core receives the same command either way.
+void TestFileDataBurstsFromShellOneFive()
+{
+	std::vector<std::uint8_t> bytes(2500);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 7 + 3);
+	std::vector<std::vector<std::uint16_t>> received[2];
+	for (int burst = 0; burst < 2; ++burst) {
+		FakeShell fake;
+		fake.config = "NES;SS3E000000:200000;-;FS,NESFDSNSF;";
+		if (!burst) fake.version = FesMisterShellABIMajor << 16 | 4u;
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		assert(driver.LoadMedia(bytes, 100).ok());
+		// 2500 one-byte words: two whole banks and one of 452.
+		assert(fake.commits == (burst ? 3 : 0));
+		assert(fake.fault == 0 && !fake.dropped);
+		assert((fake.gpo & FesMisterShellGpFileSelectMask) == 0);
+		received[burst] = fake.files;
+	}
+	assert(received[0] == received[1]);
+	assert(received[1].size() == 5 && received[1][3].size() == 2501 && received[1][3][2500] == bytes.back());
+
+	// A bank still pending (a burst whose transfer failed) stops further I/O.
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	fake.file_busy = true;
+	const auto writes = fake.files.size();
+	assert(shell.Exchange(kFileIoTarget, {0x53, 0}, nullptr, 100).code == mister::ErrorCode::io_failed);
+	assert(fake.files.size() == writes);
+}
+
 void TestAWideCoreTakesWordsLowByteFirst()
 {
 	FakeShell fake;
@@ -810,6 +874,7 @@ int main()
 	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
 	TestTheFirstFileEntryIsWhereMainSendsAFile();
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
+	TestFileDataBurstsFromShellOneFive();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();

@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "2c8c496390951aae6aa52f0839e48a716af0e5b4",
-    "note": "Reviewed fes.mister-shell 1.4 ABI contract (DDRAM_* in the granted HPS DDR window) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "7e60591e955ce8451b6299564cb300407c33ddf21d50e8adfdb56337594c9994"
+    "runtime_base_commit": "52e42976c32e5ba0ce770b88312095268aa15452",
+    "note": "Reviewed fes.mister-shell 1.5 ABI contract (file data burst: FILE_DATA/FILE_COMMIT banks strobed into hps_io by the shell) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "7ae5a0e841daae16748b55c27731e7543e47d2ac40262120ad17654deb1b89a6"
   },
   "abi_major": 1,
-  "abi_minor": 4,
+  "abi_minor": 5,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65540,
+    "FesMisterShellVersion": 65541,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -25,6 +25,8 @@
     "FesMisterShellFaultOffset": 32,
     "FesMisterShellPictureOffset": 36,
     "FesMisterShellUartOffset": 40,
+    "FesMisterShellFileDataOffset": 44,
+    "FesMisterShellFileCommitOffset": 48,
     "FesMisterShellCoreMagic": 1554391972
   },
   "hardware_acceptance": "mister.ddram-probe de25-j8g (TRWU8J8G) HIL PASS"

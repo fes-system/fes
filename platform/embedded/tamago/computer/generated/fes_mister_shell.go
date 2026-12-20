@@ -6,10 +6,10 @@ package generated
 const (
 	FesMisterShellABIID                     = "fes.mister-shell"
 	FesMisterShellABIMajor           uint16 = 1
-	FesMisterShellABIMinor           uint16 = 4
+	FesMisterShellABIMinor           uint16 = 5
 	FesMisterShellABITag             uint16 = 5
 	FesMisterShellIdentity           uint32 = 0x44324d53
-	FesMisterShellVersion            uint32 = 0x10004
+	FesMisterShellVersion            uint32 = 0x10005
 	FesMisterShellPeripheralOffset   uint32 = 0x10300
 	FesMisterShellSpan               uint32 = 0x40
 	FesMisterShellAddressBits        uint32 = 0x6
@@ -24,16 +24,22 @@ const (
 	FesMisterShellFaultOffset        uint32 = 0x20
 	FesMisterShellPictureOffset      uint32 = 0x24
 	FesMisterShellUartOffset         uint32 = 0x28
+	FesMisterShellFileDataOffset     uint32 = 0x2c
+	FesMisterShellFileCommitOffset   uint32 = 0x30
 	FesMisterShellControlRun         uint32 = 0x1
 	FesMisterShellStatusGpoBusy      uint32 = 0x1
 	FesMisterShellStatusVideoReady   uint32 = 0x2
 	FesMisterShellStatusDisplayBusy  uint32 = 0x4
 	FesMisterShellStatusPictureValid uint32 = 0x8
 	FesMisterShellStatusFault        uint32 = 0x10
+	FesMisterShellStatusFileReady    uint32 = 0x20
+	FesMisterShellStatusFileBusy     uint32 = 0x40
 	FesMisterShellFaultGpoBusy       uint32 = 0x1
 	FesMisterShellFaultPartial       uint32 = 0x2
 	FesMisterShellFaultAddress       uint32 = 0x4
 	FesMisterShellFaultDisplayBusy   uint32 = 0x8
+	FesMisterShellFaultFile          uint32 = 0x10
+	FesMisterShellFileBankWords      uint32 = 0x400
 	FesMisterShellUartValid          uint32 = 0x80000000
 	FesMisterShellUartOverflow       uint32 = 0x40000000
 	FesMisterShellUartDataMask       uint32 = 0xff
