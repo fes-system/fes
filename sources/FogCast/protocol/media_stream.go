@@ -20,6 +20,16 @@ const NeoGeoPlatform System = "neogeo"
 const MisterNeoGeoCore = "mister.neogeo"
 const MisterShellProfile = "de25-mister-shell-v1"
 
+// MisterShellABIServes reports a runtime's fes.mister-shell ABI that runs a
+// package built for the shell 1.x minor it declares. Each package carries
+// its own shell image, and the runtime drives every minor from 3 up to its
+// own (libmister-runtime admits the same range), so a newer runtime keeps
+// loading ports built for an older shell.
+func MisterShellABIServes(runtimeID string, runtimeMajor, runtimeMinor int64, packageID string, packageMajor, packageMinor int64) bool {
+	return runtimeID == "fes.mister-shell" && packageID == runtimeID && runtimeMajor == 1 && packageMajor == 1 &&
+		packageMinor >= 3 && packageMinor <= runtimeMinor
+}
+
 // PsxPlatform discs launch on the PSX port behind the DE25 MiSTer shell.
 const PsxPlatform System = "psx"
 const MisterPsxCore = "mister.psx"
