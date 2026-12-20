@@ -183,7 +183,16 @@ def accept(binding):
         provenance = {}
         candidate_arguments(build / "prepared.json", provenance)
         prepared = json.loads((build / "prepared.json").read_bytes())
-        if (prepared["sources"]["misteross"] != head or
+        # A native family's package is built in its assembled tree (ADR 0013);
+        # the kit still runs host and kit software at the nightly main.
+        native = req.get("native")
+        if native is not None and (set(native) != {"repo", "commit", "fes_ref", "assembled"} or
+                                   "package_revision" in req or
+                                   not all(re.fullmatch("[a-f0-9]{40}", native[k])
+                                           for k in ("commit", "fes_ref", "assembled"))):
+            raise ValueError("invalid native build location")
+        built = native["assembled"] if native else head
+        if (prepared["sources"]["misteross"] != built or
                 any(req[k] != provenance[k] for k in ("package_id", "prepared_sha256", "archive_sha256")) or
                 req["core"] != prepared["core_id"] or
                 sha((build / "simulations.json").read_bytes()) != req["simulations_sha256"]):

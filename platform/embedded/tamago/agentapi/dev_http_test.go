@@ -19,16 +19,20 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type stubDevController struct {
 	mu           sync.Mutex
-	inspectCalls int
-	loadCalls    int
-	libCalls     int
-	rebootCalls  int
+	inspectCalls     int
+	loadCalls        int
+	libCalls         int
+	inspectPartCalls int
+	loadPartCalls    int
+	libPartCalls     int
+	rebootCalls      int
 	insertCalls  int
 	ejectCalls   int
 	liveCalls    int
@@ -91,6 +95,43 @@ func (s *stubDevController) LoadLibraryCore(_ context.Context, size int64, r io.
 	st := s.activeStatus
 	st.CorePackage.PersistenceMode = "persistent"
 	return st, nil
+}
+
+func (s *stubDevController) InspectPartsCore(_ context.Context, size int64, r io.Reader) (protocol.PartsInspection, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.PartsInspection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inspectPartCalls++
+	s.lastPayload = b
+	return protocol.PartsInspection{Core: s.inspection, PersistenceMode: "volatile"}, nil
+}
+
+func (s *stubDevController) LoadPartsCore(_ context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadPartCalls++
+	s.lastPayload = b
+	return s.activeStatus, nil
+}
+
+func (s *stubDevController) LoadLibraryPartsCore(_ context.Context, size int64, r io.Reader, pkgID string) (protocol.Status, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.libPartCalls++
+	s.lastLibPkgID = pkgID
+	s.lastPayload = b
+	return s.activeStatus, nil
 }
 
 func (s *stubDevController) RebootDevelopment(context.Context) (protocol.Status, *protocol.APIError) {
@@ -554,4 +595,81 @@ func TestDevHTTPDevelopmentMediaStreamRoute(t *testing.T) {
 		t.Fatalf("oversize non-stream status=%v err=%v", resp, err)
 	}
 	_ = resp.Body.Close()
+}
+
+func TestDevHTTPPartsRoutes(t *testing.T) {
+	stub, _ := testDevStub()
+	devMux := newDevMux(http.NotFoundHandler(), stub, stub, nil, false, "dev-secret", false, 0)
+	lease := NewKitLeaseManager(KitLeaseManagerConfig{BootID: "boot-parts-test"})
+	mux := newKitControlMux(devMux, nil, lease, nil, nil, false, "dev-secret", false)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	pkgID := strings.Repeat("a", 64)
+	body := []byte("parts-archive-bytes")
+	do := func(path, leaseTok, pkgHeader string, query string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path+query, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer dev-secret")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		if leaseTok != "" {
+			req.Header.Set("X-FogCast-Kit-Lease", leaseTok)
+		}
+		if pkgHeader != "" {
+			req.Header.Set(protocol.CorePackageIDHeader, pkgHeader)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s error: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Unleased inspect is allowed (read-only); mutating parts routes require kit lease.
+	if got := do("/v1/development/core/parts/inspect", "", "", ""); got != http.StatusOK {
+		t.Fatalf("unleased inspect status=%d, want 200", got)
+	}
+	if got := do("/v1/development/core/parts", "", "", ""); got != http.StatusForbidden {
+		t.Fatalf("unleased dev parts status=%d, want 403", got)
+	}
+	if got := do("/v1/library/core/parts", "", pkgID, ""); got != http.StatusForbidden {
+		t.Fatalf("unleased lib parts status=%d, want 403", got)
+	}
+
+	grant, err := lease.Claim(kitlease.ClaimRequest{
+		RequestID: strings.Repeat("1", 64),
+		Owner:     "parts-test",
+		Purpose:   "parts",
+	})
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+
+	// Validation: reject query string, library header on dev routes, missing/bad header on library route.
+	if got := do("/v1/development/core/parts/inspect", "", "", "?x=1"); got != http.StatusBadRequest {
+		t.Fatalf("inspect query status=%d, want 400", got)
+	}
+	if got := do("/v1/development/core/parts/inspect", "", pkgID, ""); got != http.StatusBadRequest {
+		t.Fatalf("inspect with pkg header status=%d, want 400", got)
+	}
+	if got := do("/v1/development/core/parts", grant.Token, pkgID, ""); got != http.StatusBadRequest {
+		t.Fatalf("dev parts with pkg header status=%d, want 400", got)
+	}
+	if got := do("/v1/library/core/parts", grant.Token, "", ""); got != http.StatusBadRequest {
+		t.Fatalf("lib parts missing header status=%d, want 400", got)
+	}
+	if got := do("/v1/library/core/parts", grant.Token, "not-hex", ""); got != http.StatusBadRequest {
+		t.Fatalf("lib parts bad header status=%d, want 400", got)
+	}
+
+	// Happy paths with lease.
+	if got := do("/v1/development/core/parts", grant.Token, "", ""); got != http.StatusOK {
+		t.Fatalf("dev parts status=%d, want 200", got)
+	}
+	if got := do("/v1/library/core/parts", grant.Token, pkgID, ""); got != http.StatusOK {
+		t.Fatalf("lib parts status=%d, want 200", got)
+	}
+	if stub.inspectPartCalls != 1 || stub.loadPartCalls != 1 || stub.libPartCalls != 1 || stub.lastLibPkgID != pkgID {
+		t.Fatalf("unexpected parts calls: inspect=%d load=%d lib=%d pkg=%q", stub.inspectPartCalls, stub.loadPartCalls, stub.libPartCalls, stub.lastLibPkgID)
+	}
 }

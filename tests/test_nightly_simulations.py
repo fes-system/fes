@@ -32,6 +32,19 @@ class FamilyResultsTest(unittest.TestCase):
         self.assertEqual(results['pc386'], 'failure')
         self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
 
+    def test_pinned_family_simulations_are_reported_from_their_planned_jobs(self):
+        native = [dict(family='demo', repo='https://github.com/fes-system/fes-demo', commit='c' * 40,
+                       simulation='demo', target=target) for target in ('sim-fes-demo', 'sim-fes-demo-2')]
+        name = 'native-simulation (demo, {})'
+        rows = jobs() + [dict(name=name.format(t), conclusion='success') for t in ('sim-fes-demo', 'sim-fes-demo-2')]
+        self.assertEqual(family_results(rows, native)['demo'], 'success')
+        self.assertEqual(family_results(rows[:-1], native)['demo'], 'failure')  # missing target fails closed
+        rows.append(dict(name=name.format('sim-fes-demo'), conclusion='failure'))
+        self.assertEqual(family_results(rows, native)['demo'], 'failure')
+        self.assertNotIn('demo', family_results(rows))
+        with self.assertRaisesRegex(ValueError, 'also declared by fes'):
+            family_results(rows, [dict(native[0], simulation='zx81')])
+
     def test_missing_target_or_rerun_failure_fails_closed(self):
         rows = [row for row in jobs() if '(zx81,' not in row['name']]
         self.assertEqual(family_results(rows)['zx81'], 'failure')

@@ -70,7 +70,7 @@ class NanoUSBBoardTests(unittest.TestCase):
                 'nano_sd.c','nano_sd_platform.c','nano_usb_platform.c','nano_usb_board.c','nano_mac.c', 'nano_usb_service.c',
                 'nano_usb_composition.c','tests/nano_usb_shared_boot_test.c')]
             subprocess.run([*command,'-o',str(binary)],check=True,timeout=30)
-            for mode in range(6):
+            for mode in range(7):
                 with self.subTest(mode=mode):
                     result=subprocess.run([str(binary),str(mode)],capture_output=True,text=True,timeout=30)
                     self.assertEqual(result.returncode,0,result.stdout+result.stderr)

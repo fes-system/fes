@@ -45,9 +45,8 @@ echo RUNNING > "$B/seal.result"; rm -f "$B/core-build.result"; [[ "$K" != core &
 # the preceding 2027.10 field is the license version, not its expiry.
 PROBE='set -eu
 q=${QUARTUS_ROOTDIR:-/data/altera_pro/26.3/quartus}; b=${DE25_PROBE_BUILD:-/home/deano/lander-hilq}
-sh=$(find "$q/bin" -maxdepth 1 -name quartus_sh -type f -o -name quartus_sh -type l | head -n1)
-[ -x "$sh" ] || { echo quartus_sh-missing; exit 11; }
-v=$("$sh" --version 2>&1); echo "$v" | grep -Eq "Version 26[.]3([. ]).*Pro Edition" || { echo quartus-version-not-pro-26.3; exit 12; }
+[ -x "$q/bin/quartus_sh" ] || { echo quartus_sh-missing; exit 11; }
+v=$("$q/bin/quartus_sh" --version 2>&1); echo "$v" | grep -Eq "Version 26[.]3([. ]).*Pro Edition" || { echo quartus-version-not-pro-26.3; exit 12; }
 mem=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo); [ "$mem" -ge 10485760 ] || { echo "memory-${mem}kib"; exit 13; }
 disk=$(df --output=avail -B1 "$b" | tail -1 | tr -dc 0-9); [ "$disk" -ge 32212254720 ] || { echo "disk-${disk}bytes"; exit 14; }
 lic=${LM_LICENSE_FILE:-$HOME/.altera.quartus/quartus2_lic.dat}; lic=${lic%%:*}; [ -r "$lic" ] || { echo "license-unreadable:$lic"; exit 15; }

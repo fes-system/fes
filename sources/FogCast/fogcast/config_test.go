@@ -731,6 +731,28 @@ bundled_dir = "firmware"
 	}
 }
 
+func TestLoadConfigReadsTheUsersPsxBios(t *testing.T) {
+	dir := t.TempDir()
+	config, err := fogcast.LoadConfig(writeConfig(t, validConfig(filepath.Join(dir, "games-a"), filepath.Join(dir, "games-b"))+`
+[firmware]
+psx_bios = "/srv/firmware/psx-bios.bin"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Firmware.PsxBIOS != "/srv/firmware/psx-bios.bin" {
+		t.Fatalf("firmware config = %#v", config.Firmware)
+	}
+	for _, path := range []string{"psx-bios.bin", "/srv/firmware/../psx-bios.bin"} {
+		if _, err := fogcast.LoadConfig(writeConfig(t, validConfig(filepath.Join(dir, "games-a"), filepath.Join(dir, "games-b"))+`
+[firmware]
+psx_bios = "`+path+`"
+`)); err == nil {
+			t.Fatalf("psx_bios %q was accepted", path)
+		}
+	}
+}
+
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")

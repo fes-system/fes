@@ -191,6 +191,30 @@ func (b *PRShellScanoutBackend) PublishSlot(ctx context.Context, slot uint8) (sc
 	return sess.Publish(ctx, slot)
 }
 
+// BackSlot returns the inactive scanout slot index for CPU-HDMI rendering.
+func (b *PRShellScanoutBackend) BackSlot() (uint8, error) {
+	b.mu.Lock()
+	sess := b.sess
+	b.mu.Unlock()
+	if sess == nil {
+		return 0, scanout.ErrReaderRetired
+	}
+	return sess.BackSlot(), nil
+}
+
+// CpuHdmiScanoutArena exposes the persistent dual-slot scanout arena and
+// ordering barrier while the PR shell scanout session is live.
+func (b *PRShellScanoutBackend) CpuHdmiScanoutArena() ([]byte, func(), bool) {
+	b.mu.Lock()
+	sess := b.sess
+	arena := b.arena
+	b.mu.Unlock()
+	if sess == nil || len(arena) < int(cg.FesDe25ScanoutAllocationBytes) {
+		return nil, nil, false
+	}
+	return arena[:cg.FesDe25ScanoutAllocationBytes], memoryBarrier, true
+}
+
 // PresentRGBA renders a 1280x720 RGBA frame into the inactive XRGB8888 slot
 // and flips scanout synchronously while the PR shell idle persona is active.
 func (b *PRShellScanoutBackend) PresentRGBA(ctx context.Context, frame *stdimage.RGBA) error {
@@ -348,6 +372,18 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 		}
 	}
 	return nil
+}
+
+// CpuHdmiCaptureSlice returns a slice covering the raw-capture ring inside the
+// currently open bounded HPS DDR window.
+func (b *PRShellHPSWindowBackend) CpuHdmiCaptureSlice(offset, length uint64) ([]byte, error) {
+	b.mu.Lock()
+	win := b.win
+	b.mu.Unlock()
+	if win == nil || !win.Ready() {
+		return nil, errors.New("de25-pr-shell: HPS window is not open")
+	}
+	return win.GrantSlice(offset, length)
 }
 
 // ReleaseAfterQuiesce revokes the bounded HPS window after persona stop/quiesce.
