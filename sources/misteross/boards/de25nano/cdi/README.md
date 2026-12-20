@@ -24,6 +24,13 @@ drive and the window. Identity requires the mailbox to report exactly these
 capabilities (low word `0x3009`, high word `0x0200`). The sim and the
 producer's tests both check that.
 
+Its first fit (012ca8391, seed 1) met timing on every clock, with 36,922 of
+46,800 ALMs. Its sign-off findings are admitted by `signoff_bases.py`: the
+minimal scanout's crossings, as the Atari ST's, and two advisories inside the
+core (endpoint tension, and two nets that drive both a synchronous clear and
+a clock enable). The HDMI reference review and the audio-clock review
+(`machine_pll.ip` pinned, stereo PCM) list it beside the other machines.
+
 ## What is here
 
 | Part | Where |
