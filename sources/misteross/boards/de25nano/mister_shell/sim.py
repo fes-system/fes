@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate fes.mister-shell 1.5 with an upstream MiSTer core (Template_MiSTer).
+"""Simulate fes.mister-shell 1.6 with an upstream MiSTer core (Template_MiSTer).
 
 The core's tree is an input, never part of FES: pass the checkout of the fork
 (or of upstream at the commit under test) with --core. Its own sys/ is not
@@ -9,7 +9,7 @@ does. The bench is sim/shell_tb.cpp.
 --sdram runs sim/sdram_tb.cpp instead, with the shell's own fixture core
 (sim/sdram_probe) on a model of the board's SDRAM chip.
 
---file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.5)
+--file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.6)
 and HPS link in front of the shell's hps_io, sending files word by word and
 by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random.
 
@@ -134,7 +134,7 @@ def main():
     choice.add_argument("--sdram", action="store_true",
                         help="the SDRAM bench, with the shell's own fixture core")
     choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
-    choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.5 burst)")
+    choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
     args = parser.parse_args()
     if args.ddram:
         run_ddram()

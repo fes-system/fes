@@ -30,7 +30,7 @@ public:
 // The shell's registers with a Template-shaped hps_io behind them: the core
 // magic while gp_out[31] is low, otherwise io_ack follows the strobe and a
 // user-I/O 0x14 command returns the configuration string a byte per word.
-// From 1.5 a committed file burst bank lands in the open file command at
+// From 1.6 a committed file burst bank lands in the open file command at
 // once, as though the shell had strobed every word.
 class FakeShell final : public Mmio {
 public:
@@ -105,7 +105,7 @@ public:
 		gpo = value;
 		return {};
 	}
-	bool Burst() const { return (version & 0xffffu) >= 5; }
+	bool Burst() const { return (version & 0xffffu) >= 6; }
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (!(now & FesMisterShellGpCoreIdStrobeMask)) { gpi = FesMisterShellCoreMagic; return; }
@@ -508,10 +508,10 @@ void TestAFileGoesToTheFirstEntryAsMainSendsIt()
 	assert(!fake.dropped);
 }
 
-// From 1.5 the data words of a file go through the shell's burst, a bank at
+// From 1.6 the data words of a file go through the shell's burst, a bank at
 // a time behind one 0x54 strobe; an older image takes them a word a strobe.
 // The core receives the same command either way.
-void TestFileDataBurstsFromShellOneFive()
+void TestFileDataBurstsFromShellOneSix()
 {
 	std::vector<std::uint8_t> bytes(2500);
 	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 7 + 3);
@@ -519,7 +519,7 @@ void TestFileDataBurstsFromShellOneFive()
 	for (int burst = 0; burst < 2; ++burst) {
 		FakeShell fake;
 		fake.config = "NES;SS3E000000:200000;-;FS,NESFDSNSF;";
-		if (!burst) fake.version = FesMisterShellABIMajor << 16 | 4u;
+		if (!burst) fake.version = FesMisterShellABIMajor << 16 | 5u;
 		FixedClock clock;
 		De25MisterShellSpi shell(fake, clock);
 		De25MisterShellCoreDriver driver(shell);
@@ -874,7 +874,7 @@ int main()
 	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
 	TestTheFirstFileEntryIsWhereMainSendsAFile();
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
-	TestFileDataBurstsFromShellOneFive();
+	TestFileDataBurstsFromShellOneSix();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();

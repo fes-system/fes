@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.5 file data burst: the words of a file transfer
+// fes.mister-shell 1.6 file data burst: the words of a file transfer
 // (FIO_FILE_TX_DAT, 0x54) cross from the board transport clock to the
 // core's I/O clock in banks, and the core side strobes each one into hps_io
 // exactly as the host's GP handshake would: io_din, io_clk high until io_ack

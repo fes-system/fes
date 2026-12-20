@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Bench for the shell's file path (sim.py --file): the host sends files to
 // the shell's hps_io both ways a runtime can, word by word over GP (every
-// minor) and through the 1.5 file burst, and every word must reach ioctl_*
+// minor) and through the 1.6 file burst, and every word must reach ioctl_*
 // in order at the addresses hps_io counts, whatever the core's ioctl_wait
 // does. The core's clock is unrelated to the transport's and is run both
 // faster and much slower than it. The burst's refusals (a FILE_DATA or
@@ -157,7 +157,7 @@ struct Bench {
 		gpo(original & ~owned);
 	}
 
-	// The 1.5 path: 0x54 over GP, then the data in banks through the burst.
+	// The 1.6 path: 0x54 over GP, then the data in banks through the burst.
 	void burst(const std::vector<uint16_t>& words, uint64_t* mmio)
 	{
 		const uint32_t original = read(kGpo);
@@ -265,7 +265,7 @@ void run(uint64_t core_period_ps, bool wide)
 {
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
-	check(b.read(kVersion) == 0x00010005, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x00010006, "wrong fes.mister-shell version");
 	b.refusals();
 	for (int wait : {0, 30}) {
 		b.wait_percent = wait;

@@ -12,14 +12,14 @@
 //   gp_out[20]    io_ss2        gp_in[31:20] 0 (no buttons, no HDMI interrupt)
 //   gp_out[31]    0: gp_in reads the core magic {24'h5CA623, 8'hA4}
 //
-// From 1.5 fes_mister_file_burst drives io_din and io_clk in the host's place
+// From 1.6 fes_mister_file_burst drives io_din and io_clk in the host's place
 // while it strobes a committed bank's words; the host keeps the file target
 // selected with its own strobe low meanwhile (file_selected).
 module fes_mister_hps_link (
     input  wire        clk,            // the core's clk_sys (HPS_BUS[36])
     input  wire [31:0] gp_out,         // whole words from fes_mister_gp_crossing
     output wire [31:0] gp_in,
-    // The file burst's handshake (1.5).
+    // The file burst's handshake (1.6).
     input  wire        file_active,
     input  wire        file_clk,
     input  wire [15:0] file_din,
@@ -66,15 +66,17 @@ module fes_mister_hps_link (
     // io_dout). Video configuration writes are accepted and ignored: the
     // shell's output is fixed 720p60.
     (* async_reg = "true" *) reg [2:0] out_vs_sync = 3'd0;
-    reg core_vs_q = 1'b0;
+    // The core's VGA_VS is on CLK_VIDEO, which a core with a second PLL (1.5)
+    // runs apart from clk_sys.
+    (* async_reg = "true" *) reg [2:0] core_vs_sync = 3'd0;
     reg [7:0] frame_cnt = 8'd0;
     reg [15:0] io_dout_sys = 16'd0;
     reg has_cmd = 1'b0;
     always @(posedge clk) begin
         out_vs_sync <= {out_vs_sync[1:0], out_vs};
         if (out_vs_sync[1] && !out_vs_sync[2]) vs_wait <= 1'b0;
-        core_vs_q <= core_vs;
-        if (core_vs && !core_vs_q) frame_cnt <= frame_cnt + 8'd1;
+        core_vs_sync <= {core_vs_sync[1:0], core_vs};
+        if (core_vs_sync[1] && !core_vs_sync[2]) frame_cnt <= frame_cnt + 8'd1;
         if (~io_uio) begin
             has_cmd <= 1'b0;
             io_dout_sys <= 16'd0;

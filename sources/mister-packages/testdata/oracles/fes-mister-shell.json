@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "52e42976c32e5ba0ce770b88312095268aa15452",
-    "note": "Reviewed fes.mister-shell 1.5 ABI contract (file data burst: FILE_DATA/FILE_COMMIT banks strobed into hps_io by the shell) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "7ae5a0e841daae16748b55c27731e7543e47d2ac40262120ad17654deb1b89a6"
+    "runtime_base_commit": "4bba4139f06fd83ec786515b7d4a8545f527bd18",
+    "note": "Reviewed fes.mister-shell 1.6 ABI contract (file data burst: FILE_DATA/FILE_COMMIT banks strobed into hps_io by the shell) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "7c117ee48662ac8ed1967e7122da5ec8e6f79fcbc1527e049fee77f946dff23a"
   },
   "abi_major": 1,
-  "abi_minor": 5,
+  "abi_minor": 6,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65541,
+    "FesMisterShellVersion": 65542,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -29,5 +29,5 @@
     "FesMisterShellFileCommitOffset": 48,
     "FesMisterShellCoreMagic": 1554391972
   },
-  "hardware_acceptance": "mister.ddram-probe de25-j8g (TRWU8J8G) HIL PASS"
+  "hardware_acceptance": "mister.psx de25-j8g (TRWU8J8G) kit PASS (boot, picture, HDMI audio)"
 }

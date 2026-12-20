@@ -18,7 +18,7 @@ constexpr std::uint32_t kOwned = FesMisterShellGpStrobeMask | FesMisterShellGpFi
 	FesMisterShellGpOsdSelectMask | FesMisterShellGpUserSelectMask | FesMisterShellGpDataMask;
 // The longest configuration string the driver reads, in bytes.
 constexpr std::size_t kConfigBytes = 4096;
-// The bytes of a file one 0x54 command carries. A burst (1.5) waits for its
+// The bytes of a file one 0x54 command carries. A burst (1.6) waits for its
 // last bank to drain before the next command, so long commands keep both
 // banks busy; hps_io counts addresses across commands either way.
 constexpr std::size_t kFileCommandBytes = 1u << 20;
@@ -195,12 +195,12 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
 	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
 	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
-	// From 1.5 a file transfer's data words go through the shell's burst: the
+	// From 1.6 a file transfer's data words go through the shell's burst: the
 	// 0x54 command word over GP, then the words in banks the shell strobes
 	// into hps_io itself, with the file target held selected.
-	const bool burst = minor_ >= 5 && target == kFileIoTarget && !output && request.size() > 1 &&
+	const bool burst = minor_ >= 6 && target == kFileIoTarget && !output && request.size() > 1 &&
 		request[0] == 0x54;
-	if (minor_ >= 5) {
+	if (minor_ >= 6) {
 		// A burst left pending (its transfer failed) would strobe stale words
 		// into the next file command; only a new image clears it.
 		std::uint32_t status = 0;

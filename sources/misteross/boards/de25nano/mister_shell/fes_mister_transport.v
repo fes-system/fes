@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.5 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.6 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -11,14 +11,14 @@
 //   0x10 GPI       ro  upstream gp_in (the core magic while gp_out[31] = 0)
 //   0x14 STATUS    ro  bit 0 GPO_BUSY, bit 1 VIDEO_READY, bit 2 DISPLAY_BUSY,
 //                      bit 3 PICTURE_VALID, bit 4 FAULT, bit 5 FILE_READY,
-//                      bit 6 FILE_BUSY (1.5)
+//                      bit 6 FILE_BUSY (1.6)
 //   0x18 DISPLAY   rw  write {opcode[30:24], index[23:16], argument[15:0]}
 //                      to the session display; dropped while DISPLAY_BUSY
 //   0x1c REPLY     ro  bit 31 DISPLAY_BUSY, bit 30 the reply toggle, bit 16
 //                      error, [15:0] data of the last display reply
 //   0x20 FAULT     rw1c bit 0 GPO write while busy, bit 1 partial write,
 //                      bit 2 unknown address, bit 3 DISPLAY write while busy,
-//                      bit 4 FILE_DATA or FILE_COMMIT refused (1.5)
+//                      bit 4 FILE_DATA or FILE_COMMIT refused (1.6)
 //   0x24 PICTURE   ro  [27:16] shown width, [11:0] shown height
 //   0x28 UART      ro  bit 31 VALID, bit 30 OVERFLOW, [7:0] the oldest byte
 //                      the core sent on UART_TXD; a read with VALID set
@@ -27,7 +27,7 @@
 //                      filled; refused unless FILE_READY and the bank has room
 //   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
 //                      the shell strobes them into hps_io (fes_mister_file_burst)
-//                      while the host holds the file target selected (1.5)
+//                      while the host holds the file target selected (1.6)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
@@ -69,7 +69,7 @@ module fes_mister_transport (
     input  wire        uart_overflow,
     input  wire [7:0]  uart_data,
     output wire        uart_pop,
-    // File burst (1.5), this clock.
+    // File burst (1.6), this clock.
     output wire        file_data_write,
     output wire        file_commit_write,
     input  wire        file_ready,
