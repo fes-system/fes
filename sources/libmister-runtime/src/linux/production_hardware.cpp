@@ -266,9 +266,9 @@ public:
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) override {
   std::unique_lock<std::mutex> lock(shell_mutex_, std::try_to_lock);
   if (!lock.owns_lock()) return {};
-  if (!de25_shell_session_)
-   return {ErrorCode::unsupported_interface, "menu audio unavailable", "menu"};
-  return de25_shell_session_->PlayMenuAudio(pcm48k_stereo, frames);
+  if (de25_shell_session_)
+   return de25_shell_session_->PlayMenuAudio(pcm48k_stereo, frames);
+  return hardware_->PlayMenuAudio(pcm48k_stereo, frames);
  }
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }

@@ -231,7 +231,7 @@ module fes_menu_blitter #(
         (word[0][7:0] != 8'd0 || end_zero);
     wire [28:0] slot_word = WINDOW_BASE[31:3] + (slot ? SLOT_BYTES[31:3] : 29'd0);
     wire [10:0] last_beat = ({10'd0, dx[0]} + dw - 11'd1) >> 1;
-    wire [33:0] source_end = {2'd0, source_byte} + {8'd0, span} + (expand ? {23'd0, w} : {21'd0, w, 2'b00});
+    wire [33:0] source_end = {2'd0, source_byte} + {8'd0, span};
     // An EXPAND row covers the beats from its first byte to its last.
     wire [11:0] coverage_last = {9'd0, src_row_byte[2:0]} + {1'd0, w} - 12'd1;
     wire [31:0] list_start = WINDOW_BASE + list_offset;
@@ -276,7 +276,7 @@ module fes_menu_blitter #(
                 beats <= last_beat + 11'd1;
                 source_beats_even <= ((dw - 11'd1) >> 1) + 11'd1;
                 source_beats_odd <= (dw >> 1) + 11'd1;
-                span <= 26'd0; multiplicand <= {10'd0, d_stride}; multiplier <= dh - 10'd1;
+                span <= decoded_expand ? {15'd0, dw} : {13'd0, dw, 2'b00}; multiplicand <= {10'd0, d_stride}; multiplier <= dh - 10'd1;
                 state <= S_CHECK;
             end
             S_CHECK: begin

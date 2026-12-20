@@ -9,7 +9,8 @@ a described menu package for daemon startup. The sealed splash remains the boot
 and failure fallback. A daemon started without a menu selection stays on splash.
 
 Only `fes.menu` format 2 with required fixed video, HPS DDR and menu-display
-1.0 interfaces, and optionally menu-blitter 1.0 or 1.1, can be configured. It is idle
+1.0 interfaces, optionally menu-blitter 1.0 or 1.1, and optionally
+`fes.audio.pcm-s16-stereo-48k` 1.0, can be configured. It is idle
 firmware, not a game. A minor 1 or later declaration receives the larger
 blitter grant; a minor 0 declaration receives only the ordinary two-slot CPU
 grant. Normal package programming, build identity and boot-latched DDR
