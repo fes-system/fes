@@ -117,8 +117,12 @@ cores from its assembled tree:
 - The cell rebuilds when the pin moves. A change on fes main does not rebuild
   it.
 - The cell waits for its family's simulations (the keys of `[simulations]` in
-  `fes/core.toml`) to pass in the nightly simulation receipt. Until the
-  nightly runs them on the assembled tree, native cells are held back.
+  `fes/core.toml`) to pass in the nightly simulation receipt. The nightly
+  plans them with `scripts/native_core.py simulations` and runs each full
+  target in its own `native-simulation (<simulation>, <target>)` job on the
+  assembled tree. A simulation family name that fes also declares is refused.
+  If the plan fails, the families are missing from the receipt, so their cells
+  are held back.
 - The kit request names `native` (repo, commit, `fes_ref`, assembled commit).
   The kit worker checks the prepared package against the assembled commit and
   runs the kit's host and kit software at the nightly main, like a MiSTer

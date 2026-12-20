@@ -144,7 +144,7 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('dos-com/result-pending.json', job)
         self.assertIn('name: pcxt-com-evidence-', job)
         self.assertNotIn('sudo ', job)
-        self.assertIn('needs: [regression, pcxt-com, qualification]', report)
+        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation, qualification]', report)
         self.assertIn("needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure'", report)
         # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
         self.assertNotIn('lane:lander', report)
@@ -171,6 +171,25 @@ class ParentWorkflowTests(unittest.TestCase):
         for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
             self.assertIn(text, output)
         self.assertNotIn('fpga-simulation', output)
+
+    def test_pinned_native_families_simulate_on_their_assembled_trees(self):
+        nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
+        plan = nightly.split('  native-plan:\n', 1)[1].split('  native-simulation:\n', 1)[0]
+        sims = nightly.split('  native-simulation:\n', 1)[1].split('  pcxt-com:\n', 1)[0]
+        qualification = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
+        self.assertIn('python3 scripts/native_core.py simulations', plan)
+        self.assertIn('name: native-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', sims)
+        self.assertIn('needs: [regression, native-plan]', sims)
+        self.assertIn("!cancelled() && needs.native-plan.result == 'success'", sims)
+        self.assertIn('fetch-depth: 0', sims)
+        self.assertIn('name: fes-simulation-compiler', sims)
+        self.assertIn('python3 scripts/native_core.py assemble --repo "$FAMILY_REPO" --commit "$FAMILY_COMMIT"', sims)
+        self.assertIn('make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS', sims)
+        self.assertIn('persist-credentials: false', sims)
+        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation]', qualification)
+        self.assertIn('--native-matrix "$native"', qualification)
+        self.assertIn("needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]'",
+                      qualification)
 
     def test_pcxt_com_preflight_and_cleanup_are_scoped(self):
         nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
