@@ -5,8 +5,9 @@
 // HPS DDR bridge for pc386 MPU-401 MIDI (TX/RX rings) and 48 kHz stereo PCM
 // audio return (docs/design/fes_fabric_pc386_mpu401.yaml).
 //
-// Uses one 256 x 64-bit M10K ring buffer (2 M10K blocks on Cyclone V =
-// 512 stereo 48 kHz frames = 10.67 ms).
+// Uses one 32 x 64-bit MLAB ring buffer (0 M10K blocks on Cyclone V =
+// 64 stereo 48 kHz frames = 1.33 ms on-chip smoothing buffer; DDR ring stays
+// 32,768 words = 1.36 s).
 //
 // When the host is inactive (magic != "MPU1", gen == 0, or !midi_enable):
 //   - drains tx_pop = tx_valid immediately so the guest never stalls
@@ -66,20 +67,21 @@ module pc386_mpu401_bridge #(
 
     assign mem_byteenable = 8'hff;
 
-    // 256 x 64-bit M10K PCM buffer (exactly 2 M10K blocks on Cyclone V)
-    reg  [7:0]  buf_wptr, buf_rptr;
-    reg  [8:0]  buf_words;
+    // 32 x 64-bit MLAB PCM buffer (0 M10K blocks on Cyclone V)
+    reg  [4:0]  buf_wptr, buf_rptr;
+    reg  [5:0]  buf_words;
     reg         cur_word_valid;
-    reg         prefetch_d1;
-    reg  [63:0] cur_word;
     reg         frame_half;
     wire [63:0] pcm_rdata;
 
+    reg         host_active;
+    reg         pcm_enable;
+
     wire in_pcm_rx;
     wire do_buf_write = in_pcm_rx && mem_readdatavalid;
-    wire do_prefetch  = !cur_word_valid && !prefetch_d1 && (buf_words != 9'd0) && !reset;
+    wire do_prefetch  = !cur_word_valid && (buf_words != 6'd0) && !reset && host_active && pcm_enable;
 
-    pc386_ram #(.WIDTH(64), .DEPTH(256)) pcm_buf (
+    pc386_ram #(.WIDTH(64), .DEPTH(32), .MLAB(1)) pcm_buf (
         .clk(clk),
         .write(do_buf_write),
         .waddress(buf_wptr),
@@ -91,8 +93,6 @@ module pc386_mpu401_bridge #(
     );
 
     // Host state
-    reg        host_active;
-    reg        pcm_enable;
     reg [15:0] active_gen;
     reg [31:0] host_tx_consumed;
     reg [31:0] host_rx_produced;
@@ -147,8 +147,6 @@ module pc386_mpu401_bridge #(
     reg [2:0] read_op;
     reg [2:0] write_op;
     reg [4:0] burst_rem;
-    reg [7:0] tx_byte_latch;
-    reg [55:0] tx_ts_latch;
     reg [1:0] poll_step;
 
     assign in_pcm_rx = (state == S_PCM_WAIT);
@@ -159,15 +157,19 @@ module pc386_mpu401_bridge #(
 
     // Available space / ring wrap computation for PCM bursts (max 16 beats)
     wire [31:0] pcm_avail_32 = host_pcm_produced - pcm_fetched;
+    wire [31:0] pcm_ring_queued = host_pcm_produced - pcm_consumed;
     wire [15:0] pcm_to_end   = PCM_RING_WORDS[15:0] - {1'b0, pcm_fetched[14:0]};
-    wire [8:0]  buf_free     = 9'd256 - buf_words;
-    wire [31:0] pcm_lim_a    = (pcm_avail_32 < {16'd0, pcm_to_end}) ? pcm_avail_32 : {16'd0, pcm_to_end};
-    wire [31:0] pcm_lim_b    = (pcm_lim_a < {23'd0, buf_free}) ? pcm_lim_a : {23'd0, buf_free};
-    wire [7:0]  next_burst   = (pcm_lim_b >= 32'd16) ? 8'd16 : pcm_lim_b[7:0];
+    wire [5:0]  buf_free     = 6'd32 - buf_words;
+    wire [4:0]  pcm_avail_cap = (|pcm_avail_32[31:4]) ? 5'd16 : {1'b0, pcm_avail_32[3:0]};
+    wire [4:0]  pcm_end_cap   = (|pcm_to_end[15:4])   ? 5'd16 : {1'b0, pcm_to_end[3:0]};
+    wire [4:0]  buf_free_cap  = (|buf_free[5:4])      ? 5'd16 : {1'b0, buf_free[3:0]};
+    wire [4:0]  burst_ab      = (pcm_avail_cap < pcm_end_cap) ? pcm_avail_cap : pcm_end_cap;
+    wire [4:0]  next_burst_5  = (burst_ab < buf_free_cap)     ? burst_ab      : buf_free_cap;
+    wire [7:0]  next_burst    = {3'd0, next_burst_5};
 
     wire tx_ring_full = (tx_produced - host_tx_consumed) >= TX_SLOTS;
-    wire pcm_can_fetch = host_active && pcm_enable && (buf_words <= 9'd192) &&
-                         (host_pcm_produced != pcm_fetched) && (next_burst != 8'd0);
+    wire pcm_can_fetch = host_active && pcm_enable && (buf_words <= 6'd16) &&
+                         (host_pcm_produced != pcm_fetched) && (next_burst_5 != 5'd0);
     wire rx_can_fetch  = host_active && (rx_consumed != host_rx_produced) && !rx_full;
 
     always @(posedge clk) begin
@@ -184,8 +186,6 @@ module pc386_mpu401_bridge #(
             mem_write        <= 1'b0;
             mem_writedata    <= 64'd0;
             burst_rem        <= 5'd0;
-            tx_byte_latch    <= 8'd0;
-            tx_ts_latch      <= 56'd0;
             poll_timer       <= 16'd0;
             poll_due         <= 1'b0;
             poll_step        <= 2'd0;
@@ -212,12 +212,10 @@ module pc386_mpu401_bridge #(
             pcmc_dirty       <= 1'b0;
             stat_dirty       <= 1'b0;
 
-            buf_wptr         <= 8'd0;
-            buf_rptr         <= 8'd0;
-            buf_words        <= 9'd0;
+            buf_wptr         <= 5'd0;
+            buf_rptr         <= 5'd0;
+            buf_words        <= 6'd0;
             cur_word_valid   <= 1'b0;
-            prefetch_d1      <= 1'b0;
-            cur_word         <= 64'd0;
             frame_half       <= 1'b0;
             rx_data          <= 8'd0;
             midi_left        <= 16'sd0;
@@ -239,21 +237,20 @@ module pc386_mpu401_bridge #(
                 end
             end
 
-            // PCM buffer prefetch pipeline
-            prefetch_d1 <= do_prefetch;
-            if (prefetch_d1) begin
-                cur_word       <= pcm_rdata;
+            // PCM buffer prefetch (pc386_ram registers and holds pcm_rdata)
+            if (do_prefetch) begin
                 cur_word_valid <= 1'b1;
             end
 
             // Update buf_words on simultaneous write/prefetch (unless flushed below)
-            if (do_buf_write && !do_prefetch) buf_words <= buf_words + 9'd1;
-            else if (!do_buf_write && do_prefetch) buf_words <= buf_words - 9'd1;
-            if (do_buf_write) buf_wptr <= buf_wptr + 8'd1;
-            if (do_prefetch)  buf_rptr <= buf_rptr + 8'd1;
+            if (do_buf_write && !do_prefetch) buf_words <= buf_words + 6'd1;
+            else if (!do_buf_write && do_prefetch) buf_words <= buf_words - 6'd1;
+            if (do_buf_write) buf_wptr <= buf_wptr + 5'd1;
+            if (do_prefetch)  buf_rptr <= buf_rptr + 5'd1;
 
-            // Unmute once watermark reached
-            if (host_active && pcm_enable && !primed && buf_words >= PCM_WATERMARK) begin
+            // Unmute once host DDR watermark (64 words) and local prefetch (16 words) are ready
+            if (host_active && pcm_enable && !primed &&
+                (pcm_ring_queued >= {23'd0, PCM_WATERMARK}) && (buf_words >= 6'd16)) begin
                 primed     <= 1'b1;
                 stat_dirty <= 1'b1;
             end
@@ -262,13 +259,12 @@ module pc386_mpu401_bridge #(
             if (!host_active || !pcm_enable) begin
                 midi_left      <= 16'sd0;
                 midi_right     <= 16'sd0;
-                if (primed || buf_words != 9'd0 || cur_word_valid) begin
+                if (primed || buf_words != 6'd0 || cur_word_valid) begin
                     primed         <= 1'b0;
-                    buf_wptr       <= 8'd0;
-                    buf_rptr       <= 8'd0;
-                    buf_words      <= 9'd0;
+                    buf_wptr       <= 5'd0;
+                    buf_rptr       <= 5'd0;
+                    buf_words      <= 6'd0;
                     cur_word_valid <= 1'b0;
-                    prefetch_d1    <= 1'b0;
                     frame_half     <= 1'b0;
                     pcm_fetched    <= pcm_consumed;
                     if (host_active) stat_dirty <= 1'b1;
@@ -285,12 +281,12 @@ module pc386_mpu401_bridge #(
                     stat_dirty    <= 1'b1;
                 end else begin
                     if (!frame_half) begin
-                        midi_left  <= $signed(cur_word[15:0]);
-                        midi_right <= $signed(cur_word[31:16]);
+                        midi_left  <= $signed(pcm_rdata[15:0]);
+                        midi_right <= $signed(pcm_rdata[31:16]);
                         frame_half <= 1'b1;
                     end else begin
-                        midi_left      <= $signed(cur_word[47:32]);
-                        midi_right     <= $signed(cur_word[63:48]);
+                        midi_left      <= $signed(pcm_rdata[47:32]);
+                        midi_right     <= $signed(pcm_rdata[63:48]);
                         frame_half     <= 1'b0;
                         cur_word_valid <= 1'b0;
                         pcm_consumed   <= pcm_consumed + 32'd1;
@@ -351,8 +347,6 @@ module pc386_mpu401_bridge #(
                                     stat_dirty  <= 1'b1;
                                 end
                             end else begin
-                                tx_byte_latch  <= tx_data;
-                                tx_ts_latch    <= system_clocks;
                                 mem_address    <= TX_RING_BASE + {18'd0, tx_produced[10:0]};
                                 mem_burstcount <= 8'd1;
                                 mem_writedata  <= {system_clocks, tx_data};
@@ -436,11 +430,10 @@ module pc386_mpu401_bridge #(
                                         tx_overflow       <= 1'b0;
                                         primed            <= 1'b0;
                                         last_uart_mode    <= uart_mode;
-                                        buf_wptr          <= 8'd0;
-                                        buf_rptr          <= 8'd0;
-                                        buf_words         <= 9'd0;
+                                        buf_wptr          <= 5'd0;
+                                        buf_rptr          <= 5'd0;
+                                        buf_words         <= 6'd0;
                                         cur_word_valid    <= 1'b0;
-                                        prefetch_d1       <= 1'b0;
                                         frame_half        <= 1'b0;
                                         txp_dirty         <= 1'b1;
                                         rxc_dirty         <= 1'b1;
@@ -502,5 +495,5 @@ module pc386_mpu401_bridge #(
         end
     end
 
-    wire unused = ^{tx_byte_latch, tx_ts_latch, pcm_lim_b[31:8]};
+    // All signals consumed; keep module tidy under Verilator lint.
 endmodule

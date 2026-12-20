@@ -168,6 +168,13 @@ int main(int argc, char** argv) {
         }
     } synth;
 
+    // Pre-watermark silence: fewer than 64 DDR words (32 words) must stay muted.
+    host.Step(&synth, 32);
+    for (int i = 0; i < 6000; ++i) {
+        h.tick((i % 64) == 0);
+        assert(h.top.midi_left == 0 && h.top.midi_right == 0);
+    }
+
     // Pre-fill watermark + extra headroom
     host.Step(&synth, 1024);
     for (int i = 0; i < 15000; ++i) h.tick();
