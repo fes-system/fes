@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
     dut.clk = 0;
     dut.rst = 1;
     dut.clear = 0;
+    dut.ext_pop = 0;
     dut.push_valid = 0;
     dut.push_data = 0;
     for (int i = 0; i < 4; ++i) tick(dut);
@@ -83,11 +84,14 @@ int main(int argc, char **argv) {
                 last_cycle = cycles;
                 ++seen;
             } else {
-                // Must return cleanly to zero right after the final sample.
+                // Output returns cleanly to zero 1 sample frame after the final sample,
+                // while active stays high during the 3-frame pipeline drain before dropping.
                 assert(cur == 0);
                 assert(dut.empty == 1);
-                assert(dut.active == 0);
+                assert(dut.active == 1);
                 assert(dut.level == 0);
+                uint64_t zero_cycles = cycles - last_cycle;
+                assert(zero_cycles > 2080ULL && zero_cycles < 2086ULL);
                 prev_word = cur;
                 break;
             }
@@ -95,6 +99,14 @@ int main(int argc, char **argv) {
         }
     }
     assert(seen == kDepth);
+    // Wait for the remaining 2 drain frames so active drops cleanly at ~3 sample periods.
+    while (dut.active && cycles < kMaxCycles) {
+        tick(dut);
+        ++cycles;
+        assert(dut.left_sample == 0 && dut.right_sample == 0);
+    }
+    uint64_t drain_cycles = cycles - last_cycle;
+    assert(drain_cycles > 3ULL * 2080ULL && drain_cycles < 3ULL * 2086ULL);
     assert(dut.empty == 1);
     assert(dut.active == 0);
     assert(dut.left_sample == 0 && dut.right_sample == 0);
@@ -124,7 +136,7 @@ int main(int argc, char **argv) {
     assert(dut.left_sample == 0);
     assert(dut.right_sample == 0);
 
-    std::printf("PASS fes_menu_audio_fifo: %u stereo samples avg=%.3f cycles/sample (48 kHz @ 100 MHz), overflow drop & clear verified\n",
+    std::printf("PASS fes_menu_audio_fifo: %u stereo samples avg=%.3f cycles/sample (48 kHz @ 100 MHz), 3-frame drain, overflow drop & clear verified\n",
                 seen, avg_cycles);
     return 0;
 }

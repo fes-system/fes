@@ -1082,6 +1082,7 @@ int main(int argc, char** argv) {
 
     t->reset_n = 0;
     t->pr_frozen = 1;
+    t->menu_audio_pop = 0;
     t->win_waitrequest = 0;
     t->slot_win_read = 0;
     t->slot_win_write = 0;
@@ -1311,6 +1312,7 @@ int main(int argc, char** argv) {
         step();
         t->computer_write = 0;
     };
+    t->menu_audio_pop = 0;
     uint32_t ma_idle = comp_read(0x0c);
     if ((ma_idle >> 16) != 0x4d41U || (ma_idle & 0xfffU) != 0U || (ma_idle & (1U << 12)) == 0U)
         fail("menu_audio idle CSR mismatch", cyc);
@@ -1318,6 +1320,24 @@ int main(int argc, char** argv) {
     uint32_t ma_after = comp_read(0x0c);
     if ((ma_after & 0xfffU) != 1U || !t->menu_audio_active)
         fail("menu_audio push did not raise level/active", cyc);
+    t->menu_audio_pop = 1;
+    step();
+    t->menu_audio_pop = 0;
+    step();
+    uint32_t ma_popped = comp_read(0x0c);
+    if ((ma_popped & 0xfffU) != 0U || (ma_popped & (1U << 12)) == 0U || !t->menu_audio_active)
+        fail("menu_audio ext_pop did not drain FIFO while keeping active high", cyc);
+    for (int i = 0; i < 3; ++i) {
+        t->menu_audio_pop = 1;
+        step();
+        t->menu_audio_pop = 0;
+        step();
+    }
+    if (t->menu_audio_active)
+        fail("menu_audio remained active after 3 drain pulses", cyc);
+    comp_write(0x0c, 0x9abcdef0U);
+    if (!t->menu_audio_active)
+        fail("menu_audio push before clear did not raise active", cyc);
     comp_write(0x08, 1U);
     uint32_t ma_clr = comp_read(0x0c);
     if ((ma_clr & 0xfffU) != 0U || (ma_clr & (1U << 12)) == 0U || t->menu_audio_active)

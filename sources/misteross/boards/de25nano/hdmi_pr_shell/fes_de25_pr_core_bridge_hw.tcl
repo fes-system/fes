@@ -116,6 +116,6 @@ foreach {port direction width} {slot_gpo Output 32 slot_gpi Input 32 slot_win_ad
 add_interface menu_audio conduit end
 set_interface_property menu_audio associatedClock clk
 set_interface_property menu_audio associatedReset reset
-foreach {port direction width} {menu_audio_left Output 16 menu_audio_right Output 16 menu_audio_active Output 1} {
+foreach {port direction width} {menu_audio_pop Input 1 menu_audio_left Output 16 menu_audio_right Output 16 menu_audio_active Output 1} {
     add_interface_port menu_audio $port $port $direction $width
 }

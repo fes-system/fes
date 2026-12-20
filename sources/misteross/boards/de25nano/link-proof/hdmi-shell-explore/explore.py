@@ -323,7 +323,7 @@ wire         slot_win_read, slot_win_write, slot_win_waitrequest, slot_win_readd
 wire [127:0] slot_win_writedata, slot_win_readdata;
 wire [15:0]  slot_win_byteenable;
 wire [15:0]  pr_menu_audio_left, pr_menu_audio_right;
-wire         pr_menu_audio_active;
+wire         pr_menu_audio_active, pr_menu_audio_pop;
 """
         ddr_soc_ports = """.fes_pr_bridge_freeze_frozen(pr_frozen),
 .fes_pr_bridge_slot_slot_gpo(slot_gpo), .fes_pr_bridge_slot_slot_gpi(slot_gpi),
@@ -334,7 +334,7 @@ wire         pr_menu_audio_active;
 .fes_pr_bridge_slot_slot_win_readdatavalid(slot_win_readdatavalid), .fes_pr_bridge_slot_slot_win_writeresponsevalid(slot_win_writeresponsevalid),
 .fes_pr_bridge_slot_slot_grant_valid(slot_grant_valid),
 .fes_pr_bridge_menu_audio_menu_audio_left(pr_menu_audio_left), .fes_pr_bridge_menu_audio_menu_audio_right(pr_menu_audio_right),
-.fes_pr_bridge_menu_audio_menu_audio_active(pr_menu_audio_active),
+.fes_pr_bridge_menu_audio_menu_audio_active(pr_menu_audio_active), .fes_pr_bridge_menu_audio_menu_audio_pop(pr_menu_audio_pop),
 """
     top = top.replace(top_qsys_anchor, f"""wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
 wire [7:0] pr_address;
@@ -393,15 +393,18 @@ fes_hdmi_pr_video_mux pr_video_mux_inst (
     .menu_audio_left(pr_menu_audio_left),
     .menu_audio_right(pr_menu_audio_right),
     .menu_audio_active(pr_menu_audio_active),
+    .audio_lrclk(pr_audio_lrclk),
     .slot_pixel_reset_n(slot_pixel_reset_n),
     .out_rgb(muxed_rgb),
     .out_de(muxed_de),
     .out_hs(muxed_hs),
     .out_vs(muxed_vs),
     .latched_audio_left(mux_latched_audio_left),
-    .latched_audio_right(mux_latched_audio_right)
+    .latched_audio_right(mux_latched_audio_right),
+    .menu_audio_pop(pr_menu_audio_pop)
 );
-wire pr_audio_clk, pr_audio_pll_locked;
+wire pr_audio_clk, pr_audio_pll_locked, pr_audio_lrclk;
+assign HDMI_LRCLK = pr_audio_lrclk;
 machine_pll fes_machine_pll (
     .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(), .outclk_1(pr_audio_clk),
     .locked(pr_audio_pll_locked)
@@ -411,7 +414,7 @@ fes_de25_machine_audio fes_audio_inst (
     .hold(pr_frozen && !pr_menu_audio_active), .fault(scanout_clock_fault),
     .left_sample(mux_latched_audio_left), .right_sample(mux_latched_audio_right),
     .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
-    .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)
+    .HDMI_LRCLK(pr_audio_lrclk), .HDMI_I2S(HDMI_I2S)
 );
 {persona_entity} {param_str}slot_inst (
     .clk(system_clk_100_internal),
@@ -443,6 +446,7 @@ endmodule
 """
     elif ddr_bridge:
         slot_inst_rtl = f"""
+assign pr_menu_audio_pop = 1'b0;
 wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;

@@ -65,7 +65,9 @@ module fes_de25_pr_core_bridge #(
     (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0,
     (* preserve, dont_merge, noprune *) output reg          slot_grant_valid = 1'b0,
 
-    // Single-clock 48 kHz stereo PCM MENU UI sound FIFO (100 MHz clk domain)
+    // Single-clock 48 kHz stereo PCM MENU UI sound FIFO (100 MHz clk domain),
+    // paced by synchronized rising edges of the I2S serializer's LRCLK.
+    input  wire         menu_audio_pop,
     output wire [15:0]  menu_audio_left,
     output wire [15:0]  menu_audio_right,
     output wire         menu_audio_active
@@ -83,11 +85,13 @@ module fes_de25_pr_core_bridge #(
     fes_menu_audio_fifo #(
         .DEPTH(2048),
         .SAMPLE_INC(3),
-        .SAMPLE_MOD(6250)
+        .SAMPLE_MOD(6250),
+        .USE_EXT_POP(1'b1)
     ) menu_audio_fifo (
         .clk(clk),
         .rst(!reset_n),
         .clear(menu_audio_clear),
+        .ext_pop(menu_audio_pop),
         .push_valid(menu_audio_push),
         .push_data(computer_writedata),
         .left_sample(menu_audio_left),
