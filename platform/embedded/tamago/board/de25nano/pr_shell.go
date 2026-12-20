@@ -110,6 +110,49 @@ func (p *prFirmwarePort) Write32(off, value uint32) error {
 	return nil
 }
 
+// WithMenuAudioBatch holds the mapper lock across offsets 0x00..0x0f for a
+// bounded 48 kHz stereo MENU audio FIFO burst.
+func (m prShellMMIO) WithMenuAudioBatch(send func(prshell.BridgeMMIO) error) error {
+	if m.base != prShellBridgeBase || send == nil {
+		return errors.New("DE25: invalid PR menu audio batch")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, m.base, 16, func() error {
+		port := &prMenuAudioPort{active: true}
+		defer func() { port.active = false }()
+		return send(port)
+	})
+}
+
+type prMenuAudioPort struct {
+	active  bool
+	cleared bool
+	writes  int
+}
+
+func (p *prMenuAudioPort) Read32(off uint32) (uint32, error) {
+	if !p.active || off != 0x0c {
+		return 0, errors.New("DE25: invalid PR menu audio batch read")
+	}
+	return load32(uintptr(prShellBridgeBase) + uintptr(off)), nil
+}
+
+func (p *prMenuAudioPort) Write32(off, value uint32) error {
+	if !p.active {
+		return errors.New("DE25: invalid PR menu audio batch write")
+	}
+	if off == 0x08 && value == 0x01 && !p.cleared {
+		p.cleared = true
+		store32(uintptr(prShellBridgeBase)+0x08, 0x01)
+		return nil
+	}
+	if off == 0x0c && p.writes < 2048 {
+		p.writes++
+		store32(uintptr(prShellBridgeBase)+0x0c, value)
+		return nil
+	}
+	return errors.New("DE25: invalid PR menu audio batch write")
+}
+
 // PRShellScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint
 // over the pinned dual-slot uncached arena at 0x95000000.
 type PRShellScanoutBackend struct {
