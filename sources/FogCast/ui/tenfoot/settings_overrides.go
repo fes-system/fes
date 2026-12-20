@@ -981,6 +981,8 @@ func settingsRowDescription(id string) string {
 		return "Kit-wide front-end look (Retro, Paper, Arcade, Night) · applies immediately."
 	case "reduced-motion":
 		return "Freezes blinking cursor and screen transitions · applies immediately."
+	case "menu-sounds":
+		return "Plays short move, confirm, and back blips through HDMI menu audio · applies immediately."
 	case "surround":
 		return "Draws the TV bezel surround around a running machine on kit HDMI · next start."
 	case "video-profile":
