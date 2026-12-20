@@ -1,44 +1,68 @@
 # FES documentation
 
-Read one of these. The rest of `docs/` is either a procedure for that job or
-a dated record. A dated record is not the schedule.
+Start here. The rest of `docs/` is either a procedure for that job or a dated
+record. A dated record is not the schedule.
+
+FES today is a two-board platform. **DE25-Nano** is the primary board.
+Bare-metal TamaGo is the intended primary DE25 OS
+([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)); DE25 Linux stays
+the backup for recovery and hardware validation until TamaGo passes the
+OS-contract exit gate. **DE10-Nano** remains supported. The parent `make`
+default is still the DE10 `native-integration-dev` package-only image.
+
+The live repository is [fes-system/fes](https://github.com/fes-system/fes).
+The product README is [../README.md](../README.md). Accepted decisions live in
+[ADRs](adr/README.md). The single roadmap is the
+[forward plan](plans/forward-plan.md).
 
 ## Start here
 
 | You want to… | Read |
 | --- | --- |
-| See the single roadmap, target architecture, quality tiers and phases | [Forward plan](plans/forward-plan.md) |
-| See the plan for shared SDRAM/LPDDR4 controllers and RAM testers | [Shared memory controllers](plans/shared-memory-controllers.md) |
-| See v1 DE10 release scope, first-boot setup, licensing and GTM | [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md), [GTM plan](plans/de10-first-release-gtm.md), [v1 firmware licensing](plans/v1-firmware-licensing.md) |
-| See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
-| Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
-| See who may drive a running session's input (kit pad, paired UI, host) and the open decisions | [Session input rules](design/session-input-rules.md) |
-| Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
-| Use the DE25-Nano board SDRAM: fitted part, timing, what the pins allow | [DE25 board SDRAM](de25-sdram.md) |
-| Port a MiSTer core to the DE25 (fork, port metadata, licence gate, pin) | [MiSTer ports](mister-ports.md) |
-| Build a native core family from its own repository (layout, `fes/core.toml`, assembly, Spectrum prep) | [Native core repositories](native-core-repos.md) |
+| Set up a checkout, choose a board, and run the host | [Getting started](getting-started.md) |
+| See what FES is today: DE25 + TamaGo, Linux backup, HDMI+PR personas, MiSTer ports, native families, catalog firmware, PCP5/pc386, FogCast | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
+| Follow catalog v2, starter games, firmware from the catalog, and Tenfoot first-run | [Catalog and first-run](catalog-and-first-run.md) |
+| See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
+| Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |
-| Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |
-| See whether cores match current FPGA choices, and the retirement order | [Core alignment](core-alignment.md) |
-| Set up a checkout and run the host | [Getting started](getting-started.md) |
-| Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
-| Coordinate PR lanes, review and milestone delivery | [Agent workflow](agent-workflow.md#github-delivery-workflow), [AGENTS.md](../AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops) |
-| Decide whether a PR needs a full image or DE25/DE10 kit HIL | [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
-| See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
-| Develop DE25-Nano Linux platform, board shells, video tiers and kernel DMA ownership | [DE25 Linux platform](design/de25-linux-platform.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25-Nano Linux](de25-linux.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
-| Develop DE25-Nano without Linux (opt-in TamaGo bare-metal stack) | [Embedded base](../platform/embedded/README.md), [architecture & flow diagrams](../platform/embedded/ARCHITECTURE.md), [TamaGo runtime and QEMU suites](../platform/embedded/tamago/README.md) |
+| Port a MiSTer core to the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), pins in [config/cores.toml](../config/cores.toml) |
+| Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
+| Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
 | Build, provision or verify a flashable disk or appliance release | [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
+| Develop DE25 TamaGo, the primary DE25 OS path | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [TamaGo runtime](../platform/embedded/tamago/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
+| Develop DE25 Linux, the backup OS path | [DE25 Linux platform](design/de25-linux-platform.md), [DE25-Nano Linux](de25-linux.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
+| Build the Zero-QSPI Linux + TamaGo dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
+| Coordinate PR lanes, review, merge gate and HIL | [Agent workflow](agent-workflow.md#github-delivery-workflow), [AGENTS.md](../AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops), [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
+| Run shared kits, GPUs, Quartus leases or timing recovery | [Ops runbooks](ops/README.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md) |
 | Work in misteross | [misteross README](../sources/misteross/README.md): OSS place-and-route experiments, or a described core |
 
 The default image contains the locked idle RBF and `fes.menu` display firmware.
-Playable cores are installed separately, so their builds do not hold up OS or
-software work. See [modular updates](modular-updates.md) for update boundaries
-and [core status](core-status.md) for individual package standing.
+Playable cores install separately from the catalog, so their builds do not hold
+up OS or software work. See [modular updates](modular-updates.md) and
+[core status](core-status.md).
 
 Shell examples in the parent guides start at the FES repository root.
 A component Makefile is a different command set. `make` inside
 `sources/misteross` is not parent `make`.
+
+## Current product map
+
+These pages describe what the live tree actually has. Verify a claim against
+`config/cores.toml`, `config/core-recipes.toml`, the Spectrum
+[family file](../sources/misteross/cores/fes-spectrum/fes/core.toml) and the
+ADRs before treating older prose as current.
+
+| Topic | Current standing | Read |
+| --- | --- | --- |
+| DE25 OS | TamaGo is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
+| DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
+| MiSTer ports | Pinned forks on the DE25 MiSTer shell. `config/cores.toml` currently pins Template, NES, SNES and GBA. Runtime and FogCast also launch PSX discs on that shell. | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
+| Native families | Spectrum already reads recipes from its in-tree family file. Families move to `fes-system/fes-<family>`. No family repository is pinned yet. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
+| Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
+| x86 cores | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. | [Core status](core-status.md), [support matrix](support-matrix.md) |
+| FogCast | Browser and Tenfoot UI, game library, host services and the network-facing target agent. Tenfoot on the kit is the sole interactive UI. | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
+| Lander / ops | Unlabelled ready PRs count as `lane:lander`. Kit claims, restore, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md) |
 
 ## Procedures
 
@@ -65,28 +89,36 @@ Use these when the start-here page names the job and you need the steps.
 | Which outputs are versioned | [Artifact identities](artifacts.md) |
 | Read source, CI, build and hardware evidence | [Status](status.md) |
 | Run only the tests a change affects (including the TamaGo CI lane) | [Focused tests](test-changed.md) |
-| Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md) (Phase 2 execution brief archived in [archive/](archive/README.md)). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
-| The kit as its own host: topology, remote sources & LAN security | [Mesh under kit-as-host](mesh-kit-host.md) (22 Oct 2026 decisions, #863) |
-| See when a soft restart asks for a board reboot | [Soft-restart Path B](soft-restart-path-b.md). The kit check in that note is on hold. |
+| Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
+| The kit as its own host: topology, remote sources and LAN security | [Mesh under kit-as-host](mesh-kit-host.md) |
+| Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |
+| See whether cores match current FPGA choices, and the retirement order | [Core alignment](core-alignment.md) |
+| See the plan for shared SDRAM/LPDDR4 controllers and RAM testers | [Shared memory controllers](plans/shared-memory-controllers.md) |
+| See v1 release scope, first-boot setup and firmware licensing | [Catalog and first-run](catalog-and-first-run.md), [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md), [v1 firmware licensing](plans/v1-firmware-licensing.md) |
+| See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
+| Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
+| See who may drive a running session's input | [Session input rules](design/session-input-rules.md) |
+| Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
+| Use the DE25-Nano board SDRAM | [DE25 board SDRAM](de25-sdram.md) |
+| See when nightly qualification rebuilds a core | [Nightly qualification](nightly-qualification.md) |
 
 ## Not current instructions
 
-- **[archive/](archive/README.md)** holds superseded September–October 2026
-  mesh LAN drafts, execution briefs, and the idle-rooms Phase 2 brief kept for
-  design provenance only.
 - **[validation/](validation/)** records what a named artifact did on a named
   day. Dated validation records accept only the exact artifact they name;
   current core standing and active evidence links live in
   [core status](core-status.md), [core support matrix](support-matrix.md) and
   [DE25 Linux platform](design/de25-linux-platform.md).
-- **[superpowers/](superpowers/)** holds only the five historical September 2026
-  plans and specs still linked from dated validation records or their transitive
-  references; the other 62 `docs/superpowers/` files were archived in Git
-  history (#2124, #2129). Do not treat them as instructions for the tree you
-  have open. The root `.superpowers/sdd/` task working reports were removed from
-  the active tree and remain in Git at
-  `bb5f1bfc14026b55113202fbc88b730241da9ee1` (list with
-  `git ls-tree -r --name-only bb5f1bfc -- .superpowers/sdd/`).
-- **[Structure](fes-structure.md)** is a short pointer to
-  [component boundaries](component-boundaries.md) and the
-  [project map](project-map.md), not a second roadmap.
+- Accepted decisions live in [ADRs](adr/README.md). Git history holds
+  superseded September–October 2026 mesh drafts, idle-rooms execution briefs
+  and the former `docs/superpowers/` plans.
+- [`superpowers/plans/2026-09-27-apple2-next-iterations.md`](superpowers/plans/2026-09-27-apple2-next-iterations.md)
+  stays because a dated Apple II validation record still links it. It is not
+  a current instruction.
+- [`plans/de10-first-release-gtm.md`](plans/de10-first-release-gtm.md) stays
+  because [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md)
+  still links it. That GTM note is DE10-era planning, not the current product
+  map.
+- [`soft-restart-path-b.md`](soft-restart-path-b.md) stays because FogCast and
+  runtime architecture pages still link it. The kit check in that note is on
+  hold.

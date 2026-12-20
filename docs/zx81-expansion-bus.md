@@ -2,7 +2,7 @@
 
 The registered ZX81-family packages are now built by the Quartus Lite producer,
 which has no expansion socket, so the carts below are unavailable on them until
-DeanoC/fes#1875 builds the 16K RAM and Zon X carts into the shell, selected at
+archive DeanoC/fes#1875 builds the 16K RAM and Zon X carts into the shell, selected at
 launch. The QS Character Board leaves the product path and stays a diagnostic
 and simulation artifact. This page describes the bus as the advisory nextpnr
 shell (`build_fes_zx81_oss.py`) still builds it.

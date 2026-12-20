@@ -118,6 +118,9 @@ type tenfootPrefs struct {
 	PinnedRooms []string `json:"pinned_rooms,omitempty"`
 	// ReducedMotion skips decorative room animation.
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
+	// MenuSounds plays short move, confirm, and back blips on menu HDMI audio.
+	// Off by default.
+	MenuSounds bool `json:"menu_sounds,omitempty"`
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`

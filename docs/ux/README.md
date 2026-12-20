@@ -9,7 +9,7 @@ the individual slice results do not establish acceptance of every journey on
 the combined current build.
 
 **Product owner:** Deano. **UI owner:** FogCast.
-FES commit [`9b463dcee641e3622ace0fffe6f516d8e7848632`](https://github.com/DeanoC/fes/commit/9b463dcee641e3622ace0fffe6f516d8e7848632)
+FES commit `9b463dcee641e3622ace0fffe6f516d8e7848632` (archive DeanoC/fes commit `9b463dcee641`)
 was reviewed on 18 October 2026. Each implementation task must inspect its own
 current base, issue comments and related work before editing. Product direction
 was agreed on 17 October; this update reconciles it with the native result.
@@ -31,7 +31,7 @@ under the [agent workflow](../agent-workflow.md#github-delivery-workflow). Keep
 this section as the maintained design; do not turn it into a second live task
 board.
 
-**Delivery issue:** [#770 — welcoming Home, clear game actions and machine setup](https://github.com/DeanoC/fes/issues/770).
+**Delivery issue:** #770 — welcoming Home, clear game actions and machine setup (archive DeanoC/fes#770).
 
 ## Direction
 
@@ -55,7 +55,7 @@ return to the same place. Visual polish is judged alongside that journey.
 The current implementation gives us useful Home and Workshop presentations.
 The next work should make those promises dependable across the everyday path:
 **arrive, choose, inspect, play, stop, and return**, plus **inspect, save a setup,
-and use it on the next start**. Follow the task links in [#770](https://github.com/DeanoC/fes/issues/770)
+and use it on the next start**. Follow the task links in archive DeanoC/fes#770
 for current owners, ordering and evidence.
 
 1. **Complete visible actions.** A Ready Home item needs a direction-and-Confirm
@@ -99,7 +99,7 @@ ownership of the underlying rules:
 | Input actions and physical controller bindings | [Controller bindings](../../sources/FogCast/docs/rooms-controller-bindings.md) |
 | Package, firmware, media and expansion readiness | [Launch composition](../../sources/FogCast/docs/launch-composition.md) |
 | ZX81 configuration, running state and media behavior | [Hardware rooms](../hardware-rooms.md) |
-| Destination defaults and mesh capabilities | [Mesh under kit-as-host](../mesh-kit-host.md); the placement policy in [Mesh LAN](../archive/mesh-lan.md) is historical for the kit |
+| Destination defaults and mesh capabilities | [Mesh under kit-as-host](../mesh-kit-host.md); earlier mesh LAN placement drafts are historical for the kit |
 | Persistence and capability-specific progress | [Core persistence](../core-persistence.md) |
 | Build and hardware evidence | [Development](../development.md), [core status](../core-status.md), [kit sharing](../kit-sharing.md) |
 
@@ -109,8 +109,8 @@ readiness or physical lifecycle in a room. The room experience guide's four
 current availability names take precedence over older five-name summaries in
 dated prose. Resolve other disagreements against code and observed behavior.
 
-The [documentation index](../README.md) identifies `docs/superpowers/` as
-historical plans. Its older native renderer brief is useful provenance, not a
+The [documentation index](../README.md) treats Git history as the archive for
+superseded plans. Older native renderer briefs are provenance, not a
 replacement for the current component guides, code or acceptance evidence.
 
 ## Three complementary room concepts
@@ -392,8 +392,8 @@ destination panel, which were removed. Captures are in the
 ## Library and Details: second-slice decisions
 
 **Status:** implemented in #790 and #796 (tasks #789 and #795), with
-[kit evidence](https://github.com/DeanoC/fes/pull/790#issuecomment-6237617795)
-and the [combined slice handoff](https://github.com/DeanoC/fes/issues/770#issuecomment-6243878257).
+kit evidence (archive DeanoC/fes#790)
+and the combined slice handoff (archive DeanoC/fes#770).
 The shared chrome migration remains a new bounded task; it is not part of that
 completed presentation/behavior scope.
 
@@ -436,7 +436,7 @@ completed presentation/behavior scope.
 ## ZX81 Workshop: third-slice decisions
 
 **Status:** implemented in #799 (task #797). The
-[Workshop kit run](https://github.com/DeanoC/fes/pull/799#issuecomment-6243785291)
+Workshop kit run (archive DeanoC/fes#799)
 checks live opening, focus, labels and return to play. Z1–Z3's save/read-back,
 restart, BASIC continuity and two-client cases still need their own evidence.
 

@@ -1,4 +1,4 @@
-# fes.mister-shell 1.3 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.4 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -210,6 +210,52 @@ set_false_path -hold -from $i2s_launch -to $i2s_data
 set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg}]
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 MiSTer shell I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
+
+# DDRAM (1.4). The core's DDRAM_* run in its own DDRAM_CLK, which the core
+# takes from its own IOPLL; fes_mister_ddram carries them to machine_clk in
+# three dual-clock FIFOs (commands and packed write beats in, returned beats
+# out) and one flush handshake. Each FIFO's Gray-coded pointer crosses as a
+# bounded bundle into a two-register synchroniser: its bits must arrive within
+# less than one period of either clock of each other (max skew 5 ns, under a
+# 7.5 ns DDRAM_CLK period at 133 MHz), and the pointer may lag by any whole
+# number of cycles, so its latency is bounded as the shell's other held
+# bundles are (10 ns). The core's IOPLL takes CLK_50M through the core clock
+# network, so its tree arrives 3-5 ns after machine_clk's: the setup bound
+# keeps that room, and hold is checked one receiving edge earlier, since a
+# pointer taken an edge early is one more whole cycle of lag the Gray rule
+# allows. The FIFO entries themselves stay in M20K between their write and
+# read. The flush request and its acknowledgement are levels into one first
+# stage each. A core that ties DDRAM_* off leaves no DDRAM_CLK registers and
+# none of these crossings.
+set ddram_head [get_pins -compatibility_mode -nocase -nowarn "${base}|ddram|flush_req_sync[0]|d"]
+if {[get_collection_size $ddram_head] > 1} {error "DE25 MiSTer shell DDRAM flush synchronizer changed"}
+if {[get_collection_size $ddram_head] == 1} {
+    foreach {label source head} {
+        ddram_flush {ddram|flush_req} {ddram|flush_req_sync[0]}
+        ddram_flush_ack {ddram|flush_ack} {ddram|flush_ack_sync[0]}
+    } {
+        set launches [get_registers "${base}|${source}"]
+        set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
+        if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
+            error "DE25 MiSTer shell $label synchronizer endpoints changed"
+        }
+        set_false_path -from $launches -to $first_d
+    }
+    foreach {fifo bits} {cmd_fifo 5 wdata_fifo 7 rdata_fifo 10} {
+        foreach {source sink} {wgray wgray_sync0 rgray rgray_sync0} {
+            set launches [get_registers "${base}|ddram|${fifo}|${source}[*]"]
+            set captures [get_registers "${base}|ddram|${fifo}|${sink}[*]"]
+            if {[get_collection_size $launches] != $bits || [get_collection_size $captures] != $bits} {
+                error "DE25 MiSTer shell DDRAM $fifo $source pointer endpoints changed"
+            }
+            set_net_delay -max 10.000 -from $launches -to $captures
+            set_data_delay 10.000 -from $launches -to $captures
+            set_max_skew 5.000 -from $launches -to $captures
+            set_max_delay 10.000 -from $launches -to $captures
+            set_multicycle_path -hold -end 1 -from $launches -to $captures
+        }
+    }
+}
 
 # SDRAM (1.1). The core drives the pins itself and forwards SDRAM_CLK through
 # the shell's altddio_out (sys/altddio_out.v), whose one form the port check

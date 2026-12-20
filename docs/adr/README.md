@@ -23,7 +23,8 @@ This directory records lasting architectural and project-structure decisions for
 | [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted |
 | [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted |
 | [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted |
-| [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted |
+| [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted; pins move by 0015 |
 | [0012](0012-os-images-follow-update-channels.md) | OS Images Follow Update Channels | Accepted |
-| [0013](0013-native-cores-in-family-repositories.md) | Native Cores Move to Per-Family Repositories Pinned Like Ports | Accepted |
+| [0013](0013-native-cores-in-family-repositories.md) | Native Cores Move to Per-Family Repositories Pinned Like Ports | Accepted; pins move to the distribution repository by 0015 |
 | [0014](0014-firmware-from-the-catalog.md) | Firmware and Disks Come From the Catalog | Accepted |
+| [0015](0015-fes-is-a-leaf-distribution-repository.md) | fes Is a Leaf; a Distribution Repository Lists What Ships | Accepted |

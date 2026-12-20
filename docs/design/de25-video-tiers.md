@@ -1,6 +1,6 @@
 # DE25-Nano Three-Tier Video Architecture and Minimal Scanout
 
-On the DE25-Nano (`Agilex 5 A5EB013BB23BE4SCS`), HDMI display output uses a dedicated CPU-composited 720p60 framebuffer scanout contract (`fes.fabric.video.de25-scanout` 1.3) rather than duplicating FPGA scalers, scanline filters, TV surrounds, or OSD blending planes across cores. For every option except the rarely used custom escape hatch, the FPGA fabric produces only raw core frames (plus audio/input/state) while the HPS ARM CPUs handle scaling, CRT effects, TV surround art, and launcher/hardware-room overlays (see [cpu-hdmi-capture-path.md](cpu-hdmi-capture-path.md)).
+On the DE25-Nano (`Agilex 5 A5EB013BB23BE4SCS`), HDMI display output uses a dedicated CPU-composited 720p60 framebuffer scanout contract (`fes.fabric.video.de25-scanout` 1.3) rather than duplicating FPGA scalers, scanline filters, TV surrounds, or OSD blending planes across cores. For every option except the rarely used custom escape hatch, the FPGA fabric produces only raw core frames (plus audio/input/state) while the HPS ARM CPUs handle scaling, CRT effects, TV surround art, and launcher/hardware-room overlays (see [cpu-hdmi-capture-path.md](cpu-hdmi-capture-path.md)). Which HDMI+PR personas build today, how switching works, and that current PR-shell personas still present through the FPGA video mux, are in [DE25 PR-shell personas](../de25-pr-shell-personas.md).
 
 ## The Three Video Options
 

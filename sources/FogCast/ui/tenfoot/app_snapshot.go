@@ -185,6 +185,7 @@ func (a *App) Snapshot() Snapshot {
 		FirmwareCard:        a.firmwareCardSnapshotLocked(),
 		TapePicker:          a.tapePickerSnapshotLocked(),
 		ReducedMotion:       a.reducedMotion,
+		MenuSounds:          a.menuSounds,
 		sessionObservation:  a.sessionObservation,
 		displayFrameRequest: a.pendingDisplayFrameLocked(),
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),

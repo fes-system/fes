@@ -40,21 +40,21 @@ Each column has two runs.
 | `/tmp` | 4 KiB used | same |
 
 Earlier runs on images `5af41062` (idle) and `1e7485f2` (idle and play) are in
-[#359](https://github.com/DeanoC/fes/issues/359#issuecomment-5966189267) and
-[its follow-up](https://github.com/DeanoC/fes/issues/359#issuecomment-5967709655).
+archive DeanoC/fes#359 and
+its follow-up (archive DeanoC/fes#359).
 
 Against the proposed budgets below, at idle:
 
 | Budget | Result |
 | --- | --- |
-| CPU: `cpu_idle_percent` ≥ 80, `load_1` < 0.50, no `fogcast-*` > 15% | Miss: 58–59% idle, `fogcast-kit` at 37–42%; `load_1` 0.40 and 0.55 ([#389](https://github.com/DeanoC/fes/issues/389)) |
+| CPU: `cpu_idle_percent` ≥ 80, `load_1` < 0.50, no `fogcast-*` > 15% | Miss: 58–59% idle, `fogcast-kit` at 37–42%; `load_1` 0.40 and 0.55 (archive DeanoC/fes#389) |
 | Memory: MemAvailable ≥ 256 MiB | Pass: 408 MiB idle, 357 MiB during play |
 | `/media/fat`: ≥ 128 MiB free | Pass: 342 MiB free |
 | `/tmp`: scratch < 32 MiB | Pass: 4 KiB used |
 
 The image id above comes from `/media/fat/fogcast/releases/boot.json`. The
 collector on that image reported the factory bootstrap image instead; see
-[#504](https://github.com/DeanoC/fes/issues/504).
+archive DeanoC/fes#504.
 
 **Root percentage.** `df` reports 83% used on the 2026-10-04 kit measurement
 of image `24c93192…` (0.2.0-main-84dcb29f.1). The 78.41% build figure is
@@ -178,7 +178,7 @@ an out-of-memory event.
 Kit B on image `f449886f` was idle in `fogcast-kit --menu-display` and still
 showed load 1.5. `fogcast-kit` was at 45% of one core, which is under half a
 core. Kit A on the newer image, running tenfoot, was at 95% idle. That idle
-load is open and is filed as [#389](https://github.com/DeanoC/fes/issues/389).
+load is open and is filed as archive DeanoC/fes#389.
 This collector does not change the launcher.
 
 On 2026-10-04, with image `24c93192…` and the grid shell, kit B's idle load

@@ -13,6 +13,9 @@ const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMa
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
+// NeoGeoPlatform games are .neo cartridges. The host joins each one with the
+// user's own BIOS into one FESNEO1 stream for the MiSTer port's runtime.
+const NeoGeoPlatform System = "neogeo"
 const MisterShellProfile = "de25-mister-shell-v1"
 
 // PsxPlatform discs launch on the PSX port behind the DE25 MiSTer shell.
@@ -32,6 +35,12 @@ func IsDirectCDPlatform(system System) bool {
 // takes a disc bound to its game and saves that game's memory card.
 func MisterPsxActive(p *CorePackageStatus) bool {
 	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterPsxCore
+}
+
+// IsDirectMediaPlatform is a platform whose scanned games launch straight on
+// an installed core package, the host building the media with firmware.
+func IsDirectMediaPlatform(system System) bool {
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

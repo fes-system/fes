@@ -104,7 +104,7 @@ clean committed source and an output directory that does not exist.
 
 ## Open
 
-- Hardware acceptance on Kit D25, and the DE25 tier 1 bar in DeanoC/fes#2042:
+- Hardware acceptance on Kit D25, and the DE25 tier 1 bar in archive DeanoC/fes#2042:
   the game corpus against a reference emulator, and conformance on the kit.
 - The audio-clock review uses `de25-machine-pll-audio-clocks-v1`, which is
   unreviewed (shared with the Spectrum and Atari ST).

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
-- **Links:** DeanoC/fes#2530, [Core catalog design](../design/core-catalog-and-game-ui.md#signed-index-format), [Forward plan: decisions](../plans/forward-plan.md#decisions)
+- **Links:** archive DeanoC/fes#2530, [Core catalog design](../design/core-catalog-and-game-ui.md#signed-index-format), [Forward plan: decisions](../plans/forward-plan.md#decisions)
 
 ## Context
 

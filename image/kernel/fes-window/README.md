@@ -6,7 +6,7 @@ The FPGA reads that window through fpga2sdram, past the A9 L1 caches and the
 PL310. With a cached mapping, a process draws directly into memory the fabric
 scans out and writes back only the lines it changed, instead of copying each
 frame through a strongly ordered `/dev/mem` mapping. This is step 1 of the
-[kit display engine](https://github.com/DeanoC/fes/issues/949).
+kit display engine (archive DeanoC/fes#949).
 
 ## Interface
 
@@ -70,4 +70,4 @@ A dev build of this driver on kit A on 2026-10-21 showed the following:
 - In 1000/1000 runs, DDR held the new data after a clean.
 - A full 1280×720 frame costs 3.6 ms to draw cached and 7.4 ms to clean, against 31.2 ms to write through `O_SYNC`.
 
-Details are on the [issue](https://github.com/DeanoC/fes/issues/949#issuecomment-6310766923).
+Details are on the issue (archive DeanoC/fes#949).
