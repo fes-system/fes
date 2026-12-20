@@ -432,6 +432,26 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             self.assertIsNotNone(info["median_loud_hz"])
             self.assertAlmostEqual(info["median_loud_hz"], 440.0, delta=22.0)
 
+    def test_audio_wav_opposite_polarity_stereo_not_canceled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "antiphase440.wav"
+            left = _tone_samples(440.0, 8000.0, 1.2)
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(48000)
+                frames = bytearray()
+                for s in left:
+                    frames.extend(struct.pack("<hh", s, -s))
+                wf.writeframes(bytes(frames))
+            ok_act, info_act = v2b.evaluate_hdmi_audio_wav(wav_path, min_rms=500.0, tone_hz=440.0, tolerance=0.05)
+            self.assertTrue(ok_act, info_act)
+            self.assertGreaterEqual(info_act["held_windows"], 5)
+            self.assertAlmostEqual(info_act["median_loud_hz"], 440.0, delta=22.0)
+            ok_sil, info_sil = v2b.evaluate_hdmi_silence_wav(wav_path)
+            self.assertFalse(ok_sil, info_sil)
+            self.assertGreater(info_sil["peak_rms"], 5000.0)
+
     def test_exercise_tamago_http_with_audio_fcore_passes_and_rejects_silence(self) -> None:
         pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
 

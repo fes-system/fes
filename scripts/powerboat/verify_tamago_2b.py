@@ -173,23 +173,38 @@ def _default_audio_recorder_cls():
     return AudioRecorder
 
 
+def _channel_stats(chunk: list[int], rate: int, window: int) -> tuple[float, float | None]:
+    mean = sum(chunk) / window
+    centred = [x - mean for x in chunk]
+    rms = (sum(x * x for x in centred) / window) ** 0.5
+    crossings = sum(1 for a, b in zip(centred, centred[1:]) if (a < 0) != (b < 0))
+    freq = crossings * rate / (2 * window) if rms >= 50 else None
+    return rms, freq
+
+
 def audio_windows(path: Path, window: int = 4800) -> list[tuple[float, float | None]]:
-    """Return (rms, zero_crossing_hz_or_None) per 100 ms window of a 48 kHz stereo s16 WAV."""
+    """Return (rms, zero_crossing_hz_or_None) per 100 ms window of a 48 kHz stereo s16 WAV.
+
+    Measures left and right channels independently and reports the louder channel so
+    opposite-polarity stereo (R = -L) or single-channel audio never cancels out.
+    """
     with wave.open(str(path), "rb") as f:
         if (f.getnchannels(), f.getsampwidth()) != (2, 2):
             raise ValueError("expected 16-bit stereo audio")
         rate = f.getframerate()
         raw = f.readframes(f.getnframes())
     samples = struct.unpack(f"<{len(raw) // 2}h", raw)
-    mono = [(samples[i] + samples[i + 1]) / 2 for i in range(0, len(samples) - 1, 2)]
+    left = list(samples[0::2])
+    right = list(samples[1::2])
+    n_frames = min(len(left), len(right))
     out: list[tuple[float, float | None]] = []
-    for start in range(0, len(mono) - window + 1, window):
-        chunk = mono[start:start + window]
-        mean = sum(chunk) / window
-        centred = [x - mean for x in chunk]
-        rms = (sum(x * x for x in centred) / window) ** 0.5
-        crossings = sum(1 for a, b in zip(centred, centred[1:]) if (a < 0) != (b < 0))
-        out.append((rms, crossings * rate / (2 * window) if rms >= 50 else None))
+    for start in range(0, n_frames - window + 1, window):
+        rms_l, freq_l = _channel_stats(left[start:start + window], rate, window)
+        rms_r, freq_r = _channel_stats(right[start:start + window], rate, window)
+        if rms_l >= rms_r:
+            out.append((rms_l, freq_l))
+        else:
+            out.append((rms_r, freq_r))
     return out
 
 
