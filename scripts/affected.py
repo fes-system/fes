@@ -793,7 +793,8 @@ def fpga_cores(path):
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'generated/exchanges.json',
+                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
+                'rtl/fes_menu_audio_fifo.v', 'generated/exchanges.json',
                 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (

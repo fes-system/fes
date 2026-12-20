@@ -10,6 +10,7 @@ set_module_property EDITABLE false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_pr_core_bridge
 add_fileset_file fes_de25_pr_core_bridge.v VERILOG PATH fes_de25_pr_core_bridge.v TOP_LEVEL_FILE
+add_fileset_file fes_menu_audio_fifo.v VERILOG PATH fes_menu_audio_fifo.v
 
 add_parameter BUILD_ID STD_LOGIC_VECTOR 0
 set_parameter_property BUILD_ID WIDTH 128
@@ -110,4 +111,11 @@ set_interface_property slot associatedClock clk
 set_interface_property slot associatedReset reset
 foreach {port direction width} {slot_gpo Output 32 slot_gpi Input 32 slot_win_address Input 28 slot_win_burstcount Input 8 slot_win_read Input 1 slot_win_write Input 1 slot_win_writedata Input 128 slot_win_byteenable Input 16 slot_win_waitrequest Output 1 slot_win_readdata Output 128 slot_win_readdatavalid Output 1 slot_win_writeresponsevalid Output 1 slot_grant_valid Output 1} {
     add_interface_port slot $port $port $direction $width
+}
+
+add_interface menu_audio conduit end
+set_interface_property menu_audio associatedClock clk
+set_interface_property menu_audio associatedReset reset
+foreach {port direction width} {menu_audio_left Output 16 menu_audio_right Output 16 menu_audio_active Output 1} {
+    add_interface_port menu_audio $port $port $direction $width
 }

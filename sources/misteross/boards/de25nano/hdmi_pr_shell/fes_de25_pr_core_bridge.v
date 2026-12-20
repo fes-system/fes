@@ -63,10 +63,40 @@ module fes_de25_pr_core_bridge #(
     (* preserve, dont_merge, noprune *) output reg  [127:0] slot_win_readdata = 128'd0,
     (* preserve, dont_merge, noprune *) output reg          slot_win_readdatavalid = 1'b0,
     (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0,
-    (* preserve, dont_merge, noprune *) output reg          slot_grant_valid = 1'b0
+    (* preserve, dont_merge, noprune *) output reg          slot_grant_valid = 1'b0,
+
+    // Single-clock 48 kHz stereo PCM MENU UI sound FIFO (100 MHz clk domain)
+    output wire [15:0]  menu_audio_left,
+    output wire [15:0]  menu_audio_right,
+    output wire         menu_audio_active
 );
     assign computer_waitrequest = 1'b0;
     assign win_ctrl_waitrequest = 1'b0;
+
+    wire [11:0] menu_audio_level;
+    wire        menu_audio_full;
+    wire        menu_audio_empty;
+    wire        menu_audio_clear = (computer_write && computer_address[4:2] == 3'd2 && computer_writedata[0]) ||
+                                   (pr_frozen_q && !pr_frozen);
+    wire        menu_audio_push  = computer_write && computer_address[4:2] == 3'd3;
+
+    fes_menu_audio_fifo #(
+        .DEPTH(2048),
+        .SAMPLE_INC(3),
+        .SAMPLE_MOD(6250)
+    ) menu_audio_fifo (
+        .clk(clk),
+        .rst(!reset_n),
+        .clear(menu_audio_clear),
+        .push_valid(menu_audio_push),
+        .push_data(computer_writedata),
+        .left_sample(menu_audio_left),
+        .right_sample(menu_audio_right),
+        .level(menu_audio_level),
+        .full(menu_audio_full),
+        .empty(menu_audio_empty),
+        .active(menu_audio_active)
+    );
 
     localparam [31:0] WIN_IDENTITY  = 32'h44325748;
     localparam [31:0] WIN_VERSION   = 32'h00010000;
@@ -300,6 +330,7 @@ module fes_de25_pr_core_bridge #(
                     3'd0: computer_readdata <= reg_gpo;
                     3'd1: computer_readdata <= reg_gpi_latched;
                     3'd2: computer_readdata <= {29'd0, window_idle, grant_valid, !pr_frozen_q};
+                    3'd3: computer_readdata <= {16'h4d41, 2'd0, menu_audio_full, menu_audio_empty, menu_audio_level};
                     3'd4: computer_readdata <= BUILD_ID[127:96];
                     3'd5: computer_readdata <= BUILD_ID[95:64];
                     3'd6: computer_readdata <= BUILD_ID[63:32];

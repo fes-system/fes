@@ -102,6 +102,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
             'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
             'cores/fes-common/rtl/fes_audio_i2s.v': 'd' * 64,
+            'cores/fes-common/rtl/fes_menu_audio_fifo.v': 'e' * 64,
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
@@ -139,6 +140,7 @@ class ProducerUnitTests(unittest.TestCase):
                      'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
                      'cores/fes-common/rtl/fes_audio_output.v',
                      'cores/fes-common/rtl/fes_audio_i2s.v',
+                     'cores/fes-common/rtl/fes_menu_audio_fifo.v',
                      producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
             with self.subTest(static_input=path):
                 self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
@@ -544,9 +546,12 @@ class ProducerUnitTests(unittest.TestCase):
                      'atari_st_pr_window_memory.v',
                      'apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v'):
             with self.subTest(file=Path(name).name):
+                extra = []
+                if name == 'fes_de25_pr_core_bridge.v':
+                    extra = [str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v')]
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
-                     str((rtl_dir / name).resolve())],
+                     str((rtl_dir / name).resolve()), *extra],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -1289,6 +1294,35 @@ int main(int argc, char** argv) {
     flt = win_ctrl_read(t, 0x24, cyc);
     if ((flt & (1U << 8)) == 0) fail("WIN_FAULT bit 8 (fault_no_grant) missing", cyc);
 
+    // 5. MENU audio FIFO CSR check at computer offset 0x0c (magic 0x4d41, push, active, clear via 0x08[0]).
+    auto comp_read = [&](uint32_t addr) -> uint32_t {
+        t->computer_address = addr;
+        t->computer_read = 1;
+        step();
+        t->computer_read = 0;
+        if (!t->computer_readdatavalid) fail("computer_readdatavalid missing", cyc);
+        return t->computer_readdata;
+    };
+    auto comp_write = [&](uint32_t addr, uint32_t data) {
+        t->computer_address = addr;
+        t->computer_byteenable = 0xf;
+        t->computer_writedata = data;
+        t->computer_write = 1;
+        step();
+        t->computer_write = 0;
+    };
+    uint32_t ma_idle = comp_read(0x0c);
+    if ((ma_idle >> 16) != 0x4d41U || (ma_idle & 0xfffU) != 0U || (ma_idle & (1U << 12)) == 0U)
+        fail("menu_audio idle CSR mismatch", cyc);
+    comp_write(0x0c, 0x12345678U);
+    uint32_t ma_after = comp_read(0x0c);
+    if ((ma_after & 0xfffU) != 1U || !t->menu_audio_active)
+        fail("menu_audio push did not raise level/active", cyc);
+    comp_write(0x08, 1U);
+    uint32_t ma_clr = comp_read(0x0c);
+    if ((ma_clr & 0xfffU) != 0U || (ma_clr & (1U << 12)) == 0U || t->menu_audio_active)
+        fail("menu_audio clear did not empty/silence FIFO", cyc);
+
     std::printf("PASS\n");
     delete t;
     return 0;
@@ -1303,7 +1337,9 @@ int main(int argc, char** argv) {
                     'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall',
                     '--top-module', 'fes_de25_pr_core_bridge',
                     '--Mdir', str(work / 'obj'),
-                    str(bridge_v), str(tb_path),
+                    str(bridge_v),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v'),
+                    str(tb_path),
                 ],
                 check=True, capture_output=True, text=True,
             )
