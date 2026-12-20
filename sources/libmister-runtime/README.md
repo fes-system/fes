@@ -170,8 +170,10 @@ through the shell's file burst: the driver writes them in pairs to FILE_DATA,
 commits each 1024-word bank with FILE_COMMIT, waits for FILE_READY and for
 FILE_BUSY to clear, and fails the transfer on FAULT's file bit. The shell
 strobes them into `hps_io` itself, holding for the core's `ioctl_wait` as the
-host would. An older image takes the words one GP handshake each. Host tests cover the driver, the display channel, the
-file path and admission; the support matrix lists the hardware evidence.
+host would. An older image takes the words one GP handshake each. Host tests
+cover the driver, the display channel, the file path and admission. The 1.6
+burst has simulation coverage but no hardware acceptance yet; the earlier file
+loading and Neo Geo hardware evidence below covers the GP-handshake path only.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
