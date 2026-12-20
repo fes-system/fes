@@ -519,7 +519,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="clockRate" type="longint">
           <ipxact:name>clockRate</ipxact:name>
           <ipxact:displayName>Clock rate</ipxact:displayName>
-          <ipxact:value>12292683</ipxact:value>
+          <ipxact:value>12304688</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="clockRateKnown" type="bit">
           <ipxact:name>clockRateKnown</ipxact:name>
@@ -1175,7 +1175,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_fixed_vco_frequency" type="real">
           <ipxact:name>gui_fixed_vco_frequency</ipxact:name>
           <ipxact:displayName>Desired VCO Frequency</ipxact:displayName>
-          <ipxact:value>2520.0</ipxact:value>
+          <ipxact:value>3150.0</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_fixed_vco_frequency_ps" type="real">
           <ipxact:name>gui_fixed_vco_frequency_ps</ipxact:name>
@@ -1585,7 +1585,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_output_clock_frequency1" type="real">
           <ipxact:name>gui_output_clock_frequency1</ipxact:name>
           <ipxact:displayName>Desired Frequency</ipxact:displayName>
-          <ipxact:value>12.292683</ipxact:value>
+          <ipxact:value>12.304688</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_output_clock_frequency2" type="real">
           <ipxact:name>gui_output_clock_frequency2</ipxact:name>
@@ -2231,7 +2231,7 @@ Altera and sold by Altera or its authorized distributors.-->
                 &lt;consumedSystemInfos&gt;
                     &lt;entry&gt;
                         &lt;key&gt;CLOCK_RATE&lt;/key&gt;
-                        &lt;value&gt;12292683&lt;/value&gt;
+                        &lt;value&gt;12304688&lt;/value&gt;
                     &lt;/entry&gt;
                 &lt;/consumedSystemInfos&gt;
             &lt;/value&gt;

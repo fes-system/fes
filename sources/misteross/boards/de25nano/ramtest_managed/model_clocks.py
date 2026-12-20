@@ -97,13 +97,15 @@ MODEL_CLOCKS = {
     # CAS 2 and 3 (Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
     # 30; the two models share one IP), and 112 and 126 MHz at CAS 3, which
     # measure how far the read path closes for MiSTer ports (Archie runs its
-    # SDRAM at 126 MHz CAS 3): VCO 2240 and 2520 MHz, output 2's C counter 20.
+    # SDRAM at 126 MHz CAS 3): VCO 2800 and 3150 MHz with N 1, as the 100 MHz
+    # IP has (an N 5 VCO raised the cross-PLL clock uncertainty from 0.06 to
+    # about 1.6 ns), output 2's C counter 25.
     "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
     "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
-    "sweep112c3": sweep_model(112000000, "112.0", 8929, 3, 160, "12.307692", "sweep112",
-                              "9bb744e0fd6072ee2a74085e1fd3f97c9b8c29343fcb2f69b9f5263e7e8bfa16"),
-    "sweep126c3": sweep_model(126000000, "126.0", 7937, 3, 160, "12.292683", "sweep126",
-                              "a689aa9dca28dee1e836bc8ff20afa5c82cbaf8c1eb6594f3318385977c75973"),
+    "sweep112c3": sweep_model(112000000, "112.0", 8929, 3, 200, "12.280702", "sweep112",
+                              "e42ed998a636829b3ad2fa5be34a47e3ce8b5b57d83fe35c12cd21e0e0015bd2"),
+    "sweep126c3": sweep_model(126000000, "126.0", 7937, 3, 200, "12.304688", "sweep126",
+                              "a84136db5c9814ce1b1e01328d829b2f8054feff8338262c911b90f9c5414039"),
 }
