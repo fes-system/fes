@@ -62,12 +62,15 @@ if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vs
 set_false_path -to $out_vs_head
 
 # The core's own vertical sync (VGA_VS, on CLK_VIDEO) enters clk_sys for the
-# UIO 0x42 frame counter. CLK_VIDEO is clk_sys's own clock in a one-PLL core
-# and a pll2 clock in a two-PLL core (1.5); only the first stage's D pin is
-# asynchronous ingress either way.
+# UIO 0x42 frame counter. In a two-PLL core (1.5) CLK_VIDEO is a pll2 clock and
+# only the first stage's D pin is asynchronous ingress. In a one-PLL core
+# CLK_VIDEO is clk_sys's own clock: the path is synchronous and timed, as in
+# 1.4, and a cut there would be a false path within one clock (CDC-50101).
 set core_vs_head [get_pins -compatibility_mode -nocase "${base}|link|core_vs_sync[0]|d"]
 if {[get_collection_size $core_vs_head] != 1} {error "DE25 MiSTer shell core vsync synchronizer changed"}
-set_false_path -to $core_vs_head
+if {[get_collection_size [get_clocks -nowarn "${base}|emu|pll2|*"]] > 0} {
+    set_false_path -to $core_vs_head
+}
 
 # hps_io's video_calc measures the core's raster and the output raster on
 # HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
@@ -338,18 +341,29 @@ foreach pat {
         set_false_path -to $clr
     }
 }
+# Each PLL module's wrapper (two modules may each have one) releases its
+# locked_sync from one ready register, as build.py generates it: ready_q, else
+# the cascade's own lock, else the HVIO Avalon init. A wrapper may hold another
+# of them that does not reach locked_sync (a first stage's u_casc|cascade_locked
+# feeds ready_q), and a false path from it would cover no paths (TMC-20025).
 set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
-if {[get_collection_size $locked_first_d] > 0} {
-    set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
-    set casc_launch [get_registers -nowarn "${base}|emu|*|u_casc|cascade_locked"]
-    set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
-    # Each PLL module's wrapper has one of these (two modules may each have one).
-    foreach launch [list $ready_launch $casc_launch $avl_launch] {
-        if {[get_collection_size $launch] > 0} {
-            set_false_path -from $launch -to $locked_first_d
-        }
+set locked_suffix "|locked_sync\[0\]|d"
+foreach_in_collection locked_d $locked_first_d {
+    set locked_name [get_object_info -name $locked_d]
+    if {[string range $locked_name end-[expr {[string length $locked_suffix] - 1}] end] ne $locked_suffix} {
+        error "DE25 MiSTer shell core PLL locked_sync pin $locked_name changed"
+    }
+    set wrapper [string map {[ \\[ ] \\]} [string range $locked_name 0 end-[string length $locked_suffix]]]
+    set locked_launch {}
+    foreach ready {ready_q u_casc|cascade_locked u_avl|init_done} {
+        set locked_launch [get_registers -nowarn "${wrapper}|${ready}"]
+        if {[get_collection_size $locked_launch] > 0} {break}
+    }
+    if {[get_collection_size $locked_launch] > 0} {
+        set_false_path -from $locked_launch -to $locked_d
     }
 }
+unset locked_suffix
 set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg"]
 set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll|permit_cal"]
 set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg"]
