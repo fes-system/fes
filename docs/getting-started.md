@@ -7,7 +7,7 @@ distinction. Which cores exist, and what ABI they declare, is
 [core status](core-status.md).
 
 FES is a two-board platform. **DE25-Nano** is the primary board. Bare-metal
-TamaGo is the intended primary DE25 OS
+FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)); DE25 Linux is the
 backup path. **DE10-Nano** remains supported. The parent `make` default is
 still the DE10 `native-integration-dev` package-only image. That default is a
@@ -65,17 +65,17 @@ committed snapshots; local module tests can exercise uncommitted work.
 | Build the host CLI and browser API | `make host` | `out/native-integration-dev/fogcast` and `fogcast-api` |
 | Build an everyday DE10 diagnostic target image | `make dev` | `out/native-integration-dev/development/linux.img` |
 | Build a DE25 Linux diagnostic image | `make dev BOARD=de25-nano DE25_IMAGE=/absolute/managed-base IMAGE_KERNEL=/absolute/kernel IMAGE_SDK=/absolute/owner-sdk.tar.gz` | `out/de25-nano/development/` ([requirements](development.md#de25-source-development)) |
-| Build the DE25 TamaGo launcher SD image | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image` | `out/de25-nano-embedded` ([launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)) |
-| Build the Zero-QSPI Linux + TamaGo dual-boot card | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image` | `out/de25-nano-dualboot` ([dual-boot](de25-dualboot.md)) |
+| Build the DE25 FesOS launcher SD image | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image` | `out/de25-nano-embedded` ([launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)) |
+| Build the Zero-QSPI Linux + FesOS dual-boot card | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image` | `out/de25-nano-dualboot` ([dual-boot](de25-dualboot.md)) |
 | Assemble a clean one-pass OS from [prebuilt inputs](image-artifacts.md) | `make image IMAGE_ARTIFACTS=/absolute/artifacts` | `out/native-integration-dev/linux.img` and image evidence |
 | Build a stabilized host/image combination | `make build` | Host binaries and clean one-pass image under `out/native-integration-dev/` |
 | Verify that clean combination | `make verify` | Receipt checks, structural checks and QEMU packaging smoke |
 | Publish flashable native media | `make media` | `out/native-integration-dev/media/current/fes.img` and receipts |
 | Reverify published native media | `make verify-media` | Media, payload, embedded-rootfs and QEMU checks |
 
-TamaGo image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. That flag
+FesOS image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. That flag
 is a remaining Makefile interlock in `platform/embedded/experiment.py`, not a
-statement that TamaGo is a side experiment. `make verify-de25-embedded-image`
+statement that FesOS is a side experiment. `make verify-de25-embedded-image`
 and `make verify-de25-dualboot-image` check those cards with the same inputs.
 
 For the default package-only image, the first producer run authenticates or
@@ -227,7 +227,7 @@ to prevent host credentials from being picked up). Read [bootable media](bootabl
 for explicit custom configurations, immutable generation rollback and the
 separately authorized physical-card acceptance procedure.
 
-DE25 TamaGo and dual-boot cards use the image targets in step 2, not `make media`.
+DE25 FesOS and dual-boot cards use the image targets in step 2, not `make media`.
 
 ## 5. Understand the target output
 
@@ -241,7 +241,7 @@ Use the media command above for the complete flashable layout. The image has
 no legacy bundle lane. The build, dev, verify and media paths use the
 same closed package set containing MENU only.
 
-DE25 Linux images are AArch64. DE25 TamaGo images are the native Tenfoot SD
+DE25 Linux images are AArch64. DE25 FesOS images are the native Tenfoot SD
 cards described above. Playable cores still install from the catalog on both
 boards. MiSTer ports pinned in [config/cores.toml](../config/cores.toml) run on
 the DE25 MiSTer shell.
@@ -262,7 +262,7 @@ and input behavior require separate hardware checks of the exact image.
 | Generated runtime lock is stale | Regenerate through the FES build path; artifact policy belongs to `image/build/native-inputs.toml` |
 | Private GitHub pin fetch failed / requires `GITHUB_TOKEN` | Splash/idle are in-tree and do not need a misteross token. For other private GitHub pins, export `GITHUB_TOKEN` or `GH_TOKEN` with `contents:read`, then retry. |
 | Missing Quartus | DE10 ZX81-family (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), PC/XT (`fes.pcxt-dos`) and `fes.pc386` packages need Quartus Lite 17.0.2; DE25 packages need Quartus Pro 26.3. Set `QUARTUS_ROOTDIR` to the install the core's `quartus.lock` pins (the DE10 ZX81 family also needs `make -C sources/misteross toolchain-fes-zx81` for its ROM database) and run under the [Quartus lease](design/quartus-hosts.md). Other DE10 packages use HIP/nextpnr, and their Quartus recipes are documented oracle checks. |
-| TamaGo image refused | Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The Makefile targets call `platform/embedded/experiment.py`, which refuses any other value. |
+| FesOS image refused | Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The Makefile targets call `platform/embedded/experiment.py`, which refuses any other value. |
 | Build already running | Coordinate with its operator; one parent build owns this checkout at a time |
 | Verify reports stale outputs | Run the matching `make build`; a development receipt cannot replace a clean image receipt |
 

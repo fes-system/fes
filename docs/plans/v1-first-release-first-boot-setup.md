@@ -102,7 +102,7 @@ Deano's OK.
 On a Linux kit, Tenfoot's catalog manager installs a core's firmware
 entries with the core through
 `PUT /api/v1/library/firmware/catalog/{id}`. A catalog object wins over a
-bundled one for the same core and ROM. TamaGo still has no catalog
+bundled one for the same core and ROM. FesOS still has no catalog
 firmware store (ADR 0014) and keeps its bundled files until it does.
 
 The first-use firmware card still shows once per family. See

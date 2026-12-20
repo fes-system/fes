@@ -101,7 +101,7 @@ FogCast host routes (bound to a target):
 A `switch` body names `persona` and may name `firmware_path` and
 `requires_hps_window`. `start` may name `bundle_path` or `package_id`.
 
-### TamaGo
+### FesOS
 
 A Nano `fpgaload` build needs `--pr-shell`, or `--de25-parity-profile`
 on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
@@ -113,7 +113,7 @@ on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
 | `PUT /v1/hdmi-pr-shells/selection` | Select |
 | `DELETE /v1/hdmi-pr-shells/{package_id}` | Remove |
 
-TamaGo build and boot are in [TamaGo on DE25-Nano](tamago-guide.md).
+FesOS build and boot are in [FesOS on DE25-Nano](fesos-guide.md).
 
 ## Video today: FPGA mux
 
@@ -130,7 +130,7 @@ through the FPGA mux.
 
 ## Raw-capture field
 
-Linux `libmister-runtime` and TamaGo `prshell` both accept an optional
+Linux `libmister-runtime` and FesOS `prshell` both accept an optional
 persona manifest field `capture`:
 
 - omitted or `""`: no capture interface
@@ -145,7 +145,7 @@ capability. `pc386-native` also requires `fes.computer` 1.1 with
 
 The HDMI+PR producer on `main` does not write `capture` into persona
 manifests. Bundles built from this tree therefore keep the FPGA mux
-path. Runtime and TamaGo already run CPU-HDMI when a bundle does
+path. Runtime and FesOS already run CPU-HDMI when a bundle does
 advertise capture.
 
 ## CPU-HDMI capture
@@ -166,8 +166,8 @@ Control:
 
 | Route | Where |
 | --- | --- |
-| `POST /v1/session/cpu-hdmi` | Target agent (Linux FogCast and TamaGo) |
-| `POST /api/v1/session/cpu-hdmi` | FogCast host API; TamaGo in-process Tenfoot |
+| `POST /v1/session/cpu-hdmi` | Target agent (Linux FogCast and FesOS) |
+| `POST /api/v1/session/cpu-hdmi` | FogCast host API; FesOS in-process Tenfoot |
 
 Actions are `status`, `start` and `stop`. Start-only fields include
 `mode` (`beam`, `stripe`, `frame`), `scale`, `crt`, `stripes`, `cpu`,
@@ -184,6 +184,6 @@ The static shell instantiates `fes_de25_machine_audio`. The persona
 mux latches the slot's 16-bit sample; the audio block drives
 `HDMI_MCLK`, `HDMI_SCLK`, `HDMI_LRCLK` and `HDMI_I2S`. The machine PLL
 takes `CLOCK1_50` and supplies the audio clock. HDMI I2S acceptance on
-TamaGo `--pr-shell` is recorded in the
+FesOS `--pr-shell` is recorded in the
 [hdmi_pr_shell README](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md)
 (`#619`).
