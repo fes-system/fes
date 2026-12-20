@@ -5126,6 +5126,19 @@ void TestPc386MidiLaunch()
 		nullptr, nullptr, nullptr, nullptr, &missing);
 	assert(!err.ok());
 	assert(err.code == mister::ErrorCode::invalid_request);
+	assert(err.phase == "admission");
+
+	// A file with a valid RIFF/sfbk signature but corrupt SoundFont tables must
+	// also fail during admission, before replacing any running core.
+	const std::string corrupt_sf2 = sf_dir.File("corrupt.sf2", std::string("RIFF\x10\x00\x00\x00sfbk", 12) + std::string(16, 'X'));
+	mister::Pc386MidiConfig corrupt;
+	corrupt.enabled = true;
+	corrupt.soundfont_path = corrupt_sf2;
+	const mister::Error cerr = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &corrupt);
+	assert(!cerr.ok());
+	assert(cerr.code == mister::ErrorCode::invalid_request);
+	assert(cerr.phase == "admission");
 
 	const std::string games = data.path + "/games/";
 	const std::string game = games + GameDataNamespace("fes.pc386", "doom");

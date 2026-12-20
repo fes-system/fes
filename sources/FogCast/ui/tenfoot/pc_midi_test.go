@@ -62,3 +62,56 @@ func TestPcMidiSynthSettingTogglesPersistsAndSyncs(t *testing.T) {
 		t.Fatalf("expected synced enabled=false, got %d", last.Load())
 	}
 }
+
+func TestPcMidiSynthRapidTogglesSerializeToLatest(t *testing.T) {
+	t.Parallel()
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls []bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/settings/midi" && r.Method == http.MethodPut {
+			var req protocol.MidiSettings
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			calls = append(calls, req.Enabled)
+			if len(calls) == 1 {
+				close(firstStarted)
+				<-releaseFirst
+			}
+			_ = json.NewEncoder(w).Encode(req)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	app := NewApp(NewClient(srv.URL, srv.Client()), 1280, 720, 0)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.mu.Lock()
+	app.ctx = ctx
+	app.cancel = cancel
+	app.setPcMidiSynthLocked(false, true)
+	app.mu.Unlock()
+
+	<-firstStarted
+	// Toggle true while the first PUT(false) is still in flight.
+	app.mu.Lock()
+	app.setPcMidiSynthLocked(true, true)
+	app.mu.Unlock()
+	close(releaseFirst)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		app.mu.Lock()
+		running := app.pcMidiSyncRunning
+		app.mu.Unlock()
+		if !running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(calls) != 2 || calls[0] != false || calls[1] != true {
+		t.Fatalf("serialized PUT sequence = %v, want [false true]", calls)
+	}
+}

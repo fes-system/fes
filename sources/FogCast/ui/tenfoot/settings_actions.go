@@ -667,12 +667,29 @@ func (a *App) syncPcMidiSynthAsyncLocked(on bool) {
 	if a.client == nil || a.client.Client == nil || a.cancel == nil || a.ctx == nil {
 		return
 	}
+	a.pcMidiSyncDesired = on
+	if a.pcMidiSyncRunning {
+		return
+	}
+	a.pcMidiSyncRunning = true
 	client := a.client
 	ctx := a.ctx
 	go func() {
-		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		_, _ = client.SetMidiEnabled(reqCtx, on)
+		for {
+			a.mu.Lock()
+			target := a.pcMidiSyncDesired
+			a.mu.Unlock()
+			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, _ = client.SetMidiEnabled(reqCtx, target)
+			cancel()
+			a.mu.Lock()
+			if a.pcMidiSyncDesired == target || a.ctx != ctx {
+				a.pcMidiSyncRunning = false
+				a.mu.Unlock()
+				return
+			}
+			a.mu.Unlock()
+		}
 	}()
 }
 

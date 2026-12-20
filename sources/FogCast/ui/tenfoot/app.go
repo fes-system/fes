@@ -459,6 +459,8 @@ type App struct {
 	surround, surroundFailed bool
 	pcMidiSynth              bool
 	pcMidiSynthExplicit      bool
+	pcMidiSyncRunning        bool
+	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string

@@ -656,3 +656,17 @@ worker thread to CPU `N` with no helper thread even for CRT presets. This
 software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
+
+For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
+(backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
+plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,
+32-voice cap, channel 10 drum bank 128, GM/GS/XG SysEx resets). `load_library_core`
+accepts an optional `"midi": {"enabled": bool, "soundfont_path": string}` object.
+An explicit `soundfont_path` is parsed and retained inside `PreparePc386Midi`
+during admission, so malformed `.sf2` files fail closed before quiescing or
+reprogramming a running core. When `soundfont_path` is omitted, the runtime
+auto-discovers `/media/fat/fogcast/soundfonts/default.sf2` (or the first
+lexicographical `*.sf2`), logging and falling back to a silent sink if absent
+or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
+`native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
+the merged PR #692 MPU-401 `.fcore` packages.

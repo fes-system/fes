@@ -646,3 +646,15 @@ Tenfoot synchronizes held-direction repeat state between frame-loop input and
 asynchronous session-display handoffs. A failed surround transition can clear
 pending repeats without racing the frame tick; repeat delay and cadence are
 unchanged. The input helper releases its lock before command dispatch.
+
+### PC386 MPU-401 General MIDI
+
+`pc386` launches support optional General MIDI synthesis via TinySoundFont
+using user-supplied `.sf2` SoundFonts stored on the `FESDATA3` data partition
+(`/media/fat/fogcast/soundfonts`, bound via `appliancedata.DefaultBindNames`).
+Configure `[midi]` (`soundfont`, `enabled`, default `true`) in `fogcast.toml`,
+or toggle **PC MIDI synth** in tenfoot Settings (`GET`/`PUT /api/v1/settings/midi`).
+See [PC386 MPU-401 General MIDI synthesizer](docs/ARCHITECTURE.md#pc386-mpu-401-general-midi-synthesizer)
+for staging, auto-discovery (`default.sf2`), silent fallback, and admission
+behavior. This software path is unit-tested; exact-head DE10/DE25 HIL tracks
+separately from the merged PR #692 MPU-401 hardware.

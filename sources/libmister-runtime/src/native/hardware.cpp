@@ -409,6 +409,7 @@ public:
 	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
 	std::string launch_cd_base_media_id_;
 	Pc386MidiConfig launch_midi_;
+	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -2943,29 +2944,19 @@ void NativeHardware::StopMpu401Service()
 	}
 }
 
-Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi)
+Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
+	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
+	std::unique_ptr<Mpu401Sink> prepared_sink)
 {
-	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
-	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
-	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
-	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
-		[](const CoreInterface& i) {
-			return i.id == generated::FesComputerInterfacePc386MachineID && i.required && i.major == 1 && i.minor == 0;
-		});
-	if (!declared)
-		return {ErrorCode::unsupported_interface, "package declares no pc386 machine", "admission"};
-	admitted->launch_midi_ = midi;
-	return {};
-}
-
-Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
-{
-	StopMpu401Service();
-	if (!disk_window_) {
+	if (mpu401_service) {
+		mpu401_service->Stop();
+		mpu401_service.reset();
+	}
+	if (!disk_window) {
 		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
 	}
-	std::unique_ptr<Mpu401Sink> sink;
-	if (midi.enabled) {
+	std::unique_ptr<Mpu401Sink> sink = std::move(prepared_sink);
+	if (midi.enabled && !sink) {
 		std::string sf_error;
 		if (!midi.soundfont_path.empty()) {
 			sink = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
@@ -2978,19 +2969,49 @@ Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
 			if (!discovered.empty()) {
 				sink = TsfMpu401Sink::LoadFromFile(discovered, &sf_error);
 				if (!sink) {
-					log_.Write({"load_core", "pc386", "fes.pc386", "mpu401_soundfont",
+					log.Write({"load_core", "pc386", "fes.pc386", "mpu401_soundfont",
 						{ErrorCode::invalid_request, "auto-discovered SoundFont failed: " + sf_error, "input"}});
 				}
 			}
 		}
 	}
 	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
-	Error error = service->Start(disk_window_, std::move(sink));
+	Error error = service->Start(disk_window, std::move(sink));
 	if (!error.ok()) {
 		return error;
 	}
-	mpu401_service_ = std::move(service);
+	mpu401_service = std::move(service);
 	return {};
+}
+
+Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) {
+			return i.id == generated::FesComputerInterfacePc386MachineID && i.required && i.major == 1 && i.minor == 0;
+		});
+	if (!declared)
+		return {ErrorCode::unsupported_interface, "package declares no pc386 machine", "admission"};
+	std::unique_ptr<Mpu401Sink> prepared;
+	if (midi.enabled && !midi.soundfont_path.empty()) {
+		std::string sf_error;
+		prepared = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+		if (!prepared) {
+			return {ErrorCode::invalid_request,
+				"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "admission"};
+		}
+	}
+	admitted->launch_midi_ = midi;
+	admitted->launch_midi_sink_ = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
+{
+	return StartMpu401WithSink(disk_window_, log_, mpu401_service_, midi, nullptr);
 }
 
 void NativeHardware::ForgetPc386Cd()
@@ -3651,7 +3672,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
-		error = StartPc386Mpu401(admitted->launch_midi_);
+		error = StartMpu401WithSink(disk_window_, log_, mpu401_service_,
+			admitted->launch_midi_, std::move(admitted->launch_midi_sink_));
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "mpu401", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
