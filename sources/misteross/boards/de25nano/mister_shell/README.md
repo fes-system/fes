@@ -28,6 +28,7 @@ records why ports are forks behind one versioned shell. The contract is
   board's computer offset (0x10300). It has ID, VERSION, CONTROL (RUN holds
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
+  From 1.7 STATUS bit 7 says the image drives both SDRAM chips.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -80,7 +81,8 @@ records why ports are forks behind one versioned shell. The contract is
   the first of its two IS42VM16320G-6 chips, which has the 13-bit row,
   10-bit column, four-bank, 16-bit shape of MiSTer's SDRAM module and real
   byte-mask pins (`SDRAM_DQML`/`SDRAM_DQMH` become `DRAM_LDQM`/`DRAM_UDQM`).
-  `DRAM_CS_n[1]` holds the second chip deselected. The core drives `DQ` and
+  `DRAM_CS_n[1]` holds the second chip deselected, unless the port's SDRAM
+  table asks for both chips (1.7, below). The core drives `DQ` and
   its output enable itself, so `DQ` is one inout from `emu` to the pins
   (`SDRAM_PADS = "bidir"` in `../machine/board.py`). Upstream forwards
   `SDRAM_CLK` through a Cyclone V `altddio_out`, which Agilex 5 lacks;
@@ -101,7 +103,19 @@ records why ports are forks behind one versioned shell. The contract is
                          # the pins to the edge whose register takes the word
                          # (2.5 = a falling-edge register)
   controller_clock = 0   # the core PLL output that clocks the controller
+  chips = 2              # optional, 1 if absent (1.7): both board chips
   ```
+
+  With `chips = 2` the component's `SDRAM_CHIPS` parameter is 2 and the
+  core's `SDRAM_nCS` picks one of the two chips, as on MiSTer's 128 MB
+  module: `DRAM_CS_n[0]` is `nCS` and `DRAM_CS_n[1]` its inverse. Upstream's
+  two-chip controllers (Neo Geo's `sdram.sv`) drive `nCS` as address bit 26
+  and run init and refresh on each chip in turn. Every other pin, `DQM`
+  included, is already shared by the two chips on the board, so the pins'
+  constraints are the same at one chip or two. STATUS bit 7
+  (`SDRAM_TWO_CHIPS`) tells the runtime which the image was built with, and
+  the runtime then tells the core it has 128 MB (UIO `0x31`), as Main does
+  for a 128 MB module.
 
   `build.py` writes the read's constraints from it after the shell's: the
   chips' access time for that CAS latency (tAC <= 8 ns at 2, 5.5 ns at 3, and
@@ -260,7 +274,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.6 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.7 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
@@ -289,7 +303,9 @@ the native picture placed in it.
 port the shell's check accepts) on a model of the board's SDRAM chip
 (`sim/sdram_tb.cpp`). It checks that the pins carry the core's commands,
 addresses and masks, that DQ passes both ways through the one inout and is
-never driven from both ends, that the second chip stays deselected, and that
+never driven from both ends, that the second chip stays deselected (or, in
+its second run with `SDRAM_CHIPS` 2, takes the inverse of `nCS`, and STATUS
+says so), and that
 `DRAM_CLK` is the core clock inverted. The model answers with zero delay:
 the pins' real timing is STA's and the kit's. The probe runs twice, at 40 MHz
 and, after it retunes its PLL through `pll_cfg` with a K profile, at 43.33 MHz

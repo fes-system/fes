@@ -28,7 +28,10 @@ description: >-
   io_clk/io_ack handshake, io_wait included, while the host holds the file
   target selected after the 0x54 command word. STATUS FILE_READY says the
   bank being filled is free and FILE_BUSY that a committed bank has not
-  drained. CLK_AUDIO, SD-SPI, UART's other pins,
+  drained. 1.7 adds the board's second SDRAM chip for a port whose reviewed
+  SDRAM table asks for both: the core's SDRAM_nCS picks the chip, as on
+  MiSTer's 128 MB module (DRAM_CS_n[1] its inverse), and STATUS
+  SDRAM_TWO_CHIPS says the image was built so. CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -36,14 +39,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 6
+minor: 7
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010006
+    value: 0x00010007
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -95,6 +98,9 @@ constants:
     value: 0x00000020
   - name: FesMisterShellStatusFileBusy
     value: 0x00000040
+  # 1.7: the image drives both board SDRAM chips (its SDRAM_CHIPS is 2).
+  - name: FesMisterShellStatusSdramTwoChips
+    value: 0x00000080
   # FAULT, write one to clear.
   - name: FesMisterShellFaultGpoBusy
     value: 0x00000001
