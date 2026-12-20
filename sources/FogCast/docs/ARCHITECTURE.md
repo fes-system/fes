@@ -1154,7 +1154,14 @@ validates and relinks the retained source bytes.
 The target package lifecycle uses runtime protocol 2. A read-only
 `inspect_package` exchange negotiates the exact ABI registry and programming
 profiles before mutation. The ABI registry may include multiple versions of
-one ID; each row describes one exact version and its interfaces. Protocol 1 is
+one ID; each row describes one exact version and its interfaces. A package
+matches the row of its exact ABI version, with two ranges. A `fes.computer`
+package matches a supported row of the same or a later minor. A
+`fes.mister-shell` package declaring 1.3 or later matches the runtime's shell
+row of the same or a later minor (`protocol.MisterShellABIServes`), because
+each port carries its own shell image and the runtime drives every minor from
+1.3 up to its own. The catalog's readiness check uses the same rule. Required
+interfaces are still checked against the matched row. Protocol 1 is
 rejected without mutation; there is no negotiation fallback.
 The strict status decoder accepts the runtime's optional `menu_display`
 evidence, including a failed menu, so physical idle can still be confirmed

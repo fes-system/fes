@@ -40,6 +40,26 @@ func TestComputerABICapabilitiesMatchSupportedOlderMinor(t *testing.T) {
 	}
 }
 
+// A runtime on a newer fes.mister-shell minor still loads ports built for an
+// older shell (1.3 up); a newer package, another major or another ABI does not.
+func TestMisterShellCapabilitiesServeOlderPortMinors(t *testing.T) {
+	capabilities := Protocol2Capabilities{ABIs: []Protocol2ABI{{ID: "fes.mister-shell", Major: 1, Minor: 6}}}
+	for _, tc := range []struct {
+		id           string
+		major, minor int64
+		want         bool
+	}{
+		{"fes.mister-shell", 1, 3, true}, {"fes.mister-shell", 1, 4, true}, {"fes.mister-shell", 1, 6, true},
+		{"fes.mister-shell", 1, 2, false}, {"fes.mister-shell", 1, 7, false}, {"fes.mister-shell", 2, 3, false},
+		{"fes.application", 1, 3, false},
+	} {
+		d := corepackage.Descriptor{ABI: corepackage.Contract{ID: tc.id, Major: tc.major, Minor: tc.minor}}
+		if (matchingABI(capabilities, d) != nil) != tc.want {
+			t.Fatalf("ABI %s %d.%d", tc.id, tc.major, tc.minor)
+		}
+	}
+}
+
 // computerResponse is a synthetic protocol-2 status for an active
 // fes.computer 1.0 Apple II package, shaped as the runtime spec describes.
 func computerResponse(t *testing.T) Protocol2Response {

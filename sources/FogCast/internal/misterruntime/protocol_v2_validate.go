@@ -453,6 +453,10 @@ func matchingABI(capabilities Protocol2Capabilities, descriptor corepackage.Desc
 			}
 			continue
 		}
+		if protocol.MisterShellABIServes(candidate.ID, int64(candidate.Major), int64(candidate.Minor),
+			descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+			return candidate
+		}
 		if candidate.ID == descriptor.ABI.ID && int64(candidate.Major) == descriptor.ABI.Major &&
 			int64(candidate.Minor) == descriptor.ABI.Minor {
 			return candidate

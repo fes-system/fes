@@ -183,3 +183,18 @@ func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
 		}
 	}
 }
+
+func TestMisterShellABIServesOlderPortMinors(t *testing.T) {
+	for _, tc := range []struct {
+		runtimeMinor, packageMinor int64
+		want                       bool
+	}{{6, 3, true}, {6, 6, true}, {4, 3, true}, {6, 2, false}, {5, 6, false}} {
+		if MisterShellABIServes("fes.mister-shell", 1, tc.runtimeMinor, "fes.mister-shell", 1, tc.packageMinor) != tc.want {
+			t.Fatalf("runtime 1.%d, package 1.%d", tc.runtimeMinor, tc.packageMinor)
+		}
+	}
+	if MisterShellABIServes("fes.mister-shell", 1, 6, "fes.application", 1, 3) ||
+		MisterShellABIServes("fes.mister-shell", 2, 6, "fes.mister-shell", 2, 3) {
+		t.Fatal("another ABI or major matched")
+	}
+}
