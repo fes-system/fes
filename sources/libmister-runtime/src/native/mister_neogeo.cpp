@@ -1,10 +1,16 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_neogeo.hpp"
+#include "native/hardware.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace mister { namespace native {
 namespace {
@@ -214,6 +220,41 @@ std::vector<std::uint16_t> MisterNeoGeoConfigRecord(std::uint32_t config)
 {
 	// notify_conf: bit 15 of the first word marks a configuration record.
 	return {0x8000, std::uint16_t(config), std::uint16_t(config >> 16), 0, 0};
+}
+
+Error MisterNeoGeoReadBound(const std::string& path, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* container)
+{
+	if (path.empty() || path[0] != '/' || size < kMisterNeoGeoHeaderBytes || size > kMisterNeoGeoMaximumBytes)
+		return Refused("invalid bound container");
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return Refused("bound container cannot be opened");
+	struct stat file{};
+	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size) {
+		close(fd);
+		return Refused("bound container size does not match request");
+	}
+	container->assign(size, 0);
+	Sha256 hash;
+	constexpr std::size_t kBlock = 128u << 10;
+	for (std::size_t offset = 0; offset < size;) {
+		if (clock.NowMs() >= deadline) {
+			close(fd);
+			return {ErrorCode::io_failed, "Neo Geo launch: bound container read timed out", "request"};
+		}
+		const auto read_count = pread(fd, container->data() + offset, std::min<std::size_t>(kBlock, size - offset), offset);
+		if (read_count < 0 && errno == EINTR) continue;
+		if (read_count <= 0) {
+			close(fd);
+			return Refused("bound container read failed");
+		}
+		hash.Update(container->data() + offset, read_count);
+		offset += read_count;
+	}
+	close(fd);
+	if (Sha256Hex(hash.Final()) != digest)
+		return {ErrorCode::invalid_request, "Neo Geo launch: library cartridge digest changed", "media_data"};
+	return {};
 }
 
 } } // namespace mister::native

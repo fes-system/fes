@@ -729,6 +729,33 @@ void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
 	assert(!refused.ok() && refused.message.find("64 MiB") != std::string::npos);
 }
 
+// A bound container is read whole from the staged file, past the stream
+// snapshot's 32 MiB, and must still be the library media it names.
+void TestABoundNeoGeoContainerIsReadWholeAndChecked()
+{
+	char name[] = "/tmp/neogeo-bound-XXXXXX";
+	const int fd = mkstemp(name);
+	assert(fd >= 0);
+	std::vector<std::uint8_t> bytes((33u << 20) + 7);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 31 + (i >> 13));
+	assert(write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+	close(fd);
+	Sha256 hash;
+	hash.Update(bytes.data(), bytes.size());
+	const std::string digest = Sha256Hex(hash.Final());
+	FixedClock clock;
+	std::vector<std::uint8_t> container;
+	assert(MisterNeoGeoReadBound(name, bytes.size(), digest, clock, 2, &container).ok());
+	assert(container == bytes);
+	std::string other = digest;
+	other[0] = other[0] == '0' ? '1' : '0';
+	assert(MisterNeoGeoReadBound(name, bytes.size(), other, clock, 2, &container).phase == "media_data");
+	assert(!MisterNeoGeoReadBound(name, bytes.size() - 1, digest, clock, 2, &container).ok());
+	assert(!MisterNeoGeoReadBound(name, bytes.size(), digest, clock, 1, &container).ok());
+	assert(!MisterNeoGeoReadBound(name, kMisterNeoGeoMaximumBytes + 1, digest, clock, 2, &container).ok());
+	unlink(name);
+}
+
 void TestTheNeoGeoReordersAreMains()
 {
 	MisterNeoGeoSection fix{8, MisterNeoGeoKind::fix, 0, 128, 128, 0};
@@ -883,6 +910,7 @@ int main()
 	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();
+	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
