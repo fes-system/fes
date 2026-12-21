@@ -4336,7 +4336,7 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
  *result={};
 #if defined(__linux__)
  if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
-  return {ErrorCode::unsupported_target,"idle DE25 MENU display unavailable","capture"};
+  return {ErrorCode::unsupported_target,"DE25 MENU display unavailable","capture"};
  if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
   return {ErrorCode::busy,"DE25 MENU has no displayed frame","capture"};
  if(menu_status_.displayed_sequence==0) {

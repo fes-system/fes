@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -93,20 +94,7 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
             count = len(raw) // 3
             width = 1920 if count >= 1920 * 1080 else 1280
             height = count // width
-            bright = 0
-            total = 0
-            digest = hashlib.sha256()
-            for y in range(height // 4, 3 * height // 4, 4):
-                for x in range(width // 4, 3 * width // 4, 4):
-                    offset = (y * width + x) * 3
-                    pixel = raw[offset:offset + 3]
-                    digest.update(pixel)
-                    bright += sum(pixel) / 3 > 40
-                    total += 1
-            value = {'path': str(path), 'size': path.stat().st_size, 'width': width,
-                     'height': height, 'center_sha': digest.hexdigest()[:16],
-                     'bright_fraction': round(bright / max(1, total), 4)}
-            return value
+            return summarize_frame(path, raw, width, height)
         return None
 
     if not settle_visible:
@@ -130,8 +118,47 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
     return value
 
 
+def summarize_frame(path, raw, width, height):
+    if width <= 0 or height <= 0 or len(raw) != width * height * 3:
+        return None
+    bright = 0
+    total = 0
+    digest = hashlib.sha256()
+    for y in range(height // 4, 3 * height // 4, 4):
+        for x in range(width // 4, 3 * width // 4, 4):
+            offset = (y * width + x) * 3
+            pixel = raw[offset:offset + 3]
+            digest.update(pixel)
+            bright += sum(pixel) / 3 > 40
+            total += 1
+    return {'path': str(path), 'size': path.stat().st_size, 'width': width,
+            'height': height, 'center_sha': digest.hexdigest()[:16],
+            'bright_fraction': round(bright / max(1, total), 4)}
+
+
+def runtime_frame(name):
+    """Capture the MENU-owned scanout slot through the runtime frame API."""
+    path = FRAMES / f'{name}.png'
+    req = urllib.request.Request(API + '/api/v1/session/frame?source=display&format=png')
+    try:
+        with OPENER.open(req, timeout=5) as response:
+            png = response.read()
+    except (OSError, TimeoutError, urllib.error.URLError):
+        return None
+    if len(png) < 24 or png[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    width, height = struct.unpack('>II', png[16:24])
+    if width <= 0 or height <= 0 or width > 1280 or height > 720:
+        return None
+    path.write_bytes(png)
+    raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path),
+                          '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                         stdin=subprocess.DEVNULL, capture_output=True).stdout
+    return summarize_frame(path, raw, width, height)
+
+
 def is_safe_black(value):
-    return bool(value) and value.get('width') == 1920 and value.get('height') == 1080 and value.get('bright_fraction') == 0
+    return bool(value) and value.get('width') == 1280 and value.get('height') == 720 and value.get('bright_fraction') == 0
 
 
 def _executable(path):
@@ -343,7 +370,7 @@ def run():
         active = status == 200 and session.get('state') == 'active' and session.get('execution') == 'fpga_development' and core.get('package_id') == package_id
         record('exact_menu_active', active, json.dumps({'state': session.get('state'), 'execution': session.get('execution'), 'package_id': core.get('package_id')}))
         def capture_loaded():
-            return frame('10-menu-loaded', attempts=1, capture_timeout=2, settle_visible=False)
+            return runtime_frame('10-menu-loaded')
 
         settle = wait_for_safe_black(capture_loaded, time.monotonic, time.sleep, timeout=10.0, interval=0.25)
         active_frame = settle['frame']

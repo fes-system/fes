@@ -1621,6 +1621,19 @@ public:
                 if (cpu_hdmi_active_) {
                     const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
                     if (!err.ok()) return err;
+                } else if (status_.active_package.descriptor.core.id == "fes.menu" &&
+                    status_.menu_display.available) {
+                    if (source == FrameCaptureSource::raw)
+                        return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
+                    WaitForMenuFrame(lock);
+                    if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
+                        status_.state != State::running_development ||
+                        status_.active_package.descriptor.core.id != "fes.menu" ||
+                        !status_.menu_display.available)
+                        return Busy("MENU display changed during frame capture");
+                    busy_ = true;
+                    menu_frame_busy_ = true;
+                    use_menu = true;
                 } else if (status_.active_package.descriptor.core.id == "fes.dreamcast") {
                     if (source == FrameCaptureSource::display)
                         return {ErrorCode::unsupported_target, "Dreamcast without CPU HDMI exposes raw field capture only", "capture"};

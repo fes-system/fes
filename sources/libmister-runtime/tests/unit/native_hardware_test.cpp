@@ -7224,7 +7224,7 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  if(!started.ok())fprintf(stderr,"DE25 allocated MENU startup: %s (%s)\n",started.message.c_str(),started.phase.c_str());
  assert(started.ok());
  CapturedFrame safe_black;
- assert(hardware.CaptureMenuFrame(&safe_black).ok());
+ assert(runtime.CaptureFrame(FrameCaptureSource::display,&safe_black).ok());
  assert(safe_black.source=="menu"&&safe_black.capture_format=="bgrx8888"&&
   safe_black.width==1280&&safe_black.height==720&&safe_black.stride==1280u*3u&&
   safe_black.sequence==0&&safe_black.rgb24.size()==1280u*720u*3u&&
@@ -7254,6 +7254,17 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1,
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1}));
  assert(base.fpga.hps_ddr_calls==0&&base.i2c.write_calls==0&&base.input.open_calls==0);
+ assert(runtime.LoadCore(menu.path,menu_package.package_id).ok());
+ CapturedFrame active_menu_safe_black;
+ const Error active_capture=runtime.CaptureFrame(FrameCaptureSource::display,&active_menu_safe_black);
+ if(!active_capture.ok())fprintf(stderr,"DE25 active MENU capture: %s (%s)\n",active_capture.message.c_str(),active_capture.phase.c_str());
+ assert(active_capture.ok());
+ assert(active_menu_safe_black.source=="menu"&&active_menu_safe_black.capture_format=="bgrx8888"&&
+  active_menu_safe_black.width==1280&&active_menu_safe_black.height==720&&
+  active_menu_safe_black.stride==1280u*3u&&active_menu_safe_black.sequence==0&&
+  active_menu_safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(active_menu_safe_black.rgb24.begin(),active_menu_safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
+ assert(runtime.Stop().ok());
  if(clean_shutdown) {
   // No release while a computer owns the context. A normal Stop returns to
   // MENU; the final shutdown must prove drain and OWNER_IDLE before release.
