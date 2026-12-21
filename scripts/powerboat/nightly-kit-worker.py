@@ -118,6 +118,9 @@ def de25_try_kits(needs_video):
     return kits
 
 
+DE25_NETWORK_VIDEO_CORES = frozenset({"fes.pc386", "fes.pcp5"})
+
+
 def cell_video_mode(req):
     if req["board"] != "de25-nano":
         return "none"
@@ -127,7 +130,11 @@ def cell_video_mode(req):
     if video == "network":
         return "network"
     core = req.get("core", "")
-    # fes.menu/fes.ramtest check physical scanout; pc386/pcp5 use native capture in network mode.
+    # pc386/pcp5 check native capture over the network, so any free DE25 kit
+    # can run them; only the HDMI capture kit can run an HDMI cell.
+    if core in DE25_NETWORK_VIDEO_CORES:
+        return "network"
+    # fes.menu/fes.ramtest check physical scanout.
     if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest"):
         return "network"
     return "hdmi"

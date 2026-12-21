@@ -867,6 +867,23 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
+    def test_de25_pc386_and_pcp5_default_to_network_video(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FES_DE25_NETWORK_VIDEO", None)
+            for core in ("fes.pc386", "fes.pcp5"):
+                self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": False}}), "none")
+            self.assertEqual(worker.cell_video_mode({"board": "de10-nano", "core": "fes.pc386", "hil": {"video": True}}), "none")
+        pcp5 = nq.recipes.recipe_for("fes.pcp5", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcp5)["kits"], core=pcp5.core_id)
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
 
 if __name__ == "__main__":
     unittest.main()
