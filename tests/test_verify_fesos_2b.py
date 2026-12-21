@@ -556,6 +556,140 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             srv2.server_close()
             thread2.join(timeout=2)
 
+    def test_select_kit_profile_from_dynamic_baseline(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = Path(tmp)
+            baseline = bdir / "current-restore-de25-TRWU8K04.json"
+            baseline.write_text(json.dumps({
+                "kit_id": "de25-k04",
+                "serial": "TRWU8K04",
+                "target_id": "44444444-5555-6666-7777-888888888888",
+                "linux_ip": "192.168.10.204",
+                "mac": "02:aa:bb:cc:dd:04",
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"DE25_BASELINES_DIR": str(bdir)}, clear=False):
+                os.environ.pop("DE25_RESTORE_BASELINE", None)
+                prof = v2b.select_kit_profile("TRWU8K04")
+            self.assertEqual(prof["serial"], "TRWU8K04")
+            self.assertEqual(prof["alias"], "K04")
+            self.assertEqual(prof["kit_id"], "de25-k04")
+            self.assertEqual(prof["linux_ip"], "192.168.10.204")
+            self.assertEqual(prof["mac"], "02:aa:bb:cc:dd:04")
+            self.assertEqual(prof["record"], baseline)
+            with mock.patch.dict(os.environ, {"DE25_BASELINES_DIR": str(bdir)}, clear=False):
+                with self.assertRaises(ValueError):
+                    v2b.select_kit_profile("TRWU9999")
+
+    def test_audio_mode_auto_and_network_stream(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            art = tmp_path / "u-boot.itb"
+            fcore = tmp_path / "core.fcore"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"fcore")
+            cbl = v2b.Runner(tmp_path / "run-cbl", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+            try:
+                self.assertEqual(cbl._effective_audio_mode(), "network")
+            finally:
+                cbl.logf.close()
+            j8g_net = v2b.Runner(tmp_path / "run-j8g", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"), audio_mode="network")
+            try:
+                self.assertEqual(j8g_net._effective_audio_mode(), "network")
+            finally:
+                j8g_net.logf.close()
+            with mock.patch.dict(os.environ, {"DE25_VIDEO_MODE": "network"}):
+                j8g_env = v2b.Runner(tmp_path / "run-env", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"), audio_mode="auto")
+                try:
+                    self.assertEqual(j8g_env._effective_audio_mode(), "network")
+                finally:
+                    j8g_env.logf.close()
+
+        # Verify exercise_fesos_http uses NetworkAudioRecorder when audio_mode="network".
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
+        orig_get = srv.RequestHandlerClass.do_GET
+        audio_state = {"calls": 0}
+
+        def do_get_with_audio(handler):
+            if handler.path.startswith("/v1/audio/stream?format=wav"):
+                if handler.headers.get("Authorization") != f"Bearer {token}":
+                    handler.send_response(401)
+                    handler.end_headers()
+                    return
+                audio_state["calls"] += 1
+                is_active = audio_state["calls"] == 1
+                wav_header = struct.pack(
+                    "<4sI4s4sIHHIIHH4sI",
+                    b"RIFF", 0xFFFFFFFF, b"WAVE",
+                    b"fmt ", 16, 1, 2, 48000, 48000 * 4, 4, 16,
+                    b"data", 0xFFFFFFFF,
+                )
+                handler.send_response(200)
+                handler.send_header("Content-Type", "audio/wav")
+                handler.send_header("X-FES-Audio-Source", "fpga_fifo" if is_active else "silence")
+                handler.end_headers()
+                samples = _tone_samples(440.0, 8000.0, 0.1) if is_active else [0] * 4800
+                chunk = bytearray()
+                for s in samples:
+                    chunk.extend(struct.pack("<hh", s, s))
+                chunk_bytes = bytes(chunk)
+                try:
+                    handler.wfile.write(wav_header)
+                    handler.wfile.flush()
+                    import time as _time
+                    for _ in range(50):
+                        handler.wfile.write(chunk_bytes)
+                        handler.wfile.flush()
+                        _time.sleep(0.02)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                return
+            orig_get(handler)
+
+        srv.RequestHandlerClass.do_GET = do_get_with_audio
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(
+                    tmp_path / "run-net",
+                    art,
+                    fcore,
+                    profile=v2b.select_kit_profile("TRWU8CBL"),
+                    audio_min_rms=500.0,
+                    audio_tone_hz=440.0,
+                    audio_tolerance=0.05,
+                    audio_duration_s=0.6,
+                    audio_mode="network",
+                )
+                try:
+                    res = runner.exercise_fesos_http(
+                        f"http://127.0.0.1:{srv.server_port}",
+                        token,
+                        b"fcore",
+                        pkg_id,
+                        audio_fcore_bytes=b"fake-audio-core",
+                    )
+                    ha = res["checks"]["hdmi_audio"]
+                    self.assertEqual(ha["audio_mode"], "network")
+                    self.assertEqual(ha["active_source"], "fpga_fifo")
+                    self.assertEqual(ha["idle_source"], "silence")
+                    self.assertGreaterEqual(ha["active"]["held_windows"], 5)
+                    self.assertEqual(ha["idle"]["peak_rms"], 0.0)
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

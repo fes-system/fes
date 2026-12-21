@@ -259,7 +259,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
             for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
                 (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
             with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}, clear=True):
-                self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+                self.assertEqual(worker.de25_try_kits(False), ["CBL", "NEW", "D25"])
                 self.assertEqual(worker.de25_try_kits(True), ["D25"])
 
     def test_free_on_first_check_runs_once_without_sleep_and_logs_to_stderr(self):
@@ -867,13 +867,22 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
-    def test_de25_pc386_and_pcp5_default_to_network_video(self):
+        # Also verify explicit hdmi / env opt-out and dynamic 3rd kit discovery.
+        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "0"}):
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "network"}}), "network")
+
+    def test_de25_cpu_hdmi_cores_default_to_network_video(self):
         from unittest import mock
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FES_DE25_NETWORK_VIDEO", None)
-            for core in ("fes.pc386", "fes.pcp5"):
+            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos", "fes.spectrum", "fes.atari-st"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            for core in ("fes.menu", "fes.ramtest"):
+                self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": False}}), "none")
             self.assertEqual(worker.cell_video_mode({"board": "de10-nano", "core": "fes.pc386", "hil": {"video": True}}), "none")
         pcp5 = nq.recipes.recipe_for("fes.pcp5", board="de25-nano")
@@ -882,6 +891,21 @@ class NightlyKitWorkerTest(unittest.TestCase):
         raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
+    def test_de25_dynamic_third_kit_runs_network_video(self):
+        from unittest import mock
+        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        (self.kit_status / "de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
+        (self.kit_status / "de25-TRWU8CBL-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
+        (self.kit_status / "de25-TRWU8K03-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-k03\n")
+        with mock.patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.kit_status)}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8K03")
+        self.assertEqual(self.driver_calls, ["K03"])
+        self.assertEqual(self.driver_envs[0]["C_KIT"], "K03")
         self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
 
 

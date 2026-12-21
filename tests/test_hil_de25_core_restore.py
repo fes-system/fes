@@ -1454,6 +1454,45 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assertIn("DE25_POOL_HELD serial mismatch", result.stdout)
         self.assertEqual(verdict, "NOTSTARTED\n")
 
+    def test_network_video_default_and_conformance_audio_url(self) -> None:
+        source = DRIVER.read_text()
+        self.assertIn('cf_cmd.extend(["--audio-url", ORIGIN + "/api/v1/session/audio/stream?format=wav"])', source)
+        branch = source[source.index('  else\n    EFFECTIVE_VIDEO_MODE='):source.index('    if [ "$USE_NETWORK_VIDEO" = 1 ]; then')]
+        self.assertIn("network|auto|\"\")\n        USE_NETWORK_VIDEO=1", branch)
+        self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
+        self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
+
+    def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index('case "$KIT" in')
+        end = source.index('\nSTATUS=$KS/de25-$SERIAL-STATUS.md', start)
+        kit_case = source[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = Path(tmp)
+            baseline = bdir / "current-restore-de25-TRWU8K03.json"
+            baseline.write_text(json.dumps({
+                "kit_id": "de25-k03",
+                "serial": "TRWU8K03",
+                "target_id": "11111111-2222-3333-4444-555555555555",
+                "address": "http://192.168.10.203:8182",
+                "mac": "02:AA:BB:CC:DD:03",
+            }))
+            script = (
+                f'KIT=K03\n{kit_case}\n'
+                'printf "%s|%s|%s|%s|%s|%s|%s\\n" "$KIT_ID" "$SERIAL" "$TARGET_ID" "$ADDR" "$MAC" "$API_PORT" "$BASE"\n'
+            )
+            env = {**os.environ, "DE25_BASELINES_DIR": str(bdir)}
+            res = subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            fields = res.stdout.strip().split("|")
+            self.assertEqual(fields[:5], ["de25-k03", "TRWU8K03", "11111111-2222-3333-4444-555555555555", "192.168.10.203", "02:aa:bb:cc:dd:03"])
+            self.assertTrue(19900 <= int(fields[5]) < 20400)
+            self.assertEqual(fields[6], str(baseline))
+
+            bad = subprocess.run(["bash", "-euo", "pipefail", "-c", f'KIT=B\n{kit_case}\n'], env=env, capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("DE25 runner refuses kit B", bad.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

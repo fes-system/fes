@@ -20,7 +20,9 @@ import termios
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zlib
 import wave
 
 REPO = Path(__file__).resolve().parents[2]
@@ -82,9 +84,44 @@ def sha_bytes(data: bytes) -> str:
 def select_kit_profile(serial: str | None = None) -> dict:
     chosen = (serial or os.environ.get("DE25_SERIAL") or "TRWU8J8G").strip()
     prof = KIT_PROFILES.get(chosen)
-    if prof is None:
+    if prof is not None:
+        return dict(prof)
+    if not re.fullmatch(r"[A-Za-z0-9]{4,32}", chosen) or chosen in ("A", "B"):
         raise ValueError(f"unsupported DE25 serial {chosen!r}; expected one of {sorted(KIT_PROFILES)}")
-    return dict(prof)
+    explicit = os.environ.get("DE25_RESTORE_BASELINE", "").strip()
+    bdir = Path(os.environ.get("DE25_BASELINES_DIR") or "/home/deano/fes-hil/baselines")
+    candidate = Path(explicit) if explicit else (bdir / f"current-restore-de25-{chosen}.json")
+    if not candidate.is_file():
+        raise ValueError(
+            f"unsupported DE25 serial {chosen!r}; expected one of {sorted(KIT_PROFILES)} or baseline {candidate}"
+        )
+    data = json.loads(candidate.read_text(encoding="utf-8"))
+    if data.get("serial") != chosen:
+        raise ValueError(f"baseline {candidate} serial {data.get('serial')!r} does not match {chosen!r}")
+    kit_id = str(data.get("kit_id") or "").strip()
+    target_id = str(data.get("target_id") or "").strip()
+    mac = str(data.get("mac") or os.environ.get("DE25_MAC") or "").strip().lower()
+    raw_addr = str(data.get("linux_ip") or data.get("address") or data.get("ip") or os.environ.get("DE25_ADDR") or "").strip()
+    if "://" in raw_addr:
+        linux_ip = urllib.parse.urlparse(raw_addr).hostname or ""
+    else:
+        linux_ip = raw_addr.split(":", 1)[0]
+    if not (kit_id and target_id and linux_ip and re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac)):
+        raise ValueError(f"baseline {candidate} missing required DE25 kit identity fields")
+    short = chosen[-3:].upper()
+    host_port = int(data.get("host_port") or (19900 + zlib.crc32(chosen.encode()) % 500))
+    return {
+        "serial": chosen,
+        "kit": short,
+        "kit_id": kit_id,
+        "alias": short,
+        "mac": mac,
+        "linux_ip": linux_ip,
+        "target_id": target_id,
+        "record": candidate,
+        "uart_dev": str(data.get("uart_dev") or f"/dev/serial/by-id/usb-TERASIC_DE25-Nano_{chosen}-if02-port0"),
+        "host_port": host_port,
+    }
 
 
 def resolve_host_bin(explicit: str | None = None, current_json: Path = DEFAULT_CURRENT_JSON) -> Path:
@@ -171,6 +208,26 @@ def _default_audio_recorder_cls():
     from pcxt_game_audio_capture import AudioRecorder
 
     return AudioRecorder
+
+
+def _default_network_audio_recorder_cls():
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from de25_conformance import NetworkAudioRecorder
+
+    return NetworkAudioRecorder
+
+
+def _serial_capture_capable(profile: dict) -> bool:
+    powerboat_dir = str(Path(__file__).resolve().parent)
+    if powerboat_dir not in sys.path:
+        sys.path.insert(0, powerboat_dir)
+    import de25_pool
+
+    return de25_pool._capture_capable_for(
+        profile["serial"], profile.get("alias") or profile.get("kit", ""), profile["kit_id"]
+    )
 
 
 def _channel_stats(chunk: list[int], rate: int, window: int) -> tuple[float, float | None]:
@@ -336,8 +393,11 @@ class Runner:
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
         audio_duration_s: float = 3.0,
+        audio_mode: str = "auto",
         audio_recorder_cls=None,
     ) -> None:
+        if audio_mode not in ("auto", "hdmi", "network"):
+            raise ValueError(f"invalid audio_mode {audio_mode!r}; expected auto, hdmi, or network")
         self.D = run_dir
         self.artifact = artifact
         self.fcore = fcore
@@ -352,6 +412,7 @@ class Runner:
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
         self.audio_duration_s = audio_duration_s
+        self.audio_mode = audio_mode
         self.audio_recorder_cls = audio_recorder_cls
         self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
@@ -413,6 +474,15 @@ class Runner:
             score=score,
         )
         (self.D / "verdict.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    def _effective_audio_mode(self) -> str:
+        if self.audio_mode in ("hdmi", "network"):
+            return self.audio_mode
+        if os.environ.get("DE25_VIDEO_MODE") == "network":
+            return "network"
+        if not _serial_capture_capable(self.profile):
+            return "network"
+        return "hdmi"
 
     def kssh_text(self, cmd: str, timeout: int = 60, tries: int = 3) -> str:
         last: Exception | None = None
@@ -1001,8 +1071,19 @@ class Runner:
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
         if audio_fcore_bytes is not None:
-            recorder_cls = self.audio_recorder_cls or _default_audio_recorder_cls()
+            effective_audio_mode = self._effective_audio_mode()
             kit_alias = self.profile["alias"]
+            use_network_audio = self.audio_recorder_cls is None and effective_audio_mode == "network"
+            audio_url = f"{base_url}/v1/audio/stream?format=wav"
+            auth_headers = {"Authorization": f"Bearer {tok}"}
+
+            def _make_recorder(evidence_dir: Path):
+                if self.audio_recorder_cls is not None:
+                    return self.audio_recorder_cls(evidence_dir, kit_alias)
+                if use_network_audio:
+                    net_cls = _default_network_audio_recorder_cls()
+                    return net_cls(evidence_dir, audio_url, headers=auth_headers)
+                return _default_audio_recorder_cls()(evidence_dir, kit_alias)
 
             st_al, _, raw_al = self.http_req(
                 base_url,
@@ -1017,9 +1098,10 @@ class Runner:
             al_st = json.loads(raw_al)
             assert al_st.get("state") == "active", f"audio core did not become active: {al_st}"
 
+            skip_windows = 0 if use_network_audio else 1
             active_dir = self.D / "audio-active"
             active_dir.mkdir(parents=True, exist_ok=True)
-            active_rec = recorder_cls(active_dir, kit_alias)
+            active_rec = _make_recorder(active_dir)
             active_started = False
             try:
                 active_rec.start()
@@ -1035,8 +1117,9 @@ class Runner:
                 min_rms=self.audio_min_rms,
                 tone_hz=self.audio_tone_hz,
                 tolerance=self.audio_tolerance,
+                skip_first_windows=skip_windows,
             )
-            assert active_ok, f"active HDMI core audio check failed: {active_info}"
+            assert active_ok, f"active {effective_audio_mode} core audio check failed: {active_info}"
 
             st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
             assert st_as == 200, f"audio core POST /v1/stop status={st_as} body={raw_as[:300]!r}"
@@ -1045,7 +1128,7 @@ class Runner:
 
             idle_dir = self.D / "audio-idle"
             idle_dir.mkdir(parents=True, exist_ok=True)
-            idle_rec = recorder_cls(idle_dir, kit_alias)
+            idle_rec = _make_recorder(idle_dir)
             idle_started = False
             try:
                 idle_rec.start()
@@ -1057,15 +1140,20 @@ class Runner:
             finally:
                 if idle_started:
                     idle_rec.stop()
-            idle_ok, idle_info = evaluate_hdmi_silence_wav(idle_rec.path)
-            assert idle_ok, f"post-stop HDMI silence check failed: {idle_info}"
+            idle_ok, idle_info = evaluate_hdmi_silence_wav(idle_rec.path, skip_first_windows=skip_windows)
+            assert idle_ok, f"post-stop {effective_audio_mode} silence check failed: {idle_info}"
 
-            res["checks"]["hdmi_audio"] = {
+            audio_report = {
                 "kit_alias": kit_alias,
+                "audio_mode": effective_audio_mode,
                 "active": active_info,
                 "idle": idle_info,
             }
-            self.log(f"HDMI core audio check PASS active={active_info} idle={idle_info}")
+            if use_network_audio:
+                audio_report["active_source"] = getattr(active_rec, "source", "")
+                audio_report["idle_source"] = getattr(idle_rec, "source", "")
+            res["checks"]["hdmi_audio"] = audio_report
+            self.log(f"{effective_audio_mode} core audio check PASS active={active_info} idle={idle_info}")
 
         st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
         assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
@@ -1381,6 +1469,7 @@ def main() -> int:
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
     ap.add_argument("--audio-duration-s", type=float, default=3.0)
+    ap.add_argument("--audio-mode", choices=("auto", "hdmi", "network"), default="auto")
     args = ap.parse_args()
 
     profile = select_kit_profile(args.serial or None)
@@ -1397,6 +1486,7 @@ def main() -> int:
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,
         audio_duration_s=args.audio_duration_s,
+        audio_mode=args.audio_mode,
     )
     try:
         return runner.run()
