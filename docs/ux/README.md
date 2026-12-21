@@ -439,8 +439,11 @@ restart, BASIC continuity and two-client cases still need their own evidence.
 
 - **The workbench is restyled, not rebuilt.** `example.hardware` keeps its
   host-owned setup, guarded saves, live tape, Stop and session-display
-  behaviour. Only its layout and styling change, in the Lounge palette with
-  accent-outline focus.
+  behaviour. Only its layout and styling change. Since 2026-12 it uses the
+  retro look of the system view (integer-scaled 512×300 grid, theme tokens,
+  pixel/terminal faces, bevels, the highlight focus frame and ▶) and draws
+  its own FES header and A/B footer; captures in
+  [references/workshop](references/workshop/).
 - **Three states together.** The setup column reads "Running: …", "Next start:
   …" and, while an unsaved card is inspected, "Previewing: … (not saved)".
   "Restart needed" says what to do. Without a session reading, Running is
@@ -457,8 +460,8 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   to play, Next setup and Set up ZX81. The host cassette label is a wide row
   above those controls. A starter uses its display name; an import uses its
   recorded filename, with the digest label as a fallback (#801). A label that
-  does not fit keeps its start and its end. Setup tools hold Import expansion,
-  Refresh, More cards and Library.
+  does not fit keeps its start and its end. Shelf tools (More cards, Refresh,
+  Import expansion) sit on the shelf heading.
   Control IDs and guards are unchanged.
 - **Not yet.** "Games for this machine" needs its own focus and launch design.
   On the reviewed paired-kit path, Hardware reads work but the host-owned

@@ -202,6 +202,9 @@ func roomFooterStatus(snap Snapshot) string {
 	if snap.Session.KeyboardUnavailable {
 		return kitLocalKeyboardUnavailableStatus
 	}
+	if notice := strings.TrimSpace(snap.Room.Notice); notice != "" {
+		return notice
+	}
 	if snap.Room.NoPanel && strings.TrimSpace(snap.Status) == setupBlockedStatus {
 		return setupBlockedStatus
 	}
