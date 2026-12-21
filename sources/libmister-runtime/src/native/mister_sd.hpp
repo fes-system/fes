@@ -1,0 +1,52 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "native/linux/spi.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace mister { namespace native {
+
+// hps_io's SD slots over user I/O, as Main_MiSTer's user_io_poll serves them.
+
+// What the host keeps behind a core's SD slots.
+class MisterSdBackend {
+public:
+	virtual ~MisterSdBackend() {}
+	// The bytes of one block on this slot; core_block is what hps_io reports.
+	virtual std::size_t BlockBytes(unsigned slot, std::size_t core_block) const { (void)slot; return core_block; }
+	// Fills data, which arrives zeroed. A slot with nothing mounted leaves it
+	// so: the core still gets its block, or it waits forever.
+	virtual void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) = 0;
+	virtual Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) = 0;
+};
+
+// Announces an image on a slot: its size, then the mount itself.
+Error MisterSdMount(Spi&, unsigned slot, std::uint64_t size, bool read_only, std::uint64_t deadline);
+// Serves the request the core has pending, if any. A WIDE core's words carry
+// two bytes, low byte first.
+Error MisterSdServe(Spi&, bool wide, MisterSdBackend&, bool* served, std::uint64_t deadline);
+// The words of a byte run as hps_io takes them.
+std::vector<std::uint16_t> MisterIoWords(const std::uint8_t*, std::size_t, bool wide);
+
+// A cartridge's battery RAM: the image Main_MiSTer keeps as the game's .sav
+// on slot 0. A new game starts with an empty image, which the core's first
+// save makes as long as the cartridge needs.
+constexpr std::size_t kMisterSaveMaximumBytes = 1u << 20;
+class MisterSaveImage final : public MisterSdBackend {
+public:
+	explicit MisterSaveImage(std::vector<std::uint8_t> image) : image_(std::move(image)) {}
+	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
+	const std::vector<std::uint8_t>& image() const { return image_; }
+	// The writes the core has made to the image.
+	std::size_t writes() const { return writes_; }
+private:
+	std::vector<std::uint8_t> image_;
+	std::size_t writes_ = 0;
+};
+
+} } // namespace mister::native
