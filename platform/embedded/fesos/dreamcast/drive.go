@@ -34,6 +34,7 @@ type Drive struct {
 // Progress is a copy of the drive worker's state. Status is the mailbox
 // word sampled at poll entry. Consumed counts acknowledged 32-bit DMA
 // words, and Transactions counts completed task-file and G2 requests.
+// Issued marks a DMA offer awaiting confirmation on the next poll.
 // FAD and Remaining retain the last sector cursor after an error.
 type Progress struct {
 	Polls, Transactions, ReadFailures uint64

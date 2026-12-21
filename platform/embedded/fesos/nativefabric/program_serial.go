@@ -289,8 +289,9 @@ func (p *ProgramSerialPlatform) dreamcastTap(ctx context.Context, session Progra
 	if err != nil {
 		return err
 	}
-	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d polls=%d transactions=%d dma=%d status=%x last=%x phase=%d command=%x packet=%x fad=%d remaining=%d bytes=%d issued=%t task=%x sense=%x asc=%x errors=%d batch_us=%d gap_us=%d source=%d presented=%d\n",
-		session.Generation(), mask, drive.Polls, drive.Transactions, drive.Consumed, drive.Status, drive.LastAddress, drive.Phase, drive.Command, drive.Packet, drive.FAD, drive.Remaining, drive.DataBytes, drive.Issued, drive.TaskStatus, drive.Sense, drive.ASC, drive.ReadFailures, drive.maxBatch.Microseconds(), drive.maxGap.Microseconds(), source, presented)))
+	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d polls=%d transactions=%d dma=%d status=%x last=%x phase=%d command=%x packet=%x fad=%d remaining=%d bytes=%d issued=%t task=%x sense=%x asc=%x errors=%d batch_us=%d gap_us=%d batches=%d expired=%d work_us=%d between_us=%d yield_us=%d reads=%d read_us=%d source=%d presented=%d\n",
+		session.Generation(), mask, drive.Polls, drive.Transactions, drive.Consumed, drive.Status, drive.LastAddress, drive.Phase, drive.Command, drive.Packet, drive.FAD, drive.Remaining, drive.DataBytes, drive.Issued, drive.TaskStatus, drive.Sense, drive.ASC, drive.ReadFailures, drive.maxBatch.Microseconds(), drive.maxGap.Microseconds(),
+		drive.batches, drive.expired, drive.work.Microseconds(), drive.between.Microseconds(), drive.yield.Microseconds(), drive.storage.reads, drive.storage.elapsed.Microseconds(), source, presented)))
 }
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {

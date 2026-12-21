@@ -47,7 +47,12 @@ Start, A, B, X and Y. Keys `6 7 8 9` map to up, down, left and right.
 It also reports the last completed drive batch and CPU HDMI counters.
 Compare `polls`, `transactions`, `dma` (consumed 32-bit words), `fad`
 (disc frame address), `errors` (failed sector reads), `source` and
-`presented` across taps. The displayed scene may stay the same even if
+`presented` across taps. During a sustained read, each batch handles up
+to 4,096 polls and yields at the first poll boundary after 8 ms.
+`work_us` includes track reads (`reads` and `read_us`). `between_us`
+includes time yielded to other workers (`yield_us`) and the cost of
+acquiring and checking the aperture. These counters accumulate across
+batches. The displayed scene may stay the same even if
 the presenter is running. Verify guest response on the display.
 Use Tenfoot Stop or serial `s` to
 join the drive worker, neutralize input, confirm the guest is held and

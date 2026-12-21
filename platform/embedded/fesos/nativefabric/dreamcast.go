@@ -306,65 +306,82 @@ func (d *dreamcastSession) start(ctx context.Context, drive *dreamcast.Drive) er
 // uses the last completed batch and never makes a second drive request.
 type dreamcastProgress struct {
 	dreamcast.Progress
-	maxBatch, maxGap time.Duration
+	maxBatch, maxGap     time.Duration
+	batches, expired     uint64
+	work, between, yield time.Duration
+	storage              dreamcastStorageStats
 }
 
 func (d *dreamcastSession) serve(ctx context.Context, drive *dreamcast.Drive) error {
 	start := time.Now()
-	next := start
-	end := start
-	for ctx.Err() == nil {
-		var fault error
-		err := d.batch(func(bus computer.IO) error {
-			begin := time.Now()
-			d.progress.maxGap = max(d.progress.maxGap, begin.Sub(end))
-			// Keep an active DMA transfer within one ownership check for
-			// up to two 2 KiB sectors. Yield on idle or after 2 ms even
-			// when the drive has more data. Never replay a word.
-			for i := 0; i < 1024 && ctx.Err() == nil; i++ {
-				now := time.Now()
-				if i != 0 && now.Sub(begin) >= 2*time.Millisecond {
-					break
-				}
-				if !now.Before(next) {
-					if d.tapPad != 0 && !now.Before(d.releaseAt) {
-						if err := bus.Write32(dcPad, d.physicalPad); err != nil {
-							return err
-						}
-						d.tapPad = 0
-					}
-					if err := bus.Write32(dcCursor, dcStatus); err != nil {
+	next, end := start, start
+	var fault error
+	var yielded time.Duration
+
+	// Use a single callback for the entire session. Each batch still opens
+	// and verifies its own mapping and bridge ownership at both ends.
+	poll := func(bus computer.IO) error {
+		begin := time.Now()
+		p := &d.progress
+		gap := begin.Sub(end)
+		p.maxGap = max(p.maxGap, gap)
+		p.between += gap
+		p.yield += yielded
+
+		// During a long read the guest consumes one 32-bit word per
+		// handshake. Keep servicing it for up to eight 2 KiB sectors
+		// or one half of a 60 Hz field. A blocked or idle drive hands
+		// the CPU back much earlier. Check Stop before each new poll.
+		for i := 0; i < 4096 && ctx.Err() == nil; i++ {
+			now := time.Now()
+			if i != 0 && now.Sub(begin) >= 8*time.Millisecond {
+				p.expired++
+				break
+			}
+			if !now.Before(next) {
+				if d.tapPad != 0 && !now.Before(d.releaseAt) {
+					if err := bus.Write32(dcPad, d.physicalPad); err != nil {
 						return err
 					}
-					status, err := bus.Read32(dcBootRead)
-					if err != nil {
-						return err
-					}
-					if status != dcReady|dcRunning {
-						fault = fmt.Errorf("Dreamcast stopped, status %#x", status)
-						break
-					}
-					next = now.Add(5 * time.Millisecond)
+					d.tapPad = 0
 				}
-				if fault = drive.Poll(bus, uint64(now.Sub(start))/5); fault != nil {
+				if err := bus.Write32(dcCursor, dcStatus); err != nil {
+					return err
+				}
+				status, err := bus.Read32(dcBootRead)
+				if err != nil {
+					return err
+				}
+				if status != dcReady|dcRunning {
+					fault = fmt.Errorf("Dreamcast stopped, status %#x", status)
 					break
 				}
-				if i == 127 {
-					p := drive.Progress()
-					if p.Consumed == d.progress.Consumed && p.Transactions == d.progress.Transactions {
-						break
-					}
+				next = now.Add(5 * time.Millisecond)
+			}
+			if fault = drive.Poll(bus, uint64(now.Sub(start))/5); fault != nil {
+				break
+			}
+			if i == 127 {
+				state := drive.Progress()
+				if state.Consumed == p.Consumed && state.Transactions == p.Transactions {
+					break
 				}
 			}
-			end = time.Now()
-			d.progress.maxBatch = max(d.progress.maxBatch, end.Sub(begin))
-			d.progress.Progress = drive.Progress()
-			return nil
-		})
-		if err != nil || fault != nil {
+		}
+		end = time.Now()
+		p.batches++
+		p.maxBatch = max(p.maxBatch, end.Sub(begin))
+		p.work += end.Sub(begin)
+		p.Progress = drive.Progress()
+		return nil
+	}
+	for ctx.Err() == nil {
+		if err := d.batch(poll); err != nil || fault != nil {
 			return errors.Join(err, fault)
 		}
+		before := time.Now()
 		runtime.Gosched()
+		yielded = time.Since(before)
 	}
 	return nil
 }
@@ -402,7 +419,7 @@ func (p *programService) startDreamcast(ctx context.Context, view ProgramService
 	if d == nil || program.disc == nil || !program.hasHPSWindow {
 		return o, errors.New("Dreamcast preflight incomplete")
 	}
-	drive, closeTracks, err := program.disc.open(ctx, p.store)
+	drive, closeTracks, err := program.disc.open(ctx, p.store, &d.progress.storage)
 	if err != nil {
 		return o, err
 	}

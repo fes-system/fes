@@ -76,6 +76,12 @@ func (d *Drive) poll(bus Bus, cycle uint64) error {
 		}
 		d.advance(4)
 		d.consumed, d.issued = n, false
+	} else if status&dmaPending == 0 {
+		// The status read precedes the count read. An accepted word
+		// stays pending until the same edge that increments consumed.
+		// An unchanged count and an empty slot mean that a competing
+		// request blocked the push. Service that request before retrying.
+		d.issued = false
 	}
 	if status&pending != 0 {
 		return d.transaction(bus, cycle)
@@ -86,7 +92,7 @@ func (d *Drive) poll(bus Bus, cycle uint64) error {
 			return err
 		}
 	}
-	if status&dmaPending != 0 || d.phase != dmaRead || d.issued {
+	if status&dmaPending != 0 || d.phase != dmaRead {
 		return nil
 	}
 	if err := bus.Write32(dmaDataReg, binary.LittleEndian.Uint32(d.data)); err != nil {
@@ -95,20 +101,9 @@ func (d *Drive) poll(bus Bus, cycle uint64) error {
 	if err := bus.Write32(dmaPushReg, d.epoch); err != nil {
 		return err
 	}
-	// A new PIO request may have prevented enqueue, or G1 may have
-	// consumed the word already. Both flags must be sampled in order.
-	status, err = bus.Read32(statusReg)
-	if err != nil {
-		return err
-	}
-	d.issued = status&dmaPending != 0
-	if !d.issued {
-		n, err = bus.Read32(consumedReg)
-		if err != nil {
-			return err
-		}
-		d.issued = n != d.consumed
-	}
+	// Resolve the offer at the next poll using its ordered status and
+	// count reads. Never advance on the write acknowledgement alone.
+	d.issued = true
 	return nil
 }
 

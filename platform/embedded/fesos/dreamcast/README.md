@@ -1,7 +1,7 @@
 # Dreamcast GD-ROM service
 
 The native fabric session owns a single drive for the lifetime of the
-Dreamcast core. It supplies tracks checked by FogCast's
+Dreamcast core. It supplies tracks checked by the shared
 [`ParseGDI`](../../../../sources/FogCast/dreamcast/gdi.go), read-only track
 handles and access to the GD-ROM mailbox. The drive reads one sector at a
 time. Track offsets allow several tracks to share a file. With an empty tray
@@ -9,7 +9,10 @@ the BIOS can still read drive status and request the no-medium sense data.
 
 Call `Poll` serially with elapsed time in 200 MHz ticks and offsets relative
 to the mailbox. Each poll services one guest transaction or stages at most
-one 32-bit DMA word. The FPGA's consumed count advances the read position.
+one 32-bit DMA word. The next poll reads status before the consumed
+count. Only a count increment advances the read position. A pending
+word remains in place. If a PIO request preempted the DMA offer the
+drive replies first and retries the same word.
 The FesOS track reader shares a 32 KiB read-ahead buffer across the disc.
 Only sequential reads can trigger read-ahead. If the read-ahead fails,
 the exact requested sector is checked independently. `Progress` takes

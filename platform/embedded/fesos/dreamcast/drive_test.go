@@ -21,14 +21,22 @@ type mailbox struct {
 	status, request, addr, data, reply, ack, irq uint32
 	staged, pushes, consumed                     uint32
 	refuse, fast                                 bool
-	writes                                       int
+	reads, writes                                int
+	consumeAfterStatus                           bool
 	fail                                         uint32
 }
 
 func (m *mailbox) Read32(reg uint32) (uint32, error) {
+	m.reads++
 	switch reg {
 	case 0x04:
-		return m.status, nil
+		status := m.status
+		if m.consumeAfterStatus && status&4 != 0 {
+			m.consumeAfterStatus = false
+			m.status &^= 4
+			m.consumed++
+		}
+		return status, nil
 	case 0x08:
 		return m.request, nil
 	case 0x0c:
@@ -226,6 +234,46 @@ func TestTOCAndPIO(t *testing.T) {
 	m.packet([12]byte{0x30, 0x20, 0, 0xb0, 0x5e, 10: 1})
 	if m.read(0x84) != 0x30 || m.read(0x9c) != 0x41 {
 		t.Fatal("bad raw sync/mode accepted")
+	}
+}
+
+func TestDMAOfferConfirmation(t *testing.T) {
+	m, raw := mounted(t)
+	m.write(0x84, 1)
+	m.packet([12]byte{0x30, 0x24, 0, 0xb0, 0x5e, 10: 1})
+	m.refuse = true
+	reads := m.reads
+	m.poll(1)
+	if m.reads-reads != 2 || !m.drive.Progress().Issued {
+		t.Fatal("expected only the initial status and count reads")
+	}
+	first := m.staged
+	m.refuse = false
+	// A PIO arriving at the push edge has priority. The rejected
+	// offer cannot consume bytes or be retried during its reply.
+	m.read(0x18)
+	if m.pushes != 1 || m.drive.Progress().Issued || m.drive.Progress().DataBytes != 2048 {
+		t.Fatal("rejected offer survived the PIO request")
+	}
+	m.poll(1)
+	if m.pushes != 2 || m.staged != first {
+		t.Fatal("expected the first word again")
+	}
+	m.consumeAfterStatus = true
+	m.poll(1)
+	if m.pushes != 2 || m.drive.Progress().Consumed != 1 || m.drive.Progress().Issued {
+		t.Fatal("word taken between status and count was not confirmed exactly once")
+	}
+	m.fast = true
+	reads = m.reads
+	for i := 1; i <= 32; i++ {
+		m.poll(1)
+		if m.staged != binary.LittleEndian.Uint32(raw[16+i*4:]) || m.drive.Progress().Consumed != uint32(i) {
+			t.Fatalf("word %d lost or repeated", i)
+		}
+	}
+	if m.reads-reads != 2*32 {
+		t.Fatalf("stream used %d reads", m.reads-reads)
 	}
 }
 

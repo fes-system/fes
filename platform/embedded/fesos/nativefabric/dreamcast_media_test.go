@@ -31,7 +31,7 @@ func TestDreamcastDiscWindow(t *testing.T) {
 		for i := range src.data {
 			src.data[i] = byte((i >> 9) ^ i)
 		}
-		w := new(dreamcastReadWindow)
+		w := &dreamcastReadWindow{stats: new(dreamcastStorageStats)}
 		file := &dreamcastTrackReader{source: src, size: int64(end), window: w}
 		p := make([]byte, stride)
 		for off := start; off < end; off += stride {
@@ -39,6 +39,9 @@ func TestDreamcastDiscWindow(t *testing.T) {
 			if n != stride || err != nil || !bytes.Equal(p, src.data[off:off+stride]) {
 				t.Fatalf("stride %d at %d: n=%d err=%v", stride, off, n, err)
 			}
+		}
+		if w.stats.reads != uint64(len(src.reads)) || w.stats.elapsed < 0 {
+			t.Fatalf("unexpected storage accounting %+v for %d reads", w.stats, len(src.reads))
 		}
 		batch := len(w.data) / stride
 		if got, want := len(src.reads), 1+(sectors-1+batch-1)/batch; got != want {

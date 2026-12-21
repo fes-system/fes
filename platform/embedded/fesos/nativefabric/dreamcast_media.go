@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/dreamcast"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -74,10 +75,10 @@ func (p *programService) prepareDreamcast(ctx context.Context, program *selected
 	return nil
 }
 
-func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store) (*dreamcast.Drive, func() error, error) {
+func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store, stats *dreamcastStorageStats) (*dreamcast.Drive, func() error, error) {
 	files := make(map[string]io.ReaderAt, len(d.sizes))
 	var handles []io.Closer
-	window := new(dreamcastReadWindow)
+	window := &dreamcastReadWindow{stats: stats}
 	closeAll := func() error {
 		var err error
 		for _, h := range handles {
@@ -101,12 +102,18 @@ func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store) (*d
 	return drive, closeAll, nil
 }
 
+type dreamcastStorageStats struct {
+	reads   uint64
+	elapsed time.Duration
+}
+
 // A single GD-ROM worker reads one sector at a time. Share a bounded window
 // across files so a long DMA doesn't pay for a separate ext4 lookup per sector.
 // A seek or track change starts with an exact read. Only a consecutive request
 // can fetch more sectors, and never past this track file's verified size.
 type dreamcastReadWindow struct {
 	owner      *dreamcastTrackReader
+	stats      *dreamcastStorageStats
 	start, end int64
 	data       [32 << 10]byte
 }
@@ -117,6 +124,16 @@ type dreamcastTrackReader struct {
 	window *dreamcastReadWindow
 }
 
+func (r *dreamcastTrackReader) readTrack(p []byte, off int64) (int, error) {
+	before := time.Now()
+	n, err := r.source.ReadAt(p, off)
+	if stats := r.window.stats; stats != nil {
+		stats.reads++
+		stats.elapsed += time.Since(before)
+	}
+	return n, err
+}
+
 func (r *dreamcastTrackReader) ReadAt(p []byte, off int64) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -125,7 +142,7 @@ func (r *dreamcastTrackReader) ReadAt(p []byte, off int64) (int, error) {
 		return 0, io.EOF
 	}
 	if int64(len(p)) > r.size-off {
-		n, err := r.source.ReadAt(p[:r.size-off], off)
+		n, err := r.readTrack(p[:r.size-off], off)
 		if err == nil {
 			err = io.EOF
 		}
@@ -141,7 +158,7 @@ func (r *dreamcastTrackReader) ReadAt(p []byte, off int64) (int, error) {
 		count := min(len(w.data), int(r.size-off)) / len(p)
 		if count > 1 {
 			buf := w.data[:count*len(p)]
-			if n, err := r.source.ReadAt(buf, off); err == nil && n == len(buf) {
+			if n, err := r.readTrack(buf, off); err == nil && n == len(buf) {
 				w.start, w.end = off, off+int64(n)
 				return copy(p, buf), nil
 			}
@@ -150,7 +167,7 @@ func (r *dreamcastTrackReader) ReadAt(p []byte, off int64) (int, error) {
 		}
 	}
 	w.owner = nil
-	n, err := r.source.ReadAt(p, off)
+	n, err := r.readTrack(p, off)
 	if n == len(p) && err == nil {
 		w.owner = r
 		w.start, w.end = off+int64(n), off+int64(n)
