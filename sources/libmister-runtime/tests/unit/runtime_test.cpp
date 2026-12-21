@@ -3889,6 +3889,119 @@ int main(int argc, char** argv)
 		assert(dups.load() > mapped);
 		close(fd);
 	}
+	{
+		struct AudioWindowProbe {
+			int memfd = -1;
+			std::atomic<int> dups{0};
+			std::atomic<int> last_dup_fd{-1};
+
+			explicit AudioWindowProbe(const char* name, mister_test::FakeHardware* hardware)
+			{
+				memfd = memfd_create(name, MFD_CLOEXEC);
+				assert(memfd >= 0);
+				assert(ftruncate(memfd, 0x01005000 + 64 * 1024 + 4096) == 0);
+				hardware->duplicate_native_capture_window = [this](int* out) {
+					*out = fcntl(memfd, F_DUPFD_CLOEXEC, 0);
+					if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+					last_dup_fd.store(*out);
+					dups.fetch_add(1);
+					return mister::Error{};
+				};
+			}
+
+			~AudioWindowProbe()
+			{
+				if (memfd >= 0) close(memfd);
+			}
+
+			std::pair<int, int> CaptureAndWaitForMap(mister::Runtime* runtime, int prev_dups)
+			{
+				mister::CapturedAudioChunk chunk;
+				assert(runtime->CaptureAudio(0, &chunk).ok());
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+				while (dups.load() <= prev_dups && std::chrono::steady_clock::now() < deadline)
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				const int mapped = dups.load();
+				const int dup_fd = last_dup_fd.load();
+				assert(mapped > prev_dups);
+				assert(dup_fd >= 0 && fcntl(dup_fd, F_GETFD) != -1);
+				return {mapped, dup_fd};
+			}
+
+			void AssertRetiredDuringTransition(mister::Runtime* runtime, int prev_mapped, int retired_fd)
+			{
+				assert(fcntl(retired_fd, F_GETFD) == -1 && errno == EBADF);
+				mister::CapturedAudioChunk blocked;
+				assert(runtime->CaptureAudio(0, &blocked).code == ErrorCode::busy);
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+				assert(dups.load() == prev_mapped);
+			}
+		};
+
+		// Idle -> core launch, then stop -> restarted idle -> core launch.
+		Fixture f;
+		AudioWindowProbe probe("runtime-audio-idle-to-core-window", &f.hardware);
+		assert(f.runtime.Start().ok());
+
+		const auto idle_map = probe.CaptureAndWaitForMap(&f.runtime, 0);
+		f.hardware.BlockLaunch();
+		std::thread first_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, idle_map.first, idle_map.second);
+		f.hardware.ReleaseLaunch();
+		first_launch.join();
+
+		const auto core_map = probe.CaptureAndWaitForMap(&f.runtime, idle_map.first);
+		assert(f.runtime.Stop().ok());
+
+		const auto restarted_map = probe.CaptureAndWaitForMap(&f.runtime, core_map.first);
+		f.hardware.BlockLaunch();
+		std::thread second_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, restarted_map.first, restarted_map.second);
+		f.hardware.ReleaseLaunch();
+		second_launch.join();
+
+		(void)probe.CaptureAndWaitForMap(&f.runtime, restarted_map.first);
+
+		// Idle -> persistent HDMI+PR shell start -> idle -> persona switch.
+		Fixture pr;
+		AudioWindowProbe pr_probe("runtime-audio-pr-shell-idle-window", &pr.hardware);
+		assert(pr.runtime.Start().ok());
+
+		const auto pr_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, 0);
+		bool start_checked = false;
+		pr.hardware.on_hdmi_pr_shell_start = [&] {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, pr_idle_map.first, pr_idle_map.second);
+			start_checked = true;
+		};
+		mister::HdmiPrShellRequest start_req;
+		start_req.action = mister::HdmiPrShellAction::start;
+		start_req.bundle_path = "/tmp/pr-shell";
+		start_req.package_id = std::string(64, 'c');
+		mister::HdmiPrShellStatus shell_status;
+		assert(pr.runtime.HdmiPrShell(start_req, &shell_status).ok());
+		assert(start_checked);
+
+		const auto shell_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, pr_idle_map.first);
+		bool switch_checked = false;
+		pr.hardware.on_hdmi_pr_shell_switch = [&](std::uint64_t) {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, shell_idle_map.first, shell_idle_map.second);
+			switch_checked = true;
+		};
+		mister::HdmiPrShellRequest switch_req;
+		switch_req.action = mister::HdmiPrShellAction::switch_persona;
+		switch_req.persona = "486sx";
+		switch_req.requires_hps_window = true;
+		assert(pr.runtime.HdmiPrShell(switch_req, &shell_status).ok());
+		assert(switch_checked);
+
+		(void)pr_probe.CaptureAndWaitForMap(&pr.runtime, shell_idle_map.first);
+	}
 #endif
 	puts("runtime_test: all groups passed");
 	return 0;

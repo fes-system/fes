@@ -428,6 +428,7 @@ public:
    if(next_menu_generation_==std::numeric_limits<std::uint64_t>::max())return Invalid("menu generation exhausted");
    retire_shell = hdmi_pr_shell_active_;
    busy_=true;
+   RetireAudioTap();
   }
   if (retire_shell) {
    const Error shut = ShutdownPersistentShellBeforeTier2("configure_menu");
@@ -932,6 +933,9 @@ public:
 				return RestoreAfterSaveFailure("load_core", info.system,
 					info.declared_core, retired_generation, saved);
 			}
+		} else {
+			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
 		}
 
 		if (!data_root.empty()) {
@@ -1151,6 +1155,10 @@ public:
 			return error;
 		}
 		Log("load_development_rbf", "", "", "validate");
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
+		}
 		if (retire_shell) {
 			const Error shut = ShutdownPersistentShellBeforeTier2("load_development_rbf");
 			if (!shut.ok()) return shut;
@@ -1616,8 +1624,8 @@ public:
             if (!started_ || stopping_ || pending_fault_generation_)
                 return Busy("audio capture requires a healthy running runtime");
             if (!audio_tap_active_) {
-                // Stop, replace, and fault recovery retire the tap and then
-                // release mutex_ before LoadIdle revokes the HPS window.
+                // Stop, launch, replace, and fault recovery retire the tap and
+                // then release mutex_ before hardware revokes the HPS window.
                 // A lazy restart in that gap would remap the retiring window.
                 if (busy_)
                     return Busy("audio capture requires a healthy running runtime");
@@ -2128,6 +2136,7 @@ public:
 				had_menu = status_.menu_display.available;
 				previous_status = status_;
 				busy_ = true;
+				RetireAudioTap();
 			} else if (request.action == HdmiPrShellAction::switch_persona ||
 				request.action == HdmiPrShellAction::stop_to_idle) {
 				if (!hdmi_pr_shell_active_)
@@ -2233,6 +2242,7 @@ public:
 			request.action == HdmiPrShellAction::stop_to_idle ||
 			request.action == HdmiPrShellAction::shutdown) {
 			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
 			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 				(void)cpu_hdmi_.Stop();
 				cpu_hdmi_active_ = false;
@@ -2448,9 +2458,12 @@ public:
 				if (hdmi_pr_shell_persona_running_) {
 					retired_generation = active_generation_;
 					RetireCoreGeneration();
+				} else {
+					RetireAudioTap();
 				}
 			} else if (status_.state == State::idle && status_.menu_display.available) {
  busy_=true;
+				RetireAudioTap();
 			} else if (status_.state == State::idle) {
 				status_.error = {};
 				immediate = {"stop", "", "", "idle", {}};
@@ -2546,6 +2559,7 @@ public:
 				busy_ = true;
 				retire_shell = true;
 				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
+				RetireAudioTap();
 			} else if (status_.state == State::idle) {
 				status_.error = {};
 				Log("recover_idle", "", "", "idle");
@@ -2563,6 +2577,7 @@ public:
 						return error;
 					}
 				busy_ = true;
+				RetireAudioTap();
 				retire_shell = hdmi_pr_shell_active_;
 				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
 				retry_idle = true;
@@ -2609,14 +2624,21 @@ public:
 	}
 
 	private:
-	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
-	void RetireCoreGeneration()
+	// All callers hold mutex_. Stop any active audio tap and unmap its HPS
+	// window before hardware revokes or reprograms the window.
+	void RetireAudioTap()
 	{
-		capture_.Retire();
 		if (audio_tap_active_ || audio_tap_.Running()) {
 			audio_tap_.Stop();
 			audio_tap_active_ = false;
 		}
+	}
+
+	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
+	void RetireCoreGeneration()
+	{
+		capture_.Retire();
+		RetireAudioTap();
 		if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 			(void)cpu_hdmi_.Stop();
 			cpu_hdmi_active_ = false;
