@@ -982,23 +982,30 @@ struct SessionMmioOps final : LinuxMmioTestOperations {
 struct StubScanout final : De25ShellScanout {
 	int binds = 0, activates = 0, configures = 0, enables = 0, submits = 0, polls = 0, revokes = 0;
 	bool fail_configure = false;
+	bool needs_recovery = false;
+	bool fail_recovery_revoke = false;
+	bool fail_recovery_bind = false;
+	std::function<void(const char*)> on_event;
 	std::array<std::uint32_t, 4> expected_words{};
 	std::uint32_t last_seq = 0;
 
 	Error Bind(const std::array<std::uint32_t, 4>& words, std::uint64_t) override
 	{
+		if (on_event) on_event("scanout_bind");
 		expected_words = words;
 		++binds;
+		if (fail_recovery_bind) return {ErrorCode::io_failed, "injected recovery bind error", "menu"};
 		return {};
 	}
-	Error Activate(bool, bool) override { ++activates; return {}; }
+	Error Activate(bool, bool) override { if (on_event) on_event("scanout_activate"); ++activates; return {}; }
 	Error Configure(std::uint64_t) override
 	{
+		if (on_event) on_event("scanout_configure");
 		++configures;
 		if (fail_configure) return {ErrorCode::io_failed, "injected scanout configure error", "menu"};
 		return {};
 	}
-	Error Enable(std::uint64_t) override { ++enables; return {}; }
+	Error Enable(std::uint64_t) override { if (on_event) on_event("scanout_enable"); ++enables; needs_recovery = false; return {}; }
 	Error Submit(std::uint8_t, std::uint32_t seq, std::uint64_t) override
 	{
 		++submits;
@@ -1014,7 +1021,14 @@ struct StubScanout final : De25ShellScanout {
 		info->displayed_sequence = last_seq;
 		return {};
 	}
-	Error Revoke() override { ++revokes; return {}; }
+	Error Revoke() override
+	{
+		if (on_event) on_event("scanout_revoke");
+		++revokes;
+		if (fail_recovery_revoke) return {ErrorCode::io_failed, "injected recovery revoke error", "menu"};
+		return {};
+	}
+	bool NeedsRecovery() const override { return needs_recovery; }
 };
 
 struct StubWindowOps final : De25WindowOperations {
@@ -2105,6 +2119,235 @@ void PersonaDriverTests()
 	std::cout << "De25HdmiPrShellSession persona driver bring-up & discovery pass\n";
 }
 
+void TransientUnderflowRecoveryTests()
+{
+	BundleDir b;
+	b.Materialize();
+	std::unique_ptr<De25HdmiPrShellBundle> bundle;
+	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	std::array<std::uint32_t, 4> build_words{};
+	assert(bundle->ControlBuildWords(&build_words).ok());
+
+	const char* tmp = std::getenv("TMPDIR");
+	std::string pattern = (tmp && *tmp ? tmp : "/tmp");
+	pattern += "/fes-pr-rec-XXXXXX";
+	std::vector<char> buf(pattern.begin(), pattern.end());
+	buf.push_back('\0');
+	const std::string root = mkdtemp(buf.data());
+	De25FpgaTestPaths paths{
+		root + "/config", root + "/firmware", root + "/state", root + "/search",
+		root + "/lease", root + "/record", root + "/notes", root + "/lib-fw", {}
+	};
+	for (const auto& p : {paths.config, paths.config + "/device-tree", paths.config + "/device-tree/overlays",
+		paths.firmware, paths.default_firmware})
+		assert(!mkdir(p.c_str(), 0700));
+	Put(paths.state, "unknown\n");
+	Put(paths.search, "\n");
+	Put(paths.notes, "test kernel notes");
+	Put(paths.record,
+		"{\"classification\":\"de25-owner-candidate\",\"kernel\":\"6.12.11-fes-de25-owner\","
+		"\"programming_contract\":\"de25-hps-first-retained-v1\","
+		"\"kernel_notes_sha256\":\"" + ShaHex("test kernel notes") + "\","
+		"\"hdmi_pr_shell_contract\":\"de25-hdmi-pr-shell-v1\"}");
+	assert(!chmod(paths.record.c_str(), 0644));
+	int lease = open(paths.lease.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	assert(lease >= 0 && !flock(lease, LOCK_EX | LOCK_NB));
+
+	// 1. Stubbed session: verify recovery happens strictly AFTER window release
+	//    and BEFORE PR swap/window open, on both SwitchPersona() and StopToIdle().
+	{
+		Time clk;
+		mister_test::de25_pr::Endpoint endpoint;
+		SessionMmioOps mmio_ops(endpoint);
+		SessionOps ops(paths, clk, endpoint);
+		ops.startup = &mmio_ops;
+		ops.control_build_id = bundle->control_build_id;
+		ops.expected_base = b.shell_bytes;
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
+		mister_test::de25_menu::Operations menu_ops;
+		LinuxDe25Menu menu(clk, menu_ops);
+		LinuxDe25FpgaManager fpga(clk, lease, paths, ops, &menu);
+
+		StubScanout scanout;
+		StubWindowOps win_ops(endpoint, build_words);
+		De25HpsWindow window(win_ops);
+		MockBridgePhysMmio phys_gp;
+		De25PrBridgeMmio bridge_gp(phys_gp);
+		FesGp gp(bridge_gp, clk, FesGpTransport::de25_pr_bridge);
+		De25HdmiPrShellSession session(clk, fpga, scanout, &window, &gp);
+
+		assert(session.Start(*bundle, clk.NowMs() + 500).ok());
+		// Switch idle -> 486sx with a window open.
+		ops.expected_persona = b.specs[2].bytes;
+		ops.loaded_hw_persona = b.specs[2].hardware_id;
+		phys_gp.capabilities = 0x0013u;
+		phys_gp.ack = false;
+		assert(session.SwitchPersona("486sx", true, clk.NowMs() + 500).ok());
+		assert(session.Status().window_open && window.IsOpen());
+
+		// Trigger transient underflow recovery during window -> window switch.
+		bool window_open_during_revoke = true;
+		std::vector<std::string> events;
+		scanout.needs_recovery = true;
+		scanout.on_event = [&](const char* ev) {
+			if (std::string(ev) == "scanout_revoke") window_open_during_revoke = window.IsOpen();
+			events.emplace_back(ev);
+		};
+		ops.expected_persona = b.specs[2].bytes;
+		ops.loaded_hw_persona = b.specs[2].hardware_id;
+		phys_gp.ack = false;
+		assert(session.SwitchPersona("486sx", true, clk.NowMs() + 500).ok());
+		assert(!window_open_during_revoke);
+		assert(session.Status().scanout_recovery_count == 1);
+		assert(session.Status().scanout_active && !session.Status().poisoned);
+		assert(scanout.revokes == 1 && scanout.binds == 2 && scanout.enables == 2);
+		assert((events == std::vector<std::string>{
+			"scanout_revoke", "scanout_bind", "scanout_activate", "scanout_configure", "scanout_enable"}));
+		scanout.on_event = {};
+
+		// Trigger recovery on StopToIdle() (window -> idle).
+		scanout.needs_recovery = true;
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
+		assert(session.StopToIdle(clk.NowMs() + 500).ok());
+		assert(!window.IsOpen() && !session.Status().window_open);
+		assert(session.Status().scanout_recovery_count == 2);
+		assert(scanout.revokes == 2 && scanout.binds == 3 && scanout.enables == 3);
+		assert(session.Shutdown(clk.NowMs() + 500).ok());
+	}
+
+	// 2. Failed recovery poisons session and clears scanout_active.
+	{
+		Time clk;
+		mister_test::de25_pr::Endpoint endpoint;
+		SessionMmioOps mmio_ops(endpoint);
+		SessionOps ops(paths, clk, endpoint);
+		ops.startup = &mmio_ops;
+		ops.control_build_id = bundle->control_build_id;
+		ops.expected_base = b.shell_bytes;
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
+		mister_test::de25_menu::Operations menu_ops;
+		LinuxDe25Menu menu(clk, menu_ops);
+		LinuxDe25FpgaManager fpga(clk, lease, paths, ops, &menu);
+
+		StubScanout scanout;
+		MockBridgePhysMmio phys_gp;
+		De25PrBridgeMmio bridge_gp(phys_gp);
+		FesGp gp(bridge_gp, clk, FesGpTransport::de25_pr_bridge);
+		De25HdmiPrShellSession session(clk, fpga, scanout, nullptr, &gp);
+
+		assert(session.Start(*bundle, clk.NowMs() + 500).ok());
+		scanout.needs_recovery = true;
+		scanout.fail_recovery_revoke = true;
+		assert(!session.SwitchPersona("zx81", false, clk.NowMs() + 500).ok());
+		assert(session.Status().poisoned && !session.Status().scanout_active);
+		assert(session.Status().scanout_recovery_count == 0);
+		assert(!session.Shutdown(clk.NowMs() + 500).ok());
+		scanout.fail_recovery_revoke = false;
+		assert(session.Shutdown(clk.NowMs() + 500).ok());
+	}
+
+	// 3. Real LinuxDe25Menu + LinuxDe25MenuShellScanout integration:
+	//    transient underflow (0x59/0x8/underflows=1) recovers cleanly;
+	//    non-underflow response error (0x4) stays fail-closed without recovery.
+	{
+		Time clk;
+		mister_test::de25_pr::Endpoint endpoint;
+		SessionMmioOps mmio_ops(endpoint);
+		SessionOps ops(paths, clk, endpoint);
+		ops.startup = &mmio_ops;
+		ops.control_build_id = bundle->control_build_id;
+		ops.expected_base = b.shell_bytes;
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
+		mister_test::de25_menu::Operations menu_ops;
+		LinuxDe25Menu menu(clk, menu_ops);
+		LinuxDe25FpgaManager fpga(clk, lease, paths, ops, &menu);
+
+		struct BundleMenuOps final : De25MenuOperations {
+			mister_test::de25_menu::Operations inner;
+			std::array<std::uint32_t, 4> expected_build;
+			explicit BundleMenuOps(std::array<std::uint32_t, 4> w) : expected_build(w) { inner.state.build_id = w; }
+			Error OwnerAbi(std::uint32_t* o) override { return inner.OwnerAbi(o); }
+			Error OwnerInfo(bool* p, De25MenuGrant* o) override { return inner.OwnerInfo(p, o); }
+			Error Allocate(int* o) override { Error e = inner.Allocate(o); inner.state.build_id = expected_build; return e; }
+			Error Info(int fd, De25MenuGrant* o) override { return inner.Info(fd, o); }
+			Error Poll(int fd, De25MenuGrant* o) override { return inner.Poll(fd, o); }
+			Error Publish(int fd, std::uint64_t g, std::uint32_t s, std::uint32_t slot) override { return inner.Publish(fd, g, s, slot); }
+			Error RevokeGrant(int fd, bool* d) override { return inner.RevokeGrant(fd, d); }
+			Error Reap(bool* d) override { return inner.Reap(d); }
+			Error Idle(bool* i) override { return inner.Idle(i); }
+			Error Duplicate(int fd, int* o) override { return inner.Duplicate(fd, o); }
+			void Close(int fd) override { inner.Close(fd); }
+			void WaitMs(std::uint32_t ms) override { inner.WaitMs(ms); }
+		} bundle_menu_ops(build_words);
+
+		LinuxDe25Menu real_menu(clk, bundle_menu_ops);
+		LinuxDe25MenuShellScanout real_scanout(real_menu);
+		MockBridgePhysMmio phys_gp;
+		De25PrBridgeMmio bridge_gp(phys_gp);
+		FesGp gp(bridge_gp, clk, FesGpTransport::de25_pr_bridge);
+		De25HdmiPrShellSession session(clk, fpga, real_scanout, nullptr, &gp);
+
+		assert(session.Start(*bundle, clk.NowMs() + 500).ok());
+		assert(bundle_menu_ops.inner.allocations == 1 && bundle_menu_ops.inner.reaps == 0);
+
+		// Inject transient underflow on Poll().
+		bundle_menu_ops.inner.poll_error = true;
+		bundle_menu_ops.inner.state.state = 2u | 4u;
+		bundle_menu_ops.inner.state.hardware_status =
+			FesDe25ScanoutStatusConfigured | FesDe25ScanoutStatusDrained |
+			FesDe25ScanoutStatusFault | FesDe25ScanoutStatusDisplayReady;
+		bundle_menu_ops.inner.state.hardware_errors = FesDe25ScanoutErrorUnderflow;
+		bundle_menu_ops.inner.state.underflows = 1;
+		bundle_menu_ops.inner.state.outstanding = 0;
+
+		MenuDisplayInfo info;
+		assert(!session.PollScanout(clk.NowMs() + 500, &info).ok());
+		assert(real_scanout.NeedsRecovery());
+
+		// SwitchPersona() cleanly reaps, re-allocates, re-configures, and clears fault.
+		bundle_menu_ops.inner.poll_error = false;
+		ops.expected_persona = b.specs[1].bytes;
+		ops.loaded_hw_persona = b.specs[1].hardware_id;
+		phys_gp.capabilities = 0x0001u;
+		phys_gp.ack = false;
+		assert(session.SwitchPersona("zx81", false, clk.NowMs() + 500).ok());
+		assert(session.Status().scanout_recovery_count == 1);
+		assert(bundle_menu_ops.inner.reaps == 1 && bundle_menu_ops.inner.allocations == 2);
+		assert(!real_scanout.NeedsRecovery());
+		assert(session.PollScanout(clk.NowMs() + 500, &info).ok());
+		assert(!info.faulted && info.underflows == 0);
+
+		// Inject non-underflow response error (0x4): must NOT recover.
+		bundle_menu_ops.inner.poll_error = true;
+		bundle_menu_ops.inner.state.state = 2u | 4u;
+		bundle_menu_ops.inner.state.hardware_status =
+			FesDe25ScanoutStatusConfigured | FesDe25ScanoutStatusDrained |
+			FesDe25ScanoutStatusFault | FesDe25ScanoutStatusDisplayReady;
+		bundle_menu_ops.inner.state.hardware_errors = FesDe25ScanoutErrorResponse;
+		bundle_menu_ops.inner.state.underflows = 1;
+		assert(!session.PollScanout(clk.NowMs() + 500, &info).ok());
+		assert(!real_scanout.NeedsRecovery());
+
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
+		assert(session.StopToIdle(clk.NowMs() + 500).ok());
+		assert(session.Status().scanout_recovery_count == 1);
+		assert(bundle_menu_ops.inner.reaps == 1 && bundle_menu_ops.inner.allocations == 2);
+		assert(!session.PollScanout(clk.NowMs() + 500, &info).ok());
+
+		assert(session.Shutdown(clk.NowMs() + 500).ok());
+	}
+
+	close(lease);
+	std::string cmd = "rm -rf -- '" + root + "'";
+	assert(!std::system(cmd.c_str()));
+	std::cout << "De25HdmiPrShellSession transient underflow recovery tests pass\n";
+}
+
 } // namespace
 
 int main()
@@ -2113,6 +2356,7 @@ int main()
 	BridgeMmioAndGpTests();
 	MenuAudioTests();
 	SessionLifecycleTests();
+	TransientUnderflowRecoveryTests();
 	PersonaDriverTests();
 	std::cout << "de25_hdmi_pr_shell_test: passed\n";
 	return 0;
