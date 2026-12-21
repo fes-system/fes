@@ -208,24 +208,22 @@ func parseTestMKVBlocks(t *testing.T, data []byte) ([]int64, []testMKVBlock) {
 }
 
 func TestHostAPIAVStreamErrors(t *testing.T) {
-	base := displayHostService{
-		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{
-			{Name: "kit-a", TargetID: launcherID, Enabled: true},
-		}},
-	}
+	settings := fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{
+		{Name: "kit-a", TargetID: launcherID, Enabled: true},
+	}}
 
 	// Unsupported service returns 501.
 	w501 := httptest.NewRecorder()
 	req501 := httptest.NewRequest(http.MethodGet, "/api/v1/session/av/stream?target=kit-a", nil)
 	req501.Host = "127.0.0.1"
-	hostapi.New(&base).ServeHTTP(w501, req501)
+	hostapi.New(&displayHostService{settings: settings}).ServeHTTP(w501, req501)
 	if w501.Code != http.StatusNotImplemented {
 		t.Fatalf("unsupported service status = %d, want 501", w501.Code)
 	}
 
 	var videoReader *trackingCloseReader
 	svc := &avStreamTestService{
-		displayHostService: base,
+		displayHostService: displayHostService{settings: settings},
 		openDisplay: func(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error) {
 			videoReader = newTrackingCloseReader(bytes.NewReader(encodeTestFESF(t, 4, 2, 1, 1000, [3]byte{1, 2, 3})))
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: videoReader}, nil
