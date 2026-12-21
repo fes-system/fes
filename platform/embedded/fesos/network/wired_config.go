@@ -25,7 +25,7 @@ const (
 )
 
 // WiredConfig matches FogCast's kitnetwork.Settings JSON schema so Linux and
-// bare-metal TamaGo share a single static/DHCP wired IPv4 format.
+// bare-metal FesOS share a single static/DHCP wired IPv4 format.
 type WiredConfig struct {
 	Mode    string   `json:"mode"`
 	Address string   `json:"address,omitempty"`

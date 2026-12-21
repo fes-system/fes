@@ -1,6 +1,6 @@
 // Package ext4part plans MBR data-partition creation/expansion and formats
 // ext4 partitions over any sector-addressed device, shared across Linux and
-// bare-metal TamaGo.
+// bare-metal FesOS.
 package ext4part
 
 import (

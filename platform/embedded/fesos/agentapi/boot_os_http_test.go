@@ -70,7 +70,7 @@ func (s *stubBootSwitcher) UploadBootImage(_ context.Context, payload []byte, re
 	}
 	next := s.status
 	if reboot {
-		next.Next = bootconfig.OSTamago
+		next.Next = bootconfig.OSFesOS
 	}
 	next.Source = "file"
 	s.status = next
@@ -111,7 +111,7 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 	})
 	sw := &stubBootSwitcher{
 		status: BootOSStatus{
-			Active:  bootconfig.OSTamago,
+			Active:  bootconfig.OSFesOS,
 			Default: bootconfig.OSLinux,
 			Source:  "file",
 		},
@@ -164,7 +164,7 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Active != bootconfig.OSTamago || st.Default != bootconfig.OSLinux || st.Next != "" {
+	if st.Active != bootconfig.OSFesOS || st.Default != bootconfig.OSLinux || st.Next != "" {
 		t.Fatalf("unexpected GET status: %+v", st)
 	}
 
@@ -244,7 +244,7 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 func TestBootUploadHTTPRoute(t *testing.T) {
 	sw := &stubBootSwitcher{
 		status: BootOSStatus{
-			Active:  bootconfig.OSTamago,
+			Active:  bootconfig.OSFesOS,
 			Default: bootconfig.OSLinux,
 			Source:  "file",
 		},
@@ -365,7 +365,7 @@ func TestBootUploadHTTPRoute(t *testing.T) {
 	if err := json.Unmarshal(wBoot.Body.Bytes(), &bootRes); err != nil {
 		t.Fatal(err)
 	}
-	if !bootRes.Rebooting || !bootRes.Verified || bootRes.BootOS.Next != bootconfig.OSTamago || rebootCount != 1 {
+	if !bootRes.Rebooting || !bootRes.Verified || bootRes.BootOS.Next != bootconfig.OSFesOS || rebootCount != 1 {
 		t.Fatalf("unexpected stage+reboot result: %+v rebootCount=%d", bootRes, rebootCount)
 	}
 
@@ -412,7 +412,7 @@ func TestBootUploadChunkedAndFastOversize(t *testing.T) {
 	sw := &chunkedStubBootSwitcher{
 		stubBootSwitcher: stubBootSwitcher{
 			status: BootOSStatus{
-				Active:  bootconfig.OSTamago,
+				Active:  bootconfig.OSFesOS,
 				Default: bootconfig.OSLinux,
 				Source:  "file",
 			},

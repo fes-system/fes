@@ -129,16 +129,16 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		if nextStr == "" {
 			nextStr = "(none)"
 		}
-		fmt.Fprintf(stdout, "boot_dir: %s\ndefault: %s\nnext: %s\nconfig_source: %s\nselector_present: %t\nlinux_available: %t\ntamago_available: %t\n",
-			st.BootDir, st.Default, nextStr, st.ConfigSource, st.SelectorPresent, st.LinuxAvailable, st.TamagoAvailable)
+		fmt.Fprintf(stdout, "boot_dir: %s\ndefault: %s\nnext: %s\nconfig_source: %s\nselector_present: %t\nlinux_available: %t\nfesos_available: %t\n",
+			st.BootDir, st.Default, nextStr, st.ConfigSource, st.SelectorPresent, st.LinuxAvailable, st.FesOSAvailable)
 		if st.ConfigError != "" {
 			fmt.Fprintf(stdout, "config_error: %s\n", st.ConfigError)
 		}
 		if st.LinuxError != "" {
 			fmt.Fprintf(stdout, "linux_error: %s\n", st.LinuxError)
 		}
-		if st.TamagoError != "" {
-			fmt.Fprintf(stdout, "tamago_error: %s\n", st.TamagoError)
+		if st.FesOSError != "" {
+			fmt.Fprintf(stdout, "fesos_error: %s\n", st.FesOSError)
 		}
 		if st.BackupAvailable {
 			fmt.Fprintf(stdout, "backup_available: true\n")
@@ -258,8 +258,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 			enc.SetIndent("", "  ")
 			return enc.Encode(st)
 		}
-		fmt.Fprintf(stdout, "rolled_back: true\nboot_dir: %s\ntamago_available: %t\nbackup_available: %t\n",
-			st.BootDir, st.TamagoAvailable, st.BackupAvailable)
+		fmt.Fprintf(stdout, "rolled_back: true\nboot_dir: %s\nfesos_available: %t\nbackup_available: %t\n",
+			st.BootDir, st.FesOSAvailable, st.BackupAvailable)
 		return nil
 
 	default:

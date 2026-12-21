@@ -32,7 +32,7 @@ type LocalKeyboardBinding struct {
 }
 
 // RemoteInputController serves /v1/input/attach, /v1/input/local-keyboard,
-// /v1/input/detach, and CONNECT /v1/input/stream on TamaGo targets.
+// /v1/input/detach, and CONNECT /v1/input/stream on FesOS targets.
 type RemoteInputController interface {
 	Attach(ctx context.Context, spec RemoteInputSpec) (*LocalKeyboardBinding, error)
 	GrantLocalKeyboard(ctx context.Context, session uint64, binding LocalKeyboardBinding) error

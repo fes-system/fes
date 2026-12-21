@@ -242,7 +242,7 @@ func (h *Hub) attachWiredNativeController(dev usb.BusDevice, iface usb.Interface
 
 // usbXPadInputName reproduces the input device name Linux's xpad driver
 // exposes for wired XInput and Xbox One/Series GIP controllers so profile
-// GUIDs generated on TamaGo match Linux-saved profiles.
+// GUIDs generated on FesOS match Linux-saved profiles.
 func usbXPadInputName(vendorID, productID uint16) string {
 	switch uint32(vendorID)<<16 | uint32(productID) {
 	case 0x045e028e:

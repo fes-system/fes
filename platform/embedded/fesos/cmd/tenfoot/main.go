@@ -17,10 +17,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/kitlease"
-	"github.com/fes-system/fes/sources/software/targethttp"
-	"github.com/fes-system/fes/sources/software/ui/gfx"
-	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
@@ -38,24 +34,28 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/targethttp"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type bootConfig struct {
-	Model         bool   `json:"model"`
-	APIURL        string `json:"api_url"`
-	APIHost       string `json:"api_host"`
-	Input         string `json:"input"`
-	AgentPort     uint16 `json:"agent_port"`
-	AgentTargetID string `json:"agent_target_id"`
-	AgentToken    string `json:"agent_token"`
-	AgentOpen     bool   `json:"agent_allow_unauthenticated"`
-	AgentMDNS     bool   `json:"agent_mdns"`
-	AgentInstance string `json:"agent_instance"`
-	AgentHost     string `json:"agent_host"`
-	AgentOTA      bool   `json:"agent_ota"`
-	AgentPackages bool   `json:"agent_packages"`
-	HDMIBus       *int   `json:"hdmi_bus"`
-	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
+	Model                   bool     `json:"model"`
+	APIURL                  string   `json:"api_url"`
+	APIHost                 string   `json:"api_host"`
+	Input                   string   `json:"input"`
+	AgentPort               uint16   `json:"agent_port"`
+	AgentTargetID           string   `json:"agent_target_id"`
+	AgentToken              string   `json:"agent_token"`
+	AgentOpen               bool     `json:"agent_allow_unauthenticated"`
+	AgentMDNS               bool     `json:"agent_mdns"`
+	AgentInstance           string   `json:"agent_instance"`
+	AgentHost               string   `json:"agent_host"`
+	AgentOTA                bool     `json:"agent_ota"`
+	AgentPackages           bool     `json:"agent_packages"`
+	HDMIBus                 *int     `json:"hdmi_bus"`
+	HDMIClockHz             uint64   `json:"hdmi_clock_hz"`
 	HDMIAddr                uint8    `json:"hdmi_addr"`
 	HDMIAudio               bool     `json:"hdmi_audio"`
 	SSHPort                 uint16   `json:"ssh_port"`
@@ -723,12 +723,12 @@ func run() (result error) {
 			// Package installs and selections are authenticated target API writes.
 			// Keep the observation-only surface when packages are disabled, but
 			// expose those writes when the package store is explicitly enabled.
-			ReadOnly:             !config.AgentPackages,
-			OTA:                  otaMgr,
-			HDMI:                 hdmiCtrl,
-			Storage:              diskMetrics,
-			Clock:                board.WallClock(),
-			GIC:                  diagGIC,
+			ReadOnly: !config.AgentPackages,
+			OTA:      otaMgr,
+			HDMI:     hdmiCtrl,
+			Storage:  diskMetrics,
+			Clock:    board.WallClock(),
+			GIC:      diagGIC,
 			OnError: func(err error) {
 				fmt.Printf("FES_AGENT_ERROR err=%q\n", err)
 			},
@@ -748,7 +748,7 @@ func run() (result error) {
 	}
 	shellBootTime := time.Now()
 	if iface != nil && config.SSHPort != 0 {
-		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')", frameCapture)
+		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FesOS console (simple shell; type 'help')", frameCapture)
 		sshSrv, err := sshd.NewServer(sshd.Config{
 			Port:                 config.SSHPort,
 			Username:             config.SSHUsername,
@@ -818,13 +818,15 @@ func run() (result error) {
 		defer func() {
 			_ = workerPool.Shutdown()
 		}()
-		if bc, ok := screen.(interface{ SetBandConverter(scanout.RGBABandConverter) }); ok {
+		if bc, ok := screen.(interface {
+			SetBandConverter(scanout.RGBABandConverter)
+		}); ok {
 			bc.SetBandConverter(workerPool)
 		}
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
-	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
+	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
 	})

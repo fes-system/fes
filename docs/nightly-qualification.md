@@ -278,7 +278,7 @@ entries carry no `base_contract` yet.
 OS images reach nightly only after a kit test of that exact image
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
 image's descriptor with `fes-catalog-publish os-image` (`--linux-release`
-for an appliance release directory, `--tamago-fit` for a dual-boot FIT),
+for an appliance release directory, `--fesos-fit` for a dual-boot FIT),
 then keep the image with the passing kit test record:
 
 ```sh

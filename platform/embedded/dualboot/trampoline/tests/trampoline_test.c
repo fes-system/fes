@@ -97,13 +97,13 @@ static struct mock_hw make_cold_hw(void)
 	return hw;
 }
 
-static struct fes_dualboot_exec_req valid_tamago_req(void)
+static struct fes_dualboot_exec_req valid_fesos_req(void)
 {
 	struct fes_dualboot_exec_req req;
 	memset(&req, 0, sizeof(req));
 	req.magic = FES_DUALBOOT_MAGIC;
 	req.version = FES_DUALBOOT_ABI_VERSION;
-	req.mode = FES_DUALBOOT_MODE_TAMAGO;
+	req.mode = FES_DUALBOOT_MODE_FESOS;
 	req.firmware_ocram = 1U;
 	req.atf_src = 0x88000000ULL;
 	req.atf_size = sizeof(mock_atf);
@@ -140,7 +140,7 @@ static void test_owner_seed(void)
 
 static void test_validate_exec_req_cases(void)
 {
-	struct fes_dualboot_exec_req req = valid_tamago_req();
+	struct fes_dualboot_exec_req req = valid_fesos_req();
 	assert(fes_dualboot_validate_exec_req(&req, 1U, 0xd00dfeedU) == 0);
 
 	/* Warm reset rejects TamaGo cleanly, permits Linux. */
@@ -176,7 +176,7 @@ static void test_validate_exec_req_cases(void)
 	       FES_DUALBOOT_ERR_INVALID);
 }
 
-static void test_prepare_tamago_and_corrupt_hash_preserves_hw(void)
+static void test_prepare_fesos_and_corrupt_hash_preserves_hw(void)
 {
 	for (size_t i = 0; i < sizeof(mock_atf); i++) mock_atf[i] = (uint8_t)(i * 3U + 1U);
 	for (size_t i = 0; i < sizeof(mock_uboot); i++) mock_uboot[i] = (uint8_t)(i ^ 0x5aU);
@@ -191,19 +191,19 @@ static void test_prepare_tamago_and_corrupt_hash_preserves_hw(void)
 	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) == 0);
 
 	/* Corrupt entry SHA-256: must fail BEFORE any MMIO write occurs! */
-	struct fes_dualboot_exec_req bad = valid_tamago_req();
+	struct fes_dualboot_exec_req bad = valid_fesos_req();
 	bad.entry_sha256[0] ^= 0xffU;
 	struct fes_nano_cold_record out;
 	memset(&out, 0, sizeof(out));
-	assert(fes_dualboot_prepare_tamago(&bad, 1U, 0xd00dfeedU,
+	assert(fes_dualboot_prepare_fesos(&bad, 1U, 0xd00dfeedU,
 					   mock_atf, mock_entry, 0x123456ULL,
 					   &cold, &out) == FES_DUALBOOT_ERR_HASH);
 	assert(hw.writes == 0U);
 	assert(hw.per0 == FES_NANO_COLD_UNUSED);
 
 	/* Valid preparation finishes cold handshake & updates chain + owner/epoch. */
-	struct fes_dualboot_exec_req good = valid_tamago_req();
-	assert(fes_dualboot_prepare_tamago(&good, 1U, 0xd00dfeedU,
+	struct fes_dualboot_exec_req good = valid_fesos_req();
+	assert(fes_dualboot_prepare_fesos(&good, 1U, 0xd00dfeedU,
 					   mock_atf, mock_entry, 0x123456ULL,
 					   &cold, &out) == 0);
 	assert(hw.writes > 0U);
@@ -242,10 +242,10 @@ static void test_live_sdm_cold_reboot_snapshot(void)
 	struct fes_nano_cold_io io = {&hw, mock_read, mock_write, mock_noop, mock_noop};
 	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) == 0);
 
-	struct fes_dualboot_exec_req req = valid_tamago_req();
+	struct fes_dualboot_exec_req req = valid_fesos_req();
 	struct fes_nano_cold_record out;
 	memset(&out, 0, sizeof(out));
-	assert(fes_dualboot_prepare_tamago(&req, 1U, 0xd00dfeedU,
+	assert(fes_dualboot_prepare_fesos(&req, 1U, 0xd00dfeedU,
 					   mock_atf, mock_entry, 0x223456ULL,
 					   &cold, &out) == 0);
 
@@ -491,7 +491,7 @@ int main(void)
 	test_sha256_abc();
 	test_owner_seed();
 	test_validate_exec_req_cases();
-	test_prepare_tamago_and_corrupt_hash_preserves_hw();
+	test_prepare_fesos_and_corrupt_hash_preserves_hw();
 	test_live_sdm_cold_reboot_snapshot();
 	test_trampoline_splash_loader();
 	printf("trampoline_test: PASS\n");

@@ -1032,7 +1032,7 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 	cfg, vfs := buildProgramShellConfig(
 		deps,
 		"local",
-		"FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)",
+		"FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)",
 	)
 	var readyCh <-chan struct{}
 	if uartIRQ {
@@ -1075,7 +1075,7 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 			storageMetrics: programBlockMetrics,
 		},
 		"rescue",
-		"FES-TamaGo RESCUE shell (type 'help', 'dmesg', 'fsck', 'boot', 'net', 'ssh', 'reboot', or 'exit')",
+		"FesOS RESCUE shell (type 'help', 'dmesg', 'fsck', 'boot', 'net', 'ssh', 'reboot', or 'exit')",
 	)
 	serial.SetConsoleMuted(true)
 	defer serial.SetConsoleMuted(false)
@@ -1101,7 +1101,7 @@ func startProgramSSH(
 	shellCfg, vfs := buildProgramShellConfig(
 		deps,
 		prov.Username,
-		"FES-TamaGo console (simple shell; type 'help')",
+		"FesOS console (simple shell; type 'help')",
 	)
 
 	srv, err := sshd.NewServer(sshd.Config{

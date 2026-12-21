@@ -34,7 +34,7 @@ type BootTrialStatus struct {
 	Error          string `json:"error,omitempty"`
 }
 
-// BootOSStatus describes the dual-boot selector state visible from TamaGo.
+// BootOSStatus describes the dual-boot selector state visible from FesOS.
 type BootOSStatus struct {
 	Active          string           `json:"active"`
 	Default         string           `json:"default"`
@@ -77,7 +77,7 @@ type BootUploadResult struct {
 }
 
 // BootImageUploader atomically replaces the dual-boot FIT payload (FES/UPLOAD.BIN)
-// and optionally stages a one-shot Tamago reboot.
+// and optionally stages a one-shot FesOS reboot.
 type BootImageUploader interface {
 	UploadBootImage(ctx context.Context, payload []byte, reboot bool) (BootUploadResult, error)
 }

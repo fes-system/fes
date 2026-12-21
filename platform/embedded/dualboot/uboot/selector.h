@@ -13,7 +13,7 @@
 enum fes_dualboot_target {
 	FES_TARGET_NONE = 0,
 	FES_TARGET_LINUX = 1,
-	FES_TARGET_TAMAGO = 2
+	FES_TARGET_FESOS = 2
 };
 
 struct fes_dualboot_cfg {
@@ -61,7 +61,7 @@ int fes_dualboot_parse_trial(const char *buf, size_t len,
 int fes_dualboot_encode_trial(const struct fes_dualboot_trial *trial,
 			      char *out, size_t cap, size_t *out_len);
 
-void fes_dualboot_plan_tamago_boot(unsigned trial_present,
+void fes_dualboot_plan_fesos_boot(unsigned trial_present,
 				   const struct fes_dualboot_trial *trial,
 				   struct fes_dualboot_trial_plan *plan);
 

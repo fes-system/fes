@@ -22,7 +22,7 @@ type OSImageView struct {
 }
 
 // OSImageService follows the channel's OS image. A managed Linux kit sets
-// it from the catalog manager; a TamaGo kit sets its own with
+// it from the catalog manager; a FesOS kit sets its own with
 // SetOSImageService.
 type OSImageService interface {
 	Offer(ctx context.Context, refresh bool) (OSImageView, error)

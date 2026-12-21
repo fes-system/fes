@@ -263,7 +263,7 @@ static unsigned handle_exec(uint64_t req_addr)
 				       0ULL, 0ULL, 0ULL, g_state.saved_sysregs);
 	}
 
-	if (req.mode == FES_DUALBOOT_MODE_TAMAGO) {
+	if (req.mode == FES_DUALBOOT_MODE_FESOS) {
 		if (!g_state.params_saved) {
 			return FES_DUALBOOT_ERR_INVALID;
 		}
@@ -272,7 +272,7 @@ static unsigned handle_exec(uint64_t req_addr)
 		struct fes_nano_cold_record *cold_out =
 			(struct fes_nano_cold_record *)(uintptr_t)
 				FES_DUALBOOT_COLD_RECORD_ADDR;
-		unsigned err = fes_dualboot_prepare_tamago(
+		unsigned err = fes_dualboot_prepare_fesos(
 			&req, g_state.cold_ready, fdt_magic,
 			(const uint8_t *)(uintptr_t)req.atf_src,
 			(const uint8_t *)(uintptr_t)req.entry_src,

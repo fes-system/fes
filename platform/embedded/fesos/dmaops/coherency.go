@@ -2,7 +2,7 @@
 
 // Package dmaops provides ARM64 DMA cache-coherency primitives, aligned buffer
 // pools with fail-closed poison semantics, and fixed descriptor rings for
-// bare-metal TamaGo drivers on QEMU virt and DE25-Nano (Agilex 5).
+// bare-metal FesOS drivers on QEMU virt and DE25-Nano (Agilex 5).
 package dmaops
 
 import "errors"

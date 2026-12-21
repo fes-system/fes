@@ -17,8 +17,8 @@ type BootStatus struct {
 	SelectorPresent bool         `json:"selector_present"`
 	LinuxAvailable  bool         `json:"linux_available"`
 	LinuxError      string       `json:"linux_error,omitempty"`
-	TamagoAvailable bool         `json:"tamago_available"`
-	TamagoError     string       `json:"tamago_error,omitempty"`
+	FesOSAvailable  bool         `json:"fesos_available"`
+	FesOSError      string       `json:"fesos_error,omitempty"`
 	BackupAvailable bool         `json:"backup_available,omitempty"`
 	Trial           *TrialStatus `json:"trial,omitempty"`
 }
@@ -72,15 +72,15 @@ func Status(bootDir string) (BootStatus, error) {
 	} else {
 		st.LinuxAvailable = true
 	}
-	if tamagoRaw, err := readBoundedRegularFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN")); err != nil {
-		st.TamagoError = err.Error()
-	} else if _, err := ValidateTamagoFIT(tamagoRaw); err != nil {
-		st.TamagoError = err.Error()
+	if fesosRaw, err := readBoundedRegularFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN")); err != nil {
+		st.FesOSError = err.Error()
+	} else if _, err := ValidateFesOSFIT(fesosRaw); err != nil {
+		st.FesOSError = err.Error()
 	} else {
-		st.TamagoAvailable = true
+		st.FesOSAvailable = true
 	}
 	if bakRaw, err := readBoundedRegularFile(filepath.Join(bootDir, "FES", "UPLOAD.BAK")); err == nil {
-		if _, err := ValidateTamagoFIT(bakRaw); err == nil {
+		if _, err := ValidateFesOSFIT(bakRaw); err == nil {
 			st.BackupAvailable = true
 		}
 	}
@@ -113,7 +113,7 @@ func Rollback(bootDir string) (BootStatus, error) {
 	if err != nil {
 		return BootStatus{}, fmt.Errorf("%w: backup unavailable: %v", ErrPayloadUnavailable, err)
 	}
-	if _, err := ValidateTamagoFIT(bakRaw); err != nil {
+	if _, err := ValidateFesOSFIT(bakRaw); err != nil {
 		return BootStatus{}, fmt.Errorf("%w: backup FIT invalid: %v", ErrPayloadUnavailable, err)
 	}
 	fesDir := filepath.Join(bootDir, "FES")
@@ -167,8 +167,8 @@ func Select(bootDir, target string, persist bool) (SelectResult, error) {
 	if err != nil {
 		return SelectResult{}, err
 	}
-	if target == OSTamago && !st.TamagoAvailable {
-		return SelectResult{}, fmt.Errorf("%w: tamago payload invalid or missing: %s", ErrPayloadUnavailable, st.TamagoError)
+	if target == OSFesOS && !st.FesOSAvailable {
+		return SelectResult{}, fmt.Errorf("%w: tamago payload invalid or missing: %s", ErrPayloadUnavailable, st.FesOSError)
 	}
 	if target == OSLinux && !st.LinuxAvailable {
 		return SelectResult{}, fmt.Errorf("%w: linux payload invalid or missing: %s", ErrPayloadUnavailable, st.LinuxError)

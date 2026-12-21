@@ -23,7 +23,7 @@ import de25_pool  # noqa: E402
 import verify_tamago_2b as v2b  # noqa: E402
 
 
-def _mock_tamago_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
+def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
     token = "unit-test-token-0123456789abcdef"
     pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
     state = {
@@ -279,7 +279,7 @@ class VerifyTamago2BTests(unittest.TestCase):
 
     def test_exercise_tamago_http_checks_boot_os_and_routes(self) -> None:
         pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
-        srv, thread, token, _ = _mock_tamago_server(boot_next="")
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -289,7 +289,7 @@ class VerifyTamago2BTests(unittest.TestCase):
                 fcore.write_bytes(b"fcore")
                 runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
                 try:
-                    res = runner.exercise_tamago_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                    res = runner.exercise_fesos_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
                     self.assertEqual(res["checks"]["boot_os"]["next"], "")
                     self.assertEqual(res["checks"]["cpu_hdmi_zx81_reject"], 409)
                     self.assertEqual(res["checks"]["dev_reboot_linux"]["state"], "idle")
@@ -301,7 +301,7 @@ class VerifyTamago2BTests(unittest.TestCase):
             thread.join(timeout=2)
 
         # Still fails if GET /v1/boot/os reports uncleared next="fesos".
-        srv_bad, thread_bad, token_bad, _ = _mock_tamago_server(boot_next="fesos")
+        srv_bad, thread_bad, token_bad, _ = _mock_fesos_server(boot_next="fesos")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -312,7 +312,7 @@ class VerifyTamago2BTests(unittest.TestCase):
                 runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
                 try:
                     with self.assertRaises(AssertionError):
-                        runner.exercise_tamago_http(f"http://127.0.0.1:{srv_bad.server_port}", token_bad, b"fcore", pkg_id)
+                        runner.exercise_fesos_http(f"http://127.0.0.1:{srv_bad.server_port}", token_bad, b"fcore", pkg_id)
                 finally:
                     runner.logf.close()
         finally:
@@ -322,7 +322,7 @@ class VerifyTamago2BTests(unittest.TestCase):
 
     def test_cleanup_return_to_linux_passes_kit_lease(self) -> None:
         # 1. Reuses existing lease token for both POST /v1/stop and POST /v1/boot/os.
-        srv, thread, token, state = _mock_tamago_server(boot_next="")
+        srv, thread, token, state = _mock_fesos_server(boot_next="")
         try:
             state["lease_token"] = "existing-lease-tok"
             with tempfile.TemporaryDirectory() as tmp:
@@ -352,7 +352,7 @@ class VerifyTamago2BTests(unittest.TestCase):
             thread.join(timeout=2)
 
         # 2. Claims a fresh lease when none is held and passes it to both stop and boot/os.
-        srv2, thread2, token2, state2 = _mock_tamago_server(boot_next="")
+        srv2, thread2, token2, state2 = _mock_fesos_server(boot_next="")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -476,7 +476,7 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             return FakeRecorder
 
         # 1. Passing run: 440 Hz tone while active, MS2109 click-then-silence after stop.
-        srv, thread, token, _ = _mock_tamago_server(boot_next="")
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
         seen_kits: list[str] = []
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -501,7 +501,7 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                     ),
                 )
                 try:
-                    res = runner.exercise_tamago_http(
+                    res = runner.exercise_fesos_http(
                         f"http://127.0.0.1:{srv.server_port}",
                         token,
                         b"fcore",
@@ -521,7 +521,7 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             thread.join(timeout=2)
 
         # 2. Failing run: pure zeros while active must fail the audio assertion.
-        srv2, thread2, token2, _ = _mock_tamago_server(boot_next="")
+        srv2, thread2, token2, _ = _mock_fesos_server(boot_next="")
         seen_kits2: list[str] = []
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -542,7 +542,7 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 )
                 try:
                     with self.assertRaises(AssertionError):
-                        runner.exercise_tamago_http(
+                        runner.exercise_fesos_http(
                             f"http://127.0.0.1:{srv2.server_port}",
                             token2,
                             b"fcore",
