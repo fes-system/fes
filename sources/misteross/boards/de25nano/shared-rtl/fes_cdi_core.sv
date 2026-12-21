@@ -132,8 +132,10 @@ module fes_cdi_core #(
     );
 
     /* verilator lint_off PINCONNECTEMPTY */
+    // The keyboard is reported because the DE25 standard shell requires it;
+    // the player has none, so its rows go nowhere.
     fes_computer_mailbox_core #(
-        .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .ENABLE_ATAPI_CD(1)
+        .ENABLE_KEYBOARD(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .ENABLE_ATAPI_CD(1)
     ) gp_mailbox (
         .clk(clk), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),

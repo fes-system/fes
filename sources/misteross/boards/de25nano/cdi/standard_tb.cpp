@@ -474,7 +474,7 @@ int main(int argc, char** argv) {
     std::cout << "capabilities " << std::hex << capabilities << std::dec << '\n';
     // Fixed 720p (bit 0), audio (bit 3), HPS DDR (bit 12) and the session
     // display (bit 13), and nothing else: the producer declares exactly these.
-    require(capabilities == 0x3009, "capability word");
+    require(capabilities == 0x300b, "capability word");
     // The CD drive (bit 25) and no ATA disk (bit 16) beside it.
     const uint16_t high = board.ok(1, 16, 0, "capabilities high");
     std::cout << "capabilities high " << std::hex << high << std::dec << '\n';

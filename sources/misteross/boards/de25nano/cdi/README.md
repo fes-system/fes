@@ -17,12 +17,14 @@ as the [Atari ST](../atari-st/README.md) has it. It provides:
 
 It has a simulated component and a package producer,
 `../producers/build_cdi_package.py`, on the shared machine producer. It has no
-recipe in the release catalog and has never run on a kit. The package declares
-fes.computer 1.1: the shell's video, audio and session display (no keyboard
-and no gamepad ports, which the mailbox does not report), HPS DDR, the CD
-drive and the window. Identity requires the mailbox to report exactly these
-capabilities (low word `0x3009`, high word `0x0200`). The sim and the
-producer's tests both check that.
+recipe in the release catalog. The package declares fes.computer 1.1: the
+shell's video, keyboard, audio and session display, HPS DDR, the CD drive and
+the window. The player has no keyboard, but the runtime refuses a standard
+DE25 machine without one (its first kit run, 21 Dec 2026, stopped there), so
+the mailbox reports it and the core ignores the rows. There are no gamepad
+ports yet. Identity requires the mailbox to report exactly these capabilities
+(low word `0x300B`, high word `0x0200`). The sim and the producer's tests
+both check that.
 
 Its first fit (012ca8391, seed 1) met timing on every clock, with 36,922 of
 46,800 ALMs. Its sign-off findings are admitted by `signoff_bases.py`: the

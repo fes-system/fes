@@ -503,7 +503,7 @@ class MachineProducerTests(unittest.TestCase):
         self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': 1})
         interfaces = {i['id']: i for i in manifest['interfaces']}
         self.assertEqual(set(interfaces), {
-            'fes.video.fixed-720p60', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
+            'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
             'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout', 'fes.fabric.firmware-upload',
             'fes.memory.hps-ddr', 'fes.media.atapi-cd', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'})
         self.assertEqual({name for name, i in interfaces.items() if not i['required']}, {'fes.capture.de25-native'})
@@ -521,7 +521,7 @@ class MachineProducerTests(unittest.TestCase):
             key = name.removeprefix('fes.').replace('.', '_').replace('-', '_').upper()
             if interface['required'] and key in masks:
                 word |= masks[key]
-        self.assertEqual((word & 0xffff, word >> 16), (0x3009, 0x0200))
+        self.assertEqual((word & 0xffff, word >> 16), (0x300b, 0x0200))
 
 
 if __name__ == '__main__':

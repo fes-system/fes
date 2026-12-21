@@ -5,8 +5,9 @@ The machine and its gates are in build_machine_package.py. The 490's ROMs
 are not part of the package: the system ROM and the FMV board's ROM are
 uploaded at launch as one 640 KiB image. The disc is the runtime's CD
 service on unit 3 (fes.media.atapi-cd, with no ATA disk), so the endpoint
-answers fes.computer 1.1. The player has no keyboard and, until its
-pointer interface exists, no gamepad ports: the shell declares neither.
+answers fes.computer 1.1. The player has no keyboard, but the runtime's
+standard shell requires one, so the mailbox reports it and the core ignores
+it. Until the pointer interface exists there are no gamepad ports.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ MACHINE = Machine(
     descriptions={
         'cdi490': 'Standard DE25 Philips CD-i 490 with its Digital Video board, uploaded 640 KiB '
                   'system and FMV firmware, board SDRAM and a CD drive served from HPS DDR'},
-    shell=('fes.video.fixed-720p60', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
+    shell=('fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
            'fes.fabric.video.display-plane'),
     interfaces=(('fes.memory.hps-ddr', 1, 0), ('fes.media.atapi-cd', 1, 0),
                 ('fes.capture.de25-native', 1, 0, False)),
