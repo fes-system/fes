@@ -14,12 +14,18 @@ SPEC.loader.exec_module(MODULE)
 
 
 class Pc286DE25AcceptanceTests(unittest.TestCase):
-    def test_marker_allows_observed_ocr_substitutions_but_not_unrelated_text(self):
+    def test_marker_allows_observed_ocr_edits_but_not_unrelated_text(self):
         marker = 'pc286ae0ee826'
         self.assertTrue(MODULE.screen_contains_marker(r'C:\>echo pe28bae0ee826>FES286.TXT', marker))
+        self.assertTrue(MODULE.screen_contains_marker('pe2865d234?fc', 'pc2865d2347fc'))
         self.assertFalse(MODULE.screen_contains_marker(r'C:\> another unrelated value', marker))
         self.assertFalse(MODULE.screen_contains_marker('pc286xxxee826', marker))
+        self.assertFalse(MODULE.screen_contains_marker('pc286ae\n0ee826', marker))
         self.assertFalse(MODULE.screen_contains_marker('short', 'short'))
+
+    def test_guest_startup_error_is_distinct_from_a_command_prompt(self):
+        self.assertTrue(MODULE.guest_startup_error('Bad or missing Command Interpreter'))
+        self.assertFalse(MODULE.guest_startup_error('C:\\>'))
 
     def test_restore_snapshot_waits_for_a_stable_free_lease(self):
         with tempfile.TemporaryDirectory() as td:

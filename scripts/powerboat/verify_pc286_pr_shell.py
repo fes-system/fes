@@ -26,13 +26,28 @@ base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 
 def screen_contains_marker(text, marker):
-    """Allow two OCR substitutions; disk readback still checks the exact bytes."""
+    """Allow two OCR edits on one line; disk readback checks the exact bytes."""
     expected = re.sub(r'[^a-z0-9]', '', marker.lower())
-    actual = re.sub(r'[^a-z0-9]', '', text.lower())
     if len(expected) < 12:
         return False
-    return any(sum(a != b for a, b in zip(actual[i:i + len(expected)], expected)) <= 2
-               for i in range(len(actual) - len(expected) + 1))
+    for line in text.splitlines():
+        actual = re.sub(r'[^a-z0-9]', '', line.lower())
+        # Edit distance to any substring of this line. OCR can drop a glyph
+        # altogether as well as confuse it with another character.
+        previous = list(range(len(expected) + 1))
+        for char in actual:
+            current = [0]
+            for i, wanted in enumerate(expected, 1):
+                current.append(min(current[-1] + 1, previous[i] + 1,
+                                   previous[i - 1] + (char != wanted)))
+            if current[-1] <= 2:
+                return True
+            previous = current
+    return False
+
+
+def guest_startup_error(text):
+    return bool(re.search(r'(?i)bad\s+or\s+missing\s+command\s+interpreter', text))
 
 
 class Pc286Runner(base.Runner):
@@ -187,10 +202,13 @@ class Pc286Runner(base.Runner):
                 n += 1
                 try:
                     text = frame(f'{name}-{n:02d}')
-                    if predicate(text):
-                        return text
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     self.log(f'frame {name} pending: {exc}')
+                else:
+                    if guest_startup_error(text):
+                        raise RuntimeError(f'{name}: DOS reported a missing command interpreter')
+                    if predicate(text):
+                        return text
                 time.sleep(6)
             display_status(name)
             raise RuntimeError(f'{name}: expected guest screen was not observed')
