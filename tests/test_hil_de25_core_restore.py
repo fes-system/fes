@@ -213,6 +213,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
             "def grab(name, attempts=1, settle_bad_shas=None):",
             "    return FRAMES_BY_NAME.get(name)",
+            "def core_video_ready(frame, bad, home): return bool(frame)",
             "def check(name, ok, detail=''):",
             "    R['checks'][name] = bool(ok)",
             "def cli(*args): return {'package_id': 'a' * 64}",
@@ -222,7 +223,6 @@ class De25CoreRestoreTests(unittest.TestCase):
             "    ss = {'session_id': 's1'}",
             "    game = {'id': 'g1'}",
             "    bad = []",
-            "    ok = True",
             '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
             '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
             '    entry = {"core_id": os.environ.get("C_CORE_ID")}',
@@ -230,6 +230,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             '        current = json.loads(os.environ.get("TEST_ROM_SELECTION", "{}"))',
             '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)',
             '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
+            '    ok = core_video_ready(s1, bad, {(HOME or {}).get("center_sha")})',
             '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
             '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
             '    check("idle_after_stop", \'"phase":"idle"\' in lc, lc[:160])',
@@ -275,6 +276,28 @@ class De25CoreRestoreTests(unittest.TestCase):
                     checks = json.loads((out / "checks.json").read_text())
                     self.assertIs(checks["home_renders"], expect_home)
                     self.assertIs(checks["home_after_stop"], expect_after)
+
+            # The deployed driver runs at module scope and uses delay, not
+            # attempts, for the positional capture argument.
+            top_level = base_hilcore.replace("FOGCAST = '/bin/false'\n", "")
+            top_level = top_level.replace("def grab(name, attempts=1, settle_bad_shas=None):",
+                                          "def grab(name, delay=2, settle_bad_shas=None):")
+            top_level = top_level.replace("def run():", 'FOGCAST = os.environ.get("C_FOGCAST") or "/bin/false"\nif True:')
+            top_level = top_level.replace("\nrun()\n", "\n")
+            deployed = root / "deployed.py"
+            deployed.write_text(top_level)
+            subprocess.run(["python3", "-c", patcher, str(deployed)], check=True)
+            generated = deployed.read_text()
+            self.assertLess(generated.index("_fes_orig_grab = grab"), generated.index("FOGCAST ="))
+            self.assertIn("_fes_orig_grab(name, delay, settle_bad_shas=settle_bad_shas)", generated)
+            out = root / "top-level"
+            out.mkdir()
+            env = {**os.environ, "C_API": "http://127.0.0.1:19789", "C_CORE_ID": "fes.zx81",
+                   "C_KIT": "D25", "C_PKG": "/tmp/core.fcore", "TEST_OUT": str(out),
+                   "TEST_FRAMES": json.dumps({"00-home": splash, "10-core": core,
+                                              "11-core": core, "20-home-after-stop": splash})}
+            subprocess.run(["python3", str(deployed)], check=True, env=env)
+            self.assertTrue(json.loads((out / "checks.json").read_text())["home_renders"])
 
             # Exercise the actual generated ROM-plan block against the host
             # response contract, including rejecting a saved/legacy choice.
