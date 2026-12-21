@@ -37,8 +37,8 @@ const (
 	// SupportedUIAPI matches catalogmanager.SupportedUIAPI.
 	SupportedUIAPI = 1
 
-	sourcesRelPath     = "tamago/catalog-sources.json"
-	roomDigestsRelPath = "tamago/room-digests.json"
+	sourcesRelPath     = "fesos/catalog-sources.json"
+	roomDigestsRelPath = "fesos/room-digests.json"
 	roomsRelDir        = "rooms"
 	themesRelDir       = "themes"
 

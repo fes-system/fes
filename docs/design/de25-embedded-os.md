@@ -82,7 +82,7 @@ Unauthenticated callers are refused on the authenticated routes.
 for FesOS (`platform/embedded/fesos/nativecatalog/`). `cmd/fpgaload`
 wires it in `catalog.go`: it reads the official catalog over the kit
 network, installs and selects cores, and keeps rooms and themes on writable
-FESDATA3 (`tamago/catalog-sources.json`, `rooms/`, `themes/`). The wall
+FESDATA3 (`fesos/catalog-sources.json`, `rooms/`, `themes/`). The wall
 clock must be synchronized before a fetch.
 
 [ADR 0014](../adr/0014-firmware-from-the-catalog.md) still records that
