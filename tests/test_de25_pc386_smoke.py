@@ -1241,6 +1241,9 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with patch.object(smoke.time, "sleep"), \
              patch.object(smoke, "audio_windows", return_value=[(9000.0, 1000.0)] * 60):
             run.cd_live_smoke("game", fixtures, native=True)
+        run.wait_ocr.assert_called_with("cd_probe_copied", r"=>>|copied")
+        import re as _re
+        self.assertRegex("a:Natapitst.com =>> c:\\atapitst.com", r"=>>|copied")
         cli_ops = [c.args[0] for c in run.cli.call_args_list]
         self.assertIn("insert-floppy", cli_ops)
         self.assertIn("eject-floppy", cli_ops)

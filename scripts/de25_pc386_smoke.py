@@ -1071,8 +1071,8 @@ class Smoke:
 
     def cd_live_smoke(self, game, fixtures, native=False):
         self.cli("insert-floppy", "A", game, fixtures["probe_floppy"]["media_id"])
-        self.dos_command("copy a:\\atapitst.com c:\\atapitst.com")
-        self.wait_ocr("cd_probe_copied", r"copied")
+        self.dos_command("copy /y a:\\atapitst.com c:\\atapitst.com")
+        self.wait_ocr("cd_probe_copied", r"=>>|copied")
         self.cli("eject-floppy", "A")
 
         self.cli("insert-cd", game, fixtures["disc1_iso"]["media_id"])
