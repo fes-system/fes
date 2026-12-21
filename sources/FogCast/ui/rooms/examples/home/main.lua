@@ -46,6 +46,13 @@ local FILTERS = {
   { id = "handheld", label = "Handhelds", class = "handheld" },
   { id = "arcade", label = "Arcade", class = "arcade" },
 }
+if room.has_local_shell then
+  FILTERS[#FILTERS + 1] = {
+    id = "workbench", label = "Workbench", action = "local_shell",
+    status = "Local desktop & shell",
+    explain = "Open the Workbench desktop, file manager, shell, and tools.",
+  }
+end
 local CONTINUE_MAX = 6
 
 local MENU = { { id = "settings", label = "Settings" } }
@@ -236,7 +243,12 @@ local function publish()
     return
   end
   if area == "rail" then
-    destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
+    local f = FILTERS[filter_i]
+    if f.action then
+      destination.set{ kind = "action", action = f.action, label = f.label, status = f.status, explain = f.explain }
+    else
+      destination.set{ kind = "unresolved", label = f.label }
+    end
     return
   end
   publish_game(page.games[shelf_i])
@@ -255,9 +267,10 @@ local function load_releases(game)
 end
 
 local function load_page(offset)
+  local f = FILTERS[filter_i]
+  if not f or f.action then return end
   window_gen = window_gen + 1
   local gen = window_gen
-  local f = FILTERS[filter_i]
   local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
@@ -468,8 +481,11 @@ local function move_games(dx, dy)
     end
     local next_i = math.max(1, math.min(#FILTERS, filter_i + dy))
     if next_i ~= filter_i then
-      filter_i, shelf_i = next_i, 1
-      load_page(0)
+      filter_i = next_i
+      if not FILTERS[filter_i].action then
+        shelf_i = 1
+        load_page(0)
+      end
     end
     return true
   end
@@ -751,6 +767,7 @@ function on_input(cmd)
       return true
     end
     if area == "rail" then
+      if FILTERS[filter_i].action then return false end
       if FILTERS[filter_i].id == "search" then return start_typing() end
       area = "shelf"
       publish()
@@ -784,7 +801,13 @@ local function focus_hit(id, activate)
     area = "continue"
   elseif kind == "filter" and FILTERS[n] then
     area = "rail"
-    if n ~= filter_i then filter_i, shelf_i = n, 1 load_page(0) end
+    if n ~= filter_i then
+      filter_i = n
+      if not FILTERS[n].action then
+        shelf_i = 1
+        load_page(0)
+      end
+    end
   elseif kind == "cover" and page.games[n] then
     area, shelf_i = "shelf", n
   elseif kind == "continue" and continue[n] then
@@ -977,11 +1000,22 @@ local function draw_cover(grid, game, i, x, y, w, h)
   hit(grid, "cover:" .. i, x, y, w, h)
 end
 
+local function filter_y(grid, i)
+  if FILTERS[i] and FILTERS[i].action then
+    return grid.h - 42
+  end
+  return 70 + (i - 1) * 18
+end
+
 local function draw_filters(grid)
   local t = th()
   retro.bevel(grid, 8, 64, 112, grid.h - 64 - 22)
   for i, f in ipairs(FILTERS) do
-    local y = 70 + (i - 1) * 18
+    local y = filter_y(grid, i)
+    if f.action then
+      retro.rect(grid, 14, y - 6, 100, 1, t.bevel_dark)
+      retro.rect(grid, 14, y - 5, 100, 1, t.bevel_light)
+    end
     if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
     retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == filter_i and "highlight" or "raised" })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
@@ -991,8 +1025,8 @@ end
 local function draw_games(grid)
   local t = th()
   draw_continue(grid)
-  gfx.segment("filters|" .. filter_i, draw_filters, grid)
-  if area == "rail" and not in_menu and not typing then focus(grid, 12, 68 + (filter_i - 1) * 18, 104, 16) end
+  gfx.segment("filters|" .. filter_i .. "|" .. grid.h, draw_filters, grid)
+  if area == "rail" and not in_menu and not typing then focus(grid, 12, filter_y(grid, filter_i) - 2, 104, 16) end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
     retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
@@ -1049,6 +1083,10 @@ local function draw_games(grid)
   if typing then
     draw_keys(grid)
     footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
+    return
+  end
+  if area == "rail" and not in_menu and FILTERS[filter_i].action then
+    footer(grid, "A Open Workbench   LB/RB Tab   B Back", painted.name)
     return
   end
   footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, painted.name)
