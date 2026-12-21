@@ -336,10 +336,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   When `LocalShell` is unset, no UI entry point is shown. Opening is refused
   while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**FesOS Workbench**,
-  `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **FesOS Workbench** row when registered. On DE25-Nano
-  multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active gameplay.
+  adds the allowlisted `local_shell` launcher action both as a bottom-pinned
+  **Workbench** entry in the **Home → GAMES** filter rail (below **Computers**,
+  **Consoles**, **Handhelds**, and **Arcade**) and as the **FesOS Workbench**
+  (`>_`) tile under **Home → Systems → Utilities**. **Settings → About →
+  Diagnostics** also exposes a **FesOS Workbench** row when registered. On
+  DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
+  gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
   `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
   `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
