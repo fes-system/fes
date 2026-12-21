@@ -900,6 +900,11 @@ for i in "${!PKGS[@]}"; do
       SMOKE_VIDEO="/dev/v4l/by-id/fes-ms2109-hil"
       SKIP_HDMI_AUDIO=0
     fi
+    if [ "$CORE_ID" = fes.pcxt-dos ]; then
+      # Read the native display surface for exact CGA glyphs. When the pool
+      # supplied a physical capture kit, keep its speaker audio test active.
+      SMOKE_VIDEO="http://$API/api/v1/session/frame?source=display&format=png"
+    fi
     if [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
       if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
         CBL_SSH=$TMPDIR_PATH/cbl-ssh

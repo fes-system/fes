@@ -542,14 +542,23 @@ def main(argv=None) -> int:
     parser.add_argument("frames", nargs="+")
     args = parser.parse_args(argv)
     check = pcxt_fes_xt_dos if args.pcxt_fes_xt and args.core == "fes.pcxt-dos" else CHECKS.get(args.core)
-    size = (1280, 720) if check is pcxt_fes_xt_dos else SIZES.get(args.core, (WIDTH, HEIGHT))
+    size = SIZES.get(args.core, (WIDTH, HEIGHT))
     if check is None:
         print(json.dumps({"core": args.core, "checked": False}))
         return 3
     results = {}
     try:
         for frame in args.frames:
-            ok, detail = check(decode(frame, *size))
+            if check is pcxt_fes_xt_dos:
+                # Match glyph centers at the capture's native resolution.
+                if __package__:
+                    from . import pcxt_dos_hil_acceptance as dos
+                else:
+                    import pcxt_dos_hil_acceptance as dos
+                width, height, rgb, _ = dos.decode_capture(frame)
+                ok, detail = check(rgb, width, height)
+            else:
+                ok, detail = check(decode(frame, *size))
             results[frame] = {"ok": ok, "detail": detail}
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"core": args.core, "checked": False, "error": str(error)[:300]}))

@@ -42,6 +42,9 @@ int main(int argc, char **argv) {
     std::vector<unsigned> key_codes;
     std::ofstream trace("bus.log");
     uint64_t cycles=0, post_cycle=0, boot_cycle=0, sector_cycle=0, prompt_cycle=0, dir_cycle=0;
+#ifdef PCXT_FES_BIOS_POST
+    uint64_t post_beep_begin=0, post_beep_end=0;
+#endif
     unsigned pixel_phase=0, bat_reads=0, key_reads=0, media_reads=0;
     unsigned dma2_completions=0, irq6_edges=0, pending_address=0;
     bool pending=false, last_dma=false, last_irq=false, post=false, boot=false, sector=false, live=false;
@@ -131,6 +134,10 @@ int main(int argc, char **argv) {
             if(ip==PCXT_FES_BIOS_ERROR || ip==PCXT_FES_BIOS_POST_ERROR) {screen();require(false,"FES XT BIOS reported POST/boot error",cycles);}
             if(ip==PCXT_FES_BIOS_POST && !post) {post=true;post_cycle=cycles;}
             if(ip==PCXT_FES_BIOS_BOOT && !boot) {
+                require(post_beep_begin && post_beep_end > post_beep_begin &&
+                        post_beep_end-post_beep_begin >= 5000000 &&
+                        post_beep_end-post_beep_begin <= 12000000,
+                        "FES XT POST speaker gate duration",cycles);
 #else
             if(ip==0xfe47a)require(false,"BIOS reported POST error",cycles);
             if(ip==0xfe49a && !post) {require(flags==0,"BIOS POST flags",cycles);post=true;post_cycle=cycles;}
@@ -165,6 +172,12 @@ int main(int argc, char **argv) {
         }
         if(done && game_launch && wr && kind==1 && (addr&0xffff)==0x3d8 && (data&2)) graphics_mode=true;
         if(done && kind==1) {
+#ifdef PCXT_FES_BIOS_POST
+            if(wr && post && !boot && (addr&0xffff)==0x61) {
+                if((data&3)==3 && !post_beep_begin) post_beep_begin=cycles;
+                if((data&3)==0 && post_beep_begin && !post_beep_end) post_beep_end=cycles;
+            }
+#endif
             if(wr && (addr&0xffff)==0x3d9 && data==0x0f) cga_mode6_colour=true;
             trace<<cycles<<" "<<(wr?'W':'R')<<" "<<std::hex<<addr<<" "<<data<<std::dec<<"\n";
             if(!wr && (addr&0x3ff)==0x60) {

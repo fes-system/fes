@@ -175,6 +175,19 @@ post_init:
     call print
     jmp no_boot
 post_complete:
+    /* The XT signals successful POST with one short PIT channel 2 tone.
+       IRQ0 is enabled here; keep the gate on for two elapsed BIOS ticks. */
+    in al, 0x61
+    push ax
+    or al, 3
+    out 0x61, al
+    mov bx, word ptr [TICKS]
+1:  mov ax, word ptr [TICKS]
+    sub ax, bx
+    cmp ax, 2
+    jb 1b
+    pop ax
+    out 0x61, al
     mov si, offset boot_message
     call print
     int 0x19

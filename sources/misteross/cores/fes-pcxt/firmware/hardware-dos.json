@@ -22,7 +22,7 @@
     "name": "FES XT BIOS 1.00",
     "file": "firmware/fes_xt/fes-xt.bin",
     "size": 8192,
-    "sha256": "589565ec68fd2cd877b4e2a157a904e771dd2ae3457e0ef8894aa94764c82609",
+    "sha256": "2c238a94749763bf992d2e3265fb286355a38b70bfd3bd30280776b8761a8865",
     "url": "https://github.com/fes-system/fes/tree/main/sources/misteross/cores/fes-pcxt/firmware/fes_xt",
     "source": "https://github.com/fes-system/fes/tree/main/sources/misteross/cores/fes-pcxt/firmware/fes_xt",
     "license": "GPL-3.0-only"
