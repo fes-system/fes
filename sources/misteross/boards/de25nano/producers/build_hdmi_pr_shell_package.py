@@ -78,6 +78,9 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
+# Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
+TOOLCHAIN_CACHE_PERSONAS = frozenset(('486sx', 'pc286'))
+
 # Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
 # personas are selected. SHELL_DIR also holds files only persona revisions
 # stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
@@ -1202,10 +1205,13 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('sealed HDMI+PR shell requires the reviewed placement and routing regions')
     if compile_only and package_output is not None:
         raise BuildError('compile-only cannot select a package destination')
-    if '486sx' in personas:
-        toolchain_dir = Path(toolchain_cache_root) if toolchain_cache_root else None
+    toolchain_personas = tuple(pid for pid in personas if pid in TOOLCHAIN_CACHE_PERSONAS)
+    toolchain_dir = Path(toolchain_cache_root).expanduser() if toolchain_cache_root else None
+    if toolchain_personas:
         if toolchain_dir is None or not toolchain_dir.is_dir():
-            raise BuildError('486sx persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT')
+            names = ', '.join(toolchain_personas)
+            verb = 'persona requires' if len(toolchain_personas) == 1 else 'personas require'
+            raise BuildError(f'{names} {verb} --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     cache = None
     if use_cache:
@@ -1240,8 +1246,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         (output / 'execution.json').write_text(json.dumps(execution, sort_keys=True, indent=2) + '\n')
 
         run_env = dict(env)
-        if '486sx' in personas:
-            run_env['FES_TOOLCHAIN_CACHE_ROOT'] = str(Path(toolchain_cache_root).resolve())
+        if toolchain_personas:
+            run_env['FES_TOOLCHAIN_CACHE_ROOT'] = str(toolchain_dir.resolve())
 
         report = {
             'enabled': cache is not None,
