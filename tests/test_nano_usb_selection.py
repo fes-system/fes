@@ -35,7 +35,7 @@ class USBSelectionTests(unittest.TestCase):
                 with self.subTest(bad=bad),self.assertRaises(ValueError):entry.usb_control_option(changed)
 
     def test_build_input_is_limited_to_the_usb_diagnostic(self):
-        spec=importlib.util.spec_from_file_location('usb_sdk_build',ROOT/'platform/embedded/tamago/build.py')
+        spec=importlib.util.spec_from_file_location('usb_sdk_build',ROOT/'platform/embedded/fesos/build.py')
         build=importlib.util.module_from_spec(spec);spec.loader.exec_module(build)
         self.assertEqual(build.usb_input_option('usbcheck',None),'boot-keyboard')
         self.assertEqual(build.usb_input_option('usbcheck','gamepad'),'gamepad')

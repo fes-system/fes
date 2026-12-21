@@ -8,7 +8,7 @@ import struct
 import tempfile
 import unittest
 
-PATH = Path(__file__).resolve().parents[1] / "platform/embedded/tamago/build.py"
+PATH = Path(__file__).resolve().parents[1] / "platform/embedded/fesos/build.py"
 spec = importlib.util.spec_from_file_location("embedded_board_build", PATH)
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)

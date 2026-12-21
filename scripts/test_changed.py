@@ -79,18 +79,18 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
             [sys.executable, "-c", "import sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from consistency import check; print(check(Path('.')))"],
             tools=["go"], files=["scripts/consistency.py"])
         if any(affected.native_computer_input(path) for path in impact["paths"]):
-            add("parent", "native computer transport and command failures", "platform/embedded/tamago",
+            add("parent", "native computer transport and command failures", "platform/embedded/fesos",
                 ["go", "test", "-race", "-count=1", "-timeout", "90s", "./computer/..."], tools=["go", "cc"],
                 files=["go.mod"])
         if any(affected.native_sd_input(path) for path in impact["paths"]):
-            add("parent", "native SD firmware lease and PIO lifecycle", "platform/embedded/tamago",
+            add("parent", "native SD firmware lease and PIO lifecycle", "platform/embedded/fesos",
                 ["go", "test", "-race", "-count=1", "-timeout", "90s", "./sdcontrol", "./sdhci", "./ext4", "./fat", "./packagestore", "./fatcheck", "./storagepolicy"],
                 tools=["go", "cc", "mformat", "mcopy", "mmd", "mtype"], files=["sdcontrol/session_test.go", "sdhci/sdhci.go", "packagestore/store_test.go"])
         if any(affected.native_fabric_input(path) for path in impact["paths"]):
             add("parent", "native runtime firmware and FPGA launch integration", ".",
-                [sys.executable, "platform/embedded/tamago/nativefabric/verify.py"],
+                [sys.executable, "platform/embedded/fesos/nativefabric/verify.py"],
                 tools=["go", "cc", "c++", "verilator"],
-                files=["platform/embedded/tamago/nativefabric/verify.py",
+                files=["platform/embedded/fesos/nativefabric/verify.py",
                        "platform/embedded/firmware/tests/native_rpc.cpp"])
         if any(affected.native_compatibility_input(path) for path in impact["paths"]):
             add("parent", "native Go and runtime package compatibility parity", ".",
@@ -99,11 +99,11 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
                     "sources/libmister-runtime/src/native/core_package.cpp"])
         if any(affected.embedded_producer_check_input(path) for path in impact["paths"]):
             add("parent", "embedded producer identity and native control integration", ".",
-                [sys.executable, "platform/embedded/tamago/nativefabric/verify_producer.py",
+                [sys.executable, "platform/embedded/fesos/nativefabric/verify_producer.py",
                  *(["--allow-dirty"] if local else [])],
                 tools=["go", "cc", "c++", "g++", "make", "verilator", "verilator_bin", "git"],
                 files=["sources/misteross/prototypes/embedded_control/producer.py",
-                       "platform/embedded/tamago/nativefabric/verify_producer.py"])
+                       "platform/embedded/fesos/nativefabric/verify_producer.py"])
         if any(affected.embedded_board_control_check_input(path) for path in impact["paths"]):
             add("parent", "DE25 Avalon control and native integration", ".",
                 [sys.executable, "sources/misteross/prototypes/de25_board_control/verify.py", "--standalone"],

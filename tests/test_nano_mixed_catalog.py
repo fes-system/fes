@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('test_nano_mixed_catalog_builder',
-                                              ROOT/'platform/embedded/tamago/build.py')
+                                              ROOT/'platform/embedded/fesos/build.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 

@@ -6,7 +6,7 @@
 
 ## Context
 
-About 28 PRs merged a day between 14 November and 4 December 2026, many crossing modules. Go modules link through `replace` directives to sibling paths (`platform/embedded/tamago/go.mod` replaces `../../../sources/FogCast`), and in-tree versions such as `FogCast/appliance v0.0.0` mean nothing outside one commit. Core RTL still depends on unversioned `fes-common` modules and per-board tops; the core port and shell versions in forward plan contract 2 do not exist yet.
+About 28 PRs merged a day between 14 November and 4 December 2026, many crossing modules. Go modules link through `replace` directives to sibling paths (`platform/embedded/fesos/go.mod` replaces `../../../sources/FogCast`), and in-tree versions such as `FogCast/appliance v0.0.0` mean nothing outside one commit. Core RTL still depends on unversioned `fes-common` modules and per-board tops; the core port and shell versions in forward plan contract 2 do not exist yet.
 
 Independent core releases are wanted. Repository boundaries do not provide them; versioned contracts and the catalog do ([ADR 0007](0007-core-release-is-a-signed-catalog-entry.md)).
 

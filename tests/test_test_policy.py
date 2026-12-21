@@ -226,8 +226,8 @@ class SelectTestModesTests(unittest.TestCase):
                      'sources/misteross/prototypes/embedded_control/embedded_producer_top.sv',
                      'sources/misteross/prototypes/de25_board_control/fes_de25_embedded.sv',
                      'sources/misteross/prototypes/de25_board_control/verify.py',
-                     'platform/embedded/tamago/nativefabric/producer_integration_test.go',
-                     'platform/embedded/tamago/nativefabric/verify_producer.py'):
+                     'platform/embedded/fesos/nativefabric/producer_integration_test.go',
+                     'platform/embedded/fesos/nativefabric/verify_producer.py'):
             with self.subTest(path=path):
                 self.assertEqual(test_policy.select_test_modes([path]), ALL_FALSE)
         self.assertTrue(test_policy.select_test_modes(['sources/misteross/cores/fes-common/rtl/unknown.sv'])['video'])
@@ -239,8 +239,8 @@ class SelectTestModesTests(unittest.TestCase):
                  'sources/mister-packages/packages/fabric/fes_fabric_embedded_sd.yaml',
                  'sources/mister-packages/testdata/oracles/fes-embedded-sd.json',
                  'platform/embedded/firmware/nano_sd.c',
-                 'platform/embedded/tamago/sdcontrol/session.go',
-                 'platform/embedded/tamago/sdhci/sdhci.go',
+                 'platform/embedded/fesos/sdcontrol/session.go',
+                 'platform/embedded/fesos/sdhci/sdhci.go',
                  'platform/embedded/nano/cold_profile.py',
                  'platform/embedded/entry/build.py']
         self.assertEqual(test_policy.select_test_modes(paths), ALL_FALSE)

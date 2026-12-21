@@ -37,7 +37,7 @@ class EmbeddedOptInTests(unittest.TestCase):
             )
             compiler.chmod(0o700)
             result = subprocess.run(
-                [sys.executable, str(ROOT / "platform/embedded/tamago/run.py"),
+                [sys.executable, str(ROOT / "platform/embedded/fesos/run.py"),
                  "probe", "--board", board, "--compiler", str(compiler),
                  "--output", str(output),
                  *(["--qemu", str(compiler)] if board == "qemu" else []), *options],
