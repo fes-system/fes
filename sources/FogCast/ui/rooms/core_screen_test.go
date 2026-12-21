@@ -1023,6 +1023,15 @@ func TestCoreScreenSpectrumPlus3ShowsBothSlotsAndRoutesByUnit(t *testing.T) {
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionChangeDisk || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].MediaID != disk2ID || acts[0].MediaName != "COMBO2.DSK" {
 		t.Fatalf("running unit 1 next_disk = %+v", acts)
 	}
+	// A ready unit with no confirmed live filename must not display the saved
+	// next-start filename under IN THE DRIVE NOW.
+	host.snap.Session.MediaNames = map[uint8]string{0: "COMBO.TZX"}
+	r = loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
+	r.SetSessionState("active")
+	text = frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Name unavailable") }))
+	if strings.Contains(text, "COMBO1.DSK") {
+		t.Fatalf("unconfirmed ready unit displayed next-start filename:\n%s", text)
+	}
 }
 
 // spectrumWithPort is the Spectrum family plus a MiSTer port of the 48K in

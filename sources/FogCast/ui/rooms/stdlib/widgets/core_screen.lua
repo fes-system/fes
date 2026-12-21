@@ -1044,10 +1044,8 @@ local function drive_part()
         name = "Loading…"
       elseif loaded ~= "" then
         name = loaded
-      elseif slot and slot.name and slot.name ~= "" then
-        name = slot.name
       else
-        name = "Ready"
+        name = "Name unavailable"
       end
       local saves = (u.state ~= "empty") and media_saves(game and game.package_id, role)
       local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")

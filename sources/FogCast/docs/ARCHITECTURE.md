@@ -5421,9 +5421,11 @@ the runtime confirms launcher focus. After a refusal it follows the focus that
 the session's reply reports, and after an unconfirmed failure it stays focused.
 The paired listener admits only
 that kit's captured session, hardware/starter reads, exact starter imports,
-media imports of at most the largest image the media selector inserts
-(839,680 bytes, a declared-geometry Atari ST floppy) and live
-replace/clear/display operations. The unit still checks its exact format and
+media imports up to `MaxRemovableMediaBytes` (32 MiB, covering tapes, PC
+floppies, and home-computer disks), dedicated `/api/v1/core-media/hard-disk`
+and `/api/v1/core-media/cd` imports, and paired live
+replace/clear/display, `/api/v1/session/disk/{insert,eject}`, and
+`/api/v1/session/cd/{insert,eject}` operations. The unit still checks its exact format and
 size on insert. These do not change the library's next-start media selection.
 The Change media selector lists each observed removable media unit as a slot
 on multi-unit cores (for example Spectrum +3 cassette and disk, or pc386 floppy
