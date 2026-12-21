@@ -14,9 +14,10 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+var avStreamStartupTimeout = 10 * time.Second
+
 const (
 	maxConcurrentAVStreams = 4
-	avStreamStartupTimeout = 10 * time.Second
 	avStreamWriteTimeout   = 10 * time.Second
 	avVideoQueueCap        = 4
 	avAudioQueueCap        = 16
@@ -92,12 +93,24 @@ func registerAVStreamRoutes(mux *http.ServeMux, service Service) {
 		streamCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 
+		// Bound both upstream connection setup and initial packet reads so a
+		// stalled target cannot hold an A/V stream slot indefinitely.
+		startupTimer := time.AfterFunc(avStreamStartupTimeout, cancel)
+		defer startupTimer.Stop()
+
 		videoResp, err := displaySvc.OpenDisplayStream(streamCtx, target, protocol.DisplayStreamOptions{
 			Source: opts.Source,
 			Format: protocol.DisplayStreamFormatRaw,
 			FPS:    opts.FPS,
 		})
 		if err != nil {
+			if r.Context().Err() == nil && streamCtx.Err() != nil {
+				writeAVStreamError(w, &protocol.APIError{
+					Code:    protocol.CodeMiSTerUnavailable,
+					Message: "timed out opening A/V display stream",
+				})
+				return
+			}
 			writeAVStreamError(w, err)
 			return
 		}
@@ -106,6 +119,13 @@ func registerAVStreamRoutes(mux *http.ServeMux, service Service) {
 		})
 		if err != nil {
 			_ = videoResp.Body.Close()
+			if r.Context().Err() == nil && streamCtx.Err() != nil {
+				writeAVStreamError(w, &protocol.APIError{
+					Code:    protocol.CodeMiSTerUnavailable,
+					Message: "timed out opening A/V audio stream",
+				})
+				return
+			}
 			writeAVStreamError(w, err)
 			return
 		}
@@ -141,7 +161,6 @@ func registerAVStreamRoutes(mux *http.ServeMux, service Service) {
 			firstAudioCh <- avAudioPacket{hdr: hdr, pcm: pcm, err: readErr}
 		}()
 
-		timer := time.NewTimer(avStreamStartupTimeout)
 		var (
 			firstVideo avVideoPacket
 			firstAudio avAudioPacket
@@ -165,14 +184,11 @@ func registerAVStreamRoutes(mux *http.ServeMux, service Service) {
 				}
 				firstAudio = a
 				haveAudio = true
-			case <-timer.C:
-				startErr = context.DeadlineExceeded
 			case <-streamCtx.Done():
 				startErr = streamCtx.Err()
 			}
 		}
-		timer.Stop()
-		if startErr != nil {
+		if !startupTimer.Stop() || startErr != nil || streamCtx.Err() != nil {
 			closeUpstreams()
 			startWG.Wait()
 			writeAVStreamError(w, &protocol.APIError{
