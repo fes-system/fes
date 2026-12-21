@@ -70,9 +70,11 @@ local tab = saved.tab == "SYSTEMS" and 2 or 1
 local in_menu, menu_i = false, 1
 
 -- GAMES state. area is "continue" (the banner while setup is unfinished),
--- "rail" or "shelf".
+-- "rail" or "shelf". filter_i always names the active library filter;
+-- rail_action_i is set only while the rail cursor rests on a bottom action.
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 2, 1, 1
+local rail_action_i = nil
 
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
@@ -238,16 +240,16 @@ local function publish()
     if c then destination.set{ kind = "game", label = c.title, game_id = c.id, system = c.system, kicker = "Continue" } end
     return
   end
-  if typing or (area == "rail" and FILTERS[filter_i].id == "search") then
+  if typing or (area == "rail" and not rail_action_i and FILTERS[filter_i].id == "search") then
     publish_search()
     return
   end
   if area == "rail" then
-    local f = FILTERS[filter_i]
-    if f.action then
+    if rail_action_i then
+      local f = FILTERS[rail_action_i]
       destination.set{ kind = "action", action = f.action, label = f.label, status = f.status, explain = f.explain }
     else
-      destination.set{ kind = "unresolved", label = f.label }
+      destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
     end
     return
   end
@@ -267,10 +269,9 @@ local function load_releases(game)
 end
 
 local function load_page(offset)
-  local f = FILTERS[filter_i]
-  if not f or f.action then return end
   window_gen = window_gen + 1
   local gen = window_gen
+  local f = FILTERS[filter_i]
   local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
@@ -474,17 +475,23 @@ local function move_games(dx, dy)
     return true
   end
   if area == "rail" then
-    if dx > 0 then area = "shelf" return true end
-    if dy < 0 and filter_i == 1 then
+    if dx > 0 then rail_action_i = nil area = "shelf" return true end
+    local cur = rail_action_i or filter_i
+    if dy < 0 and cur == 1 then
+      rail_action_i = nil
       if banner or #continue > 0 then area = "continue" else in_menu = true end
       return true
     end
-    local next_i = math.max(1, math.min(#FILTERS, filter_i + dy))
-    if next_i ~= filter_i then
-      filter_i = next_i
-      if not FILTERS[filter_i].action then
-        shelf_i = 1
-        load_page(0)
+    local next_i = math.max(1, math.min(#FILTERS, cur + dy))
+    if next_i ~= cur then
+      if FILTERS[next_i].action then
+        rail_action_i = next_i
+      else
+        rail_action_i = nil
+        if next_i ~= filter_i then
+          filter_i, shelf_i = next_i, 1
+          load_page(0)
+        end
       end
     end
     return true
@@ -649,7 +656,7 @@ local function set_query(text)
 end
 
 local function start_typing()
-  tab, in_menu, area = 1, false, "rail"
+  tab, in_menu, area, rail_action_i = 1, false, "rail", nil
   if FILTERS[filter_i].id ~= "search" then
     filter_i = 1
     load_page(0)
@@ -767,7 +774,7 @@ function on_input(cmd)
       return true
     end
     if area == "rail" then
-      if FILTERS[filter_i].action then return false end
+      if rail_action_i then return false end
       if FILTERS[filter_i].id == "search" then return start_typing() end
       area = "shelf"
       publish()
@@ -791,6 +798,7 @@ local function focus_hit(id, activate)
     return true
   end
   if kind ~= "menu" and in_menu then in_menu, painted = false, nil end
+  if kind ~= "filter" then rail_action_i = nil end
   if kind == "tab" and TABS[n] then
     if not activate then return false end
     if n ~= tab then switch_tab(n - tab) end
@@ -801,10 +809,12 @@ local function focus_hit(id, activate)
     area = "continue"
   elseif kind == "filter" and FILTERS[n] then
     area = "rail"
-    if n ~= filter_i then
-      filter_i = n
-      if not FILTERS[n].action then
-        shelf_i = 1
+    if FILTERS[n].action then
+      rail_action_i = n
+    else
+      rail_action_i = nil
+      if n ~= filter_i then
+        filter_i, shelf_i = n, 1
         load_page(0)
       end
     end
@@ -1009,6 +1019,7 @@ end
 
 local function draw_filters(grid)
   local t = th()
+  local sel_i = rail_action_i or filter_i
   retro.bevel(grid, 8, 64, 112, grid.h - 64 - 22)
   for i, f in ipairs(FILTERS) do
     local y = filter_y(grid, i)
@@ -1016,17 +1027,18 @@ local function draw_filters(grid)
       retro.rect(grid, 14, y - 6, 100, 1, t.bevel_dark)
       retro.rect(grid, 14, y - 5, 100, 1, t.bevel_light)
     end
-    if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
-    retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == filter_i and "highlight" or "raised" })
+    if i == sel_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
+    retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == sel_i and "highlight" or "raised" })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
   end
 end
 
 local function draw_games(grid)
   local t = th()
+  local sel_i = rail_action_i or filter_i
   draw_continue(grid)
-  gfx.segment("filters|" .. filter_i .. "|" .. grid.h, draw_filters, grid)
-  if area == "rail" and not in_menu and not typing then focus(grid, 12, filter_y(grid, filter_i) - 2, 104, 16) end
+  gfx.segment("filters|" .. sel_i .. "|" .. grid.h, draw_filters, grid)
+  if area == "rail" and not in_menu and not typing then focus(grid, 12, filter_y(grid, sel_i) - 2, 104, 16) end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
     retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
@@ -1085,7 +1097,7 @@ local function draw_games(grid)
     footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
     return
   end
-  if area == "rail" and not in_menu and FILTERS[filter_i].action then
+  if area == "rail" and not in_menu and rail_action_i then
     footer(grid, "A Open Workbench   LB/RB Tab   B Back", painted.name)
     return
   end

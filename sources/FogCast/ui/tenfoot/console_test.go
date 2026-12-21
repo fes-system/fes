@@ -213,6 +213,13 @@ func TestHomeGamesRailWorkbenchTrigger(t *testing.T) {
 			return !s.Console.Open && s.Room.ID == "example.home" && roomTextHas(s, "Workbench") && shellCalls.Load() == 1
 		})
 
+		// Return to All (filter:2), click Workbench (filter:9) directly, close
+		// it, and confirm returning to the shelf keeps All active (pagination
+		// and on_resume still refresh the shelf instead of sticking on action).
+		clickRoomHit(t, app, snap, "filter:2")
+		snap = waitFor(t, app, "All filter games ready", func(s Snapshot) bool {
+			return s.Room.Destination.Kind != "action" && roomTextHas(s, "Ready")
+		})
 		clickRoomHit(t, app, snap, "filter:9")
 		if !app.ConsoleOpen() {
 			t.Fatal("expected clicking filter:9 to open FesOS Workbench")
@@ -220,6 +227,11 @@ func TestHomeGamesRailWorkbenchTrigger(t *testing.T) {
 		app.CloseConsole(now)
 		waitFor(t, app, "second shell run finished", func(s Snapshot) bool {
 			return !s.Console.Open && shellCalls.Load() == 2
+		})
+
+		app.HandleCommand(CmdRight, now)
+		waitFor(t, app, "returned to All shelf with game ready", func(s Snapshot) bool {
+			return s.Room.Destination.Kind != "action" && roomTextHas(s, "Ready")
 		})
 	})
 }
