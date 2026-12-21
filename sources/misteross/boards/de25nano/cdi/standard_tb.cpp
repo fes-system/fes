@@ -26,6 +26,7 @@
 // capture clock on step CAP_STEP, the machine's 30 MHz with its rising edges
 // on the 90's; the peripheral 100 MHz and the pixel 74.25 MHz unrelated.
 #include "Vcdi_standard_bench.h"
+#include "linux/cpu_hdmi.hpp"
 #include "native/atapi_cd.hpp"
 #include "verilated.h"
 
@@ -63,7 +64,9 @@ constexpr uint32_t kCaptureOffset = 0x00A00000u;
 constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
 constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
 constexpr uint32_t kFvc1Magic = 0x31435646u;
-constexpr uint32_t kLineBytes = 192u * 16u;
+// The row pitch the kit's CPU-HDMI reader uses for FVC1 (800 pixels), not
+// the 768 the picture fills: a capture at its own width shears on HDMI.
+constexpr uint32_t kLineBytes = mister::CpuHdmiScaler::kCaptureStrideWords * 4u;
 constexpr uint32_t kRomBytes = 655360;     // the system ROM and the FMV board's
 // The colour shown: CLUT entry 1 is red f8, green 40, blue 10; at plane A's
 // weight 63 the mix gives ((v - 16) * 63 >> 6) + 16 of each, f4, 3f, 10

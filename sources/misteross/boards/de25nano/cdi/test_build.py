@@ -58,11 +58,15 @@ class Component(unittest.TestCase):
         self.assertEqual(clk, int(1e12 / 90e6))
         self.assertEqual(build.MACHINE_HZ * 3, 90000000)
 
-    def test_a_line_of_768_bgrx_pixels_is_the_capture_stride(self):
+    def test_the_capture_stride_is_the_cpu_hdmi_readers_fvc1_row(self):
+        # The kit reads FVC1 rows at its own pitch (800 BGRX pixels), not at
+        # the 768 the picture fills; a capture at its width shears on HDMI.
+        header = (HERE.parents[3] / "libmister-runtime/src/linux/cpu_hdmi.hpp").read_text()
+        reader = int(re.search(r"kCaptureStrideWords = (\d+);", header).group(1))
         top = (HERE / "fes_de25_cdi_standard.v").read_text()
-        self.assertIn(".STRIDE_WORDS(16'd192)", top)
+        self.assertIn(f".STRIDE_WORDS(16'd{reader * 4 // 16})", top)
         self.assertIn(".FORMAT_MAGIC(32'h31435646)", top)
-        self.assertEqual(768 * 4 // 16, 192)
+        self.assertGreaterEqual(reader, 768)
 
 
 class BoardTop(unittest.TestCase):

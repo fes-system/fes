@@ -267,7 +267,7 @@ module fes_de25_cdi_standard #(
     /* verilator lint_off PINCONNECTEMPTY */
     fes_de25_raw_capture_dyn #(
         .CAPTURE_BASE(28'h000A0000), .SLOT_WORDS(28'h00020000),
-        .STRIDE_WORDS(16'd192), .PALETTE_WORDS(7'd0),
+        .STRIDE_WORDS(16'd200), .PALETTE_WORDS(7'd0),
         .LINE_BEAT_BITS(8), .META_BITS(1),
         .FORMAT_MAGIC(32'h31435646)
     ) raw_capture (

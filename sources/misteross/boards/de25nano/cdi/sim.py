@@ -108,7 +108,7 @@ def run():
                     *(f"-G{k}={v}" for k, v in params.items() if k in declared),
                     *["-I" + str(path) for path in includes(output)],
                     "-CFLAGS", f"-O2 -std=c++17 -DSTEPS={cdi.CORE_STEPS} -DCAP_STEP={cap_step} "
-                    f"-I{cdi.RUNTIME} -D_FILE_OFFSET_BITS=64",
+                    f"-I{cdi.RUNTIME} -I{cdi.RUNTIME.parent / 'include'} -D_FILE_OFFSET_BITS=64",
                     *map(str, files)], check=True, cwd=ROOT)
     subprocess.run([str(output / "Vcdi_standard_bench")], check=True, cwd=output)
 
