@@ -1282,8 +1282,8 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
-                 "BOARD_SDRAM", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS",
-                 "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
+                 "BOARD_SDRAM", "STEREO_AUDIO", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS",
+                 "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     # Where the core keeps its memory, as the build record names it: its own

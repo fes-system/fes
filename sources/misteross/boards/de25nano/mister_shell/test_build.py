@@ -190,6 +190,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("port-pll/rtl/pll/pll_0002.v", spec.EXTERNAL_SHA256)
         self.assertEqual(spec.MACHINE_HZ, 50000000)
         self.assertTrue(spec.BOARD_SDRAM)
+        self.assertTrue(build.board.stereo_audio(spec))
         self.assertEqual(spec.SDRAM_PADS, "bidir")
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
         self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
