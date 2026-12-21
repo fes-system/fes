@@ -426,10 +426,10 @@ the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
 host joins the cartridge with the user's own BIOS from
 `firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
 runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
-launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
-as a PSX disc's does, only so the container may pass the unbound stream's
-32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
-and it still refuses a cartridge whose P and sprites do not fit the shell's
+launch binds the stream to its library game (`protocol.MisterShellActive`),
+as every MiSTer port's does; here that only lets the container pass the unbound
+stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
+save, and it still refuses a cartridge whose P and sprites do not fit the shell's
 SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
@@ -4822,10 +4822,18 @@ Streamed library launches bind the ROM digest and game ID for persistent
 cartridge or console backup memory for the DE10 upstream-binary programming
 profiles `mister-megadrive-v1`, `mister-gameboy-v1`, `mister-snes-v1`,
 `mister-nes-v1`, `mister-pce-v1`, and `mister-megacd-v1`, and for
-`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. A MiSTer port
-using `de25-mister-shell-v1` can share those core IDs but does not receive
-that per-game cartridge save binding. For the applicable DE10 profiles, the
-runtime checks the exact cartridge header and ROM length. Unknown
+`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. For these DE10
+profiles, the runtime checks the exact cartridge header and ROM length.
+Every MiSTer port on `de25-mister-shell-v1` gets the same binding
+(`protocol.MisterShellActive`), decided by the profile and not the core ID. The
+runtime mounts the game's save on the core's SD slot 0 at the end of the
+download, when the core's own configuration string offers "Save Backup RAM", and
+a PSX disc gets its memory card. Stop collects the save before the core is
+unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
+that cannot be collected or stored is a reported failure, never a silent loss.
+Nothing is written during play: a power loss loses progress since the last
+Stop. The record layout is `mister.save.image` in
+`sources/mister-packages/docs/media-data.md`. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
 
