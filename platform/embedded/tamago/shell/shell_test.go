@@ -766,13 +766,13 @@ func TestBootAndNetCommands(t *testing.T) {
 	if code, out, errStr := run("boot status"); code != 0 || !strings.Contains(out, "Default:       linux") || !strings.Contains(out, "Trial:         confirmed") {
 		t.Fatalf("boot status: code=%d out=%q err=%q", code, out, errStr)
 	}
-	if code, out, errStr := run("boot next tamago"); code != 0 || !strings.Contains(out, "Next:          tamago") {
+	if code, out, errStr := run("boot next fesos"); code != 0 || !strings.Contains(out, "Next:          fesos") {
 		t.Fatalf("boot next: code=%d out=%q err=%q", code, out, errStr)
 	}
 	if code, out, errStr := run("boot next clear"); code != 0 || !strings.Contains(out, "Next:          (none)") {
 		t.Fatalf("boot next clear: code=%d out=%q err=%q", code, out, errStr)
 	}
-	if code, out, errStr := run("boot default tamago"); code != 0 || !strings.Contains(out, "Default:       tamago") {
+	if code, out, errStr := run("boot default fesos"); code != 0 || !strings.Contains(out, "Default:       fesos") {
 		t.Fatalf("boot default: code=%d out=%q err=%q", code, out, errStr)
 	}
 	if code, _, _ := run("boot default windows"); code == 0 {

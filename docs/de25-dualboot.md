@@ -23,7 +23,7 @@ need no opt-in and open no physical devices.
 The assembler default for `/FES/BOOT.CFG` is `--default-os linux`
 (`platform/embedded/nano/dualboot_image.py`). That is the image-assembly
 default, not a statement that Linux is the primary DE25 OS. Pass
-`--default-os tamago` when the card should boot FesOS unless overridden.
+`--default-os fesos` when the card should boot FesOS unless overridden.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ replaces `/u-boot.itb` with a PIO-only Dual-Boot Selector FIT:
 ```mermaid
 flowchart TD
     QSPI["Existing Linux HPS-first QSPI SPL\n(untouched)"] --> SelFIT["/u-boot.itb\n(EL3 Trampoline + Selector U-Boot FIT)"]
-    SelFIT --> UART["2s UART1 Abort Check\n('l'=Linux, 't'=FesOS)"]
+    SelFIT --> UART["2s UART1 Abort Check\n('l'=Linux, 'f'=FesOS)"]
     SelFIT --> CFG["Read /FES/BOOT.CFG\n(format=1, default=linux|tamago, next=...)"]
     UART --> Decide["Decision + Safety Checks"]
     CFG --> Decide
@@ -49,7 +49,7 @@ flowchart TD
 | **EL3 Dual-Boot Trampoline** | [trampoline](../platform/embedded/dualboot/trampoline/build.py) | Position-independent/static non-PIE AArch64 EL3 relocator living strictly in OCRAM `0x40000..0x4C000`. Preserves TF-A `bl31_params` (`x0`) on first entry and boots either Linux or FesOS without touching DDR targets (`0x80000000` / `0x80200000`). |
 | **PIO Selector U-Boot** | [uboot selector](../platform/embedded/dualboot/uboot/selector.c) | Stripped U-Boot (`env nowhere`, `FAT write`/`QSPI`/`DMA`/`NET` disabled) packaged into `/u-boot.itb`. Evaluates `BOOT.CFG` plus a 2s `UART1` (`ttyS0`, `0x10c02100`, 115200 8N1) override, verifies `cold_ready == 1` (`L4WD`/cold reset checks) and `/FES/UPLOAD.BIN` headers/`fes,*` metadata, then invokes `fesdualboot`. |
 | **Linux Switcher** | [fes-os-select](../platform/cmd/fes-os-select/main.go) | Built for `aarch64` into `/usr/sbin/fes-os-select` on managed DE25 images. Validates target FITs before atomically rewriting `/FES/BOOT.CFG`; `S31fes-dualboot` runs `fes-os-select ack` on startup to consume `next=linux`. |
-| **FesOS Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, `/splash.rbf`, Linux assets, and `/fogcast/*` while clearing one-shot `next=tamago` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
+| **FesOS Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, `/splash.rbf`, Linux assets, and `/fogcast/*` while clearing one-shot `next=fesos` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
 | **SD Image Assembler** | [dualboot_image.py](../platform/embedded/nano/dualboot_image.py) | Converts a regular Linux SD card image into a verified dual-boot card image while proving MBR and non-FAT ext4 partitions (`0x83`) remain bit-identical. |
 
 ## Boot selection contract (`/FES/BOOT.CFG`)
@@ -77,7 +77,7 @@ next=
   (`de25nano.Reset()`). The dual-boot selector then falls back to Linux.
 - **Startup clearing:** Both OSes clear their own one-shot `next=<os>`
   override on startup while leaving persistent `default` intact. FesOS
-  clears `next=tamago` after reading startup config (when writable appliance
+  clears `next=fesos` after reading startup config (when writable appliance
   storage is enabled). DE25 Linux runs `/etc/init.d/S31fes-dualboot` ->
   `/usr/sbin/fes-os-select ack --boot-dir /media/fat` to clear `next=linux`
   (staying inert when `/media/fat/FES/BOOT.CFG` is absent).
@@ -97,12 +97,12 @@ next=
 
 - **Serial console override at boot (2s window):** During the 2-second
   autoboot countdown on UART1 (`ttyS0`, `0x10c02100`, 115200 8N1), press `l`
-  for Linux or `t` for FesOS (one-shot, overriding `BOOT.CFG` for that boot).
+  for Linux or `f` for FesOS (one-shot, overriding `BOOT.CFG` for that boot).
 - **From DE25 Linux:**
   ```sh
   fes-os-select status
-  fes-os-select select tamago --reboot          # one-shot next boot into FesOS
-  fes-os-select select tamago --persist --reboot # persistent default
+  fes-os-select select fesos --reboot          # one-shot next boot into FesOS
+  fes-os-select select fesos --persist --reboot # persistent default
   fes-os-select ack                              # consume next=linux manually (automatic via S31fes-dualboot)
   ```
 - **From FesOS:**
@@ -213,18 +213,18 @@ FIT `/u-boot.itb` SHA-256
   `--tenfoot-uart-only` (`#68`).
 - **One-shot `FES/BOOT.CFG` clear paths (`#380`, `#514`):** Modern selector
   U-Boot (`platform/embedded/dualboot/uboot/cmd_fesdualboot.c`) clears
-  one-shot `next=tamago` before jumping to FesOS and logs
+  one-shot `next=fesos` before jumping to FesOS and logs
   `FES dual-boot: cleared one-shot next in FES/BOOT.CFG`; older selectors
   leave `ClearNextIfTarget` in
   `platform/embedded/tamago/cmd/fpgaload/tenfoot.go` to log
-  `FES_NATIVE_BOOT_CFG_CLEARED next=tamago`. The tracked 2B HTTP/UART smoke
+  `FES_NATIVE_BOOT_CFG_CLEARED next=fesos`. The tracked 2B HTTP/UART smoke
   ([scripts/powerboat/verify_tamago_2b.py](../scripts/powerboat/verify_tamago_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`
   and live `FES/BOOT.CFG` after boot.
 
 OS images for both paths follow update channels
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)):
-`de25-nano.linux` and `de25-nano.tamago`.
+`de25-nano.linux` and `de25-nano.fesos`.
 
 See also: [DE25-Nano Linux platform](de25-linux.md),
 [Native SD launcher guide](../platform/embedded/nano/launcher.md), and

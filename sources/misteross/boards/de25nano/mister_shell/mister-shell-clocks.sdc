@@ -1,4 +1,4 @@
-# fes.mister-shell 1.5 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.6 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -37,6 +37,10 @@ foreach {label source head} {
     window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
     audio_toggle {audio_toggle} {audio_toggle_sync[0]}
     audio_ack {audio_seen} {audio_ack_sync[0]}
+    file_commit_a {file_burst|commit_a} {file_burst|commit_a_sync[0]}
+    file_commit_b {file_burst|commit_b} {file_burst|commit_b_sync[0]}
+    file_done_a {file_burst|done_a} {file_burst|done_a_sync[0]}
+    file_done_b {file_burst|done_b} {file_burst|done_b_sync[0]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -62,12 +66,15 @@ if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vs
 set_false_path -to $out_vs_head
 
 # The core's own vertical sync (VGA_VS, on CLK_VIDEO) enters clk_sys for the
-# UIO 0x42 frame counter. CLK_VIDEO is clk_sys's own clock in a one-PLL core
-# and a pll2 clock in a two-PLL core (1.5); only the first stage's D pin is
-# asynchronous ingress either way.
+# UIO 0x42 frame counter. In a two-PLL core (1.5) CLK_VIDEO is a pll2 clock and
+# only the first stage's D pin is asynchronous ingress. In a one-PLL core
+# CLK_VIDEO is clk_sys's own clock: the path is synchronous and timed, as in
+# 1.4, and a cut there would be a false path within one clock (CDC-50101).
 set core_vs_head [get_pins -compatibility_mode -nocase "${base}|link|core_vs_sync[0]|d"]
 if {[get_collection_size $core_vs_head] != 1} {error "DE25 MiSTer shell core vsync synchronizer changed"}
-set_false_path -to $core_vs_head
+if {[get_collection_size [get_clocks -nowarn "${base}|emu|pll2|*"]] > 0} {
+    set_false_path -to $core_vs_head
+}
 
 # hps_io's video_calc measures the core's raster and the output raster on
 # HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
@@ -110,13 +117,15 @@ if {$core_reset_emu > 0} {
 }
 
 # Held bundles. Each word is held from its toggle until the receiver has
-# copied it (the GP words, capture descriptors, and HPS window control), or
+# copied it (the GP words, the file burst's bank counts, capture descriptors,
+# and HPS window control), or
 # while the receiver's synchronized valid is high (the picture size reported by
 # transport). A ten-nanosecond flight is less than either two-stage control delay.
 # Keep physical net, data, skew and min/max path bounds rather than cutting payloads.
 foreach {label source sink minimum maximum} {
     gp_request {gp_crossing|request_payload[*]} {gp_crossing|core_gpo[*]} 17 32
     gp_reply {gp_crossing|reply_payload[*]} {gp_crossing|gpi[*]} 17 32
+    file_count {file_burst|count_a[*] file_burst|count_b[*]} {file_burst|held_a[*] file_burst|held_b[*]} 22 22
     capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
@@ -140,8 +149,8 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label] || $label eq "capture_desc" || $label eq "audio_sample"} {
-        # The GP, capture-line, and audio-sample transfers are enabled only after
+    if {[string match gp_* $label] || $label in {file_count capture_desc audio_sample}} {
+        # The GP, file-bank, capture-line, and audio-sample transfers are enabled only after
         # the toggle's two-stage synchronizer, so the payload is held steady across
         # two receiving clock edges. The core's IOPLL takes CLK_50M through the
         # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys
@@ -232,7 +241,8 @@ set_false_path -from $i2s_lock -to $i2s_data
 # keeps that room, and hold is checked one receiving edge earlier, since a
 # pointer taken an edge early is one more whole cycle of lag the Gray rule
 # allows. The FIFO entries themselves stay in M20K between their write and
-# read. The flush request and its acknowledgement are levels into one first
+# read, as the file burst's banks do (1.6): a bank's words are written before
+# its commit toggle flips and read only after it has crossed. The flush request and its acknowledgement are levels into one first
 # stage each. A core that ties DDRAM_* off leaves no DDRAM_CLK registers and
 # none of these crossings.
 set ddram_head [get_pins -compatibility_mode -nocase -nowarn "${base}|ddram|flush_req_sync[0]|d"]
@@ -341,17 +351,29 @@ foreach pat {
         set_false_path -to $clr
     }
 }
+# Each PLL module's wrapper (two modules may each have one) releases its
+# locked_sync from one ready register, as build.py generates it: ready_q (a
+# cascade, or a first stage before an HVIO IOPLL), else the HVIO Avalon init.
+# A first stage's u_casc|cascade_locked feeds ready_q, not locked_sync, and a
+# false path from it would cover no paths (TMC-20025).
 set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
-if {[get_collection_size $locked_first_d] > 0} {
-    set ready_launch [get_registers -nowarn "${base}|emu|*|ready_q"]
-    set avl_launch [get_registers -nowarn "${base}|emu|*|u_avl|init_done"]
-    # Each PLL module's wrapper has one of these (two modules may each have one).
-    foreach launch [list $ready_launch $avl_launch] {
-        if {[get_collection_size $launch] > 0} {
-            set_false_path -from $launch -to $locked_first_d
-        }
+set locked_suffix "|locked_sync\[0\]|d"
+foreach_in_collection locked_d $locked_first_d {
+    set locked_name [get_object_info -name $locked_d]
+    if {[string range $locked_name end-[expr {[string length $locked_suffix] - 1}] end] ne $locked_suffix} {
+        error "DE25 MiSTer shell core PLL locked_sync pin $locked_name changed"
+    }
+    set wrapper [string map {[ \\[ ] \\]} [string range $locked_name 0 end-[string length $locked_suffix]]]
+    set locked_launch {}
+    foreach ready {ready_q u_avl|init_done} {
+        set locked_launch [get_registers -nowarn "${wrapper}|${ready}"]
+        if {[get_collection_size $locked_launch] > 0} {break}
+    }
+    if {[get_collection_size $locked_launch] > 0} {
+        set_false_path -from $locked_launch -to $locked_d
     }
 }
+unset locked_suffix
 
 # A core's two PLL modules (1.5) are its two clock sources, as in upstream
 # MiSTer, where pll and pll2 run from separate oscillator inputs and the core

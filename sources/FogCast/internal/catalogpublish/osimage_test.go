@@ -52,7 +52,7 @@ func writeOSImageFixture(t *testing.T, dir, osName, name string) corecatalog.OSI
 			Board: "de10-nano", Architecture: "armv7", BaseContract: "de10-base-1", Interfaces: map[string]string{"kit-host": "1.0"},
 		}}
 	case corecatalog.OSTamaGo:
-		d.Board, d.OS, d.Platform = "de25-nano", corecatalog.OSTamaGo, "de25-nano.tamago"
+		d.Board, d.OS, d.Platform = "de25-nano", corecatalog.OSTamaGo, "de25-nano.fesos"
 		d.Payload.Kind = corecatalog.PayloadDualBootFIT
 		d.Requires = corecatalog.OSImageRequires{DualBootABI: corecatalog.DualBootABIV1}
 	default:
@@ -246,7 +246,7 @@ func TestTamaGoImageDescriptorChecksFIT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Platform != "de25-nano.tamago" || d.Payload.Size != 4096 || d.Requires.DualBootABI != corecatalog.DualBootABIV1 {
+	if d.Platform != "de25-nano.fesos" || d.Payload.Size != 4096 || d.Requires.DualBootABI != corecatalog.DualBootABIV1 {
 		t.Fatalf("descriptor = %+v", d)
 	}
 	if _, err := TamaGoImageDescriptor(path, "", fixtureRev); err == nil {

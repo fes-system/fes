@@ -423,7 +423,7 @@ func TestSerialBootSwitchAsyncRequest(t *testing.T) {
 	if !p1.RequestBootSwitch("linux", true) {
 		t.Fatal("expected RequestBootSwitch to succeed")
 	}
-	if p1.RequestBootSwitch("tamago", false) {
+	if p1.RequestBootSwitch("fesos", false) {
 		t.Fatal("expected duplicate RequestBootSwitch to be rejected")
 	}
 	frame := <-nextCh
@@ -448,7 +448,7 @@ func TestSerialBootSwitchAsyncRequest(t *testing.T) {
 	v = f2.s.Status()
 	v.State = ProgramRunning
 	f2.s.state.publish(v)
-	if !p2.RequestBootSwitch("tamago", false) {
+	if !p2.RequestBootSwitch("fesos", false) {
 		t.Fatal("expected RequestBootSwitch while Running to succeed")
 	}
 	frame, err = p2.Next(context.Background())

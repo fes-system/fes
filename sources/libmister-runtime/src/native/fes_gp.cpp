@@ -273,6 +273,32 @@ bool FesGp::Poisoned()
 	return poisoned_;
 }
 
+Error FesGp::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!pcm48k_stereo || frames == 0u) return {};
+	if (frames > 2048u) frames = 2048u;
+	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return {};
+	if (poisoned_)
+		return {ErrorCode::unsupported_interface, "GP mailbox poisoned", "menu"};
+	if (transport_ != FesGpTransport::de25_pr_bridge)
+		return {ErrorCode::unsupported_interface, "menu audio unsupported on transport", "menu"};
+	std::uint32_t csr = 0;
+	Error err = mmio_.Read32(0x0cu, &csr);
+	if (!err.ok()) return err;
+	if ((csr >> 16) != 0x4d41u)
+		return {ErrorCode::unsupported_interface, "PR shell lacks menu audio FIFO", "menu"};
+	err = mmio_.Write32(0x08u, 0x01u);
+	if (!err.ok()) return err;
+	for (std::size_t i = 0; i < frames; ++i) {
+		const std::uint32_t left = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u]);
+		const std::uint32_t right = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u + 1u]);
+		err = mmio_.Write32(0x0cu, (left << 16) | right);
+		if (!err.ok()) return err;
+	}
+	return {};
+}
+
 Error FesGp::WaitVideoReady(std::uint64_t deadline)
 {
  std::lock_guard<std::mutex> lock(mutex_);

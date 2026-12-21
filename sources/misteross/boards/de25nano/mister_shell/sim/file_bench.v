@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Bench top for the shell's file path (sim.py --file, sim/file_tb.cpp): the
+// MMIO transport, the GP crossing, the file burst and the HPS link as
+// fes_de25_mister_shell connects them, in front of the shell's own hps_io
+// with the core's ioctl_* brought out to the bench.
+module file_bench #(
+    parameter WIDE = 1
+) (
+    input  wire        clk_sys,
+    input  wire        core_clk,
+    input  wire        reset_n,
+    input  wire [5:0]  address,
+    input  wire        read,
+    input  wire        write,
+    input  wire [3:0]  byteenable,
+    input  wire [31:0] writedata,
+    output wire [31:0] readdata,
+    output wire        readdatavalid,
+    input  wire        ioctl_wait,
+    output wire        ioctl_download,
+    output wire [15:0] ioctl_index,
+    output wire        ioctl_wr,
+    output wire [26:0] ioctl_addr,
+    output wire [15:0] ioctl_dout
+);
+    wire run, gpo_write, gpo_busy, file_data_write, file_commit_write, file_ready, file_busy, file_fault;
+    wire [31:0] gpo_data, gpi;
+    wire waitrequest, writeresponsevalid;
+    wire [1:0] response;
+    wire display_request;
+    wire [6:0] display_opcode;
+    wire [7:0] display_index;
+    wire [15:0] display_argument;
+    /* verilator lint_off PINCONNECTEMPTY */
+    fes_mister_transport transport (
+        .clk(clk_sys), .reset_n(reset_n),
+        .address(address), .read(read), .write(write), .byteenable(byteenable), .writedata(writedata),
+        .readdata(readdata), .readdatavalid(readdatavalid), .waitrequest(waitrequest),
+        .writeresponsevalid(writeresponsevalid), .response(response), .run(run),
+        .gpo_write(gpo_write), .gpo_data(gpo_data), .gpo_busy(gpo_busy), .gpi(gpi),
+        .display_request(display_request), .display_opcode(display_opcode),
+        .display_index(display_index), .display_argument(display_argument),
+        .display_response_valid(1'b0), .display_response_error(1'b0), .display_response_data(16'd0),
+        .video_ready(1'b1), .picture_valid(1'b0), .picture_width(12'd0), .picture_height(12'd0),
+        .uart_valid(1'b0), .uart_overflow(1'b0), .uart_data(8'd0), .uart_pop(),
+        .file_data_write(file_data_write), .file_commit_write(file_commit_write),
+        .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
+        .sdram_two_chips(1'b0)
+    );
+    wire [31:0] core_gpo, core_gpi;
+    fes_mister_gp_crossing gp_crossing (
+        .transport_clk(clk_sys), .core_clk(core_clk),
+        .gpo_write(gpo_write), .gpo_data(gpo_data), .gpo_busy(gpo_busy), .gpi(gpi),
+        .core_gpo(core_gpo), .core_gpi(core_gpi)
+    );
+    wire file_active, file_clk, file_selected, io_ack;
+    wire [15:0] file_din;
+    fes_mister_file_burst file_burst (
+        .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
+        .writedata(writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
+        .core_clk(core_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .active(file_active), .file_clk(file_clk), .file_din(file_din)
+    );
+    wire [45:0] hps_bus;
+    wire [15:0] io_din;
+    wire io_strobe, io_uio, io_fpga;
+    fes_mister_hps_link link (
+        .clk(core_clk), .gp_out(core_gpo), .gp_in(core_gpi),
+        .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
+        .file_selected(file_selected), .io_ack_out(io_ack),
+        .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
+        .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
+        .out_vs(1'b0), .core_vs(1'b0)
+    );
+    assign hps_bus[45:38] = 8'd0;
+    assign hps_bus[35:33] = {io_fpga, io_uio, io_strobe};
+    assign hps_bus[31:16] = io_din;
+
+    wire [15:0] dout;
+    localparam CONF_STR = {"FILE;;", "F0,BIN,Load;"};
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE)) hps_io (
+        .clk_sys(core_clk), .HPS_BUS(hps_bus), .EXT_BUS(),
+        .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
+        .ioctl_addr(ioctl_addr), .ioctl_dout(dout[WIDE ? 15 : 7:0]), .ioctl_wait(ioctl_wait),
+        .ioctl_upload_req(1'b0), .ioctl_upload_index(8'd0), .ioctl_din({(WIDE ? 16 : 8){1'b0}})
+    );
+    generate if (!WIDE) begin : narrow
+        assign dout[15:8] = 8'd0;
+    end endgenerate
+    assign ioctl_dout = dout;
+    /* verilator lint_on PINCONNECTEMPTY */
+endmodule

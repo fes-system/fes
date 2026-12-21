@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -354,6 +356,41 @@ class MenuSmokeSettleTests(unittest.TestCase):
         self.assertIsNone(ready)
         self.assertEqual(state["sleeps"], [])
 
+    def test_runtime_frame_reads_and_recognizes_the_720p_menu_slot(self) -> None:
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _kind, _value, _traceback):
+                return False
+
+            def read(self):
+                return b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", 1280, 720)
+
+        class Opener:
+            def __init__(self):
+                self.url = ""
+                self.timeout = 0
+
+            def open(self, request, timeout):
+                self.url = request.full_url
+                self.timeout = timeout
+                return Response()
+
+        with tempfile.TemporaryDirectory(prefix="fes-menu-runtime-frame-") as temporary:
+            self.menu.API = "http://private-host"
+            self.menu.FRAMES = Path(temporary)
+            self.menu.OPENER = Opener()
+            pixels = bytes(1280 * 720 * 3)
+            with mock.patch.object(self.menu.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    ["ffmpeg"], 0, stdout=pixels, stderr=b"")):
+                frame = self.menu.runtime_frame("10-menu-loaded")
+
+        self.assertEqual(self.menu.OPENER.url,
+                         "http://private-host/api/v1/session/frame?source=display&format=png")
+        self.assertEqual(self.menu.OPENER.timeout, 5)
+        self.assertTrue(self.menu.is_safe_black(frame), frame)
+
 
 class MenuSmokeMarkerTests(unittest.TestCase):
     def test_marker_decides_and_a_missing_command_keeps_the_picture_check(self) -> None:
@@ -377,29 +414,6 @@ class MenuSmokeNetworkVideoTests(unittest.TestCase):
             "hil_de25_menu", ROOT / "scripts/powerboat/hil-de25-menu.py")
         self.menu = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.menu)
-        self.package_id = "ab" * 32
-
-    def runtime_status(self, *, package_id=None, sequence=0, underflows=0,
-                       live=None) -> dict:
-        value = {
-            "protocol": 2,
-            "ok": True,
-            "state": "running_development",
-            "active_package": {
-                "package_id": package_id or self.package_id,
-                "descriptor": {"core": {"id": "fes.menu"}},
-            },
-            "menu_display": {
-                "available": True,
-                "package_id": package_id or self.package_id,
-                "displayed_sequence": sequence,
-                "underflows": underflows,
-                "error": None,
-            },
-        }
-        if live is not None:
-            value["menu_display"]["live"] = live
-        return value
 
     def test_network_mode_uses_the_host_frame_endpoint(self) -> None:
         self.assertEqual(
@@ -459,45 +473,6 @@ class MenuSmokeNetworkVideoTests(unittest.TestCase):
             self.assertEqual(opener.calls, [("http://host/frame", 2)])
             wrong_type = Opener(Response("application/json", png))
             self.assertFalse(self.menu.fetch_network_frame("http://host/frame", path, 2, wrong_type))
-
-    def test_network_safe_black_requires_exact_package_and_two_stable_statuses(self) -> None:
-        healthy_live = {
-            "enabled": True,
-            "faulted": False,
-            "quiesced": False,
-            "displayed_sequence": 0,
-            "scanout_frame": "matching",
-            "underflows_total": 0,
-            "recovery_abandoned": False,
-        }
-        good = self.runtime_status(live=healthy_live)
-        self.assertTrue(self.menu.safe_black_status(good, self.package_id)[0])
-        self.assertFalse(self.menu.safe_black_status(
-            self.runtime_status(package_id="cd" * 32), self.package_id)[0])
-        self.assertFalse(self.menu.safe_black_status(
-            self.runtime_status(sequence=1), self.package_id)[0])
-        self.assertFalse(self.menu.safe_black_status(
-            self.runtime_status(underflows=1), self.package_id)[0])
-        self.assertFalse(self.menu.safe_black_status(
-            self.runtime_status(live={"enabled": True, "faulted": True}), self.package_id)[0])
-        unmeasured = self.runtime_status()
-        self.assertFalse(self.menu.safe_black_status(unmeasured, self.package_id)[0])
-
-        state = {"now": 0.0, "sleeps": []}
-
-        def clock():
-            return state["now"]
-
-        def sleep(seconds):
-            state["sleeps"].append(seconds)
-            state["now"] += seconds
-
-        answers = iter([self.runtime_status(sequence=1, live=healthy_live), good, good])
-        result = self.menu.wait_for_safe_black_status(
-            lambda: next(answers), self.package_id, clock, sleep, timeout=1, interval=0.25)
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["attempts"], 3)
-        self.assertEqual(result["status"], good)
 
 
 if __name__ == "__main__":

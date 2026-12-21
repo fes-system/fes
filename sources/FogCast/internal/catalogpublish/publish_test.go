@@ -269,7 +269,7 @@ func TestPublishVerifyAndClientRoundTrip(t *testing.T) {
 	}
 
 	writeOSImageFixture(t, artifactsDir, "linux", "fes-de10")
-	writeOSImageFixture(t, artifactsDir, "tamago", "fes-de25")
+	writeOSImageFixture(t, artifactsDir, "fesos", "fes-de25")
 
 	specTOML := fmt.Sprintf(`publisher_id = "org.fes.official"
 channel = "stable"

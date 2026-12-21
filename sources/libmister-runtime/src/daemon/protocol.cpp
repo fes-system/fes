@@ -140,6 +140,70 @@ Error ParseMenuFrameCommit(const json::Value& root, Request* parsed)
 	return {};
 }
 
+int MenuAudioBase64Value(unsigned char c)
+{
+	if (c >= 'A' && c <= 'Z') return static_cast<int>(c - 'A');
+	if (c >= 'a' && c <= 'z') return static_cast<int>(c - 'a' + 26);
+	if (c >= '0' && c <= '9') return static_cast<int>(c - '0' + 52);
+	if (c == '+') return 62;
+	if (c == '/') return 63;
+	return -1;
+}
+
+bool DecodeMenuAudioBase64(const std::string& input, std::vector<std::uint8_t>* out)
+{
+	if (!out || input.empty() || (input.size() % 4u) != 0u) return false;
+	out->clear();
+	out->reserve((input.size() / 4u) * 3u);
+	for (std::size_t i = 0; i < input.size(); i += 4u) {
+		const unsigned char c0 = static_cast<unsigned char>(input[i]);
+		const unsigned char c1 = static_cast<unsigned char>(input[i + 1u]);
+		const unsigned char c2 = static_cast<unsigned char>(input[i + 2u]);
+		const unsigned char c3 = static_cast<unsigned char>(input[i + 3u]);
+		const int a = MenuAudioBase64Value(c0);
+		const int b = MenuAudioBase64Value(c1);
+		if (a < 0 || b < 0) return false;
+		const bool pad2 = (c2 == '=');
+		const bool pad3 = (c3 == '=');
+		if (pad2 && !pad3) return false;
+		if ((pad2 || pad3) && (i + 4u) != input.size()) return false;
+		const int c = pad2 ? 0 : MenuAudioBase64Value(c2);
+		const int d = pad3 ? 0 : MenuAudioBase64Value(c3);
+		if (c < 0 || d < 0) return false;
+		const std::uint32_t triple = (static_cast<std::uint32_t>(a) << 18) |
+			(static_cast<std::uint32_t>(b) << 12) |
+			(static_cast<std::uint32_t>(c) << 6) |
+			static_cast<std::uint32_t>(d);
+		out->push_back(static_cast<std::uint8_t>((triple >> 16) & 0xffu));
+		if (!pad2) out->push_back(static_cast<std::uint8_t>((triple >> 8) & 0xffu));
+		if (!pad3) out->push_back(static_cast<std::uint8_t>(triple & 0xffu));
+	}
+	return true;
+}
+
+Error ParseMenuAudio(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "pcm_b64"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	const std::string* b64 = nullptr;
+	if (!StringMember(root, "pcm_b64", &b64, &error)) return error;
+	std::vector<std::uint8_t> bytes;
+	if (!DecodeMenuAudioBase64(*b64, &bytes))
+		return Invalid("menu_audio pcm_b64 is not valid base64");
+	if (bytes.size() < 4u || bytes.size() > 8192u || (bytes.size() % 4u) != 0u)
+		return Invalid("menu_audio pcm_b64 must contain 1..2048 stereo 16-bit frames");
+	parsed->menu_audio_pcm.clear();
+	parsed->menu_audio_pcm.reserve(bytes.size() / 2u);
+	for (std::size_t i = 0; i < bytes.size(); i += 2u) {
+		const std::uint16_t raw = static_cast<std::uint16_t>(bytes[i]) |
+			(static_cast<std::uint16_t>(bytes[i + 1u]) << 8);
+		parsed->menu_audio_pcm.push_back(static_cast<std::int16_t>(raw));
+	}
+	parsed->operation = Operation::menu_audio;
+	return {};
+}
+
 Error ParseSimpleLifecycle(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	Error error;
@@ -741,6 +805,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "menu_audio")
+		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
 	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||

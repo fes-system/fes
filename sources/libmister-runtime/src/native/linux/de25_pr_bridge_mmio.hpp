@@ -14,7 +14,8 @@ namespace native {
 // bridge's computer Avalon-MM slave (`fes_pr_bridge_computer` at `0x10300`):
 //   0x00 RW reg_gpo
 //   0x04 RO reg_gpi_latched
-//   0x08 RO bridge status ({window_idle, grant_valid, !pr_frozen_q})
+//   0x08 RO bridge status ({window_idle, grant_valid, !pr_frozen_q}); W1S bit 0 clears MENU audio FIFO
+//   0x0c RW MENU audio FIFO CSR (read magic 0x4d41 + status/level) / packed {L, R} PCM push
 //   0x10..0x1C RO 128-bit control_build_id
 class De25PrBridgeMmio final : public Mmio {
 public:
@@ -22,7 +23,7 @@ public:
 
 	Error Read32(std::uint32_t offset, std::uint32_t* value) override
 	{
-		if (!value || (offset & 3u) || offset == 0x0cu || offset > 0x1cu)
+		if (!value || (offset & 3u) || offset > 0x1cu)
 			return {ErrorCode::io_failed, "outside DE25 PR bridge read registers", "transport"};
 		__sync_synchronize();
 		Error error = physical_.Read32(De25ComputerCpuBase + offset, value);
@@ -32,8 +33,11 @@ public:
 
 	Error Write32(std::uint32_t offset, std::uint32_t value) override
 	{
-		if (offset != 0x00u)
-			return {ErrorCode::io_failed, "outside DE25 PR bridge command register", "transport"};
+		const bool allowed = offset == 0x00u ||
+			(offset == 0x08u && value == 0x01u) ||
+			offset == 0x0cu;
+		if (!allowed)
+			return {ErrorCode::io_failed, "outside DE25 PR bridge write registers", "transport"};
 		__sync_synchronize();
 		Error error = physical_.Write32(De25ComputerCpuBase + offset, value);
 		__sync_synchronize();

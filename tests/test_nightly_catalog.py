@@ -179,7 +179,7 @@ class OSImageHistoryTest(unittest.TestCase):
         self.history = self.work / "history"
 
     def image(self, platform, version, data):
-        kind = "dualboot-fit" if platform.endswith(".tamago") else "appliance-rootfs"
+        kind = "dualboot-fit" if platform.endswith(".fesos") else "appliance-rootfs"
         payload = self.work / f"{platform}-{version}.bin"
         payload.write_bytes(data)
         descriptor = self.work / f"{platform}-{version}.json"
@@ -194,7 +194,7 @@ class OSImageHistoryTest(unittest.TestCase):
 
     def test_keeps_each_image_once_and_lists_the_newest(self):
         for day in range(1, 6):
-            for platform in ("de10-nano.linux", "de25-nano.tamago"):
+            for platform in ("de10-nano.linux", "de25-nano.fesos"):
                 d, p = self.image(platform, f"2026.12.0{day}", f"{platform}{day}".encode())
                 added = nightly_catalog.add_os_image(d, p, self.evidence, self.history,
                                                      published_at=f"2026-12-0{day}T00:00:00Z")
@@ -203,9 +203,9 @@ class OSImageHistoryTest(unittest.TestCase):
         rows = nightly_catalog.os_image_rows(self.history)
         self.assertEqual([r["id"] for r in rows], [
             "de10-nano.linux-2026.12.03", "de10-nano.linux-2026.12.04", "de10-nano.linux-2026.12.05",
-            "de25-nano.tamago-2026.12.03", "de25-nano.tamago-2026.12.04", "de25-nano.tamago-2026.12.05"])
+            "de25-nano.fesos-2026.12.03", "de25-nano.fesos-2026.12.04", "de25-nano.fesos-2026.12.05"])
         self.assertTrue(rows[-1]["payload"].endswith(".itb"))
-        self.assertEqual(Path(rows[-1]["payload"]).read_bytes(), b"de25-nano.tamago5")
+        self.assertEqual(Path(rows[-1]["payload"]).read_bytes(), b"de25-nano.fesos5")
         payload = Path(rows[0]["payload"])
         payload.chmod(0o644)
         payload.write_bytes(b"corrupt")

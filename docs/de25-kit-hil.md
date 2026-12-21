@@ -30,13 +30,12 @@ kits without physical HDMI capture.
 The MENU package smoke follows the selected capture mode too. Network and
 no-video jobs capture idle MENU frames through the host frame endpoint, since
 this smoke still checks the picture and must not open an unavailable HDMI
-capture device. HDMI mode captures directly. Network mode also checks the
-active package's runtime status for the hardware-acknowledged black bootstrap
-(the exact MENU package, sequence zero, no underflows, and measured healthy
-scanout status). HDMI
-mode retains the captured-pixel black check.
+capture device. HDMI mode captures directly. After `core-load`, both modes
+read the MENU-owned 1280x720 scanout slot through
+`/api/v1/session/frame?source=display&format=png` and require that frame to
+be safe black.
 PR HIL runs the MENU smoke script from the exact-head source checkout, so its
-network and status checks match the code under test. Nightly runs use the
+network checks match the code under test. Nightly runs use the
 policy runner copy.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.

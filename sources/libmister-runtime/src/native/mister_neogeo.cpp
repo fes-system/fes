@@ -1,10 +1,16 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_neogeo.hpp"
+#include "native/hardware.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace mister { namespace native {
 namespace {
@@ -101,7 +107,8 @@ std::uint32_t NeoConfig(const std::vector<std::uint8_t>& neo, std::size_t base, 
 
 } // namespace
 
-Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoLoad* load)
+Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, std::uint32_t sdram_bytes,
+	MisterNeoGeoLoad* load)
 {
 	if (container.size() < kMisterNeoGeoHeaderBytes ||
 		std::memcmp(container.data(), kMisterNeoGeoMagic, sizeof kMisterNeoGeoMagic) != 0)
@@ -124,14 +131,15 @@ Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoL
 		v2size = Le32(container, neo_at + kNeoV2Size), csize = Le32(container, neo_at + kNeoCSize);
 	// The core's regions: S1 512 KiB, M1 512 KiB, the ADPCM-A ROM 16 MiB (32
 	// with no ADPCM-B ROM), the ADPCM-B ROM 16 MiB, and P then the sprites in
-	// the one SDRAM chip.
+	// SDRAM.
 	if (!psize || ssize > (512u << 10) || msize > (512u << 10) || v2size > kVromBytes ||
 		v1size > (v2size ? kVromBytes : 2 * kVromBytes))
 		return Refused("a cartridge section is larger than the core's region for it");
 	const std::size_t ppadded = (psize + kMiB - 1) & ~(kMiB - 1);
 	const std::size_t crom_start = std::max(kCromStartMin, kPBase + ppadded);
-	if (crom_start + csize > kMisterNeoGeoSdramBytes)
-		return Refused("the cartridge needs more than the 64 MiB SDRAM chip the DE25 shell drives");
+	if (crom_start + csize > sdram_bytes)
+		return Refused("the cartridge needs more than the " + std::to_string(sdram_bytes >> 20) +
+			" MiB of SDRAM this DE25 shell image drives");
 	const std::uint64_t sections = std::uint64_t(psize) + ssize + msize + v1size + v2size + csize;
 	if (kNeoHeaderBytes + sections > neo) return Refused("the .neo file is shorter than its header says");
 
@@ -214,6 +222,41 @@ std::vector<std::uint16_t> MisterNeoGeoConfigRecord(std::uint32_t config)
 {
 	// notify_conf: bit 15 of the first word marks a configuration record.
 	return {0x8000, std::uint16_t(config), std::uint16_t(config >> 16), 0, 0};
+}
+
+Error MisterNeoGeoReadBound(const std::string& path, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* container)
+{
+	if (path.empty() || path[0] != '/' || size < kMisterNeoGeoHeaderBytes || size > kMisterNeoGeoMaximumBytes)
+		return Refused("invalid bound container");
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return Refused("bound container cannot be opened");
+	struct stat file{};
+	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size) {
+		close(fd);
+		return Refused("bound container size does not match request");
+	}
+	container->assign(size, 0);
+	Sha256 hash;
+	constexpr std::size_t kBlock = 128u << 10;
+	for (std::size_t offset = 0; offset < size;) {
+		if (clock.NowMs() >= deadline) {
+			close(fd);
+			return {ErrorCode::io_failed, "Neo Geo launch: bound container read timed out", "request"};
+		}
+		const auto read_count = pread(fd, container->data() + offset, std::min<std::size_t>(kBlock, size - offset), offset);
+		if (read_count < 0 && errno == EINTR) continue;
+		if (read_count <= 0) {
+			close(fd);
+			return Refused("bound container read failed");
+		}
+		hash.Update(container->data() + offset, read_count);
+		offset += read_count;
+	}
+	close(fd);
+	if (Sha256Hex(hash.Final()) != digest)
+		return {ErrorCode::invalid_request, "Neo Geo launch: library cartridge digest changed", "media_data"};
+	return {};
 }
 
 } } // namespace mister::native

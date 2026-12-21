@@ -153,6 +153,7 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
+ Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
@@ -238,6 +239,7 @@ private:
  std::string menu_directory_,menu_package_id_;
  std::uint8_t menu_slot_=0;
  bool menu_unsafe_=false;
+ bool menu_audio_=false;
  bool session_display_focused_=false;
  unsigned menu_underflow_streak_=0;
  unsigned menu_reactivations_=0;

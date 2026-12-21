@@ -17,7 +17,7 @@ enum class Operation {
 	native_capture,
 	cpu_hdmi,
 	hdmi_pr_shell,
- configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,session_display,
+ configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,
 	status,
 	inspect_core,
 	load_core,
@@ -98,6 +98,7 @@ struct Request {
  std::uint8_t menu_slot=0;
  // What a menu commit drew.
  MenuDraw menu_draw;
+ std::vector<std::int16_t> menu_audio_pcm;
  bool visible=false,launcher_focus=false;
 	std::uint8_t media_unit = 0;
 	MediaDataBinding media_binding;

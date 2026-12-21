@@ -99,3 +99,6 @@ func (*Client) PresentBlit(context.Context, uint64, BlitFrame) (Result, error) {
 }
 func (*Client) Close() error         { return nil }
 func (*Client) ReleaseWindow() error { return nil }
+func (*Client) PlayMenuAudio(context.Context, []int16) error {
+	return errors.New("native menu requires Linux")
+}

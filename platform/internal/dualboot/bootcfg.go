@@ -15,7 +15,7 @@ const (
 	ConfigRelPath  = "FES/BOOT.CFG"
 	MaxConfigBytes = 256
 	OSLinux        = "linux"
-	OSTamago       = "tamago"
+	OSTamago       = "fesos"
 )
 
 var (

@@ -631,6 +631,12 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
                 or entry.get('core_id') != spec['core_id']
                 or entry.get('hardware_id') != spec['hardware_id']):
             raise BuildError('HDMI+PR persona metadata differs for ' + pid)
+        if 'capture' in entry and (not isinstance(entry['capture'], str) or not entry['capture']):
+            raise BuildError('HDMI+PR persona capture mode must be omitted or non-empty for ' + pid)
+        if pid == 'idle' and entry.get('capture', ''):
+            raise BuildError('HDMI+PR idle persona cannot declare capture')
+        if entry.get('capture', '') != spec.get('capture', ''):
+            raise BuildError('HDMI+PR persona capture mode differs for ' + pid)
         rbf_bytes = _snapshot_regular(bundle / fname, MAX_BUNDLE_FILE_BYTES, fname)
         if len(rbf_bytes) != entry.get('size') or hashlib.sha256(rbf_bytes).hexdigest() != entry.get('sha256'):
             raise BuildError('HDMI+PR persona RBF differs for ' + pid)
@@ -853,7 +859,7 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
         data = _snapshot_regular(persona_rbfs[pid], MAX_BUNDLE_FILE_BYTES, fname)
         psha = hashlib.sha256(data).hexdigest()
         files[fname] = data
-        persona_entries.append({
+        persona_entry = {
             'id': pid,
             'core_id': spec['core_id'],
             'hardware_id': spec['hardware_id'],
@@ -870,7 +876,10 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
                 'clock_reset_sha256': clock_reset_sha256(),
                 'pof0_hash': pof0['hash'],
             },
-        })
+        }
+        if spec.get('capture'):
+            persona_entry['capture'] = spec['capture']
+        persona_entries.append(persona_entry)
 
     manifest = {
         'format': BUNDLE_FORMAT,

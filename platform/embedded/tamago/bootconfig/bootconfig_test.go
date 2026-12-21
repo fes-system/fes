@@ -62,7 +62,7 @@ func (m *mockWritableFS) ReplaceFile(_ context.Context, name string, data []byte
 func (m *mockWritableFS) MkdirAll(context.Context, string) error { return nil }
 
 func TestParseAndEncodeContract(t *testing.T) {
-	cfg, err := Parse([]byte("# comment\r\n\r\nformat = 1\r\ndefault = tamago\r\nnext = linux\r\n"))
+	cfg, err := Parse([]byte("# comment\r\n\r\nformat = 1\r\ndefault = fesos\r\nnext = linux\r\n"))
 	if err != nil {
 		t.Fatalf("Parse CRLF/comments: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestParseAndEncodeContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	const want = "format=1\ndefault=tamago\nnext=linux\n"
+	const want = "format=1\ndefault=fesos\nnext=linux\n"
 	if string(encoded) != want {
 		t.Fatalf("Encode = %q, want %q", string(encoded), want)
 	}
@@ -102,10 +102,10 @@ func TestParseAndEncodeContract(t *testing.T) {
 		{"non-ascii", []byte("format=1\ndefault=linux\x80\n")},
 		{"missing-format", []byte("default=linux\n")},
 		{"bad-format", []byte("format=2\ndefault=linux\n")},
-		{"missing-default", []byte("format=1\nnext=tamago\n")},
+		{"missing-default", []byte("format=1\nnext=fesos\n")},
 		{"bad-default", []byte("format=1\ndefault=plan9\n")},
 		{"bad-next", []byte("format=1\ndefault=linux\nnext=plan9\n")},
-		{"duplicate-key", []byte("format=1\ndefault=linux\ndefault=tamago\n")},
+		{"duplicate-key", []byte("format=1\ndefault=linux\ndefault=fesos\n")},
 		{"unknown-key", []byte("format=1\ndefault=linux\nextra=1\n")},
 		{"no-equals", []byte("format=1\ndefault=linux\ngarbage\n")},
 	}
