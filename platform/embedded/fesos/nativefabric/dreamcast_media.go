@@ -77,6 +77,7 @@ func (p *programService) prepareDreamcast(ctx context.Context, program *selected
 func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store) (*dreamcast.Drive, func() error, error) {
 	files := make(map[string]io.ReaderAt, len(d.sizes))
 	var handles []io.Closer
+	window := new(dreamcastReadWindow)
 	closeAll := func() error {
 		var err error
 		for _, h := range handles {
@@ -90,7 +91,7 @@ func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store) (*d
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())
 		}
-		files[base] = file
+		files[base] = &dreamcastTrackReader{source: file, size: size, window: window}
 		handles = append(handles, closer)
 	}
 	drive, err := dreamcast.New(d.tracks, files)
@@ -98,4 +99,61 @@ func (d *dreamcastDisc) open(ctx context.Context, store *packagestore.Store) (*d
 		return nil, nil, errors.Join(err, closeAll())
 	}
 	return drive, closeAll, nil
+}
+
+// A single GD-ROM worker reads one sector at a time. Share a bounded window
+// across files so a long DMA doesn't pay for a separate ext4 lookup per sector.
+// A seek or track change starts with an exact read. Only a consecutive request
+// can fetch more sectors, and never past this track file's verified size.
+type dreamcastReadWindow struct {
+	owner      *dreamcastTrackReader
+	start, end int64
+	data       [32 << 10]byte
+}
+
+type dreamcastTrackReader struct {
+	source io.ReaderAt
+	size   int64
+	window *dreamcastReadWindow
+}
+
+func (r *dreamcastTrackReader) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if off < 0 || off >= r.size {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.size-off {
+		n, err := r.source.ReadAt(p[:r.size-off], off)
+		if err == nil {
+			err = io.EOF
+		}
+		return n, err
+	}
+	w := r.window
+	if w.owner == r && off >= w.start && off+int64(len(p)) <= w.end {
+		return copy(p, w.data[off-w.start:]), nil
+	}
+	if w.owner == r && off == w.end {
+		// Keep the window a whole number of the caller's sectors, including
+		// 2352-byte raw sectors at nonzero file offsets.
+		count := min(len(w.data), int(r.size-off)) / len(p)
+		if count > 1 {
+			buf := w.data[:count*len(p)]
+			if n, err := r.source.ReadAt(buf, off); err == nil && n == len(buf) {
+				w.start, w.end = off, off+int64(n)
+				return copy(p, buf), nil
+			}
+			// A later sector may be unreadable. Discard the partial window
+			// and let an exact read determine this sector's result.
+		}
+	}
+	w.owner = nil
+	n, err := r.source.ReadAt(p, off)
+	if n == len(p) && err == nil {
+		w.owner = r
+		w.start, w.end = off+int64(n), off+int64(n)
+	}
+	return n, err
 }

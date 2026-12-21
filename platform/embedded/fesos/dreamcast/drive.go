@@ -27,6 +27,36 @@ type Drive struct {
 	epoch, consumed, publishedIRQ uint32
 	issued                        bool
 	fault                         error
+	polls, transactions           uint64
+	mailboxStatus, lastAddress    uint32
+}
+
+// Progress is a copy of the drive worker's state. Status is the mailbox
+// word sampled at poll entry. Consumed counts acknowledged 32-bit DMA
+// words, and Transactions counts completed task-file and G2 requests.
+// FAD and Remaining retain the last sector cursor after an error.
+type Progress struct {
+	Polls, Transactions, ReadFailures uint64
+	Status, Consumed, LastAddress     uint32
+	FAD, Remaining, DataBytes         uint32
+	Phase, Command, Packet            uint8
+	Sense, ASC, TaskStatus            uint8
+	Issued                            bool
+}
+
+// Progress must be serialized with Poll. It performs no bus access.
+func (d *Drive) Progress() Progress {
+	p := Progress{
+		Polls: d.polls, Transactions: d.transactions, ReadFailures: d.readFailures,
+		Status: d.mailboxStatus, Consumed: d.consumed, LastAddress: d.lastAddress,
+		FAD: d.fad, Remaining: d.remaining, Issued: d.issued,
+		Phase: uint8(d.phase), Command: d.command, Packet: d.packet[0],
+		Sense: d.sense, ASC: d.asc, TaskStatus: d.status,
+	}
+	if d.phase == dmaRead || d.phase == pioRead {
+		p.DataBytes = uint32(len(d.data))
+	}
+	return p
 }
 
 type track struct {

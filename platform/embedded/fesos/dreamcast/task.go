@@ -48,6 +48,7 @@ type taskFile struct {
 	head, fad, remaining uint32
 	raw                  [rawBytes]byte
 	data                 []byte
+	readFailures         uint64
 
 	audio playback
 }
@@ -117,6 +118,7 @@ func (t *taskFile) tick(cycle uint64) error {
 func (t *taskFile) loadSector() {
 	t.data = t.disc.read(t.fad, &t.raw)
 	if t.data == nil {
+		t.readFailures++
 		t.finish(3, 0, 0x11)
 		return
 	}

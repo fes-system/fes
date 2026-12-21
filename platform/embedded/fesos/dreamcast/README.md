@@ -10,6 +10,10 @@ the BIOS can still read drive status and request the no-medium sense data.
 Call `Poll` serially with elapsed time in 200 MHz ticks and offsets relative
 to the mailbox. Each poll services one guest transaction or stages at most
 one 32-bit DMA word. The FPGA's consumed count advances the read position.
+The FesOS track reader shares a 32 KiB read-ahead buffer across the disc.
+Only sequential reads can trigger read-ahead. If the read-ahead fails,
+the exact requested sector is checked independently. `Progress` takes
+a snapshot between polls without touching the mailbox.
 A task-file reset or NOP discards a pending word. A mailbox access error
 retires the drive because an attempted write may have reached the FPGA.
 The session must stop polling before closing its files or releasing the bus.

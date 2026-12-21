@@ -269,16 +269,28 @@ func (p *ProgramSerialPlatform) dreamcastTap(ctx context.Context, session Progra
 	}
 	mask := [...]uint16{0, 1 << 7, 1 << 4, 1 << 5, 1 << 8, 1 << 9, 1, 2, 4, 8}[frame.Text[0]-'0']
 	frame.Text = ""
+	var drive dreamcastProgress
+	var source, presented uint64
 	err := p.service.controlService(ctx, session, func(state *programService) error {
 		if state.computer.dreamcast == nil {
 			return computer.ErrArgument
 		}
-		return state.computer.dreamcast.pad(dreamcastInput(mask, [2]int8{}), true)
+		if err := state.computer.dreamcast.pad(dreamcastInput(mask, [2]int8{}), &drive); err != nil {
+			return err
+		}
+		state.cpuHdmi.mu.Lock()
+		if worker := state.cpuHdmi.worker; worker != nil {
+			stats := worker.Status()
+			source, presented = stats.SourceFramesObserved, stats.FramesPresented
+		}
+		state.cpuHdmi.mu.Unlock()
+		return nil
 	}, nil)
 	if err != nil {
 		return err
 	}
-	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d\n", session.Generation(), mask)))
+	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d polls=%d transactions=%d dma=%d status=%x last=%x phase=%d command=%x packet=%x fad=%d remaining=%d bytes=%d issued=%t task=%x sense=%x asc=%x errors=%d batch_us=%d gap_us=%d source=%d presented=%d\n",
+		session.Generation(), mask, drive.Polls, drive.Transactions, drive.Consumed, drive.Status, drive.LastAddress, drive.Phase, drive.Command, drive.Packet, drive.FAD, drive.Remaining, drive.DataBytes, drive.Issued, drive.TaskStatus, drive.Sense, drive.ASC, drive.ReadFailures, drive.maxBatch.Microseconds(), drive.maxGap.Microseconds(), source, presented)))
 }
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {

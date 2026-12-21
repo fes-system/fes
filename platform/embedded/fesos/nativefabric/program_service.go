@@ -1341,7 +1341,7 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			if port != 0 {
 				return nil
 			}
-			return d.pad(dreamcastInput(mask, stick), false)
+			return d.pad(dreamcastInput(mask, stick), nil)
 		}
 		if m := p.computer.MisterShell(); m != nil {
 			if port != 0 {

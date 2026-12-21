@@ -44,7 +44,12 @@ single local UART digit taps a button for 300 ms. Keys `1 2 3 4 5` map to
 Start, A, B, X and Y. Keys `6 7 8 9` map to up, down, left and right.
 `0` releases the tap immediately. The UART record
 `FES_NATIVE_DREAMCAST_PAD` confirms submission to the pad register.
-Verify guest response on the display. Use Tenfoot Stop or serial `s` to
+It also reports the last completed drive batch and CPU HDMI counters.
+Compare `polls`, `transactions`, `dma` (consumed 32-bit words), `fad`
+(disc frame address), `errors` (failed sector reads), `source` and
+`presented` across taps. The displayed scene may stay the same even if
+the presenter is running. Verify guest response on the display.
+Use Tenfoot Stop or serial `s` to
 join the drive worker, neutralize input, confirm the guest is held and
 return to MENU.
 

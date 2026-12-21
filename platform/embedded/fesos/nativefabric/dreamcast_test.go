@@ -364,6 +364,11 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	if err := serial.dreamcastTap(ctx, session, &frame); err != nil || frame.Text != "" || cpu.pad.Load() != 12 || !strings.Contains(response.String(), "FES_NATIVE_DREAMCAST_PAD ") {
 		t.Fatalf("serial tap %#x %q %v", cpu.pad.Load(), response.String(), err)
 	}
+	for _, field := range []string{"mask=128 polls=", "dma=0 status=10019 ", "errors=0 ", "source=", "presented="} {
+		if !strings.Contains(response.String(), field) {
+			t.Fatalf("missing %s from %q", field, response.String())
+		}
+	}
 	if err := s.ControllerButtons(ctx, session, 0, 32); err != nil || cpu.pad.Load() != 10 {
 		t.Fatalf("physical during tap %#x %v", cpu.pad.Load(), err)
 	}

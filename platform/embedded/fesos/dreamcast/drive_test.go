@@ -401,3 +401,40 @@ func TestReadErrorAndSources(t *testing.T) {
 		t.Fatalf("read error %x", got)
 	}
 }
+
+func TestProgress(t *testing.T) {
+	m, raw := mounted(t)
+	m.write(0x84, 1)
+	m.packet([12]byte{0x30, 0x20, 0, 0xb0, 0x5e, 10: 2})
+	m.poll(1)
+	first := m.drive.Progress()
+	want := Progress{
+		Polls: 13, Transactions: 11, Status: 0x01230019, LastAddress: 0x5f7080,
+		FAD: 45150, Remaining: 2, DataBytes: 2048, Issued: true,
+		Phase: uint8(dmaRead), Command: 0xa0, Packet: 0x30, TaskStatus: 0x80,
+	}
+	if first != want || m.drive.Progress() != first {
+		t.Fatalf("snapshot %#v, want %#v", first, want)
+	}
+	m.status &^= 4
+	m.consumed++
+	m.poll(1)
+	second := m.drive.Progress()
+	if second.Consumed != 1 || second.DataBytes != 2044 || second.Polls != first.Polls+1 || second.Transactions != first.Transactions {
+		t.Fatalf("after consumption %#v", second)
+	}
+	m.write(0x9c, 0)
+	if p := m.drive.Progress(); p.Issued || p.DataBytes != 0 || p.Command != 0 || p.LastAddress != 0x5f709c {
+		t.Fatalf("after NOP %#v", p)
+	}
+	m.poll(128)
+	raw[15] = 2
+	m.packet([12]byte{0x30, 0x20, 0, 0xb0, 0x5e, 10: 1})
+	if p := m.drive.Progress(); p.ReadFailures != 1 || p.Sense != 3 || p.ASC != 0x11 || p.FAD != 45150 || p.TaskStatus != 0x41 {
+		t.Fatalf("bad sector %#v", p)
+	}
+	m.packet([12]byte{})
+	if p := m.drive.Progress(); p.ReadFailures != 1 || p.Sense != 0 || p.ASC != 0 {
+		t.Fatalf("sticky count after sense cleared %#v", p)
+	}
+}

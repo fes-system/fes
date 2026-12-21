@@ -71,6 +71,7 @@ func dreamcastInput(mask uint16, stick [2]int8) uint32 {
 // A media/protocol fault still permits an independently checked STOP.
 type dreamcastSession struct {
 	batch       func(func(computer.IO) error) error
+	progress    dreamcastProgress
 	physicalPad uint32 // pad fields are serialized by batch
 	tapPad      uint32
 	releaseAt   time.Time
@@ -156,9 +157,10 @@ func (d *dreamcastSession) write(offset, value uint32) error {
 // A local UART tap is a short-lived addition to the live pad. Its release
 // runs on the media loop so it cannot outlive this core or replace newer
 // controller input.
-func (d *dreamcastSession) pad(value uint32, tap bool) error {
+func (d *dreamcastSession) pad(value uint32, tap *dreamcastProgress) error {
 	return d.batch(func(bus computer.IO) error {
-		if tap {
+		if tap != nil {
+			*tap = d.progress
 			d.tapPad = value
 			d.releaseAt = time.Now().Add(300 * time.Millisecond)
 		} else {
@@ -300,15 +302,30 @@ func (d *dreamcastSession) start(ctx context.Context, drive *dreamcast.Drive) er
 	return nil
 }
 
+// Updated and copied only under the mailbox batch lock. Serial reporting
+// uses the last completed batch and never makes a second drive request.
+type dreamcastProgress struct {
+	dreamcast.Progress
+	maxBatch, maxGap time.Duration
+}
+
 func (d *dreamcastSession) serve(ctx context.Context, drive *dreamcast.Drive) error {
 	start := time.Now()
 	next := start
+	end := start
 	for ctx.Err() == nil {
 		var fault error
 		err := d.batch(func(bus computer.IO) error {
-			// Yield the mailbox to controllers and Stop at bounded intervals.
-			for i := 0; i < 128 && ctx.Err() == nil; i++ {
+			begin := time.Now()
+			d.progress.maxGap = max(d.progress.maxGap, begin.Sub(end))
+			// Keep an active DMA transfer within one ownership check for
+			// up to two 2 KiB sectors. Yield on idle or after 2 ms even
+			// when the drive has more data. Never replay a word.
+			for i := 0; i < 1024 && ctx.Err() == nil; i++ {
 				now := time.Now()
+				if i != 0 && now.Sub(begin) >= 2*time.Millisecond {
+					break
+				}
 				if !now.Before(next) {
 					if d.tapPad != 0 && !now.Before(d.releaseAt) {
 						if err := bus.Write32(dcPad, d.physicalPad); err != nil {
@@ -332,7 +349,16 @@ func (d *dreamcastSession) serve(ctx context.Context, drive *dreamcast.Drive) er
 				if fault = drive.Poll(bus, uint64(now.Sub(start))/5); fault != nil {
 					break
 				}
+				if i == 127 {
+					p := drive.Progress()
+					if p.Consumed == d.progress.Consumed && p.Transactions == d.progress.Transactions {
+						break
+					}
+				}
 			}
+			end = time.Now()
+			d.progress.maxBatch = max(d.progress.maxBatch, end.Sub(begin))
+			d.progress.Progress = drive.Progress()
 			return nil
 		})
 		if err != nil || fault != nil {

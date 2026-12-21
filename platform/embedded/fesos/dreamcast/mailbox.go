@@ -41,10 +41,12 @@ func (d *Drive) Poll(bus Bus, cycle uint64) error {
 }
 
 func (d *Drive) poll(bus Bus, cycle uint64) error {
+	d.polls++
 	status, err := bus.Read32(statusReg)
 	if err != nil {
 		return err
 	}
+	d.mailboxStatus = status
 	if epoch := status & epochMask; d.epoch != epoch {
 		n, err := bus.Read32(consumedReg)
 		if err != nil {
@@ -146,5 +148,10 @@ func (d *Drive) transaction(bus Bus, cycle uint64) error {
 		word |= 4
 		d.issued = false
 	}
-	return bus.Write32(completeReg, word)
+	if err := bus.Write32(completeReg, word); err != nil {
+		return err
+	}
+	d.transactions++
+	d.lastAddress = addr
+	return nil
 }
