@@ -305,11 +305,6 @@ BASES = (
      'match': {0: r'-from \[get_registers \{+' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|aspect|')
                + r'core_shape\[\*\]\}+\] -to .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'TMC-20021', 'name': 'aspect-max-delay-no-min', 'count': 1,
-     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': ASPECT,
-     'match': {0: r'-from \[get_registers \{+' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|aspect|')
-               + r'core_shape\[\*\]\}+\] -to .*',
-               1: re.escape('Max delay for this path exists but no min delay was set.')}},
     {'rule': 'TMC-20019', 'name': 'ddram-pointer-hold-multicycle', 'count': 6, 'minimum': 0,
      'sdc': ('            set_multicycle_path -hold -end 1 -from $launches -to $captures',),
      'qualifier': DDRAM_POINTER_HOLD,
