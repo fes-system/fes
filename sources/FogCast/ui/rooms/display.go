@@ -127,4 +127,7 @@ const (
 	// ActionLaunchCartridge starts a scanned cartridge (GameID) on one
 	// installed kit core (CoreID) that boots a cartridge image.
 	ActionLaunchCartridge
+	// ActionLaunchCore starts an installed kit core (PackageID) that no
+	// library entry names, such as an arcade core; FamilyLabel names it.
+	ActionLaunchCore
 )
