@@ -73,6 +73,14 @@ public:
   if (capture_menu_frame) return capture_menu_frame(result);
   return {mister::ErrorCode::unsupported_target, "idle MENU frame capture unavailable", "capture"};
  }
+ std::function<bool(std::int16_t*, std::size_t, std::size_t*, bool)> read_audio_capture_fifo;
+ bool ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) override {
+  if (read_audio_capture_fifo)
+   return read_audio_capture_fifo(stereo_out, max_frames, frames_read, clear_first);
+  if (frames_read) *frames_read = 0;
+  return false;
+ }
  mister::Error ShareMenuWindow(int* fd) override {
   ++menu_share_calls;if(!menu_status.available)return {mister::ErrorCode::busy,"menu presentation unavailable","menu"};
   if(menu_window<0) {

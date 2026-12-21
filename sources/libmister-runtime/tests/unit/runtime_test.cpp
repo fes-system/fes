@@ -3820,6 +3820,61 @@ int main(int argc, char** argv)
 		assert(f.runtime.CaptureAudio(chunk.sequence, &next).ok());
 		assert(next.sequence != chunk.sequence);
 	}
+	{
+		// Generic FPGA audio capture FIFO (0x4143): clears on attach, emits
+		// stereo fpga_fifo chunks, and falls back to silence if detached.
+		Fixture f;
+		std::atomic<bool> fifo_present{true};
+		std::atomic<int> clears{0};
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool clear_first) -> bool {
+			if (!fifo_present.load()) {
+				*got = 0;
+				return false;
+			}
+			if (clear_first) clears.fetch_add(1);
+			const int n = calls.fetch_add(1);
+			if (n == 0) {
+				const std::size_t frames = std::min<std::size_t>(max_frames, 960);
+				for (std::size_t i = 0; i < frames; ++i) {
+					out[i * 2] = static_cast<std::int16_t>(100 + i);
+					out[i * 2 + 1] = static_cast<std::int16_t>(-200 - static_cast<int>(i));
+				}
+				*got = frames;
+			} else {
+				*got = 0;
+			}
+			return true;
+		};
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk live;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		std::uint32_t after = 0;
+		bool saw_fifo = false;
+		while (std::chrono::steady_clock::now() < deadline && !saw_fifo) {
+			if (f.runtime.CaptureAudio(after, &live).ok()) {
+				after = live.sequence;
+				if (live.source == "fpga_fifo") saw_fifo = true;
+			}
+		}
+		assert(saw_fifo && clears.load() == 1);
+		assert(live.frames == 960 && live.pcm.size() == 960u * 4u);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(live.pcm.data());
+		assert(stereo[0] == 100 && stereo[1] == -200);
+		assert(stereo[2] == 101 && stereo[3] == -201);
+
+		fifo_present.store(false);
+		bool saw_silence = false;
+		const auto fb_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (std::chrono::steady_clock::now() < fb_deadline && !saw_silence) {
+			if (f.runtime.CaptureAudio(after, &live).ok()) {
+				after = live.sequence;
+				if (live.source == "silence") saw_silence = true;
+			}
+		}
+		assert(saw_silence);
+	}
 #if defined(__linux__)
 	{
 		Fixture f;

@@ -11,6 +11,7 @@ add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_pr_core_bridge
 add_fileset_file fes_de25_pr_core_bridge.v VERILOG PATH fes_de25_pr_core_bridge.v TOP_LEVEL_FILE
 add_fileset_file fes_menu_audio_fifo.v VERILOG PATH fes_menu_audio_fifo.v
+add_fileset_file fes_audio_capture_fifo.v VERILOG PATH fes_audio_capture_fifo.v
 
 add_parameter BUILD_ID STD_LOGIC_VECTOR 0
 set_parameter_property BUILD_ID WIDTH 128
@@ -28,7 +29,7 @@ set_interface_property computer associatedClock clk
 set_interface_property computer associatedReset reset
 set_interface_property computer addressUnits SYMBOLS
 set_interface_property computer bitsPerSymbol 8
-set_interface_property computer explicitAddressSpan 32
+set_interface_property computer explicitAddressSpan 64
 set_interface_property computer maximumPendingReadTransactions 1
 set_interface_property computer maximumPendingWriteTransactions 1
 set_interface_property computer minimumResponseLatency 1
@@ -41,7 +42,7 @@ set_interface_property computer holdTime 0
 set_interface_property computer timingUnits Cycles
 set_interface_property computer isMemoryDevice false
 set_interface_property computer isNonVolatileStorage false
-add_interface_port computer computer_address address Input 5
+add_interface_port computer computer_address address Input 6
 add_interface_port computer computer_read read Input 1
 add_interface_port computer computer_write write Input 1
 add_interface_port computer computer_byteenable byteenable Input 4
@@ -118,4 +119,11 @@ set_interface_property menu_audio associatedClock clk
 set_interface_property menu_audio associatedReset reset
 foreach {port direction width} {menu_audio_pop Input 1 menu_audio_left Output 16 menu_audio_right Output 16 menu_audio_active Output 1} {
     add_interface_port menu_audio $port $port $direction $width
+}
+
+add_interface audio_capture conduit end
+set_interface_property audio_capture associatedClock clk
+set_interface_property audio_capture associatedReset reset
+foreach {port direction width} {audio_cap_left Input 16 audio_cap_right Input 16} {
+    add_interface_port audio_capture $port $port $direction $width
 }

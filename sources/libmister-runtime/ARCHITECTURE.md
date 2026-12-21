@@ -2076,10 +2076,15 @@ IPC consumers, and a full ring drops the oldest chunk. Live samples are
 read from the pc386 native-capture `PCM1` ring at HPS window offset
 `0x01005000` when that ring is mapped (mono upmixed to stereo). Each
 PCM1 block is accepted only after publication fences and a matching
-IEEE CRC-32 of the mono payload. Core generation retirement stops and
-unmaps the tap before the HPS window is revoked; the next capture
-request remaps. When no live ring is present, including idle MENU, the
-tap emits timed 20 ms silence so stream clocks keep moving. Daemon Protocol 2 operation
+IEEE CRC-32 of the mono payload. When `PCM1` is unavailable and the DE25
+persistent HDMI+PR shell exposes the `0x4143` stereo capture FIFO
+(`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source="fpga_fifo"`),
+the tap drains LRCLK-paced stereo frames from it without blocking
+lifecycle operations (clearing stale samples on attach). Core generation
+retirement stops and unmaps the tap before the HPS window is revoked; the
+next capture request remaps. When no live ring or capture FIFO is present,
+including idle MENU, the tap emits timed 20 ms silence so stream clocks
+keep moving. Daemon Protocol 2 operation
 `capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
 `memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
 (`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
