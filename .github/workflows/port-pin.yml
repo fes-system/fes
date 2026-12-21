@@ -1,10 +1,11 @@
-# Reusable pin PR for a MiSTer port's fork (ADR 0011 D4/D5). Called on every
-# push to the fork's fes branch: when fes-system/fes config/cores.toml has a
-# row for this fork, it opens a PR there moving the row's pin to the pushed
-# commit. Merging that PR is the reviewed act that makes the nightly build and
-# publish the commit; the pin check in main CI fetches it and reruns the
-# licence gate. Needs FES_PIN_TOKEN, a token that can push branches and open
-# PRs in fes-system/fes, passed with "secrets: inherit".
+# Reusable pin PR for a MiSTer port's fork (ADR 0011 D4/D5, ADR 0015). Called
+# on every push to the fork's fes branch: when fes-system/fes-distribution
+# config/cores.toml has a row for this fork, it opens a PR there moving the
+# row's pin to the pushed commit, using fes main's scripts/cores.py. Merging
+# that PR is the reviewed act that makes the nightly build and publish the
+# commit; the distribution's check fetches it and reruns the licence gate.
+# Needs FES_PIN_TOKEN, a token that can push branches and open PRs in
+# fes-system/fes-distribution, passed with "secrets: inherit".
 name: FES port pin
 
 on:
@@ -26,14 +27,23 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          repository: fes-system/fes-distribution
+          ref: main
+          path: distribution
+          token: ${{ secrets.FES_PIN_TOKEN }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
           repository: fes-system/fes
           ref: main
-          token: ${{ secrets.FES_PIN_TOKEN }}
+          path: fes
+          persist-credentials: false
       - name: Move the pin
         id: pin
+        env:
+          FES_DISTRIBUTION: ${{ github.workspace }}/distribution
         run: |
           set -euo pipefail
-          if ! result=$(python3 scripts/cores.py pin --repo "$FORK" --commit "$COMMIT" 2>&1); then
+          if ! result=$(python3 fes/scripts/cores.py pin --repo "$FORK" --commit "$COMMIT" 2>&1); then
             echo "::notice::$result (add the port's row to config/cores.toml first)"
             echo "moved=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -41,6 +51,7 @@ jobs:
           echo "moved=$([ "$result" = moved ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Open the pin PR
         if: steps.pin.outputs.moved == 'true'
+        working-directory: distribution
         run: |
           set -euo pipefail
           name=$(basename "$FORK")
@@ -50,4 +61,4 @@ jobs:
           git switch -c "$branch"
           git commit -qam "ports: pin $name at ${COMMIT:0:12}"
           git push origin "$branch"
-          gh api repos/fes-system/fes/pulls -f base=main -f head="$branch"             -f title="ports: pin $name at ${COMMIT:0:12}"             -f body="Moves $name's pin in config/cores.toml to $FORK/commit/$COMMIT (fes branch). Main CI fetches the pin and reruns the licence gate; the next nightly rebuilds the port."             --jq .html_url
+          gh api repos/fes-system/fes-distribution/pulls -f base=main -f head="$branch"             -f title="ports: pin $name at ${COMMIT:0:12}"             -f body="Moves $name's pin in config/cores.toml to $FORK/commit/$COMMIT (fes branch). The distribution check fetches the pin and reruns the licence gate; the next nightly rebuilds the port."             --jq .html_url

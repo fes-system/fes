@@ -3,8 +3,8 @@
 This page is the public overview of FPGA Emulation System (FES) as the
 live tree actually stands. Use it for the website, videos and social posts.
 Every claim below was checked against this repository on 20 December 2026:
-the product [README](../README.md), [config/cores.toml](../config/cores.toml),
-[config/catalog-v2/](../config/catalog-v2/), the [ADRs](adr/README.md),
+the product [README](../README.md), [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml),
+[config/catalog-v2/](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2), the [ADRs](adr/README.md),
 [core status](core-status.md), the [support matrix](support-matrix.md) and
 recent `main` commits. If a later commit changes a fact, update this page
 in the same change.
@@ -76,7 +76,7 @@ receipt, or public release exists.
 
 Ports are pinned forks
 ([ADR 0011](adr/0011-mister-ports-as-forks.md),
-[config/cores.toml](../config/cores.toml),
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml),
 [porter guide](mister-ports.md)). Main currently pins:
 
 | Core id | Fork | Release scope in `cores.toml` |

@@ -6,7 +6,7 @@ records what the live tree wires up, and which catalog lists are still
 empty. Checked against this repository on 20 December 2026.
 
 Related: [What FES is today](what-fes-is-today.md),
-[catalog spec](../config/catalog-v2/README.md),
+[catalog spec](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md),
 [bundled firmware](bundled-firmware.md),
 [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md),
 [ADR 0014](adr/0014-firmware-from-the-catalog.md),
@@ -23,7 +23,7 @@ root key; nightly uses a delegated channel key
 ([ADR 0010](adr/0010-signing-key-hierarchy.md)).
 
 The publisher spec in this tree is
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml).
+[`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
 It records, per core, only what a sealed `.fcore` does not carry:
 `release_scope`, `standing`, `core_class`, licence and media hints.
 `core_id`, version, platform, ABI and interfaces come from each archive
@@ -77,7 +77,7 @@ Absent from `official.toml` today:
 
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
-  [config/cores.toml](../config/cores.toml), never from this spec.
+  [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), never from this spec.
 - `fes.pcp5`. The DE25 recipe is registered; the first-party catalog has
   no PCP5 entry.
 - `fes.sms` and `fes.sg1000`. Their development recipes remain; they are

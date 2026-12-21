@@ -243,7 +243,7 @@ same closed package set containing MENU only.
 
 DE25 Linux images are AArch64. DE25 FesOS images are the native Tenfoot SD
 cards described above. Playable cores still install from the catalog on both
-boards. MiSTer ports pinned in [config/cores.toml](../config/cores.toml) run on
+boards. MiSTer ports pinned in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) run on
 the DE25 MiSTer shell.
 
 Build commands do not deploy. Use the exact kit and deployment instructions in

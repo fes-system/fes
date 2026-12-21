@@ -11,7 +11,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | --- | --- | --- |
 | Port metadata: core id, project, system, label, class, media, presentation, credits, declared interfaces, licence default and overrides | the fork's `fes/port.toml` | porter |
 | Per-file licence record and SPDX expression | the fork's `fes/licenses.json`, written by the scan | porter (generated) |
-| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
+| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) | reviewed PR in fes-system/fes-distribution |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
 | Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v4` | FES |
@@ -64,29 +64,22 @@ merge base with `master` is the upstream commit the catalog names. A merged
 A pinned port is a DE25 cell. The farm builds it with Quartus Pro 26.3
 against the MiSTer shell, qualifies it on a DE25 kit, and publishes it
 like any other core. Pins live in
-[config/cores.toml](../config/cores.toml). Native `fes.*` recipes are
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml). Native `fes.*` recipes are
 not listed there.
 
-### Pins on `main`
+### Pins
 
-| Core ID | Fork | Commit | Release scope |
-| --- | --- | --- | --- |
-| `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
-| `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
-| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `v2` |
-| `mister.gba` | `fes-system/GBA_MiSTer` | `fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b` | `v2` |
-| `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
+The current pins are in the distribution repository's `config/cores.toml`; fes lists none.
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
 [config/mister-port-producer.toml](../config/mister-port-producer.toml)
-sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. Runtime and FogCast can launch PSX discs
 when that package is installed
-([core package library](../sources/FogCast/docs/core-package-library.md));
-PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
+([core package library](../sources/FogCast/docs/core-package-library.md)). Neo Geo launches `.neo` cartridges
 and MAME set zips only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
 FES never ships the BIOS.
 
-`config/catalog-v2/official.toml` lists native `fes.*` cores. A
+The distribution's `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
 Home, first-run setup, the Systems room and the core catalog show `v1`
@@ -146,13 +139,13 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 | --- | --- |
 | `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
-| `.github/workflows/port-pin.yml` | On push to `fes`, open a fes PR that moves the pin |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a PR in fes-system/fes-distribution that moves the pin (tag `port-workflows-v8` or later) |
 
 `port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
-`FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
+`FES_PIN_TOKEN` with write access to fes-system/fes-distribution. Merge a sync PR with a merge commit.
 
-In this repository:
+From a fes checkout, with `FES_DISTRIBUTION` naming a fes-distribution checkout:
 
 ```sh
 python3 scripts/cores.py check

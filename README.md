@@ -33,7 +33,7 @@ Current pillars, verified against this tree:
   [HDMI+PR shell](sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
 - **MiSTer ports on the DE25 MiSTer shell.** Ports are pinned forks
   ([ADR 0011](docs/adr/0011-mister-ports-as-forks.md),
-  [config/cores.toml](config/cores.toml), [porter guide](docs/mister-ports.md)).
+  [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), [porter guide](docs/mister-ports.md)).
   Main currently pins Template, NES, SNES and GBA. Runtime and FogCast also
   launch PSX discs on that shell.
 - **Native cores moving to family repositories.** Spectrum already reads

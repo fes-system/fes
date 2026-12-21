@@ -11,7 +11,7 @@ DE25 OS and DE25 Linux is the backup
 ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
 remains supported. Native core families are moving to
 `fes-system/fes-<family>` ([ADR 0013](adr/0013-native-cores-in-family-repositories.md));
-MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
+MiSTer ports are pinned forks in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml)
 ([ADR 0011](adr/0011-mister-ports-as-forks.md)).
 
 ## What each part does
@@ -70,7 +70,7 @@ come through the catalog. The [support matrix](support-matrix.md) records
 release scope, quality, freshness and check level. The [forward plan](plans/forward-plan.md#tiers)
 assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml),
 the Spectrum [family file](../sources/misteross/cores/fes-spectrum/fes/core.toml)
-and [config/cores.toml](../config/cores.toml) to establish which board variants
+and [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) to establish which board variants
 and pinned ports can actually be built.
 
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap
