@@ -7,11 +7,13 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
 - **Static base (`pr_base_b2`)**: Keeps HPS, 128-bit `fes_scanout` (720p60 continuous
   scanout + audio I2S), `fes_pr_control` (`0x10700`), `fes_pr_bridge` computer mailbox
   (`0x10300`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
-  and freeze-safe `fes_hdmi_pr_video_mux` resident across partial reconfiguration.
+  and freeze-safe `clk_sys` `fes_hdmi_pr_audio_mux` resident across partial reconfiguration.
+  `fes_de25_scanout_board` drives HDMI directly; the PR slot boundary is strictly single-clock
+  (`100 MHz` `clk`) with no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.
 - **Reviewed Logic Lock `slot_inst` region**: placement `X2 Y5 X100 Y49`, routing
   `X1 Y4 X101 Y50` (~83% of fabric).
-- **Personas** (all 13 non-idle personas use raw capture + CPU-HDMI with `video_active = 1'b0` and manifest `capture` — `486sx` via `pc386-native`, the other 12 via `de25-native` — after Phase 2A + Phase 2B; only `idle` remains on the static shell's 720p60 fabric video mux pending Phase 3 removal of `fes_hdmi_pr_video_mux` / `pixel_clk`):
-  - `idle` (`0xc0030001`, `fes.menu`, `persona_idle_b2` / `hdmi_pr_realcore_slot_idle`; fabric video, no `capture`)
+- **Personas** (all 13 non-idle personas use raw capture + CPU-HDMI with manifest `capture` — `486sx` via `pc386-native`, the other 12 via `de25-native`; Phase 3 removed `fes_hdmi_pr_video_mux`, `persona_idle_b2.sdc`, `persona_486sx_b2.sdc`, and all `pixel_clk` / `machine_video` / `video_active` PR boundary ports):
+  - `idle` (`0xc0030001`, `fes.menu`, `persona_idle_b2` / `hdmi_pr_realcore_slot_idle`; silent single-clock `clk` slot while static scanout drives HDMI, no `capture`)
   - `zx81` (`0xc0030002`, `fes.zx81`, `persona_zx81_b2` / `hdmi_pr_realcore_slot_zx81`; `capture: "de25-native"` via `fes_zx81_min_core` + `fes_de25_raw_capture_dyn` (`FVI1`) + `fes_de25_hps_window_capture`)
   - `486sx` (`0xc0030003`, `fes.pc386`, `persona_486sx_b2` / `hdmi_pr_realcore_slot_486sx`; `capture: "pc386-native"`, `suppress_presenter = 1'b1`, `pc386_vga_scanout` raw capture via `fes_de25_hps_window`)
   - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`; `capture: "de25-native"`, single-clock 100 MHz `fes_gp` `caps=0x000f` + `pong_game` + `320x240` scanner -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=1`) + `fes_de25_hps_window_capture`; `persona_pong_b2.sdc`, `fes_video_720p.v`, and `fes_gp_crossing.v` removed)

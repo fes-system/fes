@@ -146,7 +146,7 @@ INTERFACE_SPEC = {
         'computer_offset': CSR_OFFSETS['fes_pr_bridge_computer'],
         'window_control_offset': CSR_OFFSETS['fes_pr_bridge_win_ctrl'],
         'f2sdram_window_bytes': 0x1000_0000,
-        'pixel_mux': 'fes_hdmi_pr_video_mux',
+        'audio_mux': 'fes_hdmi_pr_audio_mux',
     },
 }
 
@@ -1320,12 +1320,11 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     (project / 'golden_top.qpf').write_text(
                         'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
                     )
-                    idle_sdc = 'set_global_assignment -name SDC_FILE fes_link/persona_idle_b2.sdc\n'
                     (project / 'pr_base_b2.qsf').write_text(
                         common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
                         partition_qsf + reserved +
                         'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
-                        sdc_lines + idle_sdc
+                        sdc_lines
                     )
                     for pid in pending:
                         spec = PERSONAS[pid]
@@ -1334,7 +1333,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                             (project / f'{rev}.qsf').write_text(
                                 common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
                                 'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                                partition_qsf + sdc_lines + idle_sdc
+                                partition_qsf + sdc_lines
                             )
                         else:
                             (project / f'{rev}.qsf').write_text(
