@@ -118,6 +118,8 @@ foreach {label src dst_pin dst_next} {
     frame_started  {frame_started_toggle_pix} {frame_started_sync[0]|d}  {frame_started_sync[1]}
     frame_end      {frame_end_toggle_pix}     {frame_end_sync[0]|d}      {frame_end_sync[1]}
     drain_ack      {drain_ack_toggle_pix}     {drain_ack_sync[0]|d}      {drain_ack_sync[1]}
+    mode_request   {mode_50_sys}              {mode_50_sync[0]|d}        {mode_50_sync[1]}
+    mode_active    {mode_50_pix}              {mode_active_sync[0]|d}    {mode_active_sync[1]}
 } {
     set sreg [_min_scanout_logical_regs $min_base [list $src] 1 "DE25 minimal scanout single-bit CDC launch changed: $label"]
     set dpin [get_pins -compatibility_mode -nocase "${min_base}|${dst_pin}"]

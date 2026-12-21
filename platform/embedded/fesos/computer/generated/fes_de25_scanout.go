@@ -116,6 +116,12 @@ const (
 	FesDe25ScanoutCommandStop                     uint32 = 0x2
 	FesDe25ScanoutCommandClear                    uint32 = 0x4
 	FesDe25ScanoutCommandSnapshot                 uint32 = 0x8
+	FesDe25ScanoutCommandMode720p60               uint32 = 0x10
+	FesDe25ScanoutCommandMode720p50               uint32 = 0x20
+	FesDe25ScanoutModeSupported                   uint32 = 0x80000000
+	FesDe25ScanoutModeRequested720p50             uint32 = 0x1
+	FesDe25ScanoutModeActive720p50                uint32 = 0x2
+	FesDe25ScanoutModeMask                        uint32 = 0x80000003
 	FesDe25ScanoutStatusConfigured                uint32 = 0x1
 	FesDe25ScanoutStatusRunning                   uint32 = 0x2
 	FesDe25ScanoutStatusPending                   uint32 = 0x4
