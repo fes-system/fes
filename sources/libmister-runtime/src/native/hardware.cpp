@@ -338,16 +338,6 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		recipe.y = kDreamcastInputY;
 		recipe.analog_stick = true;
 	}
-	if (profile == ProgrammingProfile::de25_mister_shell_v1) {
-		// The shell driver maps these to the core's own joystick bits.
-		recipe.player_command = 2;
-		recipe.up = kMisterShellPadUp; recipe.down = kMisterShellPadDown;
-		recipe.left = kMisterShellPadLeft; recipe.right = kMisterShellPadRight;
-		recipe.a = kMisterShellPadA; recipe.b = kMisterShellPadB;
-		recipe.x = kMisterShellPadX; recipe.y = kMisterShellPadY;
-		recipe.l = kMisterShellPadL; recipe.r = kMisterShellPadR;
-		recipe.select = kMisterShellPadSelect; recipe.start = kMisterShellPadStart;
-	}
 	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
@@ -1736,6 +1726,8 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 			return {ErrorCode::unsupported_interface, "Dreamcast capture supports one Maple controller", "input"};
 		return dreamcast->SetControllerInput(buttons, 0, 0).error;
 	}
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetController(port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
 	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
@@ -3511,8 +3503,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
-	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1) &&
+	// The MiSTer shell's pads arrive as controller snapshots (SetController).
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,

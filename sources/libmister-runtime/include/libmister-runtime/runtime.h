@@ -594,6 +594,10 @@ struct Status {
 	Error error;
 };
 
+// The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
+// Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
+constexpr std::uint16_t kControllerButtonMask = 0xfff;
+
 struct InputRecipe {
 	std::uint8_t player_count = 0;
 	std::uint16_t player_command = 0;

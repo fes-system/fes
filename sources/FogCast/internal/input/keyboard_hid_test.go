@@ -31,7 +31,7 @@ func newHIDPortsFixture(t *testing.T, ports bool) (*controllerPortsSink, *[]hidP
 		mu.Unlock()
 		return nil
 	})
-	sink := &controllerPortsSink{fallback: &recordingSink{}, hid: hid, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, hid: hid, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		mu.Lock()
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		mu.Unlock()
@@ -489,7 +489,7 @@ func TestLocalHIDFailedReplayRetriesOnGamepadWhilePortsBound(t *testing.T) {
 		}
 		return obs, nil
 	})
-	sink.poster = func(context.Context, string, uint64, uint8, uint8, uint16) error {
+	sink.poster = func(context.Context, string, uint64, uint8, uint16, uint16) error {
 		mu.Lock()
 		portWrites++
 		mu.Unlock()

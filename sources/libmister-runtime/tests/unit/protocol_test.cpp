@@ -137,12 +137,12 @@ void TestControllerSnapshotRequest()
 {
 	const std::string prefix = "{\"protocol\":2,\"operation\":\"set_controller\",\"package_id\":\"" + std::string(64, 'a') + "\",\"expected_generation\":7,";
 	Request request;
-	assert(Parse(prefix + "\"port\":1,\"buttons\":255,\"keypad\":4095}", &request).ok());
+	assert(Parse(prefix + "\"port\":1,\"buttons\":4095,\"keypad\":4095}", &request).ok());
 	assert(request.operation == Operation::set_controller && request.controller_port == 1);
-	assert(request.controller_buttons == 255 && request.controller_keypad == 4095);
+	assert(request.controller_buttons == 4095 && request.controller_keypad == 4095);
 	assert(request.expected_generation == 7);
 	for (const auto& fields : {"\"port\":2,\"buttons\":0,\"keypad\":0}",
-		"\"port\":0,\"buttons\":256,\"keypad\":0}",
+		"\"port\":0,\"buttons\":4096,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0,\"keypad\":4096}",
 		"\"port\":-1,\"buttons\":0,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0}",

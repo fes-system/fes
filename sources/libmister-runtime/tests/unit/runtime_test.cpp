@@ -462,12 +462,12 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	assert(f.runtime.SetController(id, generation + 1, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(std::string(64, 'b'), generation, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 2, 0, 0).code == ErrorCode::invalid_request);
-	assert(f.runtime.SetController(id, generation, 0, 256, 0).code == ErrorCode::invalid_request);
+	assert(f.runtime.SetController(id, generation, 0, 4096, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 0, 0, 4096).code == ErrorCode::invalid_request);
 	assert(f.hardware.controller_calls == 0);
 	f.hardware.on_controller = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
-	assert(f.runtime.SetController(id, generation, 1, 255, 4095).ok());
-	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 255, 4095}));
+	assert(f.runtime.SetController(id, generation, 1, 4095, 4095).ok());
+	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 4095, 4095}));
 	f.hardware.controller_result = {ErrorCode::unsupported_interface, "unsupported"};
 	assert(!f.runtime.SetController(id, generation, 0, 0, 0).ok());
 	assert(f.runtime.status().state == State::running_development);
