@@ -4340,9 +4340,32 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
 #if defined(__linux__)
  if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::unsupported_target,"idle DE25 MENU display unavailable","capture"};
- if(menu_status_.displayed_sequence==0||
-    menu_status_.geometry.width==0||menu_status_.geometry.height==0)
+ if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
   return {ErrorCode::busy,"DE25 MENU has no displayed frame","capture"};
+ if(menu_status_.displayed_sequence==0) {
+  // DE25 MENU activation submits and verifies two black bootstrap frames,
+  // which the board adapter hides from the logical sequence. Expose that
+  // validated initial black state so capture clients can observe the
+  // safe-black screen before the presenter submits its first frame.
+  MenuDisplayInfo info;
+  const Error observed=menu_display_->PollScanout(Deadline(clock_,timeouts_.core_io_ms),&info);
+  if(!observed.ok())return observed;
+  if(!info.configured||!info.enabled||info.pending||info.quiesced||info.faulted||
+     info.displayed_sequence!=0||info.underflows!=0||
+     info.pixel_format!=generated::FesApplicationMenuPixelFormat||
+     info.geometry.width!=menu_status_.geometry.width||
+     info.geometry.height!=menu_status_.geometry.height||
+     info.geometry.stride!=menu_status_.geometry.stride)
+   return {ErrorCode::busy,"DE25 MENU has no validated initial black frame","capture"};
+  result->source="menu";
+  result->capture_format="bgrx8888";
+  result->width=info.geometry.width;
+  result->height=info.geometry.height;
+  result->stride=info.geometry.width*3u;
+  result->sequence=0;
+  result->rgb24.assign(std::size_t(info.geometry.width)*std::size_t(info.geometry.height)*3u,'\0');
+  return {};
+ }
  int fd=-1;
  Error err=ShareMenuWindow(&fd);
  if(!err.ok()) return err;

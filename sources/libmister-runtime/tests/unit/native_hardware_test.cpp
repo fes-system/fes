@@ -7219,6 +7219,12 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  const auto started=runtime.Start(menu.path,menu_package.package_id);
  if(!started.ok())fprintf(stderr,"DE25 allocated MENU startup: %s (%s)\n",started.message.c_str(),started.phase.c_str());
  assert(started.ok());
+ CapturedFrame safe_black;
+ assert(runtime.CaptureFrame(FrameCaptureSource::display,&safe_black).ok());
+ assert(safe_black.source=="menu"&&safe_black.capture_format=="bgrx8888"&&
+  safe_black.width==1280&&safe_black.height==720&&safe_black.stride==1280u*3u&&
+  safe_black.sequence==0&&safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(safe_black.rgb24.begin(),safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
  // Export the real serialized production capabilities for the independent
  // agent decoder regression; the regular test needs no output file.
  if(!clean_shutdown) {
