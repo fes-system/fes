@@ -20,11 +20,50 @@ from admission_fixtures import prepare as prepare_admission
 # Keep frame and program/install workloads outside the control package budget.
 # The filters partition top-level tests; each invocation still gets 90 seconds.
 NATIVE_PHASES = (
-    ("native-tests", ("-skip", "^Test(Menu|SelectedMenu|Program|OwnedInstall|InstalledProgram|FullTenfoot|Spectrum48|SharedCoreShell|ROMProgram)")),
-    ("menu-native-tests", ("-run", "^Test(Menu|SelectedMenu)")),
-    ("program-native-tests", ("-run", "^Test(Program|OwnedInstall|InstalledProgram|FullTenfoot)")),
-    ("spectrum-native-tests", ("-run", "^Test(Spectrum48|SharedCoreShell)")),
-    ("rom-program-native-tests", ("-run", "^TestROMProgram")),
+    (
+        "native-tests",
+        (
+            "-skip",
+            "^Test("
+            "RetainedMenu|NativeComputer|ParkMenu|RunWithStorage|PRShell|RemoteInputBridge|"
+            "MenuProgram|"
+            "MenuStored|MenuStorage|SelectedMenu|"
+            "MenuArena|MenuBegin|MenuMaps|MenuMemory|MenuRead|MenuRegular|MenuReturn|MenuService|MenuSession|MenuStop|MenuTape|"
+            "LibraryPersistent|"
+            "LibraryPersistence|"
+            "Tenfoot|DevVolatile|"
+            "Staged|HTTPStaged|Staging|"
+            "DE25Standard|"
+            "DE25Atapi|DE25CpuHdmi|DE25Interface|DE25Mister|DE25Native|DE25Runtime|DE25Staged|EndToEnd|ReadFESData3|ReadFAT|ReadStartup|FESData3|SharedSD|Backend|Controllable|"
+            "ProgramService|ProgramBackend|ProgramTarget|ProgramStartup|ProgramPreferences|"
+            "ProgramRetained|ProgramStaged|ProgramStaging|ProgramCatalog|"
+            "ProgramDownload|ProgramNetwork|"
+            "ProgramMenu|ProgramLauncher|ProgramUSB|ProgramMulti|ProgramInput|ProgramGamepad|ProgramKeyboard|FullTenfoot|"
+            "OwnedInstall|InstalledProgram|ProgramFirst|"
+            "Spectrum48|"
+            "SharedCoreShell|"
+            "ROMProgram|ROMPreflight|ROMBackend|ROMCompiled|ROMCatalog|ProgramTape|ProgramInitial|ProgramROM"
+            ")",
+        ),
+    ),
+    ("native-computer-native-tests", ("-run", "^Test(RetainedMenu|NativeComputer|ParkMenu|RunWithStorage|PRShell|RemoteInputBridge)")),
+    ("menu-program-native-tests", ("-run", "^TestMenuProgram")),
+    ("menu-stored-native-tests", ("-run", "^Test(MenuStored|MenuStorage|SelectedMenu)")),
+    ("menu-native-tests", ("-run", "^Test(MenuArena|MenuBegin|MenuMaps|MenuMemory|MenuRead|MenuRegular|MenuReturn|MenuService|MenuSession|MenuStop|MenuTape)")),
+    ("library-persistent-native-tests", ("-run", "^TestLibraryPersistent")),
+    ("library-persistence-native-tests", ("-run", "^TestLibraryPersistence")),
+    ("tenfoot-native-tests", ("-run", "^Test(Tenfoot|DevVolatile)")),
+    ("staged-native-tests", ("-run", "^Test(Staged|HTTPStaged|Staging)")),
+    ("de25-standard-native-tests", ("-run", "^TestDE25Standard")),
+    ("de25-native-tests", ("-run", "^Test(DE25Atapi|DE25CpuHdmi|DE25Interface|DE25Mister|DE25Native|DE25Runtime|DE25Staged|EndToEnd|ReadFESData3|ReadFAT|ReadStartup|FESData3|SharedSD|Backend|Controllable)")),
+    ("program-service-native-tests", ("-run", "^Test(ProgramService|ProgramBackend|ProgramTarget|ProgramStartup|ProgramPreferences)")),
+    ("program-catalog-native-tests", ("-run", "^Test(ProgramRetained|ProgramStaged|ProgramStaging|ProgramCatalog)")),
+    ("program-network-native-tests", ("-run", "^Test(ProgramDownload|ProgramNetwork)")),
+    ("program-input-native-tests", ("-run", "^Test(ProgramMenu|ProgramLauncher|ProgramUSB|ProgramMulti|ProgramInput|ProgramGamepad|ProgramKeyboard|FullTenfoot)")),
+    ("program-install-native-tests", ("-run", "^Test(OwnedInstall|InstalledProgram|ProgramFirst)")),
+    ("spectrum-native-tests", ("-run", "^TestSpectrum48")),
+    ("shared-shell-native-tests", ("-run", "^TestSharedCoreShell")),
+    ("rom-program-native-tests", ("-run", "^Test(ROMProgram|ROMPreflight|ROMBackend|ROMCompiled|ROMCatalog|ProgramTape|ProgramInitial|ProgramROM)")),
 )
 
 
