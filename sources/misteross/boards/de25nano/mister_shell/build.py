@@ -51,6 +51,8 @@ ASSIGNMENTS = ()
 # The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
 # and its output enable itself, through one inout. DDRAM is not offered.
 BOARD_SDRAM = True
+# AUDIO_L and AUDIO_R reach the board's PCM path as separate channels.
+STEREO_AUDIO = True
 SDRAM_PADS = "bidir"
 # The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
