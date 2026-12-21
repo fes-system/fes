@@ -145,7 +145,11 @@ python3 scripts/powerboat/de25_pool.py --owner pc286-hil --needs-video yes --wai
 
 The driver records the frame source and session identity, requires a physical
 HDMI capture of the guest's saved marker, and verifies the reconstructed disk.
-Its pass applies only to the supplied artifacts and the tested FesOS path.
+The screen check tolerates small OCR errors; the disk readback requires the
+exact marker bytes. Its pass applies only to the supplied artifacts and the
+tested FesOS path. For a network-only diagnostic on a kit without physical
+capture, use `--needs-video network` and pass `--network-only` to the driver;
+that checks the displayed framebuffer but does not establish physical HDMI.
 
 ## Video paths
 

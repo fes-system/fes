@@ -25,12 +25,51 @@ spec = importlib.util.spec_from_file_location('fesos_2b', ROOT / 'scripts/powerb
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 
+def screen_contains_marker(text, marker):
+    """Allow two OCR substitutions; disk readback still checks the exact bytes."""
+    expected = re.sub(r'[^a-z0-9]', '', marker.lower())
+    actual = re.sub(r'[^a-z0-9]', '', text.lower())
+    if len(expected) < 12:
+        return False
+    return any(sum(a != b for a, b in zip(actual[i:i + len(expected)], expected)) <= 2
+               for i in range(len(actual) - len(expected) + 1))
+
+
 class Pc286Runner(base.Runner):
-    def __init__(self, *args, shell, disk, disk_sha, **kwargs):
+    def __init__(self, *args, shell, disk, disk_sha, network_only=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.shell, self.disk, self.disk_sha = shell, disk, disk_sha
+        self.network_only = network_only
         self.game = 'pc286-de25-hil-' + secrets.token_hex(6)
         self.marker = 'pc286' + secrets.token_hex(4)
+        (self.D / 'kit' / 'pc286-identity.json').write_text(json.dumps({
+            'game_id': self.game, 'marker': self.marker, 'disk_sha256': self.disk_sha,
+        }, indent=2) + '\n')
+
+    def snapshot(self, name, tok, tries=12):
+        if not name.startswith('post-'):
+            return super().snapshot(name, tok, tries=tries)
+        # A booting Linux supervisor can take a short maintenance lease after
+        # its first free report. Save all observations and wait for stable
+        # free samples; the serial-bound restore verifier still checks every
+        # identity, bundle, idle-state, and lease condition on both snapshots.
+        deadline = time.monotonic() + 180
+        consecutive = 0
+        attempt = 0
+        while time.monotonic() < deadline:
+            attempt += 1
+            observed = super().snapshot(f'{name}-lease-{attempt:02d}', tok, tries=tries)
+            status = json.loads(observed.read_text())
+            if (status.get('lease') or {}).get('state') == 'free':
+                consecutive += 1
+                if consecutive >= 3:
+                    final = self.D / 'kit' / f'snapshot-{name}.json'
+                    shutil.copyfile(observed, final)
+                    return final
+            else:
+                consecutive = 0
+            time.sleep(3)
+        raise RuntimeError(f'{name}: Linux lease did not remain free')
 
     def storage_preflight(self):
         # Staging can evict old images or incomplete uploads. Refuse before
@@ -61,6 +100,7 @@ class Pc286Runner(base.Runner):
         verdict_path = self.D / 'verdict.json'
         verdict = json.loads(verdict_path.read_text())
         verdict['harness'] = str(Path(__file__).resolve())
+        verdict['video_scope'] = 'network-display' if self.network_only else 'physical-hdmi'
         if verdict.get('verdict') == 'PASS':
             verdict['verdict'] = 'PENDING_READBACK'
         verdict_path.write_text(json.dumps(verdict, indent=2) + '\n')
@@ -117,7 +157,8 @@ class Pc286Runner(base.Runner):
                 if not grab('/dev/v4l/by-id/fes-ms2109-hil', path):
                     raise RuntimeError('physical HDMI capture failed')
             else:
-                status, meta, raw = self.http_req(url, tok, 'GET', '/v1/display/frame?source=auto&format=png', timeout=30)
+                source = 'display' if self.network_only else 'auto'
+                status, meta, raw = self.http_req(url, tok, 'GET', f'/v1/display/frame?source={source}&format=png', timeout=30)
                 if status != 200 or not raw.startswith(b'\x89PNG\r\n\x1a\n'):
                     raise RuntimeError(f'guest frame unavailable: HTTP {status}: {raw[:100]!r}')
                 # Refuse MENU, old sessions, and unproven scanout slots. Auto
@@ -126,7 +167,8 @@ class Pc286Runner(base.Runner):
                             'x-fes-core-generation': str(current_generation)}
                 if any(meta.get(k) != v for k, v in expected.items()):
                     raise RuntimeError(f'guest frame identity mismatch: {meta}')
-                if meta.get('x-fes-frame-source') not in ('raw', 'display') or not meta.get('x-fes-frame-sequence', '').isdigit() or int(meta['x-fes-frame-sequence']) == 0:
+                allowed_sources = ('display',) if self.network_only else ('raw', 'display')
+                if meta.get('x-fes-frame-source') not in allowed_sources or not meta.get('x-fes-frame-sequence', '').isdigit() or int(meta['x-fes-frame-sequence']) == 0:
                     raise RuntimeError(f'guest frame has no published source sequence: {meta}')
                 (self.D / 'kit' / (name + '-metadata.json')).write_text(json.dumps(meta, indent=2) + '\n')
                 path.write_bytes(raw)
@@ -189,7 +231,7 @@ class Pc286Runner(base.Runner):
                 display_status(f'launch-{launch}')
                 # On relaunch, reject the previous guest frame until its marker
                 # disappears and a new DOS prompt has actually been observed.
-                contains_marker = lambda t: self.marker.lower() in re.sub(r'\s+', '', t.lower())
+                contains_marker = lambda t: screen_contains_marker(t, self.marker)
                 wait_screen(f'launch-{launch}-dos', lambda t: prompt(t) and (launch == 1 or not contains_marker(t)))
                 if launch == 1:
                     type_text('echo ' + self.marker + '>fes286.txt\n')
@@ -200,11 +242,11 @@ class Pc286Runner(base.Runner):
                 type_text('cls\n')
                 wait_screen(f'launch-{launch}-clear', lambda t: prompt(t) and not contains_marker(t), 60)
                 type_text('type fes286.txt\n')
-                observed = wait_screen(f'launch-{launch}-marker', lambda t: self.marker.lower() in re.sub(r'\s+', '', t.lower()), 90)
+                observed = wait_screen(f'launch-{launch}-marker', contains_marker, 90)
                 checks[f'launch_{launch}'] = {'screen_marker': self.marker, 'persistent': True, 'ocr': observed[-1200:]}
-                if launch == 2:
+                if launch == 2 and not self.network_only:
                     physical = frame('physical-hdmi-marker', True)
-                    if self.marker.lower() not in re.sub(r'\s+', '', physical.lower()):
+                    if not contains_marker(physical):
                         raise RuntimeError('physical HDMI capture did not show the saved marker')
                     checks['physical_hdmi'] = True
                 stopped = action({'action': 'stop_to_idle'}, 180)
@@ -217,6 +259,7 @@ class Pc286Runner(base.Runner):
             if created:
                 req('DELETE', '/v1/hdmi-pr-shells/' + pkg, timeout=60, expected=(200, 204))
                 created = False
+            checks['video_scope'] = 'network-display' if self.network_only else 'physical-hdmi'
             checks['shutdown'] = True
             reboot = req('POST', '/v1/development/reboot', None, timeout=20)
             if reboot.get('state') != 'idle':
@@ -268,8 +311,9 @@ class Pc286Runner(base.Runner):
     def run(self):
         if os.environ.get('DE25_POOL_HELD') != '1' or self.profile['serial'] != os.environ.get('DE25_SERIAL'):
             raise RuntimeError('DE25 pool claim is required')
-        if os.environ.get('DE25_VIDEO_MODE') != 'hdmi':
-            raise RuntimeError('physical HDMI capture requires a video-capable pool claim')
+        expected_mode = 'network' if self.network_only else 'hdmi'
+        if os.environ.get('DE25_VIDEO_MODE') != expected_mode:
+            raise RuntimeError(f'this run requires a {expected_mode} video pool claim')
         try:
             self.already_staged = self.storage_preflight()
         except Exception as exc:
@@ -304,6 +348,7 @@ def main():
     ap.add_argument('--disk', type=Path, required=True)
     ap.add_argument('--run-dir', type=Path, required=True)
     ap.add_argument('--pr', required=True)
+    ap.add_argument('--network-only', action='store_true', help='diagnostic displayed-frame check without physical HDMI capture')
     a = ap.parse_args()
     if a.run_dir.exists() and any(a.run_dir.iterdir()):
         raise SystemExit('run directory must be empty')
@@ -314,7 +359,7 @@ def main():
     with a.disk.open('rb') as f:
         digest = base.hashlib.file_digest(f, 'sha256').hexdigest()
     profile = base.select_kit_profile(os.environ.get('DE25_SERIAL'))
-    runner = Pc286Runner(a.run_dir, a.artifact, a.fcore, profile=profile, pr=a.pr, shell=a.shell, disk=a.disk, disk_sha=digest)
+    runner = Pc286Runner(a.run_dir, a.artifact, a.fcore, profile=profile, pr=a.pr, shell=a.shell, disk=a.disk, disk_sha=digest, network_only=a.network_only)
     try:
         return runner.run()
     finally:

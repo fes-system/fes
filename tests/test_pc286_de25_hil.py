@@ -14,6 +14,49 @@ SPEC.loader.exec_module(MODULE)
 
 
 class Pc286DE25AcceptanceTests(unittest.TestCase):
+    def test_marker_allows_observed_ocr_substitutions_but_not_unrelated_text(self):
+        marker = 'pc286ae0ee826'
+        self.assertTrue(MODULE.screen_contains_marker(r'C:\>echo pe28bae0ee826>FES286.TXT', marker))
+        self.assertFalse(MODULE.screen_contains_marker(r'C:\> another unrelated value', marker))
+        self.assertFalse(MODULE.screen_contains_marker('pc286xxxee826', marker))
+        self.assertFalse(MODULE.screen_contains_marker('short', 'short'))
+
+    def test_restore_snapshot_waits_for_a_stable_free_lease(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = object.__new__(MODULE.Pc286Runner)
+            runner.D = Path(td)
+            (runner.D / 'kit').mkdir()
+            states = iter(('maintenance', 'free', 'maintenance', 'free', 'free', 'free'))
+            recorded = []
+
+            def snapshot(_runner, name, _token, tries):
+                recorded.append(name)
+                p = runner.D / 'kit' / f'snapshot-{name}.json'
+                p.write_text(json.dumps({'lease': {'state': next(states)}}))
+                return p
+
+            with patch.object(MODULE.base.Runner, 'snapshot', snapshot), patch.object(MODULE.time, 'sleep', lambda _: None):
+                final = runner.snapshot('post-1', 'token')
+            self.assertEqual(len(recorded), 6)
+            self.assertEqual(json.loads(final.read_text())['lease']['state'], 'free')
+            self.assertTrue((runner.D / 'kit/snapshot-post-1-lease-01.json').exists())
+
+    def test_restore_snapshot_fails_closed_when_lease_stays_held(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = object.__new__(MODULE.Pc286Runner)
+            runner.D = Path(td)
+            (runner.D / 'kit').mkdir()
+
+            def snapshot(_runner, name, _token, tries):
+                p = runner.D / 'kit' / f'snapshot-{name}.json'
+                p.write_text(json.dumps({'lease': {'state': 'maintenance'}}))
+                return p
+
+            with patch.object(MODULE.base.Runner, 'snapshot', snapshot), patch.object(MODULE.time, 'sleep', lambda _: None), patch.object(MODULE.time, 'monotonic', side_effect=(0, 1, 2, 181)):
+                with self.assertRaisesRegex(RuntimeError, 'did not remain free'):
+                    runner.snapshot('post-2', 'token')
+            self.assertFalse((runner.D / 'kit/snapshot-post-2.json').exists())
+
     def test_preflight_validates_existing_stage_with_busybox_tools(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -51,6 +94,12 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                 runner.storage_preflight()
 
     def test_guest_save_and_relaunch_use_current_display_frame(self):
+        self._exercise_guest_save(network_only=False)
+
+    def test_network_diagnostic_uses_display_without_physical_capture(self):
+        self._exercise_guest_save(network_only=True)
+
+    def _exercise_guest_save(self, network_only):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             (d / 'kit').mkdir()
@@ -59,7 +108,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             runner = object.__new__(MODULE.Pc286Runner)
             runner.D, runner.shell, runner.disk = d, d / 'shell', d / 'disk'
             runner.disk_sha = 'b' * 64
-            runner.game, runner.marker, runner.already_staged = 'pc286-mock', 'pc286abc123', True
+            runner.game, runner.marker, runner.already_staged = 'pc286-mock', 'pc286abc12345', True
+            runner.network_only = network_only
             runner.claim_lease = lambda *a: 'lease'
             runner.stop_lease_renewal = lambda: None
             runner.log = lambda *a: None
@@ -116,7 +166,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                     else:
                         state['line'] += ' ' if k == 'space' else ('>' if k == 'period' and key.get('modifiers') == 2 else k)
                     return respond({})
-                if path == '/v1/display/frame?source=auto&format=png':
+                wanted_source = 'display' if network_only else 'auto'
+                if path == f'/v1/display/frame?source={wanted_source}&format=png':
                     generation = state['switches']
                     if state['pending']:
                         state['pending'] -= 1
@@ -143,6 +194,7 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                 raise AssertionError(command)
 
             def grab(_video, path):
+                self.assertFalse(network_only, 'network diagnostic opened a physical capture')
                 path.write_bytes(b'fake')
                 return True
 
@@ -151,7 +203,12 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             self.assertEqual((state['switches'], state['stops']), (2, 2))
             self.assertTrue(state['rejected_old_generation'])
             self.assertGreaterEqual(state['status_requests'], 2)
-            self.assertTrue(result['checks']['physical_hdmi'])
+            if network_only:
+                self.assertNotIn('physical_hdmi', result['checks'])
+                self.assertEqual(result['checks']['video_scope'], 'network-display')
+            else:
+                self.assertTrue(result['checks']['physical_hdmi'])
+                self.assertEqual(result['checks']['video_scope'], 'physical-hdmi')
             self.assertEqual(result['checks']['launch_2']['screen_marker'], runner.marker)
             files = list((d / 'kit').glob('*-metadata.json'))
             self.assertTrue(files)
