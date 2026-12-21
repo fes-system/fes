@@ -45,6 +45,7 @@ type ProgramMultiSource interface {
 	BluetoothSnapshot() usbhub.BluetoothSnapshot
 	BluetoothGeneration() uint64
 	ForgetBluetoothDevice(string) error
+	SetPlayerPort(padID int, player int) error
 	SaveBondsIfDirty(context.Context) (bool, error)
 	PausePolling(context.Context) error
 	ResumePolling(context.Context) error
@@ -52,8 +53,9 @@ type ProgramMultiSource interface {
 }
 
 var (
-	_ ProgramMultiSource          = (*usbhub.Hub)(nil)
-	_ tenfoot.BluetoothController = (*ProgramMultiInputPlatform)(nil)
+	_ ProgramMultiSource           = (*usbhub.Hub)(nil)
+	_ tenfoot.BluetoothController  = (*ProgramMultiInputPlatform)(nil)
+	_ tenfoot.PlayerPortController = (*ProgramMultiInputPlatform)(nil)
 )
 
 // ProgramMultiConfig configures Tenfoot and core mapping plus pairing/bond hooks
@@ -330,6 +332,32 @@ func (p *ProgramMultiInputPlatform) ForgetBluetoothDevice(address string) error 
 	if wasPairing && !p.source.PairingActive() && p.cfg.OnPairingEvent != nil {
 		p.cfg.OnPairingEvent(false, nil)
 	}
+	return err
+}
+
+// SetPlayerPort reassigns or swaps the connected gamepad identified by padID
+// onto player port player (1..4) while in ProgramReady. It never calls back
+// into App so Tenfoot can invoke it while holding App's lock.
+func (p *ProgramMultiInputPlatform) SetPlayerPort(padID int, player int) error {
+	if p == nil || p.backend == nil || p.backend.service == nil || p.source == nil {
+		return ErrProgramSession
+	}
+	if !p.operation.TryLock() {
+		return ErrProgramBusy
+	}
+	defer p.operation.Unlock()
+	if p.fault != nil {
+		return p.fault
+	}
+	if !p.backend.operation.TryLock() {
+		return ErrProgramBusy
+	}
+	defer p.backend.operation.Unlock()
+	if p.backend.service.Status().State != ProgramReady {
+		return errors.New("native input: changing player ports is only allowed in menu")
+	}
+	err := p.source.SetPlayerPort(padID, player)
+	p.refreshBluetoothStatus(true)
 	return err
 }
 

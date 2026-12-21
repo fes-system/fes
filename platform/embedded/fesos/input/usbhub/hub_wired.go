@@ -412,8 +412,13 @@ func (h *Hub) serviceWiredInit(slotIdx int) (paused bool) {
 	}
 	switch slot.kind {
 	case controllers.KindXInput:
-		if slot.ledDirty && slot.ledAssigned {
-			n := controllers.BuildXInputLED(h.txBuf[:], slot.ledPort)
+		if slot.ledDirty {
+			var n int
+			if slot.ledAssigned {
+				n = controllers.BuildXInputLED(h.txBuf[:], slot.ledPort)
+			} else {
+				n = controllers.BuildXInputLEDOff(h.txBuf[:])
+			}
 			if h.writeSlotPacket(slotIdx, h.txBuf[:n]) {
 				slot.ledDirty = false
 			}
@@ -446,15 +451,25 @@ func (h *Hub) serviceWiredInit(slotIdx int) (paused bool) {
 			}
 		}
 	case controllers.KindDualSense:
-		if slot.ledDirty && slot.ledAssigned {
-			n := controllers.BuildDualSenseUSBOutput(h.txBuf[:], slot.ledPort, slot.rumbleRight, slot.rumbleLeft)
+		if slot.ledDirty {
+			var n int
+			if slot.ledAssigned {
+				n = controllers.BuildDualSenseUSBOutput(h.txBuf[:], slot.ledPort, slot.rumbleRight, slot.rumbleLeft)
+			} else {
+				n = controllers.BuildDualSenseUSBLEDOff(h.txBuf[:], slot.rumbleRight, slot.rumbleLeft)
+			}
 			if h.writeSlotPacket(slotIdx, h.txBuf[:n]) {
 				slot.ledDirty = false
 			}
 		}
 	case controllers.KindDualShock4:
-		if slot.ledDirty && slot.ledAssigned {
-			n := controllers.BuildDualShock4USBOutput(h.txBuf[:], slot.ledPort, slot.rumbleRight, slot.rumbleLeft)
+		if slot.ledDirty {
+			var n int
+			if slot.ledAssigned {
+				n = controllers.BuildDualShock4USBOutput(h.txBuf[:], slot.ledPort, slot.rumbleRight, slot.rumbleLeft)
+			} else {
+				n = controllers.BuildDualShock4USBLEDOff(h.txBuf[:], slot.rumbleRight, slot.rumbleLeft)
+			}
 			if h.writeSlotPacket(slotIdx, h.txBuf[:n]) {
 				slot.ledDirty = false
 			}
@@ -500,8 +515,13 @@ func (h *Hub) serviceWiredInit(slotIdx int) (paused bool) {
 				slot.initStep = 4
 			}
 		default:
-			if slot.ledDirty && slot.ledAssigned {
-				n := controllers.BuildSwitchProSetPlayerLEDs(h.txBuf[:], slot.txSeq&0x0f, slot.ledPort)
+			if slot.ledDirty {
+				var n int
+				if slot.ledAssigned {
+					n = controllers.BuildSwitchProSetPlayerLEDs(h.txBuf[:], slot.txSeq&0x0f, slot.ledPort)
+				} else {
+					n = controllers.BuildSwitchProClearPlayerLEDs(h.txBuf[:], slot.txSeq&0x0f)
+				}
 				slot.txSeq++
 				if h.writeSlotPacket(slotIdx, h.txBuf[:n]) {
 					slot.ledDirty = false
@@ -623,12 +643,18 @@ func (h *Hub) SetWiredRumble(slotIdx uint8, leftHeavy, rightLight uint8) error {
 		if slot.ledAssigned {
 			n = controllers.BuildDualSenseUSBOutput(h.txBuf[:], slot.ledPort, rightLight, leftHeavy)
 			clearLEDDirty = true
+		} else if slot.ledDirty {
+			n = controllers.BuildDualSenseUSBLEDOff(h.txBuf[:], rightLight, leftHeavy)
+			clearLEDDirty = true
 		} else {
 			n = controllers.BuildDualSenseUSBRumble(h.txBuf[:], rightLight, leftHeavy)
 		}
 	case controllers.KindDualShock4:
 		if slot.ledAssigned {
 			n = controllers.BuildDualShock4USBOutput(h.txBuf[:], slot.ledPort, rightLight, leftHeavy)
+			clearLEDDirty = true
+		} else if slot.ledDirty {
+			n = controllers.BuildDualShock4USBLEDOff(h.txBuf[:], rightLight, leftHeavy)
 			clearLEDDirty = true
 		} else {
 			n = controllers.BuildDualShock4USBRumble(h.txBuf[:], rightLight, leftHeavy)
