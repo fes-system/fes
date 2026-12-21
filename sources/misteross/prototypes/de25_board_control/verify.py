@@ -23,7 +23,7 @@ import reset_domains
 import hdmi_control
 import menu_transport
 ROOT = HERE.parents[3]
-TAMAGO = ROOT / "platform/embedded/tamago"
+TAMAGO = ROOT / "platform/embedded/fesos"
 SPEC = importlib.util.spec_from_file_location("embedded_sim_producer", HERE.parent / "embedded_control/producer.py")
 PRODUCER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PRODUCER)

@@ -464,7 +464,7 @@ int main(void) {
                             '#define FES_NANO_WINDOW_ROWS 720U\n')
                 if io_probe:
                     import json
-                    rows=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-io.json').read_bytes())['registers']
+                    rows=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-io.json').read_bytes())['registers']
                     extra+='#define FES_NANO_HPS_IO_OBSERVE 1\n#define FES_NANO_HPS_IO_SHA {1,2,3}\n'
                     extra+='#define FES_NANO_HPS_IO_REGISTERS {'+','.join('{'+str(r['offset'])+','+str(r['value'])+',0xffffffffU}' for r in rows)+'}\n'
                 (inc/'fes_nano_cold_profile.h').write_text(header+'#define FES_NANO_HPS_CONTEXT_SHA {'+values+'}\n'+extra)

@@ -960,10 +960,10 @@ download index first. A file of another size is refused at launch. The file
 stays on your host. The boot ROM shares the 32 MiB media stream with the game,
 so a 32 MiB GBA cartridge launches only without `gba_bios`.
 
-## Neo Geo .neo cartridges
+## Neo Geo cartridges
 
 On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
-at your `.neo` cartridges and at the folder holding your own Neo Geo BIOS
+at your `.neo` cartridges or MAME Neo Geo set zips, and at the folder holding your own Neo Geo BIOS
 files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
 (AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
 `neogeo.zip` serve, unpacked into one folder:
@@ -978,9 +978,19 @@ root = "/path/to/NeoGeo"
 neogeo_bios = "/path/to/NeoGeo BIOS"
 ```
 
+A MAME set zip keeps its MAME name (`mslug.zip`, `kof99.zip`). Non-merged
+and merged zips work on their own; a split clone zip needs its parent's zip
+in the same folder. FogCast decrypts encrypted sets (CMC graphics, NEO-PCM2
+sound, SMA and PVC programs) in memory at launch and never writes the
+result to disk. Bootleg, KOF2002-family and KOF98 sets are listed but
+refused, as is any set missing a ROM (the error names it).
+
 The game runs as an MVS when the folder has `sp-s2.sp1`, otherwise as an
-AES. Cartridge and BIOS together must fit one media stream (32 MiB), and
-the cartridge's ROMs one 64 MiB SDRAM chip. FES never ships or uploads the
+AES. The cartridge's P and sprite ROMs load into the Neo Geo core's SDRAM:
+both 64 MiB chips on a DE25 image whose shell drives the second one (1.7 or
+later), which every MAME set fits, among them KOF '99 to 2003, Garou,
+Metal Slug 3 and 5 and SNK vs. Capcom. An older image has one chip and
+refuses a larger cartridge at launch. FES never ships or uploads the
 BIOS.
 
 ## PC Engine CD BIN/CUE and CHD

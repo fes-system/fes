@@ -127,11 +127,11 @@ class HilPlanTest(unittest.TestCase):
         planner = hil_module()
         sources = [
             'platform/embedded/firmware/nano_sd_platform.c',
-            'platform/embedded/tamago/nativefabric/program_service.go',
+            'platform/embedded/fesos/nativefabric/program_service.go',
             'sources/FogCast/corepackage/archive.go',
         ]
         exempt = [
-            'platform/embedded/tamago/nativefabric/plan_cache_test.go',
+            'platform/embedded/fesos/nativefabric/plan_cache_test.go',
             'platform/embedded/README.md',
             'platform/embedded/dualboot/trampoline/tests/trampoline_test.c',
             'docs/design/de25-native-secure-lifecycle.md',
@@ -175,7 +175,7 @@ class HilPlanTest(unittest.TestCase):
                 if pattern.search(path.read_text()):
                     callers.append(path.relative_to(ROOT).as_posix())
         self.assertTrue(callers)
-        self.assertTrue(all(path.startswith('platform/embedded/tamago/') for path in callers), callers)
+        self.assertTrue(all(path.startswith('platform/embedded/fesos/') for path in callers), callers)
 
     def test_catalog_metadata_does_not_require_deployment(self):
         planner = hil_module()

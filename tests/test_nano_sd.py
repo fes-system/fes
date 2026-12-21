@@ -39,7 +39,7 @@ class NanoSDTests(unittest.TestCase):
 
     def test_generated_symbols_match_frozen_wire(self):
         oracle = json.loads((ROOT / "sources/mister-packages/testdata/oracles/fes-embedded-sd.json").read_text())
-        go = (ROOT / "platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_sd.go").read_text()
+        go = (ROOT / "platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_sd.go").read_text()
         values = {name: int(value, 16) for name, value in re.findall(r"(FesEmbedded\w+)\s+uint32\s+=\s+0x([0-9a-f]+)", go)}
         self.assertEqual(values, oracle["constants"])
         self.assertEqual(values["FesEmbeddedSdCall"], 0xc2000302)

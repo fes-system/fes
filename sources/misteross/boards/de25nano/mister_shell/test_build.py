@@ -1031,10 +1031,13 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
             self.assertIn("ties SDRAM_* off", build.check_reviewed(tree(directory + "/b"), "mister.core")[0])
 
     def test_reviewed_tables_build_with_their_ports(self):
-        # The repository's own tables: NES (CAS 3, word 4 clocks after READ)
-        # and the probe (CAS 2, falling edge 2.5 clocks after).
-        nes = build.port_sdram("mister.nes")[1]
-        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 0, False))
+        # A port's table (here NES's shape: CAS 3, word 4 clocks after READ;
+        # port tables belong to the distribution, ADR 0015) and fes's own
+        # probe (CAS 2, falling edge 2.5 clocks after).
+        nes_shape = "version = 1\ncas_latency = 3\nread_clock = 4\ncontroller_clock = 0\n"
+        with Repository({build.PORT_SDRAM + "/mister.core.toml": nes_shape}):
+            table = build.port_sdram("mister.core")[1]
+        self.assertEqual(build.sdram_read_multicycle(table, "t"), (2, 0, False))
         probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
         self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
         self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))

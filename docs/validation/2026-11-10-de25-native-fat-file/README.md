@@ -2,7 +2,7 @@
 
 Implementation: `e984200f1d86f8a772f116b17ebde5759c97dcc7`, based on
 `a0aa06ba8`. This extends the hardware-proven bounded raw-sector writer with a
-separate [FAT file diagnostic](../../../platform/embedded/tamago/fatcheck/README.md).
+separate [FAT file diagnostic](../../../platform/embedded/fesos/fatcheck/README.md).
 Ordinary startup remains read-only. The existing in-process package installer
 is not enabled by this change.
 

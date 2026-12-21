@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('native_rom_builder', ROOT/'platform/embedded/tamago/build.py')
+spec = importlib.util.spec_from_file_location('native_rom_builder', ROOT/'platform/embedded/fesos/build.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 

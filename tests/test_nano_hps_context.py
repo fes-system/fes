@@ -23,7 +23,7 @@ spec.loader.exec_module(context)
 spec = importlib.util.spec_from_file_location('test_hps_cold', NANO/'cold_profile.py')
 cold = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cold)
-GOLDEN = ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-context.json'
+GOLDEN = ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-context.json'
 
 
 class HPSContextTests(unittest.TestCase):
@@ -86,7 +86,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
             build.write_text(json.dumps({'parameters':params}))
             with patch.object(context,'_derive',return_value=ddr):
                 memory=context._reader_memory(project)
-                self.assertEqual(context.encode(memory),(ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-reader-memory.json').read_bytes())
+                self.assertEqual(context.encode(memory),(ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-reader-memory.json').read_bytes())
                 self.assertEqual((memory['cpu_base'],memory['bus_base'],memory['bytes']), (0x95000000,0x95000000,8192))
                 self.assertEqual((memory['arena_base'],memory['arena_bytes']),(0x95000000,2<<20))
                 for key,value in (('reader_memory_backend','onchip'),('reader_memory_base',0x95001000),
@@ -118,7 +118,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
                 with self.assertRaises(ValueError):context.checked_configuration(changed)
         self.assertIsNone(context.checked_configuration({'program':'hpsio'}))
         with self.assertRaises(ValueError):context.checked_configuration({'program':'fpgaload'})
-        memory=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-reader-memory.json').read_bytes())
+        memory=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-reader-memory.json').read_bytes())
         record.update(hps_reader_memory=memory,hps_reader_memory_sha256=context.digest(memory))
         with patch.object(context,'checked_configuration',return_value=mapping),patch.object(context,'reader_memory',return_value=memory):
             self.assertEqual(context.checked_reader_memory(record),memory)
@@ -181,7 +181,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
                      'ram_start':0x84000000,'ram_end':0x94000000,'uart_base':0x10c02100,
                      'entry_image_sha256':cold.sha(image),'entry_image_size':64,'native_program':'fpgaload',
                      'firmware_profile_sha256':cold.sha(NANO/'sd-profile.json'),'sources':{},
-                     'native_build_sources':{'platform/embedded/tamago/build.py':cold.sha(NANO.parent/'tamago/build.py')}}
+                     'native_build_sources':{'platform/embedded/fesos/build.py':cold.sha(NANO.parent/'fesos/build.py')}}
             bind_payload(entry,receipt)
             config_range=[mapping['base'],mapping['base']+mapping['size']]
             memory_range=[memory['arena_base'],memory['arena_base']+memory['arena_bytes']]
@@ -307,7 +307,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
 
     def test_retired_window_profile_is_rejected_before_building(self):
         self.assertNotIn('de25-embedded-hps-first-window-diagnostic-v1', context.SUPPORTED_PROFILES)
-        spec = importlib.util.spec_from_file_location('test_tamago_build', ROOT/'platform/embedded/tamago/build.py')
+        spec = importlib.util.spec_from_file_location('test_tamago_build', ROOT/'platform/embedded/fesos/build.py')
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
         retired = dict(self.descriptor, programming_profile='de25-embedded-hps-first-window-diagnostic-v1',
@@ -344,7 +344,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
     def test_cli_rejects_wrong_board_program_and_missing_project_before_output(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)/'not-created'
-            common = [sys.executable, str(ROOT/'platform/embedded/tamago/run.py'),
+            common = [sys.executable, str(ROOT/'platform/embedded/fesos/run.py'),
                       '--compiler', '/bin/false', '--output', str(output)]
             for args in (['hpsio'], ['fpgaload'],
                          ['tenfoot','--board','de25-nano','--profile',str(NANO/'smmu-profile.json')],
@@ -450,7 +450,7 @@ assert callable(prepare_nano_owned.function)
                     inventory.assert_called_once_with(project)
 
     def test_control_map_cannot_be_added_omitted_or_changed_outside_dedicated_image(self):
-        mapping=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-control.json').read_bytes())
+        mapping=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-control.json').read_bytes())
         record=dict(self.record,program='fpgaload',hps_control=mapping,hps_control_sha256=context.digest(mapping))
         with patch.object(context,'derive',return_value=self.descriptor),patch.object(context,'control',return_value=mapping):
             self.assertEqual(context.checked_control(record),mapping)

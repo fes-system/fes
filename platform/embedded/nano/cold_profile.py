@@ -207,7 +207,7 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
         if admission._json(receipt_path)!=record:
             raise ValueError('cold entry receipt changed during derivation')
         value=admission.source_snapshot(ROOT,projects,files,
-            extra_trees=(entry_build,ROOT/'platform/embedded/tamago'))
+            extra_trees=(entry_build,ROOT/'platform/embedded/fesos'))
         if admission._json(receipt_path)!=record:
             raise ValueError('cold entry receipt changed during derivation')
         return value
