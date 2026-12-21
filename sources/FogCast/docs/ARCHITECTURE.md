@@ -2309,9 +2309,7 @@ overlay is above the room), so every keyboard path (SDL text events,
 launcher's own fields: characters go to the room's `on_text`, Backspace to
 `on_input("backspace")` and Enter to `on_input("text_done")`. The room draws
 its own field and on-screen keys. Its header
-routes publish the same destinations as the cover Home's: Settings (an
-`action` destination), plus Library (`library`) and Systems (`room`
-`example.computers`) unless `room.release_only`, and Get More (`room`
+routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
