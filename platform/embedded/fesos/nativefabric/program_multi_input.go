@@ -115,6 +115,7 @@ type ProgramMultiInputPlatform struct {
 	multiMedia            bool
 	sessionDisplayCapable bool
 	overlayFocused        bool
+	desktopMouseOpen      bool
 	mouseButtons          uint8
 	prevHome          bool
 	kbArmed           bool

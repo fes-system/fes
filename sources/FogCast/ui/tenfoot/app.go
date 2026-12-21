@@ -588,6 +588,7 @@ type App struct {
 
 	localCores         rooms.LocalCores
 	localShell         LocalShell
+	desktopSvc         DesktopServices
 	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
