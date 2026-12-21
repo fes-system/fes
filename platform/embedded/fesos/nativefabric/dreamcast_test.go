@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -83,8 +84,12 @@ toolchain = "synthetic software test"
 }
 
 type dreamcastTestCPU struct {
+	publication []byte
 	*reloadCPU
 	scan                      fakeScanoutCSR
+	window                    *fakeWindowIO
+	driveFault                uint32
+	releaseCount, closeCount  int
 	claimed, cleared, corrupt bool
 	cursor, loader            uint32
 	pad                       atomic.Uint32
@@ -93,7 +98,35 @@ type dreamcastTestCPU struct {
 	polls                     atomic.Uint32
 }
 
+// Observe the boundaries at the actual bridge SMC. The data release must
+// precede CLAIM, and the loader keeps its owner bit across STOP. The HPS
+// window grant must be gone by the time the data bridge closes.
+func (c *dreamcastTestCPU) Invoke(a [7]uint64) ([4]uint64, error) {
+	if a[0] == uint64(g.FesEmbeddedBridgeCall) {
+		switch a[1] {
+		case uint64(g.FesEmbeddedBridgePrepareConfiguration), uint64(g.FesEmbeddedBridgeRearmConfiguration):
+			if binary.LittleEndian.Uint32(c.publication[632:]) != 6 || binary.LittleEndian.Uint32(c.publication[636:]) != 0x10203045 {
+				return [4]uint64{4}, nil
+			}
+		case uint64(g.FesEmbeddedBridgeRelease | 8<<g.FesEmbeddedBridgeReleaseShift):
+			c.releaseCount++
+			if c.claimed || c.loader != 0 || c.window.Read32(8) != 6 || c.window.Read32(0x24) != 0 {
+				return [4]uint64{4}, nil
+			}
+		case uint64(g.FesEmbeddedBridgeClose):
+			c.closeCount++
+			if !c.claimed || c.stops != 1 || c.cursor != 4 || c.loader != 1 || c.window.Read32(8) != 6 || c.window.Read32(0x24) != 0 {
+				return [4]uint64{4}, nil
+			}
+		}
+	}
+	return c.reloadCPU.Invoke(a)
+}
+
 func (c *dreamcastTestCPU) ReadPhysical32(addr uint64) (uint32, error) {
+	if addr >= 0x20010400 && addr < 0x20010440 {
+		return c.window.Read32(uint32(addr - 0x20010400)), nil
+	}
 	if addr >= uploadShellScanoutCPUBase && addr < uploadShellScanoutCPUBase+256 {
 		return c.scan.Read32(uint32(addr - uploadShellScanoutCPUBase))
 	}
@@ -110,8 +143,11 @@ func (c *dreamcastTestCPU) Read32(offset uint32) (uint32, error) {
 	case 0:
 		return 0x44434731, nil
 	case 4:
-		c.polls.Add(1)
-		return 0x10009, nil
+		if c.loader&2 != 0 {
+			c.polls.Add(1)
+			return 0x10019, nil
+		}
+		return 0x18 ^ c.driveFault, nil
 	case 0x1c:
 		return 0, nil
 	case 0x10:
@@ -200,7 +236,7 @@ func dreamcastPlatform(t *testing.T) (*ProgramService, *dreamcastTestCPU, fstest
 	if err != nil {
 		t.Fatal(err)
 	}
-	cpu := &dreamcastTestCPU{reloadCPU: r.f.cpu}
+	cpu := &dreamcastTestCPU{reloadCPU: r.f.cpu, publication: r.cpu.memory[len(r.cpu.memory)-ProgramMetadataBytes:]}
 	cpu.scan.build, _ = BuildWords(dcTestBuild)
 	loader.boot.cpu = cpu
 	s := r.f.s
@@ -217,6 +253,7 @@ func dreamcastPlatform(t *testing.T) (*ProgramService, *dreamcastTestCPU, fstest
 		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
 		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
 	}}
+	cpu.window = window
 	mem := &fakeWindowMem{buf: make([]byte, cg.FesDe25HpsWindowSpan)}
 	err = s.SetHPSWindowOpener(func(ctx context.Context, generation, span uint64) (*hpswindow.Window, error) {
 		return hpswindow.Open(window, mem, hpswindow.GrantConfig{Generation: generation, Base: 0x20000000, Span: span})
@@ -350,13 +387,16 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	if err != nil || !obs.HoldAcknowledged || cpu.stops != 1 || s.Status().State != ProgramReady || s.Status().Error != "" || s.state.isMediaInUse(base+"b.raw") || s.state.window != nil {
 		t.Fatalf("stop %v %+v", err, s.Status())
 	}
+	if cpu.releaseCount != 1 || cpu.closeCount != 1 {
+		t.Fatalf("bridge data releases=%d closes=%d", cpu.releaseCount, cpu.closeCount)
+	}
 	if err = s.ControllerButtons(ctx, session, 0, 16); !errors.Is(err, ErrProgramSession) {
 		t.Fatalf("stale pad got %v", err)
 	}
 }
 
 func TestDreamcastHeldFailures(t *testing.T) {
-	for _, fault := range []string{"wrong-id", "stale-claim", "readback"} {
+	for _, fault := range []string{"wrong-id", "stale-claim", "window-id", "window-version", "window-granted", "window-draining", "window-fault", "drive-running", "drive-dma", "drive-pio", "drive-aica", "readback"} {
 		t.Run(fault, func(t *testing.T) {
 			s, cpu, files := dreamcastPlatform(t)
 			raw, id := dreamcastFixture(t)
@@ -367,12 +407,33 @@ func TestDreamcastHeldFailures(t *testing.T) {
 				cpu.scan.build[2] ^= 1
 			case "stale-claim":
 				cpu.claimed = true
+			case "window-id":
+				cpu.window.regs[0] ^= 1
+			case "window-version":
+				cpu.window.regs[4] ^= 1
+			case "window-granted":
+				cpu.window.regs[8] |= 1
+			case "window-draining":
+				cpu.window.regs[8] &^= 2
+			case "window-fault":
+				cpu.window.regs[0x24] = 0x100
+			case "drive-running":
+				cpu.driveFault = 1
+			case "drive-dma":
+				cpu.driveFault = 4
+			case "drive-pio":
+				cpu.driveFault = 2
+			case "drive-aica":
+				cpu.driveFault = 8
 			case "readback":
 				cpu.corrupt = true
 			}
 			_, err := s.Launch(t.Context(), s.Status().Generation, packagestore.Request{Path: "core.fcore", PackageID: id})
 			if err == nil || s.Status().State != ProgramRebootRequired || cpu.runs != 0 || cpu.configurations != 1 || cpu.cleared != (fault == "readback") {
 				t.Fatalf("%v %+v", err, s.Status())
+			}
+			if fault != "readback" && (cpu.releaseCount != 0 || cpu.closeCount != 0 || cpu.stops != 0) {
+				t.Fatalf("unexpected bridge activity before release %d/%d/%d", cpu.releaseCount, cpu.closeCount, cpu.stops)
 			}
 		})
 	}

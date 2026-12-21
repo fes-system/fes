@@ -16,7 +16,11 @@ Use the DE25 standard-core launcher with shared SD storage and the normal
 FESDATA3 core library. Select the CPU HDMI version of `fes.dreamcast`
 (`de25-linux-dreamcast-v1`, format 2, GD-ROM at `0x20010440`). The launcher
 checks the CPU HDMI and HPS window declarations, scanout build ID, DCG1 and
-DCB1 identities before loading the guest.
+DCB1 identities before loading the guest. The PR-shell firmware takes
+per-load endpoint selector 6 with the standard scanout ABI. It checks the
+Dreamcast mailbox, idle drive and held, drained capture window at bridge
+open and close. The loader's claim persists through Stop. Network access
+stays with MENU.
 
 On the shared FESDATA3 volume, supply your own files.
 

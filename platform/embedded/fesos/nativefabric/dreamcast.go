@@ -25,6 +25,7 @@ import (
 const (
 	dreamcastBase = 0x20010440
 	dreamcastSpan = 0x40
+	dcDriveStatus = 0x04
 	dcBootID      = 0x10
 	dcBootRead    = 0x18
 	dcCursor      = 0x34
@@ -103,8 +104,31 @@ func identifyDreamcast(port *computerIO, buildID string) (*dreamcastSession, err
 		if err := scanout.CheckSessionIdentity(scanoutCPUIO{cpu: port.cpu, base: uploadShellScanoutCPUBase}, words); err != nil {
 			return err
 		}
+		// EL3 opens the data bridge before the loader is claimed. At this
+		// boundary the capture writer must already be held and drained,
+		// with no outstanding window grant or drive request.
+		window := scanoutCPUIO{cpu: port.cpu, base: dreamcastBase - uint64(cg.FesDe25HpsWindowControlSpan)}
+		if err := dcExpect(window, cg.FesDe25HpsWindowIdOffset, cg.FesDe25HpsWindowIdentity); err != nil {
+			return err
+		}
+		if err := dcExpect(window, cg.FesDe25HpsWindowVersionOffset, cg.FesDe25HpsWindowVersion); err != nil {
+			return err
+		}
+		if err := dcExpect(window, cg.FesDe25HpsWindowStatusOffset, cg.FesDe25HpsWindowStatusHeld|cg.FesDe25HpsWindowStatusDrained); err != nil {
+			return err
+		}
+		if err := dcExpect(window, cg.FesDe25HpsWindowFaultOffset, 0); err != nil {
+			return err
+		}
 		if err := dcExpect(bus, 0, 0x44434731); err != nil {
 			return err
+		}
+		status, err := bus.Read32(dcDriveStatus)
+		if err != nil {
+			return err
+		}
+		if status&15 != 8 { // native AICA, no DMA, request or RUN
+			return fmt.Errorf("Dreamcast drive not held with native AICA, status %#x", status)
 		}
 		return dcExpect(bus, dcBootID, 0x44434231)
 	})
