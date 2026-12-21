@@ -1858,6 +1858,197 @@ void x87_straddling_store_page_fault(bool sib, bool read_only, bool queued) {
           m.dword(0x7000)==0x40200000 && m.dword(0x8000)==expected,
           "straddling x87 store committed prematurely or failed to restart once");
 }
+void x87_store_before_dma_read() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xdb,0xe3,                         // FNINIT
+                 0xbb,0x84,0x70,0,0,               // MOV EBX,7084h
+                 0xd9,0x03,                         // FLD dword [EBX]
+                 0xbb,0x80,0x70,0,0,               // MOV EBX,7080h
+                 0xd9,0x1b,                         // FSTP dword [EBX]
+                 0xeb,0xfe});                       // loop
+    m.put_dword(0x7084,float_bits(2.0f));
+    m.put_dword(0x7080,0x3f800000);                 // old value: 1.0f
+    m.until([&]{return m.cpu.pc==start;});
+    m.until([&]{return m.cpu.pc==start+14;});       // FSTP is at the head
+    bool committed=false;
+    for (unsigned n=0;n<200 && !committed;++n) {
+        if (m.cpu.commit_event) committed=true;
+        else m.tick();
+    }
+    check(committed,"x87 sample store did not commit");
+    m.tick();
+    m.cpu.dma_addr=0x7083; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+    m.until([&]{return m.dma_accepted;});
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<20;++n) m.tick();
+    if (m.dma_data!=0x40 || m.dword(0x7080)!=0x40000000)
+        std::cerr<<"x87 DMA sample: byte="<<std::hex<<unsigned(m.dma_data)<<" dword="<<m.dword(0x7080)<<"\n";
+    check(m.dma_data==0x40 && m.dword(0x7080)==0x40000000,"DMA read did not see the x87 sample store");
+    check(m.ram[0x7081]==0x00 && m.ram[0x7082]==0x00 && m.ram[0x7083]==0x40,
+          "x87 sample store left a stale byte after DMA read");
+}
+void int_store_before_dma_read() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xdb,0xe3,                         // FNINIT
+                 0xbb,0x84,0x70,0,0,               // MOV EBX,7084h
+                 0x8b,0x0b,                         // MOV ECX,[EBX]
+                 0xb8,0,0,0,0x40,                   // MOV EAX,40000000h
+                 0xbb,0x80,0x70,0,0,               // MOV EBX,7080h
+                 0x89,0x03,                         // MOV [EBX],EAX
+                 0xeb,0xfe});                       // loop
+    m.put_dword(0x7084,float_bits(2.0f));
+    m.put_dword(0x7080,0x3f800000);                 // old value: 1.0f
+    m.until([&]{return m.cpu.pc==start;});
+    bool committed=false;
+    for (unsigned n=0;n<200 && !committed;++n) {
+        if (m.cpu.commit_event) committed=true;
+        else m.tick();
+    }
+    check(committed,"integer sample store did not commit");
+    m.tick();
+    m.cpu.dma_addr=0x7083; m.cpu.dma_write=0; m.cpu.dma_valid=1;
+    m.until([&]{return m.dma_accepted;});
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<20;++n) m.tick();
+    if (m.dma_data!=0x40 || m.dword(0x7080)!=0x40000000)
+        std::cerr<<"int DMA sample: byte="<<std::hex<<unsigned(m.dma_data)<<" dword="<<m.dword(0x7080)<<"\n";
+    check(m.dma_data==0x40 && m.dword(0x7080)==0x40000000,"DMA read did not see the x87 sample store");
+    check(m.ram[0x7081]==0x00 && m.ram[0x7082]==0x00 && m.ram[0x7083]==0x40,
+          "x87 sample store left a stale byte after DMA read");
+}
+// An interrupt finds a boundary in a loop of FILD and FISTP wherever it
+// arrives, with DMA reads beside it or not, and each store before it
+// happened once.
+void irq_x87_store_stream(bool dma, unsigned delay) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned loop=0x3007;
+    paged_packet_entry(m,0x3000);
+    m.put(0x3000,{0xdb,0xe3,0xbb,0x80,0x70,0,0});                         // FNINIT; MOV EBX,7080h
+    m.put(loop,{0x42,0x89,0x53,0x20,0xdb,0x43,0x20,0xdb,0x5b,0x24,0xeb,0xf4}); // INC EDX; MOV [EBX+20h],EDX; FILD; FISTP [EBX+24h]; JMP
+    m.until([&]{return m.cpu.pc==loop;});
+    unsigned retired=0, beat=0;
+    auto step=[&]{
+        if (dma) {
+            if (m.dma_accepted) m.cpu.dma_valid=0;
+            else if (!m.cpu.dma_valid) { m.cpu.dma_addr=0x7200+(beat++&0xff); m.cpu.dma_write=0; m.cpu.dma_valid=1; }
+        }
+        m.tick(); retired+=m.cpu.retire_count;
+    };
+    for (unsigned i=0;i<300+delay;i++) step();
+    check(retired>=8 && !m.cpu.stopped,"x87 store loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<200,"a stream of x87 stores starved the interrupt");
+        step();
+    }
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned at=m.cpu.pc-loop, edx=m.reg(2);
+    const bool moved=at!=1, fistp=at==0 || at==10;
+    if (!(m.cpu.stop_reason==3 && (at==0 || at==1 || at==4 || at==7 || at==10) &&
+          m.dword(0x70a0)==(moved ? edx : edx-1) && m.dword(0x70a4)==(fistp ? edx : edx-1)))
+        std::cerr<<"x87 store stream dma "<<dma<<" delay "<<delay<<": at "<<at<<" edx "<<edx
+                 <<" [70a0] "<<m.dword(0x70a0)<<" [70a4] "<<m.dword(0x70a4)<<"\n";
+    check(m.cpu.stop_reason==3 && (at==0 || at==1 || at==4 || at==7 || at==10) &&
+          m.dword(0x70a0)==(moved ? edx : edx-1) && m.dword(0x70a4)==(fistp ? edx : edx-1),
+          "interrupt did not stop an x87 store loop at a boundary");
+}
+// Quake reads the DMA count with OUT and IN beside its x87 conversions.
+// Port accesses around FISTP leave each store and load in order.
+void x87_store_port_io(unsigned order, bool dma) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    const std::vector<uint8_t> mov{0x89,0x4b,0x20}, fild{0xdb,0x43,0x20}, fistp{0xdb,0x5b,0x24},
+                               out{0xe6,0x80}, in{0xe4,0x21}, load{0x8b,0x53,0x24}, add{0x01,0xd6};
+    std::vector<std::vector<uint8_t>> body;
+    switch (order) {
+    case 0: body={mov,fild,fistp,out,in,load,add}; break;   // store, then ports
+    case 1: body={mov,fild,out,fistp,in,load,add}; break;   // OUT between
+    case 2: body={mov,out,fild,in,fistp,load,add}; break;   // ports before the store
+    default: body={mov,fild,fistp,in,out,in,load,add}; break;
+    }
+    std::vector<uint8_t> code{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xb9,40,0,0,0,0x31,0xf6}; // FNINIT; EBX=7080h ECX=40 ESI=0
+    const unsigned top=code.size();
+    for (auto& b : body) code.insert(code.end(),b.begin(),b.end());
+    code.push_back(0x49); code.push_back(0x75); code.push_back(uint8_t(top-(code.size()+1))); code.push_back(0xf4);
+    put_code(m,start,code);
+    m.until([&]{return m.cpu.pc==start;});
+    const unsigned writes=m.io_writes;
+    unsigned beat=0;
+    for (unsigned clock=0;clock<20000 && !m.cpu.stopped;++clock) {
+        if (dma) {
+            if (m.dma_accepted) m.cpu.dma_valid=0;
+            else if (!m.cpu.dma_valid) { m.cpu.dma_addr=0x7200+(beat++&0xff); m.cpu.dma_write=0; m.cpu.dma_valid=1; }
+        }
+        m.tick();
+    }
+    m.cpu.dma_valid=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    const bool good=m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(6)==820 && m.dword(0x70a4)==1 && m.io_writes-writes==40*(order==3 ? 3u : 2u);
+    if (!good) std::cerr<<"x87 port order "<<order<<" dma "<<dma<<": stopped "<<unsigned(m.cpu.stopped)<<" esi "<<m.reg(6)
+                        <<" ecx "<<m.reg(1)<<" [70a4] "<<m.dword(0x70a4)<<" outs "<<m.io_writes-writes<<"\n";
+    check(good,"port accesses beside FISTP lost or reordered a store");
+}
+// Quake turns floats into integers with FISTP and an integer load of the
+// same dword. A DMA beat or a hold beside the committed store must not let
+// the load see the dword before the store.
+void x87_fistp_load_disturbed(unsigned kind, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xb9,8,0,0,0,0x31,0xf6,   // FNINIT; EBX=7080h ECX=8 ESI=0
+                      0x89,0x4b,0x20,0xdb,0x43,0x20,0xdb,0x5b,0x24,              // MOV [EBX+20h],ECX; FILD; FISTP [EBX+24h]
+                      0x8b,0x43,0x24,0x01,0xc6,0x49,0x75,0xef,0xf4});            // MOV EAX,[EBX+24h]; ADD ESI,EAX; DEC ECX; JNZ; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        const bool on=clock>=at && clock<at+length;
+        if (kind==2) m.cpu.hold=on;
+        else if (on) { m.cpu.dma_addr=0x7200+(clock&3); m.cpu.dma_wdata=uint8_t(clock); m.cpu.dma_write=kind; m.cpu.dma_valid=1; }
+        else if (m.cpu.dma_valid && m.dma_accepted) m.cpu.dma_valid=0;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<200 && m.cpu.dma_valid;++n) { m.tick(); if (m.dma_accepted) m.cpu.dma_valid=0; }
+    check(!m.cpu.dma_valid,"a DMA beat beside FISTP and a load was never answered");
+    for (unsigned n=0;n<40;++n) m.tick();
+    if (!(m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(6)==36 && m.dword(0x70a4)==1))
+        std::cerr<<"FISTP load kind "<<kind<<" at "<<at<<" length "<<length<<": stopped "<<m.cpu.stopped
+                 <<" esi "<<m.reg(6)<<" ecx "<<m.reg(1)<<" [70a4] "<<m.dword(0x70a4)<<"\n";
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(6)==36 && m.dword(0x70a4)==1,
+          "an integer load behind FISTP saw the dword before the store");
+}
+// A store whose page offset falls on the lines being fetched blocks decode
+// on the clock it is announced. A promised FISTP announced then still owns
+// its head: if a hold stops its commit, it requests and finishes instead of
+// waiting, headless, for an interrupt.
+void x87_store_aliased_hold(unsigned line, unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    const unsigned base=0x7000+line*16-0x24;   // [EBX+24h] is on that line of its page
+    put_code(m,start,{0xdb,0xe3,0xbb,uint8_t(base),uint8_t(base>>8),0,0,0xb9,8,0,0,0,0x31,0xf6, // FNINIT; EBX; ECX=8; ESI=0
+                      0x89,0x4b,0x20,0xdb,0x43,0x20,0xdb,0x5b,0x24,              // MOV [EBX+20h],ECX; FILD; FISTP [EBX+24h]
+                      0x8b,0x43,0x24,0x01,0xc6,0x49,0x75,0xef,0xf4});            // MOV EAX,[EBX+24h]; ADD ESI,EAX; DEC ECX; JNZ; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) {
+        m.cpu.hold=clock>=at && clock<at+length;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    const bool good=m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(6)==36 && m.dword(base+0x24)==1;
+    if (!good) std::cerr<<"aliased FISTP line "<<line<<" hold at "<<at<<" length "<<length<<": stopped "<<unsigned(m.cpu.stopped)
+                        <<" pc "<<std::hex<<m.cpu.pc<<std::dec<<" esi "<<m.reg(6)<<" ecx "<<m.reg(1)<<"\n";
+    check(good,"a held commit left an aliased FISTP without its head");
+}
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
@@ -4573,6 +4764,12 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
+        int_store_before_dma_read();
+        x87_store_before_dma_read();
+        for (unsigned order=0;order<4;++order) for (bool dma : {false,true}) x87_store_port_io(order,dma);
+        for (bool dma : {false,true}) for (unsigned delay=0;delay<40;++delay) irq_x87_store_stream(dma,delay);
+        for (unsigned kind=0;kind<3;++kind) for (unsigned at=0;at<160;++at) for (unsigned length : {1u,3u,9u}) x87_fistp_load_disturbed(kind,at,length);
+        for (unsigned line=0;line<4;++line) for (unsigned at=0;at<200;++at) for (unsigned length : {1u,2u,3u}) x87_store_aliased_hold(line,at,length);
         x87_store_retries_after_translation_miss();
         for (bool sib : {false,true}) for (bool read_only : {false,true}) for (bool queued : {false,true})
             x87_straddling_store_page_fault(sib,read_only,queued);
