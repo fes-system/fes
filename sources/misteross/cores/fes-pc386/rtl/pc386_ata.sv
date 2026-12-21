@@ -100,7 +100,7 @@ module pc386_ata #(
     // Command state
     localparam IDLE = 4'd0, DRAIN = 4'd1, ADDRESS = 4'd2, ADDRESS2 = 4'd3, CHECK = 4'd4,
                READ = 4'd5, WRITE = 4'd6, IDENTIFY = 4'd7, DIVIDE = 4'd8, RESETTING = 4'd9,
-               VERIFY = 4'd10;
+               VERIFY = 4'd10, INIT_PARAMS = 4'd11;
     reg [3:0] phase;
     reg [7:0] opcode;
     reg busy, drq, err, pending_interrupt;
@@ -175,14 +175,18 @@ module pc386_ata #(
     reg [28:0] current_capacity;
     reg [1:0] cap_state;
     wire cmd_init_params = access && present && write && command_block && register == 3'd7 && !busy && !srst && !device1 && wdata[7:0] == 8'h91;
-    wire mul_for_addr1 = !cmd_init_params && phase == ADDRESS;
-    wire mul_for_addr2 = !cmd_init_params && phase == ADDRESS2;
-    wire [20:0] mul_a = cmd_init_params ? {16'b0, drive_head[3:0]} + 21'd1 :
+    // Select the multiplier from registered command state. Command 91h
+    // latches its geometry on acceptance, then computes the track size
+    // under BSY before starting the existing division.
+    wire mul_for_init = phase == INIT_PARAMS;
+    wire mul_for_addr1 = phase == ADDRESS;
+    wire mul_for_addr2 = phase == ADDRESS2;
+    wire [20:0] mul_a = mul_for_init    ? {16'b0, logical_heads} :
                         mul_for_addr1   ? {5'b0, cylinder_high, cylinder_low} :
                         mul_for_addr2   ? track :
                         cap_state == 2'd1 ? {5'b0, logical_cylinders} :
                                             track;
-    wire [5:0] mul_b = cmd_init_params ? count[5:0] :
+    wire [5:0] mul_b = mul_for_init    ? logical_spt :
                        mul_for_addr1   ? {1'b0, logical_heads} :
                        mul_for_addr2   ? logical_spt :
                        cap_state == 2'd1 ? {1'b0, logical_heads} :
@@ -497,6 +501,10 @@ module pc386_ata #(
                     busy <= 0; drq <= 1;
                     if (announce) pending_interrupt <= 1;
                 end
+                INIT_PARAMS: begin
+                    track <= mul_product[20:0];
+                    phase <= DIVIDE;
+                end
                 DIVIDE: begin
                     // INITIALIZE DEVICE PARAMETERS: cylinders = sectors / (heads * spt),
                     // by subtraction one cylinder at a time.
@@ -564,9 +572,8 @@ module pc386_ata #(
                                 logical_heads <= drive_head[3:0] + 1'b1;
                                 logical_spt <= count[5:0];
                                 logical_cylinders <= 0;
-                                track <= mul_product[20:0];
                                 start <= 0;
-                                busy <= 1; phase <= DIVIDE;
+                                busy <= 1; phase <= INIT_PARAMS;
                             end
                             8'b0001????, 8'b0111????, 8'hef, 8'he7,
                             8'he0, 8'he1, 8'he2, 8'he3, 8'he6, 8'h94, 8'h95, 8'h96, 8'h97, 8'h98, 8'h99:
