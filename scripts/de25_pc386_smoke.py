@@ -142,7 +142,7 @@ def doom_hud_crop_filter(frame: Path) -> str:
     """Select the Doom E1M1 HUD crop for raw VGA (<= 1.55) vs 16:9 pillarboxed frames."""
     dims = png_dimensions(frame)
     if dims is not None and dims[1] > 0 and (dims[0] / dims[1]) <= 1.55:
-        return "crop=iw*0.147:ih*0.041:iw*0.160:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
+        return "crop=iw*0.170:ih*0.041:iw*0.150:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
     return "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
 
 
@@ -169,6 +169,10 @@ def quake_console_ready(text):
     # The active Quake console prints the marker as the first word of a line.
     return any(re.match(r"^benchready(?:$|[^a-z0-9])", "".join(line.lower().split()))
                for line in text.splitlines())
+
+
+def quake_dos_prompt_visible(text):
+    return re.search(r"c[:!i1l]\\marks\\quakes[>)}\]_»?]", "".join(text.lower().split())) is not None
 
 
 def bound_console_demo(log):
@@ -240,7 +244,7 @@ FREEDOS_OCR_FILTER = "scale=iw*2:ih*2:flags=neighbor,format=gray,negate,eq=contr
 
 # FreeDOS boot as tesseract reads it. fes#422 HIL on J8G got "FreeCon version 8.86"
 # and prompt lines "Ci\}-", "Cid", "Ci\d4i-". CBL got "FreeCom version 0.86" and "Ci\>".
-# Colon is read as ':', 'i' or '1'. The backslash is '\', '/', 'n', '}' or ']'.
+# Colon is read as ':', 'i', '1', 'N' or '''. The backslash is '\', '/', 'n', '}' or ']'.
 # '>' is '>', '_', '-' or a trailing 'd'. "Cid" is "\>" collapsed into one glyph.
 # The prompt is required: HimemX prints before FreeCOM accepts commands.
 # FreeCom, or HimemX plus an XMS line, is the other marker.
@@ -250,7 +254,7 @@ _HIMEMX = re.compile(r"\bh[i1l]memx\b", re.IGNORECASE)
 _XMS = re.compile(r"\bxms\b", re.IGNORECASE)
 def _prompt_re(drive="c"):
     return re.compile(
-        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN](?:"
+        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN'](?:"
         r"[\\/n}\]][^\n]{0,3}(?:[>_\-}\)]|d(?![a-z]))"
         r"|[}\]][_\-]"
         r"|d[>_\-]?[ \t]*\r?$"
@@ -731,10 +735,10 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            for video_filter in dos_prompt_crop_filters(frame):
-                text = read_region(frame, video_filter, 7)
-                if re.search(r"c[:!i1]\\marks\\quakes[>)}\]_»]", "".join(text.lower().split())):
-                    return {"prompt": "C:\\MARKS\\QUAKES>"}
+            for psm in (7, 8):
+                for video_filter in dos_prompt_crop_filters(frame):
+                    if quake_dos_prompt_visible(read_region(frame, video_filter, psm)):
+                        return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))
