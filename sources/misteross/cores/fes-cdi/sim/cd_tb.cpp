@@ -253,8 +253,19 @@ void status() {
     part.start(0xe1000216);
     equal("drive: no reading with the tray open", part.ask(0xb0000000), 0xb0000001);
     equal("drive: closing it", part.ask(0xa7000000), 0xb0000205);
+    equal("drive: the tray's moves are reported once each", uint64_t(part.ask(0xa6000000)) << 4 | (part.packet() != 0), 0xb00000010);
+    equal("drive: a disc taken out with the tray open is not reported", (part.top.disc_present = 0, part.packet()), 0);
+    part.top.disc_present = 1;
+    equal("drive: closed again", uint64_t(part.ask(0xa7000000)) << 4 | (part.packet() != 0), 0xb00002050);
     Part empty(false);
     equal("drive: status with no disc", empty.ask(0xb0000000), 0xb0000000);
+    equal("drive: no disc at reset, no report", empty.packet(), 0);
+    empty.top.disc_present = 1;
+    equal("drive: a disc put in with the tray shut is reported, unasked", empty.packet(), 0xb0000205);
+    empty.top.disc_present = 0;
+    equal("drive: and one taken out", empty.packet(), 0xb0000000);
+    Part loaded;
+    equal("drive: a disc there at reset is not reported", loaded.packet(), 0);
 }
 
 void reading() {

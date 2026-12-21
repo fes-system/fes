@@ -27,8 +27,9 @@
 //     zero, refuses to read at b3 = 1, and rearms the CIAP when hE follows
 //     hF; its programs take 1 for an open tray and 5 for a loaded disc.
 //     What a shut tray with no disc reports is not known.
-//   - A status packet is also sent, unasked, on arriving and when the tray
-//     has moved.
+//   - A status packet is also sent, unasked, on arriving, when the tray
+//     has moved, and when a disc comes or goes with the tray shut (the
+//     runtime's live insert; the shell starts a disc only on that report).
 //   - Going somewhere takes SEEK_FRAMES frame times, wherever it is.
 //   - The lead-in repeats four Q frames: points A0 (first track 1, disc
 //     type h10, CD-i), A1 (last track 1), A2 (the lead-out, from
@@ -74,6 +75,7 @@ module cdi_drive #(
     logic [1:0]  command_n;
     logic [2:0]  wanted;                   // B0, B1, B2 to send
     logic        arrived;
+    logic        had_disc;                 // disc_present, as last seen
     logic [31:0] packet;
     logic        sending;
     logic [1:0]  index;
@@ -133,6 +135,12 @@ module cdi_drive #(
                 wanted[2] <= 1'b0;
             end
         end
+
+        // A disc that comes or goes with the tray shut is reported unasked,
+        // as a tray that has moved is: the runtime puts a disc in without the
+        // tray, and the ROM's shell starts a disc only on that report.
+        had_disc <= disc_present;
+        if (disc_present != had_disc && !tray_open) wanted[0] <= 1'b1;
 
         // Frame times.
         timer <= timer + 32'd1;
@@ -245,6 +253,7 @@ module cdi_drive #(
             command_n <= 2'd0;
             wanted <= 3'd0;
             arrived <= 1'b0;
+            had_disc <= disc_present;
             sending <= 1'b0;
             index <= 2'd0;
             timer <= 32'd0;
