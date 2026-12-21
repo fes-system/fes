@@ -1,7 +1,9 @@
 # Shared Kits and Powerboat
 
 Policy root: [AGENTS.md](../../AGENTS.md). This is the only copy of these
-rules. Decided by Deano, 10 Dec 2026.
+rules. Decided by Deano, 10 Dec 2026. Adding a kit, writing or replacing
+its SD card, updating Linux or FesOS, promoting a baseline and rolling
+back: [kit provisioning](kit-provisioning.md).
 
 Outside agent sessions have ignored these rules. Obey them.
 

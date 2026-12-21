@@ -257,7 +257,7 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 		pairedLaunch := r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/launch"
 		pairedMedia := launcherLiveMutation(r.Method, r.URL.Path)
 		pairedStorage := storageOperation(r.Method, r.URL.Path)
-		pairedImport := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/core-media" || r.URL.Path == "/api/v1/core-expansions" || r.URL.Path == "/api/v1/library/atari-st-disks" || r.URL.Path == "/api/v1/core-packages" || r.URL.Path == "/api/v1/core-packages/with-video-parts" || launcherTapeImportPath(r.URL.Path))
+		pairedImport := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/core-media" || r.URL.Path == "/api/v1/core-media/hard-disk" || r.URL.Path == "/api/v1/core-media/cd" || r.URL.Path == "/api/v1/core-expansions" || r.URL.Path == "/api/v1/library/atari-st-disks" || r.URL.Path == "/api/v1/core-packages" || r.URL.Path == "/api/v1/core-packages/with-video-parts" || launcherTapeImportPath(r.URL.Path))
 		if !pairedRead && !pairedStop && !pairedLaunch && !pairedMedia && !pairedImport && !pairedStorage {
 			a.targetMu.Lock()
 			defer a.targetMu.Unlock()
@@ -293,6 +293,14 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			// The kit's media selector imports any tape or disk it can insert.
 			if r.URL.Path == "/api/v1/core-media" && (!protocol.AdmitRemovableMediaSize(r.ContentLength) || len(r.TransferEncoding) != 0) {
 				writeError(w, http.StatusBadRequest, "BAD_REQUEST", fmt.Sprintf("launcher media import requires 1..%d bytes", protocol.MaxRemovableMediaBytes))
+				return
+			}
+			if r.URL.Path == "/api/v1/core-media/cd" && (!protocol.AdmitAtapiCdSize(r.ContentLength) || len(r.TransferEncoding) != 0) {
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", protocol.CdImageRequestError().Message)
+				return
+			}
+			if r.URL.Path == "/api/v1/core-media/hard-disk" && (!protocol.AdmitHardDiskImportSize(r.ContentLength) || len(r.TransferEncoding) != 0) {
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", fmt.Sprintf("launcher hard-disk import requires 1 to %d MiB in whole 512-byte sectors", protocol.AtaDiskPagedMaxBytes>>20))
 				return
 			}
 			a.routes.ServeHTTP(w, r)

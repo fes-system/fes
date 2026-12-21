@@ -143,7 +143,7 @@ func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T)
 	a.coreLibrary.AddDisk, a.coreLibrary.AddDiskRole, a.coreLibrary.ExpectedMediaID = true, "disk", id1
 	a.coreLibrary.PickID = ""
 	rows := a.coreLibraryRowsLocked()
-	if len(rows) != 1 || rows[0].Kind != "media:disk" || a.coreLibrary.AddDiskRole != "disk" {
+	if len(rows) != 1 || rows[0].Kind != "media:0:disk" || a.coreLibrary.AddDiskRole != "disk" {
 		a.mu.Unlock()
 		t.Fatalf("add disk rows %+v status %q", rows, a.coreLibrary.Status)
 	}
@@ -175,7 +175,7 @@ func TestNextDiskPutsTheSetDiskInTheRunningMachine(t *testing.T) {
 	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
 	disk2 := strings.Repeat("d", 64)
 	app.mu.Lock()
-	app.changeSessionDiskLocked(disk2, "CANYON2.P")
+	app.changeSessionDiskLocked(0, disk2, "CANYON2.P")
 	app.mu.Unlock()
 	waitFor(t, app, "disk changed", func(Snapshot) bool {
 		app.mu.Lock()

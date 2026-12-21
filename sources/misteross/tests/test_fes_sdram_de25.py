@@ -74,7 +74,8 @@ class FesSdramDe25Test(unittest.TestCase):
                     # its handoff into the machine clock is held to half a clock.
                     sweep = entry["sweep"]
                     self.assertIn(f"`define FES_RAMTEST_SWEEP_PHASE_STEPS {sweep['phase_steps']}\n", header)
-                    self.assertEqual(sweep["phase_steps"] % 8, 0)
+                    # One step a VCO period: the capture counter's C, coprime with the stepper's move.
+                    self.assertTrue(2 <= sweep["phase_steps"] <= 32)
                     # The DQ pins still carry the chip's read window (no missing input
                     # delay), cut into the capture registers alone.
                     self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)

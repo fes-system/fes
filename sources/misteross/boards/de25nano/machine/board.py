@@ -290,33 +290,21 @@ def top_after(spec, model=None):
         top += "\n" + " ".join(f".fes_scanout_sdram_{role}(machine_sdram_{role}),"
                                for role, _ in sdram_clocks)
     if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
-        # A RAM Tester sweep model sets its capture phase by relocking a PLL
-        # (fes_de25_capture_pll_phase), so the capture clock comes from a second
-        # instance of the model's PLL IP that serves nothing else; the machine
-        # PLL never stops. CLOCK1_50's dedicated route feeds the machine PLL
-        # only, so the capture PLL takes it as a global clock (capture_pll_qsf).
-        # Its HVIO reconfiguration bus, on the machine clock, and its lock go to
-        # the component's SDRAM conduit; the machine PLL's bus stays idle.
+        # A RAM Tester sweep model moves its capture clock, the machine PLL's
+        # output 2, live through the PLL's HVIO reconfiguration bus
+        # (fes_de25_capture_step), which runs on that capture clock. The
+        # model's pll_outputs wire the bus and its clock beside the audio
+        # (scanout/audio_reference.py reviews them); the bus and the PLL's lock
+        # go to the component's SDRAM conduit.
         if [role for role, _ in sdram_clocks] != ["cap_clk"]:
             raise ValueError(spec.NAME + " reconfigures a PLL without one SDRAM capture clock")
         (role, output), = sdram_clocks
         top = replace_once(top, "wire machine_clk, machine_audio_clk, machine_pll_locked;\n",
-                           "wire machine_clk, machine_audio_clk, machine_pll_locked;\nwire capture_pll_locked;\n" +
+                           "wire machine_clk, machine_audio_clk, machine_pll_locked;\n" +
                            "".join(f"wire {width}capture_pll_avl_{name};\n" for name, width, _ in PLL_RECONF))
-        idle = " ".join(f".core_avl_{name}({'' if name == 'readdata' else '1' + chr(39) + 'b0' if not width else str(int(width.strip(' []').split(':')[0]) + 1) + chr(39) + 'd0'})"
-                        + "," for name, width, _ in PLL_RECONF)
-        top = replace_once(top, f".outclk_{output}(machine_sdram_{role}),",
-                           f".outclk_{output}(), .core_avl_clk(machine_clk), {idle}")
-        ports = " ".join(f".core_avl_{name}(capture_pll_avl_{name})," for name, _, _ in PLL_RECONF)
-        # After the audio wrapper: the audio review takes the machine PLL and
-        # the wrapper as one block (scanout/audio_reference.py).
-        audio_end = ".HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)\n);\n"
-        top = replace_once(top, audio_end, audio_end +
-                           "machine_pll fes_capture_pll (\n"
-                           f"  .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(), .outclk_1(), .outclk_{output}(machine_sdram_{role}),\n"
-                           f"  .locked(capture_pll_locked), .core_avl_clk(machine_clk), {ports[:-1]}\n);\n")
+        top = replace_once(top, f".outclk_{output}(machine_sdram_{role}),", spec.model_clock(model)["pll_outputs"])
         top += "\n" + " ".join(f".fes_scanout_sdram_pll_{role}(capture_pll_avl_{name})," for name, _, role in PLL_RECONF)
-        top += " .fes_scanout_sdram_pll_locked(capture_pll_locked),"
+        top += " .fes_scanout_sdram_pll_locked(machine_pll_locked),"
     return top
 
 
@@ -521,9 +509,6 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     qsf += "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
     if spec.MODELS[model]:
         qsf += f"set_global_assignment -name VERILOG_MACRO {spec.MODELS[model]}=1\n"
-    if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
-        # The capture PLL's reference (top_after): CLOCK1_50 on a global clock.
-        qsf += "set_instance_assignment -name GLOBAL_SIGNAL GLOBAL_CLOCK -to CLOCK1_50\n"
     for name in audio:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
     # A machine's own synthesis assignments, each on a node under its component.

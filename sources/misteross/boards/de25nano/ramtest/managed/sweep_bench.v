@@ -2,11 +2,12 @@
 // The read-window sweep against the board SDRAM model, for simulation only.
 //
 // fes_de25_ramtest_sweep drives fes_sdram_de25_avalon (SWEEP=1) and two
-// timing-checking chips. The PLL is a model of its C counter: a step request
-// takes the phase mux and counter preset after a few clocks and acknowledges
-// them, and cap_step says where cap_clk's rising edge now sits, in steps
-// after clk's, for the driver to place it. The counter starts at INITIAL
-// (eighths of a VCO period), as the IP's own phase leaves it.
+// timing-checking chips. The capture stepper is a model of
+// fes_de25_capture_step: a step request moves the phase on by STEP (mod
+// PHASE_STEPS) after a few clocks, a home request back to 0, each
+// acknowledged with a level held until the request drops; cap_step says where
+// cap_clk's rising edge now sits, in steps after clk's, for the driver to
+// place it. It starts at INITIAL, as steps before the sweep may leave it.
 //
 // The chips keep the bus at its last beat between reads, as the board's
 // floating bus does. Their read word reaches the capture register delayed on step_clk, as
@@ -16,44 +17,46 @@
 module fes_de25_ramtest_sweep_bench #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
-    parameter integer PHASE_STEPS = 64,
+    parameter integer PHASE_STEPS = 25,
+    parameter integer STEP = 11,
     parameter integer CLOCK_MIN = 2,
     parameter integer CLOCK_MAX = 4,
     parameter integer READ_SAMPLE_PS = 17500,
-    parameter integer INITIAL = 21,
+    parameter integer INITIAL = 0,
     parameter integer WORDS = 32,
     parameter integer PASSES = 2,
     parameter integer SETTLE = 4,
     parameter integer POWERUP_CYCLES = 64,
-    parameter integer CELLS = (CLOCK_MAX - CLOCK_MIN + 1) * PHASE_STEPS / 8
+    parameter integer CELLS = (CLOCK_MAX - CLOCK_MIN + 1) * PHASE_STEPS
 ) (
     input wire clk, cap_clk, step_clk, reset_n, run_permitted, hold_requested,
     output wire done, found, quiet,
     output wire [2:0] asking,
     output wire [7:0] cap_phase,
     output wire [3:0] cap_clock,
-    output reg [7:0] cap_step = 8'd0,
+    output reg [7:0] cap_step = INITIAL,
     output wire [2*CELLS-1:0] eye,
     output wire [19:0] window_start_ps, window_width_ps, sample_ps,
     output wire [31:0] violations
 );
-    // The PLL's C counter.
-    wire step_req;
-    wire [2:0] phase_mux;
-    wire [7:0] counter_preset;
-    reg step_ack = 1'b0;
+    // The capture stepper.
+    wire step_req, home_req;
+    reg step_ack = 1'b0, home_ack = 1'b0;
     reg [2:0] pll_wait = 3'd0;
-    wire [10:0] initial_eighths = INITIAL;
-    wire [10:0] written = {counter_preset, phase_mux};
-    wire [10:0] ahead = written + PHASE_STEPS - initial_eighths;
-    wire [10:0] moved = ahead >= PHASE_STEPS ? ahead - PHASE_STEPS : ahead;
+    wire [8:0] ahead = {1'b0, cap_step} + STEP % PHASE_STEPS;
     always @(posedge clk) begin
-        step_ack <= 1'b0;
-        if (step_req && !step_ack) begin
+        if (step_ack && !step_req) step_ack <= 1'b0;
+        if (home_ack && !home_req) home_ack <= 1'b0;
+        if ((step_req && !step_ack) || (home_req && !home_ack)) begin
             if (pll_wait == 3'd4) begin
                 pll_wait <= 3'd0;
-                step_ack <= 1'b1;
-                cap_step <= moved[7:0];
+                if (step_req) begin
+                    step_ack <= 1'b1;
+                    cap_step <= ahead >= PHASE_STEPS ? ahead - PHASE_STEPS : ahead;
+                end else begin
+                    home_ack <= 1'b1;
+                    cap_step <= 8'd0;
+                end
             end else pll_wait <= pll_wait + 1'b1;
         end
     end
@@ -63,17 +66,16 @@ module fes_de25_ramtest_sweep_bench #(
     wire read, write, waitrequest, readdatavalid, writeresponsevalid, initialized;
     wire [15:0] writedata, readdata;
     wire [1:0] byteenable;
-    // What the sweep is asking for: {PLL step, read, write}.
-    assign asking = {step_req, read, write};
+    // What the sweep is asking for: {capture clock move, read, write}.
+    assign asking = {step_req || home_req, read, write};
     fes_de25_ramtest_sweep #(
-        .CLK_PS(CLK_PS), .CAS(CAS), .PHASE_STEPS(PHASE_STEPS), .CLOCK_MIN(CLOCK_MIN),
+        .CLK_PS(CLK_PS), .CAS(CAS), .PHASE_STEPS(PHASE_STEPS), .STEP(STEP), .CLOCK_MIN(CLOCK_MIN),
         .CLOCK_MAX(CLOCK_MAX), .WORDS(WORDS), .PASSES(PASSES), .SETTLE(SETTLE)
     ) sweep (
         .clk(clk), .reset_n(reset_n), .calibrated(initialized), .run_permitted(run_permitted),
         .hold_requested(hold_requested), .done(done), .found(found),
         .quiet(quiet), .cap_phase(cap_phase), .cap_clock(cap_clock),
-        .pll_ready(1'b1), .pll_initial({10'd0, initial_eighths[2:0], initial_eighths[10:3], 11'd0}),
-        .step_req(step_req), .phase_mux(phase_mux), .counter_preset(counter_preset), .step_ack(step_ack),
+        .pll_ready(1'b1), .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
         .eye(eye), .window_start_ps(window_start_ps), .window_width_ps(window_width_ps),
         .sample_ps(sample_ps), .address(address), .burstcount(burstcount), .read(read),
         .write(write), .writedata(writedata), .byteenable(byteenable), .waitrequest(waitrequest),

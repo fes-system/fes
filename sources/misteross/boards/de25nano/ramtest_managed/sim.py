@@ -70,10 +70,8 @@ def run():
         ('video-sweep', 'fes_de25_ramtest_video', ['-GSWEEP_CELLS=90', '-GSWEEP_ROW_CELLS=30', '-GSWEEP_CLOCK_MIN=2',
                                                    '-CFLAGS', '-O2 -DSWEEP_CELLS=90'],
          ['fes_de25_ramtest_video.v', 'ram_font.v'], 'status_video_tb.cpp'),
-        # The sweep's capture PLL: each phase set by relocking (capture_pll_phase.v).
-        ('capture-pll', 'fes_de25_capture_pll_phase', ['-GRST_PULSE_CYCLES=4', '-GLOCK_TIMEOUT=2000',
-                                                       '-GRETRY_CYCLES=20'],
-         [], 'capture_pll_phase_tb.cpp'),
+        # The sweep's capture clock: live whole-VCO steps of the machine PLL's counter (capture_step.v).
+        ('capture-step', 'fes_de25_capture_step', ['-GRETRY_CYCLES=20'], [], 'capture_step_tb.cpp'),
         # The bench's SDRAM answers on the falling machine clock: the
         # 52.222 MHz CAS-2 timing with the capture on the inverted clock, at
         # any model.
@@ -87,7 +85,7 @@ def run():
         print('DE25 managed RAM test simulation:', name, flush=True)
         subprocess.run(base + ['--top-module', top, '--Mdir', str(mdir), *flags,
                               *([str(LOCAL / 'hold_scan_harness.v')] if name == 'hold-scan' else []),
-                              *([str(LOCAL / 'capture_pll_phase.v')] if name == 'capture-pll' else []),
+                              *([str(LOCAL / 'capture_step.v')] if name == 'capture-step' else []),
                               *[str(staged / source) for source in inputs], str(LOCAL / bench)], check=True)
         subprocess.run([str(mdir / ('V' + top))], check=True, cwd=mdir)
         if name == 'video':
@@ -98,8 +96,10 @@ def run():
 
 # The read-window sweep against the board SDRAM model (sweep_bench.v): rate,
 # CAS latency, where the model's one-clock read window is centred after the
-# launching DRAM_CLK edge, and the PLL counter's starting phase in eighths.
-SWEEPS = (('sweep-100c2', 10000, 2, 17500, 21), ('sweep-100c3', 10000, 3, 14000, 0))
+# launching DRAM_CLK edge, the phase steps per clock (the capture counter's C)
+# and the phase the capture clock starts at.
+SWEEPS = (('sweep-100c2', 10000, 2, 17500, 30, 7), ('sweep-100c3', 10000, 3, 14000, 30, 0),
+          ('sweep-112c3', 8928, 3, 13000, 25, 19))
 
 
 def sweep(base, output):
@@ -108,8 +108,8 @@ def sweep(base, output):
                *[common / 'rtl/sdram' / name for name in
                  ('fes_sdram_de25_avalon.v', 'fes_sdram_de25_sweep.v', 'fes_sdram_de25.v', 'fes_sdram.v')],
                common / 'sim/sdram/fes_sdram_chip.v', LOCAL / 'sweep_tb.cpp']
-    steps, cells = 64, 3 * 64 // 8
-    for name, clk_ps, cas, sample_ps, initial in SWEEPS:
+    for name, clk_ps, cas, sample_ps, steps, initial in SWEEPS:
+        cells = 3 * steps
         mdir = output / name
         print('DE25 managed RAM test simulation:', name, flush=True)
         parameters = {'CLK_PS': clk_ps, 'CAS': cas, 'PHASE_STEPS': steps, 'CLOCK_MIN': cas,

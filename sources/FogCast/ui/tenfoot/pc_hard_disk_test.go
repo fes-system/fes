@@ -116,7 +116,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 				if selected["expected_package_id"] != pkg || selected["expected_media_id"] != prior || selected["media_role"] != protocol.HardDiskRole || selected["media_id"] != next {
 					t.Fatalf("selection=%+v", selected)
 				}
-			} else if a.coreLibrary.MediaRole != protocol.HardDiskRole || a.coreLibrary.MediaID != next || selected != nil {
+			} else if sel := a.coreLibrary.MediaByUnit[0]; sel.Role != protocol.HardDiskRole || sel.MediaID != next || selected != nil {
 				t.Fatalf("initial setup=%+v selection=%+v", a.coreLibrary, selected)
 			}
 		})

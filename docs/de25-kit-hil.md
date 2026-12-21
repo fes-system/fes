@@ -27,8 +27,30 @@ exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
 (`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
 `fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
 kits without physical HDMI capture.
+The MENU package smoke follows the selected capture mode too. Network and
+no-video jobs capture idle MENU frames through the host frame endpoint, since
+this smoke still checks the picture and must not open an unavailable HDMI
+capture device. HDMI mode captures directly. After `core-load`, both modes
+read the MENU-owned 1280x720 scanout slot through
+`/api/v1/session/frame?source=display&format=png` and require that frame to
+be safe black.
+PR HIL runs the MENU smoke script from the exact-head source checkout, so its
+network checks match the code under test. Nightly runs use the
+policy runner copy.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.
+Any DE25 kit can also open a network audio stream without HDMI capture hardware:
+`GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
+auth, no kit lease, max 4 concurrent streams) and the host proxy
+`GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
+is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
+`mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
+with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
+forwards those samples (mono upmixed to stereo) after publication fences
+and a payload CRC check; otherwise, including idle MENU, the stream emits
+timed silence rather than closing. Stopping or replacing a core unmaps
+the tap before the HPS window is revoked. Slow clients drop oldest tap
+chunks and never stall playback.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
 the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
@@ -563,6 +585,8 @@ ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
 and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
 are in place. Do not reuse another kit's address, host key or baseline. J8G's
 promotion runner does not update other kits' baselines; promotion stays per kit.
+The end-to-end add, flash, re-image and register procedure is
+[kit provisioning](ops/kit-provisioning.md).
 
 ## Evidence boundary
 

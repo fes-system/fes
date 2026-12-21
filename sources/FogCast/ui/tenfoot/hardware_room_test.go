@@ -535,7 +535,7 @@ func TestColecoTabOpensInstalledColecoShelfWhileIdle(t *testing.T) {
 
 	app.HandleCommand(CmdTab, time.Now())
 	snap := waitFor(t, app, "installed Coleco shelf", func(s Snapshot) bool {
-		return !s.Room.Open && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
+		return !s.Room.Open && !s.Loading && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
 	})
 	if snap.Games[0].CoreID != colecoCoreID {
 		t.Fatalf("shelf row core = %q, want %q", snap.Games[0].CoreID, colecoCoreID)
@@ -583,7 +583,7 @@ func TestColecoTabOpensInstalledColecoShelfWhileIdle(t *testing.T) {
 	waitFor(t, app, "Coleco room after Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == colecoArcadeRoomID })
 	app.HandleCommand(CmdTab, time.Now())
 	waitFor(t, app, "filtered Coleco shelf before Home Library", func(s Snapshot) bool {
-		return !s.Room.Open && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
+		return !s.Room.Open && !s.Loading && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
 	})
 	app.HandleCommand(CmdHome, time.Now())
 	waitFor(t, app, "Home Library picker", func(s Snapshot) bool { return s.RoomPicker.Open })

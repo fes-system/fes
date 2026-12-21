@@ -2066,3 +2066,22 @@ Idle DE25 MENU also exposes its validated, all-black initial scanout at logical
 sequence `0`; the adapter's two physical bootstrap frames are intentionally
 hidden from the logical sequence. Capture verifies scanout health and returns
 the corresponding black RGB24 image before the first presenter frame.
+
+### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
+
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
+48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
+non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
+IPC consumers, and a full ring drops the oldest chunk. Live samples are
+read from the pc386 native-capture `PCM1` ring at HPS window offset
+`0x01005000` when that ring is mapped (mono upmixed to stereo). Each
+PCM1 block is accepted only after publication fences and a matching
+IEEE CRC-32 of the mono payload. Core generation retirement stops and
+unmaps the tap before the HPS window is revoked; the next capture
+request remaps. When no live ring is present, including idle MENU, the
+tap emits timed 20 ms silence so stream clocks keep moving. Daemon Protocol 2 operation
+`capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
+`memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
+(`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
+`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`/v1/audio/stream` endpoint.

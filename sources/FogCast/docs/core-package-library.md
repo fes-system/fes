@@ -937,6 +937,29 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
+## Your own boot ROM for a MiSTer port
+
+Some MiSTer ports read a boot ROM before the game, as Main_MiSTer sends a
+core's `boot.rom`. FES never ships or downloads one: a core either has its
+own open replacement, which it uses until you name yours, or cannot start
+without yours. Name the file under `[firmware.mister]`, by the id its port
+declares:
+
+```toml
+[firmware.mister]
+gba_bios = "/path/to/gba_bios.bin"
+```
+
+| Port | Id | Size | Without it |
+| --- | --- | --- | --- |
+| `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
+
+At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
+(`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
+download index first. A file of another size is refused at launch. The file
+stays on your host. The boot ROM shares the 32 MiB media stream with the game,
+so a 32 MiB GBA cartridge launches only without `gba_bios`.
+
 ## Neo Geo .neo cartridges
 
 On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library

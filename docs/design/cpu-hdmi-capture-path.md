@@ -226,8 +226,8 @@ Key takeaways from Run 2 silicon telemetry:
 1. **DE25 `pc386` FPGA Writer (`sources/misteross/boards/de25nano/pc386/derive.py`, `fes_de25_pc386_standard.v`)**:
    - Extends `MENU_CONTROL(index=1)` to accept `arg=3` (claim scanout and enable `cpu_hdmi_compact_index8`), alongside `arg=1` (`FVC1`) and `arg=0` (release both); quiescing also clears both flags.
    - `MenuDisplayDriver::SetPresenterSuppressed(true)` requests `MENU_CONTROL(1, 3)` directly (`MENU_CONTROL(1, 0)` clears both flags).
-   - When `compact_index8=1` and no `midframe_fallback` cooldown is active, `pc386_vga_scanout` writes 8-bit `dac_index` pixels packed 8 per 64-bit beat at `100` beats/`800` bytes per row (a **4×** capture bandwidth and F2SDRAM reduction vs `FVC1`), snapshots the 256-entry widened `BGRX8888` palette (`dac_cap`) to `slot_base + 0x1FF800` (beats `0x3ff00..0x3ff7f`, 1 KiB inside the tail page) before row 0, stamps `TRAILER+5` (`{fmt_magic, token}`) prior to active capture so `stripe`/`beam` readers know the slot format immediately, and commits `TRAILER+2` (`SIGNATURE`) with magic `0x31495646` (`FVI1`) and the IEEE CRC32 over the expanded pixels.
-   - Any `dac_write` while a compact capture is active (`frame_open && !frame_end_pending`, including during the palette snapshot and scanline 0) or any mid-frame blanking/unblanking transition (`capture_pixel && (b_black != sof_black)`) clears `frame_valid` on the in-flight frame and arms a 63-frame `FVC1` cooldown (`midframe_fallback`) before cleanly returning to `FVI1`.
+   - When `compact_index8=1`, `index8_pal_ready=1`, and no `midframe_fallback` cooldown is active, `pc386_vga_scanout` writes 8-bit `dac_index` pixels packed 8 per 64-bit beat at `100` beats/`800` bytes per row (a **4×** capture bandwidth and F2SDRAM reduction vs `FVC1`), snapshots the frozen SOF 256-entry widened `BGRX8888` palette (`dac_snap`, mirrored in `dac_crc` for CRC32) to `slot_base + 0x1FF800` (beats `0x3ff00..0x3ff7f`, 1 KiB inside the tail page) before row 0, stamps `TRAILER+5` (`{fmt_magic, token}`) prior to active capture so `stripe`/`beam` readers know the slot format immediately, and commits `TRAILER+2` (`SIGNATURE`) with magic `0x31495646` (`FVI1`) and the IEEE CRC32 over the frozen-palette expanded pixels.
+   - Any `dac_write` while a compact capture is active (`frame_open && !frame_end_pending`), any `dac_8bit != sof_dac_8bit` change, or any mid-frame blanking/unblanking transition (`capture_pixel && (b_black != sof_black)`) leaves the in-flight `FVI1` frame intact with its frozen SOF palette and bit-exact CRC32 (zero dropped frames, exact native cadence) and arms a 63-frame `FVC1` cooldown (`midframe_fallback`) during which `dac_snap`/`dac_crc` resync from `dac_cap` before cleanly returning to `FVI1`.
 2. **Runtime & Native Reader (`sources/libmister-runtime/src/linux/cpu_hdmi.{hpp,cpp}`, `scripts/pc386_native_capture_reader.c`)**:
    - `CpuHdmiScaler`, `CpuHdmiBandHelper`, and `CpuHdmiWorker` dispatch `FVC1` (`BGRX8888`), `FVI1` (`INDEX8`), and `FV56` (`RGB565`, `1600` B/row) capture frames identically across `frame`, `stripe`, and `beam` modes, expanding compact rows into L1 `src_row_` (0-LSB bit-exact with `FVC1`) before entering the NEON horizontal scalers and CRT/overlay compositors, and preserving `last_frame_palette` for paused `overlay_only_refresh`.
    - `scripts/pc386_native_capture_reader.c` selects `FVC1` and `FVI1` slots uniformly, reads the 1 KiB palette at `trailer - 496` words (same mapped tail 4 KiB page), uses `800`-byte row stride for cache invalidation/grants/uncached `ldp` copies, and expands into pixels prior to CRC32 verification and network streaming.
@@ -322,9 +322,63 @@ read-only network frame capture and streaming endpoints:
    - `GET /api/v1/session/stream?target=<name>&source=...&format=...&fps=...&quality=...`
    - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
      (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
+4. **Bare-Metal FesOS DE25 (`platform/embedded/tamago/`)**:
+   - Mirrors the same wire contract on `agentapi`: Bearer-authenticated,
+     no-kit-lease, non-`ReadOnly`-gated `GET /v1/display/frame` and
+     `GET /v1/display/stream` (max 4 concurrent streams, per-frame
+     `SetWriteDeadline(10s)`, `multipart/x-mixed-replace` or 32-byte LE `FESF`).
+   - `cpuhdmi.Worker.CaptureFrame` coalesces up to 16 concurrent waiters via
+     `smp.ResolveCpuHdmiPointer`, serves unscaled/uncomposited `FVC1`/`FV56`/`FVI1`
+     raw frames (tear-free trailer checks, static `last_frame` reuse) or
+     presented `960x720`/`1280x720` display slots, and drains waiters cleanly on
+     stop.
+   - `nativefabric.ProgramService.CaptureFrame` routes active CPU-HDMI cores
+     and PR-shell personas without taking `s.state.operation`, rejects active
+     non-CPU-HDMI cores, and falls back to `shell.FrameCapture.CaptureWithSequence`
+     on idle `MENU` (`raw` refused). Live DE25 kit HIL remains pending.
+
+4. **Network audio stream** (alongside the frame endpoints above):
+   - Runtime Protocol 2 `"capture_audio"` copies the next 48 kHz stereo
+     `s16le` chunk from a bounded non-blocking tap (`AudioTap`: 50-chunk /
+     1 s ring, drop-oldest, producer never waits). Live samples come from
+     the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
+     when that ring is mapped; otherwise the tap emits timed 20 ms silence
+     so a host can keep A/V clocks moving. PCM1 blocks are accepted only
+     after publication fences and a matching payload CRC. Core stop or
+     replace unmaps the tap before the HPS window is revoked. Slow or
+     disconnected HTTP clients skip dropped history and never stall playback.
+   - `GET /v1/audio/stream?format=pcm|wav|raw|fesa` (Bearer-authenticated,
+     **no kit lease required**, max 4 concurrent audio streams, per-chunk
+     `SetWriteDeadline(10s)`). Default `pcm` and `raw` are headerless
+     `s16le` stereo at 48 kHz. `wav` writes a streaming 44-byte PCM WAV
+     header (`data` size `0xffffffff`) then the same samples. `fesa`
+     prefixes each chunk with a 32-byte little-endian header (`magic[4]`,
+     `version u8`, `format u8`, `channels u8`, `reserved u8`,
+     `sample_rate u32`, `sequence u32`, `mono_ns u64`, `payload_bytes u32`,
+     `reserved2 u32`). `mono_ns` is `time.Now().UnixNano()`, matching
+     `FESF` frames from `/v1/display/stream`.
+   - Idle / no live PCM: the stream stays open and emits timed silence
+     chunks (`source=silence`) rather than failing, so muxing with
+     `/v1/display/stream` continues while MENU is idle. Capture fails with
+     a JSON error only when the runtime is not healthy.
+   - FogCast host proxy: `GET /api/v1/session/audio/stream?target=<name>&format=...`
+   - Example synced record (replace host, token, and target). MJPEG plus
+     WAV are the ffmpeg-friendly pair; `fesa`/`FESF` are for capture tools
+     that need sequence and `mono_ns`:
+
+```
+ffmpeg \
+  -headers "Authorization: Bearer $TOKEN" \
+  -f mpjpeg -i "http://KIT:PORT/v1/display/stream?format=mjpeg&fps=15" \
+  -headers "Authorization: Bearer $TOKEN" \
+  -f wav -i "http://KIT:PORT/v1/audio/stream?format=wav" \
+  -c:v libx264 -c:a aac -shortest capture.mkv
+```
 
 Physical HDMI capture remains required for scanout timing/scaling checks,
-`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks.
+`fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks
+that need the analog/HDMI sink itself. Network audio lets a kit without
+HDMI capture hardware still record the runtime PCM tap.
 In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
 use network frame capture and qualify Quake audio from the hardware
 `fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
