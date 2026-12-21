@@ -25,12 +25,13 @@ SPEC = {
     "core_id": "fes.apple2",
     "revision": "persona_apple2_b2",
     "entity": "hdmi_pr_realcore_slot_apple2",
+    "capture": "de25-native",
 }
 SHELL_FILES = (
     "apple2_pr_firmware_rom.v",
     "apple2_pr_disk_store.v",
+    "apple2_pr_raw_capture.v",
     "persona_apple2_wrapper.v",
-    "persona_apple2_b2.sdc",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -38,11 +39,15 @@ SHELL_FILES = (
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-common/generated/fes_computer.vh",
         "cores/fes-common/rtl/cpu6502",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-apple2/rtl",
     }
 
@@ -82,39 +87,6 @@ def retarget_apple2_ram(source: bytes) -> bytes:
     return source.replace(before, after)
 
 
-def retarget_apple2_video(source: bytes) -> bytes:
-    """Replace Cyclone V MISTRAL_M10K character ROM with portable 2-stage logic LUT."""
-    before = (
-        b"`ifdef VERILATOR\n"
-        b"    reg [7:0] font_stage = 8'd0;\n"
-        b"    always @(posedge pixel_clk) begin\n"
-        b"        font_stage <= APPLE2_FONT[{font_addr, 3'b000} +: 8];\n"
-        b"        font_q <= font_stage;\n"
-        b"    end\n"
-        b"`else\n"
-        b"    wire [9:0] font_lane;\n"
-        b"    // Legacy 10-bit M10K write enable is active low: A1EN=1 disables writes.\n"
-        b"    MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(APPLE2_FONT_INIT)) font_rom (\n"
-        b"        .CLK1(pixel_clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),\n"
-        b"        .B1EN(1'b1), .B1ADDR({1'b0, font_addr}), .B1DATA(font_lane),\n"
-        b"        .ACLR0(1'b0), .ACLR1(1'b0)\n"
-        b"    );\n"
-        b"    always @(posedge pixel_clk)\n"
-        b"        font_q <= font_lane[7:0];\n"
-        b"`endif\n"
-    )
-    after = (
-        b"    reg [7:0] font_stage = 8'd0;\n"
-        b"    always @(posedge pixel_clk) begin\n"
-        b"        font_stage <= APPLE2_FONT[{font_addr, 3'b000} +: 8];\n"
-        b"        font_q <= font_stage;\n"
-        b"    end\n"
-    )
-    if source.count(before) != 1:
-        raise ValueError("Apple II video font ROM adaptation contract changed")
-    return source.replace(before, after)
-
-
 def retarget_apple2_keyboard(source: bytes) -> bytes:
     """Widen apple2_keyboard repeat_timer from 25 to 26 bits for 100 MHz REPEAT_DELAY_CLOCKS."""
     replacements = (
@@ -140,17 +112,22 @@ def retarget_apple2_keyboard(source: bytes) -> bytes:
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived Apple II+ RTL (100 MHz machine + M20K Disk II store) into project/fes_apple2/."""
+    """Stage derived Apple II+ RTL (100 MHz machine + FVI1 raw capture + M20K Disk II store) into project/fes_apple2/."""
     del output
     dst = project / "fes_apple2"
     dst.mkdir(parents=True, exist_ok=True)
     a2_rtl = ROOT / "sources/misteross/cores/fes-apple2/rtl"
-    cpu_dir = ROOT / "sources/misteross/cores/fes-common/rtl/cpu6502"
+    common_rtl = ROOT / "sources/misteross/cores/fes-common/rtl"
+    cpu_dir = common_rtl / "cpu6502"
 
     (dst / "apple2_machine.sv").write_bytes(retarget_apple2_machine((a2_rtl / "apple2_machine.sv").read_bytes()))
     (dst / "apple2_ram.v").write_bytes(retarget_apple2_ram((a2_rtl / "apple2_ram.v").read_bytes()))
-    (dst / "apple2_video.v").write_bytes(retarget_apple2_video((a2_rtl / "apple2_video.v").read_bytes()))
     (dst / "apple2_keyboard.v").write_bytes(retarget_apple2_keyboard((a2_rtl / "apple2_keyboard.v").read_bytes()))
+    pc386_derive = _common.load(BOARD / "pc386/derive.py", "explore_pc386_derive_apple2")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_rtl / "fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
@@ -159,6 +136,8 @@ def stage_sources(project: Path, output: Path) -> str:
         cpu_dir / "cpu6502_alu.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_de25_raw_capture.v",
+        BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         a2_rtl / "apple2_bus.vh",
         a2_rtl / "apple2_font.vh",
         a2_rtl / "apple2_audio.v",
@@ -168,14 +147,15 @@ def stage_sources(project: Path, output: Path) -> str:
         SHELL_RTL / "fes_pr_firmware_upload.v",
         SHELL_RTL / "apple2_pr_firmware_rom.v",
         SHELL_RTL / "apple2_pr_disk_store.v",
+        SHELL_RTL / "apple2_pr_raw_capture.v",
         SHELL_RTL / "persona_apple2_wrapper.v",
-        SHELL_RTL / "persona_apple2_b2.sdc",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_apple2',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name MAX_FANOUT 256 -to "slot_inst|machine_reset"',
     ]
     for sv in (
@@ -188,12 +168,14 @@ def stage_sources(project: Path, output: Path) -> str:
         "apple2_pr_firmware_rom.v",
         "apple2_pr_disk_store.v",
         "apple2_ram.v",
-        "apple2_video.v",
+        "apple2_pr_raw_capture.v",
         "apple2_machine.sv",
         "fes_pr_computer_mailbox.v",
         "fes_pr_firmware_upload.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "persona_apple2_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_apple2/{sv}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_apple2/persona_apple2_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

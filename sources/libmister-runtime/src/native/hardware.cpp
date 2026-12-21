@@ -1443,11 +1443,20 @@ Capabilities NativeHardware::capabilities() const
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk, PC386 floppies, and bound library disk report as on the DE10.
-  if (ActiveFesGpDriver() != nullptr) {
+  if (const auto* driver = ActiveFesGpDriver()) {
+   MediaStreamInfo info;
    ReportAtaDisk(&result.media_units);
    ReportPc386Floppies(&result.media_units);
    ReportPc386Cd(&result.media_units);
    ReportDurableMedia(&result.media_units);
+   if (driver->StreamInfo(&info).ok()) {
+    result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
+    result.media_stream.min_bytes = info.minimum;
+    result.media_stream.max_bytes = info.maximum;
+    result.media_stream.chunk_bytes = info.chunk_bytes;
+   }
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
       fpga_.SupportsStaticComposition())
