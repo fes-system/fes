@@ -101,7 +101,7 @@ references.
 
 ## Reviewed native baseline
 
-Source: [`9b463dcee641e3622ace0fffe6f516d8e7848632`](https://github.com/DeanoC/fes/commit/9b463dcee641e3622ace0fffe6f516d8e7848632),
+Source: `9b463dcee641e3622ace0fffe6f516d8e7848632` (archive DeanoC/fes commit `9b463dcee641`),
 reviewed and captured on 18 October 2026. Each PNG is **1280×720**. The tests
 render production UI code into a software framebuffer, using committed fixture
 data. Rendering checks relax timing constraints; they do not qualify callback

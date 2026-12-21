@@ -175,7 +175,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				budget = max(budget, CdImportBudget(c.Size))
 			}
 			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
-				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy, cd: cd}, nil
+				entry: &entry, machine: machine, pc386: protocol.DeclaresPc386Machine(inspection.Descriptor), hardDisk: hardDisk, floppy: floppy, cd: cd}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
 		if snap.directCD != nil {
@@ -303,7 +303,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	// save path, so the profile, not the id, decides.
 	profile := status.CorePackage.ProgrammingProfile
 	if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
-		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
+		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
+		protocol.MisterPsxActive(status.CorePackage)) {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx
@@ -434,6 +435,7 @@ type coreLoadSource struct {
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
 	// an ATA disk, from the package's declared machine interface.
 	pcxtFloppy bool
+	pc386      bool
 	hardDisk   *hardDiskSource
 	// floppy uploads a floppy entry's disk 1 for its drive.
 	floppy *floppySource

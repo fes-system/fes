@@ -746,7 +746,8 @@ public:
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const DreamcastLaunchFiles* dreamcast = nullptr,
-		const Pc386CdImage* cd_image = nullptr)
+		const Pc386CdImage* cd_image = nullptr,
+		const Pc386MidiConfig* midi = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -854,6 +855,8 @@ public:
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
 			if (prepared.ok() && cd_image != nullptr)
 				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
+			if (prepared.ok() && midi != nullptr)
+				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -1592,6 +1595,99 @@ public:
 		Log("eject_media", system, core, error.ok() ? "running" : "request", error);
 		return error;
 	}
+
+    Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
+    {
+        if (!result) return Invalid("missing frame capture output");
+        *result = {};
+        std::future<CapturedFrame> queued;
+        std::future<DreamcastFrame> dc_queued;
+        bool use_dc = false;
+        bool use_menu = false;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (!started_ || stopping_ || pending_fault_generation_)
+                return Busy("frame capture requires a healthy running runtime");
+            if (status_.state == State::running_development) {
+                if (cpu_hdmi_active_) {
+                    const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
+                    if (!err.ok()) return err;
+                } else if (status_.active_package.descriptor.core.id == "fes.dreamcast") {
+                    if (source == FrameCaptureSource::display)
+                        return {ErrorCode::unsupported_target, "Dreamcast without CPU HDMI exposes raw field capture only", "capture"};
+                    const Error err = hardware_.QueueDreamcastFrame(&dc_queued);
+                    if (!err.ok()) return err;
+                    use_dc = true;
+                } else {
+                    return {ErrorCode::unsupported_target, "active core does not expose DE25 frame capture", "capture"};
+                }
+            } else if (status_.state == State::idle && status_.menu_display.available) {
+                if (source == FrameCaptureSource::raw)
+                    return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
+                WaitForMenuFrame(lock);
+                if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
+                    status_.state != State::idle || !status_.menu_display.available)
+                    return Busy("MENU display changed during frame capture");
+                busy_ = true;
+                menu_frame_busy_ = true;
+                use_menu = true;
+            } else {
+                return {ErrorCode::unsupported_target, "no active DE25 display or capture source", "capture"};
+            }
+        }
+        if (use_menu) {
+            const Error err = hardware_.CaptureMenuFrame(result);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                busy_ = false;
+                menu_frame_busy_ = false;
+            }
+            condition_.notify_all();
+            return err;
+        }
+        if (use_dc) {
+            if (!dc_queued.valid() || dc_queued.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+                return {ErrorCode::io_failed, "Dreamcast capture did not complete", "capture"};
+            DreamcastFrame dc = dc_queued.get();
+            if (!dc.error.ok()) return dc.error;
+            if (dc.ppm.rfind("P6\n", 0) != 0)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM header", "capture"};
+            const auto line1 = dc.ppm.find('\n', 3);
+            if (line1 == std::string::npos)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimensions", "capture"};
+            const auto line2 = dc.ppm.find('\n', line1 + 1);
+            if (line2 == std::string::npos || dc.ppm.substr(line1 + 1, line2 - line1 - 1) != "255")
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM maxval", "capture"};
+            std::uint32_t w = 0, h = 0;
+            const std::string dims = dc.ppm.substr(3, line1 - 3);
+            const auto space = dims.find(' ');
+            if (space == std::string::npos)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimension separator", "capture"};
+            try {
+                w = static_cast<std::uint32_t>(std::stoul(dims.substr(0, space)));
+                h = static_cast<std::uint32_t>(std::stoul(dims.substr(space + 1)));
+            } catch (...) {
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimensions", "capture"};
+            }
+            const std::size_t header_bytes = line2 + 1;
+            const std::size_t expected = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3u;
+            if (!w || !h || w > 1280 || h > 720 || dc.ppm.size() != header_bytes + expected)
+                return {ErrorCode::io_failed, "Dreamcast PPM payload size mismatch", "capture"};
+            result->source = "raw";
+            result->capture_format = "bgr888";
+            result->width = w;
+            result->height = h;
+            result->stride = w * 3u;
+            result->rgb24 = dc.ppm.substr(header_bytes, expected);
+            return {};
+        }
+        if (!queued.valid() || queued.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+            return {ErrorCode::io_failed, "frame capture did not complete", "capture"};
+        CapturedFrame frame = queued.get();
+        if (!frame.error.ok()) return frame.error;
+        *result = std::move(frame);
+        return {};
+    }
 
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package,
         std::uint64_t generation, std::string* ppm)
@@ -2969,6 +3065,10 @@ void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBack
 
 Runtime::~Runtime() = default;
 
+Error Runtime::CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
+{
+    return impl_->CaptureFrame(source, result);
+}
 Error Runtime::CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
     std::uint64_t generation, std::string* ppm)
 {
@@ -3023,12 +3123,13 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const std::string& root, const std::string& game_id, const AtaDiskImage* disk,
 	const InitialComputerMedia* initial_media,
 	const std::vector<InitialComputerMedia>* floppies,
-	const Pc386CdImage* cd_image)
+	const Pc386CdImage* cd_image,
+	const Pc386MidiConfig* midi)
 {
 	if (!ValidAbsolutePath(root) || (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) ||
 		!ValidAbsolutePath(disk->data_root))))
 		return Invalid("invalid core-data root or ATA disk");
-	if (initial_media && (disk || floppies || cd_image || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	if (floppies)
 		for (const auto& floppy : *floppies)
@@ -3039,7 +3140,9 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
 		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
 		return Invalid("invalid launch CD image");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image);
+	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))
+		return Invalid("invalid SoundFont path");
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)

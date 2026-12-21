@@ -5,6 +5,33 @@ takes the event's main SHA after the full-tier plan and FPGA producer checks
 pass. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
+## Native family builds
+
+Pinned native family repositories ([ADR 0013](adr/0013-native-cores-in-family-repositories.md),
+[native core repositories](native-core-repos.md)) run their own full
+simulations on assembled trees (#669) and the farm builds their cores from
+those trees (#668).
+
+- `native-plan` runs `python3 scripts/native_core.py simulations`. It reads
+  each family's `fes/core.toml` at its pin in `config/cores.toml`
+  (`origin = "native"`). A plan failure leaves the families out of the
+  receipt, which holds their cells back.
+- `native-simulation (<simulation>, <target>)` needs `regression` and
+  `native-plan`. It runs only when the plan succeeds and the matrix is not
+  `[]`. Each job assembles the family at its pin
+  (`scripts/native_core.py assemble`) and runs the full target in the
+  assembled tree with the pinned Verilator from the regression.
+- `qualification` needs `regression`, `pcxt-com`, `native-plan` and
+  `native-simulation`. It passes the plan matrix as `NATIVE_MATRIX` into
+  `scripts.nightly_simulations --native-matrix`.
+- `report` treats a `native-plan` or `native-simulation` failure as a
+  nightly regression.
+
+No native family is pinned in `config/cores.toml` yet. Spectrum remains
+in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+`native-plan` writes `matrix=[]` and the `native-simulation` jobs are
+skipped.
+
 ## When a core is rebuilt
 
 Cores are applications on the FES OS (Deano, 2026-12-06). A cell's built
@@ -204,6 +231,12 @@ have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
+An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.
+The registered DE10 pc386 checker boots a pinned FreeDOS disk to its prompt
+on the requested package and requires a verified restore before staging.
+The worker builds a private FogCast client from the recorded policy revision,
+checks that it accepts the exact package before claiming a kit, and records
+the client revision and digest with the smoke evidence.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
@@ -258,7 +291,7 @@ The kit test record is a JSON object with `"result": "PASS"`, the
 image under a version already kept, is refused. Then add
 `--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
 It publishes the newest three images of each platform (`de10-nano.linux`,
-`de25-nano.linux`, `de25-nano.tamago`). A kit updates on its own only from an
+`de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
 `stage` verifies the feed against the pinned key through the certificate
@@ -310,9 +343,10 @@ retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
 change the wait (`0` disables waiting) and `FES_NIGHTLY_KIT_POLL_SECONDS` to
 change the interval; progress is logged to stderr. A timeout still fails the
-nightly attempt with `designated kits unavailable`. Reinstall
-`nightly-kit-worker.py` under Powerboat's
-`~/.local/share/fes-qualification/bin/` for source changes to take effect.
+nightly attempt with `designated kits unavailable`. The launcher loads worker
+and adapter changes from the requested main or policy revision for each run.
+Only launcher changes require reinstalling `nightly-kit-launch.py` at the SSH
+entry point; preserve Powerboat's site-specific configuration when doing so.
 Two failed attempts hold the candidate for investigation.
 
 For the configured DE10 MENU and ZX81 development release, place the checked

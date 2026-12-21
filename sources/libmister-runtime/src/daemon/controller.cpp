@@ -4,6 +4,7 @@
 #include "daemon/controller.hpp"
 
 #include <utility>
+#include <cerrno>
 #ifdef __linux__
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -55,6 +56,7 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
  case Operation::session_display:
   result=runtime_.SetSessionDisplay(request.expected_package_id,request.expected_generation,request.visible,request.launcher_focus);break;
  case Operation::dreamcast_framebuffer:
+ case Operation::capture_frame:
   result={ErrorCode::invalid_request,"framebuffer requires a descriptor exchange","request"};break;
  case Operation::menu_frame_grant:
  case Operation::menu_frame_begin:
@@ -78,7 +80,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 				request.game_id, request.has_ata_disk ? &request.ata_disk : nullptr,
 				request.has_initial_media ? &request.initial_media : nullptr,
 				request.floppies.empty() ? nullptr : &request.floppies,
-				request.has_cd_image ? &request.cd_image : nullptr);
+				request.has_cd_image ? &request.cd_image : nullptr,
+				request.has_midi ? &request.midi : nullptr);
 		EmitFifoConsume("load_library_core", result.ok());
 		break;
 	case Operation::inspect_core_data:
@@ -264,6 +267,48 @@ void Controller::RunDeferred(Deferred deferred)
 	if (deferred == Deferred::idle_display_health) runtime_.CheckIdleDisplayHealth();
 }
 
+std::string Controller::CaptureFrame(const Request& request, int* fd)
+{
+    *fd = -1;
+#ifdef __linux__
+    CapturedFrame frame;
+    auto error = runtime_.CaptureFrame(request.capture_source, &frame);
+    if (!error.ok()) return Respond(request.protocol, error);
+    if (frame.rgb24.empty() || frame.width == 0 || frame.height == 0 ||
+        frame.stride != frame.width * 3u ||
+        frame.rgb24.size() != static_cast<std::size_t>(frame.stride) * frame.height) {
+        return Respond(request.protocol, {ErrorCode::io_failed, "captured frame geometry invalid", "capture"});
+    }
+    const int image = memfd_create("fes-capture-frame", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    std::size_t offset = 0;
+    while (image >= 0 && offset < frame.rgb24.size()) {
+        const ssize_t written = pwrite(image, frame.rgb24.data() + offset,
+            frame.rgb24.size() - offset, static_cast<off_t>(offset));
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        offset += static_cast<std::size_t>(written);
+    }
+    if (image < 0 || offset != frame.rgb24.size() ||
+        fcntl(image, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        if (image >= 0) close(image);
+        return Respond(request.protocol, {ErrorCode::io_failed, "could not seal captured frame", "capture"});
+    }
+    FrameCaptureReply reply;
+    reply.source = frame.source;
+    reply.capture_format = frame.capture_format;
+    reply.width = frame.width;
+    reply.height = frame.height;
+    reply.stride = frame.stride;
+    reply.byte_count = static_cast<std::uint32_t>(frame.rgb24.size());
+    reply.sequence = frame.sequence;
+    *fd = image;
+    return Respond(request.protocol, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+#else
+    (void)request;
+    return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"});
+#endif
+}
+
 std::string Controller::CaptureDreamcastFrame(const Request& request, int* fd)
 {
     *fd = -1;
@@ -319,11 +364,11 @@ std::string Controller::InvalidRequest(const std::string& message)
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
 	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi,
-	const HdmiPrShellStatus* hdmi_pr_shell)
+	const HdmiPrShellStatus* hdmi_pr_shell, const FrameCaptureReply* frame_capture)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell, frame_capture);
 }
 
 } // namespace daemon

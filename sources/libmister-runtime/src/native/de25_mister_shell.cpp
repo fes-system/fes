@@ -1,9 +1,12 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
+#include "native/diagnostic.hpp"
+#include "native/mister_neogeo.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <initializer_list>
 
@@ -575,10 +578,43 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 	return map;
 }
 
+De25MisterShellCoreDriver::~De25MisterShellCoreDriver()
+{
+	StopDisc();
+}
+
+void De25MisterShellCoreDriver::StopDisc()
+{
+	poll_disc_.store(false);
+	if (disc_thread_.joinable()) disc_thread_.join();
+	std::lock_guard<std::mutex> lock(mutex_);
+	psx_.reset();
+}
+
+void De25MisterShellCoreDriver::RunDisc()
+{
+	while (poll_disc_.load()) {
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (!poll_disc_.load()) return;
+			const Error error = psx_->Poll(shell_.NowMs() + 100);
+			if (!error.ok()) {
+				EmitDiagnostic(kDiagnosticLayerFpga, "mister_psx.cd", "error",
+					{DiagnosticString("message", error.message)});
+				poll_disc_.store(false);
+				return;
+			}
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+
 void De25MisterShellCoreDriver::BeginSession()
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = wide_ = false;
+	status_ = 0;
 	config_.clear();
 	joystick_.clear();
 	uart_line_.clear();
@@ -586,11 +622,15 @@ void De25MisterShellCoreDriver::BeginSession()
 	if (display_) display_->BeginSession();
 }
 
-Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::StatusWord(std::uint16_t low, std::uint64_t deadline)
 {
 	// Upstream's 128-bit status; bit 0 is the core's reset.
-	return shell_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, 0, 0, 0, 0, 0, 0},
-		nullptr, deadline);
+	return shell_.Exchange(kUserIoTarget, {0x1e, low, 0, 0, 0, 0, 0, 0, 0}, nullptr, deadline);
+}
+
+Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
+{
+	return StatusWord(std::uint16_t(status_ | std::uint16_t(reset)), deadline);
 }
 
 Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
@@ -628,6 +668,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 
 CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
@@ -693,6 +734,7 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
 	std::vector<std::uint16_t> mask;
 	Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
@@ -729,6 +771,102 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::Download(std::uint8_t index, const std::vector<std::uint16_t>& words,
+	std::uint64_t deadline)
+{
+	// user_io_set_index, then one transfer between user_io_set_download(1)
+	// and (0), as Main_MiSTer's Neo Geo loader sends each part.
+	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	if (error.ok()) {
+		std::vector<std::uint16_t> request{0x54};
+		request.insert(request.end(), words.begin(), words.end());
+		error = shell_.Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline)
+{
+	if (!wide_) return {ErrorCode::core_mismatch, "the NEOGEO core's file port is not WIDE", "identity"};
+	MisterNeoGeoLoad load;
+	Error error = MisterNeoGeoPlan(container, &load);
+	if (!error.ok()) return error;
+	// Main_MiSTer holds the core in reset through the load, and the core
+	// latches its system type (bit 1, MVS) there.
+	status_ = load.mvs ? 0x2 : 0;
+	error = Status(true, deadline);
+	// neogeo_romset_tx: a first record with only cd_en (off), the parts, then
+	// the cartridge's configuration.
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(0), deadline);
+	constexpr std::size_t kStep = 4096;
+	std::vector<std::uint16_t> words;
+	for (const MisterNeoGeoSection& section : load.sections) {
+		if (!error.ok()) break;
+		error = shell_.Exchange(kFileIoTarget, {0x55, section.index}, nullptr, deadline);
+		if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+		// The LO ROM takes a byte a word, so half a step's bytes.
+		const std::size_t step = section.kind == MisterNeoGeoKind::bytes ? kStep / 2 : kStep;
+		for (std::size_t at = 0; error.ok() && at < section.padded; at += step) {
+			MisterNeoGeoWords(container, section, at, std::min(step, section.padded - at), &words);
+			words.insert(words.begin(), 0x54);
+			error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+		}
+		// End the download even after a failed word, so the core leaves it.
+		const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+		if (error.ok()) error = ended;
+	}
+	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(load.config), deadline);
+	// The core runs once the load is whole, as after neogeo_romset_tx.
+	if (error.ok()) error = Status(false, deadline);
+	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t> memcard, std::uint64_t deadline)
+{
+	StopDisc();
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!CaseEqual(MisterCoreName(config_), "PSX"))
+		return {ErrorCode::unsupported_interface, "MiSTer core is not the PSX core", "request"};
+	if (!media) return {ErrorCode::invalid_request, "PSX launch requires a raw disc", "request"};
+	psx_.reset(new MisterPsxDisc(shell_, wide_, std::move(media), std::move(memcard)));
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_psx.disc", "info",
+		{DiagnosticString("game_id", psx_->game_id()),
+		 DiagnosticString("region", std::to_string(unsigned(psx_->region())))});
+	const Error error = psx_->Mount(bios, deadline);
+	if (!error.ok()) {
+		psx_.reset();
+		return error;
+	}
+	poll_disc_.store(true);
+	disc_thread_ = std::thread(&De25MisterShellCoreDriver::RunDisc, this);
+	return {};
+}
+
+Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!psx_) return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
+	// PSX_MiSTer's menu mask: bit 10 a changed card, bit 12 a save in progress.
+	constexpr std::uint16_t kPending = 1u << 10, kSaving = 1u << 12;
+	Error error = StatusWord(1u << 13, deadline);
+	if (error.ok()) error = StatusWord(0, deadline);
+	for (int quiet = 0; error.ok() && quiet < 2;) {
+		std::vector<std::uint16_t> mask;
+		error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+		if (!error.ok()) break;
+		quiet = mask.size() > 1 && !(mask[1] & (kPending | kSaving)) ? quiet + 1 : 0;
+		// The core writes the card through the SD slot while it saves.
+		error = psx_->Poll(deadline);
+		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
+	}
+	if (error.ok()) *bytes = psx_->memcard();
+	return error;
 }
 
 CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std::uint64_t deadline)

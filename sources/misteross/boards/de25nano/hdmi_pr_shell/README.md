@@ -10,21 +10,23 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   and freeze-safe `fes_hdmi_pr_video_mux` resident across partial reconfiguration.
 - **Reviewed Logic Lock `slot_inst` region**: placement `X2 Y5 X100 Y49`, routing
   `X1 Y4 X101 Y50` (~83% of fabric).
-- **Personas**:
-  - `idle` (`0xc0030001`, `fes.menu`, `persona_idle_b2` / `hdmi_pr_realcore_slot_idle`)
-  - `zx81` (`0xc0030002`, `fes.zx81`, `persona_zx81_b2` / `hdmi_pr_realcore_slot_zx81`)
-  - `486sx` (`0xc0030003`, `fes.pc386`, `persona_486sx_b2` / `hdmi_pr_realcore_slot_486sx`)
-  - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
-  - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
-  - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
-  - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
-  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`, claims the 256 MiB HPS DDR window via `pcxt_pr_window_memory` for 1 MiB guest RAM/ROM and 360 KiB writable floppy storage, and outputs 720p60 CGA/MDA/Hercules via `pcxt_video_dynamic` + Agilex 5 M20K `pcxt_pr_video_dpram`)
-  - `atari_st` (`0xc0030009`, `fes.atari-st`, `persona_atari_st_b2` / `hdmi_pr_realcore_slot_atari_st`, emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`; requires an uploaded 192 KiB TOS/diagnostic ROM via `fes.fabric.firmware-upload` `1.0` and a 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` backing 512 KiB ST RAM at `0x000000..0x07FFFF`, an 820 KiB writable `.st` floppy image at `0x080000..0x14CFFF` for `fes.media.atari-st-floppy`, and 192 KiB ROM at `0x180000..0x1AFFFF`)
-  - `apple2` (`0xc003000a`, `fes.apple2`, `persona_apple2_b2` / `hdmi_pr_realcore_slot_apple2`, emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 143,360-byte M20K dual-bank Disk II store for `fes.media.apple2-disk`)
-  - `pc286` (`0xc003000b`, `fes.pc286`, `persona_pc286_b2` / `hdmi_pr_realcore_slot_pc286`, emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`; uses the 100 MHz scheduled `pc286_step` + 74.25 MHz `pc386_presenter` with a built-in 96 KiB M20K VGA+AT BIOS ROM, claims the 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`, and declares `fes.computer` `1.1` `caps=0x01013009` with `fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`)
-  - `sg1000` (`0xc003000c`, `fes.sg1000`, `persona_sg1000_b2` / `hdmi_pr_realcore_slot_sg1000`, emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`; runs `sg1000_machine` + `sg1000_application_gp` + `coleco_video_720p` at 100 MHz with M20K RAM inference, declares `fes.application` `1.0` `caps=0x0036` with 16 KiB `fes.media.blob` cartridge upload and deferred `ExecutionRelease`)
-  - `coleco` (`0xc003000d`, `fes.coleco`, `persona_coleco_b2` / `hdmi_pr_realcore_slot_coleco`, emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`; runs `coleco_machine` + `coleco_application_gp` + `coleco_video_720p` at 100 MHz with a built-in 8 KiB reset ROM (`coleco_reset_rom.hex`) and M20K RAM inference, declares `fes.application` `1.0` `caps=0x007e` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
-  - `sms` (`0xc003000e`, `fes.sms`, `persona_sms_b2` / `hdmi_pr_realcore_slot_sms`, emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`; runs `sms_machine` + `fes_computer_gp` + `sms_video_720p` at 100 MHz with M20K RAM inference, declares `fes.simple-computer` `1.0` `caps=0x001f` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
+- **Personas** (7 migrated to raw capture + CPU-HDMI in Phase 2A with `video_active = 1'b0` and manifest `capture`; `idle` + 6 unmigrated personas remain on the static shell's 720p60 fabric video mux pending Phase 2B):
+  - `idle` (`0xc0030001`, `fes.menu`, `persona_idle_b2` / `hdmi_pr_realcore_slot_idle`; fabric video, no `capture`)
+  - `zx81` (`0xc0030002`, `fes.zx81`, `persona_zx81_b2` / `hdmi_pr_realcore_slot_zx81`; `capture: "de25-native"` via `fes_zx81_min_core` + `fes_de25_raw_capture_dyn` (`FVI1`) + `fes_de25_hps_window_capture`)
+  - `486sx` (`0xc0030003`, `fes.pc386`, `persona_486sx_b2` / `hdmi_pr_realcore_slot_486sx`; `capture: "pc386-native"`, `suppress_presenter = 1'b1`, `pc386_vga_scanout` raw capture via `fes_de25_hps_window`)
+  - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`; fabric video, no `capture`)
+  - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`; fabric video, no `capture`)
+  - `spectrum` (`0xc0030006`, `fes.spectrum`, `persona_spectrum_b2` / `hdmi_pr_realcore_slot_spectrum`, emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`; `capture: "de25-native"` via `fes_de25_raw_capture` (`FVI1`, `320x240`) + `fes_de25_hps_window_capture`; `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`)
+  - `c64` (`0xc0030007`, `fes.c64`, `persona_c64_b2` / `hdmi_pr_realcore_slot_c64`, emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`; `capture: "de25-native"` via `fes_de25_raw_capture` (`FVI1`, `384x272`) + `fes_de25_hps_window_capture`; `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)`; requires an uploaded 36 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 174,848-byte M20K dual-bank store for `fes.media.c64-disk`)
+  - `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `persona_pcxt_b2` / `hdmi_pr_realcore_slot_pcxt`, emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`; `capture: "de25-native"` via `fes_de25_raw_capture_dyn` (`FVI1`) + `fes_de25_hps_window_capture` sharing `win_*` with `pcxt_pr_window_memory` through `fes_pr_window_capture_arbiter` (reset from `reset_q`); `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)`; requires an uploaded 73,728-byte BIOS+CGA/MDA font image via `fes.fabric.firmware-upload` `1.0`; legacy `pcxt_video_dynamic` and `pcxt_pr_video_dpram.v` removed)
+  - `atari_st` (`0xc0030009`, `fes.atari-st`, `persona_atari_st_b2` / `hdmi_pr_realcore_slot_atari_st`, emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`; `capture: "de25-native"` via `st_native_low_video` + `fes_st_med_high_capture` -> `fes_de25_raw_capture_dyn` (`FV56`) + `fes_de25_hps_window_capture` sharing `win_*` through `fes_pr_window_capture_arbiter` (reset from `reset_q`); requires an uploaded 192 KiB TOS/diagnostic ROM via `fes.fabric.firmware-upload` `1.0` and a 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` backing 512 KiB ST RAM at `0x000000..0x07FFFF`, an 820 KiB writable `.st` floppy image at `0x080000..0x14CFFF` for `fes.media.atari-st-floppy`, and 192 KiB ROM at `0x180000..0x1AFFFF`; legacy `st_video_adapter` removed)
+  - `apple2` (`0xc003000a`, `fes.apple2`, `persona_apple2_b2` / `hdmi_pr_realcore_slot_apple2`, emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`; fabric video, no `capture`; requires an uploaded 16 KiB ROM via `fes.fabric.firmware-upload` `1.0` and provides a 143,360-byte M20K dual-bank Disk II store for `fes.media.apple2-disk`)
+  - `pc286` (`0xc003000b`, `fes.pc286`, `persona_pc286_b2` / `hdmi_pr_realcore_slot_pc286`, emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`; `capture: "de25-native"` via `pc386_vga` `NATIVE_CAPTURE=1` (`pc386_presenter` dropped) with a built-in 96 KiB M20K VGA+AT BIOS ROM, 256 MiB HPS DDR SMMU window via `fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`, and `fes.computer` `1.1` `caps=0x01013009` with `fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`)
+  - `sg1000` (`0xc003000c`, `fes.sg1000`, `persona_sg1000_b2` / `hdmi_pr_realcore_slot_sg1000`, emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`; fabric video, no `capture`; runs `sg1000_machine` + `sg1000_application_gp` + `coleco_video_720p` at 100 MHz with M20K RAM inference, declares `fes.application` `1.0` `caps=0x0036` with 16 KiB `fes.media.blob` cartridge upload and deferred `ExecutionRelease`)
+  - `coleco` (`0xc003000d`, `fes.coleco`, `persona_coleco_b2` / `hdmi_pr_realcore_slot_coleco`, emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`; fabric video, no `capture`; runs `coleco_machine` + `coleco_application_gp` + `coleco_video_720p` at 100 MHz with a built-in 8 KiB reset ROM (`coleco_reset_rom.hex`) and M20K RAM inference, declares `fes.application` `1.0` `caps=0x007e` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
+  - `sms` (`0xc003000e`, `fes.sms`, `persona_sms_b2` / `hdmi_pr_realcore_slot_sms`, emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`; fabric video, no `capture`; runs `sms_machine` + `fes_computer_gp` + `sms_video_720p` at 100 MHz with M20K RAM inference, declares `fes.simple-computer` `1.0` `caps=0x001f` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`)
+
+*Note: the dated resource/timing sections below (5-, 6-, 7-, and 8-persona builds) are historical records prior to the Phase 2A raw-capture migration (`build_id=e046ff2a70b8ae6d37d846e5981305bd`, `control_build_id=d96bf595f9ac4dbbdd14a4f87d72dc66`, `15/15` pass, `0` negative STA rows, worst slack `+0.002 ns`).*
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
 Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
@@ -218,9 +220,40 @@ Live interactive persona driver and Protocol 2 acceptance verified on `de25-cbl`
 - `De25HdmiPrShellSession` attaches `FesGpCoreDriver`, runs `ZeroPc386GuestMemory` + `SetWallClock` for `486sx`, exposes `ActiveFesGpDriver()` / `ReportPc386Floppies()` / `NativeInputSession` / `NativeHardware` capabilities (`de25-hdmi-pr-shell-v1`), populates Protocol 2 `active_package` (`volatile`) and `capabilities.active_interfaces` / `media_units` (withholding unwired `fes.video.session-display`), and flushes unsaved state (`FlushSave()`) before switching or shutting down an active persona so `mister-agent` and `fogcast-api` reconcile `GET /api/v1/session` to `active` (`runtime_input.kind=described`).
 - Verified end-to-end across all 5 personas (`hot_swap_count=5`, MS2109 HDMI captures for all 6 states + `stop_to_idle` + `shutdown`): `zx81` (`fes.zx81`, live `set_keyboard_hid` typing `NEW BL`, `set_controller`, unit-0 tape `insert_media`/`eject_media`), `486sx` (`fes.pc386`, 256 MiB HPS window, paged ATA unit-0 `1 MiB..2048 MiB`, `fes.fabric.de25-ata-paged` + `fes.fabric.de25-hps-window`, `set_keyboard_hid`, `send_mouse_relative`, live Bochs VGABios/BIOS POST), `pong` (`fes.pong`, `fes.simple-game` `1.0`), and `riscv` (`fes.riscv`, `fes.application` `1.0`), followed by byte-exact stock restore and `scripts/de25_restore.py` **21/21 PASS**.
 
-HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) inside TamaGo (`--pr-shell`, commit `de416ad56`, `hw:CARD=MS2109,DEV=0` capture via `AudioRecorder("D25")`):
+HDMI I2S audio acceptance (`#619`) verified live on `de25-j8g` (`TRWU8J8G`) inside FesOS (`--pr-shell`, commit `de416ad56`, `hw:CARD=MS2109,DEV=0` capture via `AudioRecorder("D25")`):
 - `idle`: `39` windows (3 s); after window 0's MS2109 stream startup click (`851.1` RMS), windows `1..38` are all `0.0` RMS (`silent: true`, `mean_db=-47.7`, `max_db=-10.2`).
 - `spectrum` (`440.92 Hz` Z80 beeper ROM): `49` windows (4 s); `judge_audio` **PASS** (`440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, RMS `5257.1–5270.9`, mean `5262.9`, `mean_db=-15.9`, `max_db=-12.3`), distinct HDMI frame, clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `syssmoke` **11/11**).
+
+### 14-Persona MENU Audio FIFO Sealed Build (`7adcc011e7576443cdf0df221c787d9e`)
+Adding the 2048-deep M20K stereo 48 kHz PCM FIFO (`fes_menu_audio_fifo`, `USE_EXT_POP=1'b1` paced by a 2-FF `async_reg` rising-edge detector on `pr_audio_lrclk` with a 3-frame `drain_cnt` before asserting `hold`, exposed at `fes_pr_bridge.computer` offset `0x0c` / clear `0x08[0]`, commit `5b70058746f0484d852459ae24fb2feb6aabfc27`), sealed with Quartus Prime Pro `26.3.0 Build 114` (`package_timing_admission: true`, `control_build_id=855a89aa3f0a65bd28f4c0ee944927a8`, `package_id=2a2ba1eb44269f61f96bae0bd7d15e48d9cff104dedadfcdf6af4906c80c6770`, `root_qdb_sha256=29366c3860e84a033b6c6d9d301e68802ae8e055642c249af80543df2f94777a`, `pof0=0x01000000` / `067947014fd195b3e48e57feede1b861b6766bbe4bd1169299b1133849398b61`, `100.00%` static `root_partition` reuse, `integrity: OK` on all 14 personas, `0/24` negative STA rows across all 15 revisions):
+
+| Revision | Persona ID | Artifact (`bytes`) | `sta_rows` | Negative STA Rows | Critical Warnings | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | `shell.core.rbf` (`1,372,160` B) | `24` | `0` | `0` | `+0.002 ns` |
+| `persona_idle_b2` | `0xc0030001` | `persona_idle.rbf` (`716,800` B) | `24` | `0` | `0` | `+0.002 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `persona_zx81.rbf` (`1,052,672` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `persona_486sx.rbf` (`3,371,008` B) | `24` | `0` | `6` | `+0.002 ns` |
+| `persona_pong_b2` | `0xc0030004` | `persona_pong.rbf` (`757,760` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `persona_riscv.rbf` (`872,448` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_spectrum_b2` | `0xc0030006` | `persona_spectrum.rbf` (`1,105,920` B) | `24` | `0` | `1` | `+0.000 ns` |
+| `persona_c64_b2` | `0xc0030007` | `persona_c64.rbf` (`1,429,504` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_pcxt_b2` | `0xc0030008` | `persona_pcxt.rbf` (`1,404,928` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_atari_st_b2` | `0xc0030009` | `persona_atari_st.rbf` (`1,392,640` B) | `24` | `0` | `2` | `+0.001 ns` |
+| `persona_apple2_b2` | `0xc003000a` | `persona_apple2.rbf` (`978,944` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_pc286_b2` | `0xc003000b` | `persona_pc286.rbf` (`2,027,520` B) | `24` | `0` | `2` | `+0.001 ns` |
+| `persona_sg1000_b2` | `0xc003000c` | `persona_sg1000.rbf` (`966,656` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_coleco_b2` | `0xc003000d` | `persona_coleco.rbf` (`958,464` B) | `24` | `0` | `1` | `+0.002 ns` |
+| `persona_sms_b2` | `0xc003000e` | `persona_sms.rbf` (`1,011,712` B) | `24` | `0` | `1` | `+0.002 ns` |
+
+MENU audio FIFO acceptance (`#211` / `#691`) verified live on `de25-j8g` (`TRWU8J8G`) at commit `5b70058746f0484d852459ae24fb2feb6aabfc27` (`shell.core.rbf` sha256 `4714afbf9852f2ca40a14ad086f18f6fe3012372ac39b5a30e742b5c0ed4b578`, `.fhshell` sha256 `dc4dd66d025a4fcdb549b7589175ca3fe603d9026cc8c5bfab4d19fe40bafe95`, `AudioRecorder("D25")`):
+- Pre-boot Linux `0x1030c` probe (with `/dev/fes-de25-scanout` active 720p60 frame `1920x1080`, `luma=31.92`, `pr_frozen=1`):
+  - CSR identity/idle: `BUILD_ID=855a89aa3f0a65bd28f4c0ee944927a8`, `0x10308=4`, `0x1030c=0x4d411000` (`magic=0x4d41`, `empty=1`, `level=0`).
+  - Idle silence: `34` windows, `tail_max_rms=0.00` (`mean_db=-91.0`, `max_db=-90.3`).
+  - `440.0 Hz` stereo sine (`168,000` samples): drained in `3.500785 s` (**`47,989.2 Hz`**, matching `12.288136 MHz / 256`), `judge_audio` **PASS** (`peak_rms=9899`, `440.0 Hz` held `3.4 s`, `median_loud_hz=440`, `36` sustained windows / `60` total, `mean_db=-12.7`, `max_db=-7.4`), trailing 5 windows `0.00` RMS (`drain_cnt` + `hold` reassert verified).
+  - Clear (`0x10308[0]=1`): `0x4d4101f1` (level `497`, `empty=0`) -> `0x4d411000` (level `0`, `empty=1`).
+- TamaGo `--pr-shell` regression (`de25-hdmi-pr-shell-14p.fhshell`, `u-boot.itb` `865be3480e047ff252a270f70478f16995be6e8cfc5524f7b1515f2384a3734a`):
+  - `idle`: `1920x1080` (`luma=78.96`), `39` windows all `0.0` RMS (`mean_db=-91.0`, `max_db=-91.0`).
+  - `spectrum` (`440.92 Hz` Z80 beeper ROM): distinct `1920x1080` frame (`luma=20.18`), `49` windows, `judge_audio` **PASS** (`peak_rms=5268`, `440.0 Hz` held `4.8 s`, mean `440.62 Hz`, range `440.0–445.0 Hz`, `mean_db=-15.9`, `max_db=-12.3`), clean `shutdown -> 200`, `DELETE -> 204`, `reboot -> 202`, `0` panics, and verified restore (`de25_restore` **21/21**, `de25_boot_rerecord`, `syssmoke` **11/11**).
 
 ## Sealed Producer & Verifier
 Build and verify sealed `HPS FIRST` static base + `slot0` persona bundles using
@@ -282,7 +315,7 @@ build host.
 Every verifier checks that `static_shell` is a projection of `build-inputs.json`:
 each source digest, the tools, and each static parameter must match. The
 verifiers are this producer, FogCast `internal/hdmiprshell`, libmister-runtime
-`de25_hdmi_pr_shell.cpp` and TamaGo `prshell`. All of them refuse format 1
+`de25_hdmi_pr_shell.cpp` and FesOS `prshell`. All of them refuse format 1
 bundles, and a format 2 bundle whose `control_build_id` uses the old
 `build_id` derivation. Format 1 bundles must be rebuilt.
 

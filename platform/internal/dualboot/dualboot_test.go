@@ -171,12 +171,12 @@ func selectorFITBytes(t *testing.T) []byte {
 }
 
 func TestBootConfigParseEncodeAndAtomicWrite(t *testing.T) {
-	cfg, err := Parse([]byte("# header comment\r\n\r\nformat=1\r\ndefault = tamago\r\nnext = linux\r\n"))
+	cfg, err := Parse([]byte("# header comment\r\n\r\nformat=1\r\ndefault = fesos\r\nnext = linux\r\n"))
 	if err != nil || cfg != (Config{Default: OSTamago, Next: OSLinux}) {
 		t.Fatalf("Parse CRLF = (%+v, %v)", cfg, err)
 	}
 	encoded, err := Encode(cfg)
-	if err != nil || string(encoded) != "format=1\ndefault=tamago\nnext=linux\n" {
+	if err != nil || string(encoded) != "format=1\ndefault=fesos\nnext=linux\n" {
 		t.Fatalf("Encode = (%q, %v)", encoded, err)
 	}
 	for _, tc := range []struct {
@@ -276,7 +276,7 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 }
 
 func TestClearNextIfTarget(t *testing.T) {
-	// 1. Matching next=linux with default=tamago is cleared while keeping default=tamago.
+	// 1. Matching next=linux with default=fesos is cleared while keeping default=fesos.
 	bootDir := t.TempDir()
 	if err := WriteFileAtomic(bootDir, Config{Default: OSTamago, Next: OSLinux}); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestClearNextIfTarget(t *testing.T) {
 		t.Fatalf("second ClearNextIfTarget should be a no-op: cleared=%v err=%v", cleared, err)
 	}
 
-	// 2. Non-matching next=tamago is preserved when acking linux.
+	// 2. Non-matching next=fesos is preserved when acking linux.
 	if err := WriteFileAtomic(bootDir, Config{Default: OSLinux, Next: OSTamago}); err != nil {
 		t.Fatal(err)
 	}

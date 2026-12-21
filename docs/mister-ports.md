@@ -58,3 +58,146 @@ Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the
 merge base with `master` is the upstream commit the catalog names. A merged
 `fes` opens the pin PR here.
+
+## Running MiSTer ports on DE25
+
+A pinned port is a DE25 cell. The farm builds it with Quartus Pro 26.3
+against the MiSTer shell, qualifies it on a DE25 kit, and publishes it
+like any other core. Pins live in
+[config/cores.toml](../config/cores.toml). Native `fes.*` recipes are
+not listed there.
+
+### Pins on `main`
+
+| Core ID | Fork | Commit | Release scope |
+| --- | --- | --- | --- |
+| `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
+| `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
+| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `held-back` |
+| `mister.gba` | `fes-system/GBA_MiSTer` | `663369a828c21b49ace378564725706050ce5b76` | `held-back` |
+| `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
+
+Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
+`[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
+threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+when that package is installed
+([core package library](../sources/FogCast/docs/core-package-library.md));
+PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
+only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
+FES never ships the BIOS.
+
+`config/catalog-v2/official.toml` lists native `fes.*` cores. A
+qualified port's catalog row comes from the fork's `fes/port.toml` at
+the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
+Home, first-run setup, the Systems room and the core catalog show `v1`
+and `v2` cores by default. **Show all cores** adds `held-back` cores.
+
+### Shell version
+
+The live shell is `fes.mister-shell` 1.3
+(`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
+`sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
+programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
+native picture as RGB565 `FV56` into the HPS DDR window
+(`fes.capture.de25-native`) so CPU HDMI scales and composites. DDRAM is
+not offered. A package runs on any image of the same major whose
+VERSION minor is at least the minor the package declares. A major bump
+of the shell rebuilds every port; a minor bump rebuilds none
+([nightly qualification](nightly-qualification.md)).
+
+### PLL and SDRAM
+
+`CLK_50M` is the board's 50 MHz `CLOCK1_50` pin. The core's
+`altera_pll` becomes an Agilex IOPLL (`fes_mister_core_pll`) referenced
+from that pin. An IOPLL in `CLOCK1_50`'s HVIO bank cannot feed another
+IOPLL through the core clock network, which is why the shell uses the
+pin. In `auto` mode the build keeps one integer-N IOPLL when every
+output fits within 50 ppm; otherwise it selects two cascaded integer
+IOPLLs or HVIO divider modulation. A port that exposes
+`reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`. When one
+HVIO IOPLL on `CLK_50M` misses a setting by more than 50 ppm, a first
+IOPLL (`fes_mister_core_pll_s1`) makes the reference; a setting still
+more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
+14.1 ppm (PAL). Details:
+[mister_shell README](../sources/misteross/boards/de25nano/mister_shell/README.md).
+
+A port that drives `SDRAM_*` needs a reviewed table
+`config/port-sdram/<core_id>.toml` and a signoff table
+`config/port-signoff/<core_id>.toml`. Current SDRAM tables:
+
+| Core | CAS latency | Read clock | Controller clock |
+| --- | --- | --- | --- |
+| `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
+| `mister.snes` | 2 | 3 | 0 |
+| `mister.gba` | 3 | 4 | 0 |
+| `mister.sdram-probe` | 2 | 2.5 | 0 |
+
+`mister.template` has a signoff table and no SDRAM table (it ties
+`SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
+a table, and a controller clock faster than the chips allow at that CAS
+latency (100 MHz at CAS 2, 166.667 MHz at CAS 3). Board SDRAM notes:
+[DE25 board SDRAM](de25-sdram.md).
+
+### Check, pin and sync
+
+Forks call the reusable workflows at tag `port-workflows-v4`:
+
+| Workflow | Role |
+| --- | --- |
+| `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
+| `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a fes PR that moves the pin |
+
+`port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
+`FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
+`FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
+
+In this repository:
+
+```sh
+python3 scripts/cores.py check
+python3 scripts/cores.py pin --repo https://github.com/fes-system/NES_MiSTer \
+  --commit 39dbc763cff1681581b362ae82d66a59d9d82afe
+```
+
+`cores.py pin` rewrites one row's `commit`. The producer refuses a pin
+that is not on the fork's `fes` branch. Main CI fetches every pin when
+`config/cores.toml` changes.
+
+Local fetch, licence gate and shell check, with no Quartus:
+
+```sh
+python3 sources/misteross/boards/de25nano/producers/build_mister_port_package.py \
+  --port-core-id mister.nes \
+  --port-repo https://github.com/fes-system/NES_MiSTer \
+  --port-commit 39dbc763cff1681581b362ae82d66a59d9d82afe \
+  --check-only
+```
+
+A full package build adds the shell's Quartus arguments (vendor archive,
+output). The producer fetches the fork, exports the pin without upstream
+`sys/`, and hands the tree to `mister_shell/build.py`. Scaffold a new
+fork with `make port-init PORT_TREE=... PORT_CORE_ID=mister.<name>
+PORT_UPSTREAM=...` after Deano's word.
+
+The nightly treats a port as a DE25 cell whose recipe comes from its
+pin. The port compiles none of the native CI simulation families; its
+kit gate qualifies it.
+
+### Launch
+
+Install the published `.fcore` from the catalog (Tenfoot catalog, or
+`POST /v1/core-packages` on the kit). Select it, then Play from Tenfoot
+or the FogCast library. The runtime admits `fes.mister-shell` on
+`de25-mister-shell-v1`. Media comes from the library the same way as
+for native cores: NES/SNES/GBA cartridges from the system folder; PSX
+BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` plus the owner's
+BIOS files. Stop returns to MENU.
+
+On DE25, a 1.3 package that declares `fes.capture.de25-native`,
+`fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is
+CPU-HDMI capable. Control is `POST /v1/session/cpu-hdmi` on the kit and
+`POST /api/v1/session/cpu-hdmi` on the FogCast host. See
+[DE25 PR-shell personas](de25-pr-shell-personas.md) for the capture
+contract; ports use the standalone MiSTer shell bitstream, not a PR
+persona.

@@ -112,6 +112,22 @@ class PortTableTests(unittest.TestCase):
         [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
         self.assertEqual(entry['groups'][0]['rows'], 1)
 
+    def test_a_port_basis_may_name_the_fewest_rows_some_fits_report(self):
+        self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = 1\n') % '<emu>mycore\\|lc\\|combout')
+        [basis] = m.port_bases('mister.demo')
+        self.assertEqual((basis['count'], basis['minimum']), (2, 1))
+        [entry] = m.review(LOOP % (E + 'emu|mycore|lc|combout'), '', [basis], m.PORT_POLICY)
+        self.assertEqual(entry['groups'][0]['rows'], 1)
+        two = ('Status: Failed\n; TMC-20017 - Loops Detected ; High ; 3 ;\n; TMC-20017 - Loops Detected ;\n'
+               '; Starting node ; Loop size ; Waived ;\n' + '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout') * 3)
+        with self.assertRaisesRegex(m.BuildError, 'covers 3 rows, reviewed 1..2'):
+            m.review(two, '', [basis], m.PORT_POLICY)
+        for minimum in ('0', '2', '"1"'):
+            with self.subTest(minimum=minimum):
+                self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = %s\n' % minimum) % '<emu>x')
+                with self.assertRaisesRegex(m.BuildError, 'minimum is positive and below its count'):
+                    m.port_bases('mister.demo')
+
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
                               (self.BASIS.replace('version = 1', 'version = 2') % '<emu>x', 'version 1'),
@@ -203,9 +219,16 @@ class FrameStatusTests(unittest.TestCase):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_frame_status')
         self.by_name = {basis['name']: basis for basis in self.shell.BASES}
 
-    def test_only_the_frame_status_crop_and_gp_request_crossings_may_be_absent(self):
+    # The DDRAM Gray pointers' held-bundle exceptions are reported in some
+    # fits and not others, 0..6 rows each.
+    DDRAM = {'ddram-pointer-hold-multicycle': 'TMC-20019', 'ddram-pointer-max-delay-no-min': 'TMC-20021'}
+
+    def test_only_the_frame_status_crop_gp_request_and_ddram_pointer_crossings_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
-                         set(self.OPTIONAL_CROSSINGS))
+                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM))
+        for name, rule in self.DDRAM.items():
+            basis = self.by_name[name]
+            self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 6))
         for name, rule in self.OPTIONAL_CROSSINGS.items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))

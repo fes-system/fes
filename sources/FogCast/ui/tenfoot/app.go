@@ -399,7 +399,10 @@ type App struct {
 	homeRoom      string
 	gfxBackend    string
 	pinnedRooms   []string
-	reducedMotion bool
+	reducedMotion    bool
+	menuSounds       bool
+	menuAudio        MenuAudioPlayer
+	pendingMenuSound MenuSoundKind
 	allCores      bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
@@ -454,6 +457,10 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	pcMidiSynth              bool
+	pcMidiSynthExplicit      bool
+	pcMidiSyncRunning        bool
+	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string
@@ -979,6 +986,7 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",
+		pcMidiSynth:        true,
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,
@@ -1006,6 +1014,9 @@ func (a *App) Start(parent context.Context) {
 	gen := a.loadGen
 	loadCtx := a.replaceLoadContextLocked()
 	a.loadPinnedRoomsLocked()
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
+	}
 	if !a.roomDuringPlay {
 		a.showHomeLocked()
 	}

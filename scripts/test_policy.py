@@ -80,11 +80,14 @@ DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
     'sources/libmister-runtime/src/native/generated/fes_de25_ata_paged.hpp',
     'sources/libmister-runtime/src/native/generated/fes_de25_computer.hpp',
     'sources/libmister-runtime/src/native/generated/fes_de25_pr_control.hpp',
+    'sources/libmister-runtime/src/native/generated/fes_pc386_mpu401.hpp',
     'sources/libmister-runtime/src/native/hardware.hpp',
     'sources/libmister-runtime/src/native/idle_recipe.hpp',
     'sources/libmister-runtime/src/native/linux/menu_window.hpp',
     'sources/libmister-runtime/src/native/linux/mmio.hpp',
     'sources/libmister-runtime/src/native/media_data.hpp',
+    'sources/libmister-runtime/src/native/mpu401.hpp',
+    'sources/libmister-runtime/src/native/mpu401_service.hpp',
     'sources/libmister-runtime/src/native/platform.hpp',
 )
 DE25_COMBINED_PROOF_FILES = (

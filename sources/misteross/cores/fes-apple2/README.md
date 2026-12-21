@@ -205,5 +205,5 @@ during the recorded seal is still open.
 Disk writes and write-back to the host, a second drive, cassette input,
 floating-bus reads, mid-line video effects, 80-column and lower-case display,
 undocumented 6502 opcodes and cycle-exact Disk II LSS timing.
-The planned next iterations and their open decisions are in
-[the Apple II next-iterations plan](../../../../docs/superpowers/plans/2026-09-27-apple2-next-iterations.md).
+The planned next iterations and their open decisions remain in Git history
+with the former Apple II next-iterations plan.

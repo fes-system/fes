@@ -118,9 +118,15 @@ type tenfootPrefs struct {
 	PinnedRooms []string `json:"pinned_rooms,omitempty"`
 	// ReducedMotion skips decorative room animation.
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
+	// MenuSounds plays short move, confirm, and back blips on menu HDMI audio.
+	// Off by default.
+	MenuSounds bool `json:"menu_sounds,omitempty"`
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`
+	// PcMidiSynth enables the pc386 MPU-401 General MIDI software synth.
+	// Unset is on.
+	PcMidiSynth *bool `json:"pc_midi_synth,omitempty"`
 	// DisplayResolution selects the preferred HDMI output resolution ("auto", "720p", "1080p", "1440p").
 	DisplayResolution string `json:"display_resolution,omitempty"`
 	// DisplayRefresh selects the preferred HDMI refresh rate ("auto", "50hz", "60hz", "70hz").

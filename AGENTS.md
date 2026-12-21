@@ -31,7 +31,7 @@ Merge only when all of these hold:
 - CI is green: `gh pr checks N --json name,bucket --jq 'if length==0 then error("no checks") else map(select(.bucket!="pass" and .bucket!="skipping")) | length end'` exits 0 and prints `0`. Any error, no checks, or a non-zero count means not green.
 - 0 unresolved review threads.
 - A clean SuperGrok or Codex review on the exact head (okay / no major issues, or only nitpicky P3 findings). One exception: a clean review carries over to a new head that only adds a merge from the base branch, when the PR's own diff against its base is unchanged and CI is green on the new head.
-- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling, tests only). Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL; a flaky result is investigated and rerun, not waived. pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 hardware changes, Linux and TamaGo, use any DE25 kit and require PASS on the exact head with that kit's restore diff verified. A pass on a diagnostic build does not count. A DE10 pass does not satisfy DE25, or the reverse.
+- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling, tests only). Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL; a flaky result is investigated and rerun, not waived. pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 hardware changes, Linux and FesOS, use any DE25 kit and require PASS on the exact head with that kit's restore diff verified. A pass on a diagnostic build does not count. A DE10 pass does not satisfy DE25, or the reverse.
 - The base branch is live, and no open PR uses this head branch as its base.
 - Stacks merge top-down. After each merge, the next PR's tree must equal the reviewed tree, or it needs a fresh review.
 
@@ -58,7 +58,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 
 ### HIL
 - Run pre-merge HIL in parallel with review. Use any free kit of the required type.
-- DE25 paths (Linux board, package, runtime, image, and bare-metal TamaGo) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to J8G: both DE25 kits share one capture switch normally routed to J8G, while CBL's HDMI capture is unusable (USB fault) so non-video jobs prefer CBL. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
+- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to J8G: both DE25 kits share one capture switch normally routed to J8G, while CBL's HDMI capture is unusable (USB fault) so non-video jobs prefer CBL. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
 - Stop after 2 FAILs on the same head and fix instead.
 - Report HIL as started only once the kit is claimed in its status file (see Shared kits below) and the test bundle, image or core under test is loaded on it. A core-only run does not need a bundle install or reflash.
 - For a DE10 kit, restore exactly the baseline bundle and image named in its status file. For a DE25 kit, follow that kit's serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
@@ -150,8 +150,8 @@ never infer persistence from a display name, package path or raw RBF.
   old path, its tests, build targets and docs in the same or the next PR. Don't
   add compatibility shims, fallbacks or "kept for older kits" branches: both kits
   are test kits and an SD reburn is pre-approved. Removal needs no special
-  justification. Keeping legacy code does. [#871](https://github.com/DeanoC/fes/issues/871)
-  tracks the current list. `make deadcode` fails CI on unused Go functions,
+  justification. Keeping legacy code does. The current list is tracked as
+  archive DeanoC/fes#871. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.
 
 

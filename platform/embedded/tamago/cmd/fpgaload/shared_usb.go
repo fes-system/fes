@@ -43,15 +43,6 @@ func openProgramUSB(v *nativefabric.HPSContextVerifier) error {
 	}
 	before, err := v.Verify(v.Identity())
 	if err != nil {
-		var sf *usbcontrol.StartupFailure
-		if expectedUSBInput == "multi" && errors.Is(err, dwc2.ErrNoVBUS) && errors.As(err, &sf) {
-			if stopped, ok := sf.StopReceipt(); ok && !stopped.Active && !stopped.Confirmed && stopped.Owner == before.Bridges.Owner {
-				// Keep the failed bus host rooted in de25nano while falling back to UART-only input.
-				programBusHost = nil
-				fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=no-vbus fallback=uart owner=%x generation=%d\n", stopped.Owner, stopped.Generation)
-				return nil
-			}
-		}
 		return err
 	}
 	if !before.Bridges.NeverEnabled || before.Bridges.Generation != 1 {
@@ -85,12 +76,27 @@ func openProgramUSB(v *nativefabric.HPSContextVerifier) error {
 	}
 	if err != nil {
 		var sf *usbcontrol.StartupFailure
-		if expectedUSBInput == "multi" && errors.Is(err, dwc2.ErrNoVBUS) && errors.As(err, &sf) {
-			if stopped, ok := sf.StopReceipt(); ok && !stopped.Active && !stopped.Confirmed && stopped.Owner == before.Bridges.Owner {
-				// Keep the failed bus host rooted in de25nano while falling back to UART-only input.
-				programBusHost = nil
-				fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=no-vbus fallback=uart owner=%x generation=%d\n", stopped.Owner, stopped.Generation)
-				return nil
+		if expectedUSBInput == "multi" && errors.As(err, &sf) {
+			if sf.Stage() == "acquire" && errors.Is(err, usbcontrol.ErrNotReady) {
+				after, verifyErr := v.Verify(v.Identity())
+				if verifyErr == nil && after.Bridges.Owner == before.Bridges.Owner &&
+					after.Bridges.NeverEnabled && after.Bridges.Generation == before.Bridges.Generation {
+					programBusHost = nil
+					fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=controller-absent fallback=headless owner=%x generation=%d\n", after.Bridges.Owner, after.Bridges.Generation)
+					return nil
+				}
+			}
+			if sf.Stage() == "driver" {
+				if stopped, ok := sf.StopReceipt(); ok && !stopped.Active && !stopped.Confirmed && stopped.Owner == before.Bridges.Owner {
+					reason := "driver-error"
+					if errors.Is(err, dwc2.ErrNoVBUS) {
+						reason = "no-vbus"
+					}
+					// Keep the failed bus host rooted in de25nano while falling back to headless input.
+					programBusHost = nil
+					fmt.Printf("FES_NATIVE_SHARED_USB UNAVAILABLE input=multi reason=%s fallback=headless owner=%x generation=%d err=%v\n", reason, stopped.Owner, stopped.Generation, err)
+					return nil
+				}
 			}
 		}
 		return err

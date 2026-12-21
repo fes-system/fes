@@ -1,0 +1,130 @@
+# Reusable CI for a native core family repository (ADR 0013,
+# docs/native-core-repos.md). A family repository calls it from
+# .github/workflows/fes-core-ci.yml at a tag of fes-system/fes, so changing
+# this file never reruns every family at once:
+#
+#   jobs:
+#     fes:
+#       uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1
+#
+# Every job assembles the family's commit into fes at the fes_ref its
+# fes/core.toml pins (scripts/native_core.py), so the family is checked against
+# the fes it builds against, not fes main. It runs the family's smoke
+# simulations and its own Python tests. No Quartus or nextpnr runs here; the
+# farm builds the family once its pin lands in config/cores.toml.
+name: FES native core CI
+
+on:
+  workflow_call:
+    inputs:
+      tools_ref:
+        description: fes-system/fes ref whose assembly tool runs; keep it equal to the tag the caller uses
+        type: string
+        default: core-workflows-v1
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      smoke: ${{ steps.plan.outputs.smoke }}
+      tests: ${{ steps.plan.outputs.tests }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: family
+          persist-credentials: false
+      - name: FES assembly tool
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: fes-system/fes
+          ref: ${{ inputs.tools_ref }}
+          path: .fes-tools
+          sparse-checkout: |
+            scripts
+            config
+            sources/misteross/scripts
+          persist-credentials: false
+      - id: plan
+        name: Read fes/core.toml and check the family's paths
+        run: |
+          set -euo pipefail
+          plan=$(python3 .fes-tools/scripts/native_core.py ci-plan --repo family --commit "$(git -C family rev-parse HEAD)")
+          echo "$plan"
+          echo "smoke=$(jq -c .smoke <<<"$plan")" >> "$GITHUB_OUTPUT"
+          echo "tests=$(jq -c .tests <<<"$plan")" >> "$GITHUB_OUTPUT"
+  tests:
+    needs: plan
+    if: needs.plan.outputs.tests != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: family
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: fes-system/fes
+          ref: ${{ inputs.tools_ref }}
+          path: .fes-tools
+          # Assembly exports fes at the family's fes_ref from this history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assemble the family into fes at its fes_ref
+        run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
+      - name: Family Python tests
+        env:
+          TESTS: ${{ needs.plan.outputs.tests }}
+        working-directory: .fes-assembled/sources/misteross
+        run: |
+          set -euo pipefail
+          mapfile -t modules < <(jq -r '.[]' <<<"$TESTS")
+          python3 -m unittest -v "${modules[@]}"
+  simulation:
+    name: simulation (${{ matrix.simulation }}, ${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.smoke != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.smoke) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: family
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: fes-system/fes
+          ref: ${{ inputs.tools_ref }}
+          path: .fes-tools
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assemble the family into fes at its fes_ref
+        run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
+      - name: Simulation build dependencies
+        run: |
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
+          sudo apt-get update
+          sudo apt-get install -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev
+      - name: Cache the simulation compiler fes_ref pins
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/fes-verilator
+          key: fes-verilator-ubuntu24-${{ runner.arch }}-${{ hashFiles('.fes-assembled/scripts/ci_verilator.sh') }}
+      - name: Select the simulation compiler fes_ref pins
+        run: |
+          bash .fes-assembled/scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"
+          echo "VERILATOR_ROOT=$RUNNER_TEMP/fes-verilator/share/verilator" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/fes-verilator/bin" >> "$GITHUB_PATH"
+      - name: Simulate
+        env:
+          TARGETS: ${{ matrix.target }}
+        run: make -C .fes-assembled/sources/misteross $TARGETS

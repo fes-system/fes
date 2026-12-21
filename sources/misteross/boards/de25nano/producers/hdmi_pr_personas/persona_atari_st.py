@@ -26,11 +26,12 @@ SPEC = {
     "core_id": "fes.atari-st",
     "revision": "persona_atari_st_b2",
     "entity": "hdmi_pr_realcore_slot_atari_st",
+    "capture": "de25-native",
 }
 SHELL_FILES = (
     "atari_st_pr_window_memory.v",
+    "fes_pr_window_capture_arbiter.v",
     "persona_atari_st_wrapper.v",
-    "persona_atari_st_b2.sdc",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -39,13 +40,16 @@ SHELL_FILES = (
 def source_roots() -> set[str]:
     return {
         "boards/de25nano/atari-st/derive.py",
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/fes_st_rom_sdram.v",
+        "boards/de25nano/shared-rtl/fes_st_med_high_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-common/generated/fes_computer.vh",
-        "cores/fes-common/generated/fes_video_part.vh",
-        "cores/fes-common/rtl/fes_video_part_direct.v",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/fx68k",
         "cores/fes-atari-st/rtl",
         "cores/fes-common/rtl/ay/zonx_ay.v",
@@ -79,23 +83,23 @@ def retarget_atari_st_io_100mhz(source: bytes) -> bytes:
     return source.replace(before, after)
 
 
-def retarget_atari_st_video_adapter_m20k(source: bytes) -> bytes:
-    """Force dual-clock M20K inference without rw-check timing arcs for st_video_adapter line caches."""
+def retarget_atari_st_machine_hps_ddr(source: bytes) -> bytes:
+    """Suppress the 8 us bus timeout on valid ST RAM/ROM backed by shared HPS DDR."""
     before = (
-        b"    reg [15:0] cache0 [0:79];\n"
-        b"    reg [15:0] cache1 [0:79];\n"
+        b"                    end else if (phi1 || phi2)\n"
+        b"                        timeout_halves <= timeout_halves + 1'b1;\n"
     )
     after = (
-        b'    (* ramstyle = "M20K, no_rw_check" *) reg [15:0] cache0 [0:79];\n'
-        b'    (* ramstyle = "M20K, no_rw_check" *) reg [15:0] cache1 [0:79];\n'
+        b"                    end else if ((phi1 || phi2) && target != RAM && target != ROM)\n"
+        b"                        timeout_halves <= timeout_halves + 1'b1;\n"
     )
     if source.count(before) != 1:
-        raise ValueError("st_video_adapter M20K retarget contract changed")
+        raise ValueError("st_machine HPS DDR bus timeout retarget contract changed")
     return source.replace(before, after)
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived Atari 520ST RTL (100 MHz machine + HPS DDR window + st_video_adapter) into project/fes_atari_st/."""
+    """Stage derived Atari 520ST RTL (100 MHz machine + HPS DDR window + raw FV56 capture) into project/fes_atari_st/."""
     del output
     dst = project / "fes_atari_st"
     dst.mkdir(parents=True, exist_ok=True)
@@ -106,14 +110,18 @@ def stage_sources(project: Path, output: Path) -> str:
     sys_derived, _ = st_derive.retarget_system((st_rtl / "st_system.sv").read_bytes())
     (dst / "st_system.sv").write_bytes(retarget_atari_st_system_100mhz(sys_derived))
     mach_derived, _ = st_derive.retarget_machine((st_rtl / "st_machine.sv").read_bytes())
-    (dst / "st_machine.sv").write_bytes(mach_derived)
+    (dst / "st_machine.sv").write_bytes(retarget_atari_st_machine_hps_ddr(mach_derived))
     io_derived, _ = st_derive.retarget_io((st_rtl / "st_io.sv").read_bytes())
     (dst / "st_io.sv").write_bytes(retarget_atari_st_io_100mhz(io_derived))
     cpu_derived, _ = st_derive.retarget_cpu((fx_dir / "fx68k.sv").read_bytes())
     (dst / "fx68k.sv").write_bytes(cpu_derived)
-    (dst / "st_video_adapter.sv").write_bytes(
-        retarget_atari_st_video_adapter_m20k((st_rtl / "st_video_adapter.sv").read_bytes())
+    low_derived, _ = st_derive.retarget_native_low_stream((st_rtl / "st_native_low_video.sv").read_bytes())
+    (dst / "st_native_low_video.sv").write_bytes(low_derived)
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
     )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     # Quartus reads 68000 microcode/nanocode ROM images by bare filename during elaboration.
     for mem_name in ("microrom.mem", "nanorom.mem"):
@@ -122,7 +130,6 @@ def stage_sources(project: Path, output: Path) -> str:
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        ROOT / "sources/misteross/cores/fes-common/generated/fes_video_part.vh",
         BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
         fx_dir / "fx68kAlu.sv",
         fx_dir / "uaddrPla.sv",
@@ -138,41 +145,28 @@ def stage_sources(project: Path, output: Path) -> str:
         st_rtl / "st_floppy_writer.sv",
         st_rtl / "st_media_writer.sv",
         st_rtl / "st_media_port.sv",
-        st_rtl / "st_video.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
-        ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
         BOARD / "shared-rtl/fes_st_rom_sdram.v",
+        BOARD / "shared-rtl/fes_st_med_high_capture.v",
+        BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
+        BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
         SHELL_RTL / "atari_st_pr_window_memory.v",
+        SHELL_RTL / "fes_pr_window_capture_arbiter.v",
         SHELL_RTL / "persona_atari_st_wrapper.v",
-        SHELL_RTL / "persona_atari_st_b2.sdc",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_atari_st',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name MAX_FANOUT 256 -to "slot_inst|machine_reset"',
         'set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to "slot_inst|system|machine|cpu|cpu|excUnit|alu|row[*]"',
     ]
-    for sync_pat in (
-        "hold_meta",
-        "hold_sync",
-        "config_req_meta",
-        "config_req_sync",
-        "config_ack_meta",
-        "config_ack_sync",
-        "job_req_meta[*]",
-        "job_req_sync[*]",
-        "job_done_meta[*]",
-        "job_done_sync[*]",
-    ):
-        qsf_lines.append(
-            f'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "slot_inst|video_adapter|{sync_pat}"'
-        )
     for sv in (
         "fx68kAlu.sv",
         "uaddrPla.sv",
@@ -193,15 +187,17 @@ def stage_sources(project: Path, output: Path) -> str:
         "st_io.sv",
         "st_machine.sv",
         "st_system.sv",
-        "st_video.sv",
-        "st_video_adapter.sv",
-        "fes_video_part_direct.v",
+        "st_native_low_video.sv",
+        "fes_st_med_high_capture.v",
+        "fes_de25_raw_capture_dyn.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "fes_pr_computer_mailbox.v",
         "fes_pr_firmware_upload.v",
         "fes_st_rom_sdram.v",
         "atari_st_pr_window_memory.v",
+        "fes_pr_window_capture_arbiter.v",
         "persona_atari_st_wrapper.v",
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_atari_st/{sv}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_atari_st/persona_atari_st_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

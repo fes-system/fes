@@ -1,6 +1,6 @@
 # Reusable FogCast Target HTTP Handler (`targethttp/`)
 
-Provides a lightweight, portable FogCast-compatible `http.Handler` targeting constrained or bare-metal targets (such as TamaGo) using FogCast's canonical `protocol` and `corepackage` wire types.
+Provides a lightweight, portable FogCast-compatible `http.Handler` targeting constrained or bare-metal targets (such as FesOS) using FogCast's canonical `protocol` and `corepackage` wire types.
 
 ## Supported Endpoints
 

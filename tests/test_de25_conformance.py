@@ -1322,6 +1322,63 @@ class Main(unittest.TestCase):
             self.assertEqual(stdin_arg, subprocess.DEVNULL, f"expected DEVNULL stdin for {cmd}")
             self.assertIn("-nostdin", cmd, f"missing -nostdin for {cmd}")
 
+    def test_png_dimensions_and_http_grab(self) -> None:
+        import struct
+        ihdr = struct.pack(">IIBBBBB", 352, 288, 8, 2, 0, 0, 0)
+        png_bytes = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 120
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shot.png"
+
+            class _Resp:
+                def __init__(self, payload: bytes):
+                    self._payload = payload
+                def read(self, _n: int = -1) -> bytes:
+                    return self._payload
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+
+            opener = mock.MagicMock()
+            opener.open.return_value = _Resp(png_bytes)
+            with mock.patch("scripts.de25_conformance.urllib.request.build_opener", return_value=opener):
+                self.assertTrue(conf.grab("http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png", dest))
+            self.assertEqual(conf.png_dimensions(dest), (352, 288))
+            self.assertEqual(dest.read_bytes(), png_bytes)
+
+            # Raw (<500px tall) frame triggers 2x nearest-neighbor OCR filters with true width.
+            filters = []
+            def fake_run(cmd, **_kw):
+                if "-vf" in cmd:
+                    filters.append(cmd[cmd.index("-vf") + 1])
+                if "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x00" * (352 * 288 * 3))
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            seen_width = []
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", return_value=""), \
+                 mock.patch("scripts.de25_conformance.text_rows", side_effect=lambda _raw, w: (seen_width.append(w) or [])):
+                conf.ocr(dest)
+            self.assertEqual(seen_width, [352])
+            self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray", filters)
+            self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray,negate", filters)
+
+    def test_skip_hdmi_audio_marks_report_and_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            host = mock.MagicMock()
+            host.input_session.return_value = "s1"
+            host.tap.return_value = {"ok": True}
+            steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+            with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                 mock.patch("scripts.de25_conformance.time.sleep"):
+                report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host, "http://127.0.0.1/frame", out,
+                                  skip_hdmi_audio=True)
+            self.assertEqual(report["verdict"], "PASS")
+            self.assertTrue(report["skipped_hdmi_audio"])
+            self.assertIn("skipped_hdmi_audio", report["checks"]["tone"]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

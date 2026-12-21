@@ -26,12 +26,12 @@ SPEC = {
     "core_id": "fes.pcxt-dos",
     "revision": "persona_pcxt_b2",
     "entity": "hdmi_pr_realcore_slot_pcxt",
+    "capture": "de25-native",
 }
 SHELL_FILES = (
-    "pcxt_pr_video_dpram.v",
     "pcxt_pr_window_memory.v",
+    "fes_pr_window_capture_arbiter.v",
     "persona_pcxt_wrapper.v",
-    "persona_pcxt_b2.sdc",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -40,9 +40,12 @@ SHELL_FILES = (
 def source_roots() -> set[str]:
     return {
         "boards/de25nano/pcxt/derive.py",
+        "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
         "boards/de25nano/shared-rtl/fes_pcxt_firmware.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-pcxt/rtl",
         "cores/fes-pcxt/expansions",
@@ -51,15 +54,14 @@ def source_roots() -> set[str]:
         "cores/fes-common/vendor/kf8253",
         "cores/fes-common/vendor/kf8259",
         "cores/fes-common/rtl/fes_dma8237.sv",
-        "cores/fes-common/rtl/fes_video_part_direct.v",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/generated/fes_computer.vh",
         "cores/fes-common/generated/fes_pcxt_isa.vh",
-        "cores/fes-common/generated/fes_video_part.vh",
     }
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage Stage B2 PC/XT DOS PR persona RTL (HPS DDR window + dynamic 720p60 CGA/MDA/HGC) into project/fes_pcxt/."""
+    """Stage Stage B2 PC/XT DOS PR persona RTL (HPS DDR window + dynamic raw FVI1 capture) into project/fes_pcxt/."""
     del output
     dst = project / "fes_pcxt"
     dst.mkdir(parents=True, exist_ok=True)
@@ -123,12 +125,10 @@ def stage_sources(project: Path, output: Path) -> str:
         "rtl/pcxt_boot_media_gate.sv",
         "rtl/pcxt_hid_keyboard.sv",
         "rtl/pcxt_xt_keyboard_bat.sv",
-        "rtl/pcxt_video_dynamic.sv",
     )
     headers = (
         common_root / "generated/fes_computer.vh",
         common_root / "generated/fes_pcxt_isa.vh",
-        common_root / "generated/fes_video_part.vh",
         BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
         pcxt_root / "vendor/kf8255/KF8255_Definitions.svh",
         common_root / "vendor/kf8253/KF8253_Definitions.svh",
@@ -144,11 +144,12 @@ def stage_sources(project: Path, output: Path) -> str:
     )
     shared_v = (
         BOARD / "shared-rtl/fes_pcxt_firmware.v",
-        common_root / "rtl/fes_video_part_direct.v",
+        BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
+        BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
     )
     slot_v = (
-        SHELL_RTL / "pcxt_pr_video_dpram.v",
         SHELL_RTL / "pcxt_pr_window_memory.v",
+        SHELL_RTL / "fes_pr_window_capture_arbiter.v",
         SHELL_RTL / "persona_pcxt_wrapper.v",
     )
     for rel in (
@@ -157,15 +158,20 @@ def stage_sources(project: Path, output: Path) -> str:
         *pr_shared_sv,
         *shared_v,
         *slot_v,
-        SHELL_RTL / "persona_pcxt_b2.sdc",
         *(common_root / p for p in common_sv),
         *(pcxt_root / p for p in machine_sv),
     ):
         shutil.copyfile(rel, dst / rel.name)
 
+    pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_root / "rtl/fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_pcxt',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
         *(Path(p).name for p in common_sv),
@@ -173,9 +179,8 @@ def stage_sources(project: Path, output: Path) -> str:
         *(p.name for p in pr_shared_sv),
     ):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_pcxt/{sv}')
-    for v in (*shared_v, *slot_v):
+    for v in (*shared_v, dst / "fes_hps_ddr_guard.v", *slot_v):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pcxt/{v.name}')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_pcxt/persona_pcxt_b2.sdc')
     qsf_lines.append('set_instance_assignment -name MAX_FANOUT 256 -to slot_inst|machine_reset')
     qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to slot_inst|machine|cpu|cpu|u_biu_core')
     return "\n".join(qsf_lines) + "\n"

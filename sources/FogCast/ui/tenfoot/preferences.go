@@ -59,8 +59,11 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.pinnedRooms = normalizePinnedRooms(prefs.PinnedRooms)
 	status := a.status
 	a.setReducedMotionLocked(prefs.ReducedMotion, false)
+	a.setMenuSoundsLocked(prefs.MenuSounds, false)
 	a.status = status
 	a.setSurroundLocked(prefs.Surround == nil || *prefs.Surround, false)
+	a.pcMidiSynthExplicit = prefs.PcMidiSynth != nil
+	a.setPcMidiSynthLocked(prefs.PcMidiSynth == nil || *prefs.PcMidiSynth, false)
 	a.setDisplayResolutionLocked(prefs.DisplayResolution, false)
 	a.setDisplayRefreshLocked(prefs.DisplayRefresh, false)
 	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)

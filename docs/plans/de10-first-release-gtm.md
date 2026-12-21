@@ -10,13 +10,13 @@ Describe FES as a focused DE10-Nano FPGA platform with independently installed c
 
 ## Public release and support
 
-Keep developer build procedures in [getting started](../getting-started.md), [bootable media](../bootable-media.md) and [development](../development.md). The public quickstart and release page should cover the supported board, image and checksum, flashing, first boot, tested controllers, games folders, core installation, firmware and media, updates, recovery and known limitations ([#1356](https://github.com/DeanoC/fes/issues/1356)). Publish the actual supported and experimental scope and a support location alongside the release.
+Keep developer build procedures in [getting started](../getting-started.md), [bootable media](../bootable-media.md) and [development](../development.md). The public quickstart and release page should cover the supported board, image and checksum, flashing, first boot, tested controllers, games folders, core installation, firmware and media, updates, recovery and known limitations (archive DeanoC/fes#1356). Publish the actual supported and experimental scope and a support location alongside the release.
 
 A small beta and announcements to relevant FPGA and retro-computing communities are options, not a committed schedule. Ask testers for reproducible reports identifying the image, bundle and core package; do not ask them to share private firmware, game files or credentials.
 
 ### Release checklist
 
-The release-candidate acceptance issue is [#1355](https://github.com/DeanoC/fes/issues/1355). Freeze the artifacts and check the promised user paths before making release claims:
+The release-candidate acceptance issue is archive DeanoC/fes#1355. Freeze the artifacts and check the promised user paths before making release claims:
 
 - Identify the promoted systems and their package variants, required firmware and media, supported features and actual toolchain labels. Keep experimental systems and utilities distinct.
 - Build the named image and kit-software bundle from reviewed source; retain checksums, reproducibility and verification receipts, package IDs and firmware licence and provenance information. The default image supplies MENU and idle firmware; playable cores are installed separately.

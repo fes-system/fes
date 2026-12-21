@@ -11,7 +11,7 @@ for the opt-in Linux-free DE25-Nano stack (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`).
   [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 - Historical hardware run records live under `docs/validation/*de25*`. Open
   whole-system qualification is tracked in
-  [Issue #1867](https://github.com/DeanoC/fes/issues/1867).
+  Issue #1867 (archive DeanoC/fes#1867).
 
 ## Host build pipeline
 
@@ -22,7 +22,7 @@ receipt before an SD or QSPI image is emitted:
 flowchart LR
   Export["Sealed core + menu\nexports (CORESEL.JSN)"]
   Stage["cmd/stage-installer\n(MENU.*, PREFS.JSON)"]
-  SDK["tamago/run.py fpgaload\n(EL1 TamaGo ELF)"]
+  SDK["tamago/run.py fpgaload\n(EL1 FesOS ELF)"]
   Entry["entry/build.py\n(EL2->EL1 gzip stub)"]
   BL31["firmware/build_terasic.py\n(EL3 BL31 + cold profile)"]
   UBoot["build_terasic_uboot.py\n(SPL + U-Boot fesboot FIT)"]
@@ -108,7 +108,7 @@ linking per-core admission records into BL31:
 - **BL31** admits fresh owned configuration publications for the fixed shell
   role while retaining full source, digest, range, bridge, and retirement
   checks.
-- **TamaGo** binds the retained FAT package, FPGA payload, and firmware receipt
+- **FesOS** binds the retained FAT package, FPGA payload, and firmware receipt
   to the boot's shell maps; upload size comes from the package manifest, and
   launch checks the compiled driver inventory against the package's profile,
   ABI, and required interfaces (assumes a trusted local package producer).

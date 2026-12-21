@@ -1,6 +1,6 @@
 # 0011. MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell
 
-- **Status:** Accepted
+- **Status:** Accepted; pins and per-port tables move to the distribution repository by [ADR 0015](0015-fes-is-a-leaf-distribution-repository.md)
 - **Date:** 2026-12-11
 - **Links:** [ADR 0006](0006-platform-monorepo-and-satellite-repositories.md), [ADR 0007](0007-core-release-is-a-signed-catalog-entry.md), [ADR 0008](0008-core-type-abi-lock.md), [ADR 0009](0009-release-channels-and-cadence.md), [Core catalog design](../design/core-catalog-and-game-ui.md), [Nightly qualification](../nightly-qualification.md), plan doc "Plan: scaling to many cores and MiSTer ports" (2026-12-11)
 

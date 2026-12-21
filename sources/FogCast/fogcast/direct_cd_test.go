@@ -1,0 +1,87 @@
+package fogcast
+
+import (
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+type directCDPackages struct{ list []corepackage.Inspection }
+
+func (p directCDPackages) Import(context.Context, int64, io.Reader) (corepackage.Inspection, bool, error) {
+	return corepackage.Inspection{}, false, errors.New("unused")
+}
+func (p directCDPackages) List(context.Context) ([]corepackage.Inspection, error) { return p.list, nil }
+func (p directCDPackages) Inspect(context.Context, string) (corepackage.Inspection, error) {
+	return corepackage.Inspection{}, errors.New("unused")
+}
+func (p directCDPackages) Read(context.Context, string) (corepackage.Inspection, []byte, error) {
+	return corepackage.Inspection{}, nil, errors.New("unused")
+}
+
+func misterShellPort(id, core string, files bool) corepackage.Inspection {
+	d := corepackage.Descriptor{Format: 2, Core: corepackage.Core{ID: core},
+		Target: corepackage.Target{ProgrammingProfile: protocol.MisterShellProfile},
+		ABI:    corepackage.Contract{ID: "fes.mister-shell", Major: 1, Minor: 4}}
+	if files {
+		d.Interfaces = []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true},
+			{ID: "fes.media.blob-stream", Major: 1, Required: true}}
+	}
+	return corepackage.Inspection{PackageID: id, Descriptor: d}
+}
+
+func TestAPsxDiscLaunchesOnTheMisterShellPsxPort(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	game := catalog.Game{ID: "psx-disc", Title: "Disc", System: protocol.PsxPlatform, RelativePath: "Disc/Disc.cue",
+		Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true}
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{
+		misterShellPort("snes", "mister.snes", true),
+		misterShellPort("menu-only", protocol.MisterPsxCore, false),
+		misterShellPort("psx", protocol.MisterPsxCore, true),
+	}}
+
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeBadRequest || s.PlatformLaunchable(protocol.PsxPlatform) {
+		t.Fatalf("a PSX disc launched without psx_bios: %v", err)
+	}
+	s.psxBIOS = "/firmware/psx.bin"
+	if !s.PlatformLaunchable(protocol.PsxPlatform) {
+		t.Fatal("PSX discs are not launchable with psx_bios")
+	}
+	entry, err := s.directCDEntry(ctx, game)
+	if err != nil || entry.PackageID != "psx" || entry.CoreID != protocol.MisterPsxCore || entry.GameID != game.ID {
+		t.Fatalf("entry = %+v, %v", entry, err)
+	}
+	chd := game
+	chd.RelativePath = "Disc.chd"
+	if _, err := s.directCDEntry(ctx, chd); err != nil {
+		t.Fatalf("CHD disc: %v", err)
+	}
+	iso := game
+	iso.RelativePath = "Disc.iso"
+	if _, err := s.directCDEntry(ctx, iso); apiCode(err) != protocol.CodeROMNotFound {
+		t.Fatalf("an ISO launched as a PSX disc: %v", err)
+	}
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{misterShellPort("psx", protocol.MisterPsxCore, true),
+		misterShellPort("psx-2", protocol.MisterPsxCore, true)}}
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeUnsupportedOperation {
+		t.Fatalf("two PSX packages: %v", err)
+	}
+	s.corePackages = directCDPackages{}
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeUnsupportedOperation {
+		t.Fatalf("no PSX package: %v", err)
+	}
+}

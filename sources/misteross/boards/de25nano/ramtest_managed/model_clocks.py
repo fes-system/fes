@@ -27,6 +27,16 @@ For each model:
 - parent_sha256: the reviewed digest of the Qsys peripheral-subsystem parent
   the model generates. The shared FIFO reset derivation checks it.
 
+A sweep model ("sweep" present) measures the read window on the kit instead
+of sampling at one fixed point (sweep_control.v): its capture clock starts in
+phase with the machine clock (capture_ps 0, no read_sample_ps) and moves at
+run time through the PLL's HVIO reconfiguration bus, which its IP enables
+(gui_en_hvio_reconf) and the board top wires to the tester (pll_outputs). Its
+"sweep" holds phase_steps, the phase steps per clock (8 per VCO period: 8 x
+the capture output's C counter), and clock_min and clock_max, the whole clocks
+after a READ that the sample may start in. parent_sha256 is None until the
+model's parent is generated and reviewed; the board flow refuses such a model.
+
 ramtest_managed/build.py, scanout/audio_reference.py and
 scripts/sim_fes_sdram.py read this file, which is in the RAM tester's source
 closure only. It holds data alone, so each can load it by path.
@@ -39,6 +49,20 @@ PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 # The generated Qsys parent, reviewed at R52 (docs/validation/2026-12-03-fes-sdram-s3b/parent-r52.diff):
 # Stage A's parent with the SDRAM conduit's cap_clk input added. No model's clock names a module in it.
 PARENT_SHA256 = "ef1886576985f104450e36691e2616c441761fe3bea01489f7423ba760fa62ab"
+
+# A sweep model's capture clock comes from a second instance of its PLL
+# (machine/board.py, fes_capture_pll), which also takes the HVIO
+# reconfiguration bus: the machine PLL leaves output 2 open and its bus idle.
+SWEEP_PLL_OUTPUTS = (".outclk_2(), .core_avl_clk(machine_clk), .core_avl_address(9'd0), .core_avl_read(1'b0),"
+                     " .core_avl_readdata(), .core_avl_write(1'b0), .core_avl_writedata(8'd0),")
+
+
+def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):
+    return {"hz": hz, "mhz": mhz, "clk_ps": clk_ps, "cas": cas, "capture_ps": 0,
+            "sweep": {"phase_steps": phase_steps, "clock_min": cas, "clock_max": cas + 2},
+            "audio_mhz": audio_mhz, "pll_ip": f"machine_pll_{pll}.ip", "pll_ip_sha256": pll_sha256,
+            "pll_outputs": SWEEP_PLL_OUTPUTS, "parent_sha256": None}
+
 
 MODEL_CLOCKS = {
     # R52, the shipped tester.
@@ -69,4 +93,12 @@ MODEL_CLOCKS = {
                    "pll_ip": "machine_pll_sdram133c3.ip",
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
+    # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6): 100 MHz at
+    # CAS 2 and 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
+    # 30; the two models share one IP. Faster sweeps cannot hold the capture
+    # clock's half-clock handoff across the two PLLs' clock trees.
+    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
+                              "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
+    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
+                              "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
 }

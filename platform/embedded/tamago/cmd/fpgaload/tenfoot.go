@@ -126,7 +126,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if flushErr := programWritableVol.Flush(); flushErr != nil {
 				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
 			} else {
-				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
@@ -486,6 +486,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
+	if firmwarePRSession != nil {
+		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
+	}
 	if paired && expectedTenfootUARTOnly != "1" {
 		if len(startup.Themes) > 0 {
 			app.SetInstalledThemes(startup.Themes)
@@ -573,12 +576,16 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			activeHub.Close()
 		}
 	}()
-	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil) {
-		cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
-		if err != nil {
-			panic(err)
+	hasPhysicalUSB := programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil
+	headlessMultiFallback := expectedUSBInput == "multi" && programBusHost == nil
+	if expectedUSBControl != "" && expectedTenfootUARTOnly != "1" && (hasPhysicalUSB || headlessMultiFallback) {
+		if hasPhysicalUSB {
+			cleanupUSBIRQ, err := enableProgramUSBIRQ(activeGIC)
+			if err != nil {
+				panic(err)
+			}
+			defer cleanupUSBIRQ()
 		}
-		defer cleanupUSBIRQ()
 		switch expectedUSBInput {
 		case "gamepad":
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
@@ -586,52 +593,56 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
 			platform, err = nativefabric.NewProgramGamepadPlatform(serialPlatform, nativeProgramBackend, &sharedProgramGamepad{programGamepadSource, &sharedInputMetrics}, programGamepadDescriptor, input.GamepadButtons{Confirm: 1, Back: 2}, keys)
 		case "multi":
-			bonds := l2cap.NewBondStore()
-			fw := programBTFirmwareLoader{store: store}
-			if store != nil {
-				loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				raw, bondErr := store.ReadBTBonds(loadCtx)
-				loadCancel()
-				if bondErr == nil {
-					if unmarshalErr := bonds.UnmarshalJSON(raw); unmarshalErr != nil {
-						fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", unmarshalErr)
+			var base nativefabric.ProgramMultiSource
+			if programBusHost != nil {
+				bonds := l2cap.NewBondStore()
+				fw := programBTFirmwareLoader{store: store}
+				if store != nil {
+					loadCtx, loadCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					raw, bondErr := store.ReadBTBonds(loadCtx)
+					loadCancel()
+					if bondErr == nil {
+						if unmarshalErr := bonds.UnmarshalJSON(raw); unmarshalErr != nil {
+							fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", unmarshalErr)
+						}
+					} else if !errors.Is(bondErr, fs.ErrNotExist) {
+						fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", bondErr)
 					}
-				} else if !errors.Is(bondErr, fs.ErrNotExist) {
-					fmt.Printf("FES_NATIVE_BT_BONDS WARN action=load err=%v\n", bondErr)
+					fw.preload("rtl8761bu_fw.bin", "rtl8761bu_config.bin")
 				}
-				fw.preload("rtl8761bu_fw.bin", "rtl8761bu_config.bin")
-			}
-			// Like preferences, bonds stay in RAM without the writable storage
-			// plan: the read-only FAT refuses every write, so a writer would
-			// only retry and report ErrReadOnly for the rest of the session.
-			var persistBonds func(context.Context, []byte) error
-			if store != nil && programWritableStorageSelected {
-				persistBonds = func(pctx context.Context, raw []byte) error {
-					writeCtx, writeCancel := context.WithTimeout(pctx, 5*time.Second)
-					defer writeCancel()
-					return store.WriteBTBonds(writeCtx, raw)
+				// Like preferences, bonds stay in RAM without the writable storage
+				// plan: the read-only FAT refuses every write, so a writer would
+				// only retry and report ErrReadOnly for the rest of the session.
+				var persistBonds func(context.Context, []byte) error
+				if store != nil && programWritableStorageSelected {
+					persistBonds = func(pctx context.Context, raw []byte) error {
+						writeCtx, writeCancel := context.WithTimeout(pctx, 5*time.Second)
+						defer writeCancel()
+						return store.WriteBTBonds(writeCtx, raw)
+					}
 				}
+				hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
+					Bonds:        bonds,
+					Firmware:     fw,
+					PersistBonds: persistBonds,
+					OnDeviceEvent: func(ev usbhub.DeviceEvent) {
+						fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
+					},
+					OnBluetoothTrace: func(msg string) {
+						fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
+					},
+				})
+				if hubErr != nil {
+					panic(hubErr)
+				}
+				activeHub = hub
+				shellRuntime.setHub(hub)
+				sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
+				base = sharedMulti
 			}
-			hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
-				Bonds:        bonds,
-				Firmware:     fw,
-				PersistBonds: persistBonds,
-				OnDeviceEvent: func(ev usbhub.DeviceEvent) {
-					fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
-				},
-				OnBluetoothTrace: func(msg string) {
-					fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
-				},
-			})
-			if hubErr != nil {
-				panic(hubErr)
-			}
-			activeHub = hub
-			shellRuntime.setHub(hub)
 			keys := nativefabric.ProgramGamepadKeys{Up: 0x52, Down: 0x51, Left: 0x50, Right: 0x4f}
 			keys.Buttons[0], keys.Buttons[1] = 0x16, 0x2c
-			sharedMulti = &sharedProgramMulti{hub: hub, metrics: &sharedInputMetrics, diag: &sharedInputDiagnostics}
-			virtMulti := nativefabric.NewVirtualMultiSource(sharedMulti)
+			virtMulti := nativefabric.NewVirtualMultiSource(base)
 			devInputProxy.set(virtMulti)
 			remoteBootID := programCardBootID
 			if remoteBootID == "" {
@@ -669,7 +680,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if err != nil {
 			panic(err)
 		}
-		inputMode = "uart+shared-usb-" + expectedUSBInput
+		if headlessMultiFallback {
+			inputMode = "uart+virtual-multi"
+		} else {
+			inputMode = "uart+shared-usb-" + expectedUSBInput
+		}
 		sharedInputDiagnostics.setMode(inputMode)
 		if sharedMulti != nil {
 			sharedMulti.syncDiagnostics()
@@ -958,4 +973,15 @@ func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObserva
 	_, err = fmt.Printf("FES_NATIVE_MENU_STATE %s\n", raw)
 	e.lastEmit = time.Now()
 	return err
+}
+
+type prShellMenuAudioPlayer struct {
+	session *prshell.Session
+}
+
+func (p prShellMenuAudioPlayer) PlayMenuSound(_ tenfoot.MenuSoundKind, pcm48kStereo []int16) {
+	if p.session == nil {
+		return
+	}
+	p.session.PlayMenuAudioPCM(pcm48kStereo)
 }

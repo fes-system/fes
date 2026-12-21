@@ -137,3 +137,40 @@ func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 		})
 	}
 }
+
+func TestPsxCHDTakesRawModeTwo(t *testing.T) {
+	root := t.TempDir()
+	bios := filepath.Join(root, "scph.bin")
+	if err := os.WriteFile(bios, bytes.Repeat([]byte{9}, 512<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	copyFixtureCHD(t, root, "mixed.chd", "mixed_cdzl.chd")
+	disc, err := OpenPsxCD(t.Context(), root, "mixed.chd", bios)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disc.Close()
+	body, err := io.ReadAll(disc)
+	sum := sha256.Sum256(body)
+	if err != nil || int64(len(body)) != disc.Size || hex.EncodeToString(sum[:]) != disc.Digest {
+		t.Fatalf("disc size/digest mismatch: %v", err)
+	}
+	if string(body[:8]) != "FESPSX1\x00" {
+		t.Fatal("wrong raw disc signature")
+	}
+	// The fixture's Mode 1 and raw Mode 2 tracks are both data tracks.
+	tracks := binary.LittleEndian.Uint32(body[8:])
+	data := 0
+	for i := uint32(0); i < tracks; i++ {
+		if binary.LittleEndian.Uint32(body[16+12*i+8:]) == 1 {
+			data++
+		}
+	}
+	if data < 2 {
+		t.Fatalf("expected the fixture's Mode 1 and raw Mode 2 data tracks, got %d of %d", data, tracks)
+	}
+	sectors := int64(binary.LittleEndian.Uint32(body[12:]))
+	if int64(len(body)) != 16+12*int64(tracks)+512<<10+sectors*pceSectorBytes {
+		t.Fatal("raw sectors do not follow the TOC and BIOS")
+	}
+}

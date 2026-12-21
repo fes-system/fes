@@ -3780,6 +3780,34 @@ int main(int argc, char** argv)
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(!shell.poisoned && !shell.active);
 	}
+	{
+		// Unified CaptureFrame: idle MENU supports auto/display, rejects raw;
+		// non-capture running core is rejected cleanly.
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::CapturedFrame out;
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).code == ErrorCode::unsupported_target);
+		f.hardware.menu_status.available = true;
+		f.hardware.menu_status.displayed_sequence = 5;
+		f.hardware.menu_status.geometry = {1280, 720, 5120, 3686400, 4194304};
+		f.hardware.capture_menu_frame = [](mister::CapturedFrame* dst) -> mister::Error {
+			dst->source = "menu";
+			dst->capture_format = "bgrx8888";
+			dst->width = 2;
+			dst->height = 1;
+			dst->stride = 6;
+			dst->sequence = 5;
+			dst->rgb24.assign("\x11\x22\x33\x44\x55\x66", 6);
+			return {};
+		};
+		assert(f.runtime.ConfigureMenuPackage("/tmp/menu", std::string(64, 'a')).ok());
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::raw, &out).code == ErrorCode::unsupported_target);
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).ok());
+		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5);
+		assert(out.rgb24 == std::string("\x11\x22\x33\x44\x55\x66", 6));
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::display, &out).ok());
+		assert(out.source == "menu");
+	}
 	puts("runtime_test: all groups passed");
 	return 0;
 }

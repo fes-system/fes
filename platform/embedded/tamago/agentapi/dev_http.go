@@ -59,6 +59,18 @@ type CpuHdmiController interface {
 	CpuHdmi(ctx context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError)
 }
 
+// PartsDevelopmentController serves /v1/development/core/parts and
+// /v1/development/core/parts/inspect.
+type PartsDevelopmentController interface {
+	LoadPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError)
+	InspectPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.PartsInspection, *protocol.APIError)
+}
+
+// LibraryPartsController serves /v1/library/core/parts.
+type LibraryPartsController interface {
+	LoadLibraryPartsCore(ctx context.Context, size int64, r io.Reader, packageID string) (protocol.Status, *protocol.APIError)
+}
+
 var devPackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type devHandler struct {
@@ -102,6 +114,7 @@ func newDevMux(
 	}
 	if dev != nil {
 		mux.Handle("POST /v1/development/core/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCore)))
+		mux.Handle("POST /v1/development/core/parts/inspect", h.authenticate(http.HandlerFunc(h.handleInspectPartsCore)))
 		mux.Handle("POST /v1/library/core/data/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCoreData)))
 		mux.Handle("POST /v1/library/media/record", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecord)))
 		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
@@ -109,7 +122,9 @@ func newDevMux(
 		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
+			mux.Handle("POST /v1/development/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadPartsCore)))
 			mux.Handle("POST /v1/library/core/load", h.authenticate(http.HandlerFunc(h.handleLoadLibraryCore)))
+			mux.Handle("POST /v1/library/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadLibraryPartsCore)))
 			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
 			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
 			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
@@ -211,6 +226,70 @@ func (h *devHandler) handleLoadLibraryCore(w http.ResponseWriter, r *http.Reques
 	} else {
 		status, apiErr = h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
 	}
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *devHandler) handleInspectPartsCore(w http.ResponseWriter, r *http.Request) {
+	extendDevDeadlines(w, devUploadDeadline)
+	parts, ok := h.dev.(PartsDevelopmentController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
+		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(r.Header.Values(protocol.CorePackageIDHeader)) != 0 {
+		writeProtocolBadRequest(w, "developer parts require a bounded archive and no library context")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
+	inspection, apiErr := parts.InspectPartsCore(r.Context(), r.ContentLength, r.Body)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, inspection)
+}
+
+func (h *devHandler) handleLoadPartsCore(w http.ResponseWriter, r *http.Request) {
+	extendDevDeadlines(w, devUploadDeadline)
+	parts, ok := h.dev.(PartsDevelopmentController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
+		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(r.Header.Values(protocol.CorePackageIDHeader)) != 0 {
+		writeProtocolBadRequest(w, "developer parts require a bounded archive and no library context")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
+	status, apiErr := parts.LoadPartsCore(r.Context(), r.ContentLength, r.Body)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *devHandler) handleLoadLibraryPartsCore(w http.ResponseWriter, r *http.Request) {
+	extendDevDeadlines(w, devUploadDeadline)
+	parts, ok := h.dev.(LibraryPartsController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	ids := r.Header.Values(protocol.CorePackageIDHeader)
+	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
+		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(ids) != 1 || !devPackageIDRE.MatchString(ids[0]) {
+		writeProtocolBadRequest(w, "library parts require an exact package identity and bounded archive")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
+	status, apiErr := parts.LoadLibraryPartsCore(r.Context(), r.ContentLength, r.Body, ids[0])
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

@@ -259,6 +259,7 @@ RULES = [
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v', 'overlay', 'core:ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v', 'overlay', 'core:de25-ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_sweep.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),
@@ -346,7 +347,8 @@ def classify_path(path):
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
     if (local is None
-            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+                 or re.match(r'sources/misteross/boards/de25nano/[^/]+/hdmi_pr_persona/', path))
             and not path.endswith('.md')):
         local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:

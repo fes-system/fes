@@ -217,6 +217,14 @@ struct Pc386CdImage {
     std::uint64_t size = 0;
 };
 
+// Optional MPU-401 General MIDI synthesizer settings for a pc386 launch.
+// When enabled and soundfont_path is empty, the runtime auto-discovers a .sf2
+// in /media/fat/fogcast/soundfonts (or $MISTER_RUNTIME_SOUNDFONT_DIR).
+struct Pc386MidiConfig {
+    bool enabled = true;
+    std::string soundfont_path;
+};
+
 // One removable-media unit of an active fes.computer generation. Limits and
 // state come from the unit's live MediaInfo, not from its declaration.
 struct MediaUnitCapability {
@@ -637,6 +645,20 @@ public:
 	virtual void ReportHardwareFault(HardwareFault fault) = 0;
 };
 
+enum class FrameCaptureSource { auto_select, raw, display };
+
+// Single raw, display, or idle MENU frame copied out as packed RGB24.
+struct CapturedFrame {
+	Error error;
+	std::string source;         // "raw", "display", or "menu"
+	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", or "bgrx8888"
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
+	std::uint32_t sequence = 0;
+	std::string rgb24;          // width * height * 3 bytes
+};
+
 // Single guest field copied by the running disc worker. Never a live mapping.
 struct DreamcastFrame {
     Error error;
@@ -712,6 +734,11 @@ public:
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
+ }
+ // Copies the currently displayed idle DE25 MENU slot into packed RGB24.
+ virtual Error CaptureMenuFrame(CapturedFrame* result) {
+  (void)result;
+  return {ErrorCode::unsupported_target,"idle MENU frame capture unavailable","capture"};
  }
  // The slot scanout is not showing, which the next frame is drawn into.
  virtual Error MenuBackSlot(std::uint8_t*) const {
@@ -790,6 +817,9 @@ public:
 	// Optional pc386 ATAPI CD-ROM launch disc (unit 3), attached while held.
 	virtual Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&)
 	{ return {ErrorCode::unsupported_interface, "pc386 ATAPI CD-ROM unavailable", "admission"}; }
+	// Optional pc386 MPU-401 General MIDI synth configuration.
+	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
@@ -1045,6 +1075,7 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
+    Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
@@ -1056,7 +1087,8 @@ public:
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const InitialComputerMedia* initial_media = nullptr,
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
-		const Pc386CdImage* cd_image = nullptr);
+		const Pc386CdImage* cd_image = nullptr,
+		const Pc386MidiConfig* midi = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);

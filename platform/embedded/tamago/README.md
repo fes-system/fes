@@ -1,7 +1,8 @@
 # Native Go embedded base (`tamago/`)
 
 This module (`github.com/fes-system/fes/platform/embedded/tamago`) contains the
-bare-metal AArch64 TamaGo runtime, board BSPs (`qemuvirt` and `de25nano`),
+bare-metal AArch64 FesOS sources (FesOS is built on the TamaGo
+framework), board BSPs (`qemuvirt` and `de25nano`),
 device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 
 - **System architecture, boot chain & delegation diagrams:**
@@ -14,7 +15,7 @@ Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 
 ## Toolchain setup
 
-TamaGo and its modified Go compiler are pinned to **1.26.5** in
+The TamaGo framework and its modified Go compiler are pinned to **1.26.5** in
 [toolchain.lock.toml](toolchain.lock.toml) (stock Go cannot build
 `GOOS=tamago`). Extract the verified archive under
 `out/embedded-base-tools/tamago`, download modules, and build the host fixture:

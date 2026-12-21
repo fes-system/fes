@@ -4,7 +4,7 @@
 control (`SYSTEM_OFF`, `SYSTEM_RESET`, `SYSTEM_RESET2`, `PSCI_VERSION`,
 `PSCI_FEATURES`, `PSCI_AFFINITY_INFO`), `SMCCC_VERSION` / `Client.Probe()`
 capability discovery (`Capabilities`), and ARM SMCCC TRNG (DEN0098 v1.0) /
-ARMv8.5-RNG (`RNDR`) hardware entropy support for bare-metal TamaGo on DE25-Nano
+ARMv8.5-RNG (`RNDR`) hardware entropy support for bare-metal FesOS on DE25-Nano
 and QEMU `virt`.
 
 ## Conduits

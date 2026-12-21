@@ -31,6 +31,7 @@ TAMAGO_CI_ROOTS = (
     'sources/libmister-runtime/include',
     'sources/libmister-runtime/src/native',
     'sources/libmister-runtime/third_party/toml11',
+    'sources/libmister-runtime/third_party/tinysoundfont',
 )
 TAMAGO_CI_INPUTS = frozenset({
     'platform/embedded/experiment.py',
@@ -604,7 +605,7 @@ SHARED_RTL = {
     'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
     'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('pcxt', 'pc286'),
-    'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_output.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
@@ -695,6 +696,9 @@ def fpga_cores(path):
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
+        if len(parts) >= 4 and parts[3] == 'hdmi_pr_persona':
+            # A family's HDMI+PR persona (ADR 0013); the shell producer suites stage it.
+            return (parts[2], 'zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'spectrum':
             # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
@@ -790,7 +794,9 @@ def fpga_cores(path):
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'generated/exchanges.json',
+                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
+                'sim/menu_audio_i2s_top.v', 'sim/menu_audio_i2s_tb.cpp',
+                'rtl/fes_menu_audio_fifo.v', 'generated/exchanges.json',
                 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
@@ -815,6 +821,8 @@ def fpga_cores(path):
             name = '/'.join(parts[2:])
             if name == 'rtl/sdram/fes_sdram_de25_avalon.v':
                 return ('sdram', 'de25-ramtest'), 'shared SDRAM Avalon adapter and its DE25 RAM tester'
+            if name == 'rtl/sdram/fes_sdram_de25_sweep.v':
+                return ('sdram', 'de25-ramtest'), 'swept-capture DE25 PHY, its bench and the DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25.v':
                 return ('sdram', 'de25-ramtest', 'sh4'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
             if name == 'rtl/sdram/fes_sdram.v':
@@ -824,8 +832,8 @@ def fpga_cores(path):
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
-            if name in ('rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
-                        'rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_measure.v'):
+            if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
+                        'rtl/clock/fes_clock_measure.v'):
                 return ('clock', 'de25-clktest'), 'shared fractional-clock synthesis RTL, its bench and DE25 clock test'
             return ('clock',), 'shared fractional-clock synthesis unit bench'
         if parts[1:4] in (('fes-common', 'vendor', 'kf8253'), ('fes-common', 'vendor', 'kf8259')):
@@ -937,7 +945,8 @@ def fpga_cores(path):
 # bench, not every machine that includes the unit.
 COMMON = 'cores/fes-common/'
 BENCH_INPUTS = {
-    'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v'}),
+    'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v',
+                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',

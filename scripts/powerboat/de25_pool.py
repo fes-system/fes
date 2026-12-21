@@ -141,7 +141,7 @@ def _build_board(serial: str, status_dir: Path,
         "short": short,
         "serial": serial,
         "capture_capable": _capture_capable_for(serial, short, kit_id),
-        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "capabilities": frozenset({"serial", "ssh", "network_video"}),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
         "status": status_dir / f"de25-{serial}-STATUS.md",
         "locks": (
             status_dir / f"de25-{serial}-STATUS.lock",
@@ -349,20 +349,42 @@ def board_capabilities(name: str, switch: str | None = None,
     return frozenset(caps)
 
 
-def eligible_boards(needs_video: bool | None = None, switch: str | None = None,
+def _normalize_video_need(needs_video: bool | str | None) -> str:
+    """Normalize a job's video requirement into 'hdmi', 'network', or 'none'."""
+    if needs_video is None or needs_video is True:
+        return "hdmi"
+    if needs_video is False:
+        return "none"
+    if isinstance(needs_video, str):
+        val = needs_video.strip().lower()
+        if val in ("yes", "hdmi"):
+            return "hdmi"
+        if val == "network":
+            return "network"
+        if val in ("no", "none"):
+            return "none"
+    raise ValueError(f"invalid needs_video value: {needs_video!r}")
+
+
+def eligible_boards(needs_video: bool | str | None = None, switch: str | None = None,
                     boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
-    """Return board order for a job; unspecified needs are video jobs."""
-    video = True if needs_video is None else bool(needs_video)
+    """Return board order for a job; unspecified needs require physical HDMI capture."""
+    mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
     sw = switch or hdmi_switch(active)
-    needed = {"serial", "ssh"} | ({"hdmi_capture"} if video else set())
+    if mode == "hdmi":
+        needed = {"serial", "ssh", "hdmi_capture"}
+    elif mode == "network":
+        needed = {"serial", "ssh", "network_video"}
+    else:
+        needed = {"serial", "ssh"}
     names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
-    if not video:  # keep the capture kit free for video jobs
+    if mode != "hdmi":  # keep the HDMI capture kit free for scanout/HDMI-audio jobs
         names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
     return tuple(names)
 
 
-def choose_board(needs_video: bool | None = None,
+def choose_board(needs_video: bool | str | None = None,
                  available: Iterable[str] | None = None,
                  switch: str | None = None,
                  boards: Mapping[str, dict] | None = None) -> str | None:
@@ -372,15 +394,15 @@ def choose_board(needs_video: bool | None = None,
     return next((name for name in eligible_boards(needs_video, switch, boards=active) if name in free), None)
 
 
-def refusal(needs_video: bool | None, available: Iterable[str],
+def refusal(needs_video: bool | str | None, available: Iterable[str],
             switch: str | None = None,
             boards: Mapping[str, dict] | None = None) -> str:
     """Why a video job gets no board although another DE25 kit is free ('' if none)."""
-    video = True if needs_video is None else bool(needs_video)
+    mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
     sw = switch or hdmi_switch(active)
     free = set(available)
-    if not video or choose_board(needs_video, free, sw, boards=active) is not None:
+    if mode != "hdmi" or choose_board(needs_video, free, sw, boards=active) is not None:
         return ""
     others = [n for n in active if n in free and n != sw]
     for n in sorted(free):
@@ -541,6 +563,11 @@ def check() -> dict:
         "video_never_uses_third_kit_while_switch_on_j8g": choose_board(True, (cbl, new), j8g, boards=synthetic) is None,
         "nonvideo_kit_third_allowed": _ticket_candidates(False, "NEW", j8g, boards=synthetic) == (new,),
         "third_kit_switch_video_picks_third": choose_board(True, three, new, boards=synthetic) == new,
+        "network_video_prefers_non_capture_kit": choose_board("network", both, j8g, boards=two_only) == cbl,
+        "network_video_uses_j8g_when_cbl_busy": choose_board("network", (j8g,), j8g, boards=two_only) == j8g,
+        "network_video_kit_cbl_allowed": _ticket_candidates("network", "CBL", j8g, boards=two_only) == (cbl,),
+        "network_video_no_refusal_when_only_cbl_free": refusal("network", (cbl,), j8g, boards=two_only) == "",
+        "hdmi_alias_requires_capture": choose_board("hdmi", (cbl,), j8g, boards=two_only) is None,
     }
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -1443,7 +1470,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
             return 4
         target_short = _short_for(matched[0], active)
         detail = ""
-        if (needs_video is None or needs_video) and matched[0] != sw:
+        if _normalize_video_need(needs_video) == "hdmi" and matched[0] != sw:
             if is_capture_capable(matched[0], active):
                 detail = (
                     f" (HDMI capture is on {sw_short}; Deano must flip the shared switch to {target_short} "
@@ -1530,11 +1557,13 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
         pre_run_dir, pre_err = _resolve_job_run_dirs(command)
         pre_existing = {"verdict": True, "state": True} if pre_err else _snapshot_run_dir(pre_run_dir)
         env = os.environ.copy()
+        mode = _normalize_video_need(needs_video)
         env.update({
             "DE25_KIT_ID": board["kit_id"],
             "DE25_SERIAL": board["serial"],
             "DE25_CAPABILITIES": ",".join(sorted(board_capabilities(name))),
             "DE25_RESTORE_BASELINE": board["restore_baseline"],
+            "DE25_VIDEO_MODE": mode,
             "DE25_POOL_HELD": "1",
             "DE25_CLAIM_TOKEN": claim_token,
         })
@@ -1585,8 +1614,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="run capability routing checks")
     parser.add_argument("--queue", action="store_true", help="inspect live FIFO queue waiters (read-only)")
-    parser.add_argument("--needs-video", choices=("yes", "no"), default=None,
-                        help="job requirement; omitted means video")
+    parser.add_argument("--needs-video", choices=("yes", "no", "network", "hdmi"), default=None,
+                        help="job requirement; omitted or yes/hdmi requires physical HDMI capture, network allows any DE25 kit")
     parser.add_argument("--kit", default=None,
                         help="optional: restrict --run to one DE25 kit (short name, serial, or kit id); a video job on a non-capture kit is refused")
     parser.add_argument("--wait", action="store_true",
@@ -1605,7 +1634,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.queue:
         print(json.dumps(queue_status(), indent=2, sort_keys=True))
         return 0
-    need = None if args.needs_video is None else args.needs_video == "yes"
+    if args.needs_video is None:
+        need: bool | str | None = None
+    elif args.needs_video == "yes":
+        need = True
+    elif args.needs_video == "no":
+        need = False
+    else:
+        need = args.needs_video
     if run_cmd is not None:
         return run_job(
             need, run_cmd, args.kit,
