@@ -458,13 +458,6 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		drawTintedLabel(dev, labels, used, "session-notice", x+16, y+(h-gfx.TextHeight(20))/2, w-32, 20, loungeOnAccent, line)
 		return
 	}
-	if roomHasWorkbenchFooter(snap.Room.ID) {
-		x, y := snap.Room.OffsetX, snap.Room.OffsetY+snap.Room.Height
-		fillRect(dev, float32(x), float32(y), float32(snap.Room.Width), hardwareRoomFooterHeight, 37, 48, 45, 255)
-		drawLabel(dev, labels, used, "hardware-status", x+16, y+6, snap.Room.Width-32, 18, hardwareRoomStatus(snap))
-		drawLabel(dev, labels, used, "hardware-hint", x+16, y+29, snap.Room.Width-32, 16, snap.HeaderHint())
-		return
-	}
 	if snap.Room.NoPanel {
 		// The room draws its own footer hint; only a condition the player
 		// can act on goes on the left of that band.

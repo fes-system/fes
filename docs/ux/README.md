@@ -481,6 +481,19 @@ of the room's retro footer bar, in an ink that reads on it, so it no longer
 covers the legend; here it says the running cartridge is fixed. Capture in
 [references/coleco](references/coleco/).
 
+## In-game menu: retro restyle
+
+The machine setup menu (`example.system`, stdlib `widgets/system_workbench`),
+opened over a running machine and for setups without their own room, uses
+the retro look (2026-12): FES header, the family's setup title and running
+line, the machine panel (saved entry, media, hint), selected expansion cards,
+and a three-column action grid with Start first. It draws its own legend
+(A Choose, B Back, Hold B Home) and `destination_panel = "none"`. The Go
+workbench footer (a 52 px strip under the room) is gone; the session, health
+and lease line it carried now shows on the right of the retro footer.
+Disabled actions are sunk, not faded, so their labels keep full contrast.
+Captures in [references/in-game-menu](references/in-game-menu/).
+
 ## Remaining validation and later decisions
 
 - Observe Checking and Needs a choice on the native target path with controlled
