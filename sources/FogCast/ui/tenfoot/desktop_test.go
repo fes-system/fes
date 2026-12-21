@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -296,4 +297,199 @@ func TestWorkbenchDesktopWindowManagerAppletsAndRender(t *testing.T) {
 	if app.ConsoleOpen() {
 		t.Fatal("expected second Escape to close Desktop")
 	}
+}
+
+func TestWorkbenchEditorLoadGuardSessionIsolationAndSaveSerialization(t *testing.T) {
+	t.Run("no edit or save before read succeeds", func(t *testing.T) {
+		readStarted := make(chan struct{})
+		releaseRead := make(chan struct{})
+		var writes atomic.Int32
+		var stored string
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, p string, _ int64) ([]byte, bool, error) {
+				if p == "/FES/MISSING.CFG" {
+					return nil, false, io.EOF
+				}
+				close(readStarted)
+				<-releaseRead
+				return []byte("initial"), false, nil
+			},
+			WriteFile: func(_ context.Context, _ string, data []byte) error {
+				writes.Add(1)
+				stored = string(data)
+				return nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		ed := app.openDesktopWindowLocked(winEditor, "/FES/BOOT.CFG")
+		app.mu.Unlock()
+		<-readStarted
+
+		// Attempt edit + save while initial read is in flight.
+		app.FeedConsoleBytes([]byte("X\x13"), now)
+		if writes.Load() != 0 {
+			t.Fatalf("expected 0 writes while loading, got %d", writes.Load())
+		}
+		close(releaseRead)
+		waitFor(t, app, "initial read completes", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "initial" {
+					return true
+				}
+			}
+			return false
+		})
+		if writes.Load() != 0 || stored != "" {
+			t.Fatalf("expected read to survive rejected save, writes=%d stored=%q", writes.Load(), stored)
+		}
+
+		// Failed initial read must also reject saving.
+		app.mu.Lock()
+		miss := app.openDesktopWindowLocked(winEditor, "/FES/MISSING.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "failed read completes", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == miss.ID && !w.Busy && w.Status == "Error" {
+					return true
+				}
+			}
+			return false
+		})
+		app.FeedConsoleBytes([]byte("Y\x13"), now)
+		if writes.Load() != 0 {
+			t.Fatalf("expected 0 writes after failed read, got %d", writes.Load())
+		}
+	})
+
+	t.Run("stale async result rejected across desktop reopen", func(t *testing.T) {
+		firstReadStarted := make(chan struct{})
+		releaseFirstRead := make(chan struct{})
+		var calls atomic.Int32
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, _ string, _ int64) ([]byte, bool, error) {
+				if calls.Add(1) == 1 {
+					close(firstReadStarted)
+					<-releaseFirstRead
+					return []byte("STALE_SESSION_DATA"), false, nil
+				}
+				return []byte("FRESH_SESSION_DATA"), false, nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		app.openDesktopWindowLocked(winEditor, "/FES/OLD.CFG")
+		app.mu.Unlock()
+		<-firstReadStarted
+
+		// Close and reopen Workbench; window IDs and ReqGen restart in the new session.
+		app.CloseConsole(now)
+		app.OpenConsole(now.Add(time.Second))
+		app.mu.Lock()
+		fresh := app.openDesktopWindowLocked(winEditor, "/FES/NEW.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "fresh session read", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == fresh.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "FRESH_SESSION_DATA" {
+					return true
+				}
+			}
+			return false
+		})
+
+		close(releaseFirstRead)
+		time.Sleep(20 * time.Millisecond)
+		for _, w := range app.Snapshot().Console.Desktop.Windows {
+			if w.ID == fresh.ID && (len(w.Lines) != 1 || w.Lines[0] != "FRESH_SESSION_DATA") {
+				t.Fatalf("stale callback corrupted fresh session window: %+v", w.Lines)
+			}
+		}
+	})
+
+	t.Run("saves serialize and preserve dirty state for newer edits", func(t *testing.T) {
+		firstSaveStarted := make(chan struct{})
+		releaseFirstSave := make(chan struct{})
+		var mu sync.Mutex
+		var inFlight int
+		var maxInFlight int
+		var savedPayloads []string
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, _ string, _ int64) ([]byte, bool, error) {
+				return []byte("A"), false, nil
+			},
+			WriteFile: func(_ context.Context, _ string, data []byte) error {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				callNum := len(savedPayloads) + 1
+				savedPayloads = append(savedPayloads, string(data))
+				mu.Unlock()
+				if callNum == 1 {
+					close(firstSaveStarted)
+					<-releaseFirstSave
+				}
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		ed := app.openDesktopWindowLocked(winEditor, "/FES/EDIT.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "editor ready", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "A" {
+					return true
+				}
+			}
+			return false
+		})
+
+		// First edit + save ("BA").
+		app.FeedConsoleBytes([]byte("B\x13"), now)
+		<-firstSaveStarted
+		// Second edit + queued save ("BCA") while first write is still running.
+		app.FeedConsoleBytes([]byte("C\x13"), now)
+		close(releaseFirstSave)
+
+		waitFor(t, app, "serialized saves settle", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && !w.Modified {
+					mu.Lock()
+					n := len(savedPayloads)
+					mu.Unlock()
+					return n == 2
+				}
+			}
+			return false
+		})
+
+		mu.Lock()
+		defer mu.Unlock()
+		if maxInFlight != 1 {
+			t.Fatalf("expected serialized WriteFile (maxInFlight=1), got %d", maxInFlight)
+		}
+		if len(savedPayloads) != 2 || savedPayloads[0] != "BA" || savedPayloads[1] != "BCA" {
+			t.Fatalf("unexpected saved payloads: %v", savedPayloads)
+		}
+	})
 }

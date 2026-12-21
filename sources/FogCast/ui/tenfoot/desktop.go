@@ -439,7 +439,7 @@ func (a *App) CycleDesktopWindow(now time.Time) {
 	a.bringToFrontLocked(a.console.desktop.windows[0].ID)
 }
 
-func (a *App) runDesktopAsync(winID int, fn func(ctx context.Context, gen uint64)) {
+func (a *App) runDesktopAsync(winID int, fn func(ctx context.Context, desktopGen, gen uint64)) {
 	w, _ := a.findWindowLocked(winID)
 	if w == nil {
 		return
@@ -456,20 +456,19 @@ func (a *App) runDesktopAsync(winID int, fn func(ctx context.Context, gen uint64
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
 		defer cancel()
-		_ = desktopGen
-		fn(ctx, gen)
+		fn(ctx, desktopGen, gen)
 	}()
 }
 
-func (a *App) withWindowGenLocked(winID int, gen uint64, fn func(w *desktopWindow)) {
-	if !a.console.open {
+func (a *App) withWindowGenLocked(desktopGen uint64, winID int, gen uint64, fn func(w *desktopWindow)) {
+	if !a.console.open || a.console.gen != desktopGen {
 		return
 	}
 	w, _ := a.findWindowLocked(winID)
 	if w == nil || w.ReqGen != gen {
 		return
 	}
-	w.Busy = false
+	w.Busy = w.Saving
 	fn(w)
 }
 
@@ -488,7 +487,7 @@ func (a *App) loadFilesWindowLocked(winID int, dirPath string) {
 		return
 	}
 	readDir := a.desktopSvc.ReadDir
-	a.runDesktopAsync(winID, func(ctx context.Context, gen uint64) {
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		entries, err := readDir(ctx, clean)
 		if err == nil {
 			sort.Slice(entries, func(i, j int) bool {
@@ -499,7 +498,7 @@ func (a *App) loadFilesWindowLocked(winID int, dirPath string) {
 			})
 		}
 		a.mu.Lock()
-		a.withWindowGenLocked(winID, gen, func(win *desktopWindow) {
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
 			if err != nil {
 				win.ErrorMsg = err.Error()
 				win.Entries = nil
@@ -524,8 +523,18 @@ func (a *App) loadEditorWindowLocked(winID int, filePath string) {
 	if w == nil {
 		return
 	}
+	if w.Saving {
+		w.ErrorMsg = "Save in progress."
+		return
+	}
 	w.FilePath = clean
 	w.Title = "Edit: " + clean
+	w.Loaded = false
+	w.Modified = false
+	w.SavePending = false
+	w.EditRev = 0
+	w.Lines = nil
+	w.RawHex = nil
 	w.Status = "Loading..."
 	if a.desktopSvc.ReadFile == nil {
 		w.ErrorMsg = "File reader unavailable."
@@ -533,7 +542,7 @@ func (a *App) loadEditorWindowLocked(winID int, filePath string) {
 		return
 	}
 	readFile := a.desktopSvc.ReadFile
-	a.runDesktopAsync(winID, func(ctx context.Context, gen uint64) {
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		data, truncated, err := readFile(ctx, clean, wbEditorMaxSize)
 		var lines []string
 		var hexLines []string
@@ -551,18 +560,21 @@ func (a *App) loadEditorWindowLocked(winID int, filePath string) {
 			}
 		}
 		a.mu.Lock()
-		a.withWindowGenLocked(winID, gen, func(win *desktopWindow) {
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
 			if err != nil {
+				win.Loaded = false
 				win.ErrorMsg = err.Error()
 				win.Status = "Error"
 				return
 			}
+			win.Loaded = true
 			win.Binary = binaryFile
 			win.HexMode = binaryFile
 			win.Truncated = truncated
 			win.RawHex = hexLines
 			win.Lines = lines
 			win.Modified = false
+			win.EditRev = 0
 			win.CursorLine = 0
 			win.CursorCol = 0
 			win.Scroll = 0
@@ -584,6 +596,10 @@ func (a *App) saveEditorWindowLocked(winID int, now time.Time) {
 	if w == nil || w.Kind != winEditor {
 		return
 	}
+	if !w.Loaded {
+		w.ErrorMsg = "File not loaded yet."
+		return
+	}
 	if !a.desktopWritableLocked() {
 		w.ErrorMsg = "Storage is read-only."
 		return
@@ -596,25 +612,58 @@ func (a *App) saveEditorWindowLocked(winID int, now time.Time) {
 		w.ErrorMsg = "File writer unavailable."
 		return
 	}
+	if w.Saving {
+		w.SavePending = true
+		w.Status = "Save queued..."
+		return
+	}
 	target := w.FilePath
 	payload := []byte(strings.Join(w.Lines, "\n"))
+	savedRev := w.EditRev
 	writeFile := a.desktopSvc.WriteFile
+	desktopGen := a.console.gen
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	w.Saving = true
+	w.SavePending = false
+	w.Busy = true
+	w.ErrorMsg = ""
 	w.Status = "Saving..."
-	a.runDesktopAsync(winID, func(ctx context.Context, gen uint64) {
+	go func() {
+		ctx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
+		defer cancel()
 		err := writeFile(ctx, target, payload)
 		a.mu.Lock()
-		a.withWindowGenLocked(winID, gen, func(win *desktopWindow) {
-			if err != nil {
-				win.ErrorMsg = err.Error()
-				win.Status = "Save failed"
-				return
-			}
+		defer a.mu.Unlock()
+		if !a.console.open || a.console.gen != desktopGen {
+			return
+		}
+		win, _ := a.findWindowLocked(winID)
+		if win == nil || win.Kind != winEditor || win.FilePath != target {
+			return
+		}
+		win.Saving = false
+		win.Busy = false
+		if err != nil {
+			win.SavePending = false
+			win.ErrorMsg = err.Error()
+			win.Status = "Save failed"
+			return
+		}
+		if win.EditRev == savedRev {
 			win.Modified = false
-			win.Status = fmt.Sprintf("Saved %d bytes", len(payload))
-			a.setDesktopToastLocked("Saved "+target, now)
-		})
-		a.mu.Unlock()
-	})
+		}
+		win.Status = fmt.Sprintf("Saved %d bytes", len(payload))
+		a.setDesktopToastLocked("Saved "+target, time.Now())
+		if win.SavePending {
+			win.SavePending = false
+			if win.Modified {
+				a.saveEditorWindowLocked(winID, time.Now())
+			}
+		}
+	}()
 }
 
 func (a *App) loadSystemTabLocked(winID int, tab string) {
@@ -645,7 +694,7 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 	}
 	execFn := a.desktopSvc.Exec
 	w.Status = "Refreshing..."
-	a.runDesktopAsync(winID, func(ctx context.Context, gen uint64) {
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		var outLines []string
 		for i, c := range cmds {
 			if i > 0 {
@@ -658,7 +707,7 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 			}
 		}
 		a.mu.Lock()
-		a.withWindowGenLocked(winID, gen, func(win *desktopWindow) {
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
 			win.Output = outLines
 			win.Status = "Updated"
 		})
@@ -679,7 +728,7 @@ func (a *App) runFSCheckLocked(winID int, cmd string) {
 	w.CheckTag = "Running"
 	w.Status = "Running: " + cmd
 	w.Scroll = 0
-	a.runDesktopAsync(winID, func(ctx context.Context, gen uint64) {
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		txt, rc := execFn(ctx, cmd)
 		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
 		tag := "CLEAN"
@@ -687,7 +736,7 @@ func (a *App) runFSCheckLocked(winID int, cmd string) {
 			tag = "ISSUES"
 		}
 		a.mu.Lock()
-		a.withWindowGenLocked(winID, gen, func(win *desktopWindow) {
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
 			win.Output = lines
 			win.CheckTag = tag
 			win.Status = fmt.Sprintf("Finished (rc=%d)", rc)
@@ -707,6 +756,7 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
+	desktopGen := a.console.gen
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 		defer cancel()
@@ -723,7 +773,7 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 			msg = first
 		}
 		a.mu.Lock()
-		if a.console.open {
+		if a.console.open && a.console.gen == desktopGen {
 			a.setDesktopToastLocked(msg, time.Now())
 		}
 		a.mu.Unlock()
@@ -738,10 +788,11 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 	a.console.desktop.prompt = nil
 	val := strings.TrimSpace(p.Value)
 
-	var activeFiles *desktopWindow
+	desktopGen := a.console.gen
+	activeFilesID := 0
 	for i := len(a.console.desktop.windows) - 1; i >= 0; i-- {
 		if a.console.desktop.windows[i].Kind == winFiles {
-			activeFiles = a.console.desktop.windows[i]
+			activeFilesID = a.console.desktop.windows[i].ID
 			break
 		}
 	}
@@ -756,12 +807,16 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		go func() {
 			err := mkdirFn(context.Background(), target)
 			a.mu.Lock()
-			if err != nil {
-				a.setDesktopToastLocked("mkdir failed: "+err.Error(), now)
-			} else {
-				a.setDesktopToastLocked("Created "+target, now)
-				if activeFiles != nil {
-					a.loadFilesWindowLocked(activeFiles.ID, activeFiles.Path)
+			if a.console.open && a.console.gen == desktopGen {
+				if err != nil {
+					a.setDesktopToastLocked("mkdir failed: "+err.Error(), now)
+				} else {
+					a.setDesktopToastLocked("Created "+target, now)
+					if activeFilesID != 0 {
+						if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+							a.loadFilesWindowLocked(fw.ID, fw.Path)
+						}
+					}
 				}
 			}
 			a.mu.Unlock()
@@ -779,12 +834,16 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		go func() {
 			err := copyFn(context.Background(), src, dst)
 			a.mu.Lock()
-			if err != nil {
-				a.setDesktopToastLocked("copy failed: "+err.Error(), now)
-			} else {
-				a.setDesktopToastLocked("Copied to "+dst, now)
-				if activeFiles != nil {
-					a.loadFilesWindowLocked(activeFiles.ID, activeFiles.Path)
+			if a.console.open && a.console.gen == desktopGen {
+				if err != nil {
+					a.setDesktopToastLocked("copy failed: "+err.Error(), now)
+				} else {
+					a.setDesktopToastLocked("Copied to "+dst, now)
+					if activeFilesID != 0 {
+						if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+							a.loadFilesWindowLocked(fw.ID, fw.Path)
+						}
+					}
 				}
 			}
 			a.mu.Unlock()
@@ -799,12 +858,16 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		go func() {
 			err := rmFn(context.Background(), target, recursive)
 			a.mu.Lock()
-			if err != nil {
-				a.setDesktopToastLocked("delete failed: "+err.Error(), now)
-			} else {
-				a.setDesktopToastLocked("Deleted "+target, now)
-				if activeFiles != nil {
-					a.loadFilesWindowLocked(activeFiles.ID, activeFiles.Path)
+			if a.console.open && a.console.gen == desktopGen {
+				if err != nil {
+					a.setDesktopToastLocked("delete failed: "+err.Error(), now)
+				} else {
+					a.setDesktopToastLocked("Deleted "+target, now)
+					if activeFilesID != 0 {
+						if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+							a.loadFilesWindowLocked(fw.ID, fw.Path)
+						}
+					}
 				}
 			}
 			a.mu.Unlock()

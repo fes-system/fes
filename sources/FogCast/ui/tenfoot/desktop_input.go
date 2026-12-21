@@ -752,15 +752,17 @@ func (a *App) handleDesktopCSILocked(w *desktopWindow, final byte, param string)
 		case 'F':
 			w.CursorCol = len(w.Lines[w.CursorLine])
 		case '~':
-			if param == "3" && !w.Binary && !w.Truncated && a.desktopWritableLocked() {
+			if param == "3" && w.Loaded && !w.Binary && !w.Truncated && a.desktopWritableLocked() {
 				ln := w.Lines[w.CursorLine]
 				if w.CursorCol < len(ln) {
 					w.Lines[w.CursorLine] = ln[:w.CursorCol] + ln[w.CursorCol+1:]
 					w.Modified = true
+					w.EditRev++
 				} else if w.CursorLine+1 < len(w.Lines) {
 					w.Lines[w.CursorLine] = ln + w.Lines[w.CursorLine+1]
 					w.Lines = append(w.Lines[:w.CursorLine+1], w.Lines[w.CursorLine+2:]...)
 					w.Modified = true
+					w.EditRev++
 				}
 			} else if param == "5" {
 				w.CursorLine = maxInt(0, w.CursorLine-10)
@@ -830,7 +832,7 @@ func (a *App) handleEditorKeyLocked(w *desktopWindow, ch byte, now time.Time) {
 		a.saveEditorWindowLocked(w.ID, now)
 		return
 	}
-	if w.HexMode || w.Binary || w.Truncated || !a.desktopWritableLocked() {
+	if !w.Loaded || w.HexMode || w.Binary || w.Truncated || !a.desktopWritableLocked() {
 		return
 	}
 	if len(w.Lines) == 0 {
@@ -853,11 +855,13 @@ func (a *App) handleEditorKeyLocked(w *desktopWindow, ch byte, now time.Time) {
 		w.CursorLine++
 		w.CursorCol = 0
 		w.Modified = true
+		w.EditRev++
 	case 0x08, 0x7f:
 		if w.CursorCol > 0 {
 			w.Lines[w.CursorLine] = ln[:w.CursorCol-1] + ln[w.CursorCol:]
 			w.CursorCol--
 			w.Modified = true
+			w.EditRev++
 		} else if w.CursorLine > 0 {
 			prev := w.Lines[w.CursorLine-1]
 			w.CursorCol = len(prev)
@@ -865,16 +869,19 @@ func (a *App) handleEditorKeyLocked(w *desktopWindow, ch byte, now time.Time) {
 			w.Lines = append(w.Lines[:w.CursorLine], w.Lines[w.CursorLine+1:]...)
 			w.CursorLine--
 			w.Modified = true
+			w.EditRev++
 		}
 	case '\t':
 		w.Lines[w.CursorLine] = ln[:w.CursorCol] + "  " + ln[w.CursorCol:]
 		w.CursorCol += 2
 		w.Modified = true
+		w.EditRev++
 	default:
 		if ch >= 0x20 && ch <= 0x7e {
 			w.Lines[w.CursorLine] = ln[:w.CursorCol] + string(ch) + ln[w.CursorCol:]
 			w.CursorCol++
 			w.Modified = true
+			w.EditRev++
 		}
 	}
 	ensureEditorCursorVisible(w)

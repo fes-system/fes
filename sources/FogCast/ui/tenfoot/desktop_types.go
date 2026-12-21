@@ -116,16 +116,20 @@ type desktopWindow struct {
 	Selected int
 
 	// Editor fields.
-	FilePath   string
-	Lines      []string
-	RawHex     []string
-	HexMode    bool
-	Binary     bool
-	Truncated  bool
-	Modified   bool
-	CursorLine int
-	CursorCol  int
-	HorizOff   int
+	FilePath    string
+	Lines       []string
+	RawHex      []string
+	Loaded      bool
+	Saving      bool
+	SavePending bool
+	EditRev     uint64
+	HexMode     bool
+	Binary      bool
+	Truncated   bool
+	Modified    bool
+	CursorLine  int
+	CursorCol   int
+	HorizOff    int
 
 	// System & Diagnostics fields.
 	Tab       string // "system", "storage", "network", "hardware", "boot"
