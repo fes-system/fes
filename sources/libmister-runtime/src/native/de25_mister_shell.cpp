@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 
 namespace mister { namespace native {
 namespace {
@@ -1104,6 +1105,30 @@ Error De25MisterShellCoreDriver::LoadCartridge(const std::vector<std::uint8_t>& 
 	return {};
 }
 
+std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std::uint8_t>& game)
+{
+	// The NES core reads its own number of sectors from any image. Mappers 30
+	// and 111 save into their program ROM: a blank save would erase the game.
+	if (CaseEqual(core, "NES")) {
+		if (game.size() < 16 || std::memcmp(game.data(), "NES\x1a", 4)) return 0;
+		const unsigned mapper = (game[6] >> 4) | (game[7] & 0xf0);
+		return mapper == 30 || mapper == 111 ? 0 : 32u << 10;
+	}
+	if (!CaseEqual(core, "GBA")) return 0;
+	// The GBA core takes the save's size from the image, so only a game that
+	// names one kind of save hardware gets a blank.
+	std::size_t bytes = 0;
+	for (const auto& kind : {std::make_pair("EEPROM_V", 8u << 10), std::make_pair("SRAM_V", 32u << 10),
+		std::make_pair("SRAM_F_V", 32u << 10), std::make_pair("FLASH_V", 64u << 10),
+		std::make_pair("FLASH512_V", 64u << 10), std::make_pair("FLASH1M_V", 128u << 10)}) {
+		const std::string marker = kind.first;
+		if (std::search(game.begin(), game.end(), marker.begin(), marker.end()) == game.end()) continue;
+		if (bytes && bytes != kind.second) return 0;
+		bytes = kind.second;
+	}
+	return bytes;
+}
+
 Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
 	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
@@ -1154,8 +1179,10 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 		}
 		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
-	// The core only takes a save mounted before its download ends.
-	if (error.ok() && save) error = MisterSdMount(shell_, 0, save->size(), false, deadline);
+	// The core only takes a save mounted before its download ends. A new game
+	// gets a blank one where the core would otherwise keep the last game's.
+	if (error.ok() && save) error = MisterSdMount(shell_, 0,
+		save->empty() ? MisterBlankSaveBytes(MisterCoreName(config_), stream_file) : save->size(), false, deadline);
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;

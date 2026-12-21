@@ -128,6 +128,10 @@ bool MisterSaveTrigger(const std::string& config, std::uint32_t mask, MisterSave
 // the ROM without its copier header, mirrored up to a power of two. The core
 // takes its map from that block and does not read the ROM's own header.
 std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file);
+// The blank image size to mount for a game with no save yet, or 0. The NES and
+// GBA cores leave the last game's battery RAM in place unless a save loads;
+// MisterSaveImage reads as erased RAM past its end.
+std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std::uint8_t>& game);
 // A MiSTer port's boot ROMs ahead of its file, as Main_MiSTer sends a core's
 // boot.rom (index 0) to boot3.rom (0xC0) before the user picks a game. The
 // host builds the stream from the user's own firmware ([firmware.mister]):
