@@ -905,7 +905,7 @@ falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
 
 On a DE25 FesOS kit there is no kit host or catalog manager. The kit
-firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
+firmware (`platform/embedded/fesos/osimage`, started by `cmd/fpgaload`)
 sets its own `OSImageService` with `App.SetOSImageService`, reads the
 channel with `App.UpdateChannel` (restored from the saved preferences by
 `App.SetPreferenceStore`, as `run.go` does on Linux) and applies the same idle rule through
@@ -2712,7 +2712,7 @@ preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
 of the Ethernet MAC) to an atomic value, and every room reads it through
 `rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
 wire status and MAC from Linux network state; bare-metal FesOS
-(`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
+(`platform/embedded/fesos/cmd/fpgaload`) supplies them through Tenfoot's
 runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
 hooks backed by the active FesOS network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
@@ -3722,7 +3722,7 @@ listeners.
 ### Kit games page
 
 A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
-the bare-metal DE25 FesOS runtime (`platform/embedded/tamago/contentpage`,
+the bare-metal DE25 FesOS runtime (`platform/embedded/fesos/contentpage`,
 wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
 (`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`

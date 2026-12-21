@@ -62,7 +62,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
-| `image/firmware/rtl_bt`, `platform/embedded/tamago/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
+| `image/firmware/rtl_bt`, `platform/embedded/fesos/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
 
 Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
 EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).
@@ -76,7 +76,7 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 | `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | FesOS entry |
 | `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
 | `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
-| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/tamago/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, FesOS |
+| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/fesos/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, FesOS |
 | Buildroot packages (`image/buildroot`) | Linux, BusyBox, C library, BlueZ, util-linux, ntfs-3g, dropbear, curl, zlib, libpng, freetype, imlib2 | GPL-2.0, LGPL, BSD, MIT and others | DE10 and DE25 Linux images |
 | Upstream MiSTer RBFs | fetched on the kit from MiSTer-devel by recipe; FES does not redistribute them | GPL | not shipped by FES |
 

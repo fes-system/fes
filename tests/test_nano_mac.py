@@ -21,7 +21,7 @@ class NanoMACTests(unittest.TestCase):
 
     def test_wire_matches_frozen_oracle(self):
         oracle=json.loads((ROOT/'sources/mister-packages/testdata/oracles/fes-embedded-mac.json').read_text())
-        go=(ROOT/'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_mac.go').read_text()
+        go=(ROOT/'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_mac.go').read_text()
         values={k:int(v,16) for k,v in re.findall(r'(FesEmbedded\w+)\s+uint32\s+=\s+0x([0-9a-f]+)',go)}
         self.assertEqual(values,oracle['constants'])
         self.assertEqual(values['FesEmbeddedMacCall'],0xc2000305)

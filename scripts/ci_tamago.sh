@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Install and verify the pinned TamaGo Go compiler from toolchain.lock.toml.
-lockfile=${TAMAGO_LOCKFILE:-platform/embedded/tamago/toolchain.lock.toml}
+lockfile=${TAMAGO_LOCKFILE:-platform/embedded/fesos/toolchain.lock.toml}
 raw_install=${1:?usage: ci_tamago.sh INSTALL_DIR [WORK_DIR]}
 raw_work=${2:-${raw_install}.work}
 

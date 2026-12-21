@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT/'platform/embedded/tamago/nativefabric/testdata'
+FIXTURES = ROOT/'platform/embedded/fesos/nativefabric/testdata'
 
 
 def _load(name, path):
@@ -125,7 +125,7 @@ class MenuBootTests(unittest.TestCase):
         for options in (['probe','--menu-present'],
                 ['fpgaload','--board','de25-nano','--profile',str(ROOT/'platform/embedded/nano/sd-profile.json'),
                  '--menu-present','--ddr-read']):
-            run=subprocess.run(['python3','platform/embedded/tamago/run.py',*options,'--compiler','/absent',
+            run=subprocess.run(['python3','platform/embedded/fesos/run.py',*options,'--compiler','/absent',
                 '--output',str(output)],cwd=ROOT,env=dict(os.environ,FES_EXPERIMENTAL_DE25_EMBEDDED="1"),capture_output=True,text=True,timeout=15)
             self.assertNotEqual(run.returncode,0,run.stdout+run.stderr)
             self.assertNotIn("FES_EXPERIMENTAL_DE25_EMBEDDED",run.stderr)

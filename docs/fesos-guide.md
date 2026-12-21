@@ -8,7 +8,7 @@ live in [DE25 embedded OS](design/de25-embedded-os.md). Dual-boot with
 Linux is [de25-dualboot.md](de25-dualboot.md). The SD launcher build is
 [platform/embedded/nano/launcher.md](../platform/embedded/nano/launcher.md).
 The System Shell command list is
-[platform/embedded/tamago/shell/README.md](../platform/embedded/tamago/shell/README.md).
+[platform/embedded/fesos/shell/README.md](../platform/embedded/fesos/shell/README.md).
 
 FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
@@ -24,7 +24,7 @@ These Makefile targets call that check:
 
 | Target | Interlock |
 | --- | --- |
-| `make embedded` | `experiment.py`, then `platform/embedded/tamago/run.py` |
+| `make embedded` | `experiment.py`, then `platform/embedded/fesos/run.py` |
 | `make de25-embedded-image` | `experiment.py`, then `launcher_image.py` |
 | `make de25-dualboot-image` | `experiment.py`, then `dualboot_image.py` |
 | `make verify-de25-dualboot-image` | `dualboot_image_verify.py` calls `require_experiment` |
@@ -40,7 +40,7 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 make embedded EMBEDDED_ARGS="--help"
 ## Building and booting
 
 Toolchain setup (TamaGo Go 1.26.5, modules, FogCast embedded host) is in
-[platform/embedded/tamago/README.md](../platform/embedded/tamago/README.md).
+[platform/embedded/fesos/README.md](../platform/embedded/fesos/README.md).
 `run.py` requires Python 3, `qemu-system-aarch64` with `ramfb`, and
 `mtools`. It writes only under a fresh `out/` directory.
 
@@ -106,7 +106,7 @@ prints on that console while Tenfoot runs.
 Useful shell commands include `status` (`diag`), `dmesg`, `net`, `ntp`,
 `usb`, `hdmi`, `core`, `packages`, `boot`, `screenshot` and `reboot`.
 The full command list is in the
-[shell README](../platform/embedded/tamago/shell/README.md).
+[shell README](../platform/embedded/fesos/shell/README.md).
 
 ## Kit lease, diagnostics and dual-boot HTTP
 
@@ -116,7 +116,7 @@ unauthenticated. FogCast discovers `_fogcast._tcp.local.`, authenticates
 health, matches the target UUID, then reads `GET /v1/kit/lease` and
 `GET /v1/status`. The local launcher reports owner `native-tenfoot`.
 
-Kit control routes on FesOS (`platform/embedded/tamago/agentapi/`):
+Kit control routes on FesOS (`platform/embedded/fesos/agentapi/`):
 
 | Route | Effect |
 | --- | --- |
@@ -159,7 +159,7 @@ install is [kit core library](kit-core-library.md)
 ## Catalog client
 
 FesOS runs an in-process Catalog v2 client
-(`platform/embedded/tamago/nativecatalog`). On a networked `fpgaload`
+(`platform/embedded/fesos/nativecatalog`). On a networked `fpgaload`
 boot it starts with the official source
 `https://catalog.fes-system.org/v2/{channel}` (`stable`, `nightly` or
 `experimental`). Extra sources persist on writable FESDATA3 as

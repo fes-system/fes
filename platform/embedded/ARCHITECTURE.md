@@ -44,7 +44,7 @@ flowchart TD
 - **EL2 (`entry/`) is a disposable, allocation-free loader.** It checks EL2
   preconditions, inflates the gzip-compressed FesOS ELF into verified Go RAM,
   restores EL2 controls, and enters EL1 with MMU off and caches clean.
-- **EL1 (`tamago/`) runs the entire appliance runtime in one Go binary** on a
+- **EL1 (`fesos/`) runs the entire appliance runtime in one Go binary** on a
   single core with cooperative scheduling, ARM GICv3 interrupts, and `WFI` idle.
 
 ---
@@ -270,7 +270,7 @@ flowchart LR
 
 All EL1-to-EL3 hardware ownership calls live under `0xc2000300..0xc2000305`,
 generated from `sources/mister-packages/packages/fabric/fes_fabric_embedded_*.yaml`
-into both `firmware/generated/` (C) and `tamago/embeddedcontrol/generated/` (Go):
+into both `firmware/generated/` (C) and `fesos/embeddedcontrol/generated/` (Go):
 
 | SMC Function ID | Contract | EL1 Client | EL3 Handler (`firmware/`) | Responsibility |
 | --- | --- | --- | --- | --- |
@@ -336,5 +336,5 @@ Every subsystem in `platform/embedded/` obeys four consistent rules:
 | `platform/embedded/entry/` | Freestanding AArch64 EL2→EL1 gzip ELF loader | [entry/README.md](entry/README.md) |
 | `platform/embedded/firmware/` | Contained EL3 TF-A BL31 patches, SiP services, master stop/drain, C/RTL verifiers | [firmware/README.md](firmware/README.md) |
 | `platform/embedded/nano/` | Host-side matched boot-chain builders, SD/QSPI image assemblers, recovery, JTAG gate & trace observers | [nano/README.md](nano/README.md), [nano/launcher.md](nano/launcher.md) |
-| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [tamago/runtimeadmission/README.md](tamago/runtimeadmission/README.md) |
-| `platform/embedded/tamago/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [tamago/README.md](tamago/README.md) |
+| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [fesos/runtimeadmission/README.md](fesos/runtimeadmission/README.md) |
+| `platform/embedded/fesos/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [fesos/README.md](fesos/README.md) |

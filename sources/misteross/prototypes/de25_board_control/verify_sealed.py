@@ -14,7 +14,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-TAMAGO = ROOT / "platform/embedded/tamago"
+TAMAGO = ROOT / "platform/embedded/fesos"
 FIRMWARE = ROOT / "platform/embedded/firmware"
 FPGA = ROOT / "sources/misteross"
 spec = importlib.util.spec_from_file_location("board_control_verifier", HERE / "verify.py")
