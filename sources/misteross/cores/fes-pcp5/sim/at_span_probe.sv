@@ -73,7 +73,9 @@ module at_span_probe(
                          (boot.cpu.engine.fast.operand_done && boot.cpu.engine.fast.slot_early[boot.cpu.engine.fast.ring_first]));
     // A committed x87 store completes with no reply, as the pipes' do.
     wire x87_commit_done=boot.cpu.engine.fast.store_commit;
-    assign data_done=held_done || integer_done || x87_early_done || x87_commit_done;
+    // A load forwarded from the youngest store reads it as it enters the queue.
+    wire x87_forward_done=boot.cpu.engine.fast.queue_enter && boot.cpu.engine.fast.head_forward;
+    assign data_done=held_done || integer_done || x87_early_done || x87_commit_done || x87_forward_done;
     assign data_write=boot.cpu.cpu_write;
     assign data_pair=integer_done ? boot.cpu.engine.fast.integer_pipes.transfer_two :
                      x87_early_done ? boot.cpu.engine.fast.operand_two : boot.cpu.cpu_pair_done;
