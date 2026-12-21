@@ -108,9 +108,7 @@ type Snapshot struct {
 	DetailPlay rooms.Destination
 	// KitPlay is the kit state Library rows, cover cells and the header
 	// classify with, the same as Details and Confirm.
-	KitPlay kitPlayState
-	// LibraryBackTo names the room Back returns to from the Library.
-	LibraryBackTo       string
+	KitPlay             kitPlayState
 	Collection          string
 	ViewLabel           string
 	ViewPicker          bool
@@ -142,7 +140,6 @@ type Snapshot struct {
 	DebugHUD            DebugHUDSnapshot
 	Console             ConsoleSnapshot
 	Room                RoomSnapshot
-	RoomPicker          RoomPickerSnapshot
 	Storage             FirmwarePickerSnapshot
 	CoreLibrary         FirmwarePickerSnapshot
 	FirmwarePicker      FirmwarePickerSnapshot

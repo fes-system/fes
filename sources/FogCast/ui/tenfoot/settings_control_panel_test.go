@@ -358,7 +358,7 @@ func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
 	if len(lay.Tiles) != len(snap.Settings.Rows) {
 		t.Fatalf("rendered %d tiles for %d rows (dropped tiles!)", len(lay.Tiles), len(snap.Settings.Rows))
 	}
-	// Verify the last tile (Library & rooms) is inside the safe area and pointer-clickable.
+	// Verify the last tile (Attract) is inside the safe area and pointer-clickable.
 	lastTile := lay.Tiles[len(lay.Tiles)-1]
 	if snap.Settings.Rows[lastTile.Index].ID != settingsSectionRowPrefix+settingsSectionBrowse {
 		t.Fatalf("last tile = %q, want section-browse", snap.Settings.Rows[lastTile.Index].ID)

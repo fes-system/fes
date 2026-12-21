@@ -17,16 +17,38 @@ FPGA = ROOT / "sources/misteross"
 sys.path.insert(0, str(TAMAGO))
 from admission_fixtures import prepare as prepare_admission
 
-# Library snapshots and guest launches both transfer whole media images.
-# The filters partition top-level tests; each invocation still gets 90 seconds.
+NATIVE_SUPPORT_PACKAGES = (
+    "./usbcontrol",
+    "./dwc2",
+    "./board/arm64map",
+    "./nativefabriccheck",
+    "./embeddedcontrol/...",
+    "./fabricmodel",
+    "./runtimeadmission",
+)
+
+# Keep heavy nativefabric test families inside the 90-second per-package budget.
+# Each phase runs ./nativefabric with a disjoint -run/-skip filter; supporting
+# packages run unfiltered once in native-support-tests.
 NATIVE_PHASES = (
-    ("native-tests", ("-skip", "^Test(Menu|SelectedMenu|Program|OwnedInstall|InstalledProgram|FullTenfoot|Spectrum48|SharedCoreShell|ROMProgram|LibraryPersist|DevVolatile|DE25|Dreamcast|TenfootNative)")),
-    ("library-native-tests", ("-run", "^Test(LibraryPersist|DevVolatile)")),
-    ("guest-native-tests", ("-run", "^Test(DE25|Dreamcast|TenfootNative)")),
-    ("menu-native-tests", ("-run", "^Test(Menu|SelectedMenu)")),
-    ("program-native-tests", ("-run", "^Test(Program|OwnedInstall|InstalledProgram|FullTenfoot)")),
-    ("spectrum-native-tests", ("-run", "^Test(Spectrum48|SharedCoreShell)")),
-    ("rom-program-native-tests", ("-run", "^TestROMProgram")),
+    ("native-tests", ("-skip", "^Test(Library|DE25|Dev|Menu|SelectedMenu|Program|OwnedInstall|InstalledProgram|FullTenfoot|Spectrum|Shared|Staged|Staging|HTTPStaged|ROM|Tenfoot|Native|Controllable|Retained|EndToEnd|FESData3|Backend)")),
+    ("control-native-tests", ("-run", "^Test(Native|Controllable|Retained|EndToEnd|FESData3|Backend)")),
+    ("library-session-native-tests", ("-run", "^TestLibraryPersistentSession")),
+    ("library-persistence-native-tests", ("-run", "^TestLibrary", "-skip", "^TestLibraryPersistentSession")),
+    ("de25-lifecycle-native-tests", ("-run", "^TestDE25StandardCoreLifecycle")),
+    ("de25-native-tests", ("-run", "^TestDE25", "-skip", "^TestDE25StandardCoreLifecycle")),
+    ("menu-program-native-tests", ("-run", "^TestMenuProgram")),
+    ("menu-native-tests", ("-run", "^Test(Menu|SelectedMenu)", "-skip", "^TestMenuProgram")),
+    ("program-staged-native-tests", ("-run", "^TestProgram(Staged|Download|Staging)")),
+    ("program-service-native-tests", ("-run", "^TestProgram(Service|Startup|Retained)")),
+    ("program-catalog-native-tests", ("-run", "^TestProgram(Tape|First|Catalog|Initial)")),
+    ("program-network-native-tests", ("-run", "^TestProgram(Network|Preferences|Launcher|Menu|USB)")),
+    ("program-native-tests", ("-run", "^Test(Program|OwnedInstall|InstalledProgram|FullTenfoot)", "-skip", "^TestProgram(Staged|Download|Staging|Service|Startup|Retained|Tape|First|Catalog|Initial|Network|Preferences|Launcher|Menu|USB)")),
+    ("shared-shell-native-tests", ("-run", "^TestSharedCoreShell")),
+    ("spectrum-native-tests", ("-run", "^Test(Spectrum|Shared)", "-skip", "^TestSharedCoreShell")),
+    ("staged-native-tests", ("-run", "^Test(Staged|Staging|HTTPStaged)")),
+    ("rom-native-tests", ("-run", "^TestROM")),
+    ("tenfoot-native-tests", ("-run", "^Test(Tenfoot|Dev)")),
 )
 
 
@@ -111,7 +133,6 @@ def main():
     run("session-fixtures", [helper, fixture_dir, output / "admission-oracle"])
 
     test_env = {"FES_EMBEDDED_RPC": str(rpc_dir / "Vfes_embedded_control"), "FES_MODEL_FIXTURES": str(fixture_dir)}
-    native_cases = ["./usbcontrol", "./dwc2", "./board/arm64map", "./nativefabric", "./nativefabriccheck", "./embeddedcontrol/...", "./fabricmodel", "./runtimeadmission"]
     tenfoot_cases = ["./modelbackend", "./framefixture"]
     if nano:
         test_env["FES_NANO_BRIDGE_RPC"] = test_env["FES_EMBEDDED_RPC"]
@@ -121,9 +142,10 @@ def main():
     if nano:
         run("native-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *native_cases], cwd=TAMAGO, extra_env=test_env)
     else:
-        native_logs = [name for name, _ in NATIVE_PHASES]
+        native_logs = ["native-support-tests", *(name for name, _ in NATIVE_PHASES)]
+        run("native-support-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *NATIVE_SUPPORT_PACKAGES], cwd=TAMAGO, extra_env=test_env)
         for name, selected in NATIVE_PHASES:
-            run(name, [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *selected, *native_cases], cwd=TAMAGO, extra_env=test_env)
+            run(name, [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *selected, "./nativefabric"], cwd=TAMAGO, extra_env=test_env)
     run("nano-tape-cpu-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", "./board/de25nano"], cwd=TAMAGO)
     tenfoot_logs = ["tenfoot-tests"]
     if nano:

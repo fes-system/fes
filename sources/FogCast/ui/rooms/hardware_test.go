@@ -147,11 +147,11 @@ func TestHardwareRoomEmptyExpansionShelfFollowsSocket(t *testing.T) {
 				if got := hardwareFocus(t, r); got != "refresh" {
 					t.Fatalf("unsupported initial focus = %q, want refresh", got)
 				}
-				if !r.Input("down") || hardwareFocus(t, r) != "library" || !r.Input("select") {
-					t.Fatal("unsupported room could not navigate to Library using direction and select")
+				if !r.Input("down") {
+					t.Fatal("unsupported room did not take a direction")
 				}
-				if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary {
-					t.Fatalf("unsupported room did not open library: %+v", acts)
+				if got := hardwareFocus(t, r); got != "firmware" {
+					t.Fatalf("down from refresh = %q", got)
 				}
 			}
 		})
@@ -171,11 +171,11 @@ func TestHardwareRoomFocusFallsBackWhenSocketDisappears(t *testing.T) {
 	if got := hardwareFocus(t, r); got != "refresh" {
 		t.Fatalf("focus after socket disappeared = %q, want refresh", got)
 	}
-	if !r.Input("down") || hardwareFocus(t, r) != "library" || !r.Input("select") {
-		t.Fatal("room could not navigate after socket disappeared")
+	if !r.Input("down") {
+		t.Fatal("room did not take a direction after socket disappeared")
 	}
-	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary {
-		t.Fatalf("post-refresh navigation did not open library: %+v", acts)
+	if got := hardwareFocus(t, r); got != "firmware" {
+		t.Fatalf("down from refresh after socket disappeared = %q", got)
 	}
 }
 
@@ -343,12 +343,6 @@ func TestSinclairWorkshopUsesSelectedModel(t *testing.T) {
 			if len(acts) != 1 || acts[0].Kind != ActionHardwareSetup || acts[0].CoreID != tc.core {
 				t.Fatalf("wrong model setup action: %+v", acts)
 			}
-			r.Activate("library")
-			acts = r.TakeActions()
-			if len(acts) != 1 || acts[0].Kind != ActionOpenLibrary || acts[0].Platform != "fpga" ||
-				len(acts[0].CoreIDs) != 1 || acts[0].CoreIDs[0] != tc.core {
-				t.Fatalf("wrong model library filters: %+v", acts)
-			}
 		})
 	}
 }
@@ -472,14 +466,12 @@ func TestHardwareRoomRestoresFocusAndUsesOrdinaryLaunch(t *testing.T) {
 	}
 	// A direction route reaches another control; pointer isn't required.
 	// Along the machine row to Set up ZX81, up into the setup tools to
-	// Import expansion, then right to Library.
+	// Import expansion, then right to Refresh.
 	for _, dir := range []string{"right", "right", "right", "right", "up", "right"} {
 		r.Input(dir)
 	}
-	r.Input("select")
-	if acts = r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary || acts[0].Platform != "fpga" ||
-		len(acts[0].CoreIDs) != 1 || acts[0].CoreIDs[0] != "fes.zx81" {
-		t.Fatalf("direction navigation failed: %+v", acts)
+	if got := hardwareFocus(t, r); got != "refresh" {
+		t.Fatalf("direction navigation reached %q", got)
 	}
 }
 
@@ -804,12 +796,12 @@ func TestHardwareRoomEveryControlReachableByDirection(t *testing.T) {
 			t.Fatalf("%s is not reachable by Direction from Start: %v", id, edges)
 		}
 	}
-	// The tools are a grid: Import sits under More cards, Library under Refresh.
+	// The tools are a grid: Import sits under More cards, Firmware under Refresh.
 	step := func(from, dir string) string { r.Hover(from); r.Input(dir); return hardwareFocus(t, r) }
 	if got := step("shelf_page", "down"); got != "import_card" {
 		t.Fatalf("Down from More cards = %s", got)
 	}
-	if got := step("refresh", "down"); got != "library" {
+	if got := step("refresh", "down"); got != "firmware" {
 		t.Fatalf("Down from Refresh = %s", got)
 	}
 }

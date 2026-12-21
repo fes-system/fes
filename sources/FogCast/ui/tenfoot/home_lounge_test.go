@@ -256,8 +256,3 @@ func roomHit(s Snapshot, id string) rooms.Hit {
 	}
 	return rooms.Hit{}
 }
-
-func roomHitCenter(s Snapshot, id string) [2]int {
-	h := roomHit(s, id)
-	return [2]int{s.Room.OffsetX + int(h.X+h.W/2), s.Room.OffsetY + int(h.Y+h.H/2)}
-}

@@ -50,9 +50,7 @@ func TestRoomDestinationPanelAndConfirmStates(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	snap := waitFor(t, app, "room dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -88,17 +86,11 @@ func TestRoomDestinationPanelAndConfirmStates(t *testing.T) {
 
 	app.HandleCommand(CmdDown, now)
 	app.HandleCommand(CmdSelect, now)
-	snap = waitFor(t, app, "missing opens library", func(s Snapshot) bool {
-		return !s.Room.Open && strings.Contains(s.Query, "Picross")
-	})
-	if snap.Room.Open {
-		t.Fatal("missing confirm must offer a library resolution")
+	snap = app.Snapshot()
+	if !snap.Room.Open || snap.Room.ID != "overworld" || !strings.Contains(snap.Status, "Not in this household's library") ||
+		snap.Room.Destination.Action != "Add it to a games folder in Settings." {
+		t.Fatalf("missing confirm must explain in the room: room=%+v status=%q", snap.Room.Destination, snap.Status)
 	}
-
-	app.HandleCommand(CmdHome, now)
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "room again", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == "overworld" })
 
 	app.HandleCommand(CmdSortCycle, now)
 	app.HandleCommand(CmdSelect, now)
@@ -129,10 +121,7 @@ func TestRoomDestinationPanelAndConfirmStates(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	snap = waitFor(t, app, "nested from dest", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == "nested" })
 	app.HandleCommand(CmdBack, now)
-	snap = waitFor(t, app, "parent", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == "overworld" })
-	if snap.RoomPicker.Open {
-		t.Fatal("back from nested must restore the parent room, not the picker")
-	}
+	waitFor(t, app, "parent", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == "overworld" })
 }
 
 func TestPairedSharedHostDoesNotPromoteKitHostSMSCartridge(t *testing.T) {
@@ -195,9 +184,7 @@ function draw() gfx.rect(0,0,10,10,'#fff') end
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "storm", script)})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "storm")
 	snap := waitFor(t, app, "backend choice", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailNeedsChoice
 	})
@@ -252,9 +239,7 @@ function draw() gfx.rect(0,0,10,10,'#fff') end
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "storm", script)})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "storm")
 	snap := waitFor(t, app, "emulator ready", func(s Snapshot) bool {
 		d := s.Room.Destination
 		return s.Room.Open && d.Availability == rooms.AvailReady && d.GameID == "sms-data-storm"
@@ -331,9 +316,7 @@ func TestRoomDetailsOpensSharedPanelAndKeepsContext(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -375,9 +358,7 @@ func TestRoomDetailsLoadsCoverArtworkOffGrid(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -409,10 +390,7 @@ func TestRoomAttractStaysOffWhileFocused(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)})
 	app := newRoomApp(t, h, index, true)
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open })
 	app.mu.Lock()
 	blocked := app.attractBlockedLocked()
@@ -457,9 +435,7 @@ func TestRoomDestinationPlayedIsNotCompleted(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "history", playHistoryRoomScript)})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "history")
 	snap := waitFor(t, app, "played dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.History.Played
 	})
@@ -515,9 +491,7 @@ func TestRoomDestinationStripPointerOpensDetails(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	snap := waitFor(t, app, "ready dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -561,7 +535,7 @@ func TestRoomDestinationStripPointerOpensDetails(t *testing.T) {
 	}
 	app.PointerClick(pane.X+pane.W/2, pane.Y+pane.H/2, now)
 	snap = app.Snapshot()
-	if snap.Room.ID != "overworld" || snap.RoomPicker.Open {
+	if snap.Room.ID != "overworld" {
 		t.Fatalf("strip click must not enter a room dest: %+v", snap.Room)
 	}
 
@@ -578,9 +552,7 @@ func TestRoomDestinationStripPointerOpensDetails(t *testing.T) {
 
 func enterOverworldChoice(t *testing.T, app *App, now time.Time) {
 	t.Helper()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "room dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "overworld"
 	})
@@ -658,9 +630,7 @@ func TestPlacementSelectionLaunchesWithoutAMachineAsk(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -730,9 +700,7 @@ func TestForeignLeaseShowsInUseAndDoesNotLaunch(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -806,14 +774,12 @@ func TestPairedKitStatus404KeepsBrowsingAndRefusesLaunch(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)})
 	app := newRoomApp(t, h, index, true, true)
-	waitFor(t, app, "room picker", func(s Snapshot) bool { return s.RoomPicker.Open })
+	openTestRoom(t, app, "overworld")
 	app.fetchHealth(t.Context()) // the scoped /launcher/kit-lease endpoint returns 404
 	snap := app.Snapshot()
 	if !snap.KitLease.Unreachable || snap.KitLease.Line != machineStatusUnknown {
 		t.Fatalf("404 status snapshot = %+v", snap.KitLease)
 	}
-	app.HandleCommand(CmdDown, time.Now())
-	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "room remains browsable", func(s Snapshot) bool { return s.Room.Open && len(s.Room.Frame.Hits) > 0 })
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "launch refusal", func(s Snapshot) bool { return s.Launch.Phase == "error" })

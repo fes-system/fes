@@ -173,7 +173,7 @@ func BackendLabel(game hostclient.Game) string {
 // destination is left to tenfoot, which applies the local in-use copy and
 // refuses Confirm. An Execute advertisement is not an input.
 func ApplyForeignLease(d Destination, foreign bool) Destination {
-	if !foreign || d.Kind == KindRoom || d.Kind == KindLibrary || d.Kind == KindAction || d.Kind == KindCore || d.Kind == KindFamily {
+	if !foreign || d.Kind == KindRoom || d.Kind == KindAction || d.Kind == KindCore || d.Kind == KindFamily {
 		return d
 	}
 	source := d.Candidates

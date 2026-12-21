@@ -109,13 +109,12 @@ type tenfootPrefs struct {
 	ThemesDir      string  `json:"themes_dir,omitempty"`
 	UpdateChannel  string  `json:"update_channel,omitempty"`
 	DebugHUD       bool    `json:"debug_hud,omitempty"`
-	// Home is "library" or "rooms": the screen shown at start.
+	// Home is not read by Tenfoot any more. It stays in the record so a
+	// rewrite keeps the key TamaGo's bootstrap reads (ResolveNativeHome).
 	Home string `json:"home,omitempty"`
-	// HomeRoom is the room id opened at start and for Home when Home is rooms.
-	// Empty uses the Home picker.
+	// HomeRoom is the room id opened at start and for Home. Empty uses the
+	// built-in Home.
 	HomeRoom string `json:"home_room,omitempty"`
-	// PinnedRooms is the local Home pin list (room ids).
-	PinnedRooms []string `json:"pinned_rooms,omitempty"`
 	// ReducedMotion skips decorative room animation.
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
 	// MenuSounds plays short move, confirm, and back blips on menu HDMI audio.

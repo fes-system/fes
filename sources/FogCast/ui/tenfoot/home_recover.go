@@ -36,18 +36,17 @@ var homeReopenBackoff = [homeAutoReopenMax]time.Duration{2 * time.Second, 10 * t
 // With no working room to protect, retain the selected Home or the setup
 // step's snapshot for a fresh attempt instead of rolling the selection back.
 func (a *App) retainFailedStartupRoomLocked(root bool, pack rooms.Pack, candidate *rooms.Instance, err error) bool {
-	home := root && pack.ID == strings.TrimSpace(a.homeRoom)
+	// With home_room unset or unresolvable, Home is the built-in one.
+	home := root && (pack.ID == strings.TrimSpace(a.homeRoom) || builtinHomeRoom(pack.ID))
 	setup := !a.roomStartup.until.IsZero() && a.roomStartup.room == nil && a.setup.step >= 0 && a.setup.step < len(setupSteps) && pack.ID == setupSteps[a.setup.step].room
 	if (!home && !setup) || candidate == nil || !errors.Is(err, rooms.ErrBudget) ||
 		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay || !a.homeRooms {
 		return false
 	}
-	a.discardLibraryOriginLocked()
 	a.closeRoomOverlaysLocked()
 	a.closeFiltersLocked()
 	a.closeCollectionOverlaysLocked()
 	a.searchOpen = false
-	a.roomPickerOpen = false
 	a.room = candidate
 	a.roomErr = err.Error()
 	a.roomWasParked = a.gpuParked
@@ -73,8 +72,13 @@ type homeRecovery struct {
 // rootHomeLocked reports that the open room is the configured Home room at
 // the root of the room stack.
 func (a *App) rootHomeLocked() bool {
-	return a.room != nil && a.homeRooms && !a.roomDuringPlay && len(a.roomStack) == 0 &&
-		a.room.ID() == strings.TrimSpace(a.homeRoom)
+	if a.room == nil || !a.homeRooms || a.roomDuringPlay || len(a.roomStack) != 0 {
+		return false
+	}
+	// The built-in Home is root whenever it is open: it is what Home falls
+	// back to when home_room cannot open.
+	id := a.room.ID()
+	return id == strings.TrimSpace(a.homeRoom) || builtinHomeRoom(id)
 }
 
 // failedRootHomeLocked reports that the root Home room has failed.
@@ -141,7 +145,7 @@ func (a *App) recoverHomeLocked(now time.Time) {
 	}
 	// The picker and Settings sit over the failed room; reopening would
 	// close the picker under the user, so wait until they are gone.
-	if a.roomPickerOpen || a.settingsOpen {
+	if a.settingsOpen {
 		return
 	}
 	r.due = time.Time{}
@@ -171,20 +175,16 @@ func (a *App) noteHomeReopenLocked(inst *rooms.Instance) {
 // error panel, and recovery handles it like any other failure.
 func (a *App) reopenHomeLocked() {
 	a.closeRoomOverlaysLocked()
-	id := strings.TrimSpace(a.homeRoom)
 	if !a.sessionStopOfferedLocked() && a.refreshInstalledRoomsLocked() {
-		pack, reason, ok := a.resolveHomeRoomLocked(id)
-		if ok {
+		if id, pack, ok := a.homeRoomPackLocked(); ok {
 			a.closeAllRoomsLocked()
-			a.roomPickerOpen = false
 			if a.openValidRoomLocked(pack, "") {
 				return
 			}
 			a.roomErr = ""
-			reason = "open failed"
+			a.noteHomeRoomFallbackLocked(id, "open failed")
 		}
-		a.noteHomeRoomFallbackLocked(id, reason)
 	}
 	a.closeRoomLocked()
-	a.openRoomPickerLocked()
+	a.status = "Home could not open."
 }

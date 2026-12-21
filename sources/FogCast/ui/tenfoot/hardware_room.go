@@ -275,7 +275,6 @@ func (a *App) openPlayingHardwareRoomLocked() {
 		return
 	}
 	a.playingSetupRoom = a.room
-	a.roomPickerOpen = false
 	a.roomDuringPlay = true
 	a.roomWasParked = false // This visit already loaded or resumed the room.
 	a.syncGPUParkLocked()
@@ -314,7 +313,6 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
-	a.roomPickerOpen = false
 	a.roomDuringPlay = false
 	a.mediaControlsDirect = false
 	a.repeat.Clear()

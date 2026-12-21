@@ -12,8 +12,6 @@ import (
 
 const roomCoverWorkers = 4
 
-const runningMachineLibraryBlockedStatus = "Stop the running machine before opening the library."
-
 // RoomSnapshot is the frame-loop readable copy of the open room.
 type RoomSnapshot struct {
 	Open   bool
@@ -47,24 +45,6 @@ type RoomSnapshot struct {
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
 	HomeRetry int
-}
-
-// RoomPickerRow is one entry of the Home overlay.
-type RoomPickerRow struct {
-	ID      string
-	Label   string
-	Detail  string
-	Kind    string
-	Library bool
-	Invalid bool
-	Pinned  bool
-}
-
-// RoomPickerSnapshot is the Home overlay (pinned / recent / rooms / library).
-type RoomPickerSnapshot struct {
-	Open  bool
-	Index int
-	Rows  []RoomPickerRow
 }
 
 // roomServices adapts the host client for room scripts.

@@ -169,8 +169,8 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 	menuSocket := fs.String("menu-socket", "", "runtime menu socket for -gfx menu-display")
 	debugHUD := fs.Bool("debug-hud", envTruthy("FOGCAST_DEBUG_HUD"), "paint the optional corner overlay (flight, lease gen/ttl, last error)")
 	roomsDir := fs.String("rooms", envOr("FOGCAST_ROOMS", ""), "room pack directory (default <config>/FogCast/rooms; embedded examples are always available)")
-	home := fs.String("home", "", "screen shown at start: library or rooms (default tenfoot.json home, else library)")
-	homeRoom := fs.String("home-room", "", "room id opened at start and for Home when -home is rooms (default tenfoot.json home_room, else FOGCAST_HOME_ROOM)")
+	home := fs.String("home", "", "rooms (default), or library for diagnostic harnesses that drive the bare library grid")
+	homeRoom := fs.String("home-room", "", "room id opened at start and for Home (default tenfoot.json home_room, else FOGCAST_HOME_ROOM, else the built-in Home)")
 	if err := fs.Parse(args); err != nil {
 		return tenfoot.Options{}, err
 	}

@@ -244,14 +244,12 @@ func (a *App) factoryResetLocked() {
 	if !a.attractForcedOff {
 		a.setAttractPrefLocked(true, false)
 	}
-	a.pinnedRooms = nil
 	a.firmwareCardSeen = map[string]bool{}
 	a.setup.done = false
 	a.setup.skipped = nil
 	a.setup.resume, a.setup.guided, a.setup.offline = "", false, false
 	a.setup.loaded = true
 	a.closeSettingsLocked()
-	a.discardLibraryOriginLocked()
 	a.status = "Settings erased"
 	if a.setup.firstRun && a.openSetupStepLocked(0) {
 		return

@@ -51,7 +51,7 @@ namespace {
 constexpr const char* kPof0Region = "0x01000000";
 constexpr const char* kPof0Hash = "2c0d6265ab235995cbb9707bf9eb4dcae012babe77e817919a5c71a7489d9096";
 constexpr const char* kRootQdbSha = "8ba0352cf923156331cb0fb452572fb4a50c9aec75ad82211aa4984d42c6536f";
-constexpr const char* kIfSha = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015";
+constexpr const char* kIfSha = "72198f9f9e2b86c4d4c53b582275c1a29f9457d3f63d8f593611642493045209";
 constexpr const char* kCrSha = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6";
 
 std::string DomainSha(const char* domain, const std::string& payload)

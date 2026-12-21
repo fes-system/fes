@@ -220,9 +220,6 @@ func (s Snapshot) headerHintWords() string {
 		return oskHintFor(kind, s.OSK.Page)
 	}
 	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		if s.RoomPicker.Open {
-			return roomPickerHint(kind)
-		}
 		if s.Session.Coleco && s.Room.ID == colecoArcadeRoomID {
 			return selectWord(kind) + " choose  " + backWord(kind) + " return to session  ·  Stop to play another cartridge"
 		}
@@ -293,9 +290,6 @@ func (s Snapshot) headerHintWords() string {
 	if s.ViewPicker {
 		return viewPickerHint(kind)
 	}
-	if s.RoomPicker.Open {
-		return roomPickerHint(kind)
-	}
 	if s.CoreLibrary.Open {
 		return s.CoreLibrary.Hint
 	}
@@ -316,7 +310,7 @@ func (s Snapshot) headerHintWords() string {
 	}
 	if !s.Room.Open && s.BrowseActions.Visible {
 		if _, hasSecondary := browseActionLabels(s.DetailPlay); hasSecondary {
-			return s.libraryBrowseHint(browseActionsClosedHint(s))
+			return browseActionsClosedHint(s)
 		}
 	}
 	if s.Room.Open {
@@ -380,21 +374,7 @@ func (s Snapshot) headerHintWords() string {
 		}
 		return detailHintFor(kind, s.Detail.Count)
 	}
-	return s.libraryBrowseHint(browseHint(kind))
-}
-
-func (s Snapshot) libraryBrowseHint(hint string) string {
-	if to := strings.TrimSpace(s.LibraryBackTo); to != "" {
-		// Replace the Home shortcut rather than adding another prompt;
-		// Home itself still works.
-		kind := s.Affinity
-		back := backWord(kind) + " back to " + to
-		if home := homeWord(kind) + " home"; strings.Contains(hint, home) {
-			return strings.Replace(hint, home, back, 1)
-		}
-		return back + "  " + hint
-	}
-	return hint
+	return browseHint(kind)
 }
 
 // libraryDetailHint offers A only for what Confirm will do on this title.
