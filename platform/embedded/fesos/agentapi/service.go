@@ -210,6 +210,7 @@ type ServiceConfig struct {
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
 	DisplayFrame         DisplayFrameController
+	AudioStream          AudioStreamController
 	RemoteInput          RemoteInputController
 	DevInput             DevelopmentInputController
 	OnDevReboot          func()
@@ -374,6 +375,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.DisplayFrame != nil {
 		rootHandler = newDisplayFrameMux(rootHandler, cfg.DisplayFrame, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.AudioStream != nil {
+		rootHandler = newAudioStreamMux(rootHandler, cfg.AudioStream, cfg.Token, cfg.AllowUnauthenticated)
 	}
 	if cfg.Packages != nil {
 		protectedIDs := func() map[string]struct{} {

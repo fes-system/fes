@@ -37,7 +37,7 @@ def main():
     for name in sim.CHIP_VENDORS:
         sim.verify_vendor(name)
     sim.cpu_roms(empty)
-    bios.fixture_inputs(empty, ROOT / 'cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM')
+    bios.fes_fixture_inputs(empty)
     machine_sources = tuple(p for p in sim.SYSTEM_SOURCES if not p.endswith('/pcxt_boot.sv')) + (
         'cores/fes-common/rtl/fes_computer_mailbox.v', sim.MEMORY_SOURCES[-1],
         'cores/fes-pcxt/sim/bios_top.sv', 'cores/fes-pcxt/sim/media_empty_tb.cpp')

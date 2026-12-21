@@ -96,7 +96,7 @@ func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
 	}
 
 	raw := <-rawRes
-	if raw.Source != "raw" || raw.CaptureFormat != "fvc1" || raw.Width != 4 || raw.Height != 2 || raw.Sequence != 1 {
+	if raw.Source != "raw" || raw.CaptureFormat != "fvc1" || raw.Width != 4 || raw.Height != 2 || raw.Sequence != 1 || raw.MonotonicNS == 0 {
 		t.Fatalf("unexpected raw meta: %+v", raw)
 	}
 	if raw.RGB24[0] != 0x11 || raw.RGB24[1] != 0x22 || raw.RGB24[2] != 0x33 ||
@@ -108,8 +108,8 @@ func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
 		t.Fatalf("expected auto to return raw seq=1, got source=%q seq=%d", auto.Source, auto.Sequence)
 	}
 	disp := <-dispRes
-	if disp.Source != "display" || disp.Width != OutWidth || disp.Height != OutHeight || len(disp.RGB24) != OutWidth*OutHeight*3 {
-		t.Fatalf("unexpected display meta: source=%q %dx%d len=%d", disp.Source, disp.Width, disp.Height, len(disp.RGB24))
+	if disp.Source != "display" || disp.Width != OutWidth || disp.Height != OutHeight || len(disp.RGB24) != OutWidth*OutHeight*3 || disp.MonotonicNS == 0 {
+		t.Fatalf("unexpected display meta: source=%q %dx%d len=%d mono=%d", disp.Source, disp.Width, disp.Height, len(disp.RGB24), disp.MonotonicNS)
 	}
 	// Cropped 960x720 display frame must keep left pillarbox black and active area colored.
 	if disp.RGB24[0] != 0 || disp.RGB24[1] != 0 || disp.RGB24[2] != 0 {

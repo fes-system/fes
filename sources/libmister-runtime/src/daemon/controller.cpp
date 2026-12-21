@@ -304,6 +304,7 @@ std::string Controller::CaptureFrame(const Request& request, int* fd)
     reply.stride = frame.stride;
     reply.byte_count = static_cast<std::uint32_t>(frame.rgb24.size());
     reply.sequence = frame.sequence;
+    reply.monotonic_ns = frame.monotonic_ns;
     *fd = image;
     return Respond(request.protocol, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
 #else

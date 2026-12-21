@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
 )
 
 // FrameCapture lets shell commands grab a thread-safe RGBA snapshot from the
@@ -27,6 +29,7 @@ type captureResult struct {
 	img    *image.RGBA
 	source string
 	seq    uint32
+	monoNS uint64
 }
 
 // NewFrameCapture constructs an idle FrameCapture coordinator.
@@ -69,7 +72,7 @@ func (c *FrameCapture) Publish(src *image.RGBA, source string) {
 	c.mu.Unlock()
 
 	clone := cloneRGBA(src)
-	res := captureResult{img: clone, source: source, seq: seq}
+	res := captureResult{img: clone, source: source, seq: seq, monoNS: monoclock.NowNS()}
 	for _, ch := range waiters {
 		ch <- res
 		close(ch)
@@ -86,8 +89,15 @@ func (c *FrameCapture) Capture(ctx context.Context) (*image.RGBA, string, error)
 // CaptureWithSequence returns a cloned RGBA snapshot together with the
 // monotonically increasing Publish sequence number.
 func (c *FrameCapture) CaptureWithSequence(ctx context.Context) (*image.RGBA, string, uint32, error) {
+	img, source, seq, _, err := c.CaptureWithMeta(ctx)
+	return img, source, seq, err
+}
+
+// CaptureWithMeta returns a cloned RGBA snapshot together with its Publish
+// sequence number and capture-time monotonic nanosecond timestamp.
+func (c *FrameCapture) CaptureWithMeta(ctx context.Context) (*image.RGBA, string, uint32, uint64, error) {
 	if c == nil {
-		return nil, "", 0, errors.New("screenshot capture unavailable")
+		return nil, "", 0, 0, errors.New("screenshot capture unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -100,9 +110,9 @@ func (c *FrameCapture) CaptureWithSequence(ctx context.Context) (*image.RGBA, st
 		c.mu.Unlock()
 		src, source := fn()
 		if src == nil {
-			return nil, "", 0, errors.New("framebuffer unavailable")
+			return nil, "", 0, 0, errors.New("framebuffer unavailable")
 		}
-		return cloneRGBA(src), source, seq, nil
+		return cloneRGBA(src), source, seq, monoclock.NowNS(), nil
 	}
 	ch := make(chan captureResult, 1)
 	c.waiters = append(c.waiters, ch)
@@ -114,9 +124,9 @@ func (c *FrameCapture) CaptureWithSequence(ctx context.Context) (*image.RGBA, st
 	select {
 	case res := <-ch:
 		if res.img == nil {
-			return nil, "", 0, errors.New("empty framebuffer captured")
+			return nil, "", 0, 0, errors.New("empty framebuffer captured")
 		}
-		return res.img, res.source, res.seq, nil
+		return res.img, res.source, res.seq, res.monoNS, nil
 	case <-waitCtx.Done():
 		c.mu.Lock()
 		for i, w := range c.waiters {
@@ -129,7 +139,7 @@ func (c *FrameCapture) CaptureWithSequence(ctx context.Context) (*image.RGBA, st
 			c.want.Store(false)
 		}
 		c.mu.Unlock()
-		return nil, "", 0, waitCtx.Err()
+		return nil, "", 0, 0, waitCtx.Err()
 	}
 }
 

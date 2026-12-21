@@ -807,6 +807,35 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				}
 				error = gp_driver_->SetWallClock(local, deadline);
 			}
+			if (error.ok() && gp_driver_->TapeWriteCapable()) {
+				// Non-resettable PR-slot mailboxes (e.g. fes_zx81_min_core) can
+				// wake with media_frozen set while save_ready and save_busy are 0.
+				// Resume clears that stale freeze before execution starts so later
+				// tape BEGIN/EJECT commands are not blocked by E_STATE (4).
+				std::uint16_t snap_flags = 0;
+				const Error snap_err = gp_->Exchange(
+					generated::FesComputerOpcodeMediaSnapshotInfo, 0, 0, deadline, &snap_flags);
+				if (snap_err.ok()) {
+					const std::uint16_t known =
+						generated::FesComputerMediaSnapshotReadyMask |
+						generated::FesComputerMediaSnapshotDirtyMask |
+						generated::FesComputerMediaSnapshotFrozenMask |
+						generated::FesComputerMediaSnapshotBusyMask;
+					const std::uint16_t active_mask =
+						generated::FesComputerMediaSnapshotReadyMask |
+						generated::FesComputerMediaSnapshotBusyMask;
+					if ((snap_flags & ~known) == 0 &&
+						(snap_flags & active_mask) == 0 &&
+						(snap_flags & generated::FesComputerMediaSnapshotFrozenMask) != 0) {
+						std::uint16_t resume_resp = 0;
+						error = gp_->Exchange(
+							generated::FesComputerOpcodeMediaSnapshotControl, 0,
+							generated::FesComputerMediaSnapshotResume, deadline, &resume_resp);
+					}
+				} else if (!IsUnsupportedGpOpcodeError(snap_err)) {
+					error = snap_err;
+				}
+			}
 			if (error.ok() && upload_fw) {
 				error = gp_driver_->UploadFirmware(*upload_fw, clock_, deadline);
 			}

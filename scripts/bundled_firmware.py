@@ -66,7 +66,28 @@ AMSTRAD = {
 }
 
 
+# XT firmware is an 8 KiB system ROM plus the two public-domain character ROMs
+# in the upload layout shared by the DE25 PC/XT package and simulator.
+XT_ROOT = 'sources/misteross/cores/fes-pcxt/firmware'
+XT_SOURCE_FILES = tuple(f'{XT_ROOT}/{name}' for name in (
+    'fes_xt/bios.S', 'fes_xt/video.inc', 'fes_xt/floppy.inc', 'fes_xt/rom.lock',
+    'fes_xt/fes-xt.bin', 'fes_xt/COPYING', 'hardware-dos.json',
+    'cga-font-8x8.bin', 'mda-font-8x14.bin', 'THIRD-PARTY-NOTICES.md')) + (
+    'sources/misteross/scripts/build_fes_xt_bios.py',
+    'sources/misteross/scripts/pcxt_bios.py',
+    'sources/misteross/scripts/sim_fes_pcxt.py',
+)
+XT_FIRMWARE = dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS',
+    version='1.00', core_id='fes.pcxt-dos', rom_id='pcxt-firmware',
+    file='fes-xt-bios.rom', size=73728, open_rom='pcxt',
+    source_files=XT_SOURCE_FILES, licence_path=f'{XT_ROOT}/fes_xt/COPYING',
+    licence='GPL-3.0-only', licence_name='GNU General Public License v3',
+    notice='Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. '
+           'The corresponding firmware source, build scripts and font provenance are listed with this image.')
+
+
 FIRMWARE = (
+    XT_FIRMWARE,
     dict(AMSTRAD, kind='firmware', id='amstrad-spectrum-48k', name='ZX Spectrum 48K ROM',
          version='48K BASIC (spectrum-roms 20081224)',
          core_id='fes.spectrum', rom_id='spectrum-firmware', file='spectrum-48k.rom',
@@ -130,6 +151,7 @@ OPEN_ROM_SOURCES = (
 OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
                    'software under GPL-2.0-or-later; its source is listed with it.')
 CATALOG_FIRMWARE = (
+    XT_FIRMWARE,
     dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 ROM',
          version='open ROM: no trig functions, string arrays or printer yet',
          core_id='fes.zx81', rom_id='machine-rom', file='zx81-openrom.bin', size=8192,
@@ -229,6 +251,8 @@ def git_file(root, commit, path):
 def open_rom_files(entry, root):
     """The tree files an open ROM is built from: its source folder's
     assembler files, the shared font and the build scripts."""
+    if 'source_files' in entry:
+        return entry['source_files']
     paths = []
     for folder in entry['source_dirs']:
         paths += sorted(str(p.relative_to(root)) for p in (Path(root) / folder).iterdir()
@@ -239,6 +263,9 @@ def open_rom_files(entry, root):
 def assemble_open_rom(model, root):
     """Run the tree's assembler for one open ROM model (slow: minutes)."""
     sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
+    if model == 'pcxt':
+        import pcxt_bios
+        return pcxt_bios.upload_image(Path(root) / 'sources/misteross')
     import build_zx81_openrom
     with tempfile.TemporaryDirectory() as out:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -268,7 +295,6 @@ def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
     output.mkdir(parents=True, exist_ok=True)
     commit = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', f'{commit or "HEAD"}^{{commit}}'],
                             check=True, capture_output=True, text=True).stdout.strip()
-    licence = Path(root) / 'sources/FogCast/licenses/spdx/GPL-2.0.txt'
     staged, images = [], {}
     for entry in firmware:
         image, origins, sources = build_open_rom(entry, root, commit, images)
@@ -276,7 +302,8 @@ def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
         data = {key: entry[key] for key in keys}
         data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
         data['licence_file'] = 'LICENSE.txt'
-        files = {entry['file']: image, 'LICENSE.txt': licence.read_bytes(),
+        licence = entry.get('licence_path', 'sources/FogCast/licenses/spdx/GPL-2.0.txt')
+        files = {entry['file']: image, 'LICENSE.txt': git_file(root, commit, licence),
                  'manifest.json': (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode()}
         directory = output / entry['id']
         directory.mkdir()
@@ -305,6 +332,8 @@ def manifest(entry, archives):
 
 def entry_sources(entry, archives):
     """The corresponding source: named tarballs, or the origin packages that carry it."""
+    if entry.get('open_rom'):
+        return []  # exact source is supplied by the stage_catalog manifest
     if entry.get('sources'):
         return [dict(s) for s in entry['sources']]
     if entry['kind'] == 'disk':
@@ -321,6 +350,11 @@ def stage(output, cache, firmware=FIRMWARE, archives=ARCHIVES, fetcher=fetch, ro
     fetched = {}
     staged = []
     for entry in firmware:
+        if entry.get('open_rom'):
+            with tempfile.TemporaryDirectory(dir=output) as temp:
+                staged.extend(stage_catalog(temp, root=root, firmware=(entry,)))
+                os.rename(Path(temp) / entry['id'], output / entry['id'])
+            continue
         for name in set(origin_names(entry)) | {n for n, _ in entry.get('contains', ())} | (
                 {entry['licence_archive']} if entry.get('licence_archive') else set()):
             if name not in fetched:

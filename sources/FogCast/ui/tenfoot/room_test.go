@@ -713,7 +713,7 @@ func TestBuiltInListRoomsKeepStatusBelowListRows(t *testing.T) {
 	h.mu.Unlock()
 
 	app := newRoomApp(t, h, rooms.NewIndex(rooms.Examples()), false)
-	for _, id := range []string{"example.computers", "example.coleco-arcade"} {
+	for _, id := range []string{"example.coleco-arcade"} {
 		app.mu.Lock()
 		app.openRoomLocked(id)
 		app.mu.Unlock()

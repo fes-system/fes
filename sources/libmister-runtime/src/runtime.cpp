@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <limits>
@@ -44,6 +45,20 @@ constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
 Error Busy(const char* message)
 {
 	return {ErrorCode::busy, message, "lifecycle"};
+}
+
+std::uint64_t CaptureMonotonicNs()
+{
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 Error Invalid(const char* message)
@@ -211,7 +226,8 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 		// declaration. Offer the reader only for the active, eligible machine.
 		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
 			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
-		abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
+		if (position == abi.interfaces.end() || position->id != PC386CaptureID)
+			abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
 		return;
 	}
 }
@@ -255,7 +271,8 @@ void OfferDe25NativeCapture(const CoreDescriptor& descriptor, SupportedABI& abi)
 			continue;
 		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
 			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
-		abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
+		if (position == abi.interfaces.end() || position->id != De25NativeCaptureID)
+			abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
 		return;
 	}
 }
@@ -1690,6 +1707,9 @@ public:
         }
         if (use_menu) {
             const Error err = hardware_.CaptureMenuFrame(result);
+            if (err.ok() && result->monotonic_ns == 0) {
+                result->monotonic_ns = CaptureMonotonicNs();
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 busy_ = false;
@@ -1731,6 +1751,7 @@ public:
             result->width = w;
             result->height = h;
             result->stride = w * 3u;
+            result->monotonic_ns = CaptureMonotonicNs();
             result->rgb24 = dc.ppm.substr(header_bytes, expected);
             return {};
         }
@@ -1738,6 +1759,9 @@ public:
             return {ErrorCode::io_failed, "frame capture did not complete", "capture"};
         CapturedFrame frame = queued.get();
         if (!frame.error.ok()) return frame.error;
+        if (frame.monotonic_ns == 0) {
+            frame.monotonic_ns = CaptureMonotonicNs();
+        }
         *result = std::move(frame);
         return {};
     }
@@ -2019,6 +2043,15 @@ public:
 				status_.menu_display.blitter_minor = 0;
 				status_.menu_display.frame_mapping = false;
 				status_.menu_display.available = overlay_was_open;
+				if (status_.menu_display.geometry.width >= CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth &&
+					status_.menu_display.geometry.height >= CpuHdmiScaler::kPictureHeight) {
+					status_.menu_display.picture = {
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureLeft),
+						0u,
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureWidth),
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureHeight),
+					};
+				}
 				if (overlay_was_open) {
 					status_.menu_display.generation = ++next_menu_generation_;
 					status_.menu_display.live.scanout_frame = MenuScanoutFrame::matching;

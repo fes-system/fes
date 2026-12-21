@@ -108,6 +108,26 @@ class PCXTDosHILAcceptanceTests(unittest.TestCase):
         self.assertEqual(result['prompt']['row'], 24)
         self.assertEqual(result['prompt']['column'], 0)
 
+    def test_native_cga_prompt_and_near_miss(self):
+        for text in (acceptance.PROMPT, b"A;\\>"):
+            with self.subTest(text=text):
+                width, height = 640, 200
+                rgb = bytearray(width * height * 3)
+                for column, character in enumerate(text):
+                    for gy in range(8):
+                        bits = self.font[character * 16 + gy]
+                        for gx in range(8):
+                            if bits & (0x80 >> gx):
+                                offset = ((21 * 8 + gy) * width + column * 8 + gx) * 3
+                                rgb[offset:offset + 3] = bytes((170, 170, 170))
+                if text == acceptance.PROMPT:
+                    result = acceptance.find_prompt(width, height, rgb, self.font)
+                    self.assertEqual((result['row'], result['column']), (21, 0))
+                    self.assertEqual(result['score'], 1.0)
+                else:
+                    with self.assertRaises(ValueError):
+                        acceptance.find_prompt(width, height, rgb, self.font)
+
     def test_kit_b_prompt_color_variation_matches_locked_glyphs(self):
         width, height, captured = kit_b_prompt_samples()
         result = acceptance.find_prompt(width, height, captured, self.font)

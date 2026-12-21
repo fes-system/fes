@@ -21,8 +21,10 @@ func (a *App) controllersSnapshotLocked() ControllersSnapshot {
 	snap := ControllersSnapshot{
 		Open:          true,
 		Family:        info.Family,
+		Player:        info.Player,
 		Tested:        info.Tested,
 		CanLearn:      !info.NoLearn,
+		CanAssignPort: a.padPorts != nil,
 		SettingsCombo: padSettingsComboEnabled(info, a.padProfilesLocked()[info.GUID]),
 		Focus:         c.focus,
 		Status:        c.status,
@@ -71,6 +73,25 @@ func (a *App) controllersSnapshotLocked() ControllersSnapshot {
 		now := sends[padSources[c.focus].code]
 		for _, t := range padTargets {
 			snap.Picker.Targets = append(snap.Picker.Targets, ControllerTarget{Label: t.label, Note: t.note, Group: t.group, Now: t.code == now})
+		}
+	}
+	if c.portPicker.open {
+		snap.PortPicker.Open = true
+		snap.PortPicker.Index = c.portPicker.index
+		padIDs := a.padIDsLocked()
+		for p := 1; p <= controllerPlayerPortCount; p++ {
+			opt := ControllerPortOption{
+				Player: p,
+				Now:    info.Player == p,
+			}
+			for _, id := range padIDs {
+				if id != c.pad && a.pads[id].Player == p {
+					opt.Holder = padDisplayName(a.pads[id])
+					opt.Occupied = true
+					break
+				}
+			}
+			snap.PortPicker.Options = append(snap.PortPicker.Options, opt)
 		}
 	}
 	return snap

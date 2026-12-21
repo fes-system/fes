@@ -74,9 +74,10 @@ void TestCaptureFrameProtocol()
 	reply.stride = 960;
 	reply.byte_count = 192000;
 	reply.sequence = 42;
+	reply.monotonic_ns = 987654321ull;
 	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
-	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42})") != std::string::npos);
+	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42,"monotonic_ns":987654321})") != std::string::npos);
 }
 
 void TestCaptureAudioProtocol()
@@ -1823,6 +1824,10 @@ void TestSessionDisplayRequestAndBoundStatus()
  const auto idle=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(idle.find("\"session\"")==std::string::npos&&idle.find("\"core_generation\"")==std::string::npos&&
   idle.find("\"picture\"")==std::string::npos&&idle.find("\"focus\"")==std::string::npos);
+ status.menu_display.session=true;status.menu_display.core_generation=8;status.menu_display.picture={0,0,0,0};
+ const auto no_picture=mister::daemon::EncodeResponse(2,true,status,"test");
+ assert(no_picture.find("\"session\":true,\"core_generation\":8,\"focus\":\"machine\"")!=std::string::npos&&
+  no_picture.find("\"picture\"")==std::string::npos);
 }
 
 std::vector<std::string> PartsResponseFixtures() {

@@ -328,6 +328,14 @@ class BootScreenTests(unittest.TestCase):
             return (112, 112, 255) if 180 <= y <= 184 and 120 <= x <= 300 and x % 3 else p
         self.assertFalse(boot.c64_basic_ready(edit(frame("c64-basic-ready"), text))[0])
 
+    def test_pcxt_default_requires_the_bundle_digest_and_no_saved_rom(self):
+        digest = "a" * 64
+        default = {"bundled_default": True, "media_id": "", "bundled_media_id": digest}
+        self.assertTrue(boot.pcxt_default_rom(default, digest))
+        self.assertFalse(boot.pcxt_default_rom({**default, "media_id": digest}, digest))
+        self.assertFalse(boot.pcxt_default_rom({**default, "bundled_media_id": "b" * 64}, digest))
+        self.assertFalse(boot.pcxt_default_rom({**default, "bundled_default": False}, digest))
+
     def test_pcxt_post_is_recognised_shifted_or_smaller(self):
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg is not installed")

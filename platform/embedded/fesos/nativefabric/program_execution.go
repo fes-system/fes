@@ -290,6 +290,7 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 		p.window = win
+		p.attachAudioPCM1(win)
 		span := min(win.Config().Span, uint64(64<<10))
 		if err := win.ZeroGuestMemory(0, span); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
