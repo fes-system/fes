@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+)
+
+func publishFakeSlot(fb *fakeWorkerBackend, slot int, seq uint32, w, h int, format CaptureFormat, fill func(slot []uint32)) {
+	fill(fb.capSlots[slot])
+	var magic uint32
+	switch format {
+	case FormatIndex8:
+		magic = CaptureMagicIndex8
+	case FormatRGB565:
+		magic = CaptureMagicRGB565
+	default:
+		magic = CaptureMagicBGRX
+	}
+	fb.capTrailers[slot][trailerDimsWord].Store(uint32(w) | (uint32(h) << 16))
+	fb.capTrailers[slot][trailerMagicWord].Store(magic)
+	fb.capTrailers[slot][trailerSeqWord].Store(seq)
+}
+
+func waitPresented(t *testing.T, w *Worker, minFrames uint64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if w.Status().FramesPresented >= minFrames {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d presented frames (got %d)", minFrames, w.Status().FramesPresented)
+}
+
+func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	cfg := DefaultConfig()
+	cfg.Mode = ModeFrame
+	cfg.Scale = ScaleNearest
+	cfg.PollUS = 500
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = w.Stop(stopCtx)
+	}()
+
+	// 1. FVC1 (BGRX8888) raw + display (cropped 960x720 with black pillarboxes) + static reuse.
+	publishFakeSlot(fb, 0, 1, 4, 2, FormatBGRX8888, func(s []uint32) {
+		s[0] = 0x00112233 // R=0x11, G=0x22, B=0x33
+		s[1] = 0x00445566
+	})
+	waitPresented(t, w, 1)
+
+	rawRes := make(chan CapturedFrame, 1)
+	autoRes := make(chan CapturedFrame, 1)
+	dispRes := make(chan CapturedFrame, 1)
+	errCh := make(chan error, 3)
+
+	go func() {
+		f, err := w.CaptureFrame(context.Background(), "raw")
+		if err == nil {
+			rawRes <- f
+		}
+		errCh <- err
+	}()
+	go func() {
+		f, err := w.CaptureFrame(context.Background(), "auto")
+		if err == nil {
+			autoRes <- f
+		}
+		errCh <- err
+	}()
+	go func() {
+		f, err := w.CaptureFrame(context.Background(), "display")
+		if err == nil {
+			dispRes <- f
+		}
+		errCh <- err
+	}()
+
+	for i := 0; i < 3; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("CaptureFrame #%d failed: %v", i, err)
+		}
+	}
+
+	raw := <-rawRes
+	if raw.Source != "raw" || raw.CaptureFormat != "fvc1" || raw.Width != 4 || raw.Height != 2 || raw.Sequence != 1 {
+		t.Fatalf("unexpected raw meta: %+v", raw)
+	}
+	if raw.RGB24[0] != 0x11 || raw.RGB24[1] != 0x22 || raw.RGB24[2] != 0x33 ||
+		raw.RGB24[3] != 0x44 || raw.RGB24[4] != 0x55 || raw.RGB24[5] != 0x66 {
+		t.Fatalf("unexpected FVC1 pixels: %x", raw.RGB24[:6])
+	}
+	auto := <-autoRes
+	if auto.Source != "raw" || auto.Sequence != 1 {
+		t.Fatalf("expected auto to return raw seq=1, got source=%q seq=%d", auto.Source, auto.Sequence)
+	}
+	disp := <-dispRes
+	if disp.Source != "display" || disp.Width != OutWidth || disp.Height != OutHeight || len(disp.RGB24) != OutWidth*OutHeight*3 {
+		t.Fatalf("unexpected display meta: source=%q %dx%d len=%d", disp.Source, disp.Width, disp.Height, len(disp.RGB24))
+	}
+	// Cropped 960x720 display frame must keep left pillarbox black and active area colored.
+	if disp.RGB24[0] != 0 || disp.RGB24[1] != 0 || disp.RGB24[2] != 0 {
+		t.Fatalf("expected black left pillarbox, got %x", disp.RGB24[:3])
+	}
+	centerOff := PictureLeft * 3
+	if disp.RGB24[centerOff] != 0x11 || disp.RGB24[centerOff+1] != 0x22 || disp.RGB24[centerOff+2] != 0x33 {
+		t.Fatalf("expected active pixel 112233 at x=%d, got %x", PictureLeft, disp.RGB24[centerOff:centerOff+3])
+	}
+
+	// 2. FV56 (RGB565).
+	publishFakeSlot(fb, 1, 2, 2, 1, FormatRGB565, func(s []uint32) {
+		// px0 = pure red (0xF800), px1 = pure green (0x07E0)
+		s[0] = uint32(0xF800) | (uint32(0x07E0) << 16)
+	})
+	waitPresented(t, w, 2)
+	f56, err := w.CaptureFrame(context.Background(), "raw")
+	if err != nil {
+		t.Fatalf("FV56 capture: %v", err)
+	}
+	if f56.CaptureFormat != "fv56" || f56.Sequence != 2 {
+		t.Fatalf("unexpected FV56 meta: %+v", f56)
+	}
+	if f56.RGB24[0] != 0xFF || f56.RGB24[1] != 0x00 || f56.RGB24[2] != 0x00 ||
+		f56.RGB24[3] != 0x00 || f56.RGB24[4] != 0xFF || f56.RGB24[5] != 0x00 {
+		t.Fatalf("unexpected FV56 pixels: %x", f56.RGB24)
+	}
+
+	// 3. FVI1 (index8 + palette).
+	publishFakeSlot(fb, 2, 3, 4, 1, FormatIndex8, func(s []uint32) {
+		s[CapturePaletteWordOffset+1] = 0x00AA5500
+		s[CapturePaletteWordOffset+2] = 0x000011EE
+		s[0] = 0x00020102 // idx: 2, 1, 2, 0
+	})
+	waitPresented(t, w, 3)
+	fi, err := w.CaptureFrame(context.Background(), "raw")
+	if err != nil {
+		t.Fatalf("FVI1 capture: %v", err)
+	}
+	if fi.CaptureFormat != "fvi1" || fi.Sequence != 3 {
+		t.Fatalf("unexpected FVI1 meta: %+v", fi)
+	}
+	want := []byte{0x00, 0x11, 0xEE, 0xAA, 0x55, 0x00, 0x00, 0x11, 0xEE, 0x00, 0x00, 0x00}
+	for i := range want {
+		if fi.RGB24[i] != want[i] {
+			t.Fatalf("FVI1 pixel mismatch at %d: got %x want %x", i, fi.RGB24, want)
+		}
+	}
+
+	// Invalid source rejected cleanly.
+	if _, err := w.CaptureFrame(context.Background(), "bogus"); !errors.Is(err, ErrCaptureInvalidSource) {
+		t.Fatalf("expected ErrCaptureInvalidSource, got %v", err)
+	}
+}
+
+func TestCaptureFrameStoppedAndOverlayUncropped(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	if _, err := w.CaptureFrame(context.Background(), "auto"); !errors.Is(err, ErrCaptureStopped) {
+		t.Fatalf("expected ErrCaptureStopped on idle worker, got %v", err)
+	}
+
+	// Verify uncropped 1280x720 display capture when an overlay is active.
+	ovBuf := make([]uint32, OutWidth*OutHeight)
+	ovBuf[0] = 0xFFCC3344
+	p := unsafe.Pointer(&ovBuf[0])
+	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovBuf))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	w.SetOverlay(&OverlayView{
+		Pixels:       uintptr(p),
+		StrideWords:  OutWidth,
+		LeftNonEmpty: true,
+	})
+	cfg := DefaultConfig()
+	cfg.Mode = ModeFrame
+	cfg.PollUS = 500
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	publishFakeSlot(fb, 0, 1, 2, 1, FormatBGRX8888, func(s []uint32) {
+		s[0] = 0x00010203
+	})
+	waitPresented(t, w, 1)
+	disp, err := w.CaptureFrame(context.Background(), "display")
+	if err != nil {
+		t.Fatalf("display capture with overlay: %v", err)
+	}
+	if disp.RGB24[0] != 0xCC || disp.RGB24[1] != 0x33 || disp.RGB24[2] != 0x44 {
+		t.Fatalf("expected overlay pixel cc3344 at (0,0), got %x", disp.RGB24[:3])
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := w.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+type hookPublishBackend struct {
+	*fakeWorkerBackend
+	onPublish func(slot uint8)
+}
+
+func (b *hookPublishBackend) PublishScanoutSlot(slot uint8) (ScanoutInfo, error) {
+	if b.onPublish != nil {
+		b.onPublish(slot)
+	}
+	return b.fakeWorkerBackend.PublishScanoutSlot(slot)
+}
+
+func TestCaptureFrameDisplaySequenceMatchesPublishedFrame(t *testing.T) {
+	for _, mode := range []PresentMode{ModeFrame, ModeStripe} {
+		t.Run(mode.String(), func(t *testing.T) {
+			fb := newFakeWorkerBackend(t)
+			var w *Worker
+			capRes := make(chan CapturedFrame, 1)
+			capErr := make(chan error, 1)
+			hooked := false
+
+			hb := &hookPublishBackend{
+				fakeWorkerBackend: fb,
+				onPublish: func(slot uint8) {
+					if hooked {
+						return
+					}
+					hooked = true
+					go func() {
+						f, err := w.CaptureFrame(context.Background(), "display")
+						if err == nil {
+							capRes <- f
+						}
+						capErr <- err
+					}()
+					deadline := time.Now().Add(2 * time.Second)
+					for time.Now().Before(deadline) {
+						w.capMu.Lock()
+						queued := len(w.displayWaiters)
+						w.capMu.Unlock()
+						if queued > 0 {
+							return
+						}
+						time.Sleep(100 * time.Microsecond)
+					}
+				},
+			}
+
+			w = NewWorker(nil, hb)
+			cfg := DefaultConfig()
+			cfg.Mode = mode
+			cfg.Scale = ScaleNearest
+			cfg.PollUS = 500
+			if err := w.Start(context.Background(), cfg); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = w.Stop(stopCtx)
+			}()
+
+			publishFakeSlot(fb, 0, 7, 4, 2, FormatBGRX8888, func(s []uint32) {
+				s[0] = 0x00112233
+			})
+
+			select {
+			case err := <-capErr:
+				if err != nil {
+					t.Fatalf("display capture failed: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for display capture")
+			}
+
+			disp := <-capRes
+			if disp.Source != "display" || disp.Sequence != 1 {
+				t.Fatalf("expected display frame with sequence 1, got source=%q seq=%d", disp.Source, disp.Sequence)
+			}
+			centerOff := PictureLeft * 3
+			if disp.RGB24[centerOff] != 0x11 || disp.RGB24[centerOff+1] != 0x22 || disp.RGB24[centerOff+2] != 0x33 {
+				t.Fatalf("expected pixel 112233 at x=%d, got %x", PictureLeft, disp.RGB24[centerOff:centerOff+3])
+			}
+		})
+	}
+}

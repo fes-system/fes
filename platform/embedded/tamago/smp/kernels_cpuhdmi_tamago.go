@@ -23,3 +23,9 @@ func resolveHostPtr(addr uint64) unsafe.Pointer {
 	}
 	return unsafe.Add(nil, uintptr(addr))
 }
+
+// ResolveCpuHdmiPointer converts a flat uint64 physical address into an
+// unsafe.Pointer on bare-metal TamaGo targets.
+func ResolveCpuHdmiPointer(addr uint64) unsafe.Pointer {
+	return resolveHostPtr(addr)
+}
