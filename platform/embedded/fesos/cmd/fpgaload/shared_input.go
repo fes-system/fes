@@ -336,6 +336,13 @@ func (s *sharedProgramMulti) SetPlayerPort(padID int, player int) error {
 	}
 	return err
 }
+func (s *sharedProgramMulti) ClearPlayerPort(padID int) error {
+	err := s.hub.ClearPlayerPort(padID)
+	if err == nil {
+		s.syncDiagnostics()
+	}
+	return err
+}
 func (s *sharedProgramMulti) SaveBondsIfDirty(ctx context.Context) (bool, error) {
 	return s.hub.SaveBondsIfDirty(ctx)
 }

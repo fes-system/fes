@@ -327,9 +327,11 @@ func (h *Hub) syncPlayerPortLED(source playerPortSource, slot uint8, port uint8,
 			return
 		}
 		if !assigned {
+			if w.ledAssigned {
+				w.ledDirty = wiredKindHasPlayerLED(w.kind)
+			}
 			w.ledAssigned = false
 			w.ledPort = 0
-			w.ledDirty = false
 			return
 		}
 		if !w.ledAssigned || w.ledPort != port {
@@ -398,6 +400,30 @@ func (h *Hub) SetPlayerPort(padID int, player int) error {
 	}
 	h.padGeneration++
 	if target.source == playerPortBT || displaced.source == playerPortBT {
+		h.btGeneration++
+	}
+	h.recomputeGamepad()
+	return nil
+}
+
+// ClearPlayerPort removes padID from its assigned player port (if any) without
+// promoting waiting overflow pads, and schedules its physical LED off.
+func (h *Hub) ClearPlayerPort(padID int) error {
+	if h == nil {
+		return errNilHub
+	}
+	target, ok := h.padOwnerForID(padID)
+	if !ok {
+		return errUnknownGamepad
+	}
+	srcPort, hadSrc := h.playerPortFor(target.source, target.slot)
+	if !hadSrc {
+		return nil
+	}
+	h.playerPorts[srcPort] = playerPortOwner{}
+	h.syncPlayerPortLED(target.source, target.slot, 0, false)
+	h.padGeneration++
+	if target.source == playerPortBT {
 		h.btGeneration++
 	}
 	h.recomputeGamepad()

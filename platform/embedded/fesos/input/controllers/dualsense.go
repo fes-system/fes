@@ -372,6 +372,21 @@ func BuildDualSenseUSBRumble(dst []byte, rumbleRight, rumbleLeft uint8) int {
 	return buildDualSenseUSBOutput(dst, 0, rumbleRight, rumbleLeft, false)
 }
 
+// BuildDualSenseUSBLEDOff writes a 48-byte wired USB DualSense output report 0x02
+// preserving rumble motors while turning player LEDs and lightbar RGB off.
+func BuildDualSenseUSBLEDOff(dst []byte, rumbleRight, rumbleLeft uint8) int {
+	if len(dst) < DualSenseUSBOutputLen {
+		return 0
+	}
+	clear(dst[:DualSenseUSBOutputLen])
+	dst[0] = 0x02
+	dst[1] = 0x03 // valid_flag0: compatible vibration + haptics select
+	dst[2] = 0x14 // valid_flag1: lightbar (0x04) + player LEDs (0x10)
+	dst[3] = rumbleRight
+	dst[4] = rumbleLeft
+	return DualSenseUSBOutputLen
+}
+
 func buildDualShock4USBOutput(dst []byte, playerSlot, rumbleRight, rumbleLeft uint8, setLEDs bool) int {
 	if len(dst) < DualShock4USBOutputLen {
 		return 0
@@ -401,4 +416,18 @@ func BuildDualShock4USBOutput(dst []byte, playerSlot, rumbleRight, rumbleLeft ui
 // updating only rumble motors without modifying lightbar RGB.
 func BuildDualShock4USBRumble(dst []byte, rumbleRight, rumbleLeft uint8) int {
 	return buildDualShock4USBOutput(dst, 0, rumbleRight, rumbleLeft, false)
+}
+
+// BuildDualShock4USBLEDOff writes a 32-byte wired USB DualShock 4 output report 0x05
+// preserving rumble motors while turning lightbar RGB off.
+func BuildDualShock4USBLEDOff(dst []byte, rumbleRight, rumbleLeft uint8) int {
+	if len(dst) < DualShock4USBOutputLen {
+		return 0
+	}
+	clear(dst[:DualShock4USBOutputLen])
+	dst[0] = 0x05
+	dst[1] = 0x07 // valid_flags: rumble + lightbar RGB + blink off
+	dst[4] = rumbleRight
+	dst[5] = rumbleLeft
+	return DualShock4USBOutputLen
 }

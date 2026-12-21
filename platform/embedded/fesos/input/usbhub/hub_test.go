@@ -2551,9 +2551,19 @@ func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
 	if !hasBTDualSenseLED(0x0042, 0x0061, 0x0a) {
 		t.Fatalf("expected BT DualSense P2 LED 0x0a after swap, packets=%x", bus.btACLOutPipe.outPackets)
 	}
-	// Promote overflow DS4 (ID=103, Player 0) onto P1 -> displaces wired DualSense (ID=2) to Player 0.
+	// Promote overflow DS4 (ID=103, Player 0) onto P1 -> displaces wired DualSense (ID=2) to Player 0
+	// and turns off the displaced wired DualSense LED/lightbar on the next Service().
+	p1DSOut := bus.pipes[key32(4, 0x03)]
+	p1DSOut.outPackets = nil
 	if err := hub.SetPlayerPort(103, 1); err != nil {
 		t.Fatalf("SetPlayerPort(103, 1): %v", err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1DSOut.outPackets) != 1 || p1DSOut.outPackets[0][0] != 0x02 || p1DSOut.outPackets[0][2] != 0x14 ||
+		p1DSOut.outPackets[0][44] != 0 || p1DSOut.outPackets[0][45] != 0 || p1DSOut.outPackets[0][46] != 0 || p1DSOut.outPackets[0][47] != 0 {
+		t.Fatalf("expected wired DualSense LED-off output after displacement, got %x", p1DSOut.outPackets)
 	}
 	n = hub.GamepadDevicesInto(devs[:])
 	gotByID := map[int]int{}
@@ -2578,5 +2588,17 @@ func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocations in SetPlayerPort, got %.1f", allocs)
+	}
+
+	// ClearPlayerPort removes wired XInput (ID=1, P4) and turns its ring LED off.
+	p1XIOut.outPackets = nil
+	if err := hub.ClearPlayerPort(1); err != nil {
+		t.Fatalf("ClearPlayerPort(1): %v", err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1XIOut.outPackets) != 1 || p1XIOut.outPackets[0][0] != 0x01 || p1XIOut.outPackets[0][1] != 0x03 || p1XIOut.outPackets[0][2] != 0x00 {
+		t.Fatalf("expected wired XInput LED-off [01 03 00] after ClearPlayerPort, got %x", p1XIOut.outPackets)
 	}
 }
