@@ -412,6 +412,7 @@ type App struct {
 	homeRecentsLoaded   bool
 	homeRecentsGen      int
 	room                *rooms.Instance
+	roomBudget          rooms.Budget
 	roomStack           []*rooms.Instance
 	roomFrame           rooms.Frame
 	roomErr             string

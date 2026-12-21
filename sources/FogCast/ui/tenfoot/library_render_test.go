@@ -414,7 +414,7 @@ func TestBlockedLibraryConfirmDoesNotFailTheResumedHome(t *testing.T) {
 func TestLibraryHomeKeyClosesLibraryOverlaysAndResumesHome(t *testing.T) {
 	app := libraryHomeApp(t)
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	app.HandleCommand(CmdDetails, time.Now())
 	if !app.Snapshot().Detail.Open {
 		t.Fatal("Library Details did not open")
@@ -692,7 +692,7 @@ func TestLibraryBackHintFitsAt1024(t *testing.T) {
 func TestLibraryHeaderListAndDetailsShareOneClassifier(t *testing.T) {
 	app := libraryHomeApp(t, true)
 	app.HandleCommand(CmdSelect, time.Now())
-	snap := waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	snap := waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	focus := snap.Games[snap.Grid.Focus]
 	app.mu.Lock()
 	app.kitLeaseHave = true
@@ -723,7 +723,7 @@ func TestReadyDetailsSaysWhereAPairedLaunchPlays(t *testing.T) {
 func TestOneBackFromTheLibraryNeverOpensTheHomePicker(t *testing.T) {
 	app := libraryHomeApp(t, true)
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	app.mu.Lock()
 	app.kitLeaseHave = true
 	app.kitLease = KitLeaseStatus{Unavailable: true}
