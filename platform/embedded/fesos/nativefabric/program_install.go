@@ -113,8 +113,7 @@ func (b *ProgramBackend) Install(ctx context.Context, generation uint64, plan *P
 	if err := b.lockOperation(ctx); err != nil {
 		return err
 	}
-	defer b.operation.Unlock()
-	defer b.publish()
+	defer b.unlockAndPublish()
 	view := b.service.Status()
 	if view.State != ProgramReady || view.Generation != generation || b.inputFault != nil || len(b.entries) >= MaxProgramEntries {
 		return ErrProgramSession
