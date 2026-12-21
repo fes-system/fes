@@ -76,7 +76,7 @@ def request(path, payload=None):
 
 
 def selected_video_source(api, mode, local_device):
-    if mode.strip().lower() == 'network':
+    if mode.strip().lower() in ('network', 'none', 'no'):
         return api.rstrip('/') + '/api/v1/session/frame?source=auto&format=png'
     return local_device
 

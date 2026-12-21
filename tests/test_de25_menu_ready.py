@@ -406,6 +406,12 @@ class MenuSmokeNetworkVideoTests(unittest.TestCase):
             self.menu.selected_video_source("http://127.0.0.1:8787/", "network", "/dev/video0"),
             "http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png",
         )
+        for mode in ("none", "no"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    self.menu.selected_video_source("http://127.0.0.1:8787", mode, "/dev/video0"),
+                    "http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png",
+                )
         self.assertEqual(
             self.menu.selected_video_source("http://127.0.0.1:8787", "hdmi", "/dev/video0"),
             "/dev/video0",

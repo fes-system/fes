@@ -27,8 +27,10 @@ exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
 (`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
 `fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
 kits without physical HDMI capture.
-The MENU package smoke follows the selected capture mode too. In network mode
-it captures idle MENU frames through the host frame endpoint and checks the
+The MENU package smoke follows the selected capture mode too. Network and
+no-video jobs capture idle MENU frames through the host frame endpoint, since
+this smoke still checks the picture and must not open an unavailable HDMI
+capture device. HDMI mode captures directly. Network mode also checks the
 active package's runtime status for the hardware-acknowledged black bootstrap
 (the exact MENU package, sequence zero, no underflows, and measured healthy
 scanout status). HDMI
