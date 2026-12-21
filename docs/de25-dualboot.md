@@ -89,7 +89,7 @@ next=
   the Tenfoot catalog alongside `/api/v1/platforms`. When
   `--fesdata3-writable` (or `--de25-parity-profile`) is enabled, FesOS
   persists core saves/ATA deltas under `fesdata3/saves/` (with read fallback
-  to `FES/SAVES/`) and Tenfoot preferences under `fesdata3/tamago/prefs.json`
+  to `FES/SAVES/`) and Tenfoot preferences under `fesdata3/fesos/prefs.json`
   (seeding from `FES/PREFS.JSON` or Linux `fogcast/state/FogCast/tenfoot.json`
   when absent).
 

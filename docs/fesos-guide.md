@@ -165,7 +165,7 @@ FesOS runs an in-process Catalog v2 client
 boot it starts with the official source
 `https://catalog.fes-system.org/v2/{channel}` (`stable`, `nightly` or
 `experimental`). Extra sources persist on writable FESDATA3 as
-`tamago/catalog-sources.json`. Installed rooms live under `rooms/`;
+`fesos/catalog-sources.json`. Installed rooms live under `rooms/`;
 themes under `themes/`.
 
 The client refuses to fetch until the wall clock is synchronized
