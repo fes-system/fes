@@ -119,6 +119,7 @@ func (b *fakeWorkerBackend) SetScanoutCrop(crop960 bool) error {
 	return nil
 }
 
+func (b *fakeWorkerBackend) RefreshHz() uint32 { return 60 }
 func (b *fakeWorkerBackend) SetPresenterSuppressed(suppressed bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -330,5 +331,36 @@ func TestWorkerBeamModeOverlayRefreshUsesBackSlot(t *testing.T) {
 	}
 	if err := w.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+type refreshBackend struct {
+	fakeWorkerBackend
+	hz   uint32
+	word uint32
+}
+
+func (b *refreshBackend) RefreshHz() uint32 { return b.hz }
+func (b *refreshBackend) ReadTrailerWord(_, word int) uint32 {
+	if word == beaconMagicWord {
+		return RasterBeaconMagic
+	}
+	return b.word
+}
+
+// The estimate between beacons runs at the output's line rate, not 60 Hz's.
+func TestRasterEstimateFollowsRefreshRate(t *testing.T) {
+	for _, tc := range []struct {
+		hz   uint32
+		want uint32
+	}{{60, 109}, {50, 107}} {
+		b := &refreshBackend{hz: tc.hz, word: 1<<10 | 100}
+		var r rasterEstimator
+		if got := r.update(b, 1_000_000); got != 100 {
+			t.Fatalf("%d Hz anchor = %d", tc.hz, got)
+		}
+		if got := r.update(b, 1_200_000); got != tc.want {
+			t.Fatalf("%d Hz after 200 us = line %d, want %d", tc.hz, got, tc.want)
+		}
 	}
 }

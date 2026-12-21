@@ -35,6 +35,8 @@ type fakeSessionScanoutIO struct {
 	displayedSeq     uint32
 	pendingTicks     int
 	injectFaultOnSub bool
+	mode             uint32
+	modeWrites       int
 }
 
 func newFakeSessionScanoutIO(buildID [4]uint32) *fakeSessionScanoutIO {
@@ -48,6 +50,8 @@ func (f *fakeSessionScanoutIO) Read32(offset uint32) (uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch offset {
+	case cg.FesDe25ScanoutCommandOffset:
+		return f.mode, nil
 	case cg.FesDe25ScanoutIdOffset:
 		return cg.FesDe25ScanoutIdentity, nil
 	case cg.FesDe25ScanoutVersionOffset:
@@ -117,6 +121,12 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 		f.staged[6] = value
 	case cg.FesDe25ScanoutCommandOffset:
 		switch value {
+		case cg.FesDe25ScanoutCommandMode720p60, cg.FesDe25ScanoutCommandMode720p50:
+			f.modeWrites++
+			f.mode &^= cg.FesDe25ScanoutModeRequested720p50
+			if value == cg.FesDe25ScanoutCommandMode720p50 {
+				f.mode |= cg.FesDe25ScanoutModeRequested720p50
+			}
 		case cg.FesDe25ScanoutCommandSubmit:
 			if f.injectFaultOnSub {
 				f.status |= cg.FesDe25ScanoutStatusFault
