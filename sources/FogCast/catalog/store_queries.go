@@ -176,7 +176,7 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 	if query.CoreEntryKind != "" {
 		// Imported remote titles may not have cached media yet; their origin
 		// distinguishes them from an empty machine entry.
-		machine := "COALESCE(e.media_id, '') = '' AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id)"
+		machine := "NOT EXISTS (SELECT 1 FROM core_entry_media em WHERE em.game_id = e.game_id) AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id)"
 		if query.CoreEntryKind == "title" {
 			// A disk made on a shelf is not one of the family's games: it
 			// is listed on its shelf only.
@@ -408,7 +408,8 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 	if gameKey == "" {
 		return []Game{}, nil
 	}
-	const bareMachine = `EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id AND COALESCE(e.media_id, '') = ''
+	const bareMachine = `EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id
+		  AND NOT EXISTS (SELECT 1 FROM core_entry_media em WHERE em.game_id = e.game_id)
 		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id))`
 	games, err := s.gameReleasesByPredicate(ctx, gameKey, preferredRegions, "NOT "+bareMachine)
 	if err != nil || len(games) > 0 {

@@ -244,7 +244,7 @@ func TestProjectMeshLibraryROMLessPong(t *testing.T) {
 	pkg := strings.Repeat("ab", 32)
 	title := meshCoreTitle("Pong", "fes.pong", pkg, "", false)
 	title.ABI = corepackage.Contract{ID: "fes.simple-game", Major: 1, Minor: 0}
-	if title.Game.System != catalog.CorePlatform || title.Core.MediaID != "" || title.Core.FirmwareRequired {
+	if title.Game.System != catalog.CorePlatform || title.Core.HasMedia() || title.Core.FirmwareRequired {
 		t.Fatalf("pong fixture %+v core %+v", title.Game, title.Core)
 	}
 	entries, skipped := ProjectMeshLibrary(MeshLibrary{
@@ -329,8 +329,7 @@ func meshCoreTitle(title, coreID, packageID, mediaID string, firmware bool) Mesh
 		GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, FirmwareRequired: firmware,
 	}
 	if mediaID != "" {
-		entry.MediaRole = "blob"
-		entry.MediaID = mediaID
+		entry.Media = []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: mediaID}}
 	}
 	return MeshTitle{
 		Game: game, Launchable: true, Execute: ExecutionFPGANative, Core: entry, FirmwareRequired: firmware,

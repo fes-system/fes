@@ -42,29 +42,50 @@ func (h *setHost) serve(t *testing.T) *httptest.Server {
 		case r.URL.Path == base && r.Method == http.MethodGet:
 			json.NewEncoder(w).Encode(h.entry)
 		case r.URL.Path == base+"/media":
-			var req map[string]string
+			var req struct {
+				Unit      uint8  `json:"unit"`
+				MediaRole string `json:"media_role"`
+				MediaID   string `json:"media_id"`
+			}
 			json.NewDecoder(r.Body).Decode(&req)
-			h.entry.MediaID, h.entry.MediaRole, h.entry.MediaName, h.entry.MoreMedia = req["media_id"], req["media_role"], "", nil
+			if req.MediaID == "" {
+				h.entry.Media = nil
+			} else {
+				h.entry.Media = []hostclient.SlotMedia{{Unit: req.Unit, Role: req.MediaRole, MediaID: req.MediaID}}
+			}
 			json.NewEncoder(w).Encode(h.entry)
 		case r.URL.Path == base+"/media-name":
-			var req map[string]string
+			var req struct {
+				Unit      uint8  `json:"unit"`
+				MediaName string `json:"media_name"`
+			}
 			json.NewDecoder(r.Body).Decode(&req)
-			h.entry.MediaName = req["media_name"]
+			for i := range h.entry.Media {
+				if h.entry.Media[i].Unit == req.Unit {
+					h.entry.Media[i].Name = req.MediaName
+				}
+			}
 			json.NewEncoder(w).Encode(h.entry)
 		case r.URL.Path == base+"/media-set":
 			var req struct {
+				Unit     uint8                 `json:"unit"`
 				Expected []string              `json:"expected_more_media"`
 				More     []hostclient.SetMedia `json:"more_media"`
 			}
 			json.NewDecoder(r.Body).Decode(&req)
-			if !reflect.DeepEqual(req.Expected, setIDs(h.entry.MoreMedia)) {
+			slot, _ := h.entry.Slot(req.Unit)
+			if !reflect.DeepEqual(req.Expected, setIDs(slot.More)) {
 				http.Error(w, `{"error":{"code":"STALE_REVISION"}}`, http.StatusConflict)
 				return
 			}
 			h.sets = append(h.sets, map[string]any{"expected": req.Expected, "more": req.More})
-			h.entry.MoreMedia = req.More
-			if len(h.entry.MoreMedia) == 0 {
-				h.entry.MoreMedia = nil
+			for i := range h.entry.Media {
+				if h.entry.Media[i].Unit == req.Unit {
+					h.entry.Media[i].More = req.More
+					if len(h.entry.Media[i].More) == 0 {
+						h.entry.Media[i].More = nil
+					}
+				}
 			}
 			json.NewEncoder(w).Encode(h.entry)
 		case r.URL.Path == "/api/v1/games":
@@ -90,7 +111,7 @@ func d64(t *testing.T, dir, name string, fill byte) (string, string) {
 
 func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T) {
 	pkg, prior := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	host := &setHost{entry: hostclient.CoreEntry{GameID: "copper", CoreID: "fes.c64", PackageID: pkg, MediaRole: "disk", MediaID: prior}}
+	host := &setHost{entry: hostclient.CoreEntry{GameID: "copper", CoreID: "fes.c64", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: prior}}}}
 	server := host.serve(t)
 	defer server.Close()
 	dir := t.TempDir()
@@ -112,7 +133,8 @@ func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T)
 	got := host.entry
 	host.mu.Unlock()
 	want := []hostclient.SetMedia{{MediaID: id2, MediaName: "Copper Canyon (Disk 2 of 2).d64"}}
-	if got.MediaID != id1 || got.MediaName != "Copper Canyon (Disk 1 of 2).d64" || !reflect.DeepEqual(got.MoreMedia, want) {
+	slot, _ := got.Slot(0)
+	if slot.MediaID != id1 || slot.Name != "Copper Canyon (Disk 1 of 2).d64" || !reflect.DeepEqual(slot.More, want) {
 		t.Fatalf("set kept as %+v", got)
 	}
 	// Add disk puts a further file after the last disk. The picker is left
@@ -132,7 +154,8 @@ func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T)
 	host.mu.Lock()
 	defer host.mu.Unlock()
 	want = append(want, hostclient.SetMedia{MediaID: id3, MediaName: "Copper Canyon Extras.d64"})
-	if host.entry.MediaID != id1 || !reflect.DeepEqual(host.entry.MoreMedia, want) {
+	slot, _ = host.entry.Slot(0)
+	if slot.MediaID != id1 || !reflect.DeepEqual(slot.More, want) {
 		t.Fatalf("after add disk %+v (status %q)", host.entry, a.coreLibrary.Status)
 	}
 }
@@ -203,9 +226,10 @@ func TestMediaPickerListsTheRunningSetOnASpectrumDeck(t *testing.T) {
 	h := newTapeHost(t)
 	h.spectrumTape = true
 	h.mediaName = "Game (Tape 1 of 2).tap"
-	h.setEntry = &hostclient.CoreEntry{GameID: "fpga-zx81", CoreID: "fes.spectrum", PackageID: h.pkg, MediaRole: "cassette",
-		MediaID: strings.Repeat("1", 64), MediaName: "Game (Tape 1 of 2).tap",
-		MoreMedia: []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"}}}
+	h.setEntry = &hostclient.CoreEntry{GameID: "fpga-zx81", CoreID: "fes.spectrum", PackageID: h.pkg, Media: []hostclient.SlotMedia{{
+		Unit: 0, Role: "cassette", MediaID: strings.Repeat("1", 64), Name: "Game (Tape 1 of 2).tap",
+		More: []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"}},
+	}}}
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())

@@ -84,7 +84,7 @@ func TestShelfComputersIncludesPreparedFamiliesAndPrefersBareSetup(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateCoreMediaEntry(ctx, "A disk title", "fes.apple2", installed.PackageID, "disk", media.MediaID); err != nil {
+	if _, err := store.CreateCoreMediaEntry(ctx, "A disk title", "fes.apple2", installed.PackageID, []catalog.SlotMedia{{Unit: 0, Role: "disk", MediaID: media.MediaID}}); err != nil {
 		t.Fatal(err)
 	}
 	listed, _, err = s.ShelfComputers(ctx)

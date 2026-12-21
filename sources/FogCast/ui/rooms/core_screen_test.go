@@ -47,11 +47,14 @@ func frameHasHit(f Frame, id string) bool {
 
 func spectrumGames() []hostclient.Game {
 	tape := preparedComputer("lunar", "Lunar Courier", "fes.spectrum")
-	tape.CoreEntryKind, tape.PackageID, tape.MediaID, tape.MediaRole = "title", strings.Repeat("a", 64), strings.Repeat("1", 64), "cassette"
+	tape.CoreEntryKind, tape.PackageID = "title", strings.Repeat("a", 64)
+	tape.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: strings.Repeat("1", 64)}}
 	second := preparedComputer("attic", "Attic Rally", "fes.spectrum")
-	second.CoreEntryKind, second.PackageID, second.MediaID, second.MediaRole = "title", strings.Repeat("a", 64), strings.Repeat("2", 64), "cassette"
+	second.CoreEntryKind, second.PackageID = "title", strings.Repeat("a", 64)
+	second.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: strings.Repeat("2", 64)}}
 	disk := preparedComputer("harbour", "Harbour Mail", "fes.spectrum-plus3")
-	disk.CoreEntryKind, disk.PackageID, disk.MediaID, disk.MediaRole = "title", strings.Repeat("c", 64), strings.Repeat("3", 64), "disk"
+	disk.CoreEntryKind, disk.PackageID = "title", strings.Repeat("c", 64)
+	disk.Media = []hostclient.SlotMedia{{Unit: 1, Role: "disk", MediaID: strings.Repeat("3", 64)}}
 	return []hostclient.Game{second, disk, tape}
 }
 
@@ -239,7 +242,7 @@ func TestCoreScreenGameRowStartsItsExactEntry(t *testing.T) {
 	r.Activate("drive")
 	acts = r.TakeActions()
 	if len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || acts[0].GameID != "lunar" || acts[0].CoreID != "fes.spectrum" ||
-		acts[0].PackageID != games[2].PackageID || acts[0].ExpectedMediaID != games[2].MediaID {
+		acts[0].PackageID != games[2].PackageID || acts[0].ExpectedMediaID != games[2].Media[0].MediaID {
 		t.Fatalf("drive media binding %+v", acts)
 	}
 	r.Activate("game:1")
@@ -366,7 +369,8 @@ func TestCoreScreenMenuOpensAndClosesInPlace(t *testing.T) {
 
 func TestCoreScreenListsEachEditionAsItsOwnRow(t *testing.T) {
 	base := preparedComputer("salt", "Salt Road", "fes.spectrum-plus3")
-	base.CoreEntryKind, base.PackageID, base.MediaID, base.MediaRole, base.VariantCount = "title", strings.Repeat("a", 64), strings.Repeat("b", 64), "disk", 2
+	base.CoreEntryKind, base.PackageID, base.VariantCount = "title", strings.Repeat("a", 64), 2
+	base.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("b", 64)}}
 	edition := base
 	edition.ID, edition.Region, edition.VariantCount = "salt-eu", "Europe", 0
 	base.Variants = []hostclient.Game{edition}
@@ -386,7 +390,8 @@ func TestCoreScreenRunningTitleOutsideTheReadWindows(t *testing.T) {
 	var games []hostclient.Game
 	for i := 0; i < 200; i++ {
 		g := preparedComputer(fmt.Sprintf("c64-%03d", i), fmt.Sprintf("Canyon %03d", i), "fes.c64")
-		g.CoreEntryKind, g.PackageID, g.MediaID, g.MediaRole = "title", strings.Repeat("ab", 32), strings.Repeat("c", 64), "disk"
+		g.CoreEntryKind, g.PackageID = "title", strings.Repeat("ab", 32)
+		g.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("c", 64)}}
 		games = append(games, g)
 	}
 	host := &c64Host{fakeServices: fakeServices{games: games}}
@@ -401,7 +406,8 @@ func TestCoreScreenRunningTitleOutsideTheReadWindows(t *testing.T) {
 
 func TestCoreScreenRunningGameOffersReturnStopAndLiveMedia(t *testing.T) {
 	game := preparedComputer("c64-game", "Copper Canyon", "fes.c64")
-	game.CoreEntryKind, game.PackageID, game.MediaID, game.MediaRole = "title", strings.Repeat("ab", 32), strings.Repeat("c", 64), "disk"
+	game.CoreEntryKind, game.PackageID = "title", strings.Repeat("ab", 32)
+	game.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("c", 64)}}
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 	host.snap.Session = c64DiskSession(game.ID)
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
@@ -435,7 +441,8 @@ func TestCoreScreenRunningGameOffersReturnStopAndLiveMedia(t *testing.T) {
 // the session is gone; pressing it then must do nothing, not stop the room.
 func TestCoreScreenStopAfterTheGameEndedDoesNothing(t *testing.T) {
 	game := preparedComputer("c64-game", "Copper Canyon", "fes.c64")
-	game.CoreEntryKind, game.PackageID, game.MediaID, game.MediaRole = "title", strings.Repeat("ab", 32), strings.Repeat("c", 64), "disk"
+	game.CoreEntryKind, game.PackageID = "title", strings.Repeat("ab", 32)
+	game.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("c", 64)}}
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 	host.snap.Session = c64DiskSession(game.ID)
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
@@ -668,10 +675,12 @@ func coreScreenDrawWorkAt(t *testing.T, coreID, otherModel string, width, height
 	games := []hostclient.Game{}
 	for i := 0; i < 30; i++ {
 		g := preparedComputer(fmt.Sprintf("title-%02d", i), fmt.Sprintf("Game %02d", i), coreID)
-		g.CoreEntryKind, g.PackageID, g.MediaRole, g.MediaID = "title", strings.Repeat("a", 64), "disk", strings.Repeat("1", 64)
+		g.CoreEntryKind, g.PackageID = "title", strings.Repeat("a", 64)
 		// Every game is a three-disk set: the row and the drive say so.
-		g.MediaName = "GAME1.D64"
-		g.MoreMedia = []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "GAME2.D64"}, {MediaID: strings.Repeat("3", 64), MediaName: "GAME3.D64"}}
+		g.Media = []hostclient.SlotMedia{{
+			Unit: 0, Role: "disk", MediaID: strings.Repeat("1", 64), Name: "GAME1.D64",
+			More: []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "GAME2.D64"}, {MediaID: strings.Repeat("3", 64), MediaName: "GAME3.D64"}},
+		}}
 		games = append(games, g)
 	}
 	host := &c64Host{fakeServices: fakeServices{games: games}}
@@ -725,7 +734,7 @@ func TestCoreScreenPcxtStartsFromTheHostsFreeDOSDisk(t *testing.T) {
 	pkg := strings.Repeat("d", 64)
 	for _, withStart := range []bool{true, false} {
 		pc := preparedComputer("pcxt-setup", "PC/XT", "fes.pcxt-dos")
-		pc.CoreEntryKind, pc.PackageID, pc.MediaRole, pc.MediaID = "machine", pkg, "", ""
+		pc.CoreEntryKind, pc.PackageID, pc.Media = "machine", pkg, nil
 		host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{pc}}}
 		cp := hostclient.ComputerPackage{PackageID: pkg, Media: []hostclient.ComputerMediaSaves{{Role: "disk", Saves: true}}}
 		if withStart {
@@ -761,7 +770,8 @@ func TestCoreScreenPcxtStartsFromTheHostsFreeDOSDisk(t *testing.T) {
 func TestCoreScreenAtariSTOpensItsDiskShelf(t *testing.T) {
 	pkg := strings.Repeat("a", 64)
 	game := preparedComputer("st-game", "Dungeon", "fes.atari-st")
-	game.CoreEntryKind, game.PackageID, game.MediaRole, game.MediaID = "title", pkg, "disk", strings.Repeat("1", 64)
+	game.CoreEntryKind, game.PackageID = "title", pkg
+	game.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("1", 64)}}
 	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{game}}, "", "fes.atari-st", Options{})
 	stepUntil(t, r, coreScreenSettled)
 	r.Input("details")
@@ -818,9 +828,11 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pkg := strings.Repeat("d", 64)
 			game := preparedComputer("saves-game", "Work Bench", tc.core)
-			game.CoreEntryKind, game.PackageID, game.MediaRole, game.MediaID = "machine", pkg, tc.role, strings.Repeat("1", 64)
-			if tc.bare {
-				game.MediaRole, game.MediaID = "", ""
+			game.CoreEntryKind, game.PackageID = "machine", pkg
+			if tc.role != "" {
+				game.Media = []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: strings.Repeat("1", 64)}}
+			} else {
+				game.Media = nil
 			}
 			host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 			// The marker name shows only once the hardware read has landed.
@@ -867,9 +879,11 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 func TestCoreScreenShowsADiskSetAndChangesToTheNextDisk(t *testing.T) {
 	disk1, disk2 := strings.Repeat("c", 64), strings.Repeat("d", 64)
 	game := preparedComputer("c64-game", "Copper Canyon", "fes.c64")
-	game.CoreEntryKind, game.PackageID, game.MediaID, game.MediaRole = "title", strings.Repeat("ab", 32), disk1, "disk"
-	game.MediaName = "CANYON1.D64"
-	game.MoreMedia = []hostclient.SetMedia{{MediaID: disk2, MediaName: "CANYON2.D64"}}
+	game.CoreEntryKind, game.PackageID = "title", strings.Repeat("ab", 32)
+	game.Media = []hostclient.SlotMedia{{
+		Unit: 0, Role: "disk", MediaID: disk1, Name: "CANYON1.D64",
+		More: []hostclient.SetMedia{{MediaID: disk2, MediaName: "CANYON2.D64"}},
+	}}
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
 	text := frameText(stepUntil(t, r, coreScreenSettled))
@@ -1025,7 +1039,8 @@ func TestCoreScreenAboutScrollsToItsLastLine(t *testing.T) {
 // the drive row names the cartridge.
 func TestCoreScreenListsColecoCartridges(t *testing.T) {
 	cart := preparedComputer("coleco-cart", "Cosmic Crate", "fes.coleco")
-	cart.CoreEntryKind, cart.PackageID, cart.MediaID, cart.MediaRole = "title", strings.Repeat("c", 64), strings.Repeat("5", 64), "cartridge"
+	cart.CoreEntryKind, cart.PackageID = "title", strings.Repeat("c", 64)
+	cart.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cartridge", MediaID: strings.Repeat("5", 64)}}
 	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{cart}}, "", "fes.coleco", Options{})
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Cosmic Crate") }))
 	for _, want := range []string{"Cartridge\n", "cartridge\n", "1 in your library\n", "Start\n"} {

@@ -13,7 +13,7 @@ import (
 // newHomeGames is a small library: Elite on two computers, the rest on one.
 func newHomeGames() []hostclient.Game {
 	game := func(id, title, key, coreID, year, genre string, ready bool) hostclient.Game {
-		return hostclient.Game{ID: id, Title: title, System: "fpga", CoreID: coreID, GameKey: key, Year: year, Genre: genre, Launchable: ready, State: "available", RootOnline: true, MediaID: id}
+		return hostclient.Game{ID: id, Title: title, System: "fpga", CoreID: coreID, GameKey: key, Year: year, Genre: genre, Launchable: ready, State: "available", RootOnline: true, Media: []hostclient.SlotMedia{{Unit: 0, Role: "blob", MediaID: id}}}
 	}
 	return []hostclient.Game{
 		game("elite-48", "Elite", "elite", "fes.spectrum", "1985", "Space trading", true),

@@ -116,8 +116,7 @@ func machineEntry(id, coreID string, block string) hostclient.Game {
 
 func titleEntry(id, coreID string) hostclient.Game {
 	g := machineEntry(id, coreID, "")
-	g.MediaID = strings.Repeat("a", 64)
-	g.MediaRole = "cassette"
+	g.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: strings.Repeat("a", 64)}}
 	return g
 }
 

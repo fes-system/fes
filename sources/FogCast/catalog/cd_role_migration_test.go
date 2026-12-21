@@ -39,16 +39,16 @@ func TestCdRoleImportSelectionAndSet(t *testing.T) {
 	}
 
 	pkg := strings.Repeat("a", 64)
-	entry, err := store.CreateCoreMediaEntry(ctx, "Descent", "fes.pc386", pkg, protocol.CDRole, disc1.MediaID)
-	if err != nil || entry.MediaRole != protocol.CDRole || entry.MediaID != disc1.MediaID {
+	entry, err := store.CreateCoreMediaEntry(ctx, "Descent", "fes.pc386", pkg, []SlotMedia{{Unit: protocol.AtapiCdUnit, Role: protocol.CDRole, MediaID: disc1.MediaID}})
+	if slot, ok := entry.Slot(protocol.AtapiCdUnit); err != nil || !ok || slot.Role != protocol.CDRole || slot.MediaID != disc1.MediaID {
 		t.Fatalf("CreateCoreMediaEntry = (%+v, %v)", entry, err)
 	}
-	named, err := store.SetCoreEntryMediaName(ctx, entry.GameID, pkg, disc1.MediaID, "DESCENT.ISO")
-	if err != nil || named.MediaName != "DESCENT.ISO" {
+	named, err := store.SetCoreEntryMediaName(ctx, entry.GameID, pkg, protocol.AtapiCdUnit, disc1.MediaID, "DESCENT.ISO")
+	if slot, ok := named.Slot(protocol.AtapiCdUnit); err != nil || !ok || slot.Name != "DESCENT.ISO" {
 		t.Fatalf("SetCoreEntryMediaName = (%+v, %v)", named, err)
 	}
-	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}})
-	if err != nil || len(withSet.MoreMedia) != 1 || withSet.MoreMedia[0].MediaID != disc2.MediaID {
+	withSet, err := store.SetCoreEntryMediaSet(ctx, entry.GameID, pkg, protocol.AtapiCdUnit, disc1.MediaID, nil, []SetMedia{{MediaID: disc2.MediaID, MediaName: "DESCENT2.CUE"}})
+	if slot, ok := withSet.Slot(protocol.AtapiCdUnit); err != nil || !ok || len(slot.More) != 1 || slot.More[0].MediaID != disc2.MediaID {
 		t.Fatalf("SetCoreEntryMediaSet = (%+v, %v)", withSet, err)
 	}
 
@@ -83,25 +83,39 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportCoreMedia 2: %v", err)
 	}
-	seeded, err := store.CreateCoreMediaEntry(ctx, "Legacy Floppy", "fes.pc386", pkg, protocol.DiskRole, seedDisk1.MediaID)
+	seeded, err := store.CreateCoreMediaEntry(ctx, "Legacy Floppy", "fes.pc386", pkg, []SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: seedDisk1.MediaID}})
 	if err != nil {
 		t.Fatalf("CreateCoreMediaEntry seed: %v", err)
 	}
-	if _, err := store.SetCoreEntryMediaSet(ctx, seeded.GameID, pkg, seedDisk1.MediaID, nil, []SetMedia{{MediaID: seedDisk2.MediaID, MediaName: "DISK2.IMG"}}); err != nil {
+	if _, err := store.SetCoreEntryMediaSet(ctx, seeded.GameID, pkg, 0, seedDisk1.MediaID, nil, []SetMedia{{MediaID: seedDisk2.MediaID, MediaName: "DISK2.IMG"}}); err != nil {
 		t.Fatalf("SetCoreEntryMediaSet seed: %v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Simulate an existing v30 core_entries table (without 'cd' in CHECK) and
-	// verify reopening applies schemaV31 without losing rows or child selections.
+	// Simulate an existing v30 core_entries table (without 'cd' in CHECK and
+	// before v32's core_entry_media split) and verify reopening migrates
+	// cleanly through v31 -> v32 without losing rows or child selections.
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
 		PRAGMA foreign_keys = OFF;
+		DROP TRIGGER IF EXISTS kit_host_media_insert;
+		DROP TRIGGER IF EXISTS kit_host_media_update;
+		DROP TRIGGER IF EXISTS kit_host_media_delete;
+		DROP TRIGGER IF EXISTS remote_core_entry_media_insert;
+		DROP TRIGGER IF EXISTS remote_core_entry_media_update;
+		DROP TRIGGER IF EXISTS remote_core_entry_media_delete;
+		DROP TRIGGER IF EXISTS local_entry_cache_adopt_insert;
+		DROP TRIGGER IF EXISTS local_entry_cache_adopt_update;
+		DROP TRIGGER IF EXISTS core_entry_media_set_ends;
+		DROP TRIGGER IF EXISTS core_entry_media_set_removed;
+		DROP TRIGGER IF EXISTS core_entry_media_set_cache_adopt;
+		DROP TRIGGER IF EXISTS kit_host_media_set_insert;
+		DROP TRIGGER IF EXISTS kit_host_media_set_delete;
 		CREATE TABLE core_entries_v30 (
 		  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
 		  core_id TEXT NOT NULL,
@@ -118,8 +132,22 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 		  CHECK ((disk_cylinders = 0 AND disk_heads = 0 AND disk_sectors = 0) OR
 		    (media_role = 'hard-disk' AND disk_cylinders BETWEEN 1 AND 16383 AND disk_heads BETWEEN 1 AND 16 AND disk_sectors BETWEEN 1 AND 63))
 		);
-		INSERT INTO core_entries_v30 SELECT game_id, core_id, package_id, media_role, media_id, firmware_required,
-		  disk_cylinders, disk_heads, disk_sectors, media_name, disk_translation FROM core_entries;
+		INSERT INTO core_entries_v30 SELECT e.game_id, e.core_id, e.package_id,
+		  coalesce(em.media_role, ''), coalesce(em.media_id, ''), e.firmware_required,
+		  e.disk_cylinders, e.disk_heads, e.disk_sectors, coalesce(em.media_name, ''), e.disk_translation
+		FROM core_entries e LEFT JOIN core_entry_media em ON em.game_id = e.game_id;
+		CREATE TABLE core_entry_media_set_v30 (
+		  game_id TEXT NOT NULL REFERENCES core_entries(game_id) ON DELETE CASCADE,
+		  position INTEGER NOT NULL CHECK (position BETWEEN 2 AND 16),
+		  media_id TEXT NOT NULL REFERENCES core_media(media_id),
+		  media_name TEXT NOT NULL CHECK (media_name <> ''),
+		  PRIMARY KEY (game_id, position),
+		  UNIQUE (game_id, media_id)
+		);
+		INSERT INTO core_entry_media_set_v30 SELECT game_id, position, media_id, media_name FROM core_entry_media_set;
+		DROP TABLE core_entry_media_set;
+		ALTER TABLE core_entry_media_set_v30 RENAME TO core_entry_media_set;
+		DROP TABLE core_entry_media;
 		DROP TABLE core_entries;
 		ALTER TABLE core_entries_v30 RENAME TO core_entries;
 		CREATE INDEX core_entries_core_id ON core_entries(core_id);
@@ -140,29 +168,29 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 
 	var mediaSetCount int
 	if err := reopened.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM core_entry_media_set WHERE game_id = ?`, seeded.GameID).Scan(&mediaSetCount); err != nil {
-		t.Fatalf("count core_entry_media_set after v31 migration: %v", err)
+		t.Fatalf("count core_entry_media_set after v32 migration: %v", err)
 	}
 	if mediaSetCount != 1 {
-		t.Fatalf("core_entry_media_set rows after v31 migration = %d, want 1", mediaSetCount)
+		t.Fatalf("core_entry_media_set rows after v32 migration = %d, want 1", mediaSetCount)
 	}
 	gotSeeded, err := reopened.CoreEntry(ctx, seeded.GameID)
-	if err != nil || gotSeeded.MediaID != seedDisk1.MediaID || len(gotSeeded.MoreMedia) != 1 || gotSeeded.MoreMedia[0].MediaID != seedDisk2.MediaID {
-		t.Fatalf("seeded CoreEntry after v31 migration = (%+v, %v)", gotSeeded, err)
+	if slot, ok := gotSeeded.Slot(0); err != nil || !ok || slot.MediaID != seedDisk1.MediaID || len(slot.More) != 1 || slot.More[0].MediaID != seedDisk2.MediaID {
+		t.Fatalf("seeded CoreEntry after v32 migration = (%+v, %v)", gotSeeded, err)
 	}
 
 	var version int
 	if err := reopened.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatalf("PRAGMA user_version: %v", err)
 	}
-	if version != 31 {
-		t.Fatalf("user_version = %d, want 31", version)
+	if version != 32 {
+		t.Fatalf("user_version = %d, want 32", version)
 	}
 	discBytes := bytes.Repeat([]byte{0xab}, 2048)
 	disc, _, err := reopened.ImportCdMediaStream(ctx, int64(len(discBytes)), bytes.NewReader(discBytes))
 	if err != nil {
 		t.Fatalf("ImportCdMediaStream: %v", err)
 	}
-	if _, err := reopened.CreateCoreMediaEntry(ctx, "Test CD", "fes.pc386", strings.Repeat("b", 64), protocol.CDRole, disc.MediaID); err != nil {
-		t.Fatalf("CreateCoreMediaEntry after v31 migration: %v", err)
+	if _, err := reopened.CreateCoreMediaEntry(ctx, "Test CD", "fes.pc386", strings.Repeat("b", 64), []SlotMedia{{Unit: protocol.AtapiCdUnit, Role: protocol.CDRole, MediaID: disc.MediaID}}); err != nil {
+		t.Fatalf("CreateCoreMediaEntry after v32 migration: %v", err)
 	}
 }

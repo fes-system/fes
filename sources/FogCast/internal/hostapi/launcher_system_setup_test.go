@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type pairedSystemSetupService struct {
@@ -37,7 +38,7 @@ func (s *pairedSystemSetupService) CoreSetup(_ context.Context, source, core, pk
 func (s *pairedSystemSetupService) CreateCoreSetupEntry(ctx context.Context, req fogcast.CoreSetupRequest) (catalog.CoreEntry, error) {
 	s.createTarget = fogcast.SessionTargetFromContext(ctx)
 	s.created = req
-	return catalog.CoreEntry{GameID: "my-st", Title: req.Title, CoreID: req.CoreID, PackageID: req.PackageID, MediaRole: req.MediaRole, MediaID: req.MediaID}, nil
+	return catalog.CoreEntry{GameID: "my-st", Title: req.Title, CoreID: req.CoreID, PackageID: req.PackageID, Media: req.Media}, nil
 }
 
 // The shelf answers for the kit the launcher is paired with.
@@ -110,14 +111,14 @@ func TestPairedLauncherPublishedSetupAndDiskShelfUseCapturedKit(t *testing.T) {
 	if strings.Join(service.shelfTargets, ",") != "kit-b,kit-b,kit-b,kit-b,kit-b,kit-b" {
 		t.Fatalf("shelf targets %v", service.shelfTargets)
 	}
-	result, err := client.CreateCoreSetupEntry(ctx, hostclient.CoreSetupRequest{CoreReference: ref, Title: "My ST", MediaRole: "disk", MediaID: disk.MediaID})
-	if err != nil || result.Entry.MediaID != disk.MediaID {
+	result, err := client.CreateCoreSetupEntry(ctx, hostclient.CoreSetupRequest{CoreReference: ref, Title: "My ST", Media: []hostclient.SlotMedia{{Unit: protocol.AtariStFloppyUnit, Role: "disk", MediaID: disk.MediaID}}})
+	if slot, _ := result.Entry.Slot(protocol.AtariStFloppyUnit); err != nil || slot.MediaID != disk.MediaID {
 		t.Fatalf("create %+v err=%v", result, err)
 	}
 	if service.catalogReads != 1 || service.setupReads != 1 || service.installTarget != "kit-b" || service.createTarget != "kit-b" || service.settings.SelectedTarget != "kit-a" {
 		t.Fatalf("catalog reads=%d setup reads=%d install=%s create=%s foreground=%s", service.catalogReads, service.setupReads, service.installTarget, service.createTarget, service.settings.SelectedTarget)
 	}
-	if service.created.PackageID != ref.PackageID || service.created.MediaID != disk.MediaID {
+	if service.created.PackageID != ref.PackageID || len(service.created.Media) != 1 || service.created.Media[0].MediaID != disk.MediaID {
 		t.Fatalf("created=%+v", service.created)
 	}
 }

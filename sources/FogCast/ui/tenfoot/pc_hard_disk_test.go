@@ -70,7 +70,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size})
 				case "/api/v1/library/core-entries/pc/media":
 					json.NewDecoder(r.Body).Decode(&selected)
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, MediaRole: protocol.HardDiskRole, MediaID: next})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: next}}})
 				case "/api/v1/games":
 					io.WriteString(w, `{"games":[]}`)
 				default:

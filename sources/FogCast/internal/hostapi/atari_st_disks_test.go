@@ -35,7 +35,7 @@ func (s *blankAtariAPIService) CreateBlankAtariStDisk(_ context.Context, req fog
 		disk.Size = int64(req.Tracks * req.Heads * req.Sectors * 512)
 	}
 	if req.Bind {
-		disk.Entry = &catalog.CoreEntry{GameID: req.GameID, Title: "Desk", CoreID: "fes.atari-st", PackageID: req.ExpectedPackageID, MediaRole: protocol.DiskRole, MediaID: disk.MediaID}
+		disk.Entry = &catalog.CoreEntry{GameID: req.GameID, Title: "Desk", CoreID: "fes.atari-st", PackageID: req.ExpectedPackageID, Media: []catalog.SlotMedia{{Unit: protocol.AtariStFloppyUnit, Role: protocol.DiskRole, MediaID: disk.MediaID}}}
 	}
 	return disk, nil
 }
@@ -81,8 +81,11 @@ func TestAtariStDiskLayoutsAndCreate(t *testing.T) {
 		Created bool               `json:"created"`
 		Entry   *catalog.CoreEntry `json:"entry"`
 	}
-	if err := json.Unmarshal(created.Body.Bytes(), &disk); err != nil || !disk.Created || disk.Size != 737280 || disk.Name != "WORK" || disk.Entry == nil || disk.Entry.MediaRole != "disk" || disk.Entry.MediaID != disk.MediaID {
+	if err := json.Unmarshal(created.Body.Bytes(), &disk); err != nil || !disk.Created || disk.Size != 737280 || disk.Name != "WORK" || disk.Entry == nil {
 		t.Fatalf("disk %+v %v", disk, err)
+	}
+	if slot, ok := disk.Entry.Slot(protocol.AtariStFloppyUnit); !ok || slot.Role != "disk" || slot.MediaID != disk.MediaID {
+		t.Fatalf("disk entry %+v", disk.Entry)
 	}
 
 	s.created = false

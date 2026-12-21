@@ -169,8 +169,7 @@ func homeMachineEntry(id, coreID string) hostclient.Game {
 func homeTitleEntry(id, title, coreID string) hostclient.Game {
 	g := homeMachineEntry(id, coreID)
 	g.Title = title
-	g.MediaID = strings.Repeat("a", 64)
-	g.MediaRole = "cassette"
+	g.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: strings.Repeat("a", 64)}}
 	return g
 }
 

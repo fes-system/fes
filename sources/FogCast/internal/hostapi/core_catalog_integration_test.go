@@ -264,7 +264,7 @@ func TestInstalledSetupReplacesOnlyUnsavedBundledFirmware(t *testing.T) {
 		t.Fatalf("stale request changed saved ROM: %+v", got)
 	}
 
-	custom, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with own firmware", map[string]string{"spectrum-firmware": userROM.MediaID}, "", "")
+	custom, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with own firmware", map[string]string{"spectrum-firmware": userROM.MediaID}, nil)
 	if err != nil {
 		t.Fatalf("save user firmware over built-in default: %v", err)
 	}
@@ -282,11 +282,11 @@ func TestInstalledSetupReplacesOnlyUnsavedBundledFirmware(t *testing.T) {
 	if got := getInstalledROMBinding(t, server.Client(), server.URL, custom.GameID, "spectrum-firmware"); got != cleared {
 		t.Fatalf("PUT ROM binding %+v differs from subsequent GET %+v", cleared, got)
 	}
-	if _, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with own firmware", map[string]string{"spectrum-firmware": strings.Repeat("c", 64)}, "", ""); err == nil {
+	if _, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with own firmware", map[string]string{"spectrum-firmware": strings.Repeat("c", 64)}, nil); err == nil {
 		t.Fatal("overwrote a saved ROM choice")
 	}
 
-	withDefault, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with built-in firmware", map[string]string{"spectrum-firmware": bundleID}, "", "")
+	withDefault, err := client.CreateInstalledCoreEntry(ctx, setup, "Spectrum with built-in firmware", map[string]string{"spectrum-firmware": bundleID}, nil)
 	if err != nil {
 		t.Fatalf("keep built-in firmware: %v", err)
 	}

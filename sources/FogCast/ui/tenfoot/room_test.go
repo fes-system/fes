@@ -424,7 +424,7 @@ func newRoomHost(t *testing.T) *roomHost {
 			if kind != "" {
 				filtered := make([]hostclient.Game, 0, len(games))
 				for _, game := range games {
-					if game.CoreID != "" && ((kind == "machine") == (game.MediaID == "")) {
+					if game.CoreID != "" && ((kind == "machine") == (len(game.Media) == 0)) {
 						filtered = append(filtered, game)
 					}
 				}
@@ -450,7 +450,7 @@ func newRoomHost(t *testing.T) *roomHost {
 				if len(cores) > 0 && !cores[game.CoreID] {
 					continue
 				}
-				if kind != "" && (game.CoreID == "" || (kind == "machine") != (game.MediaID == "")) {
+				if kind != "" && (game.CoreID == "" || (kind == "machine") != (len(game.Media) == 0)) {
 					continue
 				}
 				key := game.GameKey

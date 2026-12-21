@@ -208,7 +208,7 @@ func TestMalformedCoreEntryDoesNotStartMeshEnsure(t *testing.T) {
 		want  protocol.ErrorCode
 	}{
 		"package digest":  {entry: catalog.CoreEntry{GameID: entry.TitleID, Title: "Frogger", CoreID: "fes.coleco", PackageID: "invalid"}, want: protocol.CodeInternal},
-		"media selection": {entry: catalog.CoreEntry{GameID: entry.TitleID, Title: "Frogger", CoreID: "fes.coleco", PackageID: strings.Repeat("a", 64), MediaRole: "blob", MediaID: "invalid"}, want: protocol.CodeBadRequest},
+		"media selection": {entry: catalog.CoreEntry{GameID: entry.TitleID, Title: "Frogger", CoreID: "fes.coleco", PackageID: strings.Repeat("a", 64), Media: []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: "invalid"}}}, want: protocol.CodeBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exec := &meshLaunchExecutor{node: "node-a", sources: map[string]bool{media.String(): true}, abis: []meshcontent.EligibleABI{{ID: "fes.application", Major: 1}}}

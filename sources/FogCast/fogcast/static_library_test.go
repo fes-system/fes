@@ -256,7 +256,7 @@ func TestStaticLibrarySealedFirmwareCannotUseUnboundMediaOrAnotherRoot(t *testin
 		t.Fatal("imported media has no identity")
 	}
 	store := s.catalog.(coreFirmwareCatalog)
-	required, err := store.CreateFirmwareRequiredEntry(ctx, "Unsealed old setup", entry.CoreID, entry.PackageID, "", "")
+	required, err := store.CreateFirmwareRequiredEntry(ctx, "Unsealed old setup", entry.CoreID, entry.PackageID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

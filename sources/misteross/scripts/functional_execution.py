@@ -65,7 +65,7 @@ def _recorded_ninja_directory() -> str | None:
 def _controlled_path(tools: dict[str, Path]) -> str:
     parents = {str(path.parent) for path in tools.values()}
     ninja_dir = _recorded_ninja_directory()
-    if ninja_dir is not None:
+    if ninja_dir is not None and ninja_dir not in _SYSTEM_PATH:
         parents.add(ninja_dir)
     ordered: list[str] = []
     seen: set[str] = set()

@@ -376,20 +376,29 @@ local function title_of(g)
   return line
 end
 local function media_word(g)
-  if g.media_role == "disk" then return "Disk" end
-  if g.media_role == "cartridge" then return "Cartridge" end
-  if g.media_role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
+  local m = g.media
+  local slot = m and m[1]
+  if not slot then return "" end
+  local role = slot.role
+  if role == "disk" then return "Disk" end
+  if role == "cartridge" then return "Cartridge" end
+  if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
--- A disk set: disk 1 is the row's own medium, then more_media in order.
+-- A disk set: disk 1 is the primary slot's own medium, then slot.more in order.
 local function set_size(g)
-  if not g or not g.media_id or g.media_id == "" then return 0 end
-  return 1 + #(g.more_media or {})
+  local m = g and g.media
+  local slot = m and m[1]
+  if not slot or not slot.media_id or slot.media_id == "" then return 0 end
+  return 1 + #(slot.more or {})
 end
 local function set_disk(g, k)
-  if k == 1 then return g.media_id, g.media_name or "" end
-  local m = (g.more_media or {})[k - 1]
-  if m then return m.media_id, m.media_name end
+  local m = g and g.media
+  local slot = m and m[1]
+  if not slot then return nil, nil end
+  if k == 1 then return slot.media_id, slot.name or "" end
+  local item = (slot.more or {})[k - 1]
+  if item then return item.media_id, item.media_name end
   return nil, nil
 end
 -- Which disk of the set is in the running machine's drive: the one it
@@ -641,7 +650,8 @@ end
 local function add_disk()
   local game = focused()
   if not game then return end
-  hardware.add_disk({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
+  local slot = game.media and game.media[1]
+  hardware.add_disk({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=slot and slot.media_id or ""})
 end
 local function open_media()
   local game = focused()
@@ -650,23 +660,27 @@ local function open_media()
     session.open_tape(live)
     return
   end
-  hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
+  local slot = game.media and game.media[1]
+  hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=slot and slot.media_id or ""})
 end
 
 -- A title with no disk of its own may still start from one: the PC/XT's
 -- bundled FreeDOS disk. It saves changes like any disk in that drive.
 local function start_disk(game)
-  if not game or (game.media_id and game.media_id ~= "") then return nil end
+  local slot = game and game.media and game.media[1]
+  if not game or (slot and slot.media_id and slot.media_id ~= "") then return nil end
   return start_disks[game.package_id or ""]
 end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
-  if not game or not game.media_id or game.media_id == "" then return nil end
+  local slot = game and game.media and game.media[1]
+  if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
   if game.core_entry_kind ~= "machine" then return title_of(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
 local function drive_role(game)
-  local role = game and game.media_role or ""
+  local slot = game and game.media and game.media[1]
+  local role = slot and slot.role or ""
   if start_disk(game) then role = "disk" end
   return role
 end

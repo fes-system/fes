@@ -605,8 +605,10 @@ func meshPackage(title MeshTitle) (meshcontent.PackageABI, string, bool) {
 // title uses the catalog content SHA-256 in that same role. Neither
 // value is ROMLink.ProgrammedSHA256.
 func storedPrimaryDigest(title MeshTitle) string {
-	if title.Core != nil && title.Core.MediaID != "" {
-		return title.Core.MediaID
+	if title.Core != nil {
+		if slot, ok := title.Core.PrimaryMedia(); ok && slot.MediaID != "" {
+			return slot.MediaID
+		}
 	}
 	if title.Game.Content != nil {
 		return title.Game.Content.SHA256

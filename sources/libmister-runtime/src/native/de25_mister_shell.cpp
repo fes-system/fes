@@ -290,6 +290,16 @@ Error De25MisterShellSpi::ReadWide(bool* wide, std::uint64_t deadline)
 	}
 }
 
+Error De25MisterShellSpi::SdramChips(unsigned* chips)
+{
+	*chips = 1;
+	if (minor_ < 7) return {};
+	std::uint32_t status = 0;
+	const Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+	if (error.ok() && (status & FesMisterShellStatusSdramTwoChips)) *chips = 2;
+	return error;
+}
+
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
 {
 	Error error = Expired(deadline);
@@ -903,13 +913,21 @@ Error De25MisterShellCoreDriver::Download(std::uint8_t index, const std::vector<
 Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline)
 {
 	if (!wide_) return {ErrorCode::core_mismatch, "the NEOGEO core's file port is not WIDE", "identity"};
+	unsigned chips = 1;
+	Error error = shell_.SdramChips(&chips);
+	if (!error.ok()) return error;
 	MisterNeoGeoLoad load;
-	Error error = MisterNeoGeoPlan(container, &load);
+	error = MisterNeoGeoPlan(container, chips * kMisterNeoGeoSdramChipBytes, &load);
 	if (!error.ok()) return error;
 	// Main_MiSTer holds the core in reset through the load, and the core
 	// latches its system type (bit 1, MVS) there.
 	status_ = load.mvs ? 0x2 : 0;
 	error = Status(true, deadline);
+	// On an image with both chips, Main's UIO_SET_MEMSZ for a 128 MB module
+	// (sdram_sz: bit 15 a known size, 3 the 128 MB code), which the core
+	// latches in that reset. Its controller sends addresses from 64 MiB to
+	// the second chip either way.
+	if (error.ok() && chips == 2) error = shell_.Exchange(kUserIoTarget, {0x31, 0x8003}, nullptr, deadline);
 	// neogeo_romset_tx: a first record with only cd_en (off), the parts, then
 	// the cartridge's configuration.
 	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(0), deadline);

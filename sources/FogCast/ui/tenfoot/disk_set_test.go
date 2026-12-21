@@ -45,8 +45,10 @@ func TestDiskSetMembersFindsTheSetInItsFolder(t *testing.T) {
 }
 
 func TestSetDiskRowsMarkTheDriveAndFocusTheNext(t *testing.T) {
-	entry := hostclient.CoreEntry{MediaRole: "cassette", MediaID: "1", MediaName: "Game (Tape 1 of 3).tap",
-		MoreMedia: []hostclient.SetMedia{{MediaID: "2", MediaName: "Game (Tape 2 of 3).tap"}, {MediaID: "3", MediaName: "Game (Tape 3 of 3).tap"}}}
+	entry := hostclient.CoreEntry{Media: []hostclient.SlotMedia{{
+		Unit: 0, Role: "cassette", MediaID: "1", Name: "Game (Tape 1 of 3).tap",
+		More: []hostclient.SetMedia{{MediaID: "2", MediaName: "Game (Tape 2 of 3).tap"}, {MediaID: "3", MediaName: "Game (Tape 3 of 3).tap"}},
+	}}}
 	for _, tc := range []struct {
 		inDrive string
 		next    int
@@ -67,12 +69,13 @@ func TestSetDiskRowsMarkTheDriveAndFocusTheNext(t *testing.T) {
 			}
 		}
 	}
-	if rows, _ := setDiskRows(hostclient.CoreEntry{MediaRole: "disk", MediaID: "1"}, ""); rows != nil {
+	if rows, _ := setDiskRows(hostclient.CoreEntry{Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: "1"}}}, ""); rows != nil {
 		t.Fatalf("a single disk made rows: %+v", rows)
 	}
 	// A disk 1 with no file name cannot be put back by name.
-	noName := entry
-	noName.MediaName = ""
+	noName := hostclient.CoreEntry{Media: []hostclient.SlotMedia{{
+		Unit: 0, Role: "cassette", MediaID: "1", More: entry.Media[0].More,
+	}}}
 	if rows, next := setDiskRows(noName, ""); len(rows) != 2 || next != 0 || rows[0].SetMediaID != "2" {
 		t.Fatalf("unnamed disk 1: next=%d rows=%+v", next, rows)
 	}

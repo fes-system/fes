@@ -347,7 +347,7 @@ func attachLibraryMedia(t *testing.T, s *Service, entryGameID, packageID, expect
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entryGameID, packageID, expectedMedia, "blob", asset.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entryGameID, packageID, 0, expectedMedia, "blob", asset.MediaID); err != nil {
 		t.Fatal(err)
 	}
 }

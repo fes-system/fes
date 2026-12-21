@@ -258,6 +258,14 @@ class FunctionalColecoTests(unittest.TestCase):
         self.assertEqual(path.count("/usr/local/bin"), 1)
         self.assertLess(path.index("/usr/local/bin"), path.index("/usr/bin"))
 
+    def test_execution_path_keeps_suffix_when_ninja_in_usr_bin(self):
+        tools = {"yosys": Path("/qualified/install/bin/yosys")}
+        with patch("scripts.functional_execution.shutil.which", return_value="/usr/bin/ninja"):
+            env = execution_environment(Path("/private/home"), tools)
+        path = env["PATH"].split(":")
+        self.assertTrue(env["PATH"].endswith(":/usr/bin:/bin"))
+        self.assertLess(path.index("/usr/local/bin"), path.index("/usr/bin"))
+
     def test_sealed_execution_does_not_name_the_requested_gpu(self):
         from scripts.functional_execution import execution_inputs
         with tempfile.TemporaryDirectory() as temporary:

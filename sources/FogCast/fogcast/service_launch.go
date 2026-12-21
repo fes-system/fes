@@ -474,8 +474,8 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
-			if selected.floppy != nil {
-				if err := stageLaunchFloppy(ctx, machine, selected.floppy); err != nil {
+			for _, f := range selected.floppies {
+				if err := stageLaunchFloppy(ctx, machine, f); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}

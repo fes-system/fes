@@ -2052,8 +2052,8 @@ pending.
 `Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
 read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
 overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
-`display` (presented `960x720`/`1280x720` scanout slot or idle `MENU` display
-slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
+`display` (presented `960x720`/`1280x720` scanout slot or idle/active `MENU`
+display slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
 coalesces concurrent waiters (up to 16), serves static screens directly from
 `last_frame` when its trailer sequence still matches, and falls back from
 `auto` to `display` on repeated capture races. Daemon Protocol 2 operation
@@ -2063,6 +2063,6 @@ coalesces concurrent waiters (up to 16), serves static screens directly from
 `/v1/display/frame` and `/v1/display/stream` endpoints.
 
 Idle DE25 MENU also exposes its validated, all-black initial scanout at logical
-sequence `0`; the adapter's two physical bootstrap frames are hidden from the
-logical sequence. Capture verifies scanout health and returns the corresponding
-black RGB24 image before the first presenter frame.
+sequence `0`; the adapter's two physical bootstrap frames are intentionally
+hidden from the logical sequence. Capture verifies scanout health and returns
+the corresponding black RGB24 image before the first presenter frame.
