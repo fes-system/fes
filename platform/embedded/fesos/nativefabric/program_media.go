@@ -297,6 +297,16 @@ func (p *programService) setupStandardCore(
 				}
 				p.dataLayout = layout
 				p.dataSaveKey = saveKey
+			} else if p.settings.target.Schema.Layout == canonicalLayoutID {
+				// Library uploads with only an initial floppy have a title
+				// but no machine save binding. Apply picks without enabling
+				// machine capture or touching any other title's record.
+				words := p.settings.machineWords(canonicalLayoutID, defaults)
+				if len(p.settings.originals) != 0 {
+					if err := c.RestoreData(ctx, layout, words); err != nil {
+						return fmt.Errorf("restore-data: %w", err)
+					}
+				}
 			}
 		}
 	}

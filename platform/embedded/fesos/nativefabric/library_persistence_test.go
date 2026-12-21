@@ -144,9 +144,25 @@ func TestLibraryPersistencePCXTMediaSaveExportAndDiscard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The initial floppy supplies the title ID without a machine save
+	// binding. Options still apply, but must not create a machine save.
+	prefs := r.f.s.state.preferences
+	record := machineOptionRecord(t, "fes-pcxt", "fes.pcxt-dos", pcxtPkgID)
+	target.backend.SetCoreOptionRecords([]corecatalog.CoreRecord{record})
+	entry := coreoptions.Target{CoreID: "fes.pcxt-dos", GameID: "pcxt-disk", Schema: *record.Core.Options}
+	var profiles coreoptions.Profiles
+	pinOption(t, &profiles, entry, coreoptions.Core, "video_card", "mda")
+	pinOption(t, &profiles, entry, coreoptions.Game, "mono_tint", "amber")
+	writeOptionProfiles(t, prefs, profiles)
 	stMedia, apiErr := target.LoadLibraryCore(ctx, int64(len(romInMedia)), bytes.NewReader(romInMedia), pcxtPkgID)
 	if apiErr != nil || stMedia.CorePackage == nil || stMedia.CorePackage.PersistenceMode != "persistent" {
 		t.Fatalf("LoadLibraryCore(initial media) = %+v err=%v", stMedia, apiErr)
+	}
+	if len(pcxtPort.dataWords) < 2 || pcxtPort.dataWords[0] != 1 || pcxtPort.dataWords[1] != 2 {
+		t.Fatalf("initial media settings: %v", pcxtPort.dataWords)
+	}
+	if r.f.s.state.dataLayout.WordCount != 0 {
+		t.Fatal("initial media unexpectedly selected a machine save")
 	}
 	binding := protocol.MediaUnitBinding{PackageID: pcxtPkgID, Generation: stMedia.CorePackage.Generation, Unit: 0}
 	saveUnmod, apiErr := target.SaveMedia(ctx, binding)
