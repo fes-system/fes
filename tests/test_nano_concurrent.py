@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 FW = ROOT / "platform/embedded/firmware"
 NANO = ROOT / "platform/embedded/nano"
-TAMAGO = ROOT / "platform/embedded/tamago"
+TAMAGO = ROOT / "platform/embedded/fesos"
 ENTRY = ROOT / "platform/embedded/entry"
 for _p in (str(FW), str(NANO)):
     if _p not in sys.path:

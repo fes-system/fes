@@ -88,10 +88,10 @@ its own hardware-independent register tests before another bounded board test.
 ## Replay
 
 ```sh
-cd platform/embedded/tamago
+cd platform/embedded/fesos
 GOWORK=off go test -race -count=1 ./nativefabric ./nativefabriccheck ./modelbackend
 cd ../../..
-python3 platform/embedded/tamago/nativefabric/verify.py \
+python3 platform/embedded/fesos/nativefabric/verify.py \
   --reference out/terasic-git-restore-tfa/plat/intel/soc/common/socfpga_sip_svc.c \
   --reset-reference out/terasic-git-restore-tfa/plat/intel/soc/common/soc/socfpga_reset_manager.c \
   --output out/fresh-bridge-contract-check

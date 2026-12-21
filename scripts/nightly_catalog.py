@@ -228,7 +228,7 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
         cache_root = recipes.TOOLCHAIN_CACHE_ROOT
     registered = recipes.load_recipes(board=cores.BOARD, cores_path=registry)
     rows = []
-    for port in cores.load(registry)[0]:
+    for port in cores.load(registry):
         cell = cells.get((cores.PLATFORM, port.core_id))
         if cell is None or cell.get("recipe") != core_ownership.recipe_digest(registered[port.core_id]):
             continue

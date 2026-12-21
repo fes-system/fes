@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path(__file__).with_name('source_closures.json')
+FAMILY_MANIFEST = 'source_closures.json'
 EXCLUDED_PARTS = {'sim', 'testbench', 'tests'}
 # The complete isolated build driver, launcher, and lockfile reader key each
 # install; the cache-only coordinator is not read during tool authentication.
@@ -22,16 +23,45 @@ def covered(path, roots):
     return any(path == root or path.startswith(root + '/') for root in roots)
 
 
-def load_manifest(path=MANIFEST):
-    # The chosen root list itself enters the record. Read this control file
-    # outside the producer read log to avoid a dependency on other entries.
-    from scripts.compiler_read_audit import read_execution_data
-    data = json.loads(read_execution_data(path))
+def _closures(data):
     if not isinstance(data, dict) or any(not re.fullmatch(r'build_[A-Za-z0-9_]+', name)
         or not isinstance(roots, list) or roots != sorted(set(roots))
         or any(not isinstance(root, str) or root.startswith('/') or '..' in Path(root).parts
                for root in roots) for name, roots in data.items()):
         raise ValueError('invalid source closure manifest')
+    return data
+
+
+def family_manifests(root=ROOT):
+    """Each listed native family's own closure file, cores/fes-<family>/source_closures.json (ADR 0015)."""
+    import tomllib
+    from scripts import core_family
+    from scripts.compiler_read_audit import read_execution_data
+    fes = Path(root).parents[1]
+    registry = tomllib.loads(read_execution_data(fes / 'config/core-recipes.toml').decode('utf-8'))
+    paths = (path.parent.parent / FAMILY_MANIFEST for path in core_family.paths(registry, fes))
+    return [path for path in paths if path.is_file()]
+
+
+def load_manifest(path=MANIFEST):
+    # The chosen root list itself enters the record. Read this control file
+    # outside the producer read log to avoid a dependency on other entries.
+    # fes's file holds the closures of the producers fes holds; a native
+    # family keeps its own beside its core, merged when a source tree's
+    # scripts/source_closures.json is read.
+    from scripts.compiler_read_audit import read_execution_data
+    data = _closures(json.loads(read_execution_data(path)))
+    tree = Path(path).resolve().parents[1]
+    if Path(path).name == MANIFEST.name and (tree.parents[1] / 'config/core-recipes.toml').is_file():
+        for family in family_manifests(tree):
+            closures = _closures(json.loads(read_execution_data(family)))
+            family_dir = family.parent.relative_to(tree).as_posix()
+            for name, roots in closures.items():
+                if name in data:
+                    raise ValueError(f'source closure {name} is declared twice')
+                if not any(root.startswith(family_dir + '/') for root in roots):
+                    raise ValueError(f'{family}: {name} must name its family directory')
+                data[name] = roots
     return data
 
 

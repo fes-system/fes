@@ -161,13 +161,13 @@ unsigned fes_dualboot_validate_exec_req(const struct fes_dualboot_exec_req *req,
 		return FES_DUALBOOT_ERR_INVALID;
 	}
 	if (req->mode != FES_DUALBOOT_MODE_LINUX &&
-	    req->mode != FES_DUALBOOT_MODE_TAMAGO) {
+	    req->mode != FES_DUALBOOT_MODE_FESOS) {
 		return FES_DUALBOOT_ERR_INVALID;
 	}
 	if (req->firmware_ocram > 1U) {
 		return FES_DUALBOOT_ERR_INVALID;
 	}
-	if (req->mode == FES_DUALBOOT_MODE_TAMAGO && cold_ready != 1U) {
+	if (req->mode == FES_DUALBOOT_MODE_FESOS && cold_ready != 1U) {
 		return FES_DUALBOOT_ERR_NOT_COLD;
 	}
 	if (req->atf_size < 16U || req->atf_size > FES_DUALBOOT_ATF_MAX ||
@@ -209,7 +209,7 @@ unsigned fes_dualboot_validate_exec_req(const struct fes_dualboot_exec_req *req,
 			return FES_DUALBOOT_ERR_RANGE;
 		}
 	}
-	if (req->mode == FES_DUALBOOT_MODE_TAMAGO) {
+	if (req->mode == FES_DUALBOOT_MODE_FESOS) {
 		if (req->entry_size < 16U ||
 		    req->entry_size > FES_DUALBOOT_ENTRY_MAX ||
 		    !range_within(req->entry_src, req->entry_size,
@@ -244,7 +244,7 @@ unsigned fes_dualboot_validate_exec_req(const struct fes_dualboot_exec_req *req,
 	return 0;
 }
 
-unsigned fes_dualboot_prepare_tamago(
+unsigned fes_dualboot_prepare_fesos(
 	const struct fes_dualboot_exec_req *req,
 	unsigned cold_ready,
 	uint32_t fdt_magic_be,
@@ -258,7 +258,7 @@ unsigned fes_dualboot_prepare_tamago(
 	if (err != 0) {
 		return err;
 	}
-	if (req->mode != FES_DUALBOOT_MODE_TAMAGO || !atf_stage || !entry_stage ||
+	if (req->mode != FES_DUALBOOT_MODE_FESOS || !atf_stage || !entry_stage ||
 	    !cold || !out_record) {
 		return FES_DUALBOOT_ERR_INVALID;
 	}

@@ -444,10 +444,14 @@ func newRoomHost(t *testing.T) *roomHost {
 				cores[id] = true
 			}
 			kind := query.Get("core_entry_kind")
+			text := strings.ToLower(query.Get("q"))
 			seen := map[string]bool{}
 			rows := []hostclient.Game{}
 			for _, game := range games {
 				if len(cores) > 0 && !cores[game.CoreID] {
+					continue
+				}
+				if text != "" && !strings.Contains(strings.ToLower(game.Title), text) {
 					continue
 				}
 				if kind != "" && (game.CoreID == "" || (kind == "machine") != (len(game.Media) == 0)) {

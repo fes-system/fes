@@ -1,5 +1,5 @@
 // Package contentpage exports the shared LAN browser content-upload HTML and
-// HTTP constants used by both the Linux kit host and the bare-metal TamaGo target.
+// HTTP constants used by both the Linux kit host and the bare-metal FesOS target.
 package contentpage
 
 import _ "embed"

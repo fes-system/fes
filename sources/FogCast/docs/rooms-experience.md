@@ -17,10 +17,11 @@ machine headings or default setup titles. Unknown systems retain their
 supplied name. User-authored game and setup titles remain distinct from
 machine identity.
 
-In the default scope, Settings is Home's only header route. Up from Home's
-top row reaches the header. Back at the release-scoped Home root leaves Home open; the room picker remains
-the fallback when Home cannot open. Show all cores adds the Library and
-Systems routes and the remaining families. Delayed catalog or artwork replies
+Settings (and Get More with a catalog) are Home's header routes. Up from
+Home's top row reaches the header. Home is the root: Back there leaves Home
+open, with or without Show all cores. The room picker remains the fallback
+when Home cannot open, and Back on it, or in a Library with no room to
+return to, goes Home. Show all cores adds the remaining families. Delayed catalog or artwork replies
 must not move focus. A changed item, readiness intent, package, media, target
 or session invalidates captured action focus before activation.
 

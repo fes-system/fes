@@ -34,7 +34,9 @@ LOG = ("execing config.cfg\nexecing mode0.cfg\nbenchready \n3 demo(s) in loop\n\
 CLOCK_A, CLOCK_B = b"Current time is  9:56:21.40 am\r\n", b"Current time is 10:01:58.40 am\r\n"
 CAPTURE_INTERFACE = '[[interfaces]]\nid = "fes.capture.pc386-native"\nmajor = 1\nminor = 0\nrequired = false\n'
 MANIFEST = ('format = 2\n[core]\nid = "{core}"\nname = "FES pcp5"\ndescription = "DE25 Pentium-class PC"\n'
-            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n')
+            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n'
+            '[[interfaces]]\nid = "fes.media.pc-floppy"\nmajor = 1\nminor = 0\nrequired = true\n'
+            '[[interfaces]]\nid = "fes.media.atapi-cd"\nmajor = 1\nminor = 0\nrequired = true\n')
 
 
 def quiet():

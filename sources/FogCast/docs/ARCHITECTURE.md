@@ -213,6 +213,11 @@ remain unqualified.
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
+`App.SetPlayerPortController` similarly attaches an optional local
+`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
+selector in **Settings › Controllers** so players can swap or reassign attached
+pads between Player 1..4 (updating physical player LEDs on the backend;
+implementations must never call back into `App`).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
@@ -317,35 +322,48 @@ timer goroutines progress during rendering; they do not change pixel
 calculations or promise a frame deadline. Other Go targets retain their normal
 preemptive behavior.
 
-### On-screen local system shell (Tenfoot)
+### On-screen FesOS Workbench desktop & local shell (Tenfoot)
 
-Tenfoot exposes an optional local command-shell overlay (`ui/tenfoot/console.go`,
-`console_draw.go`) for no-password, no-SSH, no-network diagnostics and repair:
+Tenfoot exposes an Amiga Workbench 2.0-inspired local desktop OS view
+(`ui/tenfoot/desktop_types.go`, `desktop.go`, `desktop_input.go`,
+`desktop_draw.go`, `console.go`, `console_draw.go`) replacing the plain modal
+shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text):
 
-- **Registration & gating:** Platforms register a `LocalShell` callback
-  (`func(ctx context.Context, rw io.ReadWriter) int`) via `App.SetLocalShell`.
-  When unset, no UI entry point is shown. Opening is refused while a game/core
-  session is active (`sessionStopOfferedLocked`).
+- **Registration & gating:** Platforms register `LocalShell` via
+  `App.SetLocalShell` and optional filesystem/command callbacks via
+  `App.SetDesktopServices(DesktopServices)` (`Exec`, `Writable`, `ReadDir`,
+  `ReadFile`, `WriteFile`, `Mkdir`, `Remove`, `CopyFile`, `StatMounts`).
+  When `LocalShell` is unset, no UI entry point is shown. Opening is refused
+  while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**System Shell**,
+  adds the allowlisted `local_shell` launcher action tile (**FesOS Workbench**,
   `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **System shell** row when registered. On DE25-Nano multi-input
-  keyboards, `Ctrl-Alt-T` opens the overlay outside active gameplay.
-- **Input routing:** While `App.ConsoleOpen()` is true, `App.handleCommandLocked`
-  consumes all navigation commands (only `CmdBack` closes and `CmdUp`/`CmdDown`
-  scroll the 200-line scrollback buffer) and `App.typeTextLocked` forwards text
-  directly into the console input buffer. Platform layers (`ProgramMultiInputPlatform`
-  and QEMU `cmd/tenfoot`) bypass `CommandFromKey` while open, forwarding raw
-  VT100 terminal bytes (`FeedConsoleBytes`) and closing on `Escape` (USB) or
-  `Ctrl-]` (USB/UART) so keys like `q` and `Space` never trigger navigation or quit.
-- **Session lifecycle & rendering:** `openConsoleLocked` closes other overlays,
-  allocates a 74×30 VT100-subset `termScreen` and bounded `consoleIO` pipe, and
-  runs the registered `LocalShell` callback on a goroutine under a cancelable
-  context guarded by a monotonic generation counter. Exiting the shell,
-  closing the overlay, or calling `App.Stop` cancels the context and closes
-  `consoleIO` (unblocking reads with `io.EOF`); stale exits cannot clobber a
-  newer session. `drawConsole` renders the screen over the frame using
-  `gfx.Device.DebugText` and a solid block cursor when scrolled to the bottom.
+  also exposes a **FesOS Workbench** row when registered. On DE25-Nano
+  multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active gameplay.
+- **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
+  `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
+  `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
+  zoom, depth (send-to-back), and titlebar drag:
+  - **Shell Terminal:** opens by default running the live `LocalShell` session
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+  - **File Manager:** async directory browser with navigation, `Shell Here`,
+    `New Dir`, `Copy`, `Delete`, and `Unzip` (inline prompt bar).
+  - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
+    files into read-only hex mode, supports keyboard editing and `Ctrl-S` save.
+  - **System & Diagnostics:** tabbed view (`System`, `Storage`, `Network`,
+    `Hardware`, `Boot/SSH`) with `Refresh`, `Sync`, and `Screenshot`.
+  - **Disk Check (`fsck`):** read-only FAT32/ext4 checks and optional FAT32 repair.
+- **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
+  (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
+  route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
+  and drags (`PointerMoveFrom`, `PointerButtonFrom`), and keyboard input
+  (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
+  prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
+  windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+- **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
+  Workbench automatically when no other windows remain open; closing the
+  Workbench cancels the shell goroutine and restores Tenfoot navigation.
 
 ## Normal FPGA game launch
 
@@ -392,16 +410,29 @@ The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
-The `neogeo` library launches `.neo` cartridges the same way, on the
-installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
-cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
-FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
-Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
+the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
+The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
+example `mslug.zip`) as a raw game titled with MAME's description, and marks
+it invalid when the set table already shows the launch would refuse it. At
+launch `catalog/neogeo_set.go` reads the zip (and, for a split clone, its
+parent's zip beside it), finds each ROM by CRC and then by name, and has
+`third_party/mameneogeo` lay the ROMs out into MAME's cartridge regions and
+decrypt CMC42/CMC50 sprites and fix layer, CMC50 M1, NEO-PCM2 V ROMs and SMA
+or PVC programs in memory, as MAME's cartridge devices do. The result is the
+same bytes a `.neo` holds; nothing is written to disk. Bootleg,
+KOF2002-family and KOF98 sets are refused. The set table is generated from
+the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
+host joins the cartridge with the user's own BIOS from
+`firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
+runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
 as a PSX disc's does, only so the container may pass the unbound stream's
 32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
 and it still refuses a cartridge whose P and sprites do not fit the shell's
-64 MiB SDRAM.
+SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
+an older one. The host refuses a `.neo` past 128 MiB before sending it
+(`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
@@ -905,7 +936,7 @@ falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
 
 On a DE25 FesOS kit there is no kit host or catalog manager. The kit
-firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
+firmware (`platform/embedded/fesos/osimage`, started by `cmd/fpgaload`)
 sets its own `OSImageService` with `App.SetOSImageService`, reads the
 channel with `App.UpdateChannel` (restored from the saved preferences by
 `App.SetPreferenceStore`, as `run.go` does on Linux) and applies the same idle rule through
@@ -2202,9 +2233,9 @@ The retry does not launch a title. On `menu-display`, a rooms home with no room
 selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
 GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
 everything itself (`destination_panel = "none"`); Back at its root keeps it
-open in the default scope, and a kit inventory change refreshes it in place
-(`builtinHomeRoom`). In the default scope Settings is the only header route;
-Show all cores adds the Library and Systems routes and the remaining families.
+open in every scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). Settings (and Get More with a catalog) are its header
+routes; Show all cores adds the remaining families.
 Home reuses the presented frame and its pointer targets until navigation,
 library or inventory results, visible artwork, cursor phase, kit name or
 screen size changes. The header and filter rail can also reuse their drawing
@@ -2299,10 +2330,17 @@ theme, draw on the same `retro` grid through the stdlib `setup` module, and rout
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
-`letter_offsets` every `library.window` page returns). Its header
-routes publish the same destinations as the cover Home's: Settings (an
-`action` destination), plus Library (`library`) and Systems (`room`
-`example.computers`) unless `room.release_only`, and Get More (`room`
+`letter_offsets` every `library.window` page returns; Search on GAMES reads
+`library.window{q = text}`, and Game info's X sets a favourite through
+`library.set_favorite`). Room text entry: while a room has called
+`room.text_input(true)`, `App.textEntryOpenLocked` is true (unless a launcher
+overlay is above the room), so every keyboard path (SDL text events,
+`linuxfb` keys and the delegated native keyboard in
+`native_keyboard_ui_dispatch_linux.go`) treats keys as text, as for the
+launcher's own fields: characters go to the room's `on_text`, Backspace to
+`on_input("backspace")` and Enter to `on_input("text_done")`. The room draws
+its own field and on-screen keys. Its header
+routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
@@ -2499,9 +2537,10 @@ The last two are internal templates opened with an exact model/entry, excluded
 from room and default-home pickers. Home (GAMES / SYSTEMS)
 presents the game shelf with a Continue row and the machine wall; opening a
 family enters its system view, while Confirm on a game
-plays it. Settings is its only header route in the default scope. Show all
-cores adds the Library and Systems routes and the remaining families. Back at release Home's root keeps Home open; the room picker is the
-fallback when Home cannot open. The old Lobby, Amiga Workbench, Mario, SNES,
+plays it. Settings is its header route; Show all cores adds the remaining
+families. Back at Home's root keeps Home open; the room picker is the
+fallback when Home cannot open, and Back on it, or in a Library with no room
+to return to, goes Home. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
 playable shelf on resume after nested setup and ignores callbacks from earlier
@@ -2712,7 +2751,7 @@ preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
 of the Ethernet MAC) to an atomic value, and every room reads it through
 `rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
 wire status and MAC from Linux network state; bare-metal FesOS
-(`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
+(`platform/embedded/fesos/cmd/fpgaload`) supplies them through Tenfoot's
 runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
 hooks backed by the active FesOS network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
@@ -3722,7 +3761,7 @@ listeners.
 ### Kit games page
 
 A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
-the bare-metal DE25 FesOS runtime (`platform/embedded/tamago/contentpage`,
+the bare-metal DE25 FesOS runtime (`platform/embedded/fesos/contentpage`,
 wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
 (`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
@@ -4140,8 +4179,7 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order and restores the Library and Systems routes. The host Library remains
-complete in either scope.
+presentation order. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -5640,7 +5678,17 @@ transition lock:
   emits timed silence. `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
+- **Multiplexed live A/V stream**: `GET /api/v1/session/av/stream?target=NAME&source=auto|raw|display&format=mkv&fps=N&quality=N`
+  (`internal/hostapi/av_stream.go`, `internal/avmux`) opens raw `FESF` video
+  and `FESA` audio upstream on the host (keeping the kit lightweight), reads
+  both initial packets before committing HTTP 200, and multiplexes them into a
+  live-streaming Matroska (`video/x-matroska`) stream with `V_MJPEG` video and
+  `A_PCM/INT/LIT` 16-bit PCM audio aligned to millisecond presentation
+  timestamps derived from the shared `mono_ns` origin. Unknown-size `Segment`
+  and `Cluster` elements rotate at least every 1 s on video frames, and each
+  handler caps concurrency at 4 streams with 10 s startup and per-block write
+  timeouts.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the

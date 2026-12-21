@@ -39,6 +39,11 @@ type GameWindowPage struct {
 	LetterOffsets map[string]int
 }
 
+// FavoriteServices marks or clears a game as a favourite.
+type FavoriteServices interface {
+	SetFavorite(ctx context.Context, gameID string, favorite bool) error
+}
+
 // ReleaseServices lists one game's releases across systems for a GameKey a
 // ByGame window returned.
 type ReleaseServices interface {
@@ -66,6 +71,8 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"collections": r.libraryCollections,
 		"game":        r.libraryGame,
 		"releases":    r.libraryReleases,
+		// set_favorite(game_id, on, cb(ok, err)) marks or clears a favourite.
+		"set_favorite": r.librarySetFavorite,
 	})
 	r.installFolderLibraryAPI(t)
 	return t
@@ -495,6 +502,25 @@ func (r *Instance) libraryReleases(L *lua.LState) int {
 			games = []hostclient.Game{}
 		}
 		r.deliver(asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)})
+	}()
+	return 0
+}
+
+func (r *Instance) librarySetFavorite(L *lua.LState) int {
+	id := strings.TrimSpace(L.CheckString(1))
+	on := L.ToBool(2)
+	cb := L.OptFunction(3, nil)
+	if id == "" {
+		L.ArgError(1, "game id required")
+	}
+	setter, ok := r.opts.Services.(FavoriteServices)
+	if !ok {
+		r.deliver(asyncResult{api: "library.set_favorite", cb: cb, err: errNoServices})
+		return 0
+	}
+	go func() {
+		err := setter.SetFavorite(r.ctx, id, on)
+		r.deliver(asyncResult{api: "library.set_favorite", cb: cb, catalogAck: err == nil, err: err})
 	}()
 	return 0
 }

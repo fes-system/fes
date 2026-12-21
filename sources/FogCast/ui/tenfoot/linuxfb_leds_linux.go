@@ -12,7 +12,7 @@ import (
 
 const defaultSysClassInput = "/sys/class/input"
 
-// dualSensePlayerLEDMasks mirrors platform/embedded/tamago/input/controllers/dualsense.go
+// dualSensePlayerLEDMasks mirrors platform/embedded/fesos/input/controllers/dualsense.go
 // for 5-LED Sony player indicators (bits 0..4 map to :player-1..:player-5).
 var dualSensePlayerLEDMasks = [4]uint8{
 	0x04, // Player 1: center LED

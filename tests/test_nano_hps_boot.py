@@ -192,7 +192,7 @@ else:raise SystemExit(9)
                 self.assertFalse((base/'output').exists())
 
     def test_source_bound_native_chain_requires_the_same_sealed_project(self):
-        context = json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-context.json').read_bytes())
+        context = json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-context.json').read_bytes())
         for changed in (False, True):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp)
@@ -263,7 +263,7 @@ else:raise SystemExit(9)
                         self.assertFalse((base/'output').exists())
 
     def test_control_probe_requires_the_same_compiled_address_map_before_conversion(self):
-        fixture = ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        fixture = ROOT/'platform/embedded/fesos/nativefabric/testdata'
         context = json.loads((fixture/'hps-context.json').read_bytes())
         control = json.loads((fixture/'hps-control.json').read_bytes())
         for changed in (False, True):

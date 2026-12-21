@@ -183,6 +183,16 @@ dir = "staged-firmware/emutos-192us"
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 
+### FES XT BIOS
+
+The DE10 XT package contains the locked, original 8 KiB FES XT BIOS.
+DE25 uses the same ROM through its firmware-upload interface, as the
+73,728-byte FES XT BIOS object (system ROM window, CGA and MDA fonts).
+The staged object is GPL-3.0-only with public-domain fonts. Its manifest
+links each corresponding source file at the exact source commit, and
+includes the complete GPL licence text. The DE25 host selects this object
+by default for new PC/XT entries without a saved ROM choice.
+
 ## Host behaviour
 
 At start the host imports every valid object into the core-media store; the

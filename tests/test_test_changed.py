@@ -422,7 +422,7 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_native_compatibility_tracks_both_runtime_implementations(self):
-        for path in ('platform/embedded/tamago/runtimeadmission/computer_contract.go',
+        for path in ('platform/embedded/fesos/runtimeadmission/computer_contract.go',
                      'sources/libmister-runtime/src/native/core_package.cpp',
                      'sources/mister-packages/packages/abi/fes_application.yaml'):
             with self.subTest(path=path):
@@ -432,20 +432,20 @@ class TestChangedTest(unittest.TestCase):
                 self.assertEqual(command['cwd'], '.')
                 self.assertEqual(command['argv'][1:], ['platform/embedded/runtime/verify_compatibility.py'])
                 (self.root / path).unlink()
-        self.change('platform/embedded/tamago/runtimeadmission/README.md')
+        self.change('platform/embedded/fesos/runtimeadmission/README.md')
         self.assertFalse(any(c['label'] == 'native Go and runtime package compatibility parity'
                              for c in self.plan()['commands']))
 
 
     def test_native_computer_schedules_portable_control_checks(self):
-        self.change('platform/embedded/tamago/computer/computer.go')
+        self.change('platform/embedded/fesos/computer/computer.go')
         result = self.plan()
         self.assertEqual(result['impact']['cores'], [])
         command = next(c for c in result['commands'] if c['label'] == 'native computer transport and command failures')
-        self.assertEqual(command['cwd'], 'platform/embedded/tamago')
+        self.assertEqual(command['cwd'], 'platform/embedded/fesos')
         self.assertEqual(command['argv'], ['go', 'test', '-race', '-count=1', '-timeout', '90s', './computer/...'])
         self.assertEqual([str(Path(command['cwd']) / path) for path in command['files']],
-                         ['platform/embedded/tamago/go.mod'])
+                         ['platform/embedded/fesos/go.mod'])
 
 
     def test_de25_board_control_schedules_standalone_avalon_check(self):
@@ -474,12 +474,12 @@ class TestChangedTest(unittest.TestCase):
                  'sources/misteross/prototypes/embedded_control/fes_embedded_menu_control.sv',
                  'sources/misteross/prototypes/embedded_control/menu_bench.hpp',
                  'sources/misteross/prototypes/embedded_control/menu_rpc.cpp',
-                 'platform/embedded/tamago/scanout/menu.go',
-                 'platform/embedded/tamago/scanout/menu_integration_test.go',
+                 'platform/embedded/fesos/scanout/menu.go',
+                 'platform/embedded/fesos/scanout/menu_integration_test.go',
                  'sources/misteross/cores/fes-menu/rtl/fes_menu_reader.v',
                  'sources/misteross/prototypes/de25_board_control/fes_de25_read_width.sv',
                  'sources/misteross/cores/fes-common/rtl/fes_embedded_control.sv',
-                 'platform/embedded/tamago/scanout/testdata/frame/main.go')
+                 'platform/embedded/fesos/scanout/testdata/frame/main.go')
         for path in paths:
             with self.subTest(path=path):
                 self.change(path)
@@ -502,8 +502,8 @@ class TestChangedTest(unittest.TestCase):
     def test_window_stream_inputs_schedule_existing_producer_integration(self):
         paths = ('sources/misteross/prototypes/embedded_control/fes_embedded_window_reader.sv',
                  'sources/misteross/cores/fes-common/rtl/fes_embedded_control.sv',
-                 'platform/embedded/tamago/scanout/surface.go',
-                 'platform/embedded/tamago/scanout/testdata/frame/main.go')
+                 'platform/embedded/fesos/scanout/surface.go',
+                 'platform/embedded/fesos/scanout/testdata/frame/main.go')
         for path in paths:
             with self.subTest(path=path):
                 self.change(path)
@@ -511,7 +511,7 @@ class TestChangedTest(unittest.TestCase):
                                if c['label'] == 'embedded producer identity and native control integration')
                 self.assertEqual(command['cwd'], '.')
                 self.assertEqual(command['argv'][1:],
-                                 ['platform/embedded/tamago/nativefabric/verify_producer.py', '--allow-dirty'])
+                                 ['platform/embedded/fesos/nativefabric/verify_producer.py', '--allow-dirty'])
                 self.assertIn('go', command['tools'])
                 self.assertIn('verilator', command['tools'])
                 (self.root / path).unlink()
@@ -524,10 +524,10 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_native_sd_changes_schedule_c_go_pio_lifecycle(self):
-        self.change("platform/embedded/tamago/sdcontrol/session.go")
+        self.change("platform/embedded/fesos/sdcontrol/session.go")
         result = self.plan()
         command = next(c for c in result["commands"] if c["label"] == "native SD firmware lease and PIO lifecycle")
-        self.assertEqual(command["cwd"], "platform/embedded/tamago")
+        self.assertEqual(command["cwd"], "platform/embedded/fesos")
         self.assertEqual(command["argv"], ["go", "test", "-race", "-count=1", "-timeout", "90s", "./sdcontrol", "./sdhci", "./ext4", "./fat", "./packagestore", "./fatcheck", "./storagepolicy"])
         self.assertIn("cc", command["tools"])
         self.assertEqual(result["impact"]["cores"], [])
@@ -537,7 +537,7 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_package_store_and_fat_changes_keep_native_storage_checks(self):
-        for path in ('platform/embedded/tamago/packagestore/store.go','platform/embedded/tamago/cmd/sdpackages/main.go','platform/embedded/tamago/ext4/ext4.go','platform/embedded/tamago/fat/fat.go','platform/embedded/tamago/fatcheck/check.go','platform/embedded/tamago/cmd/sdfile/main.go','platform/embedded/tamago/storagepolicy/policy.go'):
+        for path in ('platform/embedded/fesos/packagestore/store.go','platform/embedded/fesos/cmd/sdpackages/main.go','platform/embedded/fesos/ext4/ext4.go','platform/embedded/fesos/fat/fat.go','platform/embedded/fesos/fatcheck/check.go','platform/embedded/fesos/cmd/sdfile/main.go','platform/embedded/fesos/storagepolicy/policy.go'):
             with self.subTest(path=path):
                 self.change(path)
                 command=next(c for c in self.plan()['commands'] if c['label']=='native SD firmware lease and PIO lifecycle')
@@ -546,7 +546,7 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_sd_scratch_command_alone_schedules_owned_pio_checks(self):
-        self.change('platform/embedded/tamago/cmd/sdwrite/main.go')
+        self.change('platform/embedded/fesos/cmd/sdwrite/main.go')
         command=next(c for c in self.plan()['commands'] if c['label']=='native SD firmware lease and PIO lifecycle')
         self.assertIn('./sdcontrol',command['argv'])
         self.assertIn('cc',command['tools'])
@@ -555,7 +555,7 @@ class TestChangedTest(unittest.TestCase):
     def test_native_fabric_changes_schedule_injected_firmware_rtl_integration(self):
         for path in ('nativefabric/endpoint.go','board/arm64map/inspect.go','board/de25nano/fabric.go'):
             with self.subTest(path=path):
-                changed='platform/embedded/tamago/'+path
+                changed='platform/embedded/fesos/'+path
                 self.change(changed)
                 result = self.plan()
                 self.assertTrue(any(c["label"] == "native runtime firmware and FPGA launch integration"

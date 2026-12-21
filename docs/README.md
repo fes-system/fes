@@ -5,7 +5,7 @@ record. A dated record is not the schedule.
 
 FES today is a two-board platform. **DE25-Nano** is the primary board.
 Bare-metal FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)); DE25 Linux stays
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)); DE25 Linux stays
 the backup for recovery and hardware validation until FesOS passes the
 OS-contract exit gate. **DE10-Nano** remains supported. The parent `make`
 default is still the DE10 `native-integration-dev` package-only image.
@@ -30,7 +30,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
 | Build, provision or verify a flashable disk or appliance release | [Kit provisioning](ops/kit-provisioning.md), [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
-| Develop DE25 FesOS, the primary DE25 OS path | [FesOS on DE25-Nano](fesos-guide.md), [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [FesOS runtime](../platform/embedded/tamago/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
+| Develop DE25 FesOS, the primary DE25 OS path | [FesOS on DE25-Nano](fesos-guide.md), [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [FesOS runtime](../platform/embedded/fesos/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
 | Develop DE25 Linux, the backup OS path | [DE25 Linux platform](design/de25-linux-platform.md), [DE25-Nano Linux](de25-linux.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
 | Switch DE25 HDMI+PR personas on Linux or FesOS | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | Build the Zero-QSPI Linux + FesOS dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
@@ -56,7 +56,7 @@ ADRs before treating older prose as current.
 
 | Topic | Current standing | Read |
 | --- | --- | --- |
-| DE25 OS | FesOS is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
+| DE25 OS | FesOS is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
 | DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | MiSTer ports | Pinned forks on the DE25 MiSTer shell. `config/cores.toml` currently pins Template, NES, SNES and GBA. Runtime and FogCast also launch PSX discs on that shell. | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
 | Native families | Spectrum already reads recipes from its in-tree family file. Families move to `fes-system/fes-<family>`. No family repository is pinned yet. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |

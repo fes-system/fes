@@ -60,13 +60,16 @@ def find_prompt(width, height, rgb, font):
     """Return a strong 4-glyph CGA match for A:\\> anywhere in the 80x25 text grid."""
     if len(font) != 4096 or len(rgb) != width * height * 3:
         raise ValueError('invalid framebuffer or CGA font size')
-    if width < 1280 or height < 720 or width * 9 != height * 16:
-        raise ValueError('capture must be a complete 16:9 frame of at least 1280x720')
+    native = (width, height) == (640, 200)
+    if not native and (width < 1280 or height < 720 or width * 9 != height * 16):
+        raise ValueError('capture must be native 640x200 CGA or a complete 16:9 frame of at least 1280x720')
     glyphs = [font[character * 16:character * 16 + 8] for character in PROMPT]
     printable = {code: int.from_bytes(font[code * 16:code * 16 + 8], 'big')
                  for code in range(32, 127)}
     offsets = [(0, 0)] + [(dx, dy) for dy in range(-1, 2) for dx in range(-1, 2)
                          if (dx, dy) != (0, 0)]
+    if native:
+        offsets = [(0, 0)]
     if len(set(rgb)) < 2:
         raise ValueError('final framebuffer does not contain the FreeDOS A:\\> CGA glyph sequence')
     best = None
@@ -84,8 +87,11 @@ def find_prompt(width, height, rgb, font):
                         for gx in range(8):
                             sx = cell_x * 8 + gx
                             sy = row * 8 + gy
-                            x = round((160 + (sx + 0.5) * 1.5) * width / 1280)
-                            y = round((sy + 0.5) * height / 200)
+                            if native:
+                                x, y = sx, sy
+                            else:
+                                x = round((160 + (sx + 0.5) * 1.5) * width / 1280)
+                                y = round((sy + 0.5) * height / 200)
                             if not (0 <= x + dx < width and 0 <= y + dy < height):
                                 continue
                             value = _pixel(rgb, width, x, y, dx, dy)

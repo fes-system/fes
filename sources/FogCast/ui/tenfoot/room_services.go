@@ -120,6 +120,13 @@ func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostc
 	return s.client.GameReleases(ctx, gameKey)
 }
 
+func (s roomServices) SetFavorite(ctx context.Context, gameID string, favorite bool) error {
+	if !s.connected() {
+		return errNoHostClient
+	}
+	return s.client.SetFavorite(ctx, gameID, favorite)
+}
+
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	if !s.connected() {
 		return nil, false, errNoHostClient

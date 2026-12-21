@@ -147,14 +147,14 @@ class GateTests(unittest.TestCase):
         all_modes = {'video': True, 'media': True, 'full_race': True}
         for selected, cores, modes in [((), (), None), (('parent', 'fpga'), (), None),
                                        (('host', 'parent'), (), None),
-                                       (('parent', 'tamago'), (), None),
+                                       (('parent', 'fesos'), (), None),
                                        (LANES, CORES, all_modes)]:
             with self.subTest(selected=selected):
                 require_success(results_for(selected, cores, modes))
-        skipped_tamago = results_for(('parent', 'tamago'))
-        skipped_tamago['tamago']['result'] = 'skipped'
+        skipped_fesos = results_for(('parent', 'fesos'))
+        skipped_fesos['fesos']['result'] = 'skipped'
         with self.assertRaises(ValueError):
-            require_success(skipped_tamago)
+            require_success(skipped_fesos)
 
     def test_selected_modes_must_be_valid_and_lane_consistent(self):
         baseline = results_for(LANES, CORES,
@@ -269,7 +269,7 @@ class SimulationMatrixTests(unittest.TestCase):
         smoke = [row['target'] for row in simulation_matrix(['pcxt'], 'smoke')['include']]
         self.assertEqual(full, ['sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                 'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
-                                'sim-fes-pcxt-video'])
+                                'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'])
         self.assertEqual(smoke, ['sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                  'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'])
         self.assertNotIn('sim-fes-pcxt-dos', smoke)

@@ -1,10 +1,10 @@
 # DE25 embedded OS (FesOS)
 
 Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 remains the backup and recovery path until FesOS meets that ADR's
 OS-contract exit gate. The implementation lives in
-[`platform/embedded/tamago/`](../../platform/embedded/tamago/README.md).
+[`platform/embedded/fesos/`](../../platform/embedded/fesos/README.md).
 Boot-chain wiring is in
 [ARCHITECTURE.md](../../platform/embedded/ARCHITECTURE.md). Dual-boot with
 Linux is [de25-dualboot.md](../de25-dualboot.md). Day-to-day build,
@@ -45,7 +45,7 @@ peripheral grants. Every transition crosses a synchronous SMC.
 
 ## Shell and recovery
 
-The System Shell (`platform/embedded/tamago/shell/`) is a transport-independent
+The System Shell (`platform/embedded/fesos/shell/`) is a transport-independent
 command shell with filesystem, network, capture and recovery tools. It has
 no pipes, subshells or scripting.
 
@@ -79,10 +79,10 @@ Unauthenticated callers are refused on the authenticated routes.
 ## Catalog client
 
 `nativecatalog` is an in-memory Catalog v2 client, verifier and job manager
-for FesOS (`platform/embedded/tamago/nativecatalog/`). `cmd/fpgaload`
+for FesOS (`platform/embedded/fesos/nativecatalog/`). `cmd/fpgaload`
 wires it in `catalog.go`: it reads the official catalog over the kit
 network, installs and selects cores, and keeps rooms and themes on writable
-FESDATA3 (`tamago/catalog-sources.json`, `rooms/`, `themes/`). The wall
+FESDATA3 (`fesos/catalog-sources.json`, `rooms/`, `themes/`). The wall
 clock must be synchronized before a fetch.
 
 [ADR 0014](../adr/0014-firmware-from-the-catalog.md) still records that
@@ -113,7 +113,7 @@ capabilities). `ProgramMultiInputPlatform` and `ProgramBackend` use that
 snapshot so pad and keyboard input follow the running persona.
 
 PR-shell CPU-HDMI capture and overlay support landed in #650
-(`platform/embedded/tamago/cpuhdmi/`). The capture window uses three 2 MiB
+(`platform/embedded/fesos/cpuhdmi/`). The capture window uses three 2 MiB
 slots, a trailer, and BGRX / RGB565 / index8 formats. Overlay conversion,
 composite and scale run as SMP kernels (`smp/kernels_cpuhdmi.go`).
 
@@ -142,7 +142,7 @@ packages, programs the fabric, and restores MENU on Stop.
 ## Verification
 
 - Host `go vet` and `-race` tests, dual-board cross-builds, and QEMU
-  regression suites run in the `tamago` CI lane (`scripts/ci_tamago.sh`).
+  regression suites run in the `fesos` CI lane (`scripts/ci_tamago.sh`).
 - Exact-head DE25 kit HIL is required for `platform/embedded/` changes.
   Claim through `de25_pool.py --wait --run`. See
   [DE25 kit HIL](../de25-kit-hil.md).

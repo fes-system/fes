@@ -16,14 +16,14 @@ INPUTS = [Path(__file__), HERE/'verify_window.py', HERE/'producer.py',
           FES/'platform/embedded/firmware/nano_fabric_stop.c', FES/'platform/embedded/firmware/nano_fabric_stop.h',
           FES/'platform/embedded/firmware/nano_probe_stop.c', FES/'platform/embedded/firmware/nano_probe_stop.h',
           FES/'platform/embedded/firmware/generated/fes_de25_ddr_probe.h',
-          FES/'platform/embedded/tamago/scanout/menu.go',
-          FES/'platform/embedded/tamago/scanout/menu_integration_test.go',
+          FES/'platform/embedded/fesos/scanout/menu.go',
+          FES/'platform/embedded/fesos/scanout/menu_integration_test.go',
           HERE.parent/'de25_board_control/fes_de25_read_width.sv',
           MENU/'fes_menu_video.v', MENU/'fes_menu_reader.v',
           FES/'sources/misteross/cores/fes-common/rtl/fes_embedded_control.sv',
           FES/'sources/misteross/cores/fes-common/generated/fes_embedded_control.vh',
           FES/'platform/embedded/firmware/generated/fes_embedded_control.h',
-          FES/'platform/embedded/tamago/go.mod', FES/'platform/embedded/tamago/go.sum',
+          FES/'platform/embedded/fesos/go.mod', FES/'platform/embedded/fesos/go.sum',
           FES/'sources/FogCast/go.mod', FES/'sources/FogCast/go.sum',
           FES/'sources/misteross/scripts/export_core_package.py',
           FES/'sources/misteross/scripts/core_package.py',
@@ -42,11 +42,11 @@ def main():
         raise ValueError('fresh private FES out/ directory required')
     output.mkdir(parents=True)
     env = dict(os.environ)
-    root = subprocess.check_output(['go', '-C', str(FES/'platform/embedded/tamago'), 'env', 'GOROOT'],
+    root = subprocess.check_output(['go', '-C', str(FES/'platform/embedded/fesos'), 'env', 'GOROOT'],
                                    text=True, timeout=30).strip()
     go = Path(root)/'bin/go'
     env['GOTOOLCHAIN'] = 'local'
-    imports = run(output, 'renderer-sources', [go, '-C', 'platform/embedded/tamago', 'list', '-deps',
+    imports = run(output, 'renderer-sources', [go, '-C', 'platform/embedded/fesos', 'list', '-deps',
                   '-json', '-tags', 'noglfw', './scanout/testdata/frame'], env)
     selected = sorted({p.relative_to(FES).as_posix() for p in INPUTS} | first_party_go_sources(imports))
     sources = {name: sha(FES/name) for name in selected}
@@ -59,7 +59,7 @@ def main():
     if dirty and not args.allow_dirty:
         raise ValueError('commit selected inputs or use labelled --allow-dirty simulation')
     (output/'source-inputs.json').write_text(json.dumps(sources, indent=2, sort_keys=True)+'\n')
-    run(output, 'renderer-build', [go, '-C', 'platform/embedded/tamago', 'build', '-buildvcs=false',
+    run(output, 'renderer-build', [go, '-C', 'platform/embedded/fesos', 'build', '-buildvcs=false',
         '-tags', 'noglfw', '-o', output/'frame-renderer', './scanout/testdata/frame'], env)
     run(output, 'render', [output/'frame-renderer', '--output', output/'frames'], env)
     frames = json.loads((output/'frames/frames.json').read_text())
@@ -117,7 +117,7 @@ def main():
     rpc = build('menu-csr', HERE/'fes_embedded_menu_scanout.sv', ["-GCSR_MODE=1'b1"], HERE/'menu_rpc.cpp', firmware_objects)
     (native/'descriptor.json').write_text(json.dumps(dict(Executable=str(rpc), Frames=[str(p) for p in arguments]), indent=2)+'\n')
     native_env = dict(env, FES_MENU_CSR_DIR=str(native))
-    raw_native = run(output, 'native-menu', [go, '-C', 'platform/embedded/tamago', 'test', '-race', '-count=1',
+    raw_native = run(output, 'native-menu', [go, '-C', 'platform/embedded/fesos', 'test', '-race', '-count=1',
         '-timeout', '90s', '-json', '-run', '^TestMenuActualRTL$', './scanout'], native_env, cap=120)
     events = [json.loads(line) for line in raw_native.splitlines() if line.startswith('{')]
     native_cases = [e['Test'] for e in events if e.get('Action') == 'pass' and e.get('Test', '').startswith('TestMenuActualRTL/')]

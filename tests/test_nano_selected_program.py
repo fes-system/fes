@@ -39,7 +39,7 @@ class SelectedProgramTests(unittest.TestCase):
                 hps._selected_program('fixture', 'c'*64)
 
     def test_menu_platform_pins_a_separate_master_inventory_and_same_hps_parameters(self):
-        source = json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-context.json').read_bytes())
+        source = json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-context.json').read_bytes())
         source.update(programming_profile=hps.MENU_PROFILE,control_abi=0x10203043)
         with patch.object(hps,'_program_parameters',return_value={'all-hps-parameters':'fixed'}), \
              patch.object(hps,'_pinmux_module',return_value=SimpleNamespace(configuration_sha256=lambda project, source:'1'*64)), \
@@ -109,7 +109,7 @@ class SelectedProgramTests(unittest.TestCase):
                     path.write_bytes(original)
 
     def test_platform_digest_ignores_program_identity_but_binds_board_facts(self):
-        source = json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-context.json').read_bytes())
+        source = json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-context.json').read_bytes())
         source['programming_profile'] = 'de25-embedded-hps-first-ddr-diagnostic-v1'
         source['control_abi'] = 0x10203041
         other = dict(source, package_id='a'*64, build_id='b'*32, core_sha256='c'*64,

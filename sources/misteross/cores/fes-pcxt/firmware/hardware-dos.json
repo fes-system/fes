@@ -19,13 +19,13 @@
     ]
   },
   "bios": {
-    "name": "GLaBIOS 0.4.2 8088 XT/5160 8X ROM",
-    "file": "firmware/GLABIOS_0.4.2_8X.ROM",
+    "name": "FES XT BIOS 1.00",
+    "file": "firmware/fes_xt/fes-xt.bin",
     "size": 8192,
-    "sha256": "c2bc9ec1893c0ea4098433c862b97e546c4877c6a21c5bc23792ea2b6639c7d4",
-    "url": "https://github.com/640-KB/GLaBIOS/releases/download/v0.4.2/GLABIOS_0.4.2_8X.ROM",
-    "source": "https://github.com/640-KB/GLaBIOS/tree/v0.4.2",
-    "license": "GPL-3.0; included font credited upstream to VileR under CC-BY-SA-4.0"
+    "sha256": "2c238a94749763bf992d2e3265fb286355a38b70bfd3bd30280776b8761a8865",
+    "url": "https://github.com/fes-system/fes/tree/main/sources/misteross/cores/fes-pcxt/firmware/fes_xt",
+    "source": "https://github.com/fes-system/fes/tree/main/sources/misteross/cores/fes-pcxt/firmware/fes_xt",
+    "license": "GPL-3.0-only"
   },
   "font": {
     "name": "CP437 8x8 CGA text font, all 256 characters",

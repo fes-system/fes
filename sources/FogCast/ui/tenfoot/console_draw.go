@@ -10,6 +10,10 @@ func drawConsole(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, us
 	if !snap.Console.Open {
 		return
 	}
+	if snap.Console.Desktop.Active {
+		drawDesktop(dev, snap, labels, used)
+		return
+	}
 	gw, gh := snap.Grid.Width, snap.Grid.Height
 	if gw < 320 || gh < 200 {
 		return

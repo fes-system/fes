@@ -54,15 +54,15 @@ def main():
                 raise ValueError('model sources differ from selected sealed project')
         build=inputs['embedded_control']['build_id']
     out.mkdir(parents=True);env=dict(os.environ)
-    go_root=subprocess.check_output(['go','-C',str(ROOT/'platform/embedded/tamago'),'env','GOROOT'],text=True,timeout=30).strip()
+    go_root=subprocess.check_output(['go','-C',str(ROOT/'platform/embedded/fesos'),'env','GOROOT'],text=True,timeout=30).strip()
     go=Path(go_root)/'bin/go';env['GOTOOLCHAIN']='local'
-    dependencies=run(out,'renderer-sources',[go,'-C','platform/embedded/tamago','list','-deps','-json','-tags','noglfw','./scanout/testdata/frame'],env)
+    dependencies=run(out,'renderer-sources',[go,'-C','platform/embedded/fesos','list','-deps','-json','-tags','noglfw','./scanout/testdata/frame'],env)
     files=[Path(__file__),HERE/'menu_cdc_probe.cpp',HERE/'menu_board_probe.cpp',HERE/'menu_board_model.sv',
         *(ROOT/n for n in menu_transport.INPUTS),HERE/'fes_de25_read_width.sv',
         ROOT/'sources/misteross/cores/fes-common/rtl/fes_embedded_control.sv',
         ROOT/'sources/misteross/cores/fes-common/generated/fes_embedded_control.vh',
         ROOT/'platform/embedded/firmware/generated/fes_embedded_control.h',
-        ROOT/'platform/embedded/tamago/go.mod',ROOT/'platform/embedded/tamago/go.sum',
+        ROOT/'platform/embedded/fesos/go.mod',ROOT/'platform/embedded/fesos/go.sum',
         ROOT/'sources/FogCast/go.mod',ROOT/'sources/FogCast/go.sum',PIPELINE/'verify_window.py',HERE/'hdmi_control.py',
         ROOT/'sources/misteross/boards/de25nano/hps/fes_de25_top_reset.v']
     names=sorted({p.relative_to(ROOT).as_posix() for p in files}|first_party_go_sources(dependencies))
@@ -83,7 +83,7 @@ def main():
     hdmi_board=out/'board.v';hdmi_board.write_bytes(board_source)
     hdmi_reset=out/'fes_de25_top_reset.v';hdmi_reset.write_bytes(reset_source)
     hdmi_models=out/'hdmi-models.sv';hdmi_models.write_text(HDMI_MODELS)
-    run(out,'renderer-build',[go,'-C','platform/embedded/tamago','build','-buildvcs=false','-tags','noglfw','-o',out/'frames-tool','./scanout/testdata/frame'],env)
+    run(out,'renderer-build',[go,'-C','platform/embedded/fesos','build','-buildvcs=false','-tags','noglfw','-o',out/'frames-tool','./scanout/testdata/frame'],env)
     run(out,'render',[out/'frames-tool','--output',out/'frames'],env)
     frames=json.loads((out/'frames/frames.json').read_text())
     assert frames['renderer']=='tenfoot.NewApp/NewPresenter' and frames['copy']=='scanout.Surface.Present'

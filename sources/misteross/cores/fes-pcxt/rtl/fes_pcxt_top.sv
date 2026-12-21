@@ -178,7 +178,7 @@ module top #(
     wire firmware_valid, firmware_ready, firmware_done, firmware_loaded;
     wire [15:0] firmware_address;
     wire [7:0] firmware_data;
-    pcxt_boot #(.ROM_PREFIX(HARDWARE_DOS ? "pcxt_glabios" : "pcxt_diagnostic")) boot (
+    pcxt_boot #(.ROM_PREFIX(HARDWARE_DOS ? "pcxt_fes_xt" : "pcxt_diagnostic")) boot (
         .clk(clk_memory), .cold_reset(board_reset_live), .enable(!exec_reset),
         .valid(firmware_valid), .ready(firmware_ready), .done(firmware_done),
         .address(firmware_address), .data(firmware_data));

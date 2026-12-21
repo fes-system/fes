@@ -11,7 +11,7 @@ FES is a two-board platform with a catalog on top.
 
 - **DE25-Nano** is the primary board. Bare-metal FesOS is the intended
   primary OS; DE25 Linux is the backup until the ADR 0004 exit gate
-  ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)).
+  ([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
 - **DE10-Nano** stays supported. Nightly qualification still builds and
   kit-tests DE10 cells. The parent `make` default is still the DE10
   package-only image.
@@ -213,7 +213,7 @@ The November 2026 decisions that still bind are recorded in the ADRs:
 1. Fresh organization repositories ([ADR 0005](../adr/0005-new-org-fresh-repositories.md), [ADR 0006](../adr/0006-platform-monorepo-and-satellite-repositories.md)).
 2. Signed catalog releases, ABI lock, channels, signing keys ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)–[ADR 0010](../adr/0010-signing-key-hierarchy.md)).
 3. Tenfoot is the sole interactive UI ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
-4. DE25 FesOS primary, Linux backup ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)).
+4. DE25 FesOS primary, Linux backup ([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
 5. MiSTer ports as pinned forks ([ADR 0011](../adr/0011-mister-ports-as-forks.md)).
 6. OS images follow update channels ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)).
 7. Native cores in family repositories ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)).
