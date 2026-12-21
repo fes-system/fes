@@ -2924,8 +2924,7 @@ sim-fes-pcxt-dos:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt_dos.py --download --verilator "$(VERILATOR)"
 
-# Original XT ROM bring-up; the package's existing BIOS remains selectable through
-# the established DOS fixture until the FES ROM is qualified.
+# Original XT ROM build and isolated BIOS-service tests.
 .PHONY: pcxt-fes-bios sim-fes-pcxt-fes-bios sim-fes-pcxt-fes-bios-services
 pcxt-fes-bios:
 	$(PYTHON) scripts/build_fes_xt_bios.py

@@ -15,7 +15,6 @@ import subprocess
 import sim_fes_pcxt as sim
 import build_pcxt_freedos_image as freedos
 import pcxt_bios as bios
-import build_fes_xt_bios
 import pcxt_acceptance_media as acceptance
 import verilator_config as lint
 
@@ -113,16 +112,14 @@ def main():
     parser.add_argument('--digger-exe', type=Path, help='independently acquired pinned Digger executable (game only)')
     parser.add_argument('--prepare-only', action='store_true', help='verify inputs and compile without running')
     firmware = parser.add_mutually_exclusive_group()
-    firmware.add_argument('--bios', type=Path, help='local copy of the BIOS selected by bios.lock')
-    firmware.add_argument('--fes-bios', action='store_true', help='assemble and test the original FES XT BIOS')
+    firmware.add_argument('--bios', type=Path, help='explicit legacy BIOS comparison fixture selected by bios.lock')
+    firmware.add_argument('--fes-bios', action='store_true', help='assemble and test the default FES XT BIOS')
     parser.add_argument('--font', type=Path, help='external normalized 4096-byte CGA font')
     parser.add_argument('--download', action='store_true', help='fetch pinned BIOS, FreeDOS sources and assembler if absent')
     parser.add_argument('--writable-test', action='store_true', help='exercise guest writes and snapshot/restore')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     args = parser.parse_args()
-    if args.fes_bios and args.scenario not in ('dos', 'com', 'bios-services'):
-        parser.error('FES XT BIOS currently supports DOS, COM and BIOS service test scenarios')
-    if args.scenario == 'bios-services' and (not args.fes_bios or args.disk):
+    if args.scenario == 'bios-services' and (args.bios or args.disk):
         parser.error('BIOS service test requires FES XT BIOS and its generated disk')
     if os.environ.get('FES_TOOLCHAIN_CACHE_ROOT') or os.environ.get('CACHE_ROOT'):
         parser.error('simulation does not use the shared compiler cache')
@@ -153,16 +150,11 @@ def run(args):
         raise ValueError('writable test requires the dos scenario')
     check_space(build, args.scenario, args.writable_test)
     firmware_flags = ''
-    if args.fes_bios:
-        rom, info = build_fes_xt_bios.build(build)
-        bios.write_inputs(build, rom.read_bytes(), {'bios': info}, args.font)
-        symbols = info['symbols']
-        firmware_flags = (f" -DPCXT_FES_BIOS_POST={symbols['post_complete']}"
-                          f" -DPCXT_FES_BIOS_BOOT={symbols['boot']}"
-                          f" -DPCXT_FES_BIOS_ERROR={symbols['no_boot']}"
-                          f" -DPCXT_FES_BIOS_POST_ERROR={symbols['memory_failed']}")
-    else:
+    if args.bios:
+        # Explicit historical comparison fixture.
         bios.fixture_inputs(build, args.bios, args.font, args.download)
+    else:
+        firmware_flags = bios.fes_fixture_inputs(build, args.font)
     # Validate the exact bytes supplied to the device against the pinned boot
     # code, geometry and all 8086 FreeDOS files, while allowing harmless
     # unallocated-sector differences between image-building tool versions.

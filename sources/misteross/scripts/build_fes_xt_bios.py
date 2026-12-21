@@ -32,15 +32,18 @@ def build(output, *, update_lock=False):
         symbols = {}
         for entry in subprocess.check_output(['nm', '-n', str(obj)], text=True).splitlines():
             value, kind, name = entry.split()
-            if name in ('reset', 'post_complete', 'boot', 'no_boot', 'memory_failed'):
+            if name in ('reset', 'post_complete', 'boot', 'no_boot', 'memory_failed', 'warm_reset', 'graphics_font'):
                 symbols[name] = 0xfe000 + int(value, 16)
-        if set(symbols) != {'reset', 'post_complete', 'boot', 'no_boot', 'memory_failed'}:
+        if set(symbols) != {'reset', 'post_complete', 'boot', 'no_boot', 'memory_failed', 'warm_reset', 'graphics_font'}:
             raise ValueError('missing XT POST symbols')
     fingerprint = hashlib.sha256(data).hexdigest()
     if update_lock:
         LOCK.write_text(fingerprint + '\n')
+        (SOURCE / 'fes-xt.bin').write_bytes(data)
     elif LOCK.read_text().strip() != fingerprint:
         raise ValueError('FES XT ROM differs from rom.lock; regenerate it after a reviewed firmware change')
+    if (SOURCE / 'fes-xt.bin').read_bytes() != data:
+        raise ValueError('FES XT ROM differs from the tracked distribution image')
     rom = output / 'fes-xt.bin'
     rom.write_bytes(data)
     info = {'name': 'FES XT BIOS 1.00', 'filename': rom.name, 'size': len(data),

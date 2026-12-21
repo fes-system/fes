@@ -7,7 +7,7 @@ linkable-card mechanism. The motherboard slice adds memory decoding, an 8259A
 PIC, 8253 PIT, 8255 PPI, XT keyboard byte transport and speaker PCM, and a transaction-native 8237A DMA subset. Separate ISA CGA and MDA display cards add guest raster output. The XT floppy adapter supports
 sector writes in the DOS profile. The diagnostic ROM, board builders and focused simulations remain development
 checks rather than installable catalog packages. The sole registered package,
-`fes.pcxt-dos`, enables GLaBIOS XT/5160 and boots a 360 KiB raw floppy delivered at runtime through
+`fes.pcxt-dos`, enables FES XT BIOS and boots a 360 KiB raw floppy delivered at runtime through
 the mailbox and SDRAM, with writable media and a host keyboard. A previous
 exact DOS package booted the pinned FreeDOS image on Kit B; later packages need their own hardware acceptance. The storage
 lane connects conventional RAM and firmware to the existing
@@ -81,7 +81,7 @@ whole-board physical timing remains open under #835.
 ### FreeDOS DOS-profile package
 
 The `fes.pcxt-dos` package producer always selects `HARDWARE_DOS`. Raw diagnostic
-board builds and simulations retain their separate diagnostic configuration. It includes GLaBIOS, a host HID keyboard frontend and the XT
+board builds and simulations retain their separate diagnostic configuration. It includes FES XT BIOS, a host HID keyboard frontend and the XT
 keyboard reset response. Its CGA character ROM is the locked CP437 8×8 font
 in `firmware/cga-font-8x8.bin`. VGABIOS attributes the source table to Joseph
 Gil's fntcol16 collection and identifies those fonts as public domain; see
@@ -388,9 +388,7 @@ CGA character glyphs as the display card, with attribution in
 `firmware/THIRD-PARTY-NOTICES.md`. The synthetic boot-sector service test uses the real FDC, DMA, CGA and
 keyboard to check equipment, memory size, cursor/character, CGA pixels,
 sector read/write and DMA boundary handling. The full DOS simulation uses
-the actual assembled machine with the pinned FreeDOS disk. The ROM is under development. The normal installable PC/XT
-profiles still use the independently qualified GLaBIOS ROM while the new ROM's
-DOS services and hardware acceptance are established.
+the actual assembled machine with the pinned FreeDOS disk. The normal installable PC/XT profiles and default DOS simulation select the FES XT ROM. An explicit pinned GLaBIOS comparison fixture remains available for diagnosis of differences in the guest boot path.
 
 
 ## SDRAM storage

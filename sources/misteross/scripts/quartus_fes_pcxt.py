@@ -190,21 +190,21 @@ def prepare_elaboration_inputs(source: Path, work: Path, *, dos_profile=False) -
     generator.cpu_roms(work)
     core = source / CORE
     metadata = json.loads((core / 'firmware/hardware-dos.json').read_text())
-    bios_spec = json.loads((core / 'sim/bios.lock').read_text())
+    bios_digest = (core / 'firmware/fes_xt/rom.lock').read_text().strip()
     bios_path = core / metadata['bios']['file']
     bios = bios_path.read_bytes()
     if (len(bios) != metadata['bios']['size']
             or sha(bios_path) != metadata['bios']['sha256']
-            or bios_spec['bios']['sha256'] != metadata['bios']['sha256']):
+            or bios_digest != metadata['bios']['sha256']):
         raise ValueError('DOS BIOS differs from its locked provenance')
     firmware = bytes([0xff]) * (65536 - len(bios)) + bios
-    generator.boot_roms(work, firmware, prefix='pcxt_glabios')
+    generator.boot_roms(work, firmware, prefix='pcxt_fes_xt')
     font = generator.cga_font(source)
     (work / 'pcxt_cga_font.hex').write_text(''.join(f'{byte:02x}\n' for byte in font))
     mda = generator.mda_font(source)
     (work / 'pcxt_mda_font.hex').write_text(''.join(f'{byte:02x}\n' for byte in mda))
     return {
-        'glabios_rom_sha256': metadata['bios']['sha256'],
+        'fes_xt_rom_sha256': metadata['bios']['sha256'],
         'cga_font_sha256': hashlib.sha256(font).hexdigest(),
         'mda_font_sha256': hashlib.sha256(mda).hexdigest(),
         'loaded_into_sdram_before_cpu_release': True,

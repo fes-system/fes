@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 import urllib.request
 
-import sim_fes_pcxt as sim
+if __package__:
+    from . import sim_fes_pcxt as sim
+else:
+    import sim_fes_pcxt as sim
 
 ROOT = sim.ROOT
 LOCK = ROOT / 'cores/fes-pcxt/sim/bios.lock'
@@ -22,6 +25,28 @@ def checked_file(path, spec):
     if len(data) != spec['size'] or hashlib.sha256(data).hexdigest() != spec['sha256']:
         raise ValueError(f'BIOS differs from selected fixture: {path}')
     return data
+
+
+def upload_image(root=ROOT):
+    core = Path(root) / 'cores/fes-pcxt'
+    spec = json.loads((core / 'firmware/hardware-dos.json').read_text())['bios']
+    rom = checked_file(core / spec['file'], spec)
+    if (core / 'firmware/fes_xt/rom.lock').read_text().strip() != spec['sha256']:
+        raise ValueError('FES XT BIOS differs from rom.lock')
+    return firmware_window(rom) + sim.cga_font(root) + sim.mda_font(root)
+
+
+def fes_fixture_inputs(build, font=None):
+    if __package__:
+        from . import build_fes_xt_bios
+    else:
+        import build_fes_xt_bios
+    rom, info = build_fes_xt_bios.build(build)
+    write_inputs(build, rom.read_bytes(), {'bios': info}, font)
+    symbols = info['symbols']
+    names = {'POST': 'post_complete', 'BOOT': 'boot', 'ERROR': 'no_boot',
+             'POST_ERROR': 'memory_failed', 'WARM': 'warm_reset'}
+    return ''.join(f' -DPCXT_FES_BIOS_{name}={symbols[symbol]}' for name, symbol in names.items())
 
 
 def fixture_inputs(build, bios=None, font=None, download=False):

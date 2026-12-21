@@ -43,11 +43,10 @@ class CgaFontTest(unittest.TestCase):
             self.assertEqual(glyph(self.font, code)[8:], bytes(8), hex(code))
 
     def test_ascii_half_matches_the_bios_graphics_table(self):
-        # GLaBIOS's INT 10h graphics table for 00h-7Fh, so BIOS text and the
-        # existing prompt templates keep their exact glyphs.
-        bios = (CORE / 'firmware/GLABIOS_0.4.2_8X.ROM').read_bytes()
-        for code in range(128):
-            self.assertEqual(glyph(self.font, code)[:8], bios[6766 + code * 8:6766 + code * 8 + 8], hex(code))
+        # The BIOS graphics font is the same locked CP437 table as text video.
+        rom = (CORE / 'firmware/fes_xt/fes-xt.bin').read_bytes()
+        table = b''.join(glyph(self.font, code)[:8] for code in range(256))
+        self.assertIn(table, rom)
 
     def test_box_drawing_joins_cell_edges(self):
         rows = [glyph(self.font, 0xCD)[r] for r in range(8)]

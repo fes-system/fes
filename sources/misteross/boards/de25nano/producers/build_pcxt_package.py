@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the standard DE25 PC/XT DOS machine; retain candidates and never program hardware.
 
-The machine and its gates are in build_machine_package.py. GLaBIOS and the
+The machine and its gates are in build_machine_package.py. FES XT BIOS and the
 CGA/MDA fonts are not part of the package: they are uploaded at launch as one
 73,728-byte image: the 64 KiB system ROM window, the 4 KiB CGA font, and
 the 4 KiB MDA font.
@@ -9,6 +9,7 @@ the 4 KiB MDA font.
 from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
+import hashlib
 from pathlib import Path
 import sys
 
@@ -16,16 +17,37 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from boards.de25nano.producers.build_machine_package import ABI, Machine
+from scripts.pcxt_bios import upload_image
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 RECIPE = 'boards/de25nano/producers/build_pcxt_package.py'
 # The DE10 package's identity and interfaces: the PC/XT floppy and its write
 # extension are fes.computer 1.1 interfaces.
-MACHINE = Machine(
+class PcxtMachine(Machine):
+    def selected_spec(self, root, fes_bios):
+        spec = super().selected_spec(root, fes_bios)
+        firmware = 'sources/misteross/cores/fes-pcxt/firmware/'
+        spec.SOURCES.update(firmware + name for name in (
+            'fes_xt/bios.S', 'fes_xt/video.inc', 'fes_xt/floppy.inc',
+            'fes_xt/fes-xt.bin', 'fes_xt/rom.lock', 'fes_xt/COPYING',
+            'hardware-dos.json', 'cga-font-8x8.bin', 'mda-font-8x14.bin',
+            'THIRD-PARTY-NOTICES.md'))
+        spec.SOURCES.update('sources/misteross/scripts/' + name for name in (
+            'build_fes_xt_bios.py', 'pcxt_bios.py', 'sim_fes_pcxt.py'))
+        return spec
+
+    def memory_parameters(self, root, spec, model):
+        parameters = super().memory_parameters(root, spec, model)
+        image = upload_image(root)
+        parameters['fes_xt_upload_sha256'] = hashlib.sha256(image).hexdigest()
+        return parameters
+
+
+MACHINE = PcxtMachine(
     recipe=RECIPE, directory='pcxt', core_id='fes.pcxt-dos', rom_id='pcxt-firmware',
     name='FES PC/XT FreeDOS', version='0.1.0',
     descriptions={
-        'xt': 'Standard DE25 PC/XT with uploaded GLaBIOS, CGA/MDA fonts, board SDRAM, '
+        'xt': 'Standard DE25 PC/XT with uploaded FES XT BIOS, CGA/MDA fonts, board SDRAM, '
               'a writable 360 KiB floppy, CGA/MDA/Hercules video selection, and the XT keyboard'},
     interfaces=(('fes.media.pcxt-floppy', 1, 0), ('fes.media.pcxt-floppy-write', 1, 0),
                 ('fes.persistence.words', 1, 0), ('fes.pcxt.machine', 1, 0),

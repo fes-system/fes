@@ -111,7 +111,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
             identity_version=2)
         parameters = json.loads(record)['parameters']
         self.assertNotIn('freedos_image_sha256', parameters)
-        self.assertEqual(parameters['glabios_rom_sha256'], metadata['bios']['sha256'])
+        self.assertEqual(parameters['fes_xt_rom_sha256'], metadata['bios']['sha256'])
 
     def test_dos_resolver_and_producer_use_the_same_record(self):
         registry = tomllib.loads((producer.ROOT.parents[1] / 'config/core-recipes.toml').read_text())
@@ -545,7 +545,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                 if dos_profile:
                     self.assertTrue(dos_inputs)
                     self.assertFalse(list(work.glob('pcxt_diagnostic.bank*.hex')))
-                    self.assertTrue((work / 'pcxt_glabios.bank0.hex').is_file())
+                    self.assertTrue((work / 'pcxt_fes_xt.bank0.hex').is_file())
                     self.assertFalse((work / 'pcxt_freedos_disk.hex').exists())
                 else:
                     self.assertFalse(dos_inputs)

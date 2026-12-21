@@ -43,7 +43,7 @@ class DosEvidenceTest(unittest.TestCase):
                                        writable_test=writable)
                 with patch.object(dos, 'ROOT', root), \
                      patch.object(dos, 'check_space'), \
-                     patch.object(dos.bios, 'fixture_inputs', side_effect=ValueError('bad BIOS')):
+                     patch.object(dos.bios, 'fes_fixture_inputs', side_effect=ValueError('bad BIOS')):
                     with self.assertRaisesRegex(ValueError, 'bad BIOS'):
                         dos.run(args)
                 self.assertFalse(any((build / name).exists() for name in names))
@@ -53,7 +53,7 @@ class DosEvidenceTest(unittest.TestCase):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 args = SimpleNamespace(scenario=scenario, writable_test=True, fes_bios=False)
                 with patch.object(dos, 'ROOT', Path(directory)), \
-                     patch.object(dos.bios, 'fixture_inputs') as fixture:
+                     patch.object(dos.bios, 'fes_fixture_inputs') as fixture:
                     with self.assertRaisesRegex(ValueError, 'requires the dos scenario'):
                         dos.run(args)
                     fixture.assert_not_called()
@@ -92,12 +92,13 @@ class DosEvidenceTest(unittest.TestCase):
                             'base_sha256': 'base'}
                 def fixture(build, *_):
                     (build / 'inputs.json').write_text('{}')
+                    return ' -DPCXT_FES_BIOS_POST=1'
                 def git(*_, **kwargs):
                     if no_git:
                         raise dos.subprocess.CalledProcessError(128, 'git')
                     return 'commit\n' if kwargs.get('text') else b''
                 with patch.object(dos, 'ROOT', root), patch.object(dos, 'check_space'), \
-                     patch.object(dos.bios, 'fixture_inputs', side_effect=fixture), \
+                     patch.object(dos.bios, 'fes_fixture_inputs', side_effect=fixture), \
                      patch.object(dos.freedos, 'validate_selected_image', return_value=identity) as standard, \
                      patch.object(dos.acceptance, 'validate', return_value=identity) as application, \
                      patch.object(dos.sim, 'verify_vendor'), patch.object(dos.sim, 'cpu_roms'), \
