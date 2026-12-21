@@ -183,49 +183,9 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 				}
 			}
 		}
-		if p.cpuHdmi.worker == nil {
-			var (
-				backend cpuhdmi.Backend
-				bErr    error
-			)
-			if isPRShell {
-				openFn := p.prShellCpuHdmiBackendOpen
-				if openFn == nil {
-					openFn = defaultOpenPRShellCpuHdmiBackend
+		if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg); err != nil {
+			return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
 				}
-				backend, bErr = openFn(ctx, p)
-			} else {
-				openFn := p.cpuHdmiBackendOpen
-				if openFn == nil {
-					openFn = defaultOpenDE25CpuHdmiBackend
-				}
-				backend, bErr = openFn(ctx, p, view)
-			}
-			if bErr != nil {
-				return protocol.CpuHdmiStatus{}, &protocol.APIError{
-					Code:    protocol.CodeUnavailable,
-					Message: bErr.Error(),
-					Phase:   "display",
-				}
-			}
-			w := cpuhdmi.NewWorker(p.workerPool, backend)
-			if p.cpuHdmi.hasOverlay {
-				ov := p.cpuHdmi.lastView
-				w.SetOverlay(&ov)
-			} else {
-				w.SetOverlay(nil)
-			}
-			p.cpuHdmi.worker = w
-		}
-		if err := p.cpuHdmi.worker.Start(ctx, cfg); err != nil {
-			return protocol.CpuHdmiStatus{}, &protocol.APIError{
-				Code:    protocol.CodeUnavailable,
-				Message: err.Error(),
-				Phase:   "display",
-			}
-		}
-		p.cpuHdmi.lastConfig = cfg
-		p.cpuHdmi.hasLastConfig = true
 		return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
@@ -290,6 +250,47 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 	p.cpuHdmi.lastView = view
 	p.cpuHdmi.mu.Unlock()
 	w.SetOverlay(&view)
+	return nil
+}
+
+// startCpuHdmiLocked starts the same presentation worker for automatic
+// Dreamcast launch and for a requested display configuration.
+func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramServiceStatus, isPRShell bool, cfg cpuhdmi.Config) error {
+	if p.cpuHdmi.worker == nil {
+		var (
+			backend cpuhdmi.Backend
+			bErr    error
+		)
+		if isPRShell {
+			openFn := p.prShellCpuHdmiBackendOpen
+			if openFn == nil {
+				openFn = defaultOpenPRShellCpuHdmiBackend
+			}
+			backend, bErr = openFn(ctx, p)
+		} else {
+			openFn := p.cpuHdmiBackendOpen
+			if openFn == nil {
+				openFn = defaultOpenDE25CpuHdmiBackend
+			}
+			backend, bErr = openFn(ctx, p, view)
+		}
+		if bErr != nil {
+			return bErr
+		}
+		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.cpuHdmi.hasOverlay {
+			ov := p.cpuHdmi.lastView
+			w.SetOverlay(&ov)
+		} else {
+			w.SetOverlay(nil)
+		}
+		p.cpuHdmi.worker = w
+	}
+	if err := p.cpuHdmi.worker.Start(ctx, cfg); err != nil {
+		return err
+	}
+	p.cpuHdmi.lastConfig = cfg
+	p.cpuHdmi.hasLastConfig = true
 	return nil
 }
 

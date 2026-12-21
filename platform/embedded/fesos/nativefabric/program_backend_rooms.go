@@ -83,7 +83,7 @@ func programEntryCoreID(e ProgramEntry) string {
 			trimmed = "pcxt-dos"
 		}
 		cand := "fes." + strings.TrimPrefix(trimmed, "fes.")
-		if cand == "fes.menu" || cand == "fes.dreamcast" {
+		if cand == "fes.menu" {
 			return "", false
 		}
 		if _, ok := runtimeadmission.FindDE25StandardCore(cand); ok {

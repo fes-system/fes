@@ -10,6 +10,40 @@ For the full system boot chain and launch/return sequence, see
 [../../ARCHITECTURE.md](../../ARCHITECTURE.md). For SD launcher build steps,
 see [../../nano/launcher.md](../../nano/launcher.md).
 
+## Dreamcast on DE25
+
+Use the DE25 standard-core launcher with shared SD storage and the normal
+FESDATA3 core library. Select the CPU HDMI version of `fes.dreamcast`
+(`de25-linux-dreamcast-v1`, format 2, GD-ROM at `0x20010440`). The launcher
+checks the CPU HDMI and HPS window declarations, scanout build ID, DCG1 and
+DCB1 identities before loading the guest.
+
+On the shared FESDATA3 volume, supply your own files.
+
+| Path from the volume root | Contents |
+| --- | --- |
+| `firmware/dc/dc_boot.bin` | Required 2 MiB BIOS |
+| `firmware/dc/dc_flash.bin` | Optional 128 KiB flash seed. Missing flash starts erased. Changes last for the session. |
+| `games/dc/<title>/disc.gdi` | One GDI and its named tracks together in this folder. GDI files directly in `games/dc` also work. |
+
+Select the game in Tenfoot to play or select the core alone for an empty
+drive. The launcher checks the tracks before leaving MENU and reopens them
+for random access after SD isolation ends. It writes and reads back the BIOS
+and flash, then grants the HPS capture window. FV24 frames use the CPU HDMI
+scaler. The FPGA supplies AICA sound. On this loader CD audio commands
+advance the drive clock silently because writes to the CD-DA FIFO addresses
+select the loader. See the [drive implementation](../dreamcast/).
+
+Use player one's pad for the d-pad, left stick, Start and A/B/X/Y.
+The MENU network pauses during play. With the multi-input launcher, a
+single local UART digit taps a button for 300 ms. Keys `1 2 3 4 5` map to
+Start, A, B, X and Y. Keys `6 7 8 9` map to up, down, left and right.
+`0` releases the tap immediately. The UART record
+`FES_NATIVE_DREAMCAST_PAD` confirms submission to the pad register.
+Verify guest response on the display. Use Tenfoot Stop or serial `s` to
+join the drive worker, neutralize input, confirm the guest is held and
+return to MENU.
+
 ## Delegation diagram
 
 ```mermaid

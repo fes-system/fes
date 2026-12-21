@@ -8,6 +8,7 @@ import (
 	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -467,6 +468,15 @@ func checkDE25AllocatedApplication(d corepackage.Descriptor, dreamcast bool) err
 		d.Target.Device != de25gen.De25NanoProgrammingDevice ||
 		d.Target.ProgrammingProfile != wantProfile {
 		return reject("unsupported_target", "DE25 allocated application target/profile differs")
+	}
+	if dreamcast && DeclaresDE25HPSWindow(d) {
+		if !protocol.DeclaresDreamcast(d) {
+			return incompatible("DE25 Dreamcast CPU HDMI interfaces differ")
+		}
+		if _, ok := DE25BuildWords(d.Build.ID); !ok {
+			return reject("core_mismatch", "DE25 requires a valid nonzero 128-bit build identity")
+		}
+		return nil
 	}
 	if d.Format != 2 || d.Core.ID != wantCore || d.Core.System != wantSystem ||
 		d.ABI.ID != g.FesApplicationABIID || d.ABI.Major != 1 || d.ABI.Minor != 0 ||

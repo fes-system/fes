@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -259,6 +260,26 @@ func (p *ProgramSerialPlatform) SetMenuFrameInterval(d time.Duration) {
 }
 
 func (p *ProgramSerialPlatform) wakeNext() { p.wakePending = true }
+
+// Local tenfoot UART keys 0..9 select release, Start, A, B, X, Y, up,
+// down, left, right. Only the multi-input loop has the live session handle.
+func (p *ProgramSerialPlatform) dreamcastTap(ctx context.Context, session ProgramSession, frame *tenfoot.PlatformInput) error {
+	if len(frame.Commands) != 0 || len(frame.Text) != 1 || frame.Text[0] < '0' || frame.Text[0] > '9' {
+		return nil
+	}
+	mask := [...]uint16{0, 1 << 7, 1 << 4, 1 << 5, 1 << 8, 1 << 9, 1, 2, 4, 8}[frame.Text[0]-'0']
+	frame.Text = ""
+	err := p.service.controlService(ctx, session, func(state *programService) error {
+		if state.computer.dreamcast == nil {
+			return computer.ErrArgument
+		}
+		return state.computer.dreamcast.pad(dreamcastInput(mask, [2]int8{}), true)
+	}, nil)
+	if err != nil {
+		return err
+	}
+	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d\n", session.Generation(), mask)))
+}
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {
 	if ctx == nil {

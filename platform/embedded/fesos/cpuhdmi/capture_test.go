@@ -15,6 +15,8 @@ func publishFakeSlot(fb *fakeWorkerBackend, slot int, seq uint32, w, h int, form
 	fill(fb.capSlots[slot])
 	var magic uint32
 	switch format {
+	case FormatBGR888:
+		magic = CaptureMagicBGR888
 	case FormatIndex8:
 		magic = CaptureMagicIndex8
 	case FormatRGB565:
@@ -37,6 +39,35 @@ func waitPresented(t *testing.T, w *Worker, minFrames uint64) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %d presented frames (got %d)", minFrames, w.Status().FramesPresented)
+}
+
+func TestPackedBGRFrame(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	cfg := DefaultConfig()
+	cfg.Mode = ModeFrame
+	cfg.Scale = ScaleNearest
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop(context.Background())
+	publishFakeSlot(fb, 0, 1, 3, 2, FormatBGR888, func(s []uint32) {
+		s[0], s[1], s[2] = 0x66112233, 0x88994455, 0x77
+		s[600] = 0xabcdef
+	})
+	waitPresented(t, w, 1)
+	raw, err := w.CaptureFrame(context.Background(), "raw")
+	if err != nil || raw.CaptureFormat != "fv24" || string(raw.RGB24[:12]) != "\x11\x22\x33\x44\x55\x66\x77\x88\x99\xab\xcd\xef" {
+		t.Fatalf("FV24 raw capture %q %x, err %v", raw.CaptureFormat, raw.RGB24, err)
+	}
+	display, err := w.CaptureFrame(context.Background(), "display")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 3 * ((PictureHeight-1)*OutWidth + PictureLeft)
+	if got := display.RGB24[n:n+3]; string(got) != "\xab\xcd\xef" {
+		t.Fatalf("FV24 scale got %x", got)
+	}
 }
 
 func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {

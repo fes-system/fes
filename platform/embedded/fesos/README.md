@@ -9,6 +9,8 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
   [../ARCHITECTURE.md](../ARCHITECTURE.md)
 - **DE25-Nano SD launcher workflow:** [../nano/launcher.md](../nano/launcher.md)
 - **Board selection & schema-8 handoff:** [board/README.md](board/README.md)
+- **DE25 Dreamcast discs, video and controls** are covered in the
+  [native launcher guide](nativefabric/README.md#dreamcast-on-de25).
 
 Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 `make embedded`. Host `go test` runs need no opt-in and touch no hardware.

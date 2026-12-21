@@ -2,6 +2,7 @@
 package cpuhdmi
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -123,6 +124,7 @@ type Scaler struct {
 	scratchRawB [smp.CpuHdmiScratchBytes + 64]byte
 	scratchA    uintptr
 	scratchB    uintptr
+	bgrx        []uint32
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).
@@ -265,6 +267,32 @@ func (s *Scaler) ScaleBand(
 		return nil
 	}
 	s.EnsureLUTs(srcW, srcH, mode, crt)
+	if format == FormatBGR888 {
+		if srcBase == 0 || srcStrideWords != CaptureStrideWordsBGR888 ||
+			srcW < 1 || srcW > smp.CpuHdmiMaxSrcWidth || srcH < 1 || srcH > smp.CpuHdmiMaxSrcHeight ||
+			oyBegin < 0 || oyEnd > PictureHeight {
+			return errors.New("CPU HDMI: invalid FV24 band")
+		}
+		// The SMP and local kernels take one of three word-packed formats.
+		// Expand only the rows covered by this band, including its CRT halo.
+		first, last := SourceRowsForBand(srcH, mode, crt, oyBegin, oyEnd)
+		if s.bgrx == nil {
+			s.bgrx = make([]uint32, smp.CpuHdmiMaxSrcWidth*smp.CpuHdmiMaxSrcHeight)
+		}
+		for y := first; y < last; y++ {
+			addr := uint64(srcBase) + uint64(y)*srcStrideWords*4
+			row := unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(addr)), srcW*3)
+			dst := s.bgrx[y*CaptureStrideWordsBGRX:][:srcW]
+			for x := range dst {
+				i := 3 * x
+				dst[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
+			}
+		}
+		buf := unsafe.Pointer(&s.bgrx[0])
+		smp.RegisterCpuHdmiHostBuffer(buf, uintptr(len(s.bgrx))*4)
+		defer smp.UnregisterCpuHdmiHostBuffer(buf)
+		srcBase, srcStrideWords, format = uintptr(buf), CaptureStrideWordsBGRX, FormatBGRX8888
+	}
 	var palPtr uintptr
 	if format == FormatIndex8 && palette != nil {
 		palPtr = uintptr(unsafe.Pointer(&palette[0]))
