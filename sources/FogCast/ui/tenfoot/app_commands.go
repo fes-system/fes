@@ -296,8 +296,9 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	case CmdBack:
 		if a.launch.Phase == "launching" {
 			a.status = "launch in progress"
-		} else {
-			a.returnFromLibraryLocked()
+		} else if !a.returnFromLibraryLocked() {
+			// A Library with no room to return to goes Home.
+			a.goHomeNowLocked()
 		}
 	case CmdFilterPrev:
 		a.cyclePlatformLocked(-1)
