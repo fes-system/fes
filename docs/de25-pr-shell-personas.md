@@ -153,16 +153,15 @@ tested FesOS path. For a network-only diagnostic on a kit without physical
 capture, use `--needs-video network` and pass `--network-only` to the driver;
 that checks the displayed framebuffer but does not establish physical HDMI.
 
-## Video paths
+## Video path: CPU HDMI (Phase 3)
 
-The static `fes_hdmi_pr_video_mux` supports slot video and returns to
-the static scanout stream while the region is frozen. Idle MENU uses
-the same mux.
-
-The PC286 persona declares `de25-native` capture and leaves slot video
-inactive. Linux and FesOS use CPU HDMI to copy its captured guest frames
-into the persistent shell's scanout. Other personas select their video
-path through their producer and manifest.
+All 13 non-idle PR-shell personas emit raw capture frames for CPU-HDMI
+(`capture: "pc386-native"` for `486sx`, `"de25-native"` for the other 12).
+The static shell (`pr_base_b2`) connects `fes_de25_scanout_board` directly to
+HDMI and keeps only the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch.
+The legacy pixel-domain video mux (`fes_hdmi_pr_video_mux`) and the
+`pixel_clk`, `pixel_reset_n`, `machine_video`, and `video_active` PR slot
+boundary ports have been removed from `pr_base_b2` and all 14 persona wrappers.
 
 ## Raw-capture field
 
@@ -181,7 +180,8 @@ capability. `pc386-native` also requires `fes.computer` 1.1 with
 
 The HDMI+PR producer writes `capture` for personas that declare it,
 including PC286. Runtime and FesOS start CPU HDMI for those capture
-personas. A bundle without that field uses its slot video path.
+personas. A persona without capture does not provide CPU-HDMI guest frames;
+the idle persona displays the static shell.
 
 ## CPU-HDMI capture
 
