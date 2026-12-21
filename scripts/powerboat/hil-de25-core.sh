@@ -228,10 +228,13 @@ for old_home, new_home, err in (
 # in place for every other core and ROM.
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
+            import runpy
             expected = os.environ["C_PCXT_BIOS_SHA256"]
-            check("fes_xt_default", current.get("bundled_default") is True and current.get("media_id") == expected,
-                  f"expected FES XT upload {expected}; selected {current.get('media_id')}")
-            if current.get("bundled_default") is not True or current.get("media_id") != expected:
+            check_default = runpy.run_path(os.environ["C_BOOT_SCREEN_TOOL"])["pcxt_default_rom"]
+            default_ok = check_default(current, expected)
+            check("fes_xt_default", default_ok,
+                  f"expected FES XT upload {expected}; bundled {current.get('bundled_media_id')}")
+            if not default_ok:
                 raise RuntimeError("FES XT firmware default missing or differs from the staged image")
             plan = None
         else:

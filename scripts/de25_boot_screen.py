@@ -497,6 +497,13 @@ def pcxt_glabios_post(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> t
     return True, "GLaBIOS POST: " + ", ".join(f"{name} {value:.2f}" for name, value in share.items())
 
 
+def pcxt_default_rom(selection, expected_sha256):
+    """Prove the host selected the bundled ROM without storing a user choice."""
+    return (selection.get("bundled_default") is True
+            and selection.get("media_id") == ""
+            and selection.get("bundled_media_id") == expected_sha256)
+
+
 def pcxt_fes_xt_dos(raw: bytes, width=1280, height=720):
     """Match the actual FreeDOS prompt using the XT package's CGA font."""
     if __package__:
