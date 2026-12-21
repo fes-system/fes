@@ -1017,17 +1017,17 @@ func openWorkshop(t *testing.T, w, h int, active bool) *Instance {
 	}
 	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Fits this machine") })
 	deadline := time.Now().Add(testwait.Timeout)
-	now := time.Unix(2000, 0)
 	for len(r.Images()) == 0 && time.Now().Before(deadline) {
-		now = now.Add(16 * time.Millisecond)
-		r.Step(now)
+		// Keep simulated room.time still while waiting for background decode so
+		// CPU contention cannot trip the room's 15 s periodic refresh.
+		r.Step(r.last)
 		if r.Err() != nil {
 			t.Fatal(r.Err())
 		}
 		time.Sleep(time.Millisecond)
 	}
-	r.Step(now.Add(16 * time.Millisecond))
-	r.Step(now.Add(32 * time.Millisecond))
+	r.Step(r.last.Add(16 * time.Millisecond))
+	r.Step(r.last.Add(16 * time.Millisecond))
 	return r
 }
 

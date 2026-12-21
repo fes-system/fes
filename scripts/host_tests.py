@@ -105,7 +105,7 @@ def main(argv=None):
     for name in ('GOOS', 'GOARCH', 'GOARM'):
         environment.pop(name, None)
     packages = None
-    if not args.full:
+    if not args.full or shard is not None:
         packages = subprocess.check_output(
             ['go', 'list', './...'], cwd=root / test_policy.FOGCAST_MODULE,
             text=True, env=environment).split()
