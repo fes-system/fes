@@ -17,10 +17,12 @@ FPGA = ROOT / "sources/misteross"
 sys.path.insert(0, str(TAMAGO))
 from admission_fixtures import prepare as prepare_admission
 
-# Keep frame and program/install workloads outside the control package budget.
+# Library snapshots and guest launches both transfer whole media images.
 # The filters partition top-level tests; each invocation still gets 90 seconds.
 NATIVE_PHASES = (
-    ("native-tests", ("-skip", "^Test(Menu|SelectedMenu|Program|OwnedInstall|InstalledProgram|FullTenfoot|Spectrum48|SharedCoreShell|ROMProgram)")),
+    ("native-tests", ("-skip", "^Test(Menu|SelectedMenu|Program|OwnedInstall|InstalledProgram|FullTenfoot|Spectrum48|SharedCoreShell|ROMProgram|LibraryPersist|DevVolatile|DE25|Dreamcast|TenfootNative)")),
+    ("library-native-tests", ("-run", "^Test(LibraryPersist|DevVolatile)")),
+    ("guest-native-tests", ("-run", "^Test(DE25|Dreamcast|TenfootNative)")),
     ("menu-native-tests", ("-run", "^Test(Menu|SelectedMenu)")),
     ("program-native-tests", ("-run", "^Test(Program|OwnedInstall|InstalledProgram|FullTenfoot)")),
     ("spectrum-native-tests", ("-run", "^Test(Spectrum48|SharedCoreShell)")),
