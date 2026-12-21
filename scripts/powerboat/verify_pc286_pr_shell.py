@@ -21,7 +21,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from de25_conformance import grab
-spec = importlib.util.spec_from_file_location('fesos_2b', ROOT / 'scripts/powerboat/verify_tamago_2b.py')
+spec = importlib.util.spec_from_file_location('fesos_2b', ROOT / 'scripts/powerboat/verify_fesos_2b.py')
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 
@@ -72,7 +72,11 @@ def screen_contains_marker(text, marker):
 
 
 def guest_startup_error(text):
-    return bool(re.search(r'(?i)bad\s+or\s+missing\s+command\s+interpreter', text))
+    if re.search(r'(?i)bad\s+or\s+missing\s+command\s+interpreter', text):
+        return 'a missing command interpreter'
+    if re.search(r'(?i)no\s+bootable\s+disk', text):
+        return 'no bootable disk'
+    return ''
 
 
 class Pc286Runner(base.Runner):
@@ -145,7 +149,7 @@ class Pc286Runner(base.Runner):
             verdict['verdict'] = 'PENDING_READBACK'
         verdict_path.write_text(json.dumps(verdict, indent=2) + '\n')
 
-    def exercise_tamago_http(self, url, tok, _fcore, _package, **_kwargs):
+    def exercise_fesos_http(self, url, tok, _fcore, _package, **_kwargs):
         lease = self.claim_lease(url, tok, 'pc286-de25-hil')
         headers = {'X-FogCast-Kit-Lease': lease}
         checks = {}
@@ -226,8 +230,9 @@ class Pc286Runner(base.Runner):
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     self.log(f'frame {name} pending: {exc}')
                 else:
-                    if guest_startup_error(text):
-                        raise RuntimeError(f'{name}: DOS reported a missing command interpreter')
+                    error = guest_startup_error(text)
+                    if error:
+                        raise RuntimeError(f'{name}: guest reported {error}')
                     if predicate(text):
                         return text
                 time.sleep(6)

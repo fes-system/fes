@@ -45,7 +45,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             self.assertEqual(sum(call[0] == 'ffmpeg' for call in calls), 1)
 
     def test_guest_startup_error_is_distinct_from_a_command_prompt(self):
-        self.assertTrue(MODULE.guest_startup_error('Bad or missing Command Interpreter'))
+        self.assertEqual(MODULE.guest_startup_error('Bad or missing Command Interpreter'), 'a missing command interpreter')
+        self.assertEqual(MODULE.guest_startup_error('No bootable disk. Select a bootable ATA image and restart.'), 'no bootable disk')
         self.assertFalse(MODULE.guest_startup_error('C:\\>'))
 
     def test_restore_snapshot_waits_for_a_stable_free_lease(self):
@@ -231,7 +232,7 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                 return True
 
             with patch.object(MODULE.time, 'sleep', lambda _: None), patch.object(MODULE.subprocess, 'run', run), patch.object(MODULE, 'grab', grab):
-                result = runner.exercise_tamago_http('http://mock', 'token', None, None)
+                result = runner.exercise_fesos_http('http://mock', 'token', None, None)
             self.assertEqual((state['switches'], state['stops']), (2, 2))
             self.assertTrue(state['rejected_old_generation'])
             self.assertGreaterEqual(state['status_requests'], 2)
