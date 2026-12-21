@@ -12,7 +12,7 @@
 // A memory LAB read without a clock does not give the word a fill has just
 // written until the clock after, so `settling` hides the filled set for that
 // one clock, and the caller admits no walk in it.
-module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
+module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4, parameter int PP_BITS = 13) (
     input logic clk, flush,
     input logic [1:0][19:0] lookup,
     output logic [1:0] hit, way,
@@ -25,7 +25,7 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
     localparam int TAG = 20 - SET_BITS;
     typedef struct packed {
         logic [TAG-1:0] tag;
-        logic [11:0] pp;
+        logic [PP_BITS-1:0] pp;
         logic hole;
         logic u, w, d;
     } stored_t;
@@ -52,13 +52,13 @@ module pcp5_tlb import fes_i386_pkg::*; #(parameter int SET_BITS = 4) (
 
     wire [SET_BITS-1:0] fill_set = entry.lp[SET_BITS-1:0];
     wire fill_way = known ? known_way : !valid0[fill_set] ? 1'b0 : !valid1[fill_set] ? 1'b1 : turn[fill_set];
-    wire stored_t fill_data = '{tag: entry.lp[19:SET_BITS], pp: entry.pp[11:0], hole: (entry.at == ATTR_HOLE),
+    wire stored_t fill_data = '{tag: entry.lp[19:SET_BITS], pp: entry.pp[PP_BITS-1:0], hole: (entry.at == ATTR_HOLE),
                                 u: entry.u, w: entry.w, d: entry.d};
     always_ff @(posedge clk) begin
         if (fill && !flush && !fill_way) way0[fill_set] <= fill_data;
         if (fill && !flush && fill_way) way1[fill_set] <= fill_data;
 `ifndef SYNTHESIS
-        assert (flush || !fill || entry.at == ATTR_HOLE || (entry.at == ATTR_RAM && entry.pp[PA-12:12] == '0));
+        assert (flush || !fill || entry.at == ATTR_HOLE || (entry.at == ATTR_RAM && (entry.pp >> PP_BITS) == '0));
 `endif
     end
     always_ff @(posedge clk) begin
@@ -79,7 +79,7 @@ endmodule
 // Two page lookups per memory stream, for operands and fetch windows that
 // straddle pages. The memory arbiter submits one demanded miss at a time;
 // a missing lookahead must not be reported as a guest fault before use.
-module pcp5_page_map import fes_i386_pkg::*; (
+module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
     input logic clk, reset, flush,
     input logic enabled, write_protect, page_size_extensions,
     input logic [19:0] directory,
@@ -126,10 +126,12 @@ module pcp5_page_map import fes_i386_pkg::*; (
     logic [1:0] fetch_cached, data_cached, fetch_way, data_way;
     tlb_entry_t fill;
     tlb_entry_t [1:0] fetch_q, data_q;
+    localparam int RAM_ADDR_BITS = $clog2(RAM_MIB) + 20;
+    localparam int PP_BITS = RAM_ADDR_BITS - 12;
     // Fold the ROM alias as the AT decoder does. Other pages beyond the
-    // board's 16 MiB address space remain open bus in the shared TLB.
+    // board's RAM_MIB address space remain open bus in the shared TLB.
     wire reset_rom = &translated[31:16];
-    wire high_unmapped = |translated[31:24] && !reset_rom;
+    wire high_unmapped = |translated[31:RAM_ADDR_BITS] && !reset_rom;
     wire [PA:12] board_page = reset_rom ? (PA-11)'({16'h000f,translated[15:12]}) : translated[PA:12];
     assign fill = '{lp: fault_linear[31:12], pp: board_page,
                     at: high_unmapped ? ATTR_HOLE : ATTR_RAM,
@@ -147,13 +149,13 @@ module pcp5_page_map import fes_i386_pkg::*; (
         end
     end
 
-    pcp5_tlb itlb (
+    pcp5_tlb #(.PP_BITS(PP_BITS)) itlb (
         .clk,.flush(reset || flush || !enabled),
         .lookup({fetch_linear[1][31:12],fetch_linear[0][31:12]}),
         .hit(fetch_cached),.way(fetch_way),.q(fetch_q),.settling(fetch_settling),
         .fill(walk_response && !walk_fault && accepted_fetch),.known,.known_way,.entry(fill)
     );
-    pcp5_tlb dtlb (
+    pcp5_tlb #(.PP_BITS(PP_BITS)) dtlb (
         .clk,.flush(reset || flush || !enabled),
         .lookup({data_linear[1][31:12],data_linear[0][31:12]}),
         .hit(data_cached),.way(data_way),.q(data_q),.settling(data_settling),
@@ -161,7 +163,7 @@ module pcp5_page_map import fes_i386_pkg::*; (
     );
 
     function automatic logic [31:0] board_address(input tlb_entry_t entry, input logic [11:0] offset);
-        return entry.at == ATTR_HOLE ? {20'h01000,offset} : {{(31-PA){1'b0}},entry.pp,offset};
+        return entry.at == ATTR_HOLE ? {20'(1 << PP_BITS),offset} : {{(31-PA){1'b0}},entry.pp,offset};
     endfunction
 
     for (genvar n=0; n<2; n++) begin : g_lookup
