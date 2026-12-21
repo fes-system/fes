@@ -2310,3 +2310,295 @@ func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
 		t.Fatal("expected Hub.Service() to expire BT pairing window")
 	}
 }
+
+func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
+	var nilHub *Hub
+	if err := nilHub.SetPlayerPort(1, 1); err == nil {
+		t.Fatal("expected nil hub SetPlayerPort to fail")
+	}
+
+	bus := newFakeBus()
+	dongle := makeBTDongleDev(2)
+	bus.attach(dongle)
+
+	btSWAddr, _ := l2cap.ParseBDAddr("48:31:77:7A:A4:7A")
+	btDSAddr, _ := l2cap.ParseBDAddr("AA:BB:CC:DD:EE:11")
+	btOvAddr, _ := l2cap.ParseBDAddr("AA:BB:CC:DD:EE:22")
+	bonds := l2cap.NewBondStore()
+	_ = bonds.Upsert(l2cap.BondRecord{Addr: btSWAddr, LinkKey: [16]byte{1}, Name: "Pro Controller", Kind: controllers.KindSwitchPro, Slot: 0})
+	_ = bonds.Upsert(l2cap.BondRecord{Addr: btDSAddr, LinkKey: [16]byte{2}, Name: "DualSense Wireless Controller", Kind: controllers.KindDualSense, Slot: 1})
+	_ = bonds.Upsert(l2cap.BondRecord{Addr: btOvAddr, LinkKey: [16]byte{3}, Name: "Overflow DS4", Kind: controllers.KindDualShock4, Slot: 2})
+	bonds.ClearDirty()
+
+	now := time.Unix(5000, 0)
+	hub, err := NewHub(bus, Config{
+		Bonds: bonds,
+		Now:   func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+
+	makeACL := func(handle, cid uint16, body []byte) []byte {
+		l2 := make([]byte, 4+len(body))
+		binary.LittleEndian.PutUint16(l2[0:2], uint16(len(body)))
+		binary.LittleEndian.PutUint16(l2[2:4], cid)
+		copy(l2[4:], body)
+		acl := make([]byte, 4+len(l2))
+		binary.LittleEndian.PutUint16(acl[0:2], (handle&0x0fff)|uint16(hci.ACLBoundaryFirstAutoFlush)<<12)
+		binary.LittleEndian.PutUint16(acl[2:4], uint16(len(l2)))
+		copy(acl[4:], l2)
+		return acl
+	}
+	openBT := func(addr l2cap.BDAddr, handle, ctrlCID, intrCID uint16) {
+		connEv := append([]byte{hci.EventConnectionComplete, 11, 0, byte(handle), byte(handle >> 8)}, addr[:]...)
+		connEv = append(connEv, 0x01, 0x01)
+		bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue, connEv)
+		bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue,
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x02, 1, 4, 0, 0x11, 0x00, byte(ctrlCID), byte(ctrlCID >> 8)}),
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x04, 2, 4, 0, 0x40, 0x00, 0x00, 0x00}),
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x05, 1, 6, 0, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}),
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x02, 3, 4, 0, 0x13, 0x00, byte(intrCID), byte(intrCID >> 8)}),
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x04, 4, 4, 0, 0x41, 0x00, 0x00, 0x00}),
+			makeACL(handle, l2cap.CIDSignaling, []byte{0x05, 2, 6, 0, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00}),
+		)
+	}
+	completeBT := func(handles ...uint16) {
+		for _, h := range handles {
+			bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue,
+				[]byte{hci.EventNumCompletedPackets, 5, 1, byte(h), byte(h >> 8), 0x10, 0x00})
+		}
+	}
+	hasBTSwitchLED := func(handle, intrCID uint16, wantMask byte) bool {
+		for _, pkt := range bus.btACLOutPipe.outPackets {
+			if len(pkt) != 8+50 {
+				continue
+			}
+			h := binary.LittleEndian.Uint16(pkt[0:2]) & 0x0fff
+			cid := binary.LittleEndian.Uint16(pkt[6:8])
+			hid := pkt[8:]
+			if h == handle && cid == intrCID && hid[0] == 0xa2 && hid[1] == 0x01 && hid[11] == controllers.SwitchProSubcmdSetPlayerLD && hid[12] == wantMask {
+				return true
+			}
+		}
+		return false
+	}
+	hasBTDualSenseLED := func(handle, intrCID uint16, wantLED byte) bool {
+		for _, pkt := range bus.btACLOutPipe.outPackets {
+			if len(pkt) != 8+79 {
+				continue
+			}
+			h := binary.LittleEndian.Uint16(pkt[0:2]) & 0x0fff
+			cid := binary.LittleEndian.Uint16(pkt[6:8])
+			hid := pkt[8:]
+			if h == handle && cid == intrCID && hid[0] == 0xa2 && hid[1] == controllers.DualSenseBTReportFull && hid[5] == 0x14 && hid[47] == wantLED {
+				return true
+			}
+		}
+		return false
+	}
+	swReply := func(ack, subcmd byte, extra []byte) []byte {
+		rep := make([]byte, 49)
+		rep[0] = controllers.SwitchProReportSubcmdReply
+		rep[13] = ack
+		rep[14] = subcmd
+		copy(rep[15:], extra)
+		return append([]byte{0xa1}, rep...)
+	}
+
+	// Attach wired XInput (addr 3, ID=1 -> P1).
+	p1XI := makeXInputDev(3)
+	bus.attach(p1XI)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	p1XIOut := bus.pipes[key32(3, 0x01)]
+	if len(p1XIOut.outPackets) != 1 || p1XIOut.outPackets[0][2] != 0x06 {
+		t.Fatalf("expected wired XInput initial P1 LED 0x06, got %x", p1XIOut.outPackets)
+	}
+
+	// Attach BT Switch Pro (ID=101 -> P2) and complete Switch Pro init.
+	openBT(btSWAddr, 0x0041, 0x0050, 0x0051)
+	for range 4 {
+		if err := hub.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var spiExtra [23]byte
+	binary.LittleEndian.PutUint32(spiExtra[0:4], controllers.SwitchProFactoryStickCalAddr)
+	spiExtra[4] = controllers.SwitchProFactoryStickCalLen
+	spiExtra[8], spiExtra[9], spiExtra[10] = 0x00, 0x08, 0x80
+	spiExtra[14], spiExtra[15], spiExtra[16] = 0x00, 0x08, 0x80
+	bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue, makeACL(0x0041, 0x0041, swReply(0x90, controllers.SwitchProSubcmdSPIRead, spiExtra[:])))
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue, makeACL(0x0041, 0x0041, swReply(0x80, controllers.SwitchProSubcmdSetMode, nil)))
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue, makeACL(0x0041, 0x0041, swReply(0x80, controllers.SwitchProSubcmdSetPlayerLD, nil)))
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if !hasBTSwitchLED(0x0041, 0x0051, 0x02) {
+		t.Fatalf("expected BT Switch Pro initial P2 LED 0x02, packets=%x", bus.btACLOutPipe.outPackets)
+	}
+
+	// Error cases.
+	if err := hub.SetPlayerPort(101, 0); err == nil {
+		t.Fatal("expected player=0 to fail")
+	}
+	if err := hub.SetPlayerPort(101, 5); err == nil {
+		t.Fatal("expected player=5 to fail")
+	}
+	if err := hub.SetPlayerPort(99, 1); err == nil {
+		t.Fatal("expected unknown padID to fail")
+	}
+
+	// Assigning a pad to its current port is a no-op.
+	p1XIOut.outPackets = nil
+	bus.btACLOutPipe.outPackets = nil
+	genBefore := hub.GamepadGeneration()
+	btGenBefore := hub.BluetoothGeneration()
+	if err := hub.SetPlayerPort(101, 2); err != nil {
+		t.Fatalf("no-op SetPlayerPort(101, 2): %v", err)
+	}
+	if hub.GamepadGeneration() != genBefore || hub.BluetoothGeneration() != btGenBefore || len(bus.btACLOutPipe.outPackets) != 0 {
+		t.Fatalf("no-op SetPlayerPort mutated generations or emitted LED packets")
+	}
+
+	// Swap BT Switch Pro (ID=101, P2) with wired XInput (ID=1, P1).
+	if err := hub.SetPlayerPort(101, 1); err != nil {
+		t.Fatalf("SetPlayerPort(101, 1): %v", err)
+	}
+	if hub.GamepadGeneration() <= genBefore || hub.BluetoothGeneration() <= btGenBefore {
+		t.Fatal("expected padGeneration and btGeneration bumps on BT swap")
+	}
+	if !hasBTSwitchLED(0x0041, 0x0051, 0x01) {
+		t.Fatalf("expected BT Switch Pro P1 LED 0x01 after swap, packets=%x", bus.btACLOutPipe.outPackets)
+	}
+	// Ack Switch Pro P1 LED and run Service() to flush wired XInput P2 LED (0x07).
+	bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue, makeACL(0x0041, 0x0041, swReply(0x80, controllers.SwitchProSubcmdSetPlayerLD, nil)))
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1XIOut.outPackets) != 1 || p1XIOut.outPackets[0][2] != 0x07 {
+		t.Fatalf("expected wired XInput P2 LED 0x07 after swap, got %x", p1XIOut.outPackets)
+	}
+	if got := hub.BluetoothSnapshot().Devices; len(got) != 3 || got[0].Slot != 1 || got[0].Address != btSWAddr.String() {
+		t.Fatalf("expected BluetoothSnapshot to show Switch Pro on slot 1, got %+v", got)
+	}
+
+	// Verify live input routing follows swapped ports: BT -> Ports[0], wired -> Ports[1].
+	for _, ok := hub.NextGamepadUpdate(); ok; _, ok = hub.NextGamepadUpdate() {
+	}
+	hub.bt.OnGamepadState(0, controllers.KindSwitchPro, controllers.State{Buttons: controllers.ButtonSouth})
+	xinputPkt := make([]byte, 20)
+	xinputPkt[1] = 0x14
+	xinputPkt[3] = 0x20 // B / East
+	bus.pipes[key32(3, 0x81)].inQueue = append(bus.pipes[key32(3, 0x81)].inQueue, xinputPkt)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	var lastUpd GamepadUpdate
+	for upd, ok := hub.NextGamepadUpdate(); ok; upd, ok = hub.NextGamepadUpdate() {
+		lastUpd = upd
+	}
+	if lastUpd.Ports[0] != (1<<4) || lastUpd.Ports[1] != (1<<5) {
+		t.Fatalf("unexpected swapped port routing: Ports=%#v", lastUpd.Ports)
+	}
+
+	// Move BT Switch Pro (ID=101) to empty Player 3 -> Player 1 is vacated.
+	bus.btACLOutPipe.outPackets = nil
+	if err := hub.SetPlayerPort(101, 3); err != nil {
+		t.Fatalf("SetPlayerPort(101, 3): %v", err)
+	}
+	if !hasBTSwitchLED(0x0041, 0x0051, 0x04) {
+		t.Fatalf("expected BT Switch Pro P3 LED 0x04 after move, packets=%x", bus.btACLOutPipe.outPackets)
+	}
+	bus.btACLInPipe.inQueue = append(bus.btACLInPipe.inQueue, makeACL(0x0041, 0x0041, swReply(0x80, controllers.SwitchProSubcmdSetPlayerLD, nil)))
+	var devs [MaxGamepadDevices]GamepadDevice
+	n := hub.GamepadDevicesInto(devs[:])
+	if n != 2 || devs[0].Player != 2 || devs[1].Player != 3 {
+		t.Fatalf("expected wired=P2 and BT=P3 after move to empty P3, got %+v", devs[:n])
+	}
+
+	// Fill remaining slots (wired DualSense, BT DualSense, BT overflow DS4) and promote overflow DS4 onto P1.
+	completeBT(0x0041)
+	p1DS := makeSonyUSBDev(4, 0x0ce6) // ID=2 -> fills empty P1
+	bus.attach(p1DS)
+	openBT(btDSAddr, 0x0042, 0x0060, 0x0061) // ID=102 -> P4
+	for range 4 {
+		completeBT(0x0041, 0x0042)
+		if err := hub.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openBT(btOvAddr, 0x0043, 0x0070, 0x0071) // ID=103 -> overflow (Player 0)
+	for range 4 {
+		completeBT(0x0041, 0x0042, 0x0043)
+		if err := hub.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Swap BT DualSense (102, P4) with wired XInput (1, P2) to verify DualSense LED update.
+	bus.btACLOutPipe.outPackets = nil
+	if err := hub.SetPlayerPort(102, 2); err != nil {
+		t.Fatalf("SetPlayerPort(102, 2): %v", err)
+	}
+	if !hasBTDualSenseLED(0x0042, 0x0061, 0x0a) {
+		t.Fatalf("expected BT DualSense P2 LED 0x0a after swap, packets=%x", bus.btACLOutPipe.outPackets)
+	}
+	// Promote overflow DS4 (ID=103, Player 0) onto P1 -> displaces wired DualSense (ID=2) to Player 0
+	// and turns off the displaced wired DualSense LED/lightbar on the next Service().
+	p1DSOut := bus.pipes[key32(4, 0x03)]
+	p1DSOut.outPackets = nil
+	if err := hub.SetPlayerPort(103, 1); err != nil {
+		t.Fatalf("SetPlayerPort(103, 1): %v", err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1DSOut.outPackets) != 1 || p1DSOut.outPackets[0][0] != 0x02 || p1DSOut.outPackets[0][2] != 0x14 ||
+		p1DSOut.outPackets[0][44] != 0 || p1DSOut.outPackets[0][45] != 0 || p1DSOut.outPackets[0][46] != 0 || p1DSOut.outPackets[0][47] != 0 {
+		t.Fatalf("expected wired DualSense LED-off output after displacement, got %x", p1DSOut.outPackets)
+	}
+	n = hub.GamepadDevicesInto(devs[:])
+	gotByID := map[int]int{}
+	for _, d := range devs[:n] {
+		gotByID[d.ID] = d.Player
+	}
+	if gotByID[103] != 1 || gotByID[2] != 0 || gotByID[102] != 2 || gotByID[101] != 3 || gotByID[1] != 4 {
+		t.Fatalf("unexpected player map after overflow promotion: %v", gotByID)
+	}
+
+	// Zero heap allocations on successful SetPlayerPort swapping two wired pads.
+	if err := hub.SetPlayerPort(2, 3); err != nil { // swap wired DualSense into P3 (BT Switch Pro -> Player 0)
+		t.Fatalf("SetPlayerPort(2, 3): %v", err)
+	}
+	allocs := testing.AllocsPerRun(20, func() {
+		if err := hub.SetPlayerPort(1, 3); err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.SetPlayerPort(1, 4); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocations in SetPlayerPort, got %.1f", allocs)
+	}
+
+	// ClearPlayerPort removes wired XInput (ID=1, P4) and turns its ring LED off.
+	p1XIOut.outPackets = nil
+	if err := hub.ClearPlayerPort(1); err != nil {
+		t.Fatalf("ClearPlayerPort(1): %v", err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p1XIOut.outPackets) != 1 || p1XIOut.outPackets[0][0] != 0x01 || p1XIOut.outPackets[0][1] != 0x03 || p1XIOut.outPackets[0][2] != 0x00 {
+		t.Fatalf("expected wired XInput LED-off [01 03 00] after ClearPlayerPort, got %x", p1XIOut.outPackets)
+	}
+}

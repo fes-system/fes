@@ -5,7 +5,7 @@
 // against a logical SDR SDRAM model that checks its command protocol at the
 // chip's own clock edge. The machine clock and its three SDRAM phases run at
 // this PLL's 100 MHz phases: forward +1.25, capture +1.5, handoff +9.25 ns.
-// Execution cannot be released before the firmware is committed; GLaBIOS's
+// Execution cannot be released before the firmware is committed; FES XT BIOS's
 // window and the CGA font are then uploaded, the window lands in SDRAM at
 // F0000, and the BIOS runs from there until its POST banner is in CGA text
 // memory. A FreeDOS floppy committed while the machine runs lands in the
@@ -535,7 +535,7 @@ int main(int argc, char** argv) {
     require(board.ok(0x14, 1, 3, "cpu-hdmi crop") == 3u, "cpu-hdmi arg 3 failed");
     require(board.ok(0x14, 1, 0, "cpu-hdmi off") == 0u, "cpu-hdmi arg 0 failed");
     board.ok(0x14, 0, 0, "display quiesce");
-    board.wait_for("GLaBIOS", 400000000, "the GLaBIOS POST banner");
+    board.wait_for("FES XT BIOS", 400000000, "the FES XT BIOS POST banner");
     std::cout << board.screen();
     std::cout << "de25 pcxt standard: POST at " << board.machine_clocks << " clocks\n";
 

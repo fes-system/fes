@@ -18,11 +18,10 @@
 -- straight in (room.text_input). The shelf follows the text as it changes.
 --
 -- LB/RB switch tabs; the tab used last opens next time. Up from the top
--- row reaches the header routes: Settings, plus Library and Systems when
--- all cores are shown, and Get More with a catalog. While setup is
--- unfinished (room.setup.unfinished) a Finish setup banner takes the
--- Continue slot. Back leaves to the launcher. GUIDE opens Settings as
--- everywhere. The kit name is at the footer's right end.
+-- row reaches the header routes: Settings, and Get More with a catalog.
+-- While setup is unfinished (room.setup.unfinished) a Finish setup banner
+-- takes the Continue slot. Home is the root: Back here stays here. GUIDE
+-- opens Settings as everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
 local systems = require "systems"
@@ -48,16 +47,8 @@ local FILTERS = {
   { id = "arcade", label = "Arcade", class = "arcade" },
 }
 local CONTINUE_MAX = 6
-local SYSTEMS_ROOM = "example.computers"
 
 local MENU = { { id = "settings", label = "Settings" } }
-if not room.release_only then
-  MENU = {
-    { id = "library", label = "Library" },
-    { id = "systems", label = "Systems" },
-    { id = "settings", label = "Settings" },
-  }
-end
 if room.has_catalog then
   table.insert(MENU, #MENU, { id = "catalog", label = "Get More" })
 end
@@ -194,11 +185,7 @@ end
 
 local function publish_menu()
   local item = MENU[menu_i]
-  if item.id == "library" then
-    destination.set{ kind = "library", label = "Library" }
-  elseif item.id == "systems" then
-    destination.set{ kind = "room", room_id = SYSTEMS_ROOM, label = "Systems" }
-  elseif item.id == "catalog" then
+  if item.id == "catalog" then
     destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
   else
     destination.set{ kind = "action", action = "settings", label = "Settings" }
@@ -383,10 +370,10 @@ local function rebuild_tiles()
   end
   if room.has_local_shell then
     tiles[#tiles + 1] = {
-      action = "local_shell", label = "System Shell", mark = ">_", maker = "FES",
+      action = "local_shell", label = "FesOS Workbench", mark = ">_", maker = "FES",
       class = "utility", native = true, models = 1,
-      status = "Local console (no SSH/network)", explain = "Open the local command shell.",
-      key = tile_key("FES", "System Shell"),
+      status = "Local desktop & shell", explain = "Open the Workbench desktop, file manager, shell, and tools.",
+      key = tile_key("FES", "FesOS Workbench"),
     }
   end
   -- table.sort without a Lua comparator runs no script instructions; the

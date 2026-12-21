@@ -71,7 +71,9 @@ module at_span_probe(
     wire x87_early_done=boot.cpu.engine.fast.operand_advance && boot.cpu.engine.fast.operand_memory &&
                         (boot.cpu.engine.fast.oldest_answered ||
                          (boot.cpu.engine.fast.operand_done && boot.cpu.engine.fast.slot_early[boot.cpu.engine.fast.ring_first]));
-    assign data_done=held_done || integer_done || x87_early_done;
+    // A committed x87 store completes with no reply, as the pipes' do.
+    wire x87_commit_done=boot.cpu.engine.fast.store_commit;
+    assign data_done=held_done || integer_done || x87_early_done || x87_commit_done;
     assign data_write=boot.cpu.cpu_write;
     assign data_pair=integer_done ? boot.cpu.engine.fast.integer_pipes.transfer_two :
                      x87_early_done ? boot.cpu.engine.fast.operand_two : boot.cpu.cpu_pair_done;

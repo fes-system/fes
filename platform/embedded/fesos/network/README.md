@@ -46,7 +46,7 @@ driver using the pinned `lneto` TCP/IP stack
   (SLIRP, `-global virtio-mmio.force-legacy=false`). `run.py network --board qemu`
   tests static IPv4, DNS, DHCP renewal, and SNTP; adding `--dhcp` sets
   `"dhcp": true` in `FES/BOOT.JSON` and verifies the `FES_NETWORK_DHCP` lease
-  in `result.json`. Both static and `--dhcp` run in the `tamago` CI lane.
+  in `result.json`. Both static and `--dhcp` run in the `fesos` CI lane.
 - **DE25-Nano `fpgaload` (explicit selection; disabled in the shipped profile):** `cmd/fpgaload/shared_network.go`
   parses `--network-dhcp`, `--network-dhcp-hostname`, `--network-sntp-server`,
   `--network-sntp-port`, `--network-allow-100m`, and `--network-recover-link-flap`

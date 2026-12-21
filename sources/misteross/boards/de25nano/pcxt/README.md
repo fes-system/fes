@@ -40,7 +40,7 @@ reach the component on its SDRAM conduit.
 
 | DE10 | DE25 |
 | --- | --- |
-| GLaBIOS's 64 KiB window and the CGA font in the bitstream; `pcxt_boot` copies the window into SDRAM at F0000 once after a cold start | Both uploaded at launch through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md) as one 73,728-byte image: the 64 KiB system ROM window, the 4 KiB CGA font, and the 4 KiB MDA font. `fes_pcxt_firmware` drives the same `pcxt_system` firmware port `pcxt_boot` drives, byte by byte, and fills writable copies of both fonts |
+| FES XT BIOS's 64 KiB window and the CGA font in the bitstream; `pcxt_boot` copies the window into SDRAM at F0000 once after a cold start | Both uploaded at launch through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md) as one 73,728-byte image: the 64 KiB system ROM window, the 4 KiB CGA font, and the 4 KiB MDA font. `fes_pcxt_firmware` drives the same `pcxt_system` firmware port `pcxt_boot` drives, byte by byte, and fills writable copies of both fonts |
 | MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell, `altiobuf` pads | Board SDRAM rank 0 with its own mask pins; the second chip stays deselected. `../atari-st/derive.py` swaps the forwarded-clock cell for the inverted clock; the board top owns the DQ tri-state |
 | `coleco_video_dpram` as a Cyclone V `altsyncram` under the `QUARTUS` macro | Removed from the DE25 build (`derive.strip_unused_video` drops `pcxt_video_output` inside derived `pcxt_system_de25.sv`) in favor of `fes_de25_raw_capture_dyn` in HPS DDR |
 | HPS GP registers, `fes_computer_mailbox_pcxt` | The atomic computer transport, `fes_gp_crossing`, and the same mailbox profile with the session display, HPS DDR capture window (`fes.fabric.de25-hps-window` 1.0 + `fes.capture.de25-native` 1.0), and the shell's gamepad ports (the XT reads none) |
@@ -81,7 +81,7 @@ make build QUARTUS_ROOTDIR=/absolute/altera_pro/26.3 \
 latency 3 on the chip's own clock edge, which checks the controller's command
 protocol, recovery times and refresh interval. It checks identity, the 1.1
 capability words, that execution cannot be released without firmware, an
-abandoned image followed by a complete one, the window in SDRAM, GLaBIOS's
+abandoned image followed by a complete one, the window in SDRAM, FES XT BIOS's
 POST banner in CGA text memory with an empty drive, the FreeDOS floppy
 committed while the machine runs, and that a hold keeps the firmware. With
 `--dos` the BIOS boots the floppy to `A:\>`. The HPS, scanout memory master,
@@ -107,4 +107,4 @@ and a 40-minute `FESMEM` memory test through this SDRAM at 100 MHz with no
 errors. Still open: power loss and cold power cycle, memory-bound speed
 against DE10 (the kit runs `FESMEM` 1.68 times slower than MAME), the mobile
 SDRAM's extended mode register (which the DE10 controller does not program),
-and bundled GLaBIOS/font firmware.
+and bundled FES XT BIOS/font firmware.

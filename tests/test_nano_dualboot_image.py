@@ -201,10 +201,10 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 "fit_size": len(selector_fit),
             }))
 
-            tamago_dir = root / "tamago-build"
-            tamago_dir.mkdir()
-            (tamago_dir / "u-boot.itb").write_bytes(fesos_fit)
-            (tamago_dir / "result.json").write_text(json.dumps({
+            fesos_dir = root / "tamago-build"
+            fesos_dir.mkdir()
+            (fesos_dir / "u-boot.itb").write_bytes(fesos_fit)
+            (fesos_dir / "result.json").write_text(json.dumps({
                 "native_handoff": {"startup": {"mode": "autoboot"}},
                 "bl31_sha256": atf_hex,
                 "fit_sha256": hashlib.sha256(fesos_fit).hexdigest(),
@@ -225,12 +225,12 @@ class DualBootHostAndImageTests(unittest.TestCase):
             # Assembly refuses when FES_EXPERIMENTAL_DE25_EMBEDDED != 1.
             with mock.patch.dict(os.environ, {}, clear=True):
                 with self.assertRaisesRegex(ValueError, "FES_EXPERIMENTAL_DE25_EMBEDDED"):
-                    builder.assemble(linux_sd, selector_dir, tamago_dir, root / "no-opt-in")
+                    builder.assemble(linux_sd, selector_dir, fesos_dir, root / "no-opt-in")
 
             with mock.patch.dict(os.environ, {"FES_EXPERIMENTAL_DE25_EMBEDDED": "1"}):
                 out_dir = root / "out-dualboot"
                 manifest = builder.assemble(
-                    linux_sd, selector_dir, tamago_dir, out_dir,
+                    linux_sd, selector_dir, fesos_dir, out_dir,
                     fesos_staging=staging_dir, default_os="linux",
                 )
                 self.assertEqual(manifest["status"], "assembled")
@@ -247,7 +247,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                     self.assertEqual(f.read(len(p2_sentinel)), p2_sentinel)
 
                 verified_sha = verifier.verify(
-                    linux_sd, selector_dir, tamago_dir, out_dir,
+                    linux_sd, selector_dir, fesos_dir, out_dir,
                     fesos_staging=staging_dir, default_os="linux",
                 )
                 self.assertEqual(verified_sha, manifest["image_sha256"])
@@ -255,18 +255,18 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 # Opt-out --no-boot-splash omits /splash.rbf cleanly.
                 out_nosplash = root / "out-dualboot-nosplash"
                 m_nosplash = builder.assemble(
-                    linux_sd, selector_dir, tamago_dir, out_nosplash,
+                    linux_sd, selector_dir, fesos_dir, out_nosplash,
                     fesos_staging=staging_dir, default_os="linux", no_boot_splash=True,
                 )
                 self.assertNotIn("boot_splash_sha256", m_nosplash["inputs"])
                 self.assertNotIn("splash.rbf", m_nosplash["dualboot_files"])
                 verifier.verify(
-                    linux_sd, selector_dir, tamago_dir, out_nosplash,
+                    linux_sd, selector_dir, fesos_dir, out_nosplash,
                     fesos_staging=staging_dir, default_os="linux", no_boot_splash=True,
                 )
                 with self.assertRaisesRegex(ValueError, "mutually exclusive"):
                     builder.assemble(
-                        linux_sd, selector_dir, tamago_dir, root / "conflict-out",
+                        linux_sd, selector_dir, fesos_dir, root / "conflict-out",
                         boot_splash=sealed_splash, no_boot_splash=True,
                     )
 
@@ -278,7 +278,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 tamago_nested = root / "tamago-nested"
                 (tamago_nested / "build").mkdir(parents=True)
                 (tamago_nested / "build" / "u-boot.itb").write_bytes(fesos_fit)
-                (tamago_nested / "result.json").write_text((tamago_dir / "result.json").read_text())
+                (tamago_nested / "result.json").write_text((fesos_dir / "result.json").read_text())
 
                 out_tamago = root / "out-dualboot-tamago"
                 m2 = builder.assemble(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="fesos")
@@ -294,16 +294,16 @@ class DualBootHostAndImageTests(unittest.TestCase):
 
                 # Re-running assemble on already-converted dualboot image or selector FIT fails closed.
                 with self.assertRaisesRegex(ValueError, "already contains"):
-                    builder.assemble(disk, selector_dir, tamago_dir, root / "re-wrap")
+                    builder.assemble(disk, selector_dir, fesos_dir, root / "re-wrap")
                 with self.assertRaisesRegex(ValueError, "selector"):
-                    builder.assemble(already_selector_sd, selector_dir, tamago_dir, root / "re-wrap-sel")
+                    builder.assemble(already_selector_sd, selector_dir, fesos_dir, root / "re-wrap-sel")
 
                 # Staging colliding with protected path fails closed.
                 bad_stage = root / "bad-staging"
                 (bad_stage / "FES").mkdir(parents=True)
                 (bad_stage / "FES/LINUX.ITB").write_bytes(b"overwrite")
                 with self.assertRaisesRegex(ValueError, "protected dual-boot"):
-                    builder.assemble(linux_sd, selector_dir, tamago_dir, root / "bad-stage-out", fesos_staging=bad_stage)
+                    builder.assemble(linux_sd, selector_dir, fesos_dir, root / "bad-stage-out", fesos_staging=bad_stage)
 
                 # Tampering checks on copied output directories.
                 def check_tamper(label, mutator):
@@ -311,7 +311,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                     shutil.copytree(out_dir, tampered)
                     mutator(tampered)
                     with self.assertRaises(ValueError, msg=f"tamper {label} was not rejected"):
-                        verifier.verify(linux_sd, selector_dir, tamago_dir, tampered, fesos_staging=staging_dir, default_os="linux")
+                        verifier.verify(linux_sd, selector_dir, fesos_dir, tampered, fesos_staging=staging_dir, default_os="linux")
 
                 def tamper_p2(d):
                     img = d / builder.IMAGE_NAME
@@ -342,13 +342,13 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 splash_path.write_bytes(b"SPLASH_RBF_V1___" * 64)
                 out_splash = root / "out-dualboot-splash"
                 m_splash = builder.assemble(
-                    linux_sd, selector_dir, tamago_dir, out_splash,
+                    linux_sd, selector_dir, fesos_dir, out_splash,
                     fesos_staging=staging_dir, boot_splash=splash_path,
                 )
                 self.assertEqual(m_splash["inputs"]["boot_splash_sha256"], builder.sha256_file(splash_path))
                 self.assertIn("splash.rbf", m_splash["dualboot_files"])
                 verifier.verify(
-                    linux_sd, selector_dir, tamago_dir, out_splash,
+                    linux_sd, selector_dir, fesos_dir, out_splash,
                     fesos_staging=staging_dir, boot_splash=splash_path,
                 )
                 # Tampering /splash.rbf on FAT fails verification.
@@ -357,7 +357,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 tamper_fat_file("splash.rbf")(bad_splash_dir)
                 with self.assertRaises(ValueError):
                     verifier.verify(
-                        linux_sd, selector_dir, tamago_dir, bad_splash_dir,
+                        linux_sd, selector_dir, fesos_dir, bad_splash_dir,
                         fesos_staging=staging_dir, boot_splash=splash_path,
                     )
 
@@ -366,7 +366,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 unaligned_splash.write_bytes(b"12345")
                 with self.assertRaisesRegex(ValueError, "32-bit aligned"):
                     builder.assemble(
-                        linux_sd, selector_dir, tamago_dir, root / "bad-splash-out",
+                        linux_sd, selector_dir, fesos_dir, root / "bad-splash-out",
                         boot_splash=unaligned_splash,
                     )
 
@@ -378,15 +378,15 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 ], check=True)
                 with self.assertRaisesRegex(ValueError, "already contains"):
                     builder.assemble(
-                        linux_with_splash, selector_dir, tamago_dir, root / "collide-splash-out",
+                        linux_with_splash, selector_dir, fesos_dir, root / "collide-splash-out",
                         boot_splash=splash_path,
                     )
                 # Default assembly preserves an already-present Linux /splash.rbf without colliding.
                 out_keep_splash = root / "out-keep-splash"
-                m_keep = builder.assemble(linux_with_splash, selector_dir, tamago_dir, out_keep_splash)
+                m_keep = builder.assemble(linux_with_splash, selector_dir, fesos_dir, out_keep_splash)
                 self.assertIn("splash.rbf", m_keep["preserved_linux_files"])
                 self.assertNotIn("boot_splash_sha256", m_keep["inputs"])
-                verifier.verify(linux_with_splash, selector_dir, tamago_dir, out_keep_splash)
+                verifier.verify(linux_with_splash, selector_dir, fesos_dir, out_keep_splash)
 
 
 if __name__ == "__main__":

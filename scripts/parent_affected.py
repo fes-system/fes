@@ -12,10 +12,10 @@ import subprocess
 
 try:
     from scripts import host_affected
-    from scripts.affected import documentation as affected_documentation, tamago_fogcast_input
+    from scripts.affected import documentation as affected_documentation, fesos_fogcast_input
 except ImportError:
     import host_affected
-    from affected import documentation as affected_documentation, tamago_fogcast_input
+    from affected import documentation as affected_documentation, fesos_fogcast_input
 
 
 DOCS_PATH_LITERAL = re.compile(r'(?<![\w/.-])docs/[\w./-]*[\w/-]')
@@ -28,7 +28,7 @@ def names(text):
 GROUPS = {
     'policy': names('''affected archive_validation check_deadcode check_diff check_doc_links check_govet ci_gate
         ci_workflow consistency generate hil_plan hil_go_inventory host_affected
-        image_assembly parent_affected tamago_ci test_changed test_policy
+        image_assembly parent_affected fesos_ci test_changed test_policy
         v1_firmware_licensing_doc'''),
     'build': names('''build_diagnostics dev_snapshot import_modules inputs
         image_artifacts kit_software module_sources native_dev receipt source_status staging status'''),
@@ -65,9 +65,9 @@ PARENT_INPUT_GROUPS = {
 PARENT_INPUT_GROUPS.update({
     path: frozenset({'policy'}) for path in (
         'scripts/affected.py', 'scripts/archive_validation.py', 'scripts/ci_gate.py', 'scripts/check_diff.py',
-        'scripts/ci_tamago.sh', 'scripts/tamago_ci.py',
+        'scripts/ci_tamago.sh', 'scripts/fesos_ci.py',
         'tests/test_affected.py', 'tests/test_archive_validation.py', 'tests/test_ci_gate.py',
-        'tests/test_check_diff.py', 'tests/test_tamago_ci.py', 'tests/test_test_changed.py',
+        'tests/test_check_diff.py', 'tests/test_fesos_ci.py', 'tests/test_test_changed.py',
     )
 })
 
@@ -83,7 +83,7 @@ PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cac
     pc386_bundle_evidence pc386_native_capture pc386_native_capture_reader
     pc386_native_capture_receiver pc386_pitch_record pc386_si_reload_record
     pcxt_selected_source spectrum_game_acceptance nativefabric_phases
-    tamago_build_agent tamago_build_network tamago_hdmi_build tamago_watchdog_build
+    fesos_build_agent fesos_build_network fesos_hdmi_build fesos_watchdog_build
     embedded_board_profile embedded_cpu_features embedded_entry embedded_firmware
     embedded_nano_handoff embedded_opt_in embedded_qmp
     entry_map entry_memory entry_payload entry_startup
@@ -115,7 +115,7 @@ PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cac
 # Platform suites that compile the TamaGo module (or the host Go compiler on
 # its packages). That module links FogCast packages, so a FogCast change that
 # reaches TamaGo keeps these.
-TAMAGO_GO_MODULES = names('''nano_computer_package nano_input_action_trace nano_menu_service_trace
+FESOS_GO_MODULES = names('''nano_computer_package nano_input_action_trace nano_menu_service_trace
     nano_native_trace nano_rom_build nano_source_retirement''')
 
 
@@ -134,8 +134,8 @@ def platform_modules(paths):
                              not platform_reads_doc(path, references))
                         for path in paths):
         return PLATFORM_MODULES
-    if any(not affected_documentation(path) and tamago_fogcast_input(path) for path in paths):
-        return TAMAGO_GO_MODULES
+    if any(not affected_documentation(path) and fesos_fogcast_input(path) for path in paths):
+        return FESOS_GO_MODULES
     return frozenset()
 
 
