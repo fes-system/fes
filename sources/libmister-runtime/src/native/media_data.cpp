@@ -3,6 +3,7 @@
 #include "native/media_data.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/mister_psx.hpp"
+#include "native/mister_sd.hpp"
 #include "native/sha256.hpp"
 #include <algorithm>
 #include <atomic>
@@ -46,8 +47,16 @@ const std::string kGameBoySramLayout = "mister.gameboy.sram";
 const std::string kSramLayout = "mister.megadrive.sram";
 const std::string kLayout = "fes.atari-st-floppy.image";
 const std::string kPcxtLayout = "fes.pcxt-floppy.image";
-const std::string kTapeLayout = "fes.zx81-tape.image";
 const std::string kPc386Layout = "fes.pc386-floppy.image";
+// Records whose magic alone names the layout, with a payload of any size up
+// to a maximum: a ZX81 tape, and a MiSTer port's save as its core wrote it.
+struct SizedLayout {
+    MediaDataLayout layout;
+    std::string magic, name;
+    std::size_t maximum;
+};
+const SizedLayout kTapeLayout = {MediaDataLayout::zx81_tape, "FESTAPE1", "fes.zx81-tape.image", 16384};
+const SizedLayout kMisterSaveLayout = {MediaDataLayout::mister_save, "FESMSAV1", "mister.save.image", kMisterSaveMaximumBytes};
 Error Bad(const char* text) { return {ErrorCode::corrupt_data, text, "media_data"}; }
 Error Incompatible(const char* text) { return {ErrorCode::incompatible_data, text, "media_data"}; }
 Error Io(const char* text) { return {ErrorCode::save_failed, text, "media_data"}; }
@@ -178,48 +187,55 @@ std::string MediaDataNamespace(const MediaDataIdentity& id) {
         std::to_string(id.unit)+'\0'+id.base_media_id;
     return Sha256Hex(Hash(name));
 }
-Error EncodeTape(const MediaDiskRecord& record, std::vector<unsigned char>* output) {
-    if (record.bytes.empty() || record.bytes.size() > 16384) return Bad("invalid ZX81 tape payload");
-    std::vector<unsigned char> bytes = {'F','E','S','T','A','P','E','1'};
+static Error EncodeSized(const SizedLayout& layout, const MediaDiskRecord& record, std::vector<unsigned char>* output) {
+    if (record.bytes.empty() || record.bytes.size() > layout.maximum) return Bad("invalid media-data payload size");
+    std::vector<unsigned char> bytes(layout.magic.begin(), layout.magic.end());
     for (const auto& digest : {Hash(record.identity.core_id), Hash(record.identity.game_id)})
         bytes.insert(bytes.end(), digest.begin(), digest.end());
     const auto base = DigestBytes(record.identity.base_media_id);
     bytes.insert(bytes.end(), base.begin(), base.end());
-    Word(&bytes, record.identity.unit); Word(&bytes, 1); Word(&bytes, 0); Word(&bytes, kTapeLayout.size());
+    Word(&bytes, record.identity.unit); Word(&bytes, 1); Word(&bytes, 0); Word(&bytes, layout.name.size());
     Word(&bytes, record.bytes.size()); Word(&bytes, record.bytes.size() >> 16);
-    bytes.insert(bytes.end(), kTapeLayout.begin(), kTapeLayout.end());
+    bytes.insert(bytes.end(), layout.name.begin(), layout.name.end());
     bytes.insert(bytes.end(), record.bytes.begin(), record.bytes.end());
     const auto sum = Hash(bytes.data(), bytes.size());
     bytes.insert(bytes.end(), sum.begin(), sum.end());
     *output = std::move(bytes);
     return {};
 }
-Error DecodeTape(const std::vector<unsigned char>& bytes, const MediaDataIdentity& id, MediaDiskRecord* output) {
-    if (bytes.size() < 167 || bytes.size() > 167 + 16384 || std::memcmp(bytes.data(), "FESTAPE1", 8))
-        return Bad("invalid ZX81 tape envelope or size");
+static Error DecodeSized(const SizedLayout& layout, const std::vector<unsigned char>& bytes, const MediaDataIdentity& id, MediaDiskRecord* output) {
+    const std::size_t envelope = 116 + layout.name.size() + 32;
+    if (bytes.size() <= envelope || bytes.size() > envelope + layout.maximum)
+        return Bad("invalid media-data envelope or size");
     const auto sum = Hash(bytes.data(), bytes.size() - 32);
-    if (!std::equal(sum.begin(), sum.end(), bytes.end() - 32)) return Bad("ZX81 tape checksum mismatch");
+    if (!std::equal(sum.begin(), sum.end(), bytes.end() - 32)) return Bad("media-data checksum mismatch");
     const auto core = Hash(id.core_id), game = Hash(id.game_id);
     const auto base = DigestBytes(id.base_media_id);
-    const auto size = Word(bytes, 112) | (Word(bytes, 114) << 16);
+    const std::size_t size = Word(bytes, 112) | (Word(bytes, 114) << 16);
     if (!std::equal(core.begin(), core.end(), bytes.begin() + 8) ||
         !std::equal(game.begin(), game.end(), bytes.begin() + 40) ||
         !std::equal(base.begin(), base.end(), bytes.begin() + 72) || Word(bytes, 104) != id.unit)
-        return Incompatible("ZX81 tape identity mismatch");
-    if (Word(bytes, 106) != 1 || Word(bytes, 108) != 0 || Word(bytes, 110) != kTapeLayout.size() ||
-        size < 1 || size > 16384 || bytes.size() != 167 + size ||
-        !std::equal(kTapeLayout.begin(), kTapeLayout.end(), bytes.begin() + 116))
-        return Incompatible("ZX81 tape layout mismatch");
+        return Incompatible("media-data identity mismatch");
+    if (Word(bytes, 106) != 1 || Word(bytes, 108) != 0 || Word(bytes, 110) != layout.name.size() ||
+        bytes.size() != envelope + size ||
+        !std::equal(layout.name.begin(), layout.name.end(), bytes.begin() + 116))
+        return Incompatible("media-data layout mismatch");
     MediaDiskRecord record;
     record.identity = id;
-    record.layout = MediaDataLayout::zx81_tape;
-    record.bytes.assign(bytes.begin() + 116 + kTapeLayout.size(), bytes.end() - 32);
+    record.layout = layout.layout;
+    record.bytes.assign(bytes.begin() + 116 + layout.name.size(), bytes.end() - 32);
     record.revision = Sha256Hex(Hash(bytes.data(), bytes.size()));
     *output = std::move(record);
     return {};
 }
 Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* output) {
     if(!output||!ValidMediaDataIdentity(record.identity)) return Bad("invalid media-data identity");
+    // A port behind the MiSTer shell shares its core ID with a DE10 profile
+    // whose layout has a fixed size, so its own layout goes first.
+    if (record.layout == MediaDataLayout::mister_save) {
+        if (record.identity.core_id.compare(0, 7, "mister.")) return Incompatible("MiSTer save identity mismatch");
+        return EncodeSized(kMisterSaveLayout, record, output);
+    }
     const auto gba_size = GbaLayoutSize(record.layout);
     const bool gba = gba_size != 0;
     if (gba != (record.identity.core_id == "mister.gba")) return Incompatible("GBA backup identity mismatch");
@@ -239,7 +255,7 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
     if (sram != (record.identity.core_id == "mister.megadrive")) return Incompatible("cartridge backup identity mismatch");
     if ((gba && record.bytes.size() != gba_size) || (megacd && record.bytes.size() != kMegaCdBackupBytes) || (pce && record.bytes.size() != kPceBackupBytes) || (psx && record.bytes.size() != kPsxMemcardBytes) || (nes && record.bytes.size() != kNesBackupBytes) || (snes && record.bytes.size() != kSnesBackupBytes) || (sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
     if (record.layout == MediaDataLayout::gba_flash_rtc && !HasGbaRtcFooter(record.bytes)) return Bad("invalid GBA RTC sector");
-    if (record.layout == MediaDataLayout::zx81_tape) return EncodeTape(record, output);
+    if (record.layout == MediaDataLayout::zx81_tape) return EncodeSized(kTapeLayout, record, output);
     const bool pcxt = record.layout == MediaDataLayout::pcxt_floppy;
     const bool pc386 = record.layout == MediaDataLayout::pc386_floppy;
     if ((pcxt && record.bytes.size() != generated::FesComputerPcxtFloppyBytes) ||
@@ -261,6 +277,8 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
 }
 Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIdentity& id,MediaDiskRecord* output) {
     if(!output||!ValidMediaDataIdentity(id)) return Bad("invalid media-data identity");
+    if (id.core_id.compare(0, 7, "mister.") == 0 && bytes.size() >= 8 &&
+        std::memcmp(bytes.data(), kMisterSaveLayout.magic.data(), 8) == 0) return DecodeSized(kMisterSaveLayout, bytes, id, output);
     const bool gba = id.core_id == "mister.gba";
     const bool megacd = id.core_id == "mister.megacd";
     const bool pce = id.core_id == "mister.pce";
@@ -272,7 +290,7 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     // A FES machine's record names its own layout: the caller, which knows
     // what the machine declares, checks it is the one it expects.
     const bool mister = gba || megacd || pce || psx || nes || snes || gb || sram;
-    if (!mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
+    if (!mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeSized(kTapeLayout, bytes, id, output);
     const bool pcxt = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESPCXT1", 8) == 0;
     const bool pc386 = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FES386F1", 8) == 0;
     if (bytes.size() < 148 || bytes.size() > kMaximumMediaDataBytes)
