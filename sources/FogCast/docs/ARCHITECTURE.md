@@ -336,10 +336,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   When `LocalShell` is unset, no UI entry point is shown. Opening is refused
   while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**FesOS Workbench**,
-  `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **FesOS Workbench** row when registered. On DE25-Nano
-  multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active gameplay.
+  adds the allowlisted `local_shell` launcher action both as a bottom-pinned
+  **Workbench** entry in the **Home → GAMES** filter rail (below **Computers**,
+  **Consoles**, **Handhelds**, and **Arcade**) and as the **FesOS Workbench**
+  (`>_`) tile under **Home → Systems → Utilities**. **Settings → About →
+  Diagnostics** also exposes a **FesOS Workbench** row when registered. On
+  DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
+  gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
   `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
   `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
@@ -1929,12 +1932,7 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-The embedded **Systems** room (`example.computers`) lists prepared playable
-library systems and their grouped editions. Confirm uses `session.launch`.
-**Set up** opens the selected entry's workbench with `room.initial_game_id`
-and `room.initial_core_id`; a loaded empty library offers **Add system**. Setup
-navigation stays unavailable while the shelf or its editions are loading. ZX81-family
-entries use `example.hardware`; Commodore 64 and other families use
+ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
 `example.system` with the selected core and game IDs. The shared
 `widgets.system_workbench` implementation covers every registered playable
 system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
@@ -2193,12 +2191,13 @@ kit mutation.
 
 TV overscan insets, sofa layout (`grid`, `shelf`, or `list`), the local
 attract on/off gate, reduced motion, the look name, the optional debug HUD, and
-Home (`home` start screen, optional `home_room` id, plus `pinned_rooms`) are
-local to the tenfoot process (CLI `-safe-area` / `-layout` / `-no-attract` /
-`-theme` / `-debug-hud` / `-home` / `-home-room` and optional `tenfoot.json`
-prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
-Home open it as the root. If the selected Home room cannot open, the room
-picker is the fallback.
+Home (optional `home_room` id) are local to the tenfoot process (CLI
+`-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
+`-home-room` and optional `tenfoot.json` prefs). Start and Home open
+`home_room` as the root; if it is unset or cannot open, the built-in Home
+(`example.home`) opens. There is no room picker. `-home library` keeps the
+bare library grid only for diagnostic harnesses that drive it; the old
+`tenfoot.json` `home` choice is not read.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -2269,7 +2268,7 @@ display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
 
-Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from a root room opens the picker, except release-scoped Home stays open. Opening the Library from a room, the Home overlay's Library row or Recents suspends that room and its nested parents instead of closing them (`ui/tenfoot/library_return.go`); Back from the Library resumes the same instance with its selection, and Home reclaims a suspended home room and resumes it; either way the Library's Details, filters and view overlays close first. The Library's Back prompt names the suspended room both while readiness loads and after Play/Details actions appear. A Library refusal is cleared on that return, so the resumed room does not show it as a launch failure. Opening another room discards the suspended one. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused, including a Home recent that is not the focused Library row. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. A Coleco BIOS import also refreshes a suspended room's cached titles, so Back shows the updated readiness. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
+Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from another root room opens Home, and Home stays open. No room opens the Library. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
 safe-area or layout API. Host attract idle, preferred regions, selected target, library roots, and
 targets use the existing public library settings endpoints. Tenfoot can add,
 edit, and remove targets from the sofa settings overlay. Agent secrets are
@@ -2277,9 +2276,8 @@ write-only: GET exposes `agent_configured` only, the sofa never echoes a
 stored agent, and PATCH sends `agent` only when the operator edited or
 cleared it.
 
-The Home overlay's Library row clears any room-specific core filter and
-reloads the full title list for the selected platform. Cycling platforms also
-clears that filter before reloading the library.
+Cycling platforms in the bare library clears any core filter before
+reloading it.
 
 Attract starts after the host's idle time on Home, which is the configured
 Home room at the root of the room stack, and never over another room, a room
@@ -2534,13 +2532,12 @@ browse-only. This option does not install or select menu firmware in an image.
 
 The built-in room set contains Home, Systems, System setup and Sinclair setup.
 The last two are internal templates opened with an exact model/entry, excluded
-from room and default-home pickers. Home (GAMES / SYSTEMS)
+from default-home selection. Home (GAMES / SYSTEMS)
 presents the game shelf with a Continue row and the machine wall; opening a
 family enters its system view, while Confirm on a game
 plays it. Settings is its header route; Show all cores adds the remaining
-families. Back at Home's root keeps Home open; the room picker is the
-fallback when Home cannot open, and Back on it, or in a Library with no room
-to return to, goes Home. The old Lobby, Amiga Workbench, Mario, SNES,
+families. Back at Home's root keeps Home open, and Back from any other root
+room opens Home. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
 playable shelf on resume after nested setup and ignores callbacks from earlier
@@ -5673,7 +5670,9 @@ transition lock:
   streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
   and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
   header; `fesa` prefixes each chunk with a 32-byte little-endian header
-  whose `mono_ns` matches `FESF`. PCM1 samples are fenced and CRC-checked
+  whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
+  (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
+  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
   before publish; core retirement unmaps the tap. When `PCM1` is absent,
   `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
   (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
@@ -6179,9 +6178,8 @@ a kernel VFS mount resolve persisted custom theme IDs identically.
 
 `ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
 `.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
-built-in game rooms (`example.console` and `example.arcade` using
-`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
+the built-in rooms (`example.home` and the system view `example.core`, which
+every core on SYSTEMS opens). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
 preloads bounded shared-SD assets into RAM while the card is owned:
 
 - **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.

@@ -87,11 +87,15 @@ func audioStreamHandler(controller Controller) http.Handler {
 			_ = rc.SetWriteDeadline(time.Now().Add(audioStreamWriteTimeout))
 			switch opts.Format {
 			case protocol.AudioStreamFormatFESA:
+				monoNS := c.Meta.MonotonicNS
+				if monoNS == 0 {
+					monoNS = monotonicNowNS()
+				}
 				hdr, err := protocol.EncodeRawAudioStreamHeader(protocol.RawAudioStreamHeader{
 					SampleRate:   c.Meta.SampleRate,
 					Channels:     uint8(c.Meta.Channels),
 					Sequence:     c.Meta.Sequence,
-					MonoNS:       uint64(time.Now().UnixNano()),
+					MonoNS:       monoNS,
 					PayloadBytes: uint32(len(c.Data)),
 				})
 				if err != nil {

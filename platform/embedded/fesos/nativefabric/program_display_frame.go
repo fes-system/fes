@@ -19,6 +19,10 @@ func (p programDisplayFrame) CaptureFrame(ctx context.Context, source string) (p
 	return p.service.CaptureFrame(ctx, source, p.menuCapture)
 }
 
+func (p programDisplayFrame) CaptureFrameMonotonic(ctx context.Context, source string) (protocol.CapturedFrame, uint64, *protocol.APIError) {
+	return p.service.CaptureFrameMonotonic(ctx, source, p.menuCapture)
+}
+
 type displayFrameIdentity struct {
 	coreID     string
 	packageID  string
@@ -65,7 +69,7 @@ func (s *ProgramService) captureFrameFromWorker(
 	w *cpuhdmi.Worker,
 	before displayFrameIdentity,
 	capture func(context.Context, string) (cpuhdmi.CapturedFrame, error),
-) (protocol.CapturedFrame, *protocol.APIError) {
+) (protocol.CapturedFrame, uint64, *protocol.APIError) {
 	cf, err := capture(ctx, source)
 	if err != nil {
 		code := protocol.CodeUnavailable
@@ -73,9 +77,9 @@ func (s *ProgramService) captureFrameFromWorker(
 		case errors.Is(err, cpuhdmi.ErrCaptureBusy):
 			code = protocol.CodeBusy
 		case errors.Is(err, cpuhdmi.ErrCaptureInvalidSource):
-			return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError(err.Error())
+			return protocol.CapturedFrame{}, 0, protocol.DisplayFrameRequestError(err.Error())
 		}
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    code,
 			Message: err.Error(),
 			Phase:   "capture",
@@ -84,7 +88,7 @@ func (s *ProgramService) captureFrameFromWorker(
 	afterID := s.currentCpuHdmiIdentity()
 	afterW := s.activeCpuHdmiWorker()
 	if afterW != w || !afterID.valid || afterID != before {
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeBusy,
 			Message: "active core changed during frame capture",
 			Phase:   "capture",
@@ -105,14 +109,21 @@ func (s *ProgramService) captureFrameFromWorker(
 		},
 		Data:        cf.RGB24,
 		ContentType: "application/octet-stream",
-	}, nil
+	}, cf.MonotonicNS, nil
 }
 
 // CaptureFrame returns a read-only raw, display, or idle MENU RGB24 snapshot
 // without taking the program lifecycle mutex (s.state.operation).
 func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCapture agentapi.MenuFrameCapturer) (protocol.CapturedFrame, *protocol.APIError) {
+	frame, _, apiErr := s.CaptureFrameMonotonic(ctx, source, menuCapture)
+	return frame, apiErr
+}
+
+// CaptureFrameMonotonic returns a read-only raw, display, or idle MENU RGB24
+// snapshot paired with its capture-time monotonic nanosecond timestamp.
+func (s *ProgramService) CaptureFrameMonotonic(ctx context.Context, source string, menuCapture agentapi.MenuFrameCapturer) (protocol.CapturedFrame, uint64, *protocol.APIError) {
 	if s == nil || s.state == nil {
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnsupportedOperation,
 			Message: "display frame capture is unavailable",
 			Phase:   "capture",
@@ -124,14 +135,14 @@ func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCa
 	switch source {
 	case protocol.DisplayFrameSourceAuto, protocol.DisplayFrameSourceRaw, protocol.DisplayFrameSourceDisplay:
 	default:
-		return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError("frame source must be auto, raw, or display")
+		return protocol.CapturedFrame{}, 0, protocol.DisplayFrameRequestError("frame source must be auto, raw, or display")
 	}
 
 	w := s.activeCpuHdmiWorker()
 	if w != nil && w.Status().State == "running" {
 		beforeID := s.currentCpuHdmiIdentity()
 		if !beforeID.valid || s.activeCpuHdmiWorker() != w {
-			return protocol.CapturedFrame{}, &protocol.APIError{
+			return protocol.CapturedFrame{}, 0, &protocol.APIError{
 				Code:    protocol.CodeBusy,
 				Message: "core transition in progress",
 				Phase:   "capture",
@@ -143,35 +154,40 @@ func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCa
 	view := s.Status()
 	switch view.State {
 	case ProgramLoading, ProgramReturning:
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeBusy,
 			Message: "core transition in progress",
 			Phase:   "capture",
 		}
 	case ProgramRunning:
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnsupportedOperation,
 			Message: "active core does not run CPU-HDMI capture",
 			Phase:   "capture",
 		}
 	case ProgramReady:
 		if _, _, _, _, ok := s.prShellCoreStatus(); ok {
-			return protocol.CapturedFrame{}, &protocol.APIError{
+			return protocol.CapturedFrame{}, 0, &protocol.APIError{
 				Code:    protocol.CodeUnsupportedOperation,
 				Message: "active PR-shell persona does not run CPU-HDMI capture",
 				Phase:   "capture",
 			}
 		}
 		if menuCapture == nil {
-			return protocol.CapturedFrame{}, &protocol.APIError{
+			return protocol.CapturedFrame{}, 0, &protocol.APIError{
 				Code:    protocol.CodeUnsupportedOperation,
 				Message: "idle MENU frame capture is unavailable",
 				Phase:   "capture",
 			}
 		}
-		return agentapi.NewMenuDisplayFrameController(menuCapture).CaptureFrame(ctx, source)
+		ctrl := agentapi.NewMenuDisplayFrameController(menuCapture)
+		if monoCtrl, ok := ctrl.(agentapi.MonotonicDisplayFrameController); ok {
+			return monoCtrl.CaptureFrameMonotonic(ctx, source)
+		}
+		f, apiErr := ctrl.CaptureFrame(ctx, source)
+		return f, 0, apiErr
 	default:
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnsupportedOperation,
 			Message: "no active display or capture source",
 			Phase:   "capture",

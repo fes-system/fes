@@ -21,6 +21,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
@@ -709,6 +710,7 @@ func run() (result error) {
 			Board:   board.Name,
 			Address: iface.Address(),
 		})
+		audioTap := audiotap.New(audiotap.Config{})
 		agentSvc, err := agentapi.NewService(agentapi.ServiceConfig{
 			Endpoint:             iface,
 			Port:                 config.AgentPort,
@@ -720,6 +722,7 @@ func run() (result error) {
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
 			DisplayFrame:         agentapi.NewMenuDisplayFrameController(frameCapture),
+			AudioStream:          audioTap,
 			Packages:             pkgStore,
 			KitLease:             remoteFrontendLease{},
 			// Package installs and selections are authenticated target API writes.
@@ -736,15 +739,18 @@ func run() (result error) {
 			},
 		})
 		if err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("configure target agent: %w", err)
 		}
 		if err := agentSvc.Start(ctx); err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("start target agent: %w", err)
 		}
 		defer func() {
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer stopCancel()
 			_ = agentSvc.Stop(stopCtx)
+			audioTap.Stop()
 		}()
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}

@@ -98,7 +98,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			return
 		}
 	}
-	roomOwnsInput := a.room != nil && !a.roomPickerOpen && !a.settingsOpen && !a.settingsOSKOpenLocked() && !a.firmwarePickerOpen && !a.tapePickerOpen && !a.firmwareCard.Open
+	roomOwnsInput := a.room != nil && !a.settingsOpen && !a.settingsOSKOpenLocked() && !a.firmwarePickerOpen && !a.tapePickerOpen && !a.firmwareCard.Open
 	switch cmd {
 	case CmdSafeAreaIn:
 		a.setSafeAreaPctLocked(a.safeAreaPct+safeAreaNudge, true)
@@ -136,7 +136,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 		if a.sessionStopOfferedLocked() {
 			if a.roomDuringPlay {
-				a.toggleRoomPickerLocked()
+				a.resumeRoomSessionLocked()
 			} else {
 				a.openPlayingHardwareRoomLocked()
 			}
@@ -146,9 +146,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			a.closeFirmwarePickerLocked()
 		}
 		a.closeFirmwareCardLocked()
-		if !a.openHomeRoomAsRootLocked() {
-			a.toggleRoomPickerLocked()
-		}
+		a.goHomeNowLocked()
 		return
 	case CmdSettings:
 		if a.tapePickerOpen {
@@ -208,10 +206,6 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	}
 	if a.firmwarePickerOpen {
 		a.handleFirmwarePickerLocked(cmd)
-		return
-	}
-	if a.roomPickerOpen && (!a.sessionStopOfferedLocked() || a.roomDuringPlay) {
-		a.handleRoomPickerLocked(cmd)
 		return
 	}
 	if a.room != nil && (!a.sessionStopOfferedLocked() || a.roomDuringPlay) {
@@ -296,8 +290,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	case CmdBack:
 		if a.launch.Phase == "launching" {
 			a.status = "launch in progress"
-		} else if !a.returnFromLibraryLocked() {
-			// A Library with no room to return to goes Home.
+		} else {
 			a.goHomeNowLocked()
 		}
 	case CmdFilterPrev:

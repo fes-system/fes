@@ -144,6 +144,7 @@ struct FrameCaptureReply {
 	std::uint32_t stride = 0;
 	std::uint32_t byte_count = 0;
 	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
 };
 struct AudioCaptureReply {
 	std::string source;

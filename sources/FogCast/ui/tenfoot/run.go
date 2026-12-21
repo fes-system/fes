@@ -76,15 +76,13 @@ type Options struct {
 	// Empty falls back to tenfoot.json rooms_dir, FOGCAST_ROOMS, then
 	// <config>/FogCast/rooms.
 	RoomsDir string
-	// Home is "library" or "rooms": the screen shown at start. Empty falls
-	// back to tenfoot.json home, then library.
+	// Home is "rooms", the default, or "library" with HomeSet for
+	// diagnostic harnesses that drive the bare library grid.
 	Home    string
 	HomeSet bool
-	// HomeRoom is a room id opened as the root room at start and for Home
-	// when Home is rooms. Empty falls back to tenfoot.json home_room, then
-	// FOGCAST_HOME_ROOM. On menu-display, a rooms home that is still empty
-	// uses Installed cores, including after Settings switches Home to rooms.
-	// A missing or invalid id falls back to the picker.
+	// HomeRoom is a room id opened as the root room at start and for Home.
+	// Empty falls back to tenfoot.json home_room, then FOGCAST_HOME_ROOM. An
+	// empty, missing or invalid id uses the built-in GAMES / SYSTEMS Home.
 	HomeRoom string
 	// ReducedMotion skips decorative room animation. Empty falls back to
 	// FOGCAST_TENFOOT_REDUCED_MOTION / FOGCAST_REDUCED_MOTION, then
@@ -241,15 +239,12 @@ func (o Options) normalized() Options {
 		o.UpdateChannel = strings.TrimSpace(prefs.UpdateChannel)
 	}
 	o.UpdateChannel = normalizeUpdateChannel(o.UpdateChannel)
-	if !o.HomeSet && prefsErr == nil {
-		if _, ok := parseHomePref(prefs.Home); ok {
-			o.Home = strings.ToLower(strings.TrimSpace(prefs.Home))
-		}
-	}
-	if rooms, ok := parseHomePref(o.Home); ok {
+	// Only an explicit -home library (diagnostic harnesses) keeps the bare
+	// library; tenfoot.json's old home choice is no longer read.
+	if rooms, ok := parseHomePref(o.Home); ok && o.HomeSet {
 		o.Home = homePrefValue(rooms)
 	} else {
-		o.Home = homePrefValue(false)
+		o.Home = homePrefValue(true)
 	}
 	o.HomeRoom = strings.TrimSpace(o.HomeRoom)
 	if o.HomeRoom == "" && prefsErr == nil {
@@ -258,7 +253,6 @@ func (o Options) normalized() Options {
 	if o.HomeRoom == "" {
 		o.HomeRoom = strings.TrimSpace(os.Getenv("FOGCAST_HOME_ROOM"))
 	}
-	o.HomeRoom = menuDisplayDefaultHome(o.GFX, o.Home, o.HomeRoom)
 	if envTruthy(os.Getenv("FOGCAST_TENFOOT_REDUCED_MOTION")) || envTruthy(os.Getenv("FOGCAST_REDUCED_MOTION")) {
 		o.ReducedMotion = true
 		o.ReducedMotionSet = true
@@ -302,21 +296,6 @@ const defaultHomeID = "example.home"
 // on screen and that a kit inventory change refreshes in place.
 func builtinHomeRoom(id string) bool {
 	return id == defaultHomeID
-}
-
-// menuDisplayDefaultHome returns the GAMES / SYSTEMS Home when a
-// menu-display rooms home has no selected room. A selected room, Library
-// home, and every other backend stay as given.
-func menuDisplayDefaultHome(gfxName, home, homeRoom string) string {
-	homeRoom = strings.TrimSpace(homeRoom)
-	if homeRoom != "" || home != "rooms" {
-		return homeRoom
-	}
-	backend, err := gfx.ParseBackend(gfxName)
-	if err != nil || backend != gfx.BackendMenuDisplay {
-		return homeRoom
-	}
-	return defaultHomeID
 }
 
 // loadRoomIndex discovers room packs for opts, merging the embedded
@@ -434,9 +413,6 @@ func configuredApp(opts Options) (*App, error) {
 	homeRooms, _ := parseHomePref(opts.Home)
 	app.SetHomeRooms(homeRooms)
 	app.SetHomeRoom(opts.HomeRoom)
-	// Settings applies the menu-display Installed cores default from this
-	// backend when Home later changes to rooms.
-	app.gfxBackend = opts.GFX
 	app.SetDebugHUD(opts.DebugHUD)
 	app.SetPrefsPath(opts.prefsPath())
 	app.SetLayout(parseLayout(opts.Layout))

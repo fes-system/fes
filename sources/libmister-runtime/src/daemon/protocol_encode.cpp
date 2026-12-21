@@ -882,6 +882,8 @@ void AppendFrameCapture(BoundedOutput* output, const FrameCaptureReply* frame)
 	output->Append(std::to_string(frame->byte_count));
 	output->Append(",\"sequence\":");
 	output->Append(std::to_string(frame->sequence));
+	output->Append(",\"monotonic_ns\":");
+	output->Append(std::to_string(frame->monotonic_ns));
 	output->Append("}");
 }
 

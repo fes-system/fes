@@ -48,7 +48,19 @@ decides whether an absent signature is acceptable.
   trailer checks and static `last_frame` reuse), display (`960x720`/`1280x720`),
   or idle `MENU` frames with exact wire parity to Linux `mister-agent`
   (outside `isKitLeaseGuardedRoute` and `ReadOnly` gating, max 4 concurrent
-  streams, per-frame `SetWriteDeadline(10s)`).
+  streams, per-frame `SetWriteDeadline(10s)`, capture-time monotonic `mono_ns`
+  from `monoclock.NowNS()` for `FESF`).
+- When `AudioStream` is configured (wired via `audiotap.Tap` in
+  `nativefabric.ProgramService.CaptureAudio`, `cmd/fpgaload`, and
+  `cmd/tenfoot`), read-only Bearer-authenticated
+  `GET /v1/audio/stream?format=pcm|wav|raw|fesa` serves 48 kHz stereo `s16le`
+  audio with exact wire parity to Linux `mister-agent` (independent 4-stream
+  cap, outside `isKitLeaseGuardedRoute` and `ReadOnly` gating, per-chunk
+  `SetWriteDeadline(10s)`). Priority is the `pc386`/`pcp5` `PCM1` ring
+  (`source="pcm1"`, detached synchronously before HPS window release), the
+  DE25 PR-shell `0x4143` generic audio capture FIFO (`source="fpga_fifo"`),
+  and timed 20 ms silence (`source="silence"`). `FESA` `mono_ns` shares the
+  same SNTP-proof `monoclock.NowNS()` epoch as `FESF`.
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
   (`network: null`; `tests/test_fesos_build_agent.py` pins all dormancy routes).

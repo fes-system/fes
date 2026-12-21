@@ -113,8 +113,8 @@ func TestStartupSetupDeadlineAndNavigation(t *testing.T) {
 		f.tick(0)
 		f.app.HandleCommand(CmdBack, f.now)
 		f.tick(time.Second)
-		if snap := f.app.Snapshot(); snap.Room.Open || !snap.RoomPicker.Open {
-			t.Fatal("startup retry took over after Back")
+		if snap := f.app.Snapshot(); snap.Room.Starting {
+			t.Fatalf("startup retry took over after Back: %+v", snap.Room)
 		}
 	})
 	t.Run("input ends grace", func(t *testing.T) {

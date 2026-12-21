@@ -2082,7 +2082,8 @@ coalesces concurrent waiters (up to 16), serves static screens directly from
 `auto` to `display` on repeated capture races. Daemon Protocol 2 operation
 `capture_frame` writes the RGB24 pixels into a sealed `memfd`
 (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`) and returns it via
-`SCM_RIGHTS` with `"frame_capture"` metadata for `mister-agent`'s
+`SCM_RIGHTS` with `"frame_capture"` metadata (including capture-time
+`CLOCK_MONOTONIC` `monotonic_ns`, matching `capture_audio`) for `mister-agent`'s
 `/v1/display/frame` and `/v1/display/stream` endpoints.
 
 Idle DE25 MENU also exposes its validated, all-black initial scanout at logical

@@ -40,7 +40,7 @@ func browseGameIdentity(g hostclient.Game) string {
 }
 
 func (a *App) browseActionsAllowedLocked() bool {
-	if a.room != nil || a.settingsOpen || a.settingsOSKOpenLocked() || a.filtersOpen || a.searchOpen || a.viewPickerOpen || a.nameEntryOpenLocked() || a.roomPickerOpen || a.driveSettings.Open || a.coreLibrary.Open || a.firmwarePickerOpen || a.tapePickerOpen {
+	if a.room != nil || a.settingsOpen || a.settingsOSKOpenLocked() || a.filtersOpen || a.searchOpen || a.viewPickerOpen || a.nameEntryOpenLocked() || a.driveSettings.Open || a.coreLibrary.Open || a.firmwarePickerOpen || a.tapePickerOpen {
 		return false
 	}
 	if a.sessionStopOfferedLocked() || a.launch.Phase == "launching" || a.detailOpen {
@@ -69,8 +69,6 @@ func browseActionLabels(d rooms.Destination) (primary string, secondary bool) {
 		return "Choose", false
 	case rooms.ConfirmImportFirmware:
 		return "Import", false
-	case rooms.ConfirmOpenLibrary:
-		return "Open library", false
 	case rooms.ConfirmExplain:
 		return "Details", false
 	default:

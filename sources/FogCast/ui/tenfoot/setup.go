@@ -155,7 +155,6 @@ func (a *App) openSetupStepLocked(i int) bool {
 		return false
 	}
 	a.closeSettingsLocked()
-	a.roomPickerOpen = false
 	a.closeAllRoomsLocked()
 	a.setup.step = i
 	// A first run remembers where it is, so a restart for an update lands

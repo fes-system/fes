@@ -217,6 +217,7 @@ type CapturedFrame struct {
 	Height        uint32
 	Stride        uint32
 	Sequence      uint32
+	MonotonicNS   uint64
 	RGB24         []byte
 }
 

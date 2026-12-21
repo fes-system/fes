@@ -488,9 +488,6 @@ func (a *App) firmwareRefreshIDsLocked(gameID string) []string {
 	if a.room != nil {
 		addDestinationGameIDs(add, a.roomDestinationLocked())
 	}
-	for _, room := range a.suspendedRoomsLocked() {
-		addDestinationGameIDs(add, room.Destination())
-	}
 	for _, g := range a.games {
 		if g.FirmwareRequired {
 			add(g.ID)
@@ -602,31 +599,9 @@ func (a *App) applyFirmwareGamesLocked(games []hostclient.Game) {
 	if a.room != nil {
 		a.room.RefreshCachedGames(games)
 	}
-	for _, room := range a.suspendedRoomsLocked() {
-		room.RefreshCachedGames(games)
-	}
 	if game, ok := byID[strings.TrimSpace(a.firmwarePickerGame.ID)]; ok {
 		a.firmwarePickerGame = game
 	}
-}
-
-// suspendedRoomsLocked is the room the Library was opened from, plus the
-// parents suspended with it. Firmware refresh has to reach them: resume
-// republishes from this cache.
-func (a *App) suspendedRoomsLocked() []*rooms.Instance {
-	if a.libraryReturn == nil {
-		return nil
-	}
-	out := make([]*rooms.Instance, 0, 1+len(a.libraryReturn.stack))
-	if a.libraryReturn.room != nil {
-		out = append(out, a.libraryReturn.room)
-	}
-	for _, parent := range a.libraryReturn.stack {
-		if parent != nil {
-			out = append(out, parent)
-		}
-	}
-	return out
 }
 
 func addDestinationGameIDs(add func(string), dest rooms.Destination) {

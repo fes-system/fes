@@ -290,7 +290,6 @@ func (a *App) startStopModeLocked(releaseLease bool) {
 		a.stopCaptured = false
 	}
 	a.roomDuringPlay = false
-	a.roomPickerOpen = false
 	// Stop can fail while the core still owns this display generation. Keep
 	// its binding and any pending display reply until idle is confirmed;
 	// otherwise Back and shell exit could no longer return the HDMI plane.

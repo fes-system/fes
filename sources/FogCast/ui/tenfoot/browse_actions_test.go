@@ -13,27 +13,8 @@ import (
 func TestBrowseActionsRetainTheMissingTitleRemedy(t *testing.T) {
 	d := rooms.Destination{Kind: rooms.KindGame, Availability: rooms.AvailMissing, Label: "Missing title"}
 	primary, secondary := browseActionLabels(d)
-	if primary != "Open library" || secondary {
+	if primary != "Details" || secondary {
 		t.Fatalf("missing title remedy changed: primary=%q secondary=%v", primary, secondary)
-	}
-}
-
-func TestLibraryBackHintSurvivesReadyActions(t *testing.T) {
-	for _, kind := range []InputKind{InputGamepad, InputKeyboard, InputMouse} {
-		snap := Snapshot{
-			Affinity: kind, LibraryBackTo: "Home",
-			DetailPlay: rooms.Destination{Kind: rooms.KindGame, Availability: rooms.AvailReady},
-		}
-		for _, ready := range []bool{false, true} {
-			snap.BrowseActions = BrowseActionsSnapshot{Visible: ready, Primary: "Play"}
-			hint := snap.HeaderHint()
-			if !strings.Contains(hint, backWord(kind)+" back to Home") {
-				t.Fatalf("input %v, actions ready %v: Library lost its return destination: %q", kind, ready, hint)
-			}
-			if ready && (!strings.Contains(hint, "play") || !strings.Contains(hint, "details")) {
-				t.Fatalf("input %v: ready actions disappeared: %q", kind, hint)
-			}
-		}
 	}
 }
 

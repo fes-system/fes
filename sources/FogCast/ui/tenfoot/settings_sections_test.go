@@ -109,12 +109,12 @@ func TestSettingsHostLauncherListsItsKitsAndNoWiredRow(t *testing.T) {
 	}
 }
 
-func TestSettingsShowAllCoresListsLibraryAndRooms(t *testing.T) {
+func TestSettingsShowAllCoresListsAttract(t *testing.T) {
 	app := pairedKitSettingsApp(t)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
-	if strings.Contains(settingsLabels(app.Snapshot()), "Library & rooms") {
-		t.Fatal("Library & rooms listed without Show all cores")
+	if strings.Contains(settingsLabels(app.Snapshot()), "Attract") {
+		t.Fatal("Attract listed without Show all cores")
 	}
 	focusSettingsRow(t, app, "all-cores", now)
 	app.HandleCommand(CmdSelect, now)
@@ -124,12 +124,12 @@ func TestSettingsShowAllCoresListsLibraryAndRooms(t *testing.T) {
 		t.Fatalf("Back from Diagnostics = %#v", snap.Settings)
 	}
 	app.HandleCommand(CmdBack, now)
-	if got := settingsLabels(app.Snapshot()); !strings.HasSuffix(got, "About & help, Library & rooms") {
+	if got := settingsLabels(app.Snapshot()); !strings.HasSuffix(got, "About & help, Attract") {
 		t.Fatalf("sections = %q", got)
 	}
-	focusSettingsRow(t, app, "layout", now)
-	if got := settingsLabels(app.Snapshot()); got != "Layout, Home, Attract" {
-		t.Fatalf("paired Library & rooms = %q", got)
+	focusSettingsRow(t, app, "attract", now)
+	if got := settingsLabels(app.Snapshot()); got != "Attract" {
+		t.Fatalf("paired Attract = %q", got)
 	}
 }
 

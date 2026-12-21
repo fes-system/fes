@@ -126,6 +126,8 @@ local games = {}
 --   running: the running title when no window read holds it
 --   carts: core ids of installed kit cores that boot one cartridge image
 --     (kit.cores `cartridge`), read with the machine rows; nil off a kit
+--   kit_cores: core id -> installed kit core row (kit.cores), read with
+--     the machine rows; a core with no library entry starts from its package
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
 -- cart_system is the system whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
@@ -135,6 +137,13 @@ lst.cart_system = function()
   if not (lst.carts and lst.carts[selected_core]) then return nil end
   local sys = spec().system
   return (sys and sys ~= "") and sys or nil
+end
+-- package_core is the selected model's installed kit core when it starts
+-- on its own: no library entry names it and it boots no cartridge.
+lst.package_core = function()
+  local k = lst.kit_cores and lst.kit_cores[selected_core]
+  if not k or k.cartridge or (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
+  return k
 end
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
@@ -629,6 +638,11 @@ end
 local function readiness()
   if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
   if running_game() then return "Running", "Running on this TV." end
+  local k = lst.package_core()
+  if k then
+    if k.launchable then return "Ready", "" end
+    return "Unavailable", (k.block or "") ~= "" and k.block or "This core can't start yet."
+  end
   local c = computers[selected_core]
   if c and not c.ready then
     local why = c.unavailable_reason or ""
@@ -922,6 +936,12 @@ local function left_buttons()
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
   elseif game_count() == 0 and lst.cart_system() then
     out[#out + 1] = {id = "start", label = "No games yet", enabled = false, primary = true}
+  elseif lst.package_core() and not hardware_unavailable and state ~= "active" then
+    local k = lst.package_core()
+    out[#out + 1] = {id = "start", label = "Start", enabled = k.launchable and idle, primary = true, fn = function()
+      session.launch_core(k.package_id, model_name(spec()))
+      rev = rev + 1
+    end}
   elseif game_count() == 0 then
     out[#out + 1] = {id = "start", label = "Set up the " .. name, enabled = idle and library_loaded, primary = true, fn = function()
       hardware.setup({core_id = selected_core})
@@ -1598,9 +1618,10 @@ local function load_library()
     kit.cores({core_ids = variant_ids()}, function(list, err)
       if generation ~= library_generation then return end
       if not err then
-        lst.carts = {}
+        lst.carts, lst.kit_cores = {}, {}
         for _, c in ipairs(list or {}) do
           if c.cartridge then lst.carts[c.core_id] = true end
+          lst.kit_cores[c.core_id] = c
         end
       end
       -- The load below is the next generation; it reads the library.

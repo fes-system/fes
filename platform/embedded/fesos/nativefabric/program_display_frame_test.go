@@ -184,7 +184,7 @@ func TestProgramServiceCaptureFrameRejectsBindingChange(t *testing.T) {
 		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
 	})
 	svc.state.cpuHdmi.worker = origWorker
-	_, apiErr := svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+	_, _, apiErr := svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
 		svc.state.cpuHdmi.mu.Lock()
 		svc.state.cpuHdmi.worker = nil
 		svc.state.cpuHdmi.mu.Unlock()
@@ -202,7 +202,7 @@ func TestProgramServiceCaptureFrameRejectsBindingChange(t *testing.T) {
 		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
 	})
 	svc.state.cpuHdmi.worker = origWorker
-	_, apiErr = svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+	_, _, apiErr = svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
 		svc.state.cpuHdmi.mu.Lock()
 		svc.state.cpuHdmi.worker = newWorker
 		svc.state.cpuHdmi.mu.Unlock()

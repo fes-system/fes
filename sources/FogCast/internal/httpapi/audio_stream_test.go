@@ -21,6 +21,8 @@ type fakeAudioStreamController struct {
 	*fakeController
 	mu      sync.Mutex
 	seq     uint32
+	monoNS  uint64
+	zeroTS  bool
 	hold    chan struct{}
 	started atomic.Int32
 	apiErr  *protocol.APIError
@@ -48,6 +50,10 @@ func (f *fakeAudioStreamController) CaptureAudio(ctx context.Context, afterSeq u
 		f.seq = afterSeq + 1
 	}
 	pcm := bytes.Repeat([]byte{0x01, 0x00, 0xff, 0x7f}, 4)
+	ts := f.monoNS
+	if ts == 0 && !f.zeroTS {
+		ts = 1000
+	}
 	return protocol.CapturedAudio{
 		Meta: protocol.AudioChunkMetadata{
 			Source:       "silence",
@@ -57,7 +63,7 @@ func (f *fakeAudioStreamController) CaptureAudio(ctx context.Context, afterSeq u
 			Frames:       4,
 			ByteCount:    uint32(len(pcm)),
 			Sequence:     f.seq,
-			MonotonicNS:  1000,
+			MonotonicNS:  ts,
 		},
 		Data: pcm,
 	}, nil
@@ -134,8 +140,30 @@ func TestAudioStreamFormatsAndAuth(t *testing.T) {
 		t.Fatalf("read fesa header failed: %v", fesaErr)
 	}
 	hdr, err := protocol.DecodeRawAudioStreamHeader(hdrBuf)
-	if err != nil || hdr.SampleRate != 48000 || hdr.Channels != 2 || hdr.PayloadBytes == 0 {
+	if err != nil || hdr.SampleRate != 48000 || hdr.Channels != 2 || hdr.PayloadBytes == 0 || hdr.MonoNS != 1000 {
 		t.Fatalf("decode fesa header failed: %+v err=%v", hdr, err)
+	}
+
+	ctrl.mu.Lock()
+	ctrl.zeroTS = true
+	ctrl.mu.Unlock()
+	ctxFB, cancelFB := context.WithCancel(context.Background())
+	fbReq, _ := http.NewRequestWithContext(ctxFB, http.MethodGet, srv.URL+"/v1/audio/stream?format=fesa", nil)
+	fbReq.Header.Set("Authorization", "Bearer test-token")
+	fbResp, err := http.DefaultClient.Do(fbReq)
+	if err != nil {
+		cancelFB()
+		t.Fatalf("fallback fesa request failed: %v", err)
+	}
+	_, fbErr := io.ReadFull(fbResp.Body, hdrBuf[:])
+	cancelFB()
+	fbResp.Body.Close()
+	if fbErr != nil {
+		t.Fatalf("read fallback fesa header failed: %v", fbErr)
+	}
+	fbHdr, err := protocol.DecodeRawAudioStreamHeader(hdrBuf)
+	if err != nil || fbHdr.MonoNS == 0 {
+		t.Fatalf("expected non-zero fallback fesa MonoNS, got %+v err=%v", fbHdr, err)
 	}
 }
 
