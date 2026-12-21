@@ -608,6 +608,7 @@ public:
 }
 
 int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
     if (argc != 3 && argc != 4) {
         std::fprintf(stderr, "Usage: %s bios.bin cycle-limit [flash.bin]\n", argv[0]);
         return 2;
