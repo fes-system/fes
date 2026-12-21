@@ -43,9 +43,20 @@ type ROMLinkIdentity struct {
 
 // ValidFor checks identity syntax and its binding to sealed ROM metadata.
 func (r ROMLinkIdentity) ValidFor(d Descriptor) bool {
+	return r.validWithin(d, maxROMSource(d))
+}
+
+// ValidUploadFor is ValidFor for a source the runtime uploads at launch, which
+// the upload endpoint bounds instead of the linker. A caller that holds only
+// the identity (no sealed interfaces) uses it for a firmware load.
+func (r ROMLinkIdentity) ValidUploadFor(d Descriptor) bool {
+	return r.validWithin(d, MaxUploadedFirmwareSize)
+}
+
+func (r ROMLinkIdentity) validWithin(d Descriptor, maxSource int64) bool {
 	return d.Format == 3 && d.ROM != nil && identifier(r.ROMID, "rom.id") == nil && r.ROMID == d.ROM.ID && (r.Role == "" || r.Role == d.ROM.Role) && r.MapSHA256 == d.ROM.SHA256 &&
 		hex64RE.MatchString(r.MapSHA256) && hex64RE.MatchString(r.SourceSHA256) && hex64RE.MatchString(r.ProgrammedSHA256) &&
-		r.SourceSize == d.ROM.SourceSize && r.SourceSize >= 1024 && r.SourceSize <= maxROMSource(d) && r.SourceSize%1024 == 0 &&
+		r.SourceSize == d.ROM.SourceSize && r.SourceSize >= 1024 && r.SourceSize <= maxSource && r.SourceSize%1024 == 0 &&
 		r.ProgrammedSize > 0 && r.ProgrammedSize <= MaxPayloadSize &&
 		(!nanoROM(d) || r.Role == "firmware" && r.ProgrammedSHA256 == d.Payload.SHA256 && r.ProgrammedSize == d.Payload.Size)
 }

@@ -309,7 +309,14 @@ func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, ga
 	if !validInitialMediaRequest(initial) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	if !validRuntimePath(path) || (firmwarePath == "") == (programmedPath == "") || (firmwarePath == "" && !validRuntimePath(programmedPath)) || !protocol2Hex64.MatchString(packageID) || !protocol2Identifier.MatchString(identity.ROMID) || !identity.ValidFor(corepackage.Descriptor{Format: 3, ROM: &corepackage.ROM{ID: identity.ROMID, Role: identity.Role, SHA256: identity.MapSHA256, SourceSize: identity.SourceSize}}) {
+	// The identity alone carries no interfaces: an uploaded source is bounded
+	// by the upload endpoint, a linked one by the linker.
+	sealed := corepackage.Descriptor{Format: 3, ROM: &corepackage.ROM{ID: identity.ROMID, Role: identity.Role, SHA256: identity.MapSHA256, SourceSize: identity.SourceSize}}
+	validIdentity := identity.ValidFor(sealed)
+	if firmwarePath != "" {
+		validIdentity = identity.ValidUploadFor(sealed)
+	}
+	if !validRuntimePath(path) || (firmwarePath == "") == (programmedPath == "") || (firmwarePath == "" && !validRuntimePath(programmedPath)) || !protocol2Hex64.MatchString(packageID) || !protocol2Identifier.MatchString(identity.ROMID) || !validIdentity {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	if (root != "" && !validRuntimePath(root)) || (gameID != "" && (root == "" || firmwarePath == "" || !protocol.ValidMediaGameID(gameID))) {
