@@ -928,6 +928,7 @@ Error De25MisterShellCoreDriver::SetOption(unsigned low, unsigned value, std::ui
 	if (!masked.ok()) return masked;
 	for (const MisterOption& option : MisterOptions(config_, mask)) {
 		if (option.low != low) continue;
+		if (option.disabled) return {ErrorCode::invalid_request, "the core has this setting greyed out now", "input"};
 		if (value >= option.values.size()) break;
 		const auto previous = status_;
 		for (unsigned at = 0; at < option.width; ++at) {

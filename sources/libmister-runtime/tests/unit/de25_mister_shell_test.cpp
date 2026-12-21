@@ -1239,6 +1239,13 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	// A value or setting the menu does not offer changes nothing.
 	assert(!driver.SetOption(70, 5, ~0ull).ok() && !driver.SetOption(71, 1, ~0ull).ok() && !driver.SetOption(0, 1, ~0ull).ok());
 	assert(fake.status[4] == (1u << 6));
+	// Nor does one the core greys out, until it is offered again.
+	const auto greyed = fake.status[1];
+	fake.osd_mask = 4;
+	assert(driver.Options(&states, ~0ull).ok() && states[3].disabled && !driver.SetOption(30, 1, ~0ull).ok());
+	assert(fake.status[1] == greyed);
+	fake.osd_mask = 0;
+	assert(driver.SetOption(30, 1, ~0ull).ok() && fake.status[1] == (greyed | 1u << 14));
 	// The next session starts from the core's defaults.
 	driver.BeginSession();
 	assert(driver.Identify(context, ~0ull).error.ok());

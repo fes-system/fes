@@ -62,10 +62,8 @@ func (c *portControl) CoreOptions(_ context.Context, req protocol.CoreOptionsReq
 			c.events = append(c.events, "mapper")
 		}
 	}
-	options := []protocol.CoreOption{{ID: 70, Label: "Region", Values: []string{"NTSC", "PAL"}, Value: c.region}}
-	if c.region == 1 {
-		options = append(options, protocol.CoreOption{ID: 20, Page: "Video", Label: "Border", Values: []string{"Off", "On"}, Value: c.border})
-	}
+	options := []protocol.CoreOption{{ID: 70, Label: "Region", Values: []string{"NTSC", "PAL"}, Value: c.region},
+		{ID: 20, Page: "Video", Label: "Border", Values: []string{"Off", "On"}, Value: c.border, Disabled: c.region != 1}}
 	if c.loaded {
 		options = append(options, protocol.CoreOption{ID: 21, Label: "Mapper", Values: []string{"Auto", "One", "Two"}, Value: c.mapper})
 	}
@@ -126,7 +124,8 @@ func TestAPortStartsWithTheUsersSettings(t *testing.T) {
 	if want := []string{"region", "file", "mapper"}; !reflect.DeepEqual(refused.events, want) {
 		t.Fatalf("events=%v", refused.events)
 	}
-	// Going back to the default forgets the choice.
+	// Going back to the default forgets the choice, and leaves the setting it
+	// greyed out alone.
 	set(rt, 70, 0)
 	if third := load(&portControl{response: status}); !reflect.DeepEqual(third.events, []string{"file", "mapper"}) {
 		t.Fatalf("events=%v", third.events)

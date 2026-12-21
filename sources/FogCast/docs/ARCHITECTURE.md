@@ -5651,7 +5651,9 @@ choice can show, hide or grey others. They are backed by Protocol 2
 core's default under the kit's core-data root in `options/<core_id>.json`, by
 page, label and value, not by status bit. For a streamed file on such a package
 it sets them before `load_media_stream` and again after it, for settings the core
-shows only once a game is loaded. A setting that is gone, refused or unreadable
+shows only once a game is loaded. The driver refuses a setting while the core
+greys it out, and the replay skips one until another choice or the game enables
+it. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
 **Settings › Core settings**, which is present only while a MiSTer port runs.
 

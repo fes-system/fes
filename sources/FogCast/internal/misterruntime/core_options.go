@@ -258,6 +258,10 @@ func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID string, b pr
 	for err == nil && response.OK {
 		var change *protocol.CoreOptionChange
 		for _, option := range options.Options {
+			// A greyed setting waits: another saved one may enable it.
+			if option.Disabled {
+				continue
+			}
 			for _, entry := range saved {
 				value, offered := entry.choice(option)
 				if entry.names(option) && offered && value != option.Value && !tried[option.ID] {
