@@ -30,7 +30,8 @@ import cores
 
 ROOT = Path(__file__).resolve().parents[1]
 FOGCAST = ROOT / "sources/FogCast"
-SPEC = ROOT / "config/catalog-v2/official.toml"
+# The official catalog spec comes from the distribution checkout (ADR 0015).
+SPEC = cores.DISTRIBUTION / "config/catalog-v2/official.toml"
 SOURCE_ID = "org.fes.official"
 CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")

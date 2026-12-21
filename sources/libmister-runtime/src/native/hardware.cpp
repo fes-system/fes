@@ -630,6 +630,13 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 		menu_status_.core_generation = generation;
 		menu_status_.package_id = package_id;
 		menu_status_.geometry = info.geometry;
+		if (info.picture.w != 0 && info.picture.h != 0) {
+			menu_status_.picture = info.picture;
+		} else if (info.geometry.width != 0 && info.geometry.height != 0) {
+			menu_status_.picture = {0, 0,
+				static_cast<std::uint16_t>(info.geometry.width),
+				static_cast<std::uint16_t>(info.geometry.height)};
+		}
 		menu_status_.frame_mapping = menu_window_->FrameMapping();
 		menu_status_.displayed_sequence = info.displayed_sequence;
 		menu_status_.live.scanout_frame = MenuScanoutFrame::unknown;
@@ -1460,8 +1467,13 @@ Capabilities NativeHardware::capabilities() const
    }
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
-      fpga_.SupportsStaticComposition())
-   result.programming_profiles.push_back("de25-linux-static-computer-v1");
+      fpga_.SupportsStaticComposition()) {
+   if (std::find(result.programming_profiles.begin(), result.programming_profiles.end(),
+       "de25-linux-static-computer-v1") == result.programming_profiles.end()) {
+    result.programming_profiles.push_back("de25-linux-static-computer-v1");
+    std::sort(result.programming_profiles.begin(), result.programming_profiles.end());
+   }
+  }
   // A MiSTer port that declares the stream takes a file of any size the
   // stream carries; the core decides what it accepts, as upstream.
   if (ActiveMisterShell() && active_package_) {

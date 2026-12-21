@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
@@ -448,4 +449,89 @@ func TestVirtualMultiSourceNilBaseHeadlessFallback(t *testing.T) {
 	if _, err := c.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+}
+
+func TestVirtualMultiSourceSetPlayerPortSwapsPhysicalAndVirtual(t *testing.T) {
+	ctx := context.Background()
+	bus := newMultiTestBus()
+	hub, err := usbhub.NewHub(bus, usbhub.Config{Now: func() time.Time { return time.Unix(700, 0) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	virt := NewVirtualMultiSource(hub)
+	defer virt.Close()
+
+	if err := virt.Service(); err != nil {
+		t.Fatalf("initial Service: %v", err)
+	}
+	// Attach virtual pad on P2 (ID=1000) alongside physical wired pad on P1 (ID=1).
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action: "attach",
+		ID:     VirtualGamepadBaseID,
+		Kind:   "switchpro",
+		Name:   "Virtual Pro",
+	}); apiErr != nil {
+		t.Fatalf("attach virtual pad: %v", apiErr)
+	}
+	checkPorts := func(wantPhys, wantVirt int, label string) {
+		t.Helper()
+		var buf [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+		n := virt.GamepadDevicesInto(buf[:])
+		got := map[int]int{}
+		for _, d := range buf[:n] {
+			got[d.ID] = d.Player
+		}
+		if got[1] != wantPhys || got[VirtualGamepadBaseID] != wantVirt {
+			t.Fatalf("%s: ports=%v, want phys=%d virt=%d", label, got, wantPhys, wantVirt)
+		}
+	}
+	drainLastUpd := func() usbhub.GamepadUpdate {
+		var last usbhub.GamepadUpdate
+		for upd, ok := virt.NextGamepadUpdate(); ok; upd, ok = virt.NextGamepadUpdate() {
+			last = upd
+		}
+		return last
+	}
+	checkPorts(1, 2, "initial")
+
+	// 1. Virtual pad (P2) -> P1 swaps physical pad (P1) to P2.
+	if err := virt.SetPlayerPort(VirtualGamepadBaseID, 1); err != nil {
+		t.Fatalf("SetPlayerPort(virt, 1): %v", err)
+	}
+	checkPorts(2, 1, "after virt->P1")
+	bus.report(multiTestPad, padConfirmReport)
+	if err := virt.Service(); err != nil {
+		t.Fatalf("Service after swap: %v", err)
+	}
+	if _, apiErr := virt.DevInputGamepad(ctx, agentapi.DevGamepadRequest{
+		Action:  "state",
+		ID:      VirtualGamepadBaseID,
+		Buttons: []string{"east"},
+	}); apiErr != nil {
+		t.Fatalf("set virtual east: %v", apiErr)
+	}
+	upd := drainLastUpd()
+	if upd.Ports[0] != (1<<5) || upd.Ports[1] != (1<<4) {
+		t.Fatalf("after virt->P1 routing: Ports=%#v, want P1=east(0x20) P2=south(0x10)", upd.Ports)
+	}
+
+	// 2. Reverse: physical pad (P2) -> P1 swaps virtual pad (P1) back to P2.
+	if err := virt.SetPlayerPort(1, 1); err != nil {
+		t.Fatalf("SetPlayerPort(phys, 1): %v", err)
+	}
+	checkPorts(1, 2, "after phys->P1")
+	upd = drainLastUpd()
+	if upd.Ports[0] != (1<<4) || upd.Ports[1] != (1<<5) {
+		t.Fatalf("after phys->P1 routing: Ports=%#v, want P1=south(0x10) P2=east(0x20)", upd.Ports)
+	}
+
+	// 3. Overflow virtual pad (Player=0) -> P1 displaces physical pad to Player=0 via ClearPlayerPort.
+	virt.mu.Lock()
+	virt.virtPads[VirtualGamepadBaseID].player = 0
+	virt.mu.Unlock()
+	if err := virt.SetPlayerPort(VirtualGamepadBaseID, 1); err != nil {
+		t.Fatalf("SetPlayerPort(overflow virt, 1): %v", err)
+	}
+	checkPorts(0, 1, "after overflow virt->P1")
 }

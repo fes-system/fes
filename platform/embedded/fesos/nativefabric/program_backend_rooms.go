@@ -752,7 +752,7 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 				Media: "Disk .img", Hint: "Drive A  ·  360 KiB floppy image", Drive: "Drive A", Shelf: true,
 				Maker: "PC compatible", Year: "1983", Room: "example.core",
 				Facts: []corecatalog.FactV2{
-					{Label: "Firmware", Value: "Built in: GLaBIOS"},
+					{Label: "Firmware", Value: "Built in: FES XT BIOS"},
 					{Label: "Memory", Value: "640K"},
 					{Label: "Picture", Value: "CGA"},
 					{Label: "Sound", Value: "PC speaker"},

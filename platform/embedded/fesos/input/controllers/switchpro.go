@@ -327,6 +327,13 @@ func BuildSwitchProSetPlayerLEDs(dst []byte, seq uint8, playerSlot uint8) int {
 	return BuildSwitchProSubcommand(dst, seq, SwitchProSubcmdSetPlayerLD, args[:])
 }
 
+// BuildSwitchProClearPlayerLEDs builds subcommand 0x30 turning all player slot
+// indicator LEDs off.
+func BuildSwitchProClearPlayerLEDs(dst []byte, seq uint8) int {
+	args := [1]byte{0x00}
+	return BuildSwitchProSubcommand(dst, seq, SwitchProSubcmdSetPlayerLD, args[:])
+}
+
 // BuildSwitchProUSBHandshake writes the 2-byte USB handshake packet [0x80, 0x02]
 // required before a wired Switch Pro Controller emits HID reports.
 func BuildSwitchProUSBHandshake(dst []byte) int {

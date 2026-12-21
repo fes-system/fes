@@ -2026,20 +2026,36 @@ When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
   (legacy non-capture personas still have it stripped).
 - `NativeHardware::AttachPersistentShellDriver` reads the live persistent
   scanout (`MenuDisplayInfo::displayed_slot`, `displayed_sequence`) into
-  `menu_status_`/`menu_slot_` and rolls back on failure. `HasSessionDisplay`
-  permits `fes.simple-game` only on `de25-hdmi-pr-shell-v1`. Because
-  `De25HdmiPrShellSession` owns the scanout allocation until `Shutdown`,
-  `SetSessionDisplay(false, false)`, `DetachPersistentShellDriver`, and
-  `FailMenuPresent` do not revoke or quiesce it.
+  `menu_status_`/`menu_slot_`, initializes `menu_status_.picture` (falling back
+  to the scanout geometry when the live read reports none), and rolls back on
+  failure. `HasSessionDisplay` permits `fes.simple-game` only on
+  `de25-hdmi-pr-shell-v1`. Because `De25HdmiPrShellSession` owns the scanout
+  allocation until `Shutdown`, `SetSessionDisplay(false, false)`,
+  `DetachPersistentShellDriver`, and `FailMenuPresent` do not revoke or quiesce
+  it.
 - `NativeHardware::capabilities()` merges required PR persona interfaces across
   all four ABIs (including `fes.simple-computer` and bumping `target->minor`
-  when needed). `Runtime::HdmiPrShell` refreshes `status_.capabilities` before
-  `NegotiateActiveInterfaces`, admits `de25-hdmi-pr-shell-v1` in
-  `IsDe25PC386CaptureTarget` and `IsDe25NativeCaptureTarget`, stops any active
-  `CpuHdmiWorker` on switch/stop/shutdown even when `!prev_persona_running`,
-  auto-starts CPU-HDMI on switch without pre-setting
-  `status_.menu_display.available`, and restores CPU-HDMI after a failed
-  precheck switch (`!mutation_attempted && prev_persona_running`).
+  when needed) and keeps `programming_profiles` sorted. `Runtime::HdmiPrShell`
+  refreshes `status_.capabilities` before `NegotiateActiveInterfaces`, admits
+  `de25-hdmi-pr-shell-v1` in `IsDe25PC386CaptureTarget` and
+  `IsDe25NativeCaptureTarget` (deduplicating already-advertised capture
+  interfaces so `fes.application` never emits duplicate entries), stops any
+  active `CpuHdmiWorker` on switch/stop/shutdown even when
+  `!prev_persona_running`, auto-starts CPU-HDMI on switch without pre-setting
+  `status_.menu_display.available`, publishes the 4:3 CPU-HDMI picture
+  rectangle (`{160, 0, 960, 720}`) into `status_.menu_display.picture`, and
+  restores CPU-HDMI after a failed precheck switch (`!mutation_attempted &&
+  prev_persona_running`). `AppendMenuDisplay` omits `"picture"` whenever width
+  or height is zero so session status never emits an invalid `[0,0,0,0]`
+  rectangle.
+- On ZX81 `fes.media.zx81-tape-write`, `CaptureZx81Tape` and
+  `CheckZx81SnapshotSaved` treat `!save_ready && !save_busy` as no completed
+  SAVE snapshot to freeze (even when stale `dirty`/`frozen` bits are set on PR
+  wake-up or after an overflowed SAVE) while still failing closed when
+  `save_busy` or `save_ready && dirty`. During PR-shell `SwitchPersona`, a
+  tape-write-capable persona that wakes with `media_frozen` set while
+  `!save_ready && !save_busy` receives `FesComputerMediaSnapshotResume` before
+  execution release.
 
 *Evidence boundary*: this Linux runtime + FogCast path is currently host
 unit-tested only (`de25_hdmi_pr_shell_test`, `native_hardware_test`,
@@ -2077,10 +2093,15 @@ IPC consumers, and a full ring drops the oldest chunk. Live samples are
 read from the pc386 native-capture `PCM1` ring at HPS window offset
 `0x01005000` when that ring is mapped (mono upmixed to stereo). Each
 PCM1 block is accepted only after publication fences and a matching
-IEEE CRC-32 of the mono payload. Core generation retirement stops and
-unmaps the tap before the HPS window is revoked; the next capture
-request remaps. When no live ring is present, including idle MENU, the
-tap emits timed 20 ms silence so stream clocks keep moving. Daemon Protocol 2 operation
+IEEE CRC-32 of the mono payload. When `PCM1` is unavailable and the DE25
+persistent HDMI+PR shell exposes the `0x4143` stereo capture FIFO
+(`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source="fpga_fifo"`),
+the tap drains LRCLK-paced stereo frames from it without blocking
+lifecycle operations (clearing stale samples on attach). Core generation
+retirement stops and unmaps the tap before the HPS window is revoked; the
+next capture request remaps. When no live ring or capture FIFO is present,
+including idle MENU, the tap emits timed 20 ms silence so stream clocks
+keep moving. Daemon Protocol 2 operation
 `capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
 `memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
 (`source`, `sample_rate`, `channels`, `sample_format`, `frames`,

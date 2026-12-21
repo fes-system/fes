@@ -370,10 +370,10 @@ local function rebuild_tiles()
   end
   if room.has_local_shell then
     tiles[#tiles + 1] = {
-      action = "local_shell", label = "System Shell", mark = ">_", maker = "FES",
+      action = "local_shell", label = "FesOS Workbench", mark = ">_", maker = "FES",
       class = "utility", native = true, models = 1,
-      status = "Local console (no SSH/network)", explain = "Open the local command shell.",
-      key = tile_key("FES", "System Shell"),
+      status = "Local desktop & shell", explain = "Open the Workbench desktop, file manager, shell, and tools.",
+      key = tile_key("FES", "FesOS Workbench"),
     }
   end
   -- table.sort without a Lua comparator runs no script instructions; the

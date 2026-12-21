@@ -295,6 +295,18 @@ class RegistryTest(unittest.TestCase):
             self.assertFalse(any(core_id.startswith("mister.") for core_id in loaded))
             self.assertEqual(nightly_catalog.port_rows({}, registry=missing), [])
 
+    def test_distribution_checkout_supplies_pins_and_catalog_spec(self):
+        # The distribution's farm runs a clean fes checkout with FES_DISTRIBUTION set (ADR 0015).
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "config").mkdir()
+            self.registry(tmp, self.ROW).rename(Path(tmp) / "config/cores.toml")
+            code = ("import sys; sys.path.insert(0, 'scripts'); import cores, nightly_catalog; "
+                    "print(cores.REGISTRY, [p.core_id for p in cores.load()], nightly_catalog.SPEC)")
+            output = subprocess.check_output([sys.executable, "-c", code], cwd=cores.ROOT, text=True,
+                                             env=dict(os.environ, FES_DISTRIBUTION=tmp))
+            self.assertEqual(output.split(), [str(Path(tmp) / "config/cores.toml"), "['mister.nes']",
+                                              str(Path(tmp) / "config/catalog-v2/official.toml")])
+
     def test_registry_no_longer_carries_producer_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = self.registry(tmp).with_name("old.toml")

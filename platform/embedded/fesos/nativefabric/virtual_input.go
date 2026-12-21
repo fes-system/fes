@@ -4,6 +4,7 @@ package nativefabric
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -463,6 +464,116 @@ func (v *VirtualMultiSource) ForgetBluetoothDevice(addr string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.base.ForgetBluetoothDevice(addr)
+}
+
+func (v *VirtualMultiSource) syncPhysicalPadPlayersLocked() {
+	if v.base == nil || !v.physPadValid {
+		return
+	}
+	var phys [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+	n := v.base.GamepadDevicesInto(phys[:])
+	for i := 0; i < int(v.physPad.PadCount) && i < len(v.physPad.Pads); i++ {
+		for j := 0; j < n; j++ {
+			if phys[j].ID == v.physPad.Pads[i].ID {
+				v.physPad.Pads[i].Player = uint8(phys[j].Player)
+				break
+			}
+		}
+	}
+}
+
+func (v *VirtualMultiSource) SetPlayerPort(padID int, player int) error {
+	if player < 1 || player > usbhub.MaxPlayerPorts {
+		return errors.New("virtual input: invalid player port")
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	var phys [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+	physCount := 0
+	if v.base != nil {
+		physCount = v.base.GamepadDevicesInto(phys[:])
+	}
+	findPhysByID := func(id int) (usbhub.GamepadDevice, bool) {
+		for i := 0; i < physCount; i++ {
+			if phys[i].ID == id {
+				return phys[i], true
+			}
+		}
+		return usbhub.GamepadDevice{}, false
+	}
+	findPhysByPlayer := func(p int) (usbhub.GamepadDevice, bool) {
+		for i := 0; i < physCount; i++ {
+			if phys[i].Player == p {
+				return phys[i], true
+			}
+		}
+		return usbhub.GamepadDevice{}, false
+	}
+	findVirtByPlayer := func(p int, excludeID int) *virtualGamepad {
+		for oid, other := range v.virtPads {
+			if oid != excludeID && other.player == p {
+				return other
+			}
+		}
+		return nil
+	}
+
+	if vp, ok := v.virtPads[padID]; ok {
+		oldPlayer := vp.player
+		virtOwner := findVirtByPlayer(player, padID)
+		physOwner, physOwnerFound := findPhysByPlayer(player)
+		if oldPlayer == player && virtOwner == nil && !physOwnerFound {
+			return nil
+		}
+		if physOwnerFound {
+			if oldPlayer >= 1 && oldPlayer <= usbhub.MaxPlayerPorts {
+				if err := v.base.SetPlayerPort(physOwner.ID, oldPlayer); err != nil {
+					return err
+				}
+			} else {
+				clearer, ok := v.base.(interface{ ClearPlayerPort(int) error })
+				if !ok {
+					return errors.New("virtual input: cannot displace physical controller without a target port")
+				}
+				if err := clearer.ClearPlayerPort(physOwner.ID); err != nil {
+					return err
+				}
+			}
+			v.drainPhysicalLocked()
+			v.syncPhysicalPadPlayersLocked()
+		}
+		if virtOwner != nil {
+			virtOwner.player = oldPlayer
+		}
+		vp.player = player
+		v.virtPadGen++
+		v.recomputeGamepadLocked(false)
+		return nil
+	}
+
+	if v.base == nil {
+		return errors.New("virtual input: gamepad not connected")
+	}
+	physTarget, found := findPhysByID(padID)
+	if !found {
+		return errors.New("virtual input: gamepad not connected")
+	}
+	oldPlayer := physTarget.Player
+	virtOwner := findVirtByPlayer(player, -1)
+	if oldPlayer == player && virtOwner == nil {
+		return nil
+	}
+	if err := v.base.SetPlayerPort(padID, player); err != nil {
+		return err
+	}
+	if virtOwner != nil {
+		virtOwner.player = oldPlayer
+		v.virtPadGen++
+	}
+	v.drainPhysicalLocked()
+	v.syncPhysicalPadPlayersLocked()
+	v.recomputeGamepadLocked(false)
+	return nil
 }
 
 func (v *VirtualMultiSource) SaveBondsIfDirty(ctx context.Context) (bool, error) {

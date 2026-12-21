@@ -218,6 +218,7 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
         shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
         shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_menu_audio_fifo.v", local / "fes_menu_audio_fifo.v")
+        shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_capture_fifo.v", local / "fes_audio_capture_fifo.v")
         if realcore_shell:
             shell_path = local / "shell.v"
             shell_old = "else if (opcode == 8'd2 && (state != FROZEN || (argument != PERSONA_A && argument != PERSONA_B)))"
@@ -293,6 +294,8 @@ add_interface fes_pr_bridge_slot conduit end
 set_interface_property fes_pr_bridge_slot EXPORT_OF fes_pr_bridge.slot
 add_interface fes_pr_bridge_menu_audio conduit end
 set_interface_property fes_pr_bridge_menu_audio EXPORT_OF fes_pr_bridge.menu_audio
+add_interface fes_pr_bridge_audio_capture conduit end
+set_interface_property fes_pr_bridge_audio_capture EXPORT_OF fes_pr_bridge.audio_capture
 """
         top_exports += """add_connection subsys_periph.fes_win_mem subsys_hps.f2sdram_adapter_axi4_sub
 set_connection_parameter_value subsys_periph.fes_win_mem/subsys_hps.f2sdram_adapter_axi4_sub baseAddress 0x0
@@ -303,6 +306,8 @@ add_interface fes_pr_bridge_slot conduit end
 set_interface_property fes_pr_bridge_slot EXPORT_OF subsys_periph.fes_pr_bridge_slot
 add_interface fes_pr_bridge_menu_audio conduit end
 set_interface_property fes_pr_bridge_menu_audio EXPORT_OF subsys_periph.fes_pr_bridge_menu_audio
+add_interface fes_pr_bridge_audio_capture conduit end
+set_interface_property fes_pr_bridge_audio_capture EXPORT_OF subsys_periph.fes_pr_bridge_audio_capture
 """
     script = script.replace(periph_anchor, periph_insert + "\n" + periph_anchor)
     script = script.replace(top_anchor, top_exports + top_anchor)
@@ -324,6 +329,7 @@ wire [127:0] slot_win_writedata, slot_win_readdata;
 wire [15:0]  slot_win_byteenable;
 wire [15:0]  pr_menu_audio_left, pr_menu_audio_right;
 wire         pr_menu_audio_active, pr_menu_audio_pop;
+wire [15:0]  pr_audio_cap_left, pr_audio_cap_right;
 """
         ddr_soc_ports = """.fes_pr_bridge_freeze_frozen(pr_frozen),
 .fes_pr_bridge_slot_slot_gpo(slot_gpo), .fes_pr_bridge_slot_slot_gpi(slot_gpi),
@@ -335,6 +341,7 @@ wire         pr_menu_audio_active, pr_menu_audio_pop;
 .fes_pr_bridge_slot_slot_grant_valid(slot_grant_valid),
 .fes_pr_bridge_menu_audio_menu_audio_left(pr_menu_audio_left), .fes_pr_bridge_menu_audio_menu_audio_right(pr_menu_audio_right),
 .fes_pr_bridge_menu_audio_menu_audio_active(pr_menu_audio_active), .fes_pr_bridge_menu_audio_menu_audio_pop(pr_menu_audio_pop),
+.fes_pr_bridge_audio_capture_audio_cap_left(pr_audio_cap_left), .fes_pr_bridge_audio_capture_audio_cap_right(pr_audio_cap_right),
 """
     top = top.replace(top_qsys_anchor, f"""wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
 wire [7:0] pr_address;
@@ -368,6 +375,8 @@ wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
 wire [27:0] slot_video;
 wire [15:0] slot_audio_sample, mux_latched_audio_left, mux_latched_audio_right;
+assign pr_audio_cap_left  = mux_latched_audio_left;
+assign pr_audio_cap_right = mux_latched_audio_right;
 wire [127:0] slot_core_req, pr_latched_core_rsp;
 fes_hdmi_pr_shell_bus pr_bus_inst (
     .clk(system_clk_100_internal),
@@ -447,6 +456,8 @@ endmodule
     elif ddr_bridge:
         slot_inst_rtl = f"""
 assign pr_menu_audio_pop = 1'b0;
+assign pr_audio_cap_left = 16'd0;
+assign pr_audio_cap_right = 16'd0;
 wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
@@ -525,6 +536,7 @@ endmodule
             'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_i2s.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_menu_audio_fifo.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_capture_fifo.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/pr_video_mux.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_realcore.v\n'
             'set_global_assignment -name SDC_FILE fes_link/clocks_b2_static.sdc\n'
@@ -533,6 +545,7 @@ endmodule
         extra_files = (
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_menu_audio_fifo.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_capture_fifo.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_ddr.v\n'
         )
     else:

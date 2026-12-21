@@ -1824,6 +1824,10 @@ void TestSessionDisplayRequestAndBoundStatus()
  const auto idle=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(idle.find("\"session\"")==std::string::npos&&idle.find("\"core_generation\"")==std::string::npos&&
   idle.find("\"picture\"")==std::string::npos&&idle.find("\"focus\"")==std::string::npos);
+ status.menu_display.session=true;status.menu_display.core_generation=8;status.menu_display.picture={0,0,0,0};
+ const auto no_picture=mister::daemon::EncodeResponse(2,true,status,"test");
+ assert(no_picture.find("\"session\":true,\"core_generation\":8,\"focus\":\"machine\"")!=std::string::npos&&
+  no_picture.find("\"picture\"")==std::string::npos);
 }
 
 std::vector<std::string> PartsResponseFixtures() {

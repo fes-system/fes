@@ -91,6 +91,9 @@ void AudioTap::Start(Hardware* hardware)
 		newest_seq_ = 0;
 		dropped_ = 0;
 		pcm1_last_ = 0;
+		fifo_attached_ = false;
+		fifo_accum_.clear();
+		fifo_accum_start_ns_ = 0;
 		last_live_ns_ = 0;
 	}
 	running_ = true;
@@ -103,6 +106,9 @@ void AudioTap::Stop()
 	cv_.notify_all();
 	if (thread_.joinable()) thread_.join();
 	UnmapPcm1();
+	fifo_attached_ = false;
+	fifo_accum_.clear();
+	fifo_accum_start_ns_ = 0;
 	hardware_ = nullptr;
 }
 
@@ -264,6 +270,50 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 #endif
 }
 
+bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
+{
+	if (!hardware_) return false;
+	std::int16_t scratch[kSilenceFrames * kChannels];
+	std::size_t got = 0;
+	const bool clear_first = !fifo_attached_;
+	const auto status = hardware_->ReadAudioCaptureFifo(scratch, kSilenceFrames, &got, clear_first);
+	if (status == Hardware::AudioCaptureFifoRead::busy) {
+		return false;
+	}
+	if (status != Hardware::AudioCaptureFifoRead::ok) {
+		fifo_attached_ = false;
+		fifo_accum_.clear();
+		fifo_accum_start_ns_ = 0;
+		return false;
+	}
+	fifo_attached_ = true;
+	const std::uint64_t now = MonoNs();
+	if (got > 0) {
+		last_live_ns_ = now;
+		if (fifo_accum_.empty()) fifo_accum_start_ns_ = now;
+		fifo_accum_.insert(fifo_accum_.end(), scratch, scratch + got * kChannels);
+	} else if (!fifo_accum_.empty()) {
+		last_live_ns_ = now;
+	}
+	const std::size_t accum_frames = fifo_accum_.size() / kChannels;
+	const bool flush_partial = accum_frames > 0 && fifo_accum_start_ns_ != 0 &&
+		now - fifo_accum_start_ns_ >= 20000000ull;
+	if (accum_frames >= kSilenceFrames || flush_partial) {
+		const std::size_t take_frames = accum_frames >= kSilenceFrames ? kSilenceFrames : accum_frames;
+		const std::size_t take_samples = take_frames * kChannels;
+		chunk->source = "fpga_fifo";
+		chunk->frames = static_cast<std::uint32_t>(take_frames);
+		chunk->pcm.assign(reinterpret_cast<const char*>(fifo_accum_.data()),
+			take_samples * sizeof(std::int16_t));
+		chunk->monotonic_ns = now;
+		fifo_accum_.erase(fifo_accum_.begin(),
+			fifo_accum_.begin() + static_cast<std::ptrdiff_t>(take_samples));
+		fifo_accum_start_ns_ = fifo_accum_.empty() ? 0 : now;
+		return true;
+	}
+	return false;
+}
+
 void AudioTap::EmitSilence()
 {
 	CapturedAudioChunk chunk;
@@ -280,6 +330,12 @@ void AudioTap::Run()
 	while (running_) {
 		CapturedAudioChunk live;
 		if (ReadPcm1(&live)) {
+			fifo_accum_.clear();
+			fifo_accum_start_ns_ = 0;
+			Publish(std::move(live));
+			continue;
+		}
+		if (ReadCaptureFifo(&live)) {
 			Publish(std::move(live));
 			continue;
 		}

@@ -61,7 +61,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help='output directory for PNG screenshots and run-summary.json')
     parser.add_argument('--max-seconds', type=float, default=30.0,
                         help='maximum simulated guest seconds before clean stop (default: 30.0)')
-    parser.add_argument('--bios', type=Path, help='optional path to GLABIOS_0.4.2_8X.ROM')
+    parser.add_argument('--bios', type=Path, help='optional explicit legacy comparison BIOS')
     parser.add_argument('--download', action='store_true', help='allow BIOS download if absent locally')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     return parser.parse_args(argv)

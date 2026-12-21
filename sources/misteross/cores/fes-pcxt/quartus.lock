@@ -6,7 +6,6 @@ quartus_sh_sha256 = "71035cc10a244002d1b07bef128c7cd429f34ccd69b417c0a80f47c639d
 
 [yosys]
 # Source pin matches cores/fes-pcxt/toolchain.lock (DeanoC/yosys a4f4f071).
-# sha256 is still the gcc-14 binary of the previous pin 3a5accbd. The first
-# rebuild of a4f4f071 replaces this digest before a PC/XT seal.
+# sha256 identifies the authenticated gcc-14 install of a4f4f071.
 commit = "a4f4f071d05121a0c961dacd49fe7403b56bf8de"
-sha256 = "a17b4c8aeac5373dba86faa67124456834c585924503457387631408f84549f8"
+sha256 = "21dd866dac7301d0e8b2f06abc955dca2be014532366a88510d931981258eb88"

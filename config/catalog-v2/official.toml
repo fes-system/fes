@@ -771,7 +771,7 @@ family_id = "fes.pcxt-dos"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v2"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
 
   [cores.media_profile]
@@ -794,7 +794,7 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
 
   [[cores.presentation.facts]]
   label = "Firmware"
-  value = "Built in: GLaBIOS"
+  value = "Built in: FES XT BIOS"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -1018,7 +1018,7 @@ family_id = "fes.pcxt-dos"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v2"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
 
   [cores.compatibility]
@@ -1044,7 +1044,7 @@ archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
 
   [[cores.presentation.facts]]
   label = "Firmware"
-  value = "Built in: GLaBIOS"
+  value = "Built in: FES XT BIOS"
 
   [[cores.presentation.facts]]
   label = "Memory"

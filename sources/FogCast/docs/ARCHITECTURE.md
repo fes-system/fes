@@ -213,6 +213,11 @@ remain unqualified.
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
+`App.SetPlayerPortController` similarly attaches an optional local
+`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
+selector in **Settings › Controllers** so players can swap or reassign attached
+pads between Player 1..4 (updating physical player LEDs on the backend;
+implementations must never call back into `App`).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
@@ -317,35 +322,48 @@ timer goroutines progress during rendering; they do not change pixel
 calculations or promise a frame deadline. Other Go targets retain their normal
 preemptive behavior.
 
-### On-screen local system shell (Tenfoot)
+### On-screen FesOS Workbench desktop & local shell (Tenfoot)
 
-Tenfoot exposes an optional local command-shell overlay (`ui/tenfoot/console.go`,
-`console_draw.go`) for no-password, no-SSH, no-network diagnostics and repair:
+Tenfoot exposes an Amiga Workbench 2.0-inspired local desktop OS view
+(`ui/tenfoot/desktop_types.go`, `desktop.go`, `desktop_input.go`,
+`desktop_draw.go`, `console.go`, `console_draw.go`) replacing the plain modal
+shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text):
 
-- **Registration & gating:** Platforms register a `LocalShell` callback
-  (`func(ctx context.Context, rw io.ReadWriter) int`) via `App.SetLocalShell`.
-  When unset, no UI entry point is shown. Opening is refused while a game/core
-  session is active (`sessionStopOfferedLocked`).
+- **Registration & gating:** Platforms register `LocalShell` via
+  `App.SetLocalShell` and optional filesystem/command callbacks via
+  `App.SetDesktopServices(DesktopServices)` (`Exec`, `Writable`, `ReadDir`,
+  `ReadFile`, `WriteFile`, `Mkdir`, `Remove`, `CopyFile`, `StatMounts`).
+  When `LocalShell` is unset, no UI entry point is shown. Opening is refused
+  while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**System Shell**,
+  adds the allowlisted `local_shell` launcher action tile (**FesOS Workbench**,
   `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **System shell** row when registered. On DE25-Nano multi-input
-  keyboards, `Ctrl-Alt-T` opens the overlay outside active gameplay.
-- **Input routing:** While `App.ConsoleOpen()` is true, `App.handleCommandLocked`
-  consumes all navigation commands (only `CmdBack` closes and `CmdUp`/`CmdDown`
-  scroll the 200-line scrollback buffer) and `App.typeTextLocked` forwards text
-  directly into the console input buffer. Platform layers (`ProgramMultiInputPlatform`
-  and QEMU `cmd/tenfoot`) bypass `CommandFromKey` while open, forwarding raw
-  VT100 terminal bytes (`FeedConsoleBytes`) and closing on `Escape` (USB) or
-  `Ctrl-]` (USB/UART) so keys like `q` and `Space` never trigger navigation or quit.
-- **Session lifecycle & rendering:** `openConsoleLocked` closes other overlays,
-  allocates a 74×30 VT100-subset `termScreen` and bounded `consoleIO` pipe, and
-  runs the registered `LocalShell` callback on a goroutine under a cancelable
-  context guarded by a monotonic generation counter. Exiting the shell,
-  closing the overlay, or calling `App.Stop` cancels the context and closes
-  `consoleIO` (unblocking reads with `io.EOF`); stale exits cannot clobber a
-  newer session. `drawConsole` renders the screen over the frame using
-  `gfx.Device.DebugText` and a solid block cursor when scrolled to the bottom.
+  also exposes a **FesOS Workbench** row when registered. On DE25-Nano
+  multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active gameplay.
+- **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
+  `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
+  `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
+  zoom, depth (send-to-back), and titlebar drag:
+  - **Shell Terminal:** opens by default running the live `LocalShell` session
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+  - **File Manager:** async directory browser with navigation, `Shell Here`,
+    `New Dir`, `Copy`, `Delete`, and `Unzip` (inline prompt bar).
+  - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
+    files into read-only hex mode, supports keyboard editing and `Ctrl-S` save.
+  - **System & Diagnostics:** tabbed view (`System`, `Storage`, `Network`,
+    `Hardware`, `Boot/SSH`) with `Refresh`, `Sync`, and `Screenshot`.
+  - **Disk Check (`fsck`):** read-only FAT32/ext4 checks and optional FAT32 repair.
+- **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
+  (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
+  route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
+  and drags (`PointerMoveFrom`, `PointerButtonFrom`), and keyboard input
+  (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
+  prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
+  windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+- **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
+  Workbench automatically when no other windows remain open; closing the
+  Workbench cancels the shell goroutine and restores Tenfoot navigation.
 
 ## Normal FPGA game launch
 
@@ -5658,8 +5676,10 @@ transition lock:
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
   `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. Idle or unmapped PCM
-  emits timed silence. `targetclient.Client.OpenAudioStream` backs
+  before publish; core retirement unmaps the tap. When `PCM1` is absent,
+  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
+  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
 - **Multiplexed live A/V stream**: `GET /api/v1/session/av/stream?target=NAME&source=auto|raw|display&format=mkv&fps=N&quality=N`
