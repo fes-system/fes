@@ -3,16 +3,11 @@ package tenfoot
 import (
 	"context"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/png"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -265,214 +260,6 @@ func TestLibraryCellTagsNameEachBlock(t *testing.T) {
 	}
 }
 
-// libraryHomeApp runs a home room that counts on_resume and offers the
-// Library, over a fixture host. paired pairs the client before Start: the
-// health poller reads it without the app lock, so a test must not change it
-// while running. The host serves no paired lease, so the poller reports the
-// kit lease as unavailable.
-func libraryHomeApp(t *testing.T, paired ...bool) *App {
-	t.Helper()
-	h := newRoomHost(t)
-	pack := testRoomPack(t, "lib-home", `
-local resumed = 0
-function on_resume() resumed = resumed + 1 end
-function draw()
-  gfx.clear("#000000")
-  gfx.text("resumed-" .. resumed, 10, 10)
-  destination.set{ kind = "library", label = "Library" }
-end
-`)
-	client := NewClient(h.server.URL, h.server.Client())
-	client.paired = len(paired) > 0 && paired[0]
-	app := newTestApp(client, 1280, 720, 50)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
-	app.SetHomeRooms(true)
-	app.SetHomeRoom("lib-home")
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open && roomTextHas(s, "resumed-0") })
-	return app
-}
-
-func TestBlockedLibraryConfirmDoesNotFailTheResumedHome(t *testing.T) {
-	block := func(app *App) {
-		t.Helper()
-		app.HandleCommand(CmdSelect, time.Now())
-		waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading })
-		blocked := availableGame("sms-datastorm", "Data Storm", "sms")
-		blocked.Launchable = false
-		app.mu.Lock()
-		app.games = []hostclient.Game{blocked}
-		app.grid.SetCount(1)
-		app.grid.Focus = 0
-		app.mu.Unlock()
-		app.HandleCommand(CmdSelect, time.Now())
-		snap := app.Snapshot()
-		if !snap.Detail.Open || snap.Launch.Phase != "error" || snap.Launch.Message == "" {
-			t.Fatalf("blocked confirm: detail=%v launch=%+v", snap.Detail.Open, snap.Launch)
-		}
-	}
-	resumed := func(snap Snapshot) {
-		t.Helper()
-		copy := launchOverlayCopy(snap)
-		if !snap.Room.Open || copy.Visible || snap.Launch.Phase == "error" || snap.Launch.Phase == "host" {
-			t.Fatalf("resumed home showed a launch failure: open=%v phase=%q copy=%+v", snap.Room.Open, snap.Launch.Phase, copy)
-		}
-	}
-
-	t.Run("back", func(t *testing.T) {
-		app := libraryHomeApp(t)
-		block(app)
-		app.HandleCommand(CmdBack, time.Now())
-		if app.Snapshot().Detail.Open {
-			t.Fatal("Details stayed open")
-		}
-		app.HandleCommand(CmdBack, time.Now())
-		resumed(waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open }))
-	})
-
-	t.Run("home key", func(t *testing.T) {
-		app := libraryHomeApp(t, true)
-		block(app)
-		app.mu.Lock()
-		ready := availableGame("pong", "Pong", "pong")
-		app.games = []hostclient.Game{ready}
-		app.grid.SetCount(1)
-		app.grid.Focus = 0
-		app.launch = LaunchSnapshot{}
-		app.detailOpen = false
-		app.mu.Unlock()
-		app.HandleCommand(CmdSelect, time.Now())
-		snap := app.Snapshot()
-		if !snap.Detail.Open || snap.Launch.Message != machineStatusUnknown {
-			t.Fatalf("unknown confirm: detail=%v launch=%+v", snap.Detail.Open, snap.Launch)
-		}
-		app.HandleCommand(CmdHome, time.Now())
-		resumed(waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open && !s.Detail.Open }))
-		if snap := app.Snapshot(); snap.Status == machineStatusUnknown {
-			t.Fatalf("home kept the library refusal: %q", snap.Status)
-		}
-	})
-}
-
-func TestLibraryHomeKeyClosesLibraryOverlaysAndResumesHome(t *testing.T) {
-	app := libraryHomeApp(t)
-	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
-	app.HandleCommand(CmdDetails, time.Now())
-	if !app.Snapshot().Detail.Open {
-		t.Fatal("Library Details did not open")
-	}
-	app.HandleCommand(CmdHome, time.Now())
-	snap := waitFor(t, app, "home resumed", func(s Snapshot) bool { return s.Room.Open && roomTextHas(s, "resumed-1") })
-	if snap.Detail.Open || snap.Filters.Open || snap.ViewPicker {
-		t.Fatalf("Library overlays followed Home: detail=%v filters=%v view=%v", snap.Detail.Open, snap.Filters.Open, snap.ViewPicker)
-	}
-}
-
-func TestLibraryBackResumesHomeOnce(t *testing.T) {
-	app := libraryHomeApp(t)
-	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open })
-	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "home resumed", func(s Snapshot) bool { return s.Room.Open && roomTextHas(s, "resumed-1") })
-	for i := 0; i < 5; i++ {
-		app.Tick(time.Now())
-	}
-	if !roomTextHas(app.Snapshot(), "resumed-1") {
-		t.Fatal("Back resumed Home more than once")
-	}
-}
-
-func TestDetailsClassifyTheChosenEditionAndPairedLease(t *testing.T) {
-	app := libraryHomeApp(t, true)
-	blocked := availableGame("snes-mario-jp", "Super Mario World (JP)", "snes")
-	blocked.Launchable = false
-	app.mu.Lock()
-	app.roomDetail = blocked
-	d := app.detailPlayLocked()
-	app.roomDetail = hostclient.Game{}
-	host := availableGame("fpga-pong", "Pong", "pong")
-	app.kitLeaseHave = true
-	app.kitLease = KitLeaseStatus{State: "held", Owner: "another-shell", Purpose: "playing"}
-	leased := app.gamePlayDestinationLocked(host)
-	app.mu.Unlock()
-	if c := detailReadiness(d); c.Headline != "Browse only" {
-		t.Fatalf("edition Details described the room destination: %+v", c)
-	}
-	if leased.Availability != rooms.AvailUnavailable || !leased.LeaseHeld || libraryDetailHint(InputGamepad, 0, leased) != "B back  Y search  GUIDE settings" {
-		t.Fatalf("paired foreign lease left a title Ready: %+v", leased)
-	}
-}
-
-func TestBlockedRecentOpensItsOwnDetails(t *testing.T) {
-	browse := availableGame("snes-mario", "Super Mario World", "snes")
-	browse.Launchable = false
-	ready := availableGame("recent-pong", "Recent Pong", "pong")
-	busy := availableGame("recent-busy", "Recent Busy", "sms")
-
-	t.Run("catalog block", func(t *testing.T) {
-		app := libraryRenderApp(t, 1280, 720, false)
-		app.homeRecents = []hostclient.Game{browse}
-		app.launchRecentFromHomeLocked(browse.ID)
-		snap := app.Snapshot()
-		c := detailReadiness(snap.DetailPlay)
-		if snap.Grid.Focus != 0 || snap.FocusDetail.Title != "Super Mario World" || !snap.Detail.Open || c.Headline != "Browse only" {
-			t.Fatalf("recent details focus=%d title=%q open=%v readiness=%+v", snap.Grid.Focus, snap.FocusDetail.Title, snap.Detail.Open, c)
-		}
-		if strings.Contains(snap.HeaderHint(), "play") {
-			t.Fatalf("blocked recent offers Play: %q", snap.HeaderHint())
-		}
-	})
-
-	t.Run("empty library", func(t *testing.T) {
-		app := libraryRenderApp(t, 1280, 720, false)
-		app.games = nil
-		app.grid.SetCount(0)
-		app.grid.Focus = -1
-		app.homeRecents = []hostclient.Game{browse}
-		app.launchRecentFromHomeLocked(browse.ID)
-		snap := app.Snapshot()
-		if !snap.Detail.Open || snap.FocusDetail.Title != "Super Mario World" || detailReadiness(snap.DetailPlay).Headline != "Browse only" {
-			t.Fatalf("empty library recent: open=%v title=%q play=%+v", snap.Detail.Open, snap.FocusDetail.Title, snap.DetailPlay)
-		}
-	})
-
-	t.Run("unknown kit status", func(t *testing.T) {
-		app := libraryRenderApp(t, 1280, 720, false)
-		app.client = &Client{paired: true}
-		app.homeRecents = []hostclient.Game{ready}
-		app.launchRecentFromHomeLocked(ready.ID)
-		snap := app.Snapshot()
-		c := detailReadiness(snap.DetailPlay)
-		if snap.Grid.Focus != 0 || snap.FocusDetail.Title != "Recent Pong" || c.Headline != machineStatusUnknown || !strings.Contains(c.Explain, "Wait for the kit") {
-			t.Fatalf("unknown status details focus=%d title=%q readiness=%+v", snap.Grid.Focus, snap.FocusDetail.Title, c)
-		}
-		if strings.Contains(snap.HeaderHint(), "play") || snap.Launch.GameID != ready.ID {
-			t.Fatalf("unknown recent hint %q launch %+v", snap.HeaderHint(), snap.Launch)
-		}
-	})
-
-	t.Run("foreign lease", func(t *testing.T) {
-		app := libraryRenderApp(t, 1280, 720, false)
-		app.healthHave = true
-		app.health.Connection = hostclient.TargetConnection{State: "busy", Owner: "other-shell"}
-		app.homeRecents = []hostclient.Game{busy}
-		app.launchRecentFromHomeLocked(busy.ID)
-		snap := app.Snapshot()
-		c := detailReadiness(snap.DetailPlay)
-		if snap.Grid.Focus != 0 || snap.FocusDetail.Title != "Recent Busy" || c.Headline != rooms.InUseStatus || snap.Launch.GameID != busy.ID {
-			t.Fatalf("lease recent focus=%d title=%q readiness=%+v launch=%+v", snap.Grid.Focus, snap.FocusDetail.Title, c, snap.Launch)
-		}
-		app.HandleCommand(CmdSelect, time.Now())
-		snap = app.Snapshot()
-		if snap.Launch.Phase == "launching" || snap.Launch.GameID != busy.ID || snap.FocusDetail.Title != "Recent Busy" {
-			t.Fatalf("A launched the focused row: %+v title=%q", snap.Launch, snap.FocusDetail.Title)
-		}
-	})
-}
-
 func TestBIOSCancelReturnsToTheRefusedTitle(t *testing.T) {
 	app := libraryRenderApp(t, 1280, 720, false)
 	coleco := app.games[1]
@@ -489,87 +276,6 @@ func TestBIOSCancelReturnsToTheRefusedTitle(t *testing.T) {
 	snap = app.Snapshot()
 	if snap.FirmwarePicker.Open || !snap.Detail.Open || snap.FocusDetail.Title != "Donkey Kong" || snap.Grid.Focus != 0 {
 		t.Fatalf("cancel returned to the focused row: picker=%v detail=%v title=%q focus=%d", snap.FirmwarePicker.Open, snap.Detail.Open, snap.FocusDetail.Title, snap.Grid.Focus)
-	}
-}
-
-func TestRecentDetailFavoriteAndClickStayOnThatTitle(t *testing.T) {
-	var mu sync.Mutex
-	var paths []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		paths = append(paths, r.Method+" "+r.URL.Path)
-		mu.Unlock()
-		if strings.HasPrefix(r.URL.Path, "/api/v1/library/favorites/") {
-			_, _ = io.WriteString(w, `{"id":"snes-mario","favorite":true}`)
-			return
-		}
-		if r.URL.Path == "/api/v1/session/launch" {
-			http.Error(w, `{"error":{"code":"BAD_REQUEST","message":"no"}}`, http.StatusBadRequest)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(server.Close)
-
-	app := libraryRenderApp(t, 1280, 720, false)
-	app.client = NewClient(server.URL, server.Client())
-	app.ctx = context.Background()
-	focused := app.games[0]
-	recent := availableGame("snes-mario", "Super Mario World", "snes")
-	recent.Launchable = false
-	app.homeRecents = []hostclient.Game{recent}
-	app.libraryDetail = recent
-	app.detailOpen = true
-
-	app.HandleCommand(CmdFavorite, time.Now())
-	deadline := time.Now().Add(testwait.Timeout)
-	for {
-		snap := app.Snapshot()
-		app.mu.Lock()
-		busy := app.favoriteBusy
-		app.mu.Unlock()
-		if !busy && snap.FocusDetail.Favorite {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("favorite did not settle: busy=%v detail=%+v status=%q", busy, snap.FocusDetail, snap.Status)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	snap := app.Snapshot()
-	if snap.FocusDetail.Title != "Super Mario World" || snap.Games[0].ID != focused.ID || snap.Games[0].Favorite {
-		t.Fatalf("favorite moved to the focused row: title=%q games=%+v", snap.FocusDetail.Title, snap.Games[0])
-	}
-	app.mu.Lock()
-	recentFav := len(app.homeRecents) == 1 && app.homeRecents[0].Favorite
-	app.mu.Unlock()
-	if !recentFav {
-		t.Fatal("recent favorite flag was not stored")
-	}
-	mu.Lock()
-	got := append([]string(nil), paths...)
-	mu.Unlock()
-	if len(got) != 1 || got[0] != "PUT /api/v1/library/favorites/snes-mario" {
-		t.Fatalf("favorite request = %#v", got)
-	}
-
-	app.mu.Lock()
-	app.activatePointerHitLocked(PointerHit{Kind: PointerDetail}, time.Now())
-	id, phase, title, open := app.launch.GameID, app.launch.Phase, app.focusDetailLocked().Title, app.detailOpen
-	app.mu.Unlock()
-	if id != recent.ID || phase == "launching" || title != "Super Mario World" || !open {
-		t.Fatalf("Details click left the recent: id=%s phase=%s title=%q open=%v", id, phase, title, open)
-	}
-
-	app.mu.Lock()
-	app.launch = LaunchSnapshot{}
-	hit := PointerHit{Kind: PointerCatalog, Index: 0}
-	app.applyPointerFocusLocked(hit)
-	app.activatePointerHitLocked(hit, time.Now())
-	id, open = app.launch.GameID, app.detailOpen
-	app.mu.Unlock()
-	if open || id != focused.ID {
-		t.Fatalf("catalog click stayed on the recent: open=%v id=%s", open, id)
 	}
 }
 
@@ -626,31 +332,6 @@ func TestUnknownKitStatusNamesTheHeadline(t *testing.T) {
 	}
 }
 
-func TestLibraryBackHintFitsAt1024(t *testing.T) {
-	snap := Snapshot{Affinity: InputGamepad, LibraryBackTo: "Home"}
-	hint := snap.HeaderHint()
-	if !strings.Contains(hint, "B back to Home") || 24+8*len(hint) > 1024 {
-		t.Fatalf("hint %q (%d px)", hint, 24+8*len(hint))
-	}
-}
-
-func TestLibraryHeaderListAndDetailsShareOneClassifier(t *testing.T) {
-	app := libraryHomeApp(t, true)
-	app.HandleCommand(CmdSelect, time.Now())
-	snap := waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
-	focus := snap.Games[snap.Grid.Focus]
-	app.mu.Lock()
-	app.kitLeaseHave = true
-	app.kitLease = KitLeaseStatus{Unavailable: true}
-	app.mu.Unlock()
-	snap = app.Snapshot()
-	header := snap.ChromeLine()
-	row := classifyLibraryGame(focus, snap.KitPlay)
-	if !snap.KitPlay.Unknown || row.Availability != snap.DetailPlay.Availability || strings.Contains(header, "Ready") {
-		t.Fatalf("unknown kit: header %q, row %v, details %v", header, row.Availability, snap.DetailPlay.Availability)
-	}
-}
-
 func TestReadyDetailsSaysWhereAPairedLaunchPlays(t *testing.T) {
 	kit := availableGame("pong", "Pong", "pong")
 	paired := kitPlayState{Paired: true}
@@ -660,32 +341,6 @@ func TestReadyDetailsSaysWhereAPairedLaunchPlays(t *testing.T) {
 	// An unpaired launcher does not know where the host will send it.
 	if c := detailReadiness(classifyLibraryGame(kit, kitPlayState{})); c.Headline != "" {
 		t.Fatalf("unpaired title %+v", c)
-	}
-}
-
-// One Back from the Library resumes Home even while the kit's status is
-// unknown; only a second Back at the Home root opens the Home picker.
-func TestOneBackFromTheLibraryNeverOpensTheHomePicker(t *testing.T) {
-	app := libraryHomeApp(t, true)
-	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
-	app.mu.Lock()
-	app.kitLeaseHave = true
-	app.kitLease = KitLeaseStatus{Unavailable: true}
-	app.mu.Unlock()
-	app.HandleCommand(CmdDetails, time.Now())
-	if !app.Snapshot().Detail.Open {
-		t.Fatal("Details did not open while the kit status is unknown")
-	}
-	app.HandleCommand(CmdBack, time.Now()) // closes Details
-	app.HandleCommand(CmdBack, time.Now()) // leaves the Library
-	snap := app.Snapshot()
-	if !snap.Room.Open || snap.RoomPicker.Open {
-		t.Fatalf("Back from the Library: room=%v picker=%v", snap.Room.Open, snap.RoomPicker.Open)
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	if !app.Snapshot().RoomPicker.Open {
-		t.Fatal("Back at the Home root no longer opens the Home picker")
 	}
 }
 

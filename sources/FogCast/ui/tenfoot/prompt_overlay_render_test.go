@@ -63,15 +63,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name: "room picker",
-			slot: "rooms-hint-",
-			draw: drawRoomPicker,
-			set: func(snap *Snapshot) string {
-				snap.RoomPicker = RoomPickerSnapshot{Open: true, Rows: []RoomPickerRow{{ID: "home", Label: "Home"}}}
-				return roomPickerHint(snap.Affinity)
-			},
-		},
-		{
 			name: "settings footer",
 			slot: "set-status-",
 			draw: drawSettings,

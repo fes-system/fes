@@ -71,7 +71,7 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	const guid = "0300cb231f08000001e4000010010000"
 	initial := tenfootPrefs{
 		SafeAreaPct: 0.08, Layout: "shelf", AttractEnabled: boolPtr(false),
-		Home: "rooms", HomeRoom: " arcade ", PinnedRooms: []string{"arcade", " arcade ", "", "computers"},
+		Home: "rooms", HomeRoom: " arcade ",
 		ReducedMotion: true, Surround: boolPtr(false), Theme: "preserved-theme", UpdateChannel: "experimental",
 		Controllers: map[string]inputmap.Profile{guid: {Preset: inputmap.PresetSwapAB}},
 	}
@@ -87,17 +87,12 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	if app.safeAreaPct != 0.08 || app.grid.Mode != LayoutShelf || !app.attractDisabled || app.attractPrefEnabled ||
-		!app.homeRooms || app.homeRoom != "arcade" || !app.reducedMotion || app.surround || strings.Join(app.pinnedRooms, ",") != "arcade,computers" {
-		t.Fatalf("stored settings were not applied: safe=%v layout=%v attract=%v home=%v/%q motion=%v surround=%v pins=%v",
-			app.safeAreaPct, app.grid.Mode, app.attractDisabled, app.homeRooms, app.homeRoom, app.reducedMotion, app.surround, app.pinnedRooms)
+		app.homeRoom != "arcade" || !app.reducedMotion || app.surround {
+		t.Fatalf("stored settings were not applied: safe=%v layout=%v attract=%v home=%q motion=%v surround=%v",
+			app.safeAreaPct, app.grid.Mode, app.attractDisabled, app.homeRoom, app.reducedMotion, app.surround)
 	}
 	if ch := app.UpdateChannel(); ch != "experimental" {
 		t.Fatalf("update channel = %q, want the stored experimental", ch)
-	}
-	app.pinnedRooms = nil
-	app.loadPinnedRoomsLocked()
-	if len(app.pinnedRooms) != 2 {
-		t.Fatalf("home did not read store: %v", app.pinnedRooms)
 	}
 	app.ConfigureAttract(false, true)
 	if app.attractPrefEnabled {
@@ -190,7 +185,6 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 		UpdateChannel:    "nightly",
 		Home:             "rooms",
 		HomeRoom:         "computers",
-		PinnedRooms:      []string{"arcade"},
 		ReducedMotion:    true,
 		Surround:         boolPtr(false),
 		AllCores:         true,
@@ -236,9 +230,9 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 			t.Fatalf("factory reset failed: settingsStatus=%q status=%q gen=%d->%d profiles=%d", app.settingsStatus, app.status, genBefore, app.PadProfileGeneration(), len(app.padProfiles))
 		}
 		if app.safeAreaPct != DefaultSafeAreaPct || app.grid.Mode != LayoutGrid || app.allCores || app.reducedMotion || !app.surround ||
-			len(app.pinnedRooms) != 0 || app.setup.done || len(app.firmwareCardSeen) != 0 || app.themeSpec != "" || app.kitName != "Bench Kit" {
-			t.Fatalf("unexpected post-reset App state: safe=%v layout=%v allCores=%v motion=%v surround=%v pins=%v setup=%+v fw=%v themeSpec=%q kitName=%q",
-				app.safeAreaPct, app.grid.Mode, app.allCores, app.reducedMotion, app.surround, app.pinnedRooms, app.setup, app.firmwareCardSeen, app.themeSpec, app.kitName)
+			app.setup.done || len(app.firmwareCardSeen) != 0 || app.themeSpec != "" || app.kitName != "Bench Kit" {
+			t.Fatalf("unexpected post-reset App state: safe=%v layout=%v allCores=%v motion=%v surround=%v setup=%+v fw=%v themeSpec=%q kitName=%q",
+				app.safeAreaPct, app.grid.Mode, app.allCores, app.reducedMotion, app.surround, app.setup, app.firmwareCardSeen, app.themeSpec, app.kitName)
 		}
 		if _, err := os.Stat(prefsPath); err != nil {
 			t.Fatalf("PreferenceStore reset touched prefsPath: %v", err)

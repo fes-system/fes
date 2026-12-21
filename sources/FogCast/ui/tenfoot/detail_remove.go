@@ -155,7 +155,6 @@ func (a *App) handleDetailRemoveConfirmLocked(cmd Command) bool {
 		}
 		// The completed removal is real even if the user changed selection
 		// while waiting. Refresh without closing an unrelated Details pane.
-		a.ensureHomeRecentsLocked()
 		if sameDetail && deleteFile {
 			a.reloadCatalogWithNoticeLocked("Game deleted from the card.")
 		} else if sameDetail {

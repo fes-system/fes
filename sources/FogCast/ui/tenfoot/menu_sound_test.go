@@ -163,7 +163,6 @@ func TestMenuSoundsPlaybackGatingAndReentrancy(t *testing.T) {
 	app.coreLibrary.Open = false
 	app.firmwarePickerOpen = false
 	app.firmwareCard.Open = false
-	app.roomPickerOpen = false
 	app.searchOpen = false
 	app.console.open = false
 	app.mu.Unlock()

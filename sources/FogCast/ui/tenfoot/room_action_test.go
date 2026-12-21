@@ -23,10 +23,7 @@ func openSettingsActionRoom(t *testing.T, h *roomHost) *App {
 		testRoomPack(t, "utils", settingsActionScript),
 	})
 	app := newRoomApp(t, h, index, true)
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "utils")
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "utils")
 	waitFor(t, app, "settings action", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "utils" && s.Room.Destination.Kind == rooms.KindAction
 	})

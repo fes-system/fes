@@ -50,7 +50,6 @@ type Kind string
 const (
 	KindGame       Kind = "game"
 	KindRoom       Kind = "room"
-	KindLibrary    Kind = "library"
 	KindAction     Kind = "action"
 	KindCore       Kind = "core"
 	KindUnresolved Kind = "unresolved"
@@ -116,13 +115,11 @@ type ConfirmIntent int
 const (
 	ConfirmNone ConfirmIntent = iota
 	ConfirmWait
-	ConfirmOpenLibrary
 	ConfirmChoose
 	ConfirmExplain
 	ConfirmImportFirmware
 	ConfirmLaunch
 	ConfirmEnterRoom
-	ConfirmOpenLibraryBrowse
 	ConfirmLauncherAction
 	ConfirmLaunchCore
 	// ConfirmLaunchKitCartridge prepares a present cartridge as a host entry.
@@ -207,8 +204,6 @@ func (d Destination) Confirm() ConfirmIntent {
 			return ConfirmWait
 		}
 		return ConfirmEnterRoom
-	case KindLibrary:
-		return ConfirmOpenLibraryBrowse
 	case KindAction:
 		return ConfirmLauncherAction
 	case KindCore:
@@ -230,7 +225,7 @@ func (d Destination) Confirm() ConfirmIntent {
 	case AvailChecking:
 		return ConfirmWait
 	case AvailMissing:
-		return ConfirmOpenLibrary
+		return ConfirmExplain
 	case AvailNeedsChoice:
 		return ConfirmChoose
 	case AvailUnavailable:

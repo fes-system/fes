@@ -61,12 +61,11 @@ on Confirm; any other opens Game info, whose Play on list pairs each release
 with the cores that run it. SYSTEMS shows a class rail with counts and a wall
 of machine tiles grouped by maker; Confirm opens that machine's system view.
 FES cores are the norm, so only a machine with a MiSTer port carries a PORT
-badge. Settings is Home's only header route in the default scope; Show all
-cores adds Library and Systems. The kit name sits at the footer's right end.
-At Home's root, Back keeps Home open; the room picker is the fallback when
-Home cannot open. System
+badge. Settings (and Get More with a catalog) are Home's header routes. The
+kit name sits at the footer's right end. At Home's root, Back keeps Home open;
+the built-in Home is the fallback when another Home room cannot open. System
 setup and Sinclair setup remain internal templates opened from a selected
-system/session, excluded from room and startup pickers. The former Lobby, Amiga,
+system/session, never offered as Home. The former Lobby, Amiga,
 Mario, SNES, TMS and Coleco demo rooms and separate C64 wrapper are removed.
 Independently installed room packs remain available through the native menu.
 
