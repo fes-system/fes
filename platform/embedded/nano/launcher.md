@@ -24,7 +24,7 @@ Use the sealed computer and menu exports matching your compiled board maps
 `FES/UI.JSON` and exact package/ROM/tape inputs). From the repository root:
 
 ```sh
-GOWORK=off go -C platform/embedded/tamago run ./cmd/stage-installer \
+GOWORK=off go -C platform/embedded/fesos run ./cmd/stage-installer \
   --export /absolute/computer-export --id zx81 --id zx80 \
   --menu-export /absolute/menu-export --output /absolute/new-launcher-staging
 ```
@@ -81,13 +81,13 @@ For reads during play, also select `--c64-network-scope` in the SDK and
 fitted C64 package and an advancing CPU fetch counter. A host can then observe
 idle MENU, active `fes.c64` and returned MENU under the same boot ID with
 successive lease generations. The original CBL recovery card runs the
-local-only C64 launcher. [Native Ethernet qualification](../tamago/network/README.md#de25-nano-target-discovery)
+local-only C64 launcher. [Native Ethernet qualification](../fesos/network/README.md#de25-nano-target-discovery)
 
 ## 2. Build the matched native boot chain
 
 Build all linked artifacts from the same checked contracts:
 
-1. **Native SDK (`../tamago/run.py fpgaload --board de25-nano`):** pass the
+1. **Native SDK (`../fesos/run.py fpgaload --board de25-nano`):** pass the
    sealed computer project and firmware ROM, `--menu-project`,
    `--computer-control --computer-reload --computer-storage-return`,
    `--selected-programs --tenfoot-serial`, `--shared-usb-input boot-keyboard`,
@@ -247,7 +247,7 @@ renderer + modeled USB keyboard across launch/return/layout/Park, and fresh
 remount readback):
 
 ```sh
-GOWORK=off go -C platform/embedded/tamago test -race -count=1 -timeout=120s \
+GOWORK=off go -C platform/embedded/fesos test -race -count=1 -timeout=120s \
   ./nativefabric -run 'TestProgramLauncher|TestProgramStartup|TestProgramPreferences'
 ```
 

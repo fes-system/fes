@@ -370,8 +370,14 @@ module pcp5_system_exec (
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
+            // A block hides a head nobody owns. An x87 head keeps its bytes
+            // on the clock it claims them, and on the clock it announces a
+            // store: that store is requested on the next clock, and claims
+            // the head if it is not committed there.
             if (front_block || fetch_invalidate) begin
-                if (!front_claimed || flat_finish) head_valid <= 0;
+                if ((!front_claimed && !flat_start && !(flat_announce && mem_announce_write && fp_owner)) ||
+                    flat_finish)
+                    head_valid <= 0;
             end else if (flat_finish) begin
                 // The byte extent and x87 interpretation are one snapshot.
                 if (flat_pair) begin

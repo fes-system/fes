@@ -5,6 +5,20 @@ takes the event's main SHA after the full-tier plan and FPGA producer checks
 pass. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
+## From the distribution repository
+
+[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) moves the pins,
+catalog spec and this qualification job to `fes-system/fes-distribution`.
+Its nightly runs fes's own scripts in a clean fes checkout at the fes commit
+it pins (`config/fes.toml`), with `FES_DISTRIBUTION` naming its own checkout:
+`scripts/cores.py` then reads `config/cores.toml` and `nightly_catalog.py`
+the catalog spec from there. fes's nightly keeps running fes's regression
+and the PC/XT COM simulation; `scripts.nightly_simulations --fes-run` takes
+the fpga-simulation rows from fes's nightly at the pinned commit and the
+native-simulation rows from the distribution run. The receipt's `run_url`
+is the distribution run and `fes_run_url` the fes run; the kit worker checks
+that the distribution commit pins the main it tests.
+
 ## Native family builds
 
 Pinned native family repositories ([ADR 0013](adr/0013-native-cores-in-family-repositories.md),
@@ -257,6 +271,16 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
   --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
 ```
 
+`stage` does not start from the live index: the feed it writes holds only
+qualified cells and the kept kit software and OS image histories. Some live
+nightly entries were published by hand after a kit trial, before the store
+had a qualified cell for them (as of 2026-12-21: `mister.snes`,
+`mister.neogeo` and `mister.nes`'s current package on the DE25). Do not
+upload a staged feed while the live index lists a core, kit software bundle
+or OS image that the staged feed lacks or lists at an older object. Compare
+the two indexes first. Until those cells qualify, publish by hand on top of
+the live index.
+
 Kit software reaches nightly from the HIL baseline. The auto-promoter
 promotes a kit software bundle only after it passes kit smoke on the kits,
 and `kit-software` keeps a copy of the promoted bundle (promotion builds are
@@ -278,7 +302,7 @@ entries carry no `base_contract` yet.
 OS images reach nightly only after a kit test of that exact image
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
 image's descriptor with `fes-catalog-publish os-image` (`--linux-release`
-for an appliance release directory, `--tamago-fit` for a dual-boot FIT),
+for an appliance release directory, `--fesos-fit` for a dual-boot FIT),
 then keep the image with the passing kit test record:
 
 ```sh

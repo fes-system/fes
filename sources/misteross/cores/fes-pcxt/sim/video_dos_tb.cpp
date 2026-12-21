@@ -167,7 +167,10 @@ int main(int argc, char** argv) {
         const bool done = d.bus_done, wr = d.bus_write;
         const unsigned addr = d.bus_address, data = d.bus_data, kind = d.bus_kind;
         const bool consumed = d.instruction_consumed;
-        const unsigned ip = d.instruction_address, flags = d.post_flags;
+        const unsigned ip = d.instruction_address;
+#ifndef PCXT_FES_BIOS_POST
+        const unsigned flags = d.post_flags;
+#endif
         const bool dma = d.dma2_done, irq = d.fdc_irq;
 
         d.clk = 1;
@@ -194,6 +197,15 @@ int main(int argc, char** argv) {
         last_irq = irq;
 
         if (consumed) {
+#ifdef PCXT_FES_BIOS_POST
+            if (ip == PCXT_FES_BIOS_POST_ERROR || ip == PCXT_FES_BIOS_ERROR)
+                require(false, "FES XT BIOS reported POST/boot error", cycles);
+            if (ip == PCXT_FES_BIOS_POST && !post) {
+                post = true;
+                post_cycle = cycles;
+            }
+            if (ip == PCXT_FES_BIOS_BOOT && !boot) {
+#else
             if (ip == 0xfe47a) require(false, "BIOS reported POST error", cycles);
             if (ip == 0xfe49a && !post) {
                 require(flags == 0, "BIOS POST flags", cycles);
@@ -201,6 +213,7 @@ int main(int argc, char** argv) {
                 post_cycle = cycles;
             }
             if (ip == 0xfe6f2 && !boot) {
+#endif
                 boot = true;
                 boot_cycle = cycles;
                 require(word(0x41a) == word(0x41c), "BIOS keyboard buffer not empty after self-test", cycles);
@@ -209,7 +222,11 @@ int main(int argc, char** argv) {
                 const unsigned expected_eq = video_card == 0 ? 0x20u : 0x30u;
                 require((word(0x410) & 0x30u) == expected_eq, "BDA equipment video bits mismatch", cycles);
                 const auto post_text = read_screen(false);
+                #ifdef PCXT_FES_BIOS_POST
+                require(post_text.find("FES XT BIOS 1.00") != std::string::npos &&
+#else
                 require(post_text.find("GLaBIOS") != std::string::npos &&
+#endif
                         post_text.find("640") != std::string::npos, "BIOS POST text missing", cycles);
                 require(post_text.find("POST Error") == std::string::npos, "BIOS POST error text", cycles);
             }
@@ -344,7 +361,7 @@ int main(int argc, char** argv) {
             << ",\"post_cycle\":" << post_cycle << ",\"boot_cycle\":" << boot_cycle
             << ",\"sector_cycle\":" << sector_cycle << ",\"cycles\":" << cycles
             << ",\"vram_writes\":" << vram_writes << "}\n";
-        std::cout << "PASS MDA DOS: GLaBIOS POST + FreeDOS + MDATEST.COM at " << cycles << " clocks\n";
+        std::cout << "PASS MDA DOS: BIOS POST + FreeDOS + MDATEST.COM at " << cycles << " clocks\n";
         return 0;
     }
 
@@ -370,7 +387,7 @@ int main(int argc, char** argv) {
             << ",\"post_cycle\":" << post_cycle << ",\"boot_cycle\":" << boot_cycle
             << ",\"sector_cycle\":" << sector_cycle << ",\"cycles\":" << cycles
             << ",\"vram_writes\":" << vram_writes << "}\n";
-        std::cout << "PASS HGC DOS: GLaBIOS POST + FreeDOS + HGCTEST.COM (3BAh vsync, Page 0/1, text restore) at "
+        std::cout << "PASS HGC DOS: BIOS POST + FreeDOS + HGCTEST.COM (3BAh vsync, Page 0/1, text restore) at "
                   << cycles << " clocks\n";
         return 0;
     }

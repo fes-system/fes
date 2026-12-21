@@ -322,7 +322,7 @@ read-only network frame capture and streaming endpoints:
    - `GET /api/v1/session/stream?target=<name>&source=...&format=...&fps=...&quality=...`
    - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
      (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
-4. **Bare-Metal FesOS DE25 (`platform/embedded/tamago/`)**:
+4. **Bare-Metal FesOS DE25 (`platform/embedded/fesos/`)**:
    - Mirrors the same wire contract on `agentapi`: Bearer-authenticated,
      no-kit-lease, non-`ReadOnly`-gated `GET /v1/display/frame` and
      `GET /v1/display/stream` (max 4 concurrent streams, per-frame
@@ -342,7 +342,11 @@ read-only network frame capture and streaming endpoints:
      `s16le` chunk from a bounded non-blocking tap (`AudioTap`: 50-chunk /
      1 s ring, drop-oldest, producer never waits). Live samples come from
      the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
-     when that ring is mapped; otherwise the tap emits timed 20 ms silence
+     when that ring is mapped; otherwise, when the DE25 persistent HDMI+PR
+     shell exposes the `0x4143` stereo audio capture FIFO
+     (`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source=fpga_fifo`),
+     `AudioTap` drains LRCLK-paced stereo samples non-blockingly (clearing
+     stale samples on attach); otherwise the tap emits timed 20 ms silence
      so a host can keep A/V clocks moving. PCM1 blocks are accepted only
      after publication fences and a matching payload CRC. Core stop or
      replace unmaps the tap before the HPS window is revoked. Slow or

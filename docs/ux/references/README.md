@@ -33,6 +33,11 @@ GAMES lists one entry per game across systems. The info line carries the
 readiness word and one chip per system the game has a release for. X jumps
 the shelf to the next letter.
 
+![Home, GAMES Search: the search field, results and the on-screen keys](home/search-1280x720.png)
+
+Search sits at the top of the GAMES rail. A keyboard types straight in; on a
+pad the on-screen keys type, B deletes and DONE puts the keys away.
+
 ![Game info: Play on lists each release with the cores that run it](home/gameinfo-1280x720.png)
 
 ![Home, SYSTEMS: class rail with counts and the machine wall by maker](home/systems-1280x720.png)
@@ -42,7 +47,7 @@ the shelf to the next letter.
 ![System view menu: About, Firmware and the other setup items under Y](home/system-view-menu-1280x720.png)
 
 The same screens at 1024×600: [GAMES](home/games-1024x600.png),
-[Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
+[Search](home/search-1024x600.png), [Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
 [system view](home/system-view-1024x600.png) and
 [its menu](home/system-view-menu-1024x600.png).
 
@@ -60,7 +65,7 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
 
 | Reference | Test output |
 | --- | --- |
-| `home/games-*.png`, `home/gameinfo-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png` |
+| `home/games-*.png`, `home/gameinfo-*.png`, `home/search-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png`, `home-new-search-*.png` |
 | `home/systems-*.png` | `home-new-systems-*.png` |
 | `home/system-view-*.png`, `home/system-view-menu-*.png` | `home-system-view-*.png`, `home-system-view-menu-*.png` |
 

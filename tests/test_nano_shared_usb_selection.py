@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from entry_payload_fixture import bind_payload
 ROOT=Path(__file__).resolve().parents[1]
-DATA=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+DATA=ROOT/'platform/embedded/fesos/nativefabric/testdata'
 sys.path.insert(0,str(ROOT/'platform/embedded/firmware'))
 try:
     import nano_firmware_mmu  # noqa: F401 -- cold_profile.header imports it by module name
@@ -69,7 +69,7 @@ class SharedUSBBootProducerTests(unittest.TestCase):
         receipt=dict(status='built',target='de25-nano',entry_image_address=0x96080000,
             ram_start=0x84000000,ram_end=0x94000000,uart_base=0x10c02100,native_program='fpgaload',
             firmware_profile_sha256=cold.sha(ROOT/'platform/embedded/nano/sd-profile.json'),sources={},
-            native_build_sources={'platform/embedded/tamago/build.py':cold.sha(ROOT/'platform/embedded/tamago/build.py')},
+            native_build_sources={'platform/embedded/fesos/build.py':cold.sha(ROOT/'platform/embedded/fesos/build.py')},
             usb_control=True,usb_shared=True,usb_input=protocol,**SHARED_FLAGS)
         receipt.update(change)
         bind_payload(directory,receipt)

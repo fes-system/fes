@@ -73,17 +73,17 @@ not listed there.
 | --- | --- | --- | --- |
 | `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
 | `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
-| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `held-back` |
+| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `v2` |
 | `mister.gba` | `fes-system/GBA_MiSTer` | `fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b` | `v2` |
 | `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
-`[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
-threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+[config/mister-port-producer.toml](../config/mister-port-producer.toml)
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
 when that package is installed
 ([core package library](../sources/FogCast/docs/core-package-library.md));
 PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
-only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
+and MAME set zips only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
 FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
@@ -191,7 +191,7 @@ Install the published `.fcore` from the catalog (Tenfoot catalog, or
 or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
-BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` plus the owner's
+BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
 BIOS files. Stop returns to MENU.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,

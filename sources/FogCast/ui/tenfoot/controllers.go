@@ -58,6 +58,7 @@ const (
 	controllersFocusLearn
 	controllersFocusReset
 	controllersFocusSettingsChord
+	controllersFocusPlayerPort
 	controllersFocusCount
 )
 
@@ -119,6 +120,10 @@ type controllersState struct {
 		open  bool
 		index int
 	}
+	portPicker struct {
+		open  bool
+		index int
+	}
 	learn  padLearn
 	status string
 	// fromRoom is the page opened from a room's controllers action: leaving
@@ -153,6 +158,36 @@ type ControllerTarget struct {
 	Now bool
 }
 
+// ControllerPortOption is one selectable player port (P1..P4) in Settings › Controllers.
+type ControllerPortOption struct {
+	Player   int
+	Holder   string
+	Now      bool
+	Occupied bool
+}
+
+// PlayerPortController reassigns or swaps a connected pad's player port (1..4)
+// on the local input backend (including updating physical player LEDs).
+// Implementations must not call back into App.
+type PlayerPortController interface {
+	SetPlayerPort(padID int, player int) error
+}
+
+// SetPlayerPortController attaches an optional player-port reassignment backend
+// before Start.
+func (a *App) SetPlayerPortController(ports PlayerPortController) error {
+	if a == nil || ports == nil {
+		return fmt.Errorf("tenfoot player port controller is nil")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancel != nil {
+		return fmt.Errorf("tenfoot player port controller must be set before Start")
+	}
+	a.padPorts = ports
+	return nil
+}
+
 // ControllersSnapshot is the Controllers page as the renderer draws it.
 type ControllersSnapshot struct {
 	Open     bool
@@ -160,6 +195,7 @@ type ControllersSnapshot struct {
 	Tab      int
 	Family   gfx.PromptFamily
 	Identity string
+	Player   int
 	Tested   bool
 	Rows     []ControllerRow
 	SwapAB   bool
@@ -167,6 +203,8 @@ type ControllersSnapshot struct {
 	Mapped bool
 	// CanLearn reports whether this pad supports step-by-step raw mapping.
 	CanLearn bool
+	// CanAssignPort reports whether this platform supports player port reassignment.
+	CanAssignPort bool
 	// SettingsCombo reports whether Select + Start opens Settings in menus.
 	SettingsCombo bool
 	Focus         int
@@ -176,6 +214,11 @@ type ControllersSnapshot struct {
 		Open    bool
 		Index   int
 		Targets []ControllerTarget
+	}
+	PortPicker struct {
+		Open    bool
+		Index   int
+		Options []ControllerPortOption
 	}
 }
 
@@ -350,10 +393,14 @@ func (a *App) closeControllersLocked() {
 func (a *App) showControllerPadLocked(id int) {
 	a.controllers.pad = id
 	a.controllers.picker.open = false
+	a.controllers.portPicker.open = false
 	a.controllers.learn = padLearn{}
 	a.controllers.status = ""
 	if a.controllers.focus == controllersFocusLearn && a.pads[id].NoLearn {
 		a.controllers.focus = controllersFocusSwap
+	}
+	if a.controllers.focus == controllersFocusPlayerPort && a.padPorts == nil {
+		a.controllers.focus = controllersFocusSettingsChord
 	}
 }
 

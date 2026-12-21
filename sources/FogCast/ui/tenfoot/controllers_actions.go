@@ -3,11 +3,14 @@ package tenfoot
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
+
+const controllerPlayerPortCount = 4
 
 // controllersNav is where each direction moves focus on the page: up,
 // down, left, right. A slot that maps to itself stays put.
@@ -23,7 +26,8 @@ var controllersNav = [controllersFocusCount][4]int{
 	controllersFocusSwap:          {1, controllersFocusSwap, controllersFocusSwap, controllersFocusLearn},
 	controllersFocusLearn:         {1, controllersFocusLearn, controllersFocusSwap, controllersFocusReset},
 	controllersFocusReset:         {7, controllersFocusReset, controllersFocusLearn, controllersFocusSettingsChord},
-	controllersFocusSettingsChord: {7, controllersFocusSettingsChord, controllersFocusReset, controllersFocusSettingsChord},
+	controllersFocusSettingsChord: {7, controllersFocusSettingsChord, controllersFocusReset, controllersFocusPlayerPort},
+	controllersFocusPlayerPort:    {7, controllersFocusPlayerPort, controllersFocusSettingsChord, controllersFocusPlayerPort},
 }
 
 func (a *App) handleControllersLocked(cmd Command) {
@@ -38,6 +42,10 @@ func (a *App) handleControllersLocked(cmd Command) {
 	}
 	if c.picker.open {
 		a.handleControllerPickerLocked(cmd)
+		return
+	}
+	if c.portPicker.open {
+		a.handleControllerPortPickerLocked(cmd)
 		return
 	}
 	dir := -1
@@ -88,6 +96,18 @@ func (a *App) handleControllersLocked(cmd Command) {
 			if status, ok := a.togglePadSettingsComboLocked(c.pad); ok {
 				c.status = status
 			}
+		case controllersFocusPlayerPort:
+			if a.padPorts != nil {
+				idx := a.pads[c.pad].Player - 1
+				if idx < 0 {
+					idx = 0
+				} else if idx >= controllerPlayerPortCount {
+					idx = controllerPlayerPortCount - 1
+				}
+				c.portPicker.open = true
+				c.portPicker.index = idx
+				c.status = ""
+			}
 		default:
 			c.picker.open = true
 			c.picker.index = 0
@@ -110,6 +130,9 @@ func (a *App) handleControllersLocked(cmd Command) {
 				next = controllersFocusSwap
 			}
 		}
+		if next == controllersFocusPlayerPort && a.padPorts == nil {
+			next = c.focus
+		}
 		c.focus = next
 		c.status = ""
 	}
@@ -131,6 +154,81 @@ func (a *App) handleControllerPickerLocked(cmd Command) {
 		a.setPadTargetLocked(source, padTargets[c.picker.index].code)
 	case CmdUp, CmdDown, CmdLeft, CmdRight:
 		c.picker.index = controllerPickerStep(c.picker.index, cmd)
+	}
+}
+
+func (a *App) handleControllerPortPickerLocked(cmd Command) {
+	c := &a.controllers
+	switch cmd {
+	case CmdBack:
+		c.portPicker.open = false
+	case CmdSettings:
+		a.closeSettingsLocked()
+	case CmdUp, CmdLeft:
+		if c.portPicker.index > 0 {
+			c.portPicker.index--
+		}
+	case CmdDown, CmdRight:
+		if c.portPicker.index < controllerPlayerPortCount-1 {
+			c.portPicker.index++
+		}
+	case CmdSelect:
+		c.portPicker.open = false
+		a.assignPadPlayerLocked(c.pad, c.portPicker.index+1)
+	}
+}
+
+func padDisplayName(info PadInfo) string {
+	if name := strings.TrimSpace(info.Name); name != "" {
+		return name
+	}
+	return "Controller"
+}
+
+func (a *App) assignPadPlayerLocked(id int, target int) {
+	c := &a.controllers
+	if a.padPorts == nil {
+		return
+	}
+	info, ok := a.pads[id]
+	if !ok {
+		return
+	}
+	label := padDisplayName(info)
+	if info.Player == target {
+		c.status = fmt.Sprintf("%s is already Player %d.", label, target)
+		return
+	}
+	if err := a.padPorts.SetPlayerPort(id, target); err != nil {
+		c.status = fmt.Sprintf("Not changed: %v", err)
+		return
+	}
+	oldPlayer := info.Player
+	var otherID int
+	var otherInfo PadInfo
+	otherFound := false
+	for oid, oinfo := range a.pads {
+		if oid != id && oinfo.Player == target {
+			otherID = oid
+			otherInfo = oinfo
+			otherFound = true
+			break
+		}
+	}
+	info.Player = target
+	a.pads[id] = info
+	if otherFound {
+		otherInfo.Player = oldPlayer
+		a.pads[otherID] = otherInfo
+	}
+	a.padStateGen++
+	switch {
+	case otherFound && oldPlayer > 0:
+		c.status = fmt.Sprintf("%s is now Player %d (swapped with %s on Player %d).", label, target, padDisplayName(otherInfo), oldPlayer)
+	case otherFound:
+		c.status = fmt.Sprintf("%s is now Player %d (%s moved to menus only).", label, target, padDisplayName(otherInfo))
+	default:
+		c.status = fmt.Sprintf("%s is now Player %d.", label, target)
 	}
 }
 

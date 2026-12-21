@@ -12,13 +12,16 @@
 # two block RAMs' second clocks. The fork runs both ports of those RAMs on
 # one clock (rtl/bram.vhd dpram_difclk), so neither clock exists here.
 
-# The SDRAM controller's reset: the PLL lock enters clk_mem through init_sync,
-# whose first register is the synchroniser's (the fork's rtl/sdram.sv). The
-# backslashes keep Tcl from reading [0] as a command; the name pattern gets
-# the bus index as written.
+# The SDRAM controller's reset: init is !locked, and the shell's locked_sync
+# already registers the PLL lock in outclk_0, which is clk_mem, the
+# controller's clock. Its asynchronous drop on lock loss is the shell's own
+# cut (the locked_sync clears). So the path into the fork's init_sync is a
+# same-clock path and is timed, not cut: a cut there is Design Assistant's
+# CDC-50101 (intra-clock false path synchroniser). The backslashes keep Tcl
+# from reading [0] as a command; the name pattern gets the bus index as
+# written.
 set snes_init_sync [get_registers -nowarn "${base}|emu|sdram|init_sync\[0\]"]
 if {[get_collection_size $snes_init_sync] != 1} {error "mister.snes SDRAM init synchroniser changed"}
-set_false_path -to $snes_init_sync
 
 # The PAL switch: the CLK_50M block samples PAL (clk_sys) into pald, then
 # pald2, before it drives pll_cfg; pald is the synchroniser's first register,

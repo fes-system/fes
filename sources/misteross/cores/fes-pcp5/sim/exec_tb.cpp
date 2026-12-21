@@ -533,6 +533,60 @@ static void check_store_fault() {
     check(m.word(0x880)==1 && m.rtl.pc==m.cursor-2,"failed to restart FISTP");
 }
 
+static void check_straddling_store_promise() {
+    Machine m;
+    m.fault_addr=0xa00;
+    m.mov(3,0x900);
+    m.bytes({0xd9,0xe8});             // FLD1
+    const uint32_t store_pc=m.cursor;
+    m.bytes({0xd9,0x9b}); m.imm(0x100); // FSTP dword [EBX+100h]
+    m.bytes({0x0f,0x0b});
+    std::array<bool,3> early_hits={};
+    unsigned partial_cycles=0;
+    for (int i=0; i<200 && !(m.rtl.stopped && !m.rtl.fp_busy); ++i) {
+        m.rtl.clk=0;
+        m.rtl.eval();
+        const uint32_t pc=m.rtl.pc;
+        const bool incomplete=pc==store_pc && partial_cycles<5;
+        for (unsigned w=0; w<4; ++w) m.rtl.insn_bytes[w]=m.word(pc+4*w);
+        if (incomplete) {
+            m.rtl.insn_bytes[0]&=0xffffu;
+            for (unsigned w=1; w<4; ++w) m.rtl.insn_bytes[w]=0;
+            m.rtl.insn_count=2;
+            ++partial_cycles;
+        } else {
+            m.rtl.insn_count=16;
+        }
+        m.rtl.mem_early_enable=1;
+        m.rtl.mem_store_room=1;
+        m.rtl.mem_store_busy=0;
+        m.rtl.mem_early_hit=early_hits[2];
+        m.rtl.mem_ready=m.rtl.mem_late_ready=1;
+        m.rtl.eval();
+        const uint32_t addr=m.rtl.mem_addr;
+        m.rtl.mem_fault=addr==m.fault_addr;
+        m.rtl.mem_rdata=m.rtl.mem_late_rdata=addr<=m.mem.size()-4 ? m.word(addr) : 0;
+        m.rtl.eval();
+        check(!(incomplete && m.rtl.mem_early && m.rtl.mem_early_write),
+              "incomplete x87 store sent an early store promise");
+        check(!m.rtl.mem_commit,"straddling x87 store committed on a provisional or faulting address");
+        if (m.rtl.mem_valid && m.rtl.mem_ready && !m.rtl.mem_fault && m.rtl.mem_write) {
+            for (unsigned b=0; b<4; ++b)
+                if (m.rtl.mem_be&(1u<<b)) m.mem.at(addr+b)=m.rtl.mem_wdata>>(8*b);
+        }
+        early_hits={m.rtl.mem_early && m.rtl.mem_early_write && m.rtl.mem_early_addr!=m.fault_addr,
+                    early_hits[0], early_hits[1]};
+        m.rtl.clk=1;
+        m.rtl.eval();
+        m.rtl.clk=0;
+        m.rtl.eval();
+    }
+    check(partial_cycles==5 && m.rtl.stopped && m.rtl.stop_reason==2 && m.rtl.pc==store_pc,
+          "straddling x87 store did not stop with a fault at its PC");
+    check(m.word(0x900)==0 && m.word(0xa00)==0 && m.rtl.fp_st0_valid && (m.rtl.fp_status & 0x3800)==0x3800,
+          "straddling faulting x87 store modified memory or popped stack");
+}
+
 static void check_real_store_admission() {
     enum Case { MaskedOverflow, UnmaskedOverflow, InvalidSNaN, InvalidEmpty };
     for (bool wide : {false,true}) for (Case test : {MaskedOverflow,UnmaskedOverflow,InvalidSNaN,InvalidEmpty}) {
@@ -609,6 +663,7 @@ int main(int argc, char** argv) {
         check_bounded_prepare();
         for (unsigned pc : {0,2,3}) check_fp(pc);
         check_store_fault();
+        check_straddling_store_promise();
         check_real_store_admission();
         check_rounding();
         check_integer_load_magnitude();

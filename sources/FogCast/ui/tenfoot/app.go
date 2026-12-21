@@ -588,6 +588,7 @@ type App struct {
 
 	localCores         rooms.LocalCores
 	localShell         LocalShell
+	desktopSvc         DesktopServices
 	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
@@ -676,6 +677,8 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
+	padPorts PlayerPortController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string

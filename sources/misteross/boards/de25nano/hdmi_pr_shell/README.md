@@ -6,7 +6,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
 ## Architecture & Boundary
 - **Static base (`pr_base_b2`)**: Keeps HPS, 128-bit `fes_scanout` (720p60 continuous
   scanout + audio I2S), `fes_pr_control` (`0x10700`), `fes_pr_bridge` computer mailbox
-  (`0x10300`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
+  (`0x10300`, expanded to 64 B with generic audio capture FIFO at `0x10328`/`0x1032c`, magic `0x4143`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
   and freeze-safe `clk_sys` `fes_hdmi_pr_audio_mux` resident across partial reconfiguration.
   `fes_de25_scanout_board` drives HDMI directly; the PR slot boundary is strictly single-clock
   (`100 MHz` `clk`) with no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.

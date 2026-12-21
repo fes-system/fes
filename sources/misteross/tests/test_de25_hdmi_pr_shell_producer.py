@@ -103,6 +103,7 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
             'cores/fes-common/rtl/fes_audio_i2s.v': 'd' * 64,
             'cores/fes-common/rtl/fes_menu_audio_fifo.v': 'e' * 64,
+            'cores/fes-common/rtl/fes_audio_capture_fifo.v': '1' * 64,
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
@@ -141,6 +142,7 @@ class ProducerUnitTests(unittest.TestCase):
                      'cores/fes-common/rtl/fes_audio_output.v',
                      'cores/fes-common/rtl/fes_audio_i2s.v',
                      'cores/fes-common/rtl/fes_menu_audio_fifo.v',
+                     'cores/fes-common/rtl/fes_audio_capture_fifo.v',
                      producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
             with self.subTest(static_input=path):
                 self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
@@ -582,7 +584,10 @@ class ProducerUnitTests(unittest.TestCase):
             with self.subTest(file=Path(name).name):
                 extra = []
                 if name == 'fes_de25_pr_core_bridge.v':
-                    extra = [str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v')]
+                    extra = [
+                        str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v'),
+                        str(MISTEROSS / 'cores/fes-common/rtl/fes_audio_capture_fifo.v'),
+                    ]
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
                      str((rtl_dir / name).resolve()), *extra],
@@ -1421,6 +1426,56 @@ int main(int argc, char** argv) {
     if ((ma_clr & 0xfffU) != 0U || (ma_clr & (1U << 12)) == 0U || t->menu_audio_active)
         fail("menu_audio clear did not empty/silence FIFO", cyc);
 
+    // 6. Generic audio capture FIFO CSR check at computer offsets 0x28/0x2c (magic 0x4143).
+    // Step 5 pulsed menu_audio_pop 4 times; clearing 0x28 discards them before idle check.
+    uint32_t ac_pre = comp_read(0x28);
+    if ((ac_pre >> 16) != 0x4143U || (ac_pre & 0xfffU) != 4U)
+        fail("audio_capture did not record step-5 menu_audio_pop ticks", cyc);
+    comp_write(0x28, 1U);
+    uint32_t ac_idle = comp_read(0x28);
+    if ((ac_idle >> 16) != 0x4143U || (ac_idle & 0xfffU) != 0U || (ac_idle & (1U << 12)) == 0U)
+        fail("audio_capture idle CSR mismatch", cyc);
+    if (comp_read(0x2c) != 0U)
+        fail("audio_capture empty pop did not return 0", cyc);
+    t->audio_cap_left = 0x1234U;
+    t->audio_cap_right = 0xabcdU;
+    t->menu_audio_pop = 1;
+    step();
+    t->audio_cap_left = 0x5555U;
+    t->audio_cap_right = 0xaaaaU;
+    step();
+    t->menu_audio_pop = 0;
+    uint32_t ac_lvl = comp_read(0x28);
+    if ((ac_lvl & 0xfffU) != 2U || (ac_lvl & (1U << 12)) != 0U)
+        fail("audio_capture push did not raise level to 2", cyc);
+    if (comp_read(0x2c) != 0x1234abcdU)
+        fail("audio_capture first pop mismatch", cyc);
+    if (comp_read(0x2c) != 0x5555aaaaU)
+        fail("audio_capture second pop mismatch", cyc);
+    if ((comp_read(0x28) & 0xfffU) != 0U || comp_read(0x2c) != 0U)
+        fail("audio_capture did not drain to empty", cyc);
+    t->audio_cap_left = 0x0102U;
+    t->audio_cap_right = 0x0304U;
+    t->menu_audio_pop = 1;
+    step();
+    t->menu_audio_pop = 0;
+    comp_write(0x28, 1U);
+    uint32_t ac_clr = comp_read(0x28);
+    if ((ac_clr & 0xfffU) != 0U || (ac_clr & (1U << 12)) == 0U || (ac_clr & (1U << 14)) != 0U)
+        fail("audio_capture clear did not empty FIFO", cyc);
+    // Unfreeze (pr_frozen 1->0) also auto-clears capture FIFO.
+    t->pr_frozen = 1;
+    step(); step();
+    t->menu_audio_pop = 1;
+    step();
+    t->menu_audio_pop = 0;
+    if ((comp_read(0x28) & 0xfffU) != 1U)
+        fail("audio_capture push before unfreeze failed", cyc);
+    t->pr_frozen = 0;
+    step(); step();
+    if ((comp_read(0x28) & 0xfffU) != 0U)
+        fail("audio_capture did not auto-clear on unfreeze", cyc);
+
     std::printf("PASS\n");
     delete t;
     return 0;
@@ -1437,6 +1492,7 @@ int main(int argc, char** argv) {
                     '--Mdir', str(work / 'obj'),
                     str(bridge_v),
                     str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_audio_capture_fifo.v'),
                     str(tb_path),
                 ],
                 check=True, capture_output=True, text=True,
@@ -3858,7 +3914,7 @@ int main(int argc, char** argv) {
         for rel in (
             'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.cpp',
             'sources/FogCast/internal/hdmiprshell/bundle.go',
-            'platform/embedded/tamago/prshell/bundle.go',
+            'platform/embedded/fesos/prshell/bundle.go',
         ):
             with self.subTest(consumer=rel):
                 ctext = (repo_root / rel).read_text(encoding='utf-8')
