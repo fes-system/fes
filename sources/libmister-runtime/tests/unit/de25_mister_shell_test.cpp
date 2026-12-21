@@ -1131,11 +1131,14 @@ void TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack()
 		std::memcpy(rom.data(), "NES\x1a\x01\x01\x12", 7);
 		assert(driver.KeepsSave(rom));
 
-		// A new game mounts an empty, writable image; the core reads none.
+		// A new game mounts a writable image. The NES core gets it blank over
+		// the last game's battery RAM; the SNES core clears its own.
+		if (!wide) fake.ram.assign(8192, 0x5a);
 		std::vector<std::uint8_t> save, saved;
 		assert(driver.LoadCartridge(rom, &save, ~0ull).ok());
 		assert(driver.ReadBackup(&saved, ~0ull).ok());
-		assert(saved == fake.ram && fake.mounted == 1 && fake.mounted_in_download && fake.mount_size == 0);
+		assert(saved == fake.ram && fake.mounted == 1 && fake.mounted_in_download && fake.mount_size == (wide ? 0u : 32768u));
+		assert(saved == std::vector<std::uint8_t>(8192, wide ? 0 : 0xff));
 		// Main's calendar and seconds went ahead of the game.
 		assert((fake.times == std::vector<std::uint16_t>{0x22, 0x4506, 0x2123, 0x2612, 0x4001,
 			0x24, std::uint16_t(1798000000), std::uint16_t(1798000000u >> 16)}));
@@ -1203,6 +1206,28 @@ void TestOnlyAFileWithBatteryRamKeepsASave()
 	}
 }
 
+void TestANewGameGetsABlankSaveOfItsHardware()
+{
+	std::vector<std::uint8_t> nes(1024, 0);
+	std::memcpy(nes.data(), "NES\x1a\x01\x01\x12", 7);
+	assert(MisterBlankSaveBytes("NES", nes) == 32768 && MisterBlankSaveBytes("SNES", nes) == 0);
+	// UNROM 512 (30) and GTROM (111) save into the program ROM.
+	nes[6] = 0xe2; nes[7] = 0x10;
+	assert(MisterBlankSaveBytes("NES", nes) == 0);
+	nes[6] = 0xf2; nes[7] = 0x60;
+	assert(MisterBlankSaveBytes("NES", nes) == 0);
+	assert(MisterBlankSaveBytes("NES", std::vector<std::uint8_t>(1024, 0)) == 0);
+	const auto gba = [](const std::string& text) {
+		std::vector<std::uint8_t> game(1024, 0);
+		std::copy(text.begin(), text.end(), game.begin() + 512);
+		return MisterBlankSaveBytes("GBA", game);
+	};
+	assert(gba("") == 0 && gba("EEPROM_V122") == 8192 && gba("SRAM_V113") == 32768 && gba("SRAM_F_V100") == 32768);
+	assert(gba("FLASH_V124") == 65536 && gba("FLASH512_V130") == 65536 && gba("FLASH1M_V102") == 131072);
+	// Two kinds leave the choice to the core.
+	assert(gba("EEPROM_V122 SRAM_V113") == 0);
+}
+
 void TestTheSaveImageGrowsToWhatTheCoreWrites()
 {
 	MisterSaveImage save({1, 2, 3});
@@ -1225,6 +1250,7 @@ int main()
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
 	TestOnlyAFileWithBatteryRamKeepsASave();
+	TestANewGameGetsABlankSaveOfItsHardware();
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
