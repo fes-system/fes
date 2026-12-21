@@ -24,7 +24,7 @@ struct Machine {
     // write-back data cache's modified lines and queued victims read in place
     // of DDR, which they are not yet in (at_memory_peek.vlt exposes them).
     // Writes through mem go to DDR, as DMA's would.
-    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 24, 0);
+    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 25, 0);
     uint8_t program_byte(uint32_t a) {
         const auto& r=*rtl.rootp;
         const uint32_t line=a>>4, set=line&8191;
@@ -87,7 +87,7 @@ struct Machine {
         dma_done = rtl.dma_done;
         data = dma_done ? rtl.dma_rdata : rtl.cpu_rdata;
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
-            check(rtl.av_address >= 0x3400000 && rtl.av_address < 0x3500000, "guest DDR escaped physical window");
+            check(rtl.av_address >= 0x3400000 && rtl.av_address < 0x3600000, "guest DDR escaped physical window");
             auto address = (rtl.av_address - 0x3400000) << 4;
             check(address < 0xa0000 || address >= 0xc0000, "VGA went through the cache");
             if (rtl.av_write)
@@ -581,7 +581,23 @@ int main() {
         std::cout<<"PASS data store keeps the instruction line of its set\n";
         two_way_data_cache(m);
         m.rtl.a20m=0;
-        check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
+        // Verify 16-32 MiB is real RAM (no alias to 0-16 MiB, not VGA/ROM) and >=32 MiB is open bus.
+        const uint32_t low_word = m.transfer(0x0000200,15);
+        m.transfer(0x1000200,15,true,0x55aa1234);
+        m.transfer(0x1000000,15,true,0x12345678);
+        m.transfer(0x1fffffc,15,true,0x89abcdef);
+        check(m.transfer(0x1000200,15)==0x55aa1234,"16-32 MiB RAM readback failed");
+        check(m.transfer(0x0000200,15)==low_word,"16-32 MiB RAM aliased 0-16 MiB");
+        check(m.transfer(0x1000000,15)==0x12345678,"16 MiB boundary RAM readback failed");
+        check(m.transfer(0x1fffffc,15)==0x89abcdef,"32 MiB top RAM readback failed");
+        const unsigned io_before_high = m.io_cycles;
+        for (const uint32_t addr : {0x10a0000u, 0x10b0000u, 0x10c0000u, 0x10f0000u}) {
+            const uint32_t pattern = 0xa5000000u ^ addr;
+            m.transfer(addr,15,true,pattern);
+            check(m.transfer(addr,15)==pattern,"high RAM region misclassified as VGA/ROM");
+        }
+        check(m.io_cycles==io_before_high,"16-32 MiB RAM access reached VGA MMIO");
+        check(m.transfer(0x2000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
         m.rtl.hold=1;
         for (unsigned i=0; i!=20; ++i) m.step();

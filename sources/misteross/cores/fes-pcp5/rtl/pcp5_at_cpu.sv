@@ -5,6 +5,7 @@
 // reset marks a drained or reset external Avalon response epoch.
 module pcp5_at_cpu #(
     parameter bit EMS = 0,
+    parameter integer RAM_MIB = 32,
 `ifdef PCP5_HIGH_CLOCK
     parameter bit FETCH_PIPELINE = 1
 `else
@@ -260,7 +261,7 @@ module pcp5_at_cpu #(
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );
-    pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
+    pcp5_at_memory #(.EMS(EMS),.RAM_MIB(RAM_MIB),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
