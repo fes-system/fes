@@ -1,0 +1,20 @@
+{
+  "name": "MAME Neo Geo cartridge set table and decryption",
+  "repository": "https://github.com/mamedev/mame",
+  "tag": "mame0289",
+  "commit": "f34f02505e32c1993c6a782b6814232cbfc74e36",
+  "license": "BSD-3-Clause",
+  "ported": {
+    "src/mame/neogeo/neogeo.cpp": ["sets_gen.go (generate.py)"],
+    "src/devices/bus/neogeo/prot_cmc.cpp": ["cmc.go", "cmc_tables.go"],
+    "src/devices/bus/neogeo/prot_cmc.h": ["cmc.go"],
+    "src/devices/bus/neogeo/prot_pcm2.cpp": ["pcm2.go"],
+    "src/devices/bus/neogeo/prot_sma.cpp": ["sma.go"],
+    "src/devices/bus/neogeo/prot_pvc.cpp": ["pvc.go"],
+    "src/devices/bus/neogeo/cmc.cpp": ["set.go"],
+    "src/devices/bus/neogeo/pcm2.cpp": ["set.go"],
+    "src/devices/bus/neogeo/sma.cpp": ["set.go"],
+    "src/devices/bus/neogeo/pvc.cpp": ["set.go"]
+  },
+  "regenerate": "python3 generate.py PATH/TO/mame/src/mame/neogeo/neogeo.cpp > sets_gen.go && gofmt -w sets_gen.go"
+}

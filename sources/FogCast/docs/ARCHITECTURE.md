@@ -392,16 +392,29 @@ The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
-The `neogeo` library launches `.neo` cartridges the same way, on the
-installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
-cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
-FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
-Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
+the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
+The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
+example `mslug.zip`) as a raw game titled with MAME's description, and marks
+it invalid when the set table already shows the launch would refuse it. At
+launch `catalog/neogeo_set.go` reads the zip (and, for a split clone, its
+parent's zip beside it), finds each ROM by CRC and then by name, and has
+`third_party/mameneogeo` lay the ROMs out into MAME's cartridge regions and
+decrypt CMC42/CMC50 sprites and fix layer, CMC50 M1, NEO-PCM2 V ROMs and SMA
+or PVC programs in memory, as MAME's cartridge devices do. The result is the
+same bytes a `.neo` holds; nothing is written to disk. Bootleg,
+KOF2002-family and KOF98 sets are refused. The set table is generated from
+the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
+host joins the cartridge with the user's own BIOS from
+`firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
+runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
 as a PSX disc's does, only so the container may pass the unbound stream's
 32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
 and it still refuses a cartridge whose P and sprites do not fit the shell's
-64 MiB SDRAM.
+SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
+an older one. The host refuses a `.neo` past 128 MiB before sending it
+(`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`

@@ -88,7 +88,7 @@ Ports are pinned forks
 
 Those four pins are the ports the farm is told to build. Runtime and
 FogCast also launch PSX discs (`mister.psx`) and Neo Geo `.neo`
-cartridges (`mister.neogeo`) on the DE25 MiSTer shell. Neither of those
+cartridges and MAME set zips (`mister.neogeo`) on the DE25 MiSTer shell. Neither of those
 two cores is pinned in `config/cores.toml`. The runtime support matrix
 records no PSX kit run yet.
 
