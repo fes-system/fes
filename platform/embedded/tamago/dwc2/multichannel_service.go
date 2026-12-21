@@ -509,7 +509,7 @@ func (h *MultiHost) waitPeriodicCSplitWindow(ch int, now time.Time) {
 		return
 	}
 	startWire := (uint16(startHF) + 1) & 0x3fff
-	if ((s.nextFrame - startWire) & 0x3fff) != 1 {
+	if ((s.nextFrame - startWire) & 0x3fff) > 1 {
 		return
 	}
 	deadline := now.Add(200 * time.Microsecond)
@@ -533,6 +533,77 @@ func (h *MultiHost) waitPeriodicCSplitWindow(ch int, now time.Time) {
 		}
 		if spins >= 16 && hf == startHF {
 			return
+		}
+		if !h.io.Now().Before(deadline) {
+			return
+		}
+	}
+}
+
+func (h *MultiHost) completePeriodicSplitInline(ch int) {
+	if h.fault != nil || ch <= 0 || ch >= h.channels {
+		return
+	}
+	s := &h.slots[ch]
+	if !s.allocated || s.fault != nil || s.route.hub == 0 || s.ep.TransferType != usb.TransferInterrupt {
+		return
+	}
+	if !(s.armed || (s.waitingSplit && s.completeSplit)) {
+		return
+	}
+	startHF := h.io.Read32(hfnum)
+	if uint16(startHF>>16) == 0 {
+		return
+	}
+	deadline := h.io.Now().Add(900 * time.Microsecond)
+	idleSpins := 0
+	for spins := 0; spins < 200000 && h.fault == nil && s.allocated && s.fault == nil && (s.armed || (s.waitingSplit && s.completeSplit)); spins++ {
+		if h.io.Read32(gint)&gintRXFLVL != 0 {
+			if err := h.drainRXIntoSlots(64); err != nil {
+				if h.fault == nil {
+					_ = h.failController(err)
+				}
+				return
+			}
+			if h.fault != nil || !s.allocated || s.fault != nil || !(s.armed || (s.waitingSplit && s.completeSplit)) {
+				return
+			}
+		}
+		if s.armed {
+			ints := h.io.Read32(chReg(ch, hcint))
+			if ints&(fatalChannel|1|(1<<4)|(1<<5)|(1<<6)|dataToggle) != 0 || s.halting || s.received {
+				h.stepChannel(ch, h.io.Now())
+				idleSpins = 0
+				startHF = h.io.Read32(hfnum)
+			} else {
+				idleSpins++
+				if hf := h.io.Read32(hfnum); idleSpins >= 64 && hf == startHF {
+					return
+				}
+			}
+		}
+		if h.fault == nil && s.allocated && s.fault == nil && !s.armed && s.waitingSplit && s.completeSplit {
+			if err := h.armSlot(ch, true); err != nil {
+				s.fault = err
+				return
+			}
+			if !s.armed && s.fault == nil && s.waitingSplit && s.completeSplit {
+				h.waitPeriodicCSplitWindow(ch, h.io.Now())
+				if h.fault != nil || !s.allocated || s.fault != nil {
+					return
+				}
+				if !s.armed && s.waitingSplit && s.completeSplit {
+					if err := h.armSlot(ch, true); err != nil {
+						s.fault = err
+						return
+					}
+					if !s.armed && s.waitingSplit && s.completeSplit {
+						if hf := h.io.Read32(hfnum); hf == startHF {
+							return
+						}
+					}
+				}
+			}
 		}
 		if !h.io.Now().Before(deadline) {
 			return
@@ -565,6 +636,12 @@ func (h *MultiHost) stepActiveChannels(now time.Time) error {
 					if err := h.armSlot(ch, true); err != nil {
 						s.fault = err
 					}
+				}
+			}
+			if s.armed && s.route.hub != 0 && s.ep.TransferType == usb.TransferInterrupt {
+				h.completePeriodicSplitInline(ch)
+				if h.fault != nil {
+					return h.fault
 				}
 			}
 		}
@@ -645,10 +722,17 @@ func (h *MultiHost) Service() error {
 					s.fault = err
 				}
 			}
+			wasArmed := s.armed
+			if wasArmed && s.route.hub != 0 && s.ep.TransferType == usb.TransferInterrupt {
+				h.completePeriodicSplitInline(ch)
+				if h.fault != nil {
+					return h.fault
+				}
+			}
 			if singleTTMask != 0 && !s.armed && s.waitingSplit && !s.completeSplit {
 				deferredSingleTT |= singleTTMask
 			}
-			if s.route.hub != 0 && s.armed {
+			if s.route.hub != 0 && wasArmed {
 				h.serviceCursor = ch % nSlots
 			}
 		}

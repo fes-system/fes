@@ -5007,23 +5007,20 @@ func TestMultiHostPeriodicSplitWindowAndFRREMGuard(t *testing.T) {
 	if err := host.Service(); err != nil {
 		t.Fatalf("Service (arm at FRREM=4000): %v", err)
 	}
-	if !host.slots[mp.ch].armed || host.slots[mp.ch].startFrame != 8 {
-		t.Fatalf("expected SSPLIT armed with startFrame=8, got armed=%v startFrame=%d",
-			host.slots[mp.ch].armed, host.slots[mp.ch].startFrame)
+	if host.slots[mp.ch].startFrame != 8 || !host.slots[mp.ch].completeSplit || !host.slots[mp.ch].waitingSplit || host.slots[mp.ch].nextFrame != 10 || host.slots[mp.ch].statSSplit == 0 {
+		t.Fatalf("expected SSPLIT ACK retired inline waiting for nextFrame=10, got armed=%v startFrame=%d complete=%v wait=%v nextFrame=%d ssplit=%d",
+			host.slots[mp.ch].armed, host.slots[mp.ch].startFrame, host.slots[mp.ch].completeSplit, host.slots[mp.ch].waitingSplit, host.slots[mp.ch].nextFrame, host.slots[mp.ch].statSSplit)
 	}
 
 	sim.mu.Lock()
 	sim.frame = 9 // wire = 10 == startFrame + 2
 	sim.mu.Unlock()
 	if err := host.Service(); err != nil {
-		t.Fatalf("Service (SSPLIT ACK + CSPLIT arm at frame=9): %v", err)
+		t.Fatalf("Service (CSPLIT inline complete at frame=9): %v", err)
 	}
-	if !host.slots[mp.ch].armed || !host.slots[mp.ch].completeSplit || host.slots[mp.ch].csplitFrame != 10 {
-		t.Fatalf("expected CSPLIT armed at csplitFrame=10, got armed=%v complete=%v csplitFrame=%d",
-			host.slots[mp.ch].armed, host.slots[mp.ch].completeSplit, host.slots[mp.ch].csplitFrame)
-	}
-	if err := host.Service(); err != nil {
-		t.Fatalf("Service (CSPLIT complete): %v", err)
+	if host.slots[mp.ch].csplitFrame != 10 || host.slots[mp.ch].statMissedCSplit != 0 {
+		t.Fatalf("expected CSPLIT at csplitFrame=10 with zero misses, got csplitFrame=%d missed=%d",
+			host.slots[mp.ch].csplitFrame, host.slots[mp.ch].statMissedCSplit)
 	}
 	var buf [64]byte
 	n, err := pipe.PollInto(buf[:])
@@ -5041,8 +5038,9 @@ func TestMultiHostPeriodicSplitWindowAndFRREMGuard(t *testing.T) {
 	if err := host.Service(); err != nil {
 		t.Fatalf("Service (uFrame 1 allow): %v", err)
 	}
-	if !host.slots[mp.ch].armed || host.slots[mp.ch].startFrame != 1 {
-		t.Fatalf("expected uFrame 1 periodic SSPLIT to arm: armed=%v startFrame=%d", host.slots[mp.ch].armed, host.slots[mp.ch].startFrame)
+	if host.slots[mp.ch].startFrame != 1 || !host.slots[mp.ch].completeSplit || !host.slots[mp.ch].waitingSplit {
+		t.Fatalf("expected uFrame 1 periodic SSPLIT ACK retired inline: armed=%v startFrame=%d complete=%v wait=%v",
+			host.slots[mp.ch].armed, host.slots[mp.ch].startFrame, host.slots[mp.ch].completeSplit, host.slots[mp.ch].waitingSplit)
 	}
 }
 
@@ -5077,10 +5075,8 @@ func TestMultiHostWaitPeriodicCSplitWindowAndFrozenClock(t *testing.T) {
 	mp := pipe.(*multiPipe)
 
 	// 1. Advancing hardware-like clock (freezeFrame=false, frrem!=0):
-	// Arm SSPLIT at frame=7 (startFrame=8, nextFrame=10). Rewind sim.frame to 7
-	// so stepActiveChannels first defers CSPLIT at frame=7 (wire=8 < 10), then
-	// waitPeriodicCSplitWindow spins until wire>=10 and immediately arms CSPLIT
-	// in the same Service() call.
+	// Complete SSPLIT -> ACK -> waitPeriodicCSplitWindow -> CSPLIT -> RX
+	// atomically inside a single Service() call.
 	pkt := []byte{0x01, 0xaa, 0xbb, 0xcc, 0xdd}
 	sim.mu.Lock()
 	pad.inQueues[ep.Number()] = append(pad.inQueues[ep.Number()], pkt)
@@ -5089,33 +5085,16 @@ func TestMultiHostWaitPeriodicCSplitWindowAndFrozenClock(t *testing.T) {
 	sim.frame = 6 // hub status consumes frame 6 -> pad arms at frame 7 (startFrame=8)
 	sim.mu.Unlock()
 	if err := host.Service(); err != nil {
-		t.Fatalf("Service (SSPLIT arm): %v", err)
+		t.Fatalf("Service (inline periodic split): %v", err)
 	}
-	if !host.slots[mp.ch].armed || host.slots[mp.ch].startFrame != 8 {
-		t.Fatalf("expected SSPLIT armed at startFrame=8, got armed=%v startFrame=%d",
-			host.slots[mp.ch].armed, host.slots[mp.ch].startFrame)
-	}
-
-	sim.mu.Lock()
-	sim.frame = 7
-	sim.mu.Unlock()
-	if err := host.Service(); err != nil {
-		t.Fatalf("Service (waitPeriodicCSplitWindow + CSPLIT arm): %v", err)
-	}
-	if !host.slots[mp.ch].armed || !host.slots[mp.ch].completeSplit {
-		t.Fatalf("expected waitPeriodicCSplitWindow to arm CSPLIT immediately: armed=%v complete=%v wait=%v",
-			host.slots[mp.ch].armed, host.slots[mp.ch].completeSplit, host.slots[mp.ch].waitingSplit)
-	}
-	if host.slots[mp.ch].csplitFrame < 10 || host.slots[mp.ch].csplitFrame > 11 {
-		t.Fatalf("unexpected csplitFrame=%d, want 10..11", host.slots[mp.ch].csplitFrame)
-	}
-	if err := host.Service(); err != nil {
-		t.Fatalf("Service (CSPLIT RX complete): %v", err)
+	if host.slots[mp.ch].statMissedCSplit != 0 || host.slots[mp.ch].statSSplit != 1 || host.slots[mp.ch].statCSplit < 1 {
+		t.Fatalf("expected atomic inline split completion: ssplit=%d csplit=%d missed=%d",
+			host.slots[mp.ch].statSSplit, host.slots[mp.ch].statCSplit, host.slots[mp.ch].statMissedCSplit)
 	}
 	var buf [64]byte
 	n, err := pipe.PollInto(buf[:])
 	if err != nil || n != len(pkt) || !bytes.Equal(buf[:n], pkt) {
-		t.Fatalf("PollInto after waitPeriodicCSplitWindow = (%x, %v), want %x", buf[:n], err, pkt)
+		t.Fatalf("PollInto after single inline Service() = (%x, %v), want %x", buf[:n], err, pkt)
 	}
 
 	// 2. Frozen clock with frrem != 0 must bail out cleanly without hanging.
@@ -5239,5 +5218,90 @@ func TestMultiHostBulkNAKHonorsIntervalOverride(t *testing.T) {
 	if host.slots[mp.ch].statSSplit <= ssAfter {
 		t.Fatalf("expected Bulk-IN pipe to re-arm at 200us when override cleared: ssplit=%d->%d",
 			ssAfter, host.slots[mp.ch].statSSplit)
+	}
+}
+
+func TestMultiHostPeriodicSplitInlineNYETAndDeltaZeroWait(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false)
+	pad := newSimGamepad()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, pad)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr uint8
+	var ep usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x054c {
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			ep, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	pipe, err := host.OpenPipe(padAddr, ep)
+	if err != nil {
+		t.Fatalf("OpenPipe: %v", err)
+	}
+	mp := pipe.(*multiPipe)
+
+	// 1. Complete SSPLIT -> ACK -> CSPLIT(NYET) -> CSPLIT(RX) inline inside one Service().
+	pkt := []byte{0x01, 0x11, 0x22, 0x33, 0x44}
+	sim.mu.Lock()
+	pad.inQueues[ep.Number()] = append(pad.inQueues[ep.Number()], pkt)
+	sim.freezeFrame = false
+	sim.frrem = 4000
+	sim.nyetCSplitCount = 1
+	sim.frame = 6 // hub status reads 6 -> pad arms at 7 (startFrame=8)
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service (inline NYET retry): %v", err)
+	}
+	if host.slots[mp.ch].statNYET < 1 || host.slots[mp.ch].statMissedCSplit != 0 {
+		t.Fatalf("expected inline CSPLIT NYET recovery with zero misses: nyet=%d missed=%d",
+			host.slots[mp.ch].statNYET, host.slots[mp.ch].statMissedCSplit)
+	}
+	var buf [64]byte
+	n, err := pipe.PollInto(buf[:])
+	if err != nil || n != len(pkt) || !bytes.Equal(buf[:n], pkt) {
+		t.Fatalf("PollInto after inline NYET retry = (%x, %v), want %x", buf[:n], err, pkt)
+	}
+
+	// 2. waitPeriodicCSplitWindow also waits inline when delta == 0 (nextFrame == startWire)
+	// and FRREM < 180 on an advancing clock.
+	sim.mu.Lock()
+	sim.freezeFrame = false
+	sim.frrem = 100
+	sim.frame = 9 // startWire = 10 == nextFrame
+	s := &host.slots[mp.ch]
+	s.armed = false
+	s.waitingSplit = true
+	s.completeSplit = true
+	s.startFrame = 8
+	s.nextFrame = 10
+	sim.mu.Unlock()
+	host.waitPeriodicCSplitWindow(mp.ch, sim.Now())
+	// Because frrem stays 100 (advancing frame makes curWire > nextFrame, frrem still < 180),
+	// waitPeriodicCSplitWindow must bound cleanly without hanging or missing.
+	if s.statMissedCSplit != 0 {
+		t.Fatalf("unexpected missed CSPLIT during delta==0 wait: %d", s.statMissedCSplit)
+	}
+	// Now verify with frrem recovering after delta==0 check.
+	sim.mu.Lock()
+	sim.frame = 9 // startWire=10 == nextFrame
+	sim.frrem = 4000
+	sim.mu.Unlock()
+	host.waitPeriodicCSplitWindow(mp.ch, sim.Now())
+	sim.mu.Lock()
+	curFrame := sim.frame
+	sim.mu.Unlock()
+	if curFrame <= 9 {
+		t.Fatalf("expected advancing waitPeriodicCSplitWindow check on delta==0, frame=%d", curFrame)
 	}
 }
