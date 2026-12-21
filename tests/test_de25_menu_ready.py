@@ -474,6 +474,29 @@ class MenuSmokeNetworkVideoTests(unittest.TestCase):
             wrong_type = Opener(Response("application/json", png))
             self.assertFalse(self.menu.fetch_network_frame("http://host/frame", path, 2, wrong_type))
 
+    def test_wait_for_safe_black_uses_scanout_pixels_after_menu_sequence_advances(self) -> None:
+        state = {"now": 0.0, "sleeps": []}
+
+        def clock():
+            return state["now"]
+
+        def sleep(seconds):
+            state["sleeps"].append(seconds)
+            state["now"] += seconds
+
+        frames = iter([
+            {"width": 1280, "height": 720, "bright_fraction": 0.05,
+             "displayed_sequence": 26},
+            {"width": 1280, "height": 720, "bright_fraction": 0.0,
+             "displayed_sequence": 35},
+        ])
+        result = self.menu.wait_for_safe_black(
+            lambda: next(frames), clock, sleep, timeout=1, interval=0.25)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["frame"]["displayed_sequence"], 35)
+
 
 if __name__ == "__main__":
     unittest.main()

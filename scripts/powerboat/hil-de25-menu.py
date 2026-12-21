@@ -174,7 +174,7 @@ def summarize_frame(path, raw, width, height):
 
 
 def runtime_frame(name):
-    """Capture the MENU-owned scanout slot through the runtime frame API."""
+    """Capture MENU pixels; logical sequence numbers may advance while it stays black."""
     path = FRAMES / f'{name}.png'
     req = urllib.request.Request(API + '/api/v1/session/frame?source=display&format=png')
     try:
@@ -407,6 +407,8 @@ def run():
         core = session.get('core_package') or {}
         active = status == 200 and session.get('state') == 'active' and session.get('execution') == 'fpga_development' and core.get('package_id') == package_id
         record('exact_menu_active', active, json.dumps({'state': session.get('state'), 'execution': session.get('execution'), 'package_id': core.get('package_id')}))
+        # A live MENU can advance its logical sequence while its scanout stays black.
+        # Validate the active package's current pixels.
         def capture_loaded():
             return runtime_frame('10-menu-loaded')
 
