@@ -296,7 +296,7 @@ def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', a
     `network_runtime_options`), so every `fpgaload --hdmi-*` opt-in is
     intentionally dormant and refused until a source-derived HPS-I2C routed SD
     profile ships. `display --hdmi-*` requires a display-enabled schema-8
-    profile declaring `hdmi_i2c`. `tests/test_tamago_hdmi_build.py` pins this
+    profile declaring `hdmi_i2c`. `tests/test_fesos_hdmi_build.py` pins this
     dormancy; see `adv7513/README.md`.
     """
     if clock_hz is None:
@@ -427,7 +427,7 @@ def agent_runtime_options(
 
     fpgaload builds only from the byte-exact nano/sd-profile.json (network: null),
     and profile_constants refuses a network block beside sd_control, so every
-    opt-in is refused here or by that pin. tests/test_tamago_build_agent.py
+    opt-in is refused here or by that pin. tests/test_fesos_build_agent.py
     pins this; see agentapi/README.md.
     """
     if port is None:

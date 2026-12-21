@@ -256,14 +256,14 @@ def validate_fesos_fit(raw, receipt=None):
     return meta
 
 
-def validate_fesos_build(tamago_dir):
-    tamago_dir = Path(tamago_dir)
-    if tamago_dir.is_symlink() or not tamago_dir.is_dir():
-        raise ValueError(f"TamaGo U-Boot directory required: {tamago_dir}")
-    receipt = json.loads(read_regular(tamago_dir / "result.json", 4 << 20).decode())
+def validate_fesos_build(fesos_dir):
+    fesos_dir = Path(fesos_dir)
+    if fesos_dir.is_symlink() or not fesos_dir.is_dir():
+        raise ValueError(f"TamaGo U-Boot directory required: {fesos_dir}")
+    receipt = json.loads(read_regular(fesos_dir / "result.json", 4 << 20).decode())
     if not isinstance(receipt.get("native_handoff"), dict):
         raise ValueError("TamaGo result.json lacks native_handoff")
-    fit_data = read_regular(_resolve_uboot_fit(tamago_dir), MAX_FIT_BYTES)
+    fit_data = read_regular(_resolve_uboot_fit(fesos_dir), MAX_FIT_BYTES)
     meta = validate_fesos_fit(fit_data, receipt)
     return fit_data, receipt, meta
 

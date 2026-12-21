@@ -257,6 +257,16 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
   --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
 ```
 
+`stage` does not start from the live index: the feed it writes holds only
+qualified cells and the kept kit software and OS image histories. Some live
+nightly entries were published by hand after a kit trial, before the store
+had a qualified cell for them (as of 2026-12-21: `mister.snes`,
+`mister.neogeo` and `mister.nes`'s current package on the DE25). Do not
+upload a staged feed while the live index lists a core, kit software bundle
+or OS image that the staged feed lacks or lists at an older object. Compare
+the two indexes first. Until those cells qualify, publish by hand on top of
+the live index.
+
 Kit software reaches nightly from the HIL baseline. The auto-promoter
 promotes a kit software bundle only after it passes kit smoke on the kits,
 and `kit-software` keeps a copy of the promoted bundle (promotion builds are

@@ -5654,6 +5654,16 @@ transition lock:
   emits timed silence. `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
+- **Multiplexed live A/V stream**: `GET /api/v1/session/av/stream?target=NAME&source=auto|raw|display&format=mkv&fps=N&quality=N`
+  (`internal/hostapi/av_stream.go`, `internal/avmux`) opens raw `FESF` video
+  and `FESA` audio upstream on the host (keeping the kit lightweight), reads
+  both initial packets before committing HTTP 200, and multiplexes them into a
+  live-streaming Matroska (`video/x-matroska`) stream with `V_MJPEG` video and
+  `A_PCM/INT/LIT` 16-bit PCM audio aligned to millisecond presentation
+  timestamps derived from the shared `mono_ns` origin. Unknown-size `Segment`
+  and `Cluster` elements rotate at least every 1 s on video frames, and each
+  handler caps concurrency at 4 streams with 10 s startup and per-block write
+  timeouts.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires

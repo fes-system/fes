@@ -129,7 +129,7 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
     # keeps both. kit_targets also lists the historical individual names
     # (A, B, D25) so readers that match those strings still see them.
     def de25_component(component):
-        return (component == 'tamago' or component == 'de25-nano-linux'
+        return (component == 'fesos' or component == 'de25-nano-linux'
                 or component.startswith('core:de25-'))
 
     types = set()
