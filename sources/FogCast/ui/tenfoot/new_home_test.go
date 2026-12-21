@@ -93,6 +93,18 @@ func TestNewHomeGamesShelfAndGameInfo(t *testing.T) {
 			return s.Room.Destination.Label == "Sinclair ZX81" && roomTextHas(s, "4 games") && !roomTextHas(s, "ATARI")
 		})
 		writeHomeScreenshot(t, snap, "new-systems-scrolled")
+
+		// Tab opens GAMES Search; typed text narrows the shelf.
+		app.HandleCommand(CmdTab, time.Now())
+		app.TypeText("man", time.Now())
+		snap = waitFor(t, app, "search results with the keys", func(s Snapshot) bool {
+			return roomTextHas(s, "SEARCH") && roomTextHas(s, "DONE") && roomTextHas(s, "1-1 of 1")
+		})
+		writeHomeScreenshot(t, snap, "new-search")
+		app.ConfirmSearch(time.Now())
+		waitFor(t, app, "search result focused", func(s Snapshot) bool {
+			return !roomTextHas(s, "DONE") && s.Room.Destination.Label == "Manic Miner"
+		})
 	}
 }
 
