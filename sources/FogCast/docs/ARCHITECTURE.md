@@ -5674,8 +5674,10 @@ transition lock:
   and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
   header; `fesa` prefixes each chunk with a 32-byte little-endian header
   whose `mono_ns` matches `FESF`. PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. Idle or unmapped PCM
-  emits timed silence. `targetclient.Client.OpenAudioStream` backs
+  before publish; core retirement unmaps the tap. When `PCM1` is absent,
+  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
+  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
 - **Multiplexed live A/V stream**: `GET /api/v1/session/av/stream?target=NAME&source=auto|raw|display&format=mkv&fps=N&quality=N`

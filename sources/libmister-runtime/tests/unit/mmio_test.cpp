@@ -244,9 +244,20 @@ void TestPrBridgeMenuAudioAllowlist()
 		assert(!bridge.Write32(0x04u, 0x01u).ok());
 		assert(!bridge.Write32(0x10u, 0x01u).ok());
 		assert(!bridge.Read32(0x20u, &value).ok());
+		assert(!bridge.Read32(0x24u, &value).ok());
+		assert(!bridge.Read32(0x30u, &value).ok());
+		operations.values[0x328u] = 0x41431000u;
+		operations.values[0x32cu] = 0x1234abcdU;
+		assert(bridge.Read32(0x28u, &value).ok() && value == 0x41431000u);
+		assert(bridge.Read32(0x2cu, &value).ok() && value == 0x1234abcdU);
+		assert(bridge.Write32(0x28u, 0x01u).ok());
+		assert(!bridge.Write32(0x28u, 0x02u).ok());
+		assert(!bridge.Write32(0x28u, 0x00u).ok());
+		assert(!bridge.Write32(0x2cu, 0x01u).ok());
 		const std::vector<std::pair<std::size_t, std::uint32_t>> expected = {
 			{0x308u, 0x01u},
 			{0x30cu, 0x80007fffu},
+			{0x328u, 0x01u},
 		};
 		assert(operations.writes == expected);
 	}

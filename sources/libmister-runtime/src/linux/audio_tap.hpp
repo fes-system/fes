@@ -49,6 +49,7 @@ private:
 	void Run();
 	void Publish(CapturedAudioChunk chunk);
 	bool ReadPcm1(CapturedAudioChunk* chunk);
+	bool ReadCaptureFifo(CapturedAudioChunk* chunk);
 	void EmitSilence();
 	bool MapPcm1();
 	void UnmapPcm1();
@@ -67,6 +68,9 @@ private:
 	int test_window_fd_ = -1;
 	void* pcm1_map_ = nullptr;
 	std::uint32_t pcm1_last_ = 0;
+	bool fifo_attached_ = false;
+	std::vector<std::int16_t> fifo_accum_;
+	std::uint64_t fifo_accum_start_ns_ = 0;
 	std::uint64_t last_live_ns_ = 0;
 };
 

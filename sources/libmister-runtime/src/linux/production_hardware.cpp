@@ -270,6 +270,35 @@ public:
    return de25_shell_session_->PlayMenuAudio(pcm48k_stereo, frames);
   return hardware_->PlayMenuAudio(pcm48k_stereo, frames);
  }
+ AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) override {
+  if (frames_read) *frames_read = 0;
+  if (!stereo_out || max_frames == 0 || !frames_read) return AudioCaptureFifoRead::unavailable;
+  std::unique_lock<std::mutex> lock(shell_mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) return AudioCaptureFifoRead::busy;
+  if (!de25_pr_bridge_mmio_ || !de25_shell_session_) return AudioCaptureFifoRead::unavailable;
+  const auto st = de25_shell_session_->Status();
+  if (!st.active || st.poisoned || !st.scanout_active) return AudioCaptureFifoRead::unavailable;
+  std::uint32_t csr = 0;
+  if (!de25_pr_bridge_mmio_->Read32(0x28u, &csr).ok() || (csr >> 16) != 0x4143u)
+   return AudioCaptureFifoRead::unavailable;
+  if (clear_first) {
+   if (!de25_pr_bridge_mmio_->Write32(0x28u, 0x01u).ok()) return AudioCaptureFifoRead::unavailable;
+   if (!de25_pr_bridge_mmio_->Read32(0x28u, &csr).ok() || (csr >> 16) != 0x4143u)
+    return AudioCaptureFifoRead::unavailable;
+  }
+  const std::size_t level = static_cast<std::size_t>(csr & 0xfffu);
+  const std::size_t count = std::min(level, max_frames);
+  std::size_t got = 0;
+  for (; got < count; ++got) {
+   std::uint32_t word = 0;
+   if (!de25_pr_bridge_mmio_->Read32(0x2cu, &word).ok()) break;
+   stereo_out[got * 2] = static_cast<std::int16_t>(word >> 16);
+   stereo_out[got * 2 + 1] = static_cast<std::int16_t>(word & 0xffffu);
+  }
+  *frames_read = got;
+  return AudioCaptureFifoRead::ok;
+ }
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }
 	bool HasPersistentCartridge() const override { return hardware_->HasPersistentCartridge(); }
