@@ -113,6 +113,21 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 // the ROM without its copier header, mirrored up to a power of two. The core
 // takes its map from that block and does not read the ROM's own header.
 std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file);
+// A MiSTer port's boot ROMs ahead of its file, as Main_MiSTer sends a core's
+// boot.rom (index 0) to boot3.rom (0xC0) before the user picks a game. The
+// host builds the stream from the user's own firmware ([firmware.mister]):
+// "FESBOOT1", a little-endian u32 count (1..4), count {u32 index, u32 size}
+// pairs, those ROMs in that order, then the file. A stream without the magic
+// is the file alone, and the core keeps its built-in firmware.
+struct MisterBootRom {
+	std::uint8_t index = 0;
+	std::size_t offset = 0, size = 0;
+};
+struct MisterBootLoad {
+	std::vector<MisterBootRom> roms;
+	std::size_t file_offset = 0;
+};
+Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load);
 // The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
 constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
@@ -163,6 +178,7 @@ private:
 	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
 	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
 	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
+	Error SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size, std::uint64_t deadline);
 	void RunDisc();
 	void StopDisc();
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
