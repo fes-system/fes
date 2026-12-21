@@ -63,12 +63,14 @@ def check_nightly_runs(simulation, head):
     """
     repository, path, workflow = nightly_run(simulation.get("run_url"))
     if repository == DISTRIBUTION:
+        if simulation.get("distribution") != workflow["head_sha"]:
+            raise ValueError("receipt names another distribution commit than its nightly ran")
         pin = subprocess.check_output(["gh", "api", f"repos/{DISTRIBUTION}/contents/{DISTRIBUTION_FES_PIN}"
                                        f"?ref={workflow['head_sha']}", "-H", "Accept: application/vnd.github.raw"])
         if tomllib.loads(pin.decode()).get("commit") != head:
             raise ValueError("distribution nightly does not pin this main")
         nightly_run(simulation.get("fes_run_url"), head)
-    elif workflow["head_sha"] != head or "fes_run_url" in simulation:
+    elif workflow["head_sha"] != head or "fes_run_url" in simulation or "distribution" in simulation:
         raise ValueError("source does not match the main nightly workflow")
     jobs = subprocess.check_output(["gh", "api", "--paginate", path + "/jobs?per_page=100",
                                    "--jq", '.jobs[] | select(.name=="qualification") | .status'])

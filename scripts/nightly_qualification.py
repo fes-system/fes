@@ -682,12 +682,19 @@ RUN_URL = r"https://github\.com/fes-system/{}/actions/runs/[0-9]+/attempts/[0-9]
 def simulation_runs_valid(receipt):
     """run_url is the nightly that qualifies: fes's own, or the distribution
     repository's (ADR 0015), which then names fes's nightly at the same SHA
-    that ran the fes simulations as fes_run_url."""
+    that ran the fes simulations as fes_run_url, and its own commit as
+    distribution (native family results belong to that commit's pins)."""
     run, fes_run = receipt.get("run_url", ""), receipt.get("fes_run_url")
     if re.fullmatch(RUN_URL.format("fes"), run):
-        return fes_run is None
+        return fes_run is None and "distribution" not in receipt
     return bool(re.fullmatch(RUN_URL.format("fes-distribution"), run) and isinstance(fes_run, str)
-                and re.fullmatch(RUN_URL.format("fes"), fes_run))
+                and re.fullmatch(RUN_URL.format("fes"), fes_run)
+                and re.fullmatch("[0-9a-f]{40}", str(receipt.get("distribution", ""))))
+
+
+def same_pins(stored, receipt):
+    """Both receipts speak for the same pins: the same distribution commit (or both fes's own)."""
+    return stored.get("distribution") == receipt.get("distribution")
 
 
 def record_simulations(store, sha, receipt):
@@ -700,8 +707,10 @@ def record_simulations(store, sha, receipt):
             not isinstance(value.get("pcxt_com"), str) or not simulation_runs_valid(value)):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for
-    # the same SHA may replace a failing one; a fully passing one is kept.
-    if not path.exists() or (receipt and not passed(read(path))):
+    # the same SHA may replace a failing one; a fully passing one is kept
+    # only for the same pins. A distribution commit with other native pins
+    # brings its own family results.
+    if not path.exists() or (receipt and (not passed(read(path)) or not same_pins(read(path), value))):
         write(path, encoded(value))
     return read(path)
 

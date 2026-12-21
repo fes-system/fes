@@ -898,15 +898,20 @@ class NightlyRunsTest(unittest.TestCase):
             self.check({"run_url": self.FES}, qualification=b"queued")
 
     def test_distribution_nightly_pinning_head(self):
-        self.check({"run_url": self.DIST, "fes_run_url": self.FES})
+        receipt = {"run_url": self.DIST, "fes_run_url": self.FES, "distribution": "d" * 40}
+        self.check(receipt)
         with self.assertRaisesRegex(ValueError, "does not pin"):
-            self.check({"run_url": self.DIST, "fes_run_url": self.FES}, pinned="b" * 40)
+            self.check(receipt, pinned="b" * 40)
+        with self.assertRaisesRegex(ValueError, "another distribution commit"):
+            self.check(dict(receipt, distribution="e" * 40))
         with self.assertRaises(ValueError):
-            self.check({"run_url": self.DIST})
+            self.check({"run_url": self.DIST, "distribution": "d" * 40})
         with self.assertRaises(ValueError):
-            self.check({"run_url": self.DIST, "fes_run_url": self.FES}, fes_head="b" * 40)
+            self.check(receipt, fes_head="b" * 40)
         with self.assertRaises(ValueError):
-            self.check({"run_url": self.DIST.replace("fes-system", "someone"), "fes_run_url": self.FES})
+            self.check(dict(receipt, run_url=self.DIST.replace("fes-system", "someone")))
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES, "distribution": "d" * 40})
 
 
 if __name__ == "__main__":
