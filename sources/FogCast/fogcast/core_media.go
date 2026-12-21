@@ -20,8 +20,8 @@ type coreMediaCatalog interface {
 	ImportCoreMediaStream(context.Context, int64, io.Reader) (catalog.CoreMedia, bool, error)
 	CoreMediaInfo(context.Context, string) (catalog.CoreMedia, error)
 	OpenCoreMedia(context.Context, string) (catalog.CoreMedia, io.ReadCloser, error)
-	CreateCoreMediaEntry(context.Context, string, string, string, string, string) (catalog.CoreEntry, error)
-	SelectCoreEntryMedia(context.Context, string, string, string, string, string) (catalog.CoreEntry, error)
+	CreateCoreMediaEntry(context.Context, string, string, string, []catalog.SlotMedia) (catalog.CoreEntry, error)
+	SelectCoreEntryMedia(context.Context, string, string, uint8, string, string, string) (catalog.CoreEntry, error)
 }
 
 // ImportCoreMedia snapshots a bounded asset into the existing catalog. Import
@@ -60,10 +60,11 @@ func (s *Service) CoreMediaCapabilities(ctx context.Context, id string) (protoco
 	}, nil
 }
 
-// SelectCoreEntryMedia changes only the next launch. The expected package and
-// media identities prevent stale clients overwriting another selection.
-func (s *Service) SelectCoreEntryMedia(parent context.Context, gameID, expectedPackage, expectedMedia, role, mediaID string) (catalog.CoreEntry, error) {
-	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil ||
+// SelectCoreEntryMedia changes one unit's slot for the next launch. The
+// expected package and media identities prevent stale clients overwriting
+// another selection.
+func (s *Service) SelectCoreEntryMedia(parent context.Context, gameID, expectedPackage string, unit uint8, expectedMedia, role, mediaID string) (catalog.CoreEntry, error) {
+	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) ||
 		(expectedMedia != "" && protocol.ValidateDigest(expectedMedia) != nil) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -82,7 +83,8 @@ func (s *Service) SelectCoreEntryMedia(parent context.Context, gameID, expectedP
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
-	if entry.PackageID != expectedPackage || entry.MediaID != expectedMedia {
+	cur, _ := entry.Slot(unit)
+	if entry.PackageID != expectedPackage || cur.MediaID != expectedMedia {
 		return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
@@ -92,22 +94,24 @@ func (s *Service) SelectCoreEntryMedia(parent context.Context, gameID, expectedP
 	if inspection.Descriptor.Core.ID != entry.CoreID {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeInvalidArchive, nil)
 	}
-	if err := s.validateCoreEntryMedia(ctx, inspection.Descriptor, role, mediaID); err != nil {
-		return catalog.CoreEntry{}, err
+	if mediaID != "" || role != "" {
+		if err := s.validateCoreSlotForEntry(ctx, inspection.Descriptor, unit, role, mediaID); err != nil {
+			return catalog.CoreEntry{}, err
+		}
 	}
-	selected, err := store.SelectCoreEntryMedia(ctx, gameID, expectedPackage, expectedMedia, role, mediaID)
+	selected, err := store.SelectCoreEntryMedia(ctx, gameID, expectedPackage, unit, expectedMedia, role, mediaID)
 	return selected, mapCoreMediaError(err)
 }
 
 type coreEntryMediaSetCatalog interface {
-	SetCoreEntryMediaSet(context.Context, string, string, string, []string, []catalog.SetMedia) (catalog.CoreEntry, error)
+	SetCoreEntryMediaSet(context.Context, string, string, uint8, string, []string, []catalog.SetMedia) (catalog.CoreEntry, error)
 }
 
-// SetCoreEntryMediaSet replaces disks 2 to N of a title's disk set. Each disk
-// must fit a drive declared by the installed package. Launch starts from
+// SetCoreEntryMediaSet replaces disks 2 to N of one unit's disk set. Each disk
+// must fit the unit declared by the installed package. Launch starts from
 // disk 1; the others are available during play.
-func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedPackage, expectedMedia string, expectedMore []string, more []catalog.SetMedia) (catalog.CoreEntry, error) {
-	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || protocol.ValidateDigest(expectedMedia) != nil ||
+func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedPackage string, unit uint8, expectedMedia string, expectedMore []string, more []catalog.SetMedia) (catalog.CoreEntry, error) {
+	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) || protocol.ValidateDigest(expectedMedia) != nil ||
 		catalog.ValidateCoreEntryMediaSetIDs(expectedMedia, expectedMore) != nil || catalog.ValidateCoreEntryMediaSet(expectedMedia, more) != nil {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -126,10 +130,11 @@ func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedP
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
-	if entry.PackageID != expectedPackage || entry.MediaID != expectedMedia || !slices.Equal(catalog.SetMediaIDs(entry.MoreMedia), expectedMore) {
+	slot, ok := entry.Slot(unit)
+	if entry.PackageID != expectedPackage || !ok || slot.MediaID != expectedMedia || !slices.Equal(catalog.SetMediaIDs(slot.More), expectedMore) {
 		return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
 	}
-	if entry.MediaRole != protocol.DiskRole && entry.MediaRole != protocol.CassetteRole && entry.MediaRole != protocol.FloppyRole {
+	if slot.Role != protocol.DiskRole && slot.Role != protocol.CassetteRole && slot.Role != protocol.FloppyRole && slot.Role != protocol.CDRole {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
@@ -140,14 +145,14 @@ func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedP
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeInvalidArchive, nil)
 	}
 	for _, m := range more {
-		if !setMediaNameFitsRole(entry.MediaRole, m.MediaName) {
+		if !setMediaNameFitsRole(slot.Role, m.MediaName) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		if err := s.validateCoreMediaForEntry(ctx, inspection.Descriptor, entry.MediaRole, m.MediaID, false); err != nil {
+		if err := s.validateCoreSlotForEntry(ctx, inspection.Descriptor, unit, slot.Role, m.MediaID); err != nil {
 			return catalog.CoreEntry{}, err
 		}
 	}
-	updated, err := store.SetCoreEntryMediaSet(ctx, gameID, expectedPackage, expectedMedia, expectedMore, more)
+	updated, err := store.SetCoreEntryMediaSet(ctx, gameID, expectedPackage, unit, expectedMedia, expectedMore, more)
 	return updated, mapCoreMediaError(err)
 }
 
@@ -157,6 +162,9 @@ func setMediaNameFitsRole(role, name string) bool {
 	if role == protocol.FloppyRole {
 		return protocol.AdmitPcFloppyName(name)
 	}
+	if role == protocol.CDRole {
+		return protocol.AdmitAtapiCdName(name)
+	}
 	if role == protocol.DiskRole {
 		return protocol.AdmitComputerDiskName(name) || protocol.AdmitSpectrumDiskName(name)
 	}
@@ -164,13 +172,13 @@ func setMediaNameFitsRole(role, name string) bool {
 }
 
 type coreEntryMediaNameCatalog interface {
-	SetCoreEntryMediaName(context.Context, string, string, string, string) (catalog.CoreEntry, error)
+	SetCoreEntryMediaName(context.Context, string, string, uint8, string, string) (catalog.CoreEntry, error)
 }
 
-// SetCoreEntryMediaName records the basename an imported cassette was chosen
-// under. It changes no launch input; a stale selection is a conflict.
-func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expectedPackage, mediaID, name string) (catalog.CoreEntry, error) {
-	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil ||
+// SetCoreEntryMediaName records the basename an imported medium on unit was
+// chosen under. It changes no launch input; a stale selection is a conflict.
+func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expectedPackage string, unit uint8, mediaID, name string) (catalog.CoreEntry, error) {
+	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) ||
 		protocol.ValidateDigest(mediaID) != nil || !catalog.AdmitCoreEntryMediaName(name) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -180,16 +188,17 @@ func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expected
 	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
-	entry, err := store.SetCoreEntryMediaName(ctx, gameID, expectedPackage, mediaID, name)
+	entry, err := store.SetCoreEntryMediaName(ctx, gameID, expectedPackage, unit, mediaID, name)
 	return entry, mapCoreMediaError(err)
 }
 
-// readCoreEntryMedia validates and snapshots the selected bytes before package
-// activation. This is capability-based: a core ID never chooses content.
+// coreEntryMedia is one validated, opened slot snapshot ready for launch
+// delivery. This is capability-based: a core ID never chooses content.
 type coreEntryMedia struct {
 	io.ReadCloser
-	size   int64
-	stream bool
+	mediaID string
+	size    int64
+	stream  bool
 	// unit names the fes.computer media unit a removable disk is inserted
 	// into; selected writable ST disks are included in ROM activation before
 	// CPU release. Nil keeps the launch-time load_media delivery.
@@ -203,19 +212,84 @@ func (m *coreEntryMedia) Close() error {
 	return nil
 }
 
-func (s *Service) validateCoreEntryMedia(ctx context.Context, descriptor corepackage.Descriptor, role, id string) error {
-	return s.validateCoreMediaForEntry(ctx, descriptor, role, id, true)
+func closeCoreEntryMediaList(items []*coreEntryMedia) error {
+	var err error
+	for _, m := range items {
+		if m != nil {
+			err = errors.Join(err, m.Close())
+		}
+	}
+	return err
 }
 
-func (s *Service) validateCoreMediaForEntry(ctx context.Context, descriptor corepackage.Descriptor, role, id string, primary bool) error {
-	media, err := s.readCoreEntryMedia(ctx, descriptor, role, id)
+func declaredCapabilityForSlot(descriptor corepackage.Descriptor, unit uint8, role string) (*protocol.CoreMediaCapability, bool) {
+	if unit == 0 {
+		role = savedZx81TapeRole(descriptor, role)
+	}
+	for _, declared := range protocol.DeclaredCoreMediaCapabilities(descriptor) {
+		if declared.Unit != nil {
+			if *declared.Unit == unit && declared.Role == role {
+				capCopy := declared
+				return &capCopy, true
+			}
+			continue
+		}
+		if unit == 0 && declared.Role == role {
+			capCopy := declared
+			return &capCopy, true
+		}
+	}
+	return nil, false
+}
+
+func (s *Service) validateCoreEntrySlots(ctx context.Context, descriptor corepackage.Descriptor, media []catalog.SlotMedia) error {
+	seen := make(map[uint8]bool, len(media))
+	for _, slot := range media {
+		if err := catalog.ValidateSlotMedia(slot); err != nil {
+			return mapCoreMediaError(err)
+		}
+		if seen[slot.Unit] {
+			return canonicalError(protocol.CodeBadRequest, nil)
+		}
+		seen[slot.Unit] = true
+		if err := s.validateCoreSlotForEntry(ctx, descriptor, slot.Unit, slot.Role, slot.MediaID); err != nil {
+			return err
+		}
+		for _, m := range slot.More {
+			if !setMediaNameFitsRole(slot.Role, m.MediaName) {
+				return canonicalError(protocol.CodeBadRequest, nil)
+			}
+			if err := s.validateCoreSlotForEntry(ctx, descriptor, slot.Unit, slot.Role, m.MediaID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) validateCoreSlotForEntry(ctx context.Context, descriptor corepackage.Descriptor, unit uint8, role, id string) error {
+	media, err := s.readCoreEntrySlot(ctx, descriptor, unit, role, id)
 	if err != nil || media == nil {
 		return err
 	}
-	if primary && role == protocol.FloppyRole {
-		return joinClose(validateLaunchFloppySize(media.size), media)
-	}
 	return media.Close()
+}
+
+func (s *Service) readCoreEntrySlots(ctx context.Context, descriptor corepackage.Descriptor, entry catalog.CoreEntry) ([]*coreEntryMedia, error) {
+	if len(entry.Media) == 0 {
+		return nil, nil
+	}
+	out := make([]*coreEntryMedia, 0, len(entry.Media))
+	for _, slot := range entry.Media {
+		m, err := s.readCoreEntrySlot(ctx, descriptor, slot.Unit, slot.Role, slot.MediaID)
+		if err != nil {
+			return nil, errors.Join(err, closeCoreEntryMediaList(out))
+		}
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // savedZx81TapeRole keeps setups saved as blob launchable after the ZX81
@@ -233,22 +307,15 @@ func savedZx81TapeRole(descriptor corepackage.Descriptor, role string) string {
 	return protocol.CassetteRole
 }
 
-func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage.Descriptor, role, id string) (*coreEntryMedia, error) {
+func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.Descriptor, unit uint8, role, id string) (*coreEntryMedia, error) {
 	if role == "" && id == "" {
 		return nil, nil
 	}
-	role = savedZx81TapeRole(descriptor, role)
-	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole) || protocol.ValidateDigest(id) != nil {
+	if !(protocol.MediaSlot{Unit: unit, Role: role}).Valid() || protocol.ValidateDigest(id) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	var capability *protocol.CoreMediaCapability
-	for _, declared := range protocol.DeclaredCoreMediaCapabilities(descriptor) {
-		if declared.Role == role {
-			capability = &declared
-			break
-		}
-	}
-	if capability == nil {
+	capability, ok := declaredCapabilityForSlot(descriptor, unit, role)
+	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	store, ok := s.catalog.(coreMediaCatalog)
@@ -269,22 +336,21 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 		if !protocol.AdmitAtaDiskSizeFor(media.Size, capability.MaxBytes) {
 			return nil, protocol.HardDiskRequestErrorFor(capability.MaxBytes)
 		}
-		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
+		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), mediaID: id, size: media.Size, unit: capability.Unit}, nil
 	}
 	if capability.Interface == protocol.PcFloppyInterface() {
-		// Floppies can be boot media or part of a disk set used during play.
-		if !protocol.AdmitPcFloppySize(media.Size) {
-			drive, _ := protocol.PcFloppyDrive(media.Size)
-			return nil, protocol.PcFloppySizeError(drive, media.Size)
+		// Each floppy drive (A: unit 1, B: unit 2) validates its own size geometry.
+		if err := validatePcFloppyUnitSize(unit, media.Size); err != nil {
+			return nil, err
 		}
-		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
+		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), mediaID: id, size: media.Size, unit: capability.Unit}, nil
 	}
 	if capability.Interface == protocol.AtapiCdInterface() {
 		// CD-ROM images travel via kit staging at launch or live insert, never load_media.
 		if !protocol.AdmitAtapiCdSize(media.Size) {
 			return nil, protocol.CdImageRequestError()
 		}
-		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
+		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), mediaID: id, size: media.Size, unit: capability.Unit}, nil
 	}
 	opened, reader, err := store.OpenCoreMedia(ctx, id)
 	if err != nil {
@@ -320,7 +386,7 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 		reader, size = io.NopCloser(bytes.NewReader(image)), int64(len(image))
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
-	return &coreEntryMedia{ReadCloser: reader, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), unit: capability.Unit}, nil
+	return &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), unit: capability.Unit}, nil
 }
 
 // spectrumCassetteStream reads a stored .tzx, .tap, .pzx or .csw image and

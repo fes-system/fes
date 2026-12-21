@@ -29,7 +29,7 @@ func (s *hardDiskAPIService) ImportHardDiskMedia(_ context.Context, size int64, 
 }
 func (s *hardDiskAPIService) SetCoreEntryDiskGeometry(_ context.Context, game, pkg, media string, g *protocol.DiskGeometry) (catalog.CoreEntry, error) {
 	s.geometry, s.cleared = g, g == nil
-	return catalog.CoreEntry{GameID: game, PackageID: pkg, MediaID: media, MediaRole: protocol.HardDiskRole, DiskGeometry: g}, nil
+	return catalog.CoreEntry{GameID: game, PackageID: pkg, Media: []catalog.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: media}}, DiskGeometry: g}, nil
 }
 
 func TestHardDiskImportAndGeometryRoutes(t *testing.T) {

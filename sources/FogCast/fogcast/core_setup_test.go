@@ -269,7 +269,7 @@ func TestCoreSetupExactCartridgeSizesAndRetry(t *testing.T) {
 			}
 
 			// A removable disk/blob keeps the primary content identity even with a linked ROM.
-			_, err = s.catalog.(*catalog.Store).SelectCoreEntryMedia(ctx, entry.GameID, pid, "", "disk", other.MediaID)
+			_, err = s.catalog.(*catalog.Store).SelectCoreEntryMedia(ctx, entry.GameID, pid, 0, "", "disk", other.MediaID)
 			if err != nil {
 				t.Fatal(err)
 			}

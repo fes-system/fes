@@ -207,8 +207,8 @@ func TestCoreDataAPIRequiresCompleteTypedCASAndEmptyReads(t *testing.T) {
 
 type coreFirmwareAPIService struct{ coreLibraryAPIService }
 
-func (s *coreFirmwareAPIService) CreateCoreEntryWithFirmware(context.Context, string, string, string, string, bool) (catalog.CoreEntry, error) {
-	return catalog.CoreEntry{Title: "Frogger", FirmwareRequired: true}, nil
+func (s *coreFirmwareAPIService) CreateCoreEntryWithFirmware(_ context.Context, _ string, _ string, media []catalog.SlotMedia, _ bool) (catalog.CoreEntry, error) {
+	return catalog.CoreEntry{Title: "Frogger", Media: media, FirmwareRequired: true}, nil
 }
 
 type bundledFirmwareAPIService struct {

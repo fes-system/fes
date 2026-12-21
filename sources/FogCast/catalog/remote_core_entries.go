@@ -49,7 +49,7 @@ func (s *Store) CreateRemoteCoreEntry(ctx context.Context, title, coreID, packag
 	if !validRemoteCoreOrigin(origin) {
 		return CoreEntry{}, ErrInvalidCoreEntry
 	}
-	return s.createCoreEntry(ctx, title, coreID, packageID, "", "", false, nil, &origin, nil)
+	return s.createCoreEntry(ctx, title, coreID, packageID, nil, false, nil, &origin, nil)
 }
 
 func scanRemoteCoreOrigin(scan func(...any) error) (RemoteCoreEntryOrigin, error) {
@@ -127,11 +127,15 @@ func (s *Store) BindRemoteCoreEntryMedia(ctx context.Context, gameID string, ori
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM remote_cached_media WHERE media_id = ?)`, origin.MediaID).Scan(&tracked); err != nil {
 		return CoreEntry{}, fmt.Errorf("read remote media provenance: %w", err)
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE core_entries SET media_role = ?, media_id = ?, media_name = ?
-		WHERE game_id = ? AND package_id = ? AND media_role = '' AND media_id = ''
-		AND EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = core_entries.game_id
-		  AND r.source_id = ? AND r.source_game_id = ? AND r.package_id = ? AND r.media_id = ? AND r.media_name = ? AND r.pending = 1)`,
-		protocol.CassetteRole, origin.MediaID, origin.MediaName, gameID, origin.PackageID,
+	result, err := tx.ExecContext(ctx, `INSERT INTO core_entry_media(game_id, unit, media_role, media_id, media_name)
+		SELECT e.game_id, ?, ?, ?, ?
+		FROM core_entries e
+		JOIN remote_core_entries r ON r.game_id = e.game_id
+		WHERE e.game_id = ? AND e.package_id = ?
+		  AND NOT EXISTS (SELECT 1 FROM core_entry_media em WHERE em.game_id = e.game_id)
+		  AND r.source_id = ? AND r.source_game_id = ? AND r.package_id = ? AND r.media_id = ? AND r.media_name = ? AND r.pending = 1`,
+		protocol.Zx81TapeUnit, protocol.CassetteRole, origin.MediaID, origin.MediaName,
+		gameID, origin.PackageID,
 		origin.SourceID, origin.SourceGameID, origin.PackageID, origin.MediaID, origin.MediaName)
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("bind remote media: %w", err)

@@ -159,7 +159,7 @@ func TestServiceCoreMediaPackagePersistenceMismatchRejected(t *testing.T) {
 	other := importPackage("0.3.0", "example.other")
 	volatile := importPackage("0.4.0", "")
 	media := importServiceCoreMedia(t, s, []byte("persistent core media"))
-	entry, err := s.CreateCoreMediaEntry(ctx, "Persistent media title", first.PackageID, "blob", media.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Persistent media title", first.PackageID, []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,11 +217,12 @@ func TestServiceCoreMediaDistinctTitlesUseImmutableBlobs(t *testing.T) {
 		t.Fatal("distinct media received the same identity")
 	}
 	var err error
-	first, err = s.SelectCoreEntryMedia(ctx, first.GameID, first.PackageID, first.MediaID, "blob", firstMedia.MediaID)
+	firstSlot, _ := first.Slot(0)
+	first, err = s.SelectCoreEntryMedia(ctx, first.GameID, first.PackageID, 0, firstSlot.MediaID, "blob", firstMedia.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateCoreMediaEntry(ctx, "Second title", first.PackageID, "blob", secondMedia.MediaID)
+	second, err := s.CreateCoreMediaEntry(ctx, "Second title", first.PackageID, []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: secondMedia.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,11 +264,12 @@ func TestServiceCoreMediaSelectionOnlyAffectsNextLaunch(t *testing.T) {
 	oldBody := bytes.Clone(client.mediaBody)
 	oldBinding := client.mediaBinding
 	replacement := importServiceCoreMedia(t, s, []byte("replacement cartridge"))
-	selected, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "blob", replacement.MediaID)
+	entrySlot, _ := entry.Slot(0)
+	selected, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, entrySlot.MediaID, "blob", replacement.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected.GameID != entry.GameID || selected.PackageID != entry.PackageID || selected.MediaID != replacement.MediaID {
+	if selSlot, _ := selected.Slot(0); selected.GameID != entry.GameID || selected.PackageID != entry.PackageID || selSlot.MediaID != replacement.MediaID {
 		t.Fatalf("selection=%+v", selected)
 	}
 	if *loads != 1 || client.mediaCalls != 1 || client.stopCalls != 0 || !bytes.Equal(client.mediaBody, oldBody) || client.mediaBinding != oldBinding {
@@ -321,7 +323,8 @@ func TestServiceCoreMediaRejectedBeforeLoad(t *testing.T) {
 				id, wantCode = "invalid", protocol.CodeBadRequest
 			}
 			loads := recordServiceCoreMediaLoads(client, inspection)
-			_, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, role, id)
+			entrySlot, _ := entry.Slot(0)
+			_, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, entrySlot.MediaID, role, id)
 			var apiErr *protocol.APIError
 			if !errors.As(err, &apiErr) || apiErr.Code != wantCode {
 				t.Fatalf("selection error=%v, want %s", err, wantCode)
@@ -330,7 +333,7 @@ func TestServiceCoreMediaRejectedBeforeLoad(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(unchanged, entry) {
 				t.Fatalf("rejected selection changed entry: %+v err=%v", unchanged, err)
 			}
-			entry.MediaRole, entry.MediaID = role, id
+			entry.Media = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: id}}
 			s.catalog = &invalidServiceCoreMediaCatalog{Store: s.catalog.(*catalog.Store), entry: entry}
 			_, err = s.Launch(ctx, entry.GameID, nil)
 			apiErr = nil
@@ -351,11 +354,12 @@ func TestServiceCoreMediaClearLeavesColecoPackageOnly(t *testing.T) {
 	if _, err := s.Launch(ctx, entry.GameID, nil); err != nil {
 		t.Fatal(err)
 	}
-	cleared, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "", "")
+	entrySlot, _ := entry.Slot(0)
+	cleared, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, entrySlot.MediaID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleared.MediaID != "" || cleared.MediaRole != "" || cleared.CoreID != "fes.coleco" || cleared.GameID != entry.GameID || cleared.PackageID != entry.PackageID {
+	if cleared.HasMedia() || cleared.CoreID != "fes.coleco" || cleared.GameID != entry.GameID || cleared.PackageID != entry.PackageID {
 		t.Fatalf("cleared entry=%+v", cleared)
 	}
 	if *loads != 1 || client.mediaCalls != 1 || client.stopCalls != 0 {
@@ -415,12 +419,13 @@ func TestServiceCoreMediaSelectionWaitsForLaunch(t *testing.T) {
 	}
 	selectionCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	_, err := s.SelectCoreEntryMedia(selectionCtx, entry.GameID, entry.PackageID, entry.MediaID, "blob", replacement.MediaID)
+	entrySlot, _ := entry.Slot(0)
+	_, err := s.SelectCoreEntryMedia(selectionCtx, entry.GameID, entry.PackageID, 0, entrySlot.MediaID, "blob", replacement.MediaID)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("selection escaped in-flight launch admission: %v", err)
 	}
 	stored, err := s.CoreEntry(ctx, entry.GameID)
-	if err != nil || stored.MediaID != entry.MediaID {
+	if storedSlot, _ := stored.Slot(0); err != nil || storedSlot.MediaID != entrySlot.MediaID {
 		t.Fatalf("in-flight selection changed: %+v err=%v", stored, err)
 	}
 }

@@ -83,19 +83,20 @@ func TestHardDiskImportReportsGeometry(t *testing.T) {
 		t.Fatalf("255-head import %+v %v", refused, err)
 	}
 	pkg := strings.Repeat("a", 64)
-	entry, err := store.CreateCoreMediaEntry(ctx, "Linux disk", "fes.pc386", pkg, protocol.HardDiskRole, refused.MediaID)
+	entry, err := store.CreateCoreMediaEntry(ctx, "Linux disk", "fes.pc386", pkg, []catalog.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: refused.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot, _ := entry.Slot(protocol.AtaDiskUnit)
 	var apiErr *protocol.APIError
-	if source, err := s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytes); source != nil || !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "255 heads") {
+	if source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes); source != nil || !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "255 heads") {
 		t.Fatalf("255-head launch %+v %v", source, err)
 	}
 	override := protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}
 	if entry, err = store.SetCoreEntryDiskGeometry(ctx, entry.GameID, pkg, refused.MediaID, &override); err != nil {
 		t.Fatal(err)
 	}
-	source, err := s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytes)
+	source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes)
 	if err != nil || source.disk.Geometry != override {
 		t.Fatalf("override launch %+v %v", source, err)
 	}
@@ -116,11 +117,12 @@ func TestHardDiskLaunchGeometryAndStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := strings.Repeat("a", 64)
-	entry, err := store.CreateCoreMediaEntry(ctx, "Ultima VI", "fes.pc386", pkg, protocol.HardDiskRole, media.MediaID)
+	entry, err := store.CreateCoreMediaEntry(ctx, "Ultima VI", "fes.pc386", pkg, []catalog.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytes)
+	slot, _ := entry.Slot(protocol.AtaDiskUnit)
+	source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes)
 	if err != nil || source.disk.Geometry != (protocol.DiskGeometry{Cylinders: 30, Heads: 4, SectorsPerTrack: 17}) || source.disk.Size != 1<<20 || source.disk.SHA256 != media.MediaID {
 		t.Fatalf("inferred %+v %v", source, err)
 	}
@@ -147,16 +149,13 @@ func TestHardDiskLaunchGeometryAndStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytes)
+	source, err = s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes)
 	if err != nil || source.disk.Geometry != override {
 		t.Fatalf("override %+v %v", source, err)
 	}
 	_ = source.Close()
-	// No selection launches with the drive empty; another role is refused.
-	if source, err := s.readHardDisk(ctx, catalog.CoreEntry{GameID: entry.GameID}, protocol.AtaDiskMaxBytes); source != nil || err != nil {
-		t.Fatalf("diskless %+v %v", source, err)
-	}
-	if _, err := s.readHardDisk(ctx, catalog.CoreEntry{MediaRole: protocol.DiskRole, MediaID: media.MediaID}, protocol.AtaDiskMaxBytes); err == nil {
+	// Another role is refused.
+	if _, err := s.readHardDisk(ctx, catalog.SlotMedia{Unit: protocol.AtaDiskUnit, Role: protocol.DiskRole, MediaID: media.MediaID}, nil, protocol.AtaDiskMaxBytes); err == nil {
 		t.Fatal("floppy role launched as a hard disk")
 	}
 }

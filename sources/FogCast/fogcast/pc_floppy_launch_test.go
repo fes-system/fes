@@ -99,7 +99,7 @@ func TestPc386FloppyEntryLaunch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.FloppyRole, media.MediaID); err != nil {
+		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID); err != nil {
 			var apiErr *protocol.APIError
 			if errors.As(err, &apiErr) {
 				t.Fatalf("%v cause=%v", err, apiErr.Cause)
@@ -134,16 +134,16 @@ func TestPc386BOnlyFloppyRefusedForBoot(t *testing.T) {
 	checkBootError := func(err error) {
 		t.Helper()
 		var apiErr *protocol.APIError
-		if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "insert this image in B:") {
+		if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "drive A: cannot read this disk; put it in B:") {
 			t.Fatalf("expected boot floppy admission error, got %v", err)
 		}
 	}
-	_, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.FloppyRole, media.MediaID)
+	_, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID)
 	checkBootError(err)
 
 	// A previously stored B:-only primary disk is refused before upload or load.
 	store := s.catalog.(coreMediaCatalog)
-	legacy, err := store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.FloppyRole, media.MediaID)
+	legacy, err := store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}

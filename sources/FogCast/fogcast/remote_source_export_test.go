@@ -82,7 +82,7 @@ func TestLibrarySourceExportsOnlyLocalZX81Cassettes(t *testing.T) {
 	}
 	createFor := func(title, core, pkgID, role string, media catalog.CoreMedia) catalog.CoreEntry {
 		t.Helper()
-		entry, err := store.CreateCoreMediaEntry(ctx, title, core, pkgID, role, media.MediaID)
+		entry, err := store.CreateCoreMediaEntry(ctx, title, core, pkgID, []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: media.MediaID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestLibrarySourceExportsOnlyLocalZX81Cassettes(t *testing.T) {
 		return createFor(title, core, pkg, role, media)
 	}
 	good := putMedia([]byte("cassette"))
-	entry, err := store.CreateFirmwareRequiredEntry(ctx, "Cassette", "community.zx81-clone", pkg, "cassette", good.MediaID)
+	entry, err := store.CreateFirmwareRequiredEntry(ctx, "Cassette", "community.zx81-clone", pkg, []catalog.SlotMedia{{Unit: 0, Role: "cassette", MediaID: good.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
