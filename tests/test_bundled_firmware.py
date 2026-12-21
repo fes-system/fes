@@ -177,7 +177,7 @@ class BundledFirmwareTests(unittest.TestCase):
     def test_v1_firmware_set_is_the_agreed_one(self):
         # Spectrum 48K, 128K/+2 and +2A/+3, and EmuTOS for the ST (Deano,
         # 1 November 2026). ZX81 family, Pentagon and C64 stay user-supplied.
-        firmware = [e for e in fw.FIRMWARE if e['kind'] == 'firmware']
+        firmware = [e for e in fw.FIRMWARE if e['kind'] == 'firmware' and not e.get('open_rom')]
         self.assertEqual(sorted(e['core_id'] for e in firmware),
                          ['fes.atari-st', 'fes.spectrum', 'fes.spectrum-plus3', 'fes.spectrum128'])
         sizes = {e['core_id']: e['size'] for e in firmware}
@@ -253,7 +253,8 @@ class CatalogOpenROMTests(unittest.TestCase):
 
     def stage(self, out='out'):
         with patch.object(fw, 'assemble_open_rom', self.assemble):
-            return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD')
+            return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD',
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] != 'pcxt'))
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
@@ -300,7 +301,8 @@ class CatalogOpenROMTests(unittest.TestCase):
     def test_a_wrong_size_image_is_refused(self):
         with patch.object(fw, 'assemble_open_rom', lambda model, root: b'short'), \
                 self.assertRaisesRegex(ValueError, 'built 5 bytes'):
-            fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD')
+            fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD',
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] != 'pcxt'))
 
 
 if __name__ == '__main__':

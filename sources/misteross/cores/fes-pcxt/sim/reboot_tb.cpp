@@ -36,8 +36,13 @@ int main(int argc, char **argv) {
     uint64_t cycles=0;
     unsigned pixel_phase=0, pending_address=0;
     bool pending=false, tracing=false, pressed=false;
+#ifdef PCXT_FES_BIOS_POST
+    constexpr unsigned BOOT_WARM=PCXT_FES_BIOS_WARM, HALT_BEEP=PCXT_FES_BIOS_POST_ERROR,
+                       POST_DONE=PCXT_FES_BIOS_POST, INT_19=PCXT_FES_BIOS_BOOT;
+#else
     // GLaBIOS 0.4.2 8X addresses from its listing.
     constexpr unsigned BOOT_WARM=0xfe05b, HALT_BEEP=0xfe876, POST_DONE=0xfe49a, INT_19=0xfe6f2;
+#endif
     std::vector<unsigned> recent(4096);
     unsigned recent_next=0;
     unsigned boot_warm=0, post_done=0, int19=0, boot_sector=0;

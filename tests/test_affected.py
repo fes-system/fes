@@ -768,6 +768,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_media_diag.py': {'pcxt'},
             'scripts/sim_fes_pcxt_mailbox.py': {'pcxt'},
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
+            'scripts/build_fes_xt_bios.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
             'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},

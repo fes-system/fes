@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate the DE25 PC/XT standard component with GLaBIOS and the FreeDOS floppy.
+"""Simulate the DE25 PC/XT standard component with FES XT BIOS and the FreeDOS floppy.
 
 Checks firmware upload, HPS capture window grants, BIOS POST from SDRAM, FVI1
 (640x200 CGA + palette + RAST beacon) raw-frame capture in HPS DDR, CPU-HDMI GP
@@ -39,13 +39,10 @@ def load(path, name):
 
 
 def firmware_image():
-    """The upload image: GLaBIOS top-aligned in the F0000 window, then CGA and MDA fonts."""
+    """The upload image: FES XT BIOS top-aligned in the F0000 window, then CGA and MDA fonts."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import pcxt_bios
-    import sim_fes_pcxt
-    lock = pcxt_bios.json.loads((PCXT / "firmware/hardware-dos.json").read_text())
-    bios = pcxt_bios.checked_file(PCXT / lock["bios"]["file"], lock["bios"])
-    return pcxt_bios.firmware_window(bios) + sim_fes_pcxt.cga_font() + sim_fes_pcxt.mda_font()
+    return pcxt_bios.upload_image(ROOT)
 
 
 def floppy():

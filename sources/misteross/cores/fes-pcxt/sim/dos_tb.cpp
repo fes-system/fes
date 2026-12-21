@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     require(argc == 3 || argc == 4, "firmware, floppy and optional scenario arguments", 0);
     const std::string scenario=argc==4 ? argv[3] : "dos";
-    require(scenario=="dos" || scenario=="com" || scenario=="game", "unknown DOS scenario", 0);
+    require(scenario=="dos" || scenario=="com" || scenario=="game" || scenario=="bios-services", "unknown DOS scenario", 0);
     const auto firmware = read_file(argv[1]);
     auto disk = read_file(argv[2]);
     bool disk_modified=false;
@@ -42,13 +42,16 @@ int main(int argc, char **argv) {
     std::vector<unsigned> key_codes;
     std::ofstream trace("bus.log");
     uint64_t cycles=0, post_cycle=0, boot_cycle=0, sector_cycle=0, prompt_cycle=0, dir_cycle=0;
+#ifdef PCXT_FES_BIOS_POST
+    uint64_t post_beep_begin=0, post_beep_end=0;
+#endif
     unsigned pixel_phase=0, bat_reads=0, key_reads=0, media_reads=0;
     unsigned dma2_completions=0, irq6_edges=0, pending_address=0;
     bool pending=false, last_dma=false, last_irq=false, post=false, boot=false, sector=false, live=false;
     uint64_t instructions=0;
     bool prompt=false, directory=false, frame_complete=false, collecting=false;
     bool restored_prompt_needs_clear=false;
-    bool game_launch=false, graphics_mode=false;
+    bool game_launch=false, graphics_mode=false, cga_mode6_colour=false;
     uint64_t graphics_writes=0, mode_graphics_writes=0, frame_after_cycle=0, com_cycle=0;
     std::vector<unsigned char> frame(1280*720*3);
     unsigned frame_pixels=0;
@@ -105,7 +108,15 @@ int main(int argc, char **argv) {
         const bool dma=d.dma2_done, irq=d.fdc_irq;
         d.clk=1;d.eval();pixel_edge();++cycles;
         if(media_taken) {
-            if (!disk_modified) require(media_data==disk[pending_address],"SDRAM floppy byte differs from image",cycles);
+            if (!disk_modified) {
+                unsigned expected=disk[pending_address];
+                // The original boot-sector test changes two bytes of sector 2 after its first read.
+                if(scenario=="bios-services" && sector && media_reads>=1024) {
+                    if(pending_address==512) expected=0x5a;
+                    if(pending_address==513) expected=0xa5;
+                }
+                require(media_data==expected,"SDRAM floppy byte differs from expected image",cycles);
+            }
 #ifdef PCXT_WRITABLE_TEST
             if(track_saved_sector && pending_address>=saved_sector_address && pending_address<saved_sector_address+512) {
                 const unsigned index=pending_address-saved_sector_address;
@@ -119,14 +130,29 @@ int main(int argc, char **argv) {
         last_dma=dma;last_irq=irq;
         if(consumed) {
             ++instructions;
+#ifdef PCXT_FES_BIOS_POST
+            if(ip==PCXT_FES_BIOS_ERROR || ip==PCXT_FES_BIOS_POST_ERROR) {screen();require(false,"FES XT BIOS reported POST/boot error",cycles);}
+            if(ip==PCXT_FES_BIOS_POST && !post) {post=true;post_cycle=cycles;}
+            if(ip==PCXT_FES_BIOS_BOOT && !boot) {
+                require(post_beep_begin && post_beep_end > post_beep_begin &&
+                        post_beep_end-post_beep_begin >= 5000000 &&
+                        post_beep_end-post_beep_begin <= 12000000,
+                        "FES XT POST speaker gate duration",cycles);
+#else
             if(ip==0xfe47a)require(false,"BIOS reported POST error",cycles);
             if(ip==0xfe49a && !post) {require(flags==0,"BIOS POST flags",cycles);post=true;post_cycle=cycles;}
             if(ip==0xfe6f2 && !boot) {
+#endif
                 boot=true;boot_cycle=cycles;
                 require(word(0x41a)==word(0x41c),"BIOS keyboard buffer not empty after self-test",cycles);
                 const auto post_text=screen();
+#ifdef PCXT_FES_BIOS_POST
+                require(post && post_text.find("FES XT BIOS 1.00")!=std::string::npos &&
+                        post_text.find("640 KB")!=std::string::npos,"FES XT BIOS POST text missing",cycles);
+#else
                 require(post_text.find("GLaBIOS")!=std::string::npos &&
                         post_text.find("640")!=std::string::npos,"BIOS POST text missing",cycles);
+#endif
                 require(post_text.find("POST Error")==std::string::npos,"BIOS POST error text",cycles);
             }
             if(ip==0x7c00 && !sector) {
@@ -146,6 +172,13 @@ int main(int argc, char **argv) {
         }
         if(done && game_launch && wr && kind==1 && (addr&0xffff)==0x3d8 && (data&2)) graphics_mode=true;
         if(done && kind==1) {
+#ifdef PCXT_FES_BIOS_POST
+            if(wr && post && !boot && (addr&0xffff)==0x61) {
+                if((data&3)==3 && !post_beep_begin) post_beep_begin=cycles;
+                if((data&3)==0 && post_beep_begin && !post_beep_end) post_beep_end=cycles;
+            }
+#endif
+            if(wr && (addr&0xffff)==0x3d9 && data==0x0f) cga_mode6_colour=true;
             trace<<cycles<<" "<<(wr?'W':'R')<<" "<<std::hex<<addr<<" "<<data<<std::dec<<"\n";
             if(!wr && (addr&0x3ff)==0x60) {
                 // 0xaa is BAT during POST and the XT left-shift break after
@@ -257,6 +290,30 @@ int main(int argc, char **argv) {
     exchange(2,0,1); // Release only after the complete initial disk is committed.
     for(unsigned a=0;a<disk.size();++a)
         require(byte(0x100000+a)==disk[a],"uploaded disk differs in SDRAM",cycles);
+    if(scenario=="bios-services") {
+        std::string text;
+        do {
+            for(unsigned i=0;i<1000000;++i) step();
+            text=screen();
+            require(text.find("FES XT SERVICES FAIL")==std::string::npos,"guest BIOS service test failed",cycles);
+        } while(text.find("FES XT SERVICES READY")==std::string::npos);
+        exchange(3,0,1u<<14); // K through the runtime keyboard mailbox.
+        do {
+            for(unsigned i=0;i<1000000;++i) step();
+            text=screen();
+            require(text.find("FES XT SERVICES FAIL")==std::string::npos,"guest BIOS keyboard service failed",cycles);
+        } while(text.find("FES XT SERVICES PASS")==std::string::npos);
+        exchange(3,0,0);
+        require(post && boot && sector && bat_reads==1 && key_reads>=1 && irq6_edges>=2,
+                "incomplete XT BIOS service path",cycles);
+        require(cga_mode6_colour,"CGA mode 6 foreground color was never programmed",cycles);
+        require(byte(0x100000+512)==0x5a && byte(0x100000+513)==0xa5,
+                "BIOS diskette write did not persist through physical SDRAM",cycles);
+        std::ofstream result("result.json");
+        result<<"{\"result\":\"PASS\",\"classification\":\"host simulation only\",\"cycles\":"<<cycles<<"}\n";
+        std::cout<<"PASS FES XT BIOS services: equipment, RAM size, CGA text and pixels, floppy read/write and DMA boundary, keyboard at "<<cycles<<" clocks\n";
+        return 0;
+    }
     while(!prompt)step();
     // Exercise the runtime's modifier ordering with delayed row exchanges.
     // Its Shift+A -> B update releases A, releases Shift, then makes B; row

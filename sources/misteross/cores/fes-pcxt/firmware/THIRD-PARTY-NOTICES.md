@@ -11,7 +11,10 @@ FAT12 directory, `FDCONFIG.SYS`, `AUTOEXEC.BAT`, and `FESXT.TXT` marker are
 assembled by the tracked `build_pcxt_freedos_image.py` script. The exact image
 is SHA-256 `140a2d0a507f7452790e73416dd4dab2c66a89e09a71e26b2ca8f95d1f3c5e5c`.
 
-`GLABIOS_0.4.2_8X.ROM` is the pinned GLaBIOS 0.4.2 8088 XT/5160 ROM from
+The normal system ROM, `fes_xt/fes-xt.bin`, is original FES GPL-3.0-only firmware.
+Its complete source and GPL licence are in `fes_xt/`.
+
+`GLABIOS_0.4.2_8X.ROM` is the comparison fixture, the pinned GLaBIOS 0.4.2 8088 XT/5160 ROM from
 [the upstream release](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2),
 licensed GPL-3.0. The ROM includes font bitmaps credited upstream to VileR
 under CC-BY-SA-4.0. See `LICENSE-GLaBIOS.txt` and

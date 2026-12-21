@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot GLaBIOS + FreeDOS in host simulation to verify MDA 8x14 and Hercules 720x348 video."""
+"""Boot FES XT BIOS + FreeDOS in host simulation to verify MDA 8x14 and Hercules 720x348 video."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,6 @@ import sim_fes_pcxt as sim
 import verilator_config as lint
 
 ROOT = sim.ROOT
-DEFAULT_BIOS = ROOT / 'cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM'
 
 TINT_CHOICES = {'white': 0, 'green': 1, 'amber': 2}
 TINT_PALETTE = {
@@ -38,23 +37,15 @@ VIDEO_DOS_SOURCES = (
 )
 
 
-def resolve_bios(bios_arg: Path | None, download: bool) -> Path | None:
-    """Prefer an explicit BIOS, then the checked-in GLaBIOS ROM, else --download."""
-    if bios_arg is not None:
-        return bios_arg
-    if DEFAULT_BIOS.is_file():
-        return DEFAULT_BIOS
-    if download:
-        return None
-    raise FileNotFoundError(f'checked-in BIOS missing at {DEFAULT_BIOS}; pass --bios or --download')
-
-
 def prepare_video_dos_sim(build: Path, *, verilator: str = 'verilator',
                           bios_path: Path | None = None, download: bool = False) -> Path:
     """Verify ROMs/fonts/vendor RTL and build Vvideo_dos_top in build/."""
     build.mkdir(parents=True, exist_ok=True)
-    selected_bios = resolve_bios(bios_path, download)
-    bios.fixture_inputs(build, selected_bios, None, download=download)
+    firmware_flags = ''
+    if bios_path:
+        bios.fixture_inputs(build, bios_path, None, download=download)
+    else:
+        firmware_flags = bios.fes_fixture_inputs(build)
     cga_glyphs = sim.cga_font()
     mda_glyphs = sim.mda_font()
     (build / 'cga_font.hex').write_text(''.join(f'{b:02x}\n' for b in cga_glyphs))
@@ -74,7 +65,7 @@ def prepare_video_dos_sim(build: Path, *, verilator: str = 'verilator',
         '-I' + str(build),
         '-I' + str(ROOT / 'cores/fes-common/generated'),
         *('-I' + str(sim.vendor_dir(vendor)) for vendor in sim.CHIP_VENDORS),
-        '-CFLAGS', '-std=c++17 -O2',
+        '-CFLAGS', '-std=c++17 -O2' + firmware_flags,
         '-I' + str(ROOT / 'cores/fes-pcxt/sim'),
         *(str(ROOT / p) for p in VIDEO_DOS_SOURCES),
     ], check=True)
@@ -391,7 +382,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tint', choices=tuple(TINT_CHOICES), default='white')
     parser.add_argument('--out', type=Path, help='output directory for PNG screenshots and result.json')
-    parser.add_argument('--bios', type=Path, help='optional path to GLABIOS_0.4.2_8X.ROM')
+    parser.add_argument('--bios', type=Path, help='optional explicit legacy comparison BIOS')
     parser.add_argument('--download', action='store_true', help='download BIOS if checked-in ROM absent')
     parser.add_argument('--prepare-only', action='store_true', help='compile Vvideo_dos_top without running')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
