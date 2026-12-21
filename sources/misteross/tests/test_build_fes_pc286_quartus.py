@@ -26,6 +26,8 @@ class Pc286Package(unittest.TestCase):
         for path in (*project.STEP_SOURCES, *project.MACHINE, *project.SHELL,
                      "scripts/pc286_pipeline.py", "scripts/pc286_diagnostic.py",
                      "scripts/build_pc286_vgabios.py", "cores/fes-pc286/sim/bootstrap.S",
+                     "cores/fes-pc286/firmware/fes_at286/post286.inc",
+                     "cores/fes-pc286/firmware/fes_at286/COPYING",
                      "cores/fes-pc286/sim/pc286_lockstep.sv", "cores/fes-pc286/rtl/pc286_pipeline.sv"):
             self.assertTrue(covered(path, record["source_roots"]), path)
             self.assertIn(path, record["source_inputs"])
@@ -52,6 +54,8 @@ class Pc286Package(unittest.TestCase):
             fields = tomllib.loads(producer.manifest(self.record, payload).decode())
             self.assertEqual("fes.pc286", fields["core"]["id"])
             self.assertEqual(fields["build"]["id"], build_identity(self.record))
+            self.assertEqual(fields["source"]["license"], "GPL-3.0-only")
+            self.assertIn(fields["build"]["revision"], fields["source"]["notice"])
             self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
             self.assertEqual({i["id"] for i in fields["interfaces"] if i["required"]},
                              {"fes.video.fixed-720p60", "fes.keyboard.events", "fes.memory.hps-ddr",

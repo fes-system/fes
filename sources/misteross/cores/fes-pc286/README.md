@@ -683,8 +683,8 @@ overall TOPBENCH score. It cannot establish the timing of the lute.
 
 ## FES AT/286 system ROM
 
-The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
-for the 80286. Its text POST checks the ISA VGA option ROM, reports base
+The FES AT/286 ROM is the default 64 KiB system ROM for the DE10
+package and the DE25 HDMI+PR persona. It is assembled for the 80286. Its text POST checks the ISA VGA option ROM, reports base
 and extended memory, and starts the first ATA disk. It uses
 [GPL-3.0-only](firmware/fes_at286/COPYING) POST code and the existing MIT-licensed
 286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
@@ -695,7 +695,9 @@ make -C sources/misteross pc286-fes-bios
 make -C sources/misteross sim-fes-pc286-fes-bios
 ```
 
-The ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+The standalone test ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+Both production recipes authenticate the identical system ROM and 286 VGA
+option ROM using `firmware.lock`.
 The simulation verifies the POST banner in VGA memory, the POST codes on
 port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
 existing ATA, keyboard, memory, graphics and speaker checks. This target
