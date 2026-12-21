@@ -104,6 +104,12 @@ slot only when a commit names it, and refuses the displayed one.
 
 ### Frames
 
+After activation, DE25 MENU has a validated black scanout before its presenter
+submits a frame. `capture_frame` exposes that initial state as an all-black
+RGB24 image with logical sequence `0`; the two hardware bootstrap frames are
+hidden from the logical sequence. Sequence `0` therefore means the safe-black
+initial frame is displayed, not that no frame can be captured.
+
 A frame uses two JSON lines on **one connection**:
 
 ```json

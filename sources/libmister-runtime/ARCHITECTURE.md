@@ -2061,3 +2061,8 @@ coalesces concurrent waiters (up to 16), serves static screens directly from
 (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`) and returns it via
 `SCM_RIGHTS` with `"frame_capture"` metadata for `mister-agent`'s
 `/v1/display/frame` and `/v1/display/stream` endpoints.
+
+Idle DE25 MENU also exposes its validated, all-black initial scanout at logical
+sequence `0`; the adapter's two physical bootstrap frames are intentionally
+hidden from the logical sequence. Capture verifies scanout health and returns
+the corresponding black RGB24 image before the first presenter frame.
