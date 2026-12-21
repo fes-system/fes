@@ -92,7 +92,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 		return
 	}
-	if a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() {
+	if a.textEntryOpenLocked() {
 		switch cmd {
 		case CmdSafeAreaIn, CmdSafeAreaOut, CmdLayoutCycle:
 			return
