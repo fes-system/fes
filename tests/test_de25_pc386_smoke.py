@@ -278,6 +278,74 @@ class Pc386SmokeTests(unittest.TestCase):
         runner.keys.assert_not_called()
         runner.record.assert_called_once_with("freedos", {"session": "s1", "generation": 3})
 
+    def test_freedos_boot_reading_falls_back_to_psm11_on_network_frame_miss(self):
+        frame = Path("freedos-03.png")
+        psm6_miss = "FreeCom version 0.86\nCt}\n"
+        psm11_hit = "FreeCom version 0.86\nCi\\}\n"
+        with patch.object(smoke, "read_region", side_effect=[psm6_miss, psm11_hit]) as region:
+            self.assertEqual(smoke.freedos_boot_reading(frame, "FreeCom version 0.86\n)\n"), psm11_hit)
+        self.assertEqual(region.call_args_list, [
+            call(frame, smoke.FREEDOS_OCR_FILTER, 6),
+            call(frame, smoke.FREEDOS_OCR_FILTER, 11),
+        ])
+
+    def test_wait_for_dos_does_not_press_menu_key_when_prompt_or_boot_is_visible(self):
+        menu = "Select from Menu [0123]\n1 - Games: DOS in conventional memory\n"
+
+        def make_smoke():
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.host = Mock()
+            run.host.req.return_value = {"id": "sess-1", "core_package": {"generation": 2}}
+            run.keys = Mock()
+            run.record = Mock()
+            return run
+
+        def run_frames(run, frames):
+            def fake_wait(name, pred, timeout):
+                for idx, f in enumerate(frames, 1):
+                    res = pred(Path(f"{name}-{idx:02d}.png"))
+                    if res is not None:
+                        return {**res, "frame": f"{name}-{idx:02d}.png"}
+                return None
+
+            run.wait_for = Mock(side_effect=fake_wait)
+            return run.wait_for_dos("freedos")
+
+        # Case A1: scrollback menu + prompt visible in raw OCR.
+        run = make_smoke()
+        with patch.object(smoke, "tesseract", return_value=menu + "FreeCom version 0.86\nC:\\>\n"):
+            result = run_frames(run, ["f1", "f2"])
+        self.assertEqual(result, {"session": "sess-1", "generation": 2, "frame": "freedos-01.png"})
+        run.keys.assert_not_called()
+
+        # Case A2: scrollback menu + prompt only detected by filtered PSM 11 fallback.
+        run = make_smoke()
+        with patch.object(smoke, "tesseract", return_value=menu + "FreeCom version 0.86\n)\n"), \
+             patch.object(smoke, "read_region", side_effect=[
+                 menu + "FreeCom version 0.86\nCt}\n",
+                 menu + "FreeCom version 0.86\nCi\\}\n",
+             ]):
+            result = run_frames(run, ["f1", "f2"])
+        self.assertEqual(result, {"session": "sess-1", "generation": 2, "frame": "freedos-01.png"})
+        run.keys.assert_not_called()
+
+        # Case B: scrollback menu + HimemX already running (no prompt yet) for 2 frames.
+        run = make_smoke()
+        with patch.object(smoke, "tesseract", return_value=menu + "HimemX 3.38\n"), \
+             patch.object(smoke, "read_region", return_value=menu + "HimemX 3.38\n"):
+            result = run_frames(run, ["f1", "f2"])
+        self.assertIsNone(result)
+        run.keys.assert_not_called()
+
+        # Case C: 2 consecutive genuine menu-only frames still select profile "1".
+        run = make_smoke()
+        with patch.object(smoke, "tesseract", return_value=menu), \
+             patch.object(smoke, "read_region", return_value=menu):
+            result = run_frames(run, ["f1", "f2"])
+        self.assertIsNone(result)
+        run.keys.assert_called_once_with("1")
+        run.record.assert_any_call("freedos_selected_game_profile", {"frame": "freedos-02.png", "key": "1"})
+
 
 class QuakeBenchmarkTests(unittest.TestCase):
     def test_saved_logs_uses_selected_kit_and_keeps_d25_default(self):

@@ -276,10 +276,15 @@ def freedos_visible(text, drive="c"):
 
 
 def freedos_boot_reading(frame, seen, drive="c"):
-    """Keep a PSM 11 reading that already shows FreeDOS; otherwise retry the text block."""
+    """Keep a PSM 11 reading that already shows FreeDOS; otherwise retry filtered PSM 6/11."""
     if freedos_visible(seen, drive=drive):
         return seen
-    return read_region(frame, FREEDOS_OCR_FILTER, 6)
+    text = seen
+    for psm in (6, 11):
+        text = read_region(frame, FREEDOS_OCR_FILTER, psm)
+        if freedos_visible(text, drive=drive):
+            return text
+    return text
 
 
 MARKER_WORDS = (
@@ -399,8 +404,13 @@ class Smoke:
             if freedos_visible(text, drive=drive):
                 live = self.host.req("/api/v1/session")
                 return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
+            boot_started = any(
+                pattern.search(sample)
+                for sample in (raw, text)
+                for pattern in (_FREECOM, _HIMEMX)
+            )
             if (not name.startswith("quake") and
-                    not _FREECOM.search(raw) and
+                    not boot_started and
                     re.search(r"Select from Menu", raw, re.I) and
                     re.search(r"Games:\s*DOS in conventional memory", raw, re.I)):
                 menu_frames += 1

@@ -671,6 +671,19 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(run.count("refresh_boundary=False"), 2)
         self.assertNotIn("wait_for_structured_menu()", run)
 
+    def test_menu_smoke_receives_the_pool_capture_mode(self) -> None:
+        source = DRIVER.read_text()
+        menu = source[source.index('elif [ "$CORE_ID" = fes.menu ]'):]
+        self.assertIn('EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"', menu)
+        self.assertIn('C_VIDEO_MODE="$EFFECTIVE_VIDEO_MODE"', menu)
+
+    def test_pr_menu_smoke_runs_the_exact_head_script(self) -> None:
+        source = DRIVER.read_text()
+        menu = source[source.index('elif [ "$CORE_ID" = fes.menu ]'):]
+        self.assertIn('MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"', menu)
+        self.assertIn('if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi', menu)
+        self.assertNotIn('MENU_SMOKE="$Q/hil-de25-menu.py"', menu)
+
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER):]

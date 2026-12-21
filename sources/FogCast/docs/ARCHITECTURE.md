@@ -403,6 +403,16 @@ as a PSX disc's does, only so the container may pass the unbound stream's
 and it still refuses a cartridge whose P and sprites do not fit the shell's
 64 MiB SDRAM.
 
+A MiSTer port's library launch can also carry the user's own boot ROMs,
+named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
+declares (`mister.gba`: `gba_bios`). `readCoreEntrySlot` puts them ahead
+of the streamed file as one FESBOOT1 stream, and the runtime's
+`MisterBootPlan` sends each to its download index before the file, as
+Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
+is the file alone and the core keeps its built-in firmware. The ROMs count
+against the stream's 32 MiB limit, so a file that fills it is refused with
+them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
 not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package
@@ -5605,6 +5615,19 @@ transition lock:
   by `hostapi` with per-write deadline and flushing) and exposed by
   `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`.
   Host unit/race tests cover this path; live DE25 kit HIL remains pending.
+- **Network audio stream**: `Client.CaptureAudio` sends Protocol 2
+  `capture_audio` (`after_seq`), receives a sealed `memfd` over
+  `SCM_RIGHTS` plus `audio_capture` metadata, and reads 48 kHz stereo
+  `s16le` bytes. `GET /v1/audio/stream?format=pcm|wav|raw|fesa` is
+  Bearer-authenticated, outside `guardKitLease`, capped at 4 concurrent
+  streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
+  and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
+  header; `fesa` prefixes each chunk with a 32-byte little-endian header
+  whose `mono_ns` matches `FESF`. PCM1 samples are fenced and CRC-checked
+  before publish; core retirement unmaps the tap. Idle or unmapped PCM
+  emits timed silence. `targetclient.Client.OpenAudioStream` backs
+  `fogcast.Service.OpenAudioStream` and
+  `GET /api/v1/session/audio/stream`.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires

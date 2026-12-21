@@ -52,8 +52,9 @@ Each changed path gets a class and a component:
   computer-specific code as ZX81. Those labels are not the PR seal.
   The captured ZX81 firmware generator also selects the ZX81 hardware check.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
-  DE25 HIL is a normal exact-head merge gate. Video jobs default to CBL
-  because that kit is normally routed through the shared HDMI switch.
+  DE25 HIL is a normal exact-head merge gate. Physical HDMI jobs default to
+  J8G; CBL has no usable HDMI capture. Claim and capture routing:
+  [kit provisioning](ops/kit-provisioning.md).
   MENU uses volatile `fogcast core-load`; ZX81 and other DE25 machines use
   package import and launch.
   PASS requires visible capture from
