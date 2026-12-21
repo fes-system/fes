@@ -5,8 +5,6 @@
 module hdmi_pr_realcore_slot_sms (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -24,8 +22,6 @@ module hdmi_pr_realcore_slot_sms (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
     output reg  [15:0]  audio_sample
 );
     localparam [31:0]  PERSONA_ID = 32'hc003000e;
@@ -253,7 +249,7 @@ module hdmi_pr_realcore_slot_sms (
     assign win_address = cap_win_address[27:0];
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_sms = ^{pixel_reset_n, cap_win_address[31:28], win_readdata, win_readdatavalid, p0_drained};
+    wire unused_sms = ^{cap_win_address[31:28], win_readdata, win_readdatavalid, p0_drained};
     /* verilator lint_on UNUSEDSIGNAL */
 
     always @(posedge clk) begin
@@ -289,10 +285,5 @@ module hdmi_pr_realcore_slot_sms (
             gpi          <= mailbox_gpi;
             audio_sample <= core_audio;
         end
-    end
-
-    always @(posedge pixel_clk) begin
-        machine_video <= 28'd0;
-        video_active  <= 1'b0;
     end
 endmodule
