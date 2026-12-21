@@ -860,6 +860,9 @@ func TestUnlockAndPublishReleasesLockBeforePublishingWire(t *testing.T) {
 	}
 	const iterations = 200
 	var lastPtr uintptr
+	if initWire := b.cached(); initWire != nil {
+		lastPtr = reflect.ValueOf(initWire).Pointer()
+	}
 	for i := 1; i <= iterations; i++ {
 		if err := b.lockOperation(context.Background()); err != nil {
 			t.Fatalf("producer lockOperation iter %d: %v", i, err)
