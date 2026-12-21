@@ -59,7 +59,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
 commit = "9710f1a6776158473f737e359965a8de924a30a7"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.gba"
