@@ -89,7 +89,7 @@ FES never ships the BIOS.
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
-Home, first-run setup, the Systems room and the core catalog show `v1`
+Home, first-run setup and the core catalog show `v1`
 and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version

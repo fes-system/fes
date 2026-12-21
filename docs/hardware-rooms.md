@@ -1,18 +1,14 @@
 # Hardware rooms and system workbenches
 
-The tenfoot **Systems** room (`example.computers`) lists prepared playable
-library entries and their editions. Confirm starts the focused entry through
-`session.launch`; **Set up** opens its workbench with the selected game and
-core IDs. With no entries, **Add system** opens the system workbench so setup
-remains available. Home also includes prepared host-library systems beside
-kit-local installed packages.
+Home's SYSTEMS wall opens the system view (`example.core`) for every machine,
+including a core with no catalog presentation. Home also includes prepared
+host-library systems beside kit-local installed packages.
 
 ## System workbench
 
 Home opens the [core screen](ux/references/core-screens/README.md)
 (`example.core`) for the ZX81, Spectrum, Atari ST and Commodore 64 families.
-The workbench below remains for Systems, the other families and a running
-machine's setup route. On the ZX81 core screen, **Expansions** opens the
+The workbench below remains for a running machine's setup route. On the ZX81 core screen, **Expansions** opens the
 Sinclair workbench.
 
 `example.system` covers the ZX81 family, Commodore 64, the Spectrum 48K/128K/+3

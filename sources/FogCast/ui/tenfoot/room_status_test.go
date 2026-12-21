@@ -17,9 +17,9 @@ func TestOpenRoomKeepsItsStatusAcrossLibraryReload(t *testing.T) {
 	waitFor(t, app, "initial library", func(s Snapshot) bool { return !s.Loading && len(s.Games) > 0 })
 
 	app.mu.Lock()
-	app.openRoomLocked("example.computers")
+	app.openRoomLocked("example.core")
 	app.mu.Unlock()
-	opened := waitRoom(t, app, "example.computers")
+	opened := waitRoom(t, app, "example.core")
 	title := opened.Status
 	if title == "" || strings.Contains(title, "titles") {
 		t.Fatalf("room opened with status %q", title)
@@ -80,9 +80,9 @@ func TestRoomReturnFromLibraryShowsItsStatus(t *testing.T) {
 		app := newRoomApp(t, h, rooms.NewIndex(rooms.Examples()), false)
 		waitFor(t, app, "initial library", func(s Snapshot) bool { return !s.Loading && len(s.Games) > 0 })
 		app.mu.Lock()
-		app.openRoomLocked("example.computers")
+		app.openRoomLocked("example.core")
 		app.mu.Unlock()
-		title := waitRoom(t, app, "example.computers").Status
+		title := waitRoom(t, app, "example.core").Status
 
 		gate := make(chan struct{})
 		arrived := make(chan struct{}, 1)
@@ -120,9 +120,9 @@ func TestParentRoomShowsItsStatusAfterNestedRoom(t *testing.T) {
 	app := newRoomApp(t, h, rooms.NewIndex(rooms.Examples()), false)
 	waitFor(t, app, "initial library", func(s Snapshot) bool { return !s.Loading && len(s.Games) > 0 })
 	app.mu.Lock()
-	app.openRoomLocked("example.computers")
+	app.openRoomLocked("example.core")
 	app.mu.Unlock()
-	parent := waitRoom(t, app, "example.computers").Status
+	parent := waitRoom(t, app, "example.core").Status
 
 	app.mu.Lock()
 	app.openNestedRoomLocked("example.hardware", "")
@@ -134,7 +134,7 @@ func TestParentRoomShowsItsStatusAfterNestedRoom(t *testing.T) {
 	app.mu.Lock()
 	app.leaveRoomLocked()
 	app.mu.Unlock()
-	snap := waitRoom(t, app, "example.computers")
+	snap := waitRoom(t, app, "example.core")
 	if snap.Status != parent {
 		t.Fatalf("status after Back = %q, want the parent's %q", snap.Status, parent)
 	}

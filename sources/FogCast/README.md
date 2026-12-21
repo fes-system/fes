@@ -62,16 +62,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
   [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
 
-- Tenfoot ships **Home** and **Systems** for navigation, plus internal
-  **System setup** and **Sinclair setup** templates. The old demo rooms and
-  separate C64 wrapper are removed. Home links directly to Systems; Menu lists
-  Home, Systems and independently installed rooms, without setup duplicates.
-  Machine names are plain model names. New setups default to those names;
-  package versions/hashes and generated HIL labels do not become headings.
-  Custom game/setup names and exact launch/media identities are preserved.
-  Systems setup offers **Open library** when the source already advertises
-  configured entries. It refreshes the library and preserves ordinary launch
-  checks.
+- Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
+  **system view** (`example.core`) for navigation, plus internal **System
+  setup** and **Sinclair setup** templates. The old demo rooms, the separate
+  C64 wrapper and the old Systems, Console and Arcade rooms are removed; every
+  machine on SYSTEMS, including a core with no catalog presentation, opens the
+  system view. Machine names are plain model names. New setups default to
+  those names; package versions/hashes and generated HIL labels do not become
+  headings. Custom game/setup names and exact launch/media identities are
+  preserved.
 
   Home includes the ZX81 and Spectrum families, Atari ST, Commodore 64, PC/XT
   and PC 386; first-run setup lists whatever machines the kit has installed.
@@ -86,9 +85,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   **Show all cores** adds the held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
-- The tenfoot **Systems** room lists prepared playable systems, models and
-  editions. **Set up** opens the selected workbench; **Add system** remains
-  available with an empty library. The shared **System setup** groups related
+- The shared **System setup** groups related
   models into one family: Spectrum's 48K, 128K, +3 and Pentagon 128 share a
   **Variant** selector, as do ZX81, ZX80, TS1000 and TS1500. **Next system**
   changes families; title editions remain a separate choice. It chooses
