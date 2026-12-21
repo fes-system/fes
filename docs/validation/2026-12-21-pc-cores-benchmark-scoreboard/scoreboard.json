@@ -1,0 +1,97 @@
+{
+  "schema": "fes-pc-cores-scoreboard-v1",
+  "date": "2026-12-21",
+  "issue": 153,
+  "tracking_issue": 155,
+  "archive": {
+    "location": "wizball:/beast/archive/fes-validation/2026-12-21-pc-cores-benchmark-scoreboard",
+    "files": 65,
+    "bytes": 16886038,
+    "sha256": "7f07cb9564f4ffe6c0ba9ade9354e26ad790e77073df0f32bd5b28d77501018f"
+  },
+  "kit": {
+    "name": "de25-j8g",
+    "serial": "TRWU8J8G",
+    "video_mode": "hdmi",
+    "restore_verified_checks": "21/21"
+  },
+  "three_dbench_scale_resolution": {
+    "same_scale": true,
+    "explanation": "3DBENCH2.EXE (1.0c) renders a 1-pixel decimal point wedged into the bottom white bezel between the ones and tenths digits; 3DBENCH.EXE (1.0) wraps modulo 100 above 100 FPS.",
+    "de25_pcp5_1_0": 19.2,
+    "de25_pcp5_1_0c": 19.1,
+    "de25_486dx_1_0_displayed_wrapped": 42.8,
+    "de25_486dx_1_0c": 141.3,
+    "de10_pc386_max_1_0": 76.9,
+    "de10_pc386_max_1_0c_corrected": 75.7,
+    "de10_pc386_max_1_0c_prior_reading": 757
+  },
+  "measured_de25": {
+    "486dx": {
+      "commit": "10514bb2684feb12e60ef64f8000c557debb726a",
+      "pr": 747,
+      "fcore": "672d1bdb72ff07152a8476ef45fbc345df10a976b1c4edcf10cbb7368e90092f.fcore",
+      "fcore_sha256": "a8918474a731726567b497d6e6aeefedc0064f2c2e81a8bade533171a99e3cc6",
+      "clock_mhz": 111.904762,
+      "seed": 1,
+      "slack_ns": 0.258,
+      "alms": "45012/46800",
+      "benchmarks": {
+        "quake_demo1_muted": { "frames": 969, "seconds": 71.3, "fps": 13.6, "m_clocks_per_frame": 8.23, "mode": "320x200", "sound": "off" },
+        "quake_demo1_sound": { "frames": 969, "seconds": 74.4, "fps": 13.0, "m_clocks_per_frame": 8.61, "mode": "320x200", "sound": "sb16_dma5_11025hz", "hdmi_peak_rms": 12134, "hdmi_loud_windows": "679/3340" },
+        "doom_demo3_max": { "gametics": 2134, "realtics": 1285, "fps": 58.12, "m_clocks_per_frame": 1.93, "mode": "320x200", "sound": "off" },
+        "3dbench_1_0": { "displayed": 42.8, "note": "modulo-100 rollover above 100 FPS", "mode": "320x200", "sound": "off" },
+        "3dbench_1_0c": { "fps": 141.3, "m_clocks_per_frame": 0.79, "mode": "320x200", "sound": "off" },
+        "pcpbench_320x200": { "fps": 23.7, "m_clocks_per_frame": 4.72, "mode": "320x200", "sound": "off" },
+        "duke3d_e1l1_dnrate": { "fps": 48, "m_clocks_per_frame": 2.33, "mode": "320x200", "sound": "off", "method": "DNRATE on E1L1 rooftop start" },
+        "whetstone_sp": { "mwips": 25.560, "mwips_per_mhz": 0.2284, "compiler": "Watcom C/C++ 10.5 DOS/4GW -otexan -zp4 -om -fp5 -5r" },
+        "whetstone_dp": { "mwips": 22.168, "mwips_per_mhz": 0.1981, "compiler": "Watcom C/C++ 10.5 DOS/4GW -otexan -zp4 -om -fp5 -5r" },
+        "linpack_dp_rolled_n100": { "mflops": 3.40, "mflops_per_mhz": 0.0304, "norm_resid": 0.4, "resid": 7.4162898e-14, "machep": 1e-15 }
+      }
+    },
+    "pcp5": {
+      "commit": "09de7547be927247e67a4a511592ff846e6acef7",
+      "pr": 671,
+      "fcore": "ef91f5390d77a148727a10e78332d6e8ce2f43030e703626f1af6b25d59b317e.fcore",
+      "fcore_sha256": "21bb3ef9b60ebd387f6c0d5935fde561d50def0fdcc175d5596ba36c12366b54",
+      "clock_mhz": 61.437908,
+      "seed": 11,
+      "slack_ns": 0.268,
+      "alms": "44215/46800",
+      "benchmarks": {
+        "quake_demo1_muted": { "frames": 969, "seconds": 68.6, "fps": 14.1, "m_clocks_per_frame": 4.36, "mode": "320x200", "sound": "off" },
+        "quake_demo1_sound": { "frames": 969, "seconds": 71.3, "fps": 13.6, "m_clocks_per_frame": 4.52, "mode": "320x200", "sound": "sb16_dma5_11025hz", "hdmi_peak_rms": 11299, "hdmi_loud_windows": "692/3173" },
+        "doom_demo3_max": { "gametics": 2134, "realtics": 5205, "fps": 14.35, "m_clocks_per_frame": 4.28, "mode": "320x200", "sound": "off" },
+        "3dbench_1_0": { "fps": 19.2, "m_clocks_per_frame": 3.20, "mode": "320x200", "sound": "off" },
+        "3dbench_1_0c": { "fps": 19.1, "m_clocks_per_frame": 3.22, "mode": "320x200", "sound": "off" },
+        "pcpbench_320x200": { "status": "hung", "note": "hung after extender banner under both DOS/4GW 1.97 and DOS/32A 9.1.2" },
+        "duke3d": { "status": "hung", "note": "hung after extender banner under both DOS/4GW Pro 1.97 and DOS/32A 9.1.2" },
+        "whetstone_sp": { "status": "hung", "note": "hung after extender banner under both DOS/4GW 1.97 and DOS/32A 9.1.2" },
+        "whetstone_dp": { "status": "hung", "note": "hung after extender banner under both DOS/4GW 1.97 and DOS/32A 9.1.2" },
+        "linpack_dp_rolled_n100": { "status": "hung", "note": "hung after extender banner under both DOS/4GW 1.97 and DOS/32A 9.1.2" }
+      }
+    }
+  },
+  "reference_rows": [
+    { "system": "FES WIP pcp5 (Deano 10 Dec)", "clock_mhz": 61.0, "quake_fps": 16.2, "quake_m_clk": 3.77, "source": "issue #153 (unrecorded)" },
+    { "system": "FES DE25 pcp5 PR #671 ref (muted)", "clock_mhz": 61.437908, "quake_fps": 14.2, "quake_m_clk": 4.33, "source": "PR #671 4eee80d5" },
+    { "system": "FES DE25 pcp5 PR #671 ref (sound)", "clock_mhz": 61.437908, "quake_fps": 13.6, "quake_m_clk": 4.52, "source": "PR #671 4eee80d5" },
+    { "system": "FES DE25 486DX control (2 Dec, muted/sound)", "clock_mhz": 111.904762, "quake_fps": 12.0, "quake_sound_fps": 11.6, "quake_m_clk": 9.33, "source": "docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md" },
+    { "system": "FES DE10 pc386 max (19 Nov)", "clock_mhz": 61.44, "3dbench_1_0": 76.9, "3dbench_1_0c": 75.7, "pcpbench": 13.3, "doom_max": 36.22, "source": "docs/validation/2026-11-19-i486-s3-speed/summary.md" },
+    { "system": "z86 FULL (ZCU104, 100)", "clock_mhz": 100.0, "3dbench_1_0c": 102.9, "pcpbench": 41.4, "doom_max": 61.3, "quake_fps": 25.6, "quake_m_clk": 3.91, "source": "nand2mario/z86 README" },
+    { "system": "z86 FULL (ZCU104, 150)", "clock_mhz": 150.0, "3dbench_1_0c": 154.7, "pcpbench": 61.8, "doom_max": 90.0, "quake_fps": 37.8, "quake_m_clk": 3.97, "source": "nand2mario/z86 README" },
+    { "system": "z86 LITE (KV260, 100)", "clock_mhz": 100.0, "3dbench_1_0c": 67.1, "pcpbench": 24.6, "doom_max": 38.1, "quake_fps": 15.1, "quake_m_clk": 6.62, "source": "nand2mario/z86 README" },
+    { "system": "z86 LITE (KV260, 150)", "clock_mhz": 150.0, "3dbench_1_0c": 100.8, "pcpbench": 36.6, "doom_max": 56.2, "quake_fps": 22.5, "quake_m_clk": 6.67, "source": "nand2mario/z86 README" },
+    { "system": "z486 XL (KV260)", "clock_mhz": 100.0, "3dbench_1_0c": 65.1, "doom_max": 38.5, "quake_fps": 8.1, "quake_m_clk": 12.35, "source": "nand2mario/z86 README" },
+    { "system": "z486 (MiSTer)", "clock_mhz": 85.0, "3dbench_1_0c": 53.1, "doom_max": 31.3, "quake_fps": 6.8, "quake_m_clk": 12.50, "source": "nand2mario/z86 README" },
+    { "system": "TetriumSX (MiSTer)", "clock_mhz": 69.0, "3dbench_1_0c": 100.1, "doom_max": 37.5, "source": "nand2mario/z86 README" },
+    { "system": "ao486 (MiSTer)", "clock_mhz": 90.0, "3dbench_1_0c": 43.6, "doom_max": 21.0, "source": "nand2mario/z86 README" },
+    { "system": "z386 (MiSTer)", "clock_mhz": 85.0, "3dbench_1_0c": 34.0, "doom_max": 23.0, "source": "nand2mario/z86 README" },
+    { "system": "i486DX4-100 median", "clock_mhz": 100.0, "3dbench_1_0c": 62.6, "pcpbench": 15.8, "doom_max": 36.4, "quake_fps": 9.4, "quake_m_clk": 10.64, "source": "Phil's VGA DB via z86 README" },
+    { "system": "Intel Pentium 100 median", "clock_mhz": 100.0, "3dbench_1_0c": 91.3, "pcpbench": 27.5, "doom_max": 54.2, "quake_fps": 23.0, "quake_m_clk": 4.35, "source": "Phil's VGA DB via z86 README" },
+    { "system": "Intel Pentium 133 median", "clock_mhz": 133.0, "3dbench_1_0c": 101.2, "pcpbench": 31.5, "doom_max": 50.7, "quake_fps": 24.2, "quake_m_clk": 5.50, "source": "Phil's VGA DB via z86 README" },
+    { "system": "Intel Pentium 166 median", "clock_mhz": 166.0, "3dbench_1_0c": 113.5, "pcpbench": 34.8, "doom_max": 65.3, "quake_fps": 28.1, "quake_m_clk": 5.91, "source": "Phil's VGA DB via z86 README" },
+    { "system": "Intel Pentium Pro 200 median", "clock_mhz": 200.0, "3dbench_1_0c": 144.0, "pcpbench": 60.1, "doom_max": 71.2, "quake_fps": 41.9, "quake_m_clk": 4.77, "source": "Phil's VGA DB via z86 README" },
+    { "system": "Intel Pentium 100 (Sanglard ref)", "clock_mhz": 100.0, "quake_fps": 26.0, "quake_m_clk": 3.85, "source": "fabiensanglard.net/quake_pc/quake/" }
+  ]
+}

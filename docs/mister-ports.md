@@ -38,8 +38,8 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. `build_mister_port_package.py --check-only` runs the fetch, the licence
    gate, the shell's port check and the parse of the port's reviewed signoff
-   table (`config/port-signoff/<core_id>.toml`) and, for a core that drives
-   `SDRAM_*`, its SDRAM read table (`config/port-sdram/<core_id>.toml`: CAS
+   table (`fes/signoff.toml` in the fork) and, for a core that drives
+   `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
    latency, capture edge, controller clock; see the shell's README), as the
    farm does. Keep the upstream controller's CAS latency and edges wherever
    timing closes with them (CAS 2 does at 86 MHz on the DE25, narrowly, and
@@ -121,9 +121,11 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 14.1 ppm (PAL). Details:
 [mister_shell README](../sources/misteross/boards/de25nano/mister_shell/README.md).
 
-A port that drives `SDRAM_*` needs a reviewed table
-`config/port-sdram/<core_id>.toml` and a signoff table
-`config/port-signoff/<core_id>.toml`. Current SDRAM tables:
+A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
+the fork PR that changes them and again in the pin PR that moves to it:
+`fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
+constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
 | --- | --- | --- | --- |

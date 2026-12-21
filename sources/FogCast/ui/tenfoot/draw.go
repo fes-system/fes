@@ -199,7 +199,6 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		drawViewPicker(dev, snap, labels, used)
 		drawCollectionMenu(dev, snap, labels, used)
 	}
-	drawRoomPicker(dev, snap, labels, used)
 	drawFirmwarePicker(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
 	drawSettings(dev, snap, labels, used)

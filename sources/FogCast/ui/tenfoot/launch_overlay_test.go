@@ -89,10 +89,7 @@ func TestDrawLaunchOverlayCoversRoomWithoutPercent(t *testing.T) {
 
 func openOverworldRoom(t *testing.T, app *App) Snapshot {
 	t.Helper()
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	return waitFor(t, app, "ready dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})

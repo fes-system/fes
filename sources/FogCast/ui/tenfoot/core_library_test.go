@@ -3,9 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 func waitCoreLibrary(t *testing.T, a *App) {
@@ -92,12 +93,11 @@ func TestCoreLibraryBusyActionReportsThatItWasNotStarted(t *testing.T) {
 }
 
 func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
-	installed := false
-	offline := false
-	posts := 0
+	var installed, offline atomic.Bool
+	var posts atomic.Int32
 	pid := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if offline {
+		if offline.Load() {
 			http.Error(w, "offline", 503)
 			return
 		}
@@ -105,16 +105,19 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/core-catalog":
 			state := "available"
-			if installed {
+			if installed.Load() {
 				state = "installed"
 			}
 			json.NewEncoder(w).Encode(map[string]any{"cores": []any{map[string]any{"source_id": "pub", "library_source_id": "library", "core_id": "fes.sms", "package_id": pid, "label": "SMS", "standing": "supported", "artifact_state": state}}})
 		case "/api/v1/core-catalog/install":
-			posts++
-			installed = true
+			posts.Add(1)
+			installed.Store(true)
 			json.NewEncoder(w).Encode(map[string]string{"package_id": pid})
 		case "/api/v1/core-catalog/fes.sms/setup":
 			json.NewEncoder(w).Encode(map[string]any{"source_id": "pub", "library_source_id": "library", "core_id": "fes.sms", "package_id": pid, "roms": []any{map[string]any{"id": "cart", "role": "cartridge", "source_size": 32768, "binding": "entry"}}})
+		case "/api/v1/games":
+			// The install reloads the catalog: the core's entries are playable now.
+			json.NewEncoder(w).Encode(map[string]any{"games": []any{}})
 		default:
 			t.Errorf("unexpected request %s", r.URL)
 			http.Error(w, "unexpected", 500)
@@ -139,7 +142,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 	a.mu.Unlock()
 	waitCoreLibrary(t, a)
 	a.mu.Lock()
-	if !installed || posts != 1 || a.coreLibrary.Setup == nil {
+	if !installed.Load() || posts.Load() != 1 || a.coreLibrary.Setup == nil {
 		t.Fatal("install/setup failed")
 	}
 	a.mu.Unlock()
@@ -152,7 +155,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		t.Fatal("installed system asks for a redundant install")
 	}
 	a.mu.Unlock()
-	offline = true
+	offline.Store(true)
 	a.mu.Lock()
 	a.refreshCoreLibraryLocked()
 	a.mu.Unlock()
@@ -163,7 +166,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		t.Fatal("offline browse lost")
 	}
 	a.handleCoreLibraryLocked(CmdSelect)
-	if posts != 1 {
+	if posts.Load() != 1 {
 		t.Fatal("offline write")
 	}
 }
@@ -389,30 +392,6 @@ func TestCoreLibraryNavigationOwnsInputAndPointer(t *testing.T) {
 	a.HandleCommand(CmdBack, time.Now())
 	if a.Snapshot().CoreLibrary.Open {
 		t.Fatal("back did not dismiss systems")
-	}
-}
-
-func TestConfiguredCoreLibraryLinkRequiresEntriesAndAnIdleSession(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
-	setup := &hostclient.CoreSetup{}
-	a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &hostclient.CoreReference{}, Setup: setup}
-	a.mu.Lock()
-	for _, row := range a.coreLibraryRowsLocked() {
-		if row.Kind == "library" {
-			t.Fatal("unconfigured package offered an existing library entry")
-		}
-	}
-	setup.Entries = []hostclient.CoreEntry{{GameID: "configured", Title: "Configured"}}
-	rows := a.coreLibraryRowsLocked()
-	if rows[0].Kind != "library" || rows[0].Name != "Open library" {
-		t.Fatal("configured setup has no library route", rows)
-	}
-	a.session.State = "active"
-	a.handleCoreLibraryLocked(CmdSelect)
-	open, status := a.coreLibrary.Open, a.coreLibrary.Status
-	a.mu.Unlock()
-	if !open || status != runningMachineLibraryBlockedStatus {
-		t.Fatal("library navigation escaped a running machine", open, status)
 	}
 }
 

@@ -126,11 +126,6 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Layout = a.grid.Mode.String()
 	case "attract":
 		existing.AttractEnabled = boolPtr(a.attractPrefEnabled)
-	case "home":
-		existing.Home = homePrefValue(a.homeRooms)
-	case "pinned_rooms":
-		existing.PinnedRooms = append([]string(nil), a.pinnedRooms...)
-		existing.Home = homePrefValue(a.homeRooms)
 	case "reduced-motion":
 		existing.ReducedMotion = a.reducedMotion
 	case "menu-sounds":
@@ -326,7 +321,7 @@ func (a *App) attractBlockedLocked() bool {
 	if a.developmentLoadingLocked() {
 		return true
 	}
-	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || a.roomPickerOpen || (a.room != nil && !a.rootHomeLocked())
+	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || (a.room != nil && !a.rootHomeLocked())
 }
 
 func (a *App) tickAttractLocked(now time.Time) {

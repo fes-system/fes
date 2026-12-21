@@ -91,12 +91,12 @@ section is listed only when it has rows; Controllers appears while at least one 
   can be told apart. Factory reset asks for A twice, then deletes
   `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
   their defaults: safe area, layout, motion,
-  surround, attract, Show all cores, pinned rooms, firmware cards seen, pad
+  surround, attract, Show all cores, firmware cards seen, pad
   profiles and the first-run marker. On the kit it then opens setup.
   Images, software, cores, the library and the user's files are untouched. A
   pad keeps its remap until it is plugged in again.
-- **Library & rooms** (listed with Show all cores): Layout, Home, Attract, and
-  the host's Idle and Regions.
+- **Attract** (listed with Show all cores): Attract, and the host's Idle and
+  Regions.
 
 B goes up one level and closes Settings from the section list. A paired kit's
 listener serves no library settings, so the host's rows (libraries, targets,

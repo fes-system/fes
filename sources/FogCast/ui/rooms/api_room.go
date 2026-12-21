@@ -326,17 +326,6 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionBack})
 			return 0
 		},
-		"open_library": func(L *lua.LState) int {
-			opts := L.OptTable(1, nil)
-			r.actions = append(r.actions, Action{
-				Kind:       ActionOpenLibrary,
-				Platform:   optString(opts, "platform"),
-				CoreIDs:    optStrings(opts, "core_ids"),
-				Collection: optString(opts, "collection"),
-				Layout:     optString(opts, "layout"),
-			})
-			return 0
-		},
 		"list": func(L *lua.LState) int {
 			out := L.NewTable()
 			if r.opts.Index != nil {
