@@ -20,11 +20,16 @@ type l2capMockPipe struct {
 	outLog       [][]byte
 	noOutLog     bool
 	writeStalled bool
+	lastInterval time.Duration
+	intervals    []time.Duration
 }
 
-func (p *l2capMockPipe) DeviceAddress() uint8              { return 2 }
-func (p *l2capMockPipe) Endpoint() usb.EndpointDescriptor  { return p.ep }
-func (p *l2capMockPipe) SetIntervalOverride(time.Duration) {}
+func (p *l2capMockPipe) DeviceAddress() uint8             { return 2 }
+func (p *l2capMockPipe) Endpoint() usb.EndpointDescriptor { return p.ep }
+func (p *l2capMockPipe) SetIntervalOverride(d time.Duration) {
+	p.lastInterval = d
+	p.intervals = append(p.intervals, d)
+}
 func (p *l2capMockPipe) Close() error                      { return nil }
 func (p *l2capMockPipe) WriteDone() (bool, error)          { return !p.writeStalled, nil }
 func (p *l2capMockPipe) Write(data []byte) error {
@@ -2478,5 +2483,53 @@ func TestExtendedInquiryEIRNameConfigMTURetryAndServiceDataOnly(t *testing.T) {
 	if mgr.cancelInquiryPending || mgr.inquiryActive {
 		t.Fatalf("expected bounded cancel retries to clear pending cancel, got cancel=%t inq=%t",
 			mgr.cancelInquiryPending, mgr.inquiryActive)
+	}
+}
+
+func TestManagerSyncTransportPolling(t *testing.T) {
+	bus := newL2CAPMockBus()
+	now := time.Unix(2000, 0)
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(tr, NewBondStore(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Idle with 0 connections: both ACL and Event polling throttled.
+	if bus.aclInPipe.lastInterval == 0 || bus.evPipe.lastInterval == 0 {
+		t.Fatalf("expected idle throttles, got acl=%v ev=%v", bus.aclInPipe.lastInterval, bus.evPipe.lastInterval)
+	}
+	// Pairing unthrottles Event polling while keeping ACL throttled (0 conns).
+	if err := mgr.SetPairingMode(true, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if bus.evPipe.lastInterval != 0 || bus.aclInPipe.lastInterval == 0 {
+		t.Fatalf("during pairing expected ev=0 acl>0, got acl=%v ev=%v", bus.aclInPipe.lastInterval, bus.evPipe.lastInterval)
+	}
+	// ConnectionComplete unthrottles ACL polling.
+	pad := BDAddr{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01}
+	mgr.connecting = true
+	mgr.connectAddr = pad
+	mgr.connectGeneration = mgr.pairingGeneration
+	evConn := []byte{hci.EventConnectionComplete, 11, 0, 0x45, 0x00, pad[0], pad[1], pad[2], pad[3], pad[4], pad[5], 0x01, 0x00}
+	mgr.handleEvent(evConn)
+	if bus.aclInPipe.lastInterval != 0 {
+		t.Fatalf("expected ACL unthrottled on active conn, got %v", bus.aclInPipe.lastInterval)
+	}
+	// Stop pairing + authenticate/encrypt + resolve name -> evPipe returns idle, aclPipe stays 0.
+	if err := mgr.SetPairingMode(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	// DisconnectionComplete re-throttles ACL polling and Event polling when idle.
+	evDisc := []byte{hci.EventDisconnectionComplete, 4, 0, 0x45, 0x00, 0x13}
+	mgr.handleEvent(evDisc)
+	if bus.aclInPipe.lastInterval == 0 || bus.evPipe.lastInterval == 0 {
+		t.Fatalf("expected both pipes throttled after disconnect, got acl=%v ev=%v", bus.aclInPipe.lastInterval, bus.evPipe.lastInterval)
 	}
 }
