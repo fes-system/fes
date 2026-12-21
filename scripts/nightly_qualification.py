@@ -676,6 +676,20 @@ def simulation_blocker(receipt, recipe, native=None):
     return None
 
 
+RUN_URL = r"https://github\.com/fes-system/{}/actions/runs/[0-9]+/attempts/[0-9]+"
+
+
+def simulation_runs_valid(receipt):
+    """run_url is the nightly that qualifies: fes's own, or the distribution
+    repository's (ADR 0015), which then names fes's nightly at the same SHA
+    that ran the fes simulations as fes_run_url."""
+    run, fes_run = receipt.get("run_url", ""), receipt.get("fes_run_url")
+    if re.fullmatch(RUN_URL.format("fes"), run):
+        return fes_run is None
+    return bool(re.fullmatch(RUN_URL.format("fes-distribution"), run) and isinstance(fes_run, str)
+                and re.fullmatch(RUN_URL.format("fes"), fes_run))
+
+
 def record_simulations(store, sha, receipt):
     path = store / "simulations" / sha
     value = read(receipt or path)
@@ -683,9 +697,7 @@ def record_simulations(store, sha, receipt):
     if (value.get("main") != sha or value.get("producers_sha") != sha or
             not isinstance(families, dict) or not families or
             any(status not in ("success", "failure") for status in families.values()) or
-            not isinstance(value.get("pcxt_com"), str) or
-            not re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/[0-9]+/attempts/[0-9]+",
-                             value.get("run_url", ""))):
+            not isinstance(value.get("pcxt_com"), str) or not simulation_runs_valid(value)):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for
     # the same SHA may replace a failing one; a fully passing one is kept.

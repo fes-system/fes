@@ -868,5 +868,46 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
 
+class NightlyRunsTest(unittest.TestCase):
+    """Receipts from fes's nightly, or from the distribution repository's (ADR 0015)."""
+    HEAD = "a" * 40
+    FES = "https://github.com/fes-system/fes/actions/runs/1/attempts/1"
+    DIST = "https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1"
+
+    def check(self, simulation, pinned=HEAD, fes_head=HEAD, qualification=b"in_progress"):
+        def check_output(argv, **kwargs):
+            path = argv[2] if argv[2] != "--paginate" else argv[3]
+            if "--paginate" in argv:
+                return qualification
+            if "/contents/" in path:
+                self.assertIn("?ref=" + "d" * 40, path)
+                return f'commit = "{pinned}"\n'.encode()
+            run = {"head_branch": "main", "path": ".github/workflows/nightly.yml", "event": "schedule",
+                   "head_sha": "d" * 40 if "fes-distribution" in path else fes_head}
+            return json.dumps(run).encode()
+        with patch.object(worker.subprocess, "check_output", side_effect=check_output):
+            worker.check_nightly_runs(simulation, self.HEAD)
+
+    def test_fes_nightly_at_head(self):
+        self.check({"run_url": self.FES})
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES}, fes_head="b" * 40)
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES, "fes_run_url": self.FES})
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES}, qualification=b"queued")
+
+    def test_distribution_nightly_pinning_head(self):
+        self.check({"run_url": self.DIST, "fes_run_url": self.FES})
+        with self.assertRaisesRegex(ValueError, "does not pin"):
+            self.check({"run_url": self.DIST, "fes_run_url": self.FES}, pinned="b" * 40)
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.DIST})
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.DIST, "fes_run_url": self.FES}, fes_head="b" * 40)
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.DIST.replace("fes-system", "someone"), "fes_run_url": self.FES})
+
+
 if __name__ == "__main__":
     unittest.main()

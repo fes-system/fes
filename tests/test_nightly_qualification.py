@@ -343,6 +343,16 @@ class NightlyTest(unittest.TestCase):
         self.assertNotIn(("2" * 40, "fes.pong"), self.built)
         self.assertEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
 
+    def test_distribution_nightly_receipt_names_fes_nightly_simulations(self):
+        fes = "https://github.com/fes-system/fes/actions/runs/1/attempts/1"
+        dist = "https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1"
+        self.assertTrue(nightly.simulation_runs_valid(dict(run_url=fes)))
+        self.assertTrue(nightly.simulation_runs_valid(dict(run_url=dist, fes_run_url=fes)))
+        for bad in (dict(run_url=dist), dict(run_url=dist, fes_run_url=dist), dict(run_url=fes, fes_run_url=fes),
+                    dict(run_url="https://github.com/someone/fes-distribution/actions/runs/2/attempts/1",
+                         fes_run_url=fes)):
+            self.assertFalse(nightly.simulation_runs_valid(bad), bad)
+
     def test_fresh_passing_receipt_replaces_a_failing_one(self):
         self.families["pong"] = "failure"
         self.run_batch()

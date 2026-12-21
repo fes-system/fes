@@ -31,6 +31,51 @@ de25_pool = importlib.util.module_from_spec(_pool_spec)
 _pool_spec.loader.exec_module(de25_pool)
 
 
+NIGHTLY_RUN = r"https://github\.com/(fes-system/(?:fes|fes-distribution))/actions/runs/([0-9]+)/attempts/([0-9]+)"
+DISTRIBUTION = "fes-system/fes-distribution"
+# The fes commit a distribution commit pins (ADR 0015).
+DISTRIBUTION_FES_PIN = "config/fes.toml"
+
+
+def gh_json(path):
+    return json.loads(subprocess.check_output(["gh", "api", path]))
+
+
+def nightly_run(url, sha=None):
+    """(repository, API path, run) of a main nightly run attempt, checked."""
+    match = re.fullmatch(NIGHTLY_RUN, url or "")
+    if not match:
+        raise ValueError("missing main nightly simulation receipt")
+    path = f"repos/{match[1]}/actions/runs/{match[2]}/attempts/{match[3]}"
+    workflow = gh_json(path)
+    if (workflow["head_branch"], workflow["path"]) != ("main", ".github/workflows/nightly.yml") or (
+            sha is not None and workflow["head_sha"] != sha) or workflow["event"] not in ("schedule", "workflow_dispatch"):
+        raise ValueError("source does not match the main nightly workflow")
+    return match[1], path, workflow
+
+
+def check_nightly_runs(simulation, head):
+    """The receipt's qualifying nightly reached hardware qualification for head.
+
+    It is fes's own nightly at head, or the distribution repository's nightly
+    at a commit pinning head, which then names fes's nightly at head (whose
+    simulations it read) as fes_run_url.
+    """
+    repository, path, workflow = nightly_run(simulation.get("run_url"))
+    if repository == DISTRIBUTION:
+        pin = subprocess.check_output(["gh", "api", f"repos/{DISTRIBUTION}/contents/{DISTRIBUTION_FES_PIN}"
+                                       f"?ref={workflow['head_sha']}", "-H", "Accept: application/vnd.github.raw"])
+        if tomllib.loads(pin.decode()).get("commit") != head:
+            raise ValueError("distribution nightly does not pin this main")
+        nightly_run(simulation.get("fes_run_url"), head)
+    elif workflow["head_sha"] != head or "fes_run_url" in simulation:
+        raise ValueError("source does not match the main nightly workflow")
+    jobs = subprocess.check_output(["gh", "api", "--paginate", path + "/jobs?per_page=100",
+                                   "--jq", '.jobs[] | select(.name=="qualification") | .status'])
+    if jobs.strip() not in (b"in_progress", b"completed"):
+        raise ValueError("main nightly has not reached hardware qualification")
+
+
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
@@ -282,19 +327,9 @@ def accept(binding):
         if (manifest["target"]["platform"], manifest["core"]["id"]) != (board.replace("-", "_"), core):
             raise ValueError("sealed core targets a different cell")
         simulation = json.loads((build / "simulations.json").read_bytes())
-        url = re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/([0-9]+)/attempts/([0-9]+)",
-                           simulation["run_url"])
-        if not url or simulation.get("main") != head:
+        if simulation.get("main") != head:
             raise ValueError("missing main nightly simulation receipt")
-        path = f"repos/fes-system/fes/actions/runs/{url[1]}/attempts/{url[2]}"
-        workflow = json.loads(subprocess.check_output(["gh", "api", path]))
-        if (workflow["head_sha"], workflow["head_branch"], workflow["path"]) != (
-                head, "main", ".github/workflows/nightly.yml") or workflow["event"] not in ("schedule", "workflow_dispatch"):
-            raise ValueError("source does not match the main nightly workflow")
-        jobs = subprocess.check_output(["gh", "api", "--paginate", path + "/jobs?per_page=100",
-                                       "--jq", '.jobs[] | select(.name=="qualification") | .status'])
-        if jobs.strip() not in (b"in_progress", b"completed"):
-            raise ValueError("main nightly has not reached hardware qualification")
+        check_nightly_runs(simulation, head)
         if not archive.exists():
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):
