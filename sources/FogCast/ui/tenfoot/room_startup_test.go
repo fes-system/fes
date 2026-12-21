@@ -18,6 +18,7 @@ func startupSetup(t *testing.T, pack rooms.Pack) *homeRecoverFixture {
 	t.Helper()
 	h := newRoomHost(t)
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app.roomBudget = rooms.DefaultBudget()
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	app.SetFirstRun(true)

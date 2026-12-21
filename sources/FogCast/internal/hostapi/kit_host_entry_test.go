@@ -84,7 +84,7 @@ func TestGeneratedKitEntryHiddenFromListButDetailAndLaunchWork(t *testing.T) {
 	}
 	defer store.Close()
 	pkg := strings.Repeat("a", 64)
-	entry, err := store.CreateKitHostEntry(ctx, "Machine", "fes.pong", pkg, "", "", catalog.KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
+	entry, err := store.CreateKitHostEntry(ctx, "Machine", "fes.pong", pkg, nil, catalog.KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
 	if err != nil {
 		t.Fatal(err)
 	}

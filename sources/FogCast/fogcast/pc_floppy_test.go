@@ -25,7 +25,7 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := store.CreateCoreMediaEntry(ctx, title, "fes.pc386", pkg, protocol.FloppyRole, media.MediaID)
+		entry, err := store.CreateCoreMediaEntry(ctx, title, "fes.pc386", pkg, []catalog.SlotMedia{{Unit: protocol.PcFloppyUnitA, Role: protocol.FloppyRole, MediaID: media.MediaID}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -33,22 +33,25 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 	}
 	// The boot disk goes in A: and the kit is sent it once.
 	entry := entryFor("Setup", 1474560, 1)
-	source, err := s.readLaunchFloppy(ctx, entry)
-	if err != nil || source.floppy.Unit != protocol.PcFloppyUnitA || source.floppy.Size != 1474560 || source.floppy.SHA256 != entry.MediaID || source.floppy.WriteProtected {
+	slot, _ := entry.Slot(protocol.PcFloppyUnitA)
+	source, err := s.readLaunchFloppy(ctx, slot)
+	if err != nil || source.floppy.Unit != protocol.PcFloppyUnitA || source.floppy.Size != 1474560 || source.floppy.SHA256 != slot.MediaID || source.floppy.WriteProtected {
 		t.Fatalf("read %+v %v", source, err)
 	}
-	missing := &stagingClient{held: protocol.DiskImageStatus{SHA256: entry.MediaID}}
+	missing := &stagingClient{held: protocol.DiskImageStatus{SHA256: slot.MediaID}}
 	if err := stageLaunchFloppy(ctx, missing, source); err != nil || missing.uploaded != 1474560 {
 		t.Fatalf("upload %v %d", err, missing.uploaded)
 	}
-	held := &stagingClient{held: protocol.DiskImageStatus{SHA256: entry.MediaID, Size: 1474560, Staged: true}}
+	held := &stagingClient{held: protocol.DiskImageStatus{SHA256: slot.MediaID, Size: 1474560, Staged: true}}
 	if err := stageLaunchFloppy(ctx, held, &floppySource{floppy: source.floppy}); err != nil || held.uploaded != 0 {
 		t.Fatalf("reuse %v %d", err, held.uploaded)
 	}
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.readLaunchFloppy(ctx, entryFor("ED", 2949120, 3)); err == nil || !strings.Contains(err.Error(), "2.88M") {
+	ed := entryFor("ED", 2949120, 3)
+	edSlot, _ := ed.Slot(protocol.PcFloppyUnitA)
+	if _, err := s.readLaunchFloppy(ctx, edSlot); err == nil || !strings.Contains(err.Error(), "2.88M") {
 		t.Fatalf("2.88M %v", err)
 	}
 }

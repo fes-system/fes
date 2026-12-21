@@ -366,7 +366,7 @@ FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
 ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
 ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
 CDDA_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_cdda.sv')
-MPU401_RTL = (CORE / 'rtl/pc386_mpu401.sv',)
+MPU401_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv')
 MPU401_BRIDGE_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv', CORE / 'rtl/pc386_mpu401_bridge.sv')
 PORT2_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_port2.sv')
 LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
@@ -2391,7 +2391,7 @@ def run_cdda(args) -> dict:
 
 def run_mpu401(args) -> dict:
     mpu_tb = verilate(args.verilator, 'mpu401', 'pc386_mpu401', MPU401_RTL, CORE / 'sim/mpu401_tb.cpp', [],
-                      args.jobs)
+                      args.jobs, defines=('PC386_RAM_COLLISION',))
     mpu_dir = OUTPUT / 'mpu401'
     mpu_log = mpu_dir / 'mpu401.log'
     mpu_log.write_text('')

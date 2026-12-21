@@ -49,6 +49,7 @@ func startProgramAgent(
 	inputDiag agentapi.InputDiagnosticsProvider,
 	remoteInput agentapi.RemoteInputController,
 	devInput agentapi.DevelopmentInputController,
+	menuCapture agentapi.MenuFrameCapturer,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
 	writableVol *storagepolicy.Volume,
@@ -202,6 +203,7 @@ func startProgramAgent(
 			Input:               inputDiag,
 			RemoteInput:         remoteInput,
 			DevInput:            devInput,
+			MenuFrameCapture:    menuCapture,
 			OnKitReboot:         func() { triggerReboot("KIT") },
 			OnDevReboot:         func() { triggerReboot("DEV") },
 		}
@@ -230,6 +232,7 @@ func startProgramAgent(
 			MDNSInstance:         spec.MDNSInstance,
 			MDNSHost:             spec.MDNSHost,
 			Controller:           ctrl,
+			DisplayFrame:         agentapi.NewMenuDisplayFrameController(menuCapture),
 			Packages:             pkgStore,
 			OTA:                  otaMgr,
 			BootSwitch:           bootSwitch,

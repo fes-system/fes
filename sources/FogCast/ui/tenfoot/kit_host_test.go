@@ -112,6 +112,7 @@ func TestKitHostStartupWaitsForMenuBeforeOpeningHome(t *testing.T) {
 		return kitHostResponse(r, http.StatusOK, `{"state":"`+state+`"}`), nil
 	})}
 	app := newTestApp(NewClient("http://kit-host.invalid", client), 1280, 720, 50)
+	app.roomBudget = rooms.DefaultBudget()
 	defer app.Stop()
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))

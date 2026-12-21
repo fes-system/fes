@@ -378,6 +378,8 @@ audio or input hardware.
 Writing a physical card is a separate operator action. Before it, resolve and
 display the exact device, obtain explicit authorization for that device, and
 claim the designated kit through the existing [kit-sharing workflow](kit-sharing.md).
+The end-to-end agent procedure for flashing, re-imaging and updating a kit is
+[kit provisioning](ops/kit-provisioning.md).
 A build or successful media verification does not authorize a write to any
 device. Follow the selected FogCast [development guide](../sources/FogCast/docs/DEVELOPMENT.md)
 for the kit designation and lease operation.

@@ -264,6 +264,28 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 		for k, str := range map[string]string{"id": s.ID, "game_id": s.GameID, "state": s.State, "target": s.Target, "target_id": s.TargetID, "flight_id": s.FlightID, "media_name": s.MediaName} {
 			session.RawSetString(k, lua.LString(str))
 		}
+		mediaNames := L.NewTable()
+		for unit, name := range s.MediaNames {
+			if name != "" {
+				mediaNames.RawSet(lua.LNumber(unit), lua.LString(name))
+			}
+		}
+		if s.MediaName != "" {
+			mediaNames.RawSet(lua.LNumber(0), lua.LString(s.MediaName))
+		}
+		session.RawSetString("media_names", mediaNames)
+		if units := hostclient.LiveMediaUnits(s.CorePackage); len(units) > 0 {
+			liveUnits := L.NewTable()
+			for _, u := range units {
+				row := L.NewTable()
+				row.RawSetString("unit", lua.LNumber(u.Unit))
+				row.RawSetString("interface", lua.LString(u.Interface.ID))
+				row.RawSetString("state", lua.LString(u.State))
+				row.RawSetString("label", lua.LString(hostclient.LiveMediaUnitLabel(u)))
+				liveUnits.Append(row)
+			}
+			session.RawSetString("media_units", liveUnits)
+		}
 		if c := s.CorePackage; c != nil {
 			session.RawSetString("generation", lua.LString(strconv.FormatUint(c.Generation, 10)))
 			session.RawSetString("package_id", lua.LString(c.PackageID))
@@ -288,5 +310,14 @@ func hardwareSetupAction(L *lua.LState, kind ActionKind) Action {
 			L.ArgError(1, "expected_media_id is required")
 		}
 	}
-	return Action{Kind: kind, GameID: game, CoreID: coreID, PackageID: pkg, ExpectedMediaID: optString(opts, "expected_media_id")}
+	act := Action{Kind: kind, GameID: game, CoreID: coreID, PackageID: pkg, ExpectedMediaID: optString(opts, "expected_media_id")}
+	if raw := opts.RawGetString("unit"); raw != lua.LNil {
+		num, ok := raw.(lua.LNumber)
+		if !ok || num < 0 || num > 255 || float64(uint8(num)) != float64(num) || !protocol.ValidMediaUnit(uint8(num)) {
+			L.ArgError(1, "unit must be a valid media unit")
+		}
+		act.MediaUnit = uint8(num)
+		act.HasMediaUnit = true
+	}
+	return act
 }

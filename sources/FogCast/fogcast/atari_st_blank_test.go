@@ -79,18 +79,24 @@ func TestCreateBlankAtariStDiskBindsTheTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(want.Bytes)
-	if !got.Created || got.MediaID != hex.EncodeToString(sum[:]) || got.Size != int64(len(want.Bytes)) || got.Name != "WORK" || got.Tracks != 80 || got.Heads != 2 || got.Sectors != 9 || got.Entry == nil || got.Entry.MediaRole != protocol.DiskRole || got.Entry.MediaID != got.MediaID {
+	if !got.Created || got.MediaID != hex.EncodeToString(sum[:]) || got.Size != int64(len(want.Bytes)) || got.Name != "WORK" || got.Tracks != 80 || got.Heads != 2 || got.Sectors != 9 || got.Entry == nil {
 		t.Fatalf("blank disk %+v", got)
 	}
+	if slot, ok := got.Entry.Slot(protocol.AtariStFloppyUnit); !ok || slot.Role != protocol.DiskRole || slot.MediaID != got.MediaID {
+		t.Fatalf("blank disk entry %+v", got.Entry)
+	}
 	stored, err := s.CoreEntry(ctx, entry.GameID)
-	if err != nil || stored.MediaID != got.MediaID || stored.MediaRole != protocol.DiskRole {
+	if slot, _ := stored.Slot(protocol.AtariStFloppyUnit); err != nil || slot.MediaID != got.MediaID || slot.Role != protocol.DiskRole {
 		t.Fatalf("stored %+v %v", stored, err)
 	}
 	again, err := s.CreateBlankAtariStDisk(ctx, BlankAtariStRequest{
 		Name: "WORK", GameID: entry.GameID, ExpectedPackageID: entry.PackageID, ExpectedMediaID: got.MediaID, Bind: true,
 	})
-	if err != nil || again.Created || again.MediaID != got.MediaID || again.Entry == nil || again.Entry.MediaID != got.MediaID {
+	if err != nil || again.Created || again.MediaID != got.MediaID || again.Entry == nil {
 		t.Fatalf("rebind %+v %v", again, err)
+	}
+	if slot, _ := again.Entry.Slot(protocol.AtariStFloppyUnit); slot.MediaID != got.MediaID {
+		t.Fatalf("rebind entry %+v", again.Entry)
 	}
 	if _, err := s.CreateBlankAtariStDisk(ctx, BlankAtariStRequest{
 		Name: "other", Tracks: 80, Heads: 1, Sectors: 9, GameID: entry.GameID, ExpectedPackageID: entry.PackageID, ExpectedMediaID: got.MediaID, Bind: true,
@@ -105,16 +111,20 @@ func TestCreateBlankAtariStDiskHonorsExtendedGeometry(t *testing.T) {
 	got, err := s.CreateBlankAtariStDisk(ctx, BlankAtariStRequest{
 		Name: "side", Tracks: 82, Heads: 1, Sectors: 10, GameID: entry.GameID, ExpectedPackageID: entry.PackageID, ExpectedMediaID: "", Bind: true,
 	})
-	if err != nil || got.Size != int64(82*1*10*512) || got.Entry == nil || got.Entry.MediaRole != "disk" {
+	if err != nil || got.Size != int64(82*1*10*512) || got.Entry == nil {
 		t.Fatalf("extended %+v %v", got, err)
+	}
+	if slot, ok := got.Entry.Slot(protocol.AtariStFloppyUnit); !ok || slot.Role != "disk" {
+		t.Fatalf("extended entry %+v", got.Entry)
 	}
 }
 
 func TestCreateBlankAtariStDiskRejectsOtherPackages(t *testing.T) {
 	ctx := context.Background()
 	s, _, entry, _ := newCoreEntryLaunchFixture(t, libraryPackageFixture(t, "0.1.0"), "Standalone Pong")
+	slot, _ := entry.Slot(protocol.AtariStFloppyUnit)
 	_, err := s.CreateBlankAtariStDisk(ctx, BlankAtariStRequest{
-		Name: "work", GameID: entry.GameID, ExpectedPackageID: entry.PackageID, ExpectedMediaID: entry.MediaID, Bind: true,
+		Name: "work", GameID: entry.GameID, ExpectedPackageID: entry.PackageID, ExpectedMediaID: slot.MediaID, Bind: true,
 	})
 	var apiErr *protocol.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeUnsupportedOperation {

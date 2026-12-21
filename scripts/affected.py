@@ -603,9 +603,10 @@ SHARED_RTL = {
     'fes_computer_gp.v': COLECO_CONSUMERS,
     'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'),
     'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
-    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
-    'fes_audio_pll.v': ('pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
+    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
@@ -793,11 +794,12 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
+        if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_menu_audio_fifo.v':
+            return ('application', 'menu'), 'shared menu audio FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
                 'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
                 'sim/menu_audio_i2s_top.v', 'sim/menu_audio_i2s_tb.cpp',
-                'rtl/fes_menu_audio_fifo.v', 'generated/exchanges.json',
-                'generated/controller-exchanges.json'):
+                'generated/exchanges.json', 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
                 'sim/native_video_top.v', 'sim/native_video_tb.cpp',

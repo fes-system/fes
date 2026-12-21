@@ -220,7 +220,7 @@ func TestShelfComputerRequiresNativeVideoAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, asset.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.DiskRole, asset.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	if !hasVideoSocket(inspection) || !requiresVideoPart(inspection) {
@@ -328,7 +328,7 @@ func TestHardwareSkipsSelectorCandidatesThatRejectSavedMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.CassetteRole, media.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.CassetteRole, media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -944,21 +944,21 @@ func TestHardwareNamesImportedCassetteByRecordedBasename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.CassetteRole, media.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.CassetteRole, media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	view, err := s.Hardware(ctx)
 	if err != nil || len(view) != 1 || view[0].MediaName != "Imported cassette "+media.MediaID[:8] {
 		t.Fatalf("unnamed import = %+v, %v", view, err)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, media.MediaID, "MAZE.P"); err != nil {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, 0, media.MediaID, "MAZE.P"); err != nil {
 		t.Fatal(err)
 	}
 	view, err = s.Hardware(ctx)
 	if err != nil || len(view) != 1 || view[0].MediaID != media.MediaID || view[0].MediaName != "MAZE.P" {
 		t.Fatalf("named import = %+v, %v", view, err)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, media.MediaID, "/srv/MAZE.P"); err == nil {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, 0, media.MediaID, "/srv/MAZE.P"); err == nil {
 		t.Fatal("path accepted as a cassette name")
 	}
 }

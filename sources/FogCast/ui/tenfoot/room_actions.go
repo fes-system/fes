@@ -46,11 +46,15 @@ func (a *App) applyRoomActionsLocked() {
 			}
 		case rooms.ActionOpenTape:
 			if a.roomSessionMatchesLocked(act) {
-				a.openTapePickerLocked()
+				if act.HasMediaUnit {
+					a.openTapePickerForUnitLocked(act.MediaUnit)
+				} else {
+					a.openTapePickerLocked()
+				}
 			}
 		case rooms.ActionChangeDisk:
 			if a.roomSessionMatchesLocked(act) {
-				a.changeSessionDiskLocked(act.MediaID, act.MediaName)
+				a.changeSessionDiskLocked(act.MediaUnit, act.MediaID, act.MediaName)
 			}
 		case rooms.ActionResumeSession:
 			a.resumeRoomSessionLocked()

@@ -528,23 +528,29 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	if packageID := strings.TrimSpace(g.PackageID); packageID != "" {
 		t.RawSetString("package_id", lua.LString(packageID))
 	}
-	if mediaID := strings.TrimSpace(g.MediaID); mediaID != "" {
-		t.RawSetString("media_id", lua.LString(mediaID))
-		t.RawSetString("media_role", lua.LString(strings.TrimSpace(g.MediaRole)))
-		if g.MediaName != "" {
-			t.RawSetString("media_name", lua.LString(g.MediaName))
-		}
-		// Disks 2 to N of a disk set, each {media_id, media_name}.
-		if len(g.MoreMedia) > 0 {
-			more := L.NewTable()
-			for _, m := range g.MoreMedia {
-				item := L.NewTable()
-				item.RawSetString("media_id", lua.LString(m.MediaID))
-				item.RawSetString("media_name", lua.LString(m.MediaName))
-				more.Append(item)
+	if len(g.Media) > 0 {
+		media := L.NewTable()
+		for _, slot := range g.Media {
+			entry := L.NewTable()
+			entry.RawSetString("unit", lua.LNumber(slot.Unit))
+			entry.RawSetString("role", lua.LString(strings.TrimSpace(slot.Role)))
+			entry.RawSetString("media_id", lua.LString(strings.TrimSpace(slot.MediaID)))
+			if slot.Name != "" {
+				entry.RawSetString("name", lua.LString(slot.Name))
 			}
-			t.RawSetString("more_media", more)
+			if len(slot.More) > 0 {
+				more := L.NewTable()
+				for _, m := range slot.More {
+					item := L.NewTable()
+					item.RawSetString("media_id", lua.LString(m.MediaID))
+					item.RawSetString("media_name", lua.LString(m.MediaName))
+					more.Append(item)
+				}
+				entry.RawSetString("more", more)
+			}
+			media.Append(entry)
 		}
+		t.RawSetString("media", media)
 	}
 	t.RawSetString("genre", lua.LString(g.Genre))
 	t.RawSetString("year", lua.LString(g.Year))

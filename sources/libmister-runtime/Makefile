@@ -50,6 +50,7 @@ LIB_SOURCES := src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/
 	src/runtime.cpp \
 	src/linux/cpu_hdmi.cpp \
 	src/linux/native_capture.cpp \
+	src/linux/audio_tap.cpp \
 	src/daemon/json.cpp \
 	src/native/artifacts.cpp \
 	src/native/core_package.cpp \
@@ -116,6 +117,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/menu_display_test \
 	$(BUILD_DIR)/tests/unit/runtime_test \
 	$(BUILD_DIR)/tests/unit/cpu_hdmi_test \
+	$(BUILD_DIR)/tests/unit/audio_tap_test \
 	$(BUILD_DIR)/tests/unit/diagnostic_test \
 	$(BUILD_DIR)/tests/unit/artifacts_test \
 	$(BUILD_DIR)/tests/unit/core_package_test \
@@ -248,13 +250,18 @@ $(BUILD_DIR)/tests/unit/cpu_hdmi_test: tests/unit/cpu_hdmi_test.cpp \
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
+$(BUILD_DIR)/tests/unit/audio_tap_test: tests/unit/audio_tap_test.cpp \
+		src/linux/audio_tap.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
+
 $(BUILD_DIR)/tests/unit/runtime_test: tests/unit/runtime_test.cpp \
 		tests/support/fake_hardware.cpp tests/support/capture_log.cpp \
-		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/native/diagnostic.cpp
+		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) -DMISTER_RUNTIME_TESTING $(CXXFLAGS) tests/unit/runtime_test.cpp \
 		tests/support/fake_hardware.cpp tests/support/capture_log.cpp \
-		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/native/diagnostic.cpp -o "$@"
+		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp -o "$@"
 
 $(BUILD_DIR)/tests/unit/diagnostic_test: tests/unit/diagnostic_test.cpp \
 		src/native/diagnostic.cpp
@@ -405,7 +412,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/core_driver.cpp  src/native/input.cpp \
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
-		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/native/linux/menu_window.cpp \
+		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/linux/menu_window.cpp \
 		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
@@ -420,7 +427,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/core_driver.cpp  src/native/input.cpp \
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
-		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/native/linux/menu_window.cpp \
+		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/linux/menu_window.cpp \
 		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
@@ -435,12 +442,12 @@ $(BUILD_DIR)/tests/unit/production_hardware_test: tests/unit/production_hardware
 		$(filter %.cpp %.o,$^) -o "$@"
 
 $(BUILD_DIR)/tests/unit/protocol_test: tests/unit/protocol_test.cpp \
-		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/protocol_test.cpp \
-		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp -o "$@"
 
@@ -449,7 +456,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		tests/support/fake_hardware.cpp \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
-		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp \
+		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) \
@@ -458,7 +465,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		tests/support/fake_hardware.cpp \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
-		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp \
+		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/diagnostic.cpp -o "$@"
 
 $(TEST_BINS): $(TEST_HEADERS)
@@ -526,8 +533,8 @@ archive-audit: $(ARCHIVE)
 		exit 1; \
 	}; \
 	member_count="$$(printf '%s\n' "$$actual_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
-	[[ "$$member_count" == 40 ]] || { \
-		echo "canonical archive must contain exactly 40 production members" >&2; \
+	[[ "$$member_count" == 49 ]] || { \
+		echo "canonical archive must contain exactly 49 production members" >&2; \
 		exit 1; \
 	}; \
 	archive_list="$$(find "$(BUILD_DIR)" -maxdepth 1 -type f -name '*.a' | sed 's|^.*/||' | LC_ALL=C sort)"; \
@@ -558,7 +565,7 @@ archive-audit: $(ARCHIVE)
 		else source="$${relative_object%.o}.cpp"; fi; \
 		[[ -f "$$source" ]] || { echo "object has no production source: $$relative_object" >&2; exit 1; }; \
 		case "$$source" in \
-			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mpu401.cpp|src/native/mpu401_service.cpp|src/native/mpu401_tsf.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
+			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/linux/audio_tap.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mpu401.cpp|src/native/mpu401_service.cpp|src/native/mpu401_tsf.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
 			*) echo "archive contains non-production source: $$source" >&2; exit 1 ;; \
 		esac; \
 		compiled_sources+="$$source"$$'\n'; \
@@ -568,9 +575,9 @@ archive-audit: $(ARCHIVE)
 			printf '%s\n' "$${object#"$(BUILD_DIR)/"}"; \
 		fi; \
 	done < <(printf '%s\n' $(LIB_OBJECTS) | LC_ALL=C sort))"; \
-	expected_raw_owners=$$'src/linux/cpu_hdmi.o\nsrc/linux/native_capture.o\nsrc/native/artifacts.o\nsrc/native/ata_disk.o\nsrc/native/atapi_cd.o\nsrc/native/core_composition.o\nsrc/native/core_data.o\nsrc/native/core_package.o\nsrc/native/de25_core_driver.o\nsrc/native/de25_hdmi_pr_shell.o\nsrc/native/diagnostic.o\nsrc/native/hardware.o\nsrc/native/linux/de25_fpga_manager.o\nsrc/native/linux/de25_menu.o\nsrc/native/linux/fpga_manager.o\nsrc/native/linux/i2c.o\nsrc/native/linux/linux_input.o\nsrc/native/linux/menu_window.o\nsrc/native/linux/mmio.o\nsrc/native/linux/window_driver.o\nsrc/native/media_data.o\nsrc/native/raw_cd_file.o'; \
+	expected_raw_owners=$$'src/linux/audio_tap.o\nsrc/linux/cpu_hdmi.o\nsrc/linux/native_capture.o\nsrc/native/artifacts.o\nsrc/native/ata_disk.o\nsrc/native/atapi_cd.o\nsrc/native/core_composition.o\nsrc/native/core_data.o\nsrc/native/core_package.o\nsrc/native/de25_core_driver.o\nsrc/native/de25_hdmi_pr_shell.o\nsrc/native/diagnostic.o\nsrc/native/hardware.o\nsrc/native/linux/de25_fpga_manager.o\nsrc/native/linux/de25_menu.o\nsrc/native/linux/fpga_manager.o\nsrc/native/linux/i2c.o\nsrc/native/linux/linux_input.o\nsrc/native/linux/menu_window.o\nsrc/native/linux/mmio.o\nsrc/native/linux/window_driver.o\nsrc/native/media_data.o\nsrc/native/mister_neogeo.o\nsrc/native/raw_cd_file.o'; \
 	if ! $(CXX) -dM -E -x c++ /dev/null | grep -Fx '#define __linux__ 1' >/dev/null; then \
-		expected_raw_owners="$$(printf '%s\n' "$$expected_raw_owners" | grep -Fxv -e 'src/native/linux/de25_menu.o' -e 'src/linux/cpu_hdmi.o' -e 'src/linux/native_capture.o')"; \
+		expected_raw_owners="$$(printf '%s\n' "$$expected_raw_owners" | grep -Fxv -e 'src/native/linux/de25_menu.o' -e 'src/linux/cpu_hdmi.o' -e 'src/linux/native_capture.o' -e 'src/linux/audio_tap.o')"; \
 	fi; \
 	[[ "$$raw_owners" == "$$expected_raw_owners" ]] || { \
 		echo "raw I/O ownership differs from the canonical native boundary" >&2; \

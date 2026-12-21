@@ -88,7 +88,7 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			kind := game.CoreEntryKind
 			if kind == "" {
 				kind = "title"
-				if game.MediaID == "" {
+				if len(game.Media) == 0 {
 					kind = "machine"
 				}
 			}
@@ -102,7 +102,7 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 	if q.HomeFamily {
 		var machines, titles []hostclient.Game
 		for _, game := range games {
-			if game.CoreEntryKind == "machine" || (game.CoreEntryKind == "" && game.MediaID == "") {
+			if game.CoreEntryKind == "machine" || (game.CoreEntryKind == "" && len(game.Media) == 0) {
 				game.CoreEntryKind = "machine"
 				machines = append(machines, game)
 			} else {

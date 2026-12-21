@@ -237,6 +237,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
 		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
 		psxBIOS:                  config.Firmware.PsxBIOS,
+		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,
 		midiSoundFont:            config.Midi.SoundFont,
 		catalogAdmission:         make(chan struct{}, 1),

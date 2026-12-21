@@ -167,10 +167,11 @@ func (a *App) selectHardwareTapeLocked(tape *hostclient.HardwareTape) {
 			}
 		}
 		var err error
-		selected, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, id)
+		selected, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, protocol.Zx81TapeUnit, expected, role, id)
 		return err
 	}, func() {
-		s.ExpectedMediaID = selected.MediaID
+		slot, _ := selected.Slot(protocol.Zx81TapeUnit)
+		s.ExpectedMediaID = slot.MediaID
 		s.Status = name + " saved for next start. " + controls
 		if a.room != nil {
 			a.room.Resume()
@@ -215,13 +216,13 @@ func (a *App) importHardwareFileLocked(path string) {
 		if err != nil {
 			return err
 		}
-		selected, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, media.MediaID)
+		selected, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, protocol.Zx81TapeUnit, expected, role, media.MediaID)
 		if err != nil {
 			return err
 		}
 		// The name is display text for the cassette row. A host that predates
 		// it refuses the call, and the row keeps its digest label.
-		_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, media.MediaID, name)
+		_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, protocol.Zx81TapeUnit, media.MediaID, name)
 		return nil
 	}, func() {
 		s.PickID = ""
@@ -231,7 +232,8 @@ func (a *App) importHardwareFileLocked(path string) {
 		if mode == "expansions" {
 			s.Status = "Expansion imported. Back returns to the shelf; choose Fit & save setup to fit it."
 		} else {
-			s.ExpectedMediaID = selected.MediaID
+			slot, _ := selected.Slot(protocol.Zx81TapeUnit)
+			s.ExpectedMediaID = slot.MediaID
 			s.Status = "Cassette saved for next start. After starting, type LOAD \"\", then RUN."
 		}
 		if a.room != nil {

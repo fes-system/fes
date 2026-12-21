@@ -106,6 +106,7 @@ public:
 	Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info);
 	Error SubmitScanoutFrame(std::uint8_t slot, std::uint32_t sequence,
 		std::uint64_t deadline);
+	Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames);
 	Error Shutdown(std::uint64_t deadline);
 	De25HdmiPrShellSessionStatus Status() const;
 	bool ActiveDescriptor(CoreDescriptor* out) const;

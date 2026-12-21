@@ -61,8 +61,9 @@ func (s *Service) shelfDiskLocked(ctx context.Context, family shelfFamily, gameI
 
 func (d shelfDisk) view(size int64) ShelfDisk {
 	kept, revision := shelfKept(d.record)
+	slot, _ := d.entry.Slot(d.family.unit)
 	return ShelfDisk{
-		GameID: d.entry.GameID, Title: d.entry.Title, PackageID: d.entry.PackageID, MediaID: d.entry.MediaID,
+		GameID: d.entry.GameID, Title: d.entry.Title, PackageID: d.entry.PackageID, MediaID: slot.MediaID,
 		Size: size, Made: d.made, Kept: kept, KeptRevision: revision,
 	}
 }
@@ -83,7 +84,8 @@ func (s *Service) copyShelfDiskLocked(ctx context.Context, source shelfDisk, tit
 	if err := s.shelfNameFree(ctx, source.family.coreID, title); err != nil {
 		return ShelfDisk{}, err
 	}
-	mediaID := source.entry.MediaID
+	slot, _ := source.entry.Slot(source.family.unit)
+	mediaID := slot.MediaID
 	switch {
 	case source.record.State == protocol.MediaRecordCorrupt:
 		return ShelfDisk{}, errShelfDamaged
@@ -124,12 +126,13 @@ func (s *Service) copyShelfDiskLocked(ctx context.Context, source shelfDisk, tit
 	if err != nil {
 		return ShelfDisk{}, err
 	}
-	media, err := s.CoreMedia(ctx, entry.MediaID)
+	slot, _ = entry.Slot(source.family.unit)
+	media, err := s.CoreMedia(ctx, slot.MediaID)
 	if err != nil {
 		return ShelfDisk{}, err
 	}
 	return ShelfDisk{
-		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: entry.MediaID,
+		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: slot.MediaID,
 		Size: media.Size, Made: true, Kept: ShelfKeptNone,
 	}, nil
 }
@@ -220,7 +223,8 @@ func (s *Service) RevertShelfDisk(parent context.Context, coreID, gameID, expect
 			return ShelfDisk{}, canonicalCoreDataError(err)
 		}
 		disk.record = record
-		media, err := s.CoreMedia(ctx, disk.entry.MediaID)
+		slot, _ := disk.entry.Slot(disk.family.unit)
+		media, err := s.CoreMedia(ctx, slot.MediaID)
 		if err != nil {
 			return ShelfDisk{}, err
 		}
@@ -242,7 +246,8 @@ func (s *Service) RenameShelfDisk(parent context.Context, coreID, gameID, expect
 			return ShelfDisk{}, errShelfChanged
 		}
 		if strings.TrimSpace(title) == disk.entry.Title {
-			media, err := s.CoreMedia(ctx, disk.entry.MediaID)
+			slot, _ := disk.entry.Slot(disk.family.unit)
+			media, err := s.CoreMedia(ctx, slot.MediaID)
 			if err != nil {
 				return ShelfDisk{}, err
 			}
