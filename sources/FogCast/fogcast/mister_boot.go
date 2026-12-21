@@ -27,6 +27,9 @@ type misterBootROM struct {
 	// user's file the port does not launch. Optional firmware falls back to
 	// the core's own (an open replacement BIOS, for example).
 	Required bool
+	// Extension limits the firmware to files of one type; empty sends it
+	// ahead of every file.
+	Extension string
 }
 
 // misterBootROMs lists, per MiSTer port, the firmware its core reads before
@@ -35,6 +38,8 @@ type misterBootROM struct {
 var misterBootROMs = map[string][]misterBootROM{
 	// The GBA core runs Normmatt's open BIOS unless boot.rom replaces it.
 	"mister.gba": {{ID: "gba_bios", Index: 0, Size: 16 << 10}},
+	// The NES core runs a Famicom disk only with the user's Disk System BIOS.
+	"mister.nes": {{ID: "nes_fds_bios", Index: 0, Size: 8 << 10, Required: true, Extension: "fds"}},
 }
 
 // misterBootROMDeclared reports whether a [firmware.mister] key names a
@@ -76,6 +81,9 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	var header bytes.Buffer
 	var roms [][]byte
 	for _, rom := range misterBootROMs[descriptor.Core.ID] {
+		if rom.Extension != "" && rom.Extension != media.extension {
+			continue
+		}
 		path := files[rom.ID]
 		if path == "" {
 			if rom.Required {
@@ -106,7 +114,7 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 			Message: fmt.Sprintf("%s with firmware.mister boot ROMs exceeds the %d-byte media stream; remove them to launch this file", descriptor.Core.ID, protocol.MaxMediaStreamBytes)}
 	}
 	return &coreEntryMedia{ReadCloser: prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), media.ReadCloser), Closer: media.ReadCloser},
-		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, unit: media.unit}, nil
+		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}, nil
 }
 
 func readMisterBootROM(path string, size int64) ([]byte, error) {

@@ -41,6 +41,11 @@ inline Error ExpectMediaDataLayout(MediaDiskRecord* record, MediaDataLayout layo
     return {};
 }
 // Lowercase letters, digits and single inner hyphens, at most 256 bytes.
+// A streamed file's extension: up to eight lower-case letters or digits.
+inline bool ValidMediaExtension(const std::string& extension) {
+    return !extension.empty() && extension.size() <= 8 && extension.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos;
+}
 inline bool ValidLibraryGameID(const std::string& game) {
     if (game.empty() || game.size()>256 || game.front()=='-' || game.back()=='-') return false;
     bool hyphen=false;

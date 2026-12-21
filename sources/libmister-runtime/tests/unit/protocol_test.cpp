@@ -788,7 +788,10 @@ void TestMediaStreamRequestAndObservedResponse()
 		assert(!Parse(prefix + "1,\"size\":" + size + "}", &request).ok());
 	assert(!Parse(prefix + "1}", &request).ok());
 	assert(!Parse(prefix + "1,\"size\":1,\"extra\":0}", &request).ok());
-	assert(Parse(prefix + "1,\"size\":33554432}", &request).ok());
+	assert(Parse(prefix + "1,\"size\":33554432}", &request).ok() && request.media_query.extension.empty());
+	assert(Parse(prefix + "1,\"size\":1,\"extension\":\"fds\"}", &request).ok() && request.media_query.extension == "fds");
+	for (const auto& extension : {"\"\"", "\"FDS\"", "\".fds\"", "\"f/s\"", "\"ninechars\"", "1"})
+		assert(!Parse(prefix + "1,\"size\":1,\"extension\":" + extension + "}", &request).ok());
 	mister::Status status;
 	status.capabilities.media_stream = {{"fes.media.blob-stream", 1, 0}, 1, 32768, 512};
 	status.state = State::running_development;

@@ -104,15 +104,20 @@ std::string MisterCoreName(const std::string& config);
 // Where Main_MiSTer sends a file the user picks from a core's first file
 // entry (F...), on any menu page: the entry's slot, which is the digit it
 // names or else its position among its page's visible entries plus one, and
-// its first extension. hide_mask is the core's OSD mask (UIO 0x2E), which
+// the extensions it takes. hide_mask is the core's OSD mask (UIO 0x2E), which
 // hides H<n> entries and shows h<n> ones. An FS entry also mounts the file's
 // save on SD slot 0.
 struct MisterFileEntry {
 	std::uint8_t slot = 0;
 	bool opens_save = false;
-	std::string extension;
+	// The extensions it takes, in order, as written there without padding.
+	std::vector<std::string> extensions;
 };
 bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// The position of a file's extension in the entry's list, as Main_MiSTer's
+// user_io_ext_idx finds it: on its first three letters, 0 when it is not there.
+// The core's file index has two bits for it.
+std::size_t MisterExtensionIndex(const MisterFileEntry& entry, const std::string& extension);
 // The core's "Save Backup RAM" menu entry: the status bit it pulses to write
 // its battery RAM to SD slot 0. The OSD mask greys the entry out (D<n>, d<n>)
 // while the running cartridge has no battery RAM. An entry with no such flag
@@ -175,9 +180,10 @@ public:
 	// step that finds the driver in another call takes nothing.
 	Error ServiceConsole(std::uint64_t, std::vector<ConsoleLine>* lines) override;
 	// Sends the bytes to the core as Main_MiSTer sends a file picked from the
-	// core's first file entry with that entry's first extension, over the
-	// shell's file I/O. The core runs it as upstream does.
+	// core's first file entry, over the shell's file I/O. The file goes as the
+	// entry's extension NameMedia named, or its first. The core runs it as upstream does.
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
+	void NameMedia(const std::string& extension) override;
 	// Its first file entry opens a save and its menu can write it back.
 	bool KeepsSave(const std::vector<std::uint8_t>& bytes) override;
 	// LoadMedia with the game's save mounted on SD slot 0 as Main_MiSTer
@@ -224,6 +230,7 @@ private:
 	bool shell_seen_ = false;
 	bool identified_ = false;
 	std::string config_;
+	std::string extension_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
 	bool wide_ = false;
 	// Status bits the session's media sets beside reset (bit 0): the Neo Geo

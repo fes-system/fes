@@ -1816,6 +1816,7 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.

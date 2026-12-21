@@ -337,6 +337,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			protocol.MisterShellActive(status.CorePackage)) {
 			binding.GameID, binding.BaseMediaID = entry.GameID, media.mediaID
 		}
+		if media.stream && protocol.MisterShellActive(status.CorePackage) {
+			binding.Extension = media.extension
+		}
 		mediaCtx := ctx
 		var mediaCancel context.CancelFunc
 		if media.stream {

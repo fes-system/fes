@@ -276,8 +276,14 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 	Error error;
 	const char* const fields[] = {"protocol", "operation", "path",
 		"expected_package_id", "expected_generation", "size",
-		"game_id", "base_media_id", "data_root"};
-	if (!HasOnly(root, fields, 9, &error)) return error;
+		"game_id", "base_media_id", "data_root", "extension"};
+	if (!HasOnly(root, fields, 10, &error)) return error;
+	if (Find(root, "extension")) {
+		const std::string* extension = nullptr;
+		if (!StringMember(root, "extension", &extension, &error)) return error;
+		if (!native::ValidMediaExtension(*extension)) return Invalid("invalid media file extension");
+		parsed->media_query.extension = *extension;
+	}
 	if (Find(root, "game_id") || Find(root, "base_media_id") || Find(root, "data_root")) {
 		const std::string *game = nullptr, *base = nullptr, *directory = nullptr;
 		if (!StringMember(root, "game_id", &game, &error) ||
