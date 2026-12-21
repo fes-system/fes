@@ -263,6 +263,13 @@ public:
  Error PollMenuScanout(MenuDisplayInfo* info) override {return hardware_->PollMenuScanout(info);}
  Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
  Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
+ Error SetDisplayRefresh(std::uint32_t hz) override {
+  if (!de25_menu_) return Hardware::SetDisplayRefresh(hz);
+  return de25_menu_->SetRefresh(hz, clock_.NowMs() + timeouts_.core_io_ms);
+ }
+ std::uint32_t DisplayRefreshHz() const override {
+  return de25_menu_ ? de25_menu_->RefreshHz() : Hardware::DisplayRefreshHz();
+ }
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) override {
   std::unique_lock<std::mutex> lock(shell_mutex_, std::try_to_lock);
   if (!lock.owns_lock()) return {};

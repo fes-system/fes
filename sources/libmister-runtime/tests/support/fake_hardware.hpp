@@ -117,6 +117,11 @@ public:
  unsigned menu_present_calls=0;
  mister::Error menu_present_result;
  std::function<void()> on_menu_present;
+ std::vector<std::uint32_t> display_refreshes;
+ mister::Error display_refresh_result;
+ mister::Error SetDisplayRefresh(std::uint32_t hz) override {
+  display_refreshes.push_back(hz);return display_refresh_result;
+ }
  // A failure models a plane whose drain is not proved: launcher focus stays.
  mister::Error SetSessionDisplay(bool visible,bool launcher_focus) override {
   ++session_display_calls;if(on_session_display)on_session_display();

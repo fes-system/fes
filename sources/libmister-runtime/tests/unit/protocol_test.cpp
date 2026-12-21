@@ -2208,5 +2208,17 @@ int main(int argc, char** argv)
 		const std::string too_big((8196u / 3u) * 4u, 'A');
 		assert(!Parse(std::string(R"({"protocol":2,"operation":"menu_audio","pcm_b64":")") + too_big + R"("})", &req).ok());
 	}
+	// display_refresh takes exactly the two rates the 720p raster has.
+	{
+		Request req;
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50})", &req).ok());
+		assert(req.operation == Operation::display_refresh && req.refresh_hz == 50u);
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":60})", &req).ok());
+		assert(req.refresh_hz == 60u);
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":70})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":"50"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50,"x":1})", &req).ok());
+	}
 	std::cout << "protocol_test: all groups passed\n";
 }

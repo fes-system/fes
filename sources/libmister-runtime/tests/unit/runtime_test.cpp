@@ -2026,6 +2026,14 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	mister::MenuDisplayInfo info;
 	assert(f.runtime.PresentMenuFrame(opened.generation, *frame, &info).ok());
 	assert(f.hardware.menu_present_calls == 1);
+	// The HDMI rate reaches the hardware mid-session and disturbs nothing.
+	assert(f.runtime.SetDisplayRefresh(50).ok());
+	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
+	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
+	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
+	assert(f.runtime.status().state == State::running_development);
+	assert(f.runtime.status().menu_display.generation == opened.generation);
 	assert(f.runtime.SetSessionDisplay(id, generation,false,false).ok());
 	const auto closed = f.runtime.status();
 	assert(closed.state == State::running_development && closed.generation == generation);
