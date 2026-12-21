@@ -32,7 +32,7 @@ EDID 1.4 / CEA-861 parser over [i2c](../i2c/README.md).
   `hdmi_i2c` because matched scanout designs still drive FPGA
   `HDMI_I2C_SCL`/`HDMI_I2C_SDA`, so every `fpgaload --hdmi-*` opt-in is refused
   by `hdmi_option` or the byte-exact profile pin in `build.py`
-  (`tests/test_tamago_hdmi_build.py` enforces this refusal).
+  (`tests/test_fesos_hdmi_build.py` enforces this refusal).
 - **Fail-closed runtime gate:** Even a hand-linked binary or `FES/BOOT.JSON`
   override fails closed at runtime in `de25nano.OpenHDMI` (`authorizeHDMII2C`)
   against the compiled `profileHDMII2C*` constants. Enabling Nano `fpgaload`

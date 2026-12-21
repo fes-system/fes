@@ -307,7 +307,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
 
     def test_retired_window_profile_is_rejected_before_building(self):
         self.assertNotIn('de25-embedded-hps-first-window-diagnostic-v1', context.SUPPORTED_PROFILES)
-        spec = importlib.util.spec_from_file_location('test_tamago_build', ROOT/'platform/embedded/fesos/build.py')
+        spec = importlib.util.spec_from_file_location('test_fesos_build', ROOT/'platform/embedded/fesos/build.py')
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
         retired = dict(self.descriptor, programming_profile='de25-embedded-hps-first-window-diagnostic-v1',
