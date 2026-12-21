@@ -91,9 +91,15 @@ type Options struct {
 	// tenfoot.json reduced_motion.
 	ReducedMotion    bool
 	ReducedMotionSet bool
+	// MenuSounds plays short move, confirm, and back blips through HDMI menu
+	// audio (off by default). Empty falls back to tenfoot.json menu_sounds.
+	MenuSounds    bool
+	MenuSoundsSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
-	Surround          bool
+	Surround            bool
+	PcMidiSynth         bool
+	PcMidiSynthExplicit bool
 	DisplayModes      bool
 	DisplayResolution string
 	DisplayRefresh    string
@@ -260,7 +266,12 @@ func (o Options) normalized() Options {
 	if !o.ReducedMotionSet && prefsErr == nil {
 		o.ReducedMotion = prefs.ReducedMotion
 	}
+	if !o.MenuSoundsSet && prefsErr == nil {
+		o.MenuSounds = prefs.MenuSounds
+	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	o.PcMidiSynthExplicit = prefsErr == nil && prefs.PcMidiSynth != nil
+	o.PcMidiSynth = prefsErr != nil || prefs.PcMidiSynth == nil || *prefs.PcMidiSynth
 	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
 		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
@@ -431,7 +442,12 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetLayout(parseLayout(opts.Layout))
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
+	app.SetMenuSounds(opts.MenuSounds)
 	app.SetSurround(opts.Surround)
+	app.SetPcMidiSynth(opts.PcMidiSynth)
+	app.mu.Lock()
+	app.pcMidiSynthExplicit = opts.PcMidiSynthExplicit
+	app.mu.Unlock()
 	app.SetDisplayModesEnabled(opts.DisplayModes)
 	app.SetDisplayResolution(opts.DisplayResolution)
 	app.SetDisplayRefresh(opts.DisplayRefresh)

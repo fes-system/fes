@@ -731,6 +731,48 @@ bundled_dir = "firmware"
 	}
 }
 
+func TestLoadConfigReadsTheUsersPsxBios(t *testing.T) {
+	dir := t.TempDir()
+	config, err := fogcast.LoadConfig(writeConfig(t, validConfig(filepath.Join(dir, "games-a"), filepath.Join(dir, "games-b"))+`
+[firmware]
+psx_bios = "/srv/firmware/psx-bios.bin"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Firmware.PsxBIOS != "/srv/firmware/psx-bios.bin" {
+		t.Fatalf("firmware config = %#v", config.Firmware)
+	}
+	for _, path := range []string{"psx-bios.bin", "/srv/firmware/../psx-bios.bin"} {
+		if _, err := fogcast.LoadConfig(writeConfig(t, validConfig(filepath.Join(dir, "games-a"), filepath.Join(dir, "games-b"))+`
+[firmware]
+psx_bios = "`+path+`"
+`)); err == nil {
+			t.Fatalf("psx_bios %q was accepted", path)
+		}
+	}
+}
+
+func TestLoadConfigReadsTheUsersMisterBootROMs(t *testing.T) {
+	dir := t.TempDir()
+	base := validConfig(filepath.Join(dir, "games-a"), filepath.Join(dir, "games-b"))
+	config, err := fogcast.LoadConfig(writeConfig(t, base+`
+[firmware.mister]
+gba_bios = "/srv/firmware/gba_bios.bin"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Firmware.Mister["gba_bios"] != "/srv/firmware/gba_bios.bin" || len(config.Firmware.Mister) != 1 {
+		t.Fatalf("firmware config = %#v", config.Firmware)
+	}
+	for _, entry := range []string{`gba_bios = "gba_bios.bin"`, `gba_bios = "/srv/../gba_bios.bin"`, `unknown_bios = "/srv/bios.bin"`} {
+		if _, err := fogcast.LoadConfig(writeConfig(t, base+"\n[firmware.mister]\n"+entry+"\n")); err == nil {
+			t.Fatalf("%s was accepted", entry)
+		}
+	}
+}
+
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")

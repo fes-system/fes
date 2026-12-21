@@ -121,7 +121,7 @@ func TestPc386CdEntryLaunchAndLiveSwap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.CDRole, media.MediaID); err != nil {
+		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtapiCdUnit, "", protocol.CDRole, media.MediaID); err != nil {
 			t.Fatal(err)
 		}
 		resp, err := s.Launch(ctx, entry.GameID, nil)

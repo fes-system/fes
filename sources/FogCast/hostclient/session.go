@@ -131,6 +131,7 @@ type SessionResult struct {
 	Execution               string
 	Media                   string
 	MediaName               string
+	MediaNames              map[uint8]string
 	MediaEjected            bool
 	Progress                *SessionProgress
 	Input                   *SessionInput
@@ -240,6 +241,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		Execution               string                         `json:"execution"`
 		Media                   string                         `json:"media"`
 		MediaName               string                         `json:"media_name"`
+		MediaNames              map[uint8]string               `json:"media_names"`
 		MediaEjected            bool                           `json:"media_ejected"`
 		Progress                *SessionProgress               `json:"progress"`
 		Input                   *SessionInput                  `json:"input"`
@@ -276,6 +278,9 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	result.Execution = strings.TrimSpace(wire.Execution)
 	result.Media = strings.TrimSpace(wire.Media)
 	result.MediaName = wire.MediaName
+	if len(wire.MediaNames) > 0 {
+		result.MediaNames = wire.MediaNames
+	}
 	result.MediaEjected = wire.MediaEjected
 	result.FlightID = strings.TrimSpace(wire.FlightID)
 	result.Progress = wire.Progress
@@ -337,6 +342,18 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		return result, fmt.Errorf("invalid session state %q", wire.State)
 	}
 	return result, nil
+}
+
+// MediaNameForUnit returns the last confirmed basename for unit, falling back
+// to MediaName for unit 0 on hosts that emit only the legacy single field.
+func (s SessionResult) MediaNameForUnit(unit uint8) string {
+	if name := s.MediaNames[unit]; name != "" {
+		return name
+	}
+	if unit == 0 {
+		return s.MediaName
+	}
+	return ""
 }
 
 func validSessionState(state string) bool {

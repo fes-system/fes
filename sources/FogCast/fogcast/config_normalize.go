@@ -305,7 +305,42 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if path := raw.MegaCDBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware mega_cd_bios must be a clean absolute path")
 	}
-	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard, MegaCDBIOS: raw.MegaCDBIOS}, nil
+	if path := raw.NeoGeoBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware neogeo_bios must be a clean absolute path")
+	}
+	if path := raw.PsxBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware psx_bios must be a clean absolute path")
+	}
+	var mister map[string]string
+	for id, path := range raw.Mister {
+		if !misterBootROMDeclared(id) {
+			return FirmwareConfig{}, fmt.Errorf("firmware mister.%s is not a MiSTer port's boot ROM (known: %s)", id, strings.Join(misterBootROMIDs(), ", "))
+		}
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return FirmwareConfig{}, fmt.Errorf("firmware mister.%s must be a clean absolute path", id)
+		}
+		if mister == nil {
+			mister = make(map[string]string, len(raw.Mister))
+		}
+		mister[id] = path
+	}
+	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard,
+		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS, Mister: mister}, nil
+}
+
+func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
+	if raw == nil {
+		return MidiConfig{Enabled: true}, nil
+	}
+	enabled := true
+	if raw.Enabled != nil {
+		enabled = *raw.Enabled
+	}
+	path := strings.TrimSpace(raw.SoundFont)
+	if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return MidiConfig{}, fmt.Errorf("midi soundfont must be a clean absolute path")
+	}
+	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
 }
 
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {

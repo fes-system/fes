@@ -476,7 +476,7 @@ func TestLibraryROMLaunchSendsSourceInputs(t *testing.T) {
 				t.Fatalf("selected cartridge readiness %+v", selected)
 			}
 			if role == "cartridge" {
-				if _, err = store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", media.MediaID); err != nil {
+				if _, err = store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", media.MediaID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -833,7 +833,7 @@ func TestCartridgeROMRejectsMediaStartupContractBeforeLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = s.CreateCoreMediaEntry(ctx, "Invalid creation", installed.PackageID, "cartridge", media.MediaID)
+			_, err = s.CreateCoreCartridgeEntry(ctx, "Invalid creation", installed.PackageID, media.MediaID, false)
 			var creationErr *protocol.APIError
 			if !errors.As(err, &creationErr) || creationErr.Code != protocol.CodeUnsupportedOperation || creationErr.Phase != "compatibility" {
 				t.Fatalf("incompatible cartridge creation: %v", err)

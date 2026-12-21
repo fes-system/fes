@@ -224,10 +224,10 @@ func (s *Service) meshCatalogTitle(ctx context.Context, gameID string) (MeshTitl
 	// Named linked ROMs live in core_entry_roms, independently of optional
 	// blob/disk media. Use a ROM only when no primary media is selected;
 	// incomplete titles remain package-backed browse entries. Launch checks ROM readiness.
-	if inspection.Descriptor.Format == 4 || entry.MediaID == "" && inspection.Descriptor.ROM != nil {
+	if inspection.Descriptor.Format == 4 || !entry.HasMedia() && inspection.Descriptor.ROM != nil {
 		selected, _, err := s.readCoreEntryROM(ctx, entry, inspection.Descriptor)
 		if err == nil {
-			entry.MediaID = selected.MediaID
+			entry.Media = []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: selected.MediaID}}
 		} else if inspection.Descriptor.Format == 4 {
 			return MeshTitle{}, false
 		}

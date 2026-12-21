@@ -71,7 +71,7 @@ func (s *Service) InsertLibraryDisk(parent context.Context, b protocol.LibraryMe
 		if entry.PackageID != b.PackageID {
 			return protocol.Status{}, mediaUnchanged(protocol.MediaUnitIdentityError())
 		}
-	} else if entry.PackageID != b.PackageID || (entry.MediaID != b.BaseMediaID && !slices.Contains(catalog.SetMediaIDs(entry.MoreMedia), b.BaseMediaID)) || entry.MediaRole != protocol.DiskRole {
+	} else if slot, ok := entry.Slot(b.Unit); !ok || entry.PackageID != b.PackageID || slot.Role != protocol.DiskRole || (slot.MediaID != b.BaseMediaID && !slices.Contains(catalog.SetMediaIDs(slot.More), b.BaseMediaID)) {
 		return protocol.Status{}, mediaUnchanged(protocol.MediaUnitIdentityError())
 	}
 	store, ok := s.catalog.(coreMediaCatalog)

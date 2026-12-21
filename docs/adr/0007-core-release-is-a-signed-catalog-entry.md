@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
-- **Links:** [Core catalog design](../design/core-catalog-and-game-ui.md), DeanoC/fes#2490, DeanoC/fes#2530, [Forward plan: release cadence](../plans/forward-plan.md#release-cadence-for-software-and-cores)
+- **Links:** [Core catalog design](../design/core-catalog-and-game-ui.md), archive DeanoC/fes#2490, archive DeanoC/fes#2530, [Forward plan: release cadence](../plans/forward-plan.md#release-cadence-for-software-and-cores)
 
 ## Context
 

@@ -7,10 +7,14 @@
 #include "native/linux/mmio.hpp"
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
+#include "native/mister_psx.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -53,8 +57,13 @@ public:
 	// FIFO was full, so the loss is after the bytes the FIFO kept. An image
 	// older than 1.2 has no UART register and yields none.
 	Error ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow);
+	// The board SDRAM chips the image gives the core: 2 when STATUS says so
+	// (1.7, SDRAM_TWO_CHIPS), else 1.
+	Error SdramChips(unsigned* chips);
+	std::uint64_t NowMs() const { return clock_.NowMs(); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;
 	Clock& clock_;
@@ -104,6 +113,21 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 // the ROM without its copier header, mirrored up to a power of two. The core
 // takes its map from that block and does not read the ROM's own header.
 std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file);
+// A MiSTer port's boot ROMs ahead of its file, as Main_MiSTer sends a core's
+// boot.rom (index 0) to boot3.rom (0xC0) before the user picks a game. The
+// host builds the stream from the user's own firmware ([firmware.mister]):
+// "FESBOOT1", a little-endian u32 count (1..4), count {u32 index, u32 size}
+// pairs, those ROMs in that order, then the file. A stream without the magic
+// is the file alone, and the core keeps its built-in firmware.
+struct MisterBootRom {
+	std::uint8_t index = 0;
+	std::size_t offset = 0, size = 0;
+};
+struct MisterBootLoad {
+	std::vector<MisterBootRom> roms;
+	std::size_t file_offset = 0;
+};
+Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load);
 // The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
 constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
@@ -124,6 +148,7 @@ class De25MisterShellCoreDriver final : public CoreDriver {
 public:
 	explicit De25MisterShellCoreDriver(De25MisterShellSpi& shell, De25MisterShellDisplay* display = nullptr)
 		: shell_(shell), display_(display) {}
+	~De25MisterShellCoreDriver() override;
 	void BeginSession() override;
 	Error WaitVideoReady(std::uint64_t deadline) override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
@@ -138,9 +163,24 @@ public:
 	// core's first file entry with that entry's first extension, over the
 	// shell's file I/O. The core runs it as upstream does.
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
+	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
+	// psx_mount_cd does, then serves its SD and heartbeat requests from a
+	// worker until the core is held or the session ends.
+	Error LoadPsxDisc(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t> memcard, std::uint64_t deadline);
+	// Memory card 1 after the core's own save: Main's "Save Memory Cards"
+	// (status bit 13), then wait until the core reports none pending.
+	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);
+	Error StatusWord(std::uint16_t low, std::uint64_t deadline);
+	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
+	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
+	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
+	Error SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size, std::uint64_t deadline);
+	void RunDisc();
+	void StopDisc();
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
@@ -150,10 +190,16 @@ private:
 	std::string config_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
 	bool wide_ = false;
+	// Status bits the session's media sets beside reset (bit 0): the Neo Geo
+	// core's bit 1 selects MVS, which the core latches while it is in reset.
+	std::uint16_t status_ = 0;
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;
+	std::unique_ptr<MisterPsxDisc> psx_;
+	std::thread disc_thread_;
+	std::atomic<bool> poll_disc_{false};
 };
 
 } } // namespace mister::native

@@ -189,7 +189,7 @@ module hdmi_pr_realcore_slot_pc286 (
     assign win_address = arb_address[27:0];
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_pc286 = ^{arb_address[31:28], display_opcode, display_index, display_argument,
+    wire unused_pc286 = ^{arb_address[31:28], sys_video, display_opcode, display_index, display_argument,
                           p0_drained, p1_drained, p2_drained};
     /* verilator lint_on UNUSEDSIGNAL */
 
@@ -232,12 +232,7 @@ module hdmi_pr_realcore_slot_pc286 (
 
     always @(posedge pixel_clk) begin
         pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            machine_video <= sys_video;
-            video_active  <= 1'b1;
-        end
+        machine_video <= 28'd0;
+        video_active  <= 1'b0;
     end
 endmodule

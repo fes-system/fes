@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('native_cpu_features', ROOT/'platform/embedded/tamago/cpu_features.py')
+SPEC = importlib.util.spec_from_file_location('native_cpu_features', ROOT/'platform/embedded/fesos/cpu_features.py')
 cpu = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cpu)
 ORIGINAL = b'''// Copyright 2020 The Go Authors. All rights reserved.
@@ -61,7 +61,7 @@ class CPUFeatureOverlayTests(unittest.TestCase):
         (ROOT/'out').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'out',prefix='cpu-option-test-') as name:
             output=Path(name)/'not-created'
-            result=subprocess.run(['python3',str(ROOT/'platform/embedded/tamago/run.py'),'probe',
+            result=subprocess.run(['python3',str(ROOT/'platform/embedded/fesos/run.py'),'probe',
                 '--arm64-features','--compiler','/not/a/compiler','--output',str(output)],env=dict(os.environ,FES_EXPERIMENTAL_DE25_EMBEDDED="1"),capture_output=True,text=True)
             self.assertEqual(result.returncode,2)
             self.assertIn('--arm64-features requires --board de25-nano',result.stderr)

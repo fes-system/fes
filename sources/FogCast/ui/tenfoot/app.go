@@ -399,7 +399,10 @@ type App struct {
 	homeRoom      string
 	gfxBackend    string
 	pinnedRooms   []string
-	reducedMotion bool
+	reducedMotion    bool
+	menuSounds       bool
+	menuAudio        MenuAudioPlayer
+	pendingMenuSound MenuSoundKind
 	allCores      bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
@@ -409,6 +412,7 @@ type App struct {
 	homeRecentsLoaded   bool
 	homeRecentsGen      int
 	room                *rooms.Instance
+	roomBudget          rooms.Budget
 	roomStack           []*rooms.Instance
 	roomFrame           rooms.Frame
 	roomErr             string
@@ -454,6 +458,10 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	pcMidiSynth              bool
+	pcMidiSynthExplicit      bool
+	pcMidiSyncRunning        bool
+	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
 	displayResolution        string
 	displayRefresh           string
@@ -509,10 +517,14 @@ type App struct {
 	firmwarePickerRows       []FirmwarePickerRow
 	firmwarePickerGame       hostclient.Game
 	tapePickerOpen           bool
+	tapePickerAtSlots        bool
 	tapePickerAtRoots        bool
 	tapePickerBusy           bool
+	tapePickerOpenedDirect   bool
 	// diskChangeBusy is a core screen Next disk in flight.
 	diskChangeBusy     bool
+	tapePickerUnit     uint8
+	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
 	tapePickerGen      int
 	tapePickerPath     string
@@ -979,6 +991,7 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",
+		pcMidiSynth:        true,
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,
@@ -1006,6 +1019,9 @@ func (a *App) Start(parent context.Context) {
 	gen := a.loadGen
 	loadCtx := a.replaceLoadContextLocked()
 	a.loadPinnedRoomsLocked()
+	if a.pcMidiSynthExplicit {
+		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
+	}
 	if !a.roomDuringPlay {
 		a.showHomeLocked()
 	}

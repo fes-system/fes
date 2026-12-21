@@ -31,6 +31,10 @@ public:
  }
  virtual Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline)=0;
  virtual Error ReadBlit(std::uint64_t deadline,MenuBlitState*)=0;
+ virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames,std::uint64_t deadline) {
+  (void)pcm48k_stereo;(void)frames;(void)deadline;
+  return {ErrorCode::unsupported_interface,"menu audio unsupported","menu"};
+ }
 };
 class MenuDisplayDriver final : public MenuDisplay {
 public:
@@ -46,6 +50,7 @@ public:
  // started; ReadBlit reports completion.
  Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline) override;
  Error ReadBlit(std::uint64_t deadline,MenuBlitState*) override;
+ Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames,std::uint64_t deadline) override;
 private:
  Error Command(std::uint8_t,std::uint8_t,std::uint16_t,std::uint64_t);
  MenuDisplayChannel& gp_;

@@ -7,6 +7,7 @@
 #include "libmister-runtime/runtime.h"
 #include "linux/cpu_hdmi.hpp"
 #include "linux/native_capture.hpp"
+#include "linux/audio_tap.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -323,6 +324,7 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
 			capture_.Retire();
+			audio_tap_.Stop();
 			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 				(void)cpu_hdmi_.Stop();
 				cpu_hdmi_active_ = false;
@@ -426,6 +428,7 @@ public:
    if(next_menu_generation_==std::numeric_limits<std::uint64_t>::max())return Invalid("menu generation exhausted");
    retire_shell = hdmi_pr_shell_active_;
    busy_=true;
+   RetireAudioTap();
   }
   if (retire_shell) {
    const Error shut = ShutdownPersistentShellBeforeTier2("configure_menu");
@@ -608,6 +611,15 @@ public:
   condition_.notify_all();return {};
  }
 
+ Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo)
+ {
+  if (pcm48k_stereo.size() < 2u) return {};
+  std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) return {};
+  if (!started_ || stopping_ || busy_) return {};
+  return hardware_.PlayMenuAudio(pcm48k_stereo.data(), pcm48k_stereo.size() / 2u);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -746,7 +758,8 @@ public:
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const DreamcastLaunchFiles* dreamcast = nullptr,
-		const Pc386CdImage* cd_image = nullptr)
+		const Pc386CdImage* cd_image = nullptr,
+		const Pc386MidiConfig* midi = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -854,6 +867,8 @@ public:
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
 			if (prepared.ok() && cd_image != nullptr)
 				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
+			if (prepared.ok() && midi != nullptr)
+				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -918,6 +933,9 @@ public:
 				return RestoreAfterSaveFailure("load_core", info.system,
 					info.declared_core, retired_generation, saved);
 			}
+		} else {
+			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
 		}
 
 		if (!data_root.empty()) {
@@ -1137,6 +1155,10 @@ public:
 			return error;
 		}
 		Log("load_development_rbf", "", "", "validate");
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
+		}
 		if (retire_shell) {
 			const Error shut = ShutdownPersistentShellBeforeTier2("load_development_rbf");
 			if (!shut.ok()) return shut;
@@ -1593,6 +1615,133 @@ public:
 		return error;
 	}
 
+    Error CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result)
+    {
+        if (!result) return Invalid("missing audio capture output");
+        *result = {};
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (!started_ || stopping_ || pending_fault_generation_)
+                return Busy("audio capture requires a healthy running runtime");
+            if (!audio_tap_active_) {
+                // Stop, launch, replace, and fault recovery retire the tap and
+                // then release mutex_ before hardware revokes the HPS window.
+                // A lazy restart in that gap would remap the retiring window.
+                if (busy_)
+                    return Busy("audio capture requires a healthy running runtime");
+                audio_tap_.Start(&hardware_);
+                audio_tap_active_ = true;
+            }
+        }
+        return audio_tap_.Capture(after_seq, result);
+    }
+
+    Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
+    {
+        if (!result) return Invalid("missing frame capture output");
+        *result = {};
+        std::future<CapturedFrame> queued;
+        std::future<DreamcastFrame> dc_queued;
+        bool use_dc = false;
+        bool use_menu = false;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (!started_ || stopping_ || pending_fault_generation_)
+                return Busy("frame capture requires a healthy running runtime");
+            if (status_.state == State::running_development) {
+                if (cpu_hdmi_active_) {
+                    const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
+                    if (!err.ok()) return err;
+                } else if (status_.active_package.descriptor.core.id == "fes.menu" &&
+                    status_.menu_display.available) {
+                    if (source == FrameCaptureSource::raw)
+                        return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
+                    WaitForMenuFrame(lock);
+                    if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
+                        status_.state != State::running_development ||
+                        status_.active_package.descriptor.core.id != "fes.menu" ||
+                        !status_.menu_display.available)
+                        return Busy("MENU display changed during frame capture");
+                    busy_ = true;
+                    menu_frame_busy_ = true;
+                    use_menu = true;
+                } else if (status_.active_package.descriptor.core.id == "fes.dreamcast") {
+                    if (source == FrameCaptureSource::display)
+                        return {ErrorCode::unsupported_target, "Dreamcast without CPU HDMI exposes raw field capture only", "capture"};
+                    const Error err = hardware_.QueueDreamcastFrame(&dc_queued);
+                    if (!err.ok()) return err;
+                    use_dc = true;
+                } else {
+                    return {ErrorCode::unsupported_target, "active core does not expose DE25 frame capture", "capture"};
+                }
+            } else if (status_.state == State::idle && status_.menu_display.available) {
+                if (source == FrameCaptureSource::raw)
+                    return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
+                WaitForMenuFrame(lock);
+                if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
+                    status_.state != State::idle || !status_.menu_display.available)
+                    return Busy("MENU display changed during frame capture");
+                busy_ = true;
+                menu_frame_busy_ = true;
+                use_menu = true;
+            } else {
+                return {ErrorCode::unsupported_target, "no active DE25 display or capture source", "capture"};
+            }
+        }
+        if (use_menu) {
+            const Error err = hardware_.CaptureMenuFrame(result);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                busy_ = false;
+                menu_frame_busy_ = false;
+            }
+            condition_.notify_all();
+            return err;
+        }
+        if (use_dc) {
+            if (!dc_queued.valid() || dc_queued.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+                return {ErrorCode::io_failed, "Dreamcast capture did not complete", "capture"};
+            DreamcastFrame dc = dc_queued.get();
+            if (!dc.error.ok()) return dc.error;
+            if (dc.ppm.rfind("P6\n", 0) != 0)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM header", "capture"};
+            const auto line1 = dc.ppm.find('\n', 3);
+            if (line1 == std::string::npos)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimensions", "capture"};
+            const auto line2 = dc.ppm.find('\n', line1 + 1);
+            if (line2 == std::string::npos || dc.ppm.substr(line1 + 1, line2 - line1 - 1) != "255")
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM maxval", "capture"};
+            std::uint32_t w = 0, h = 0;
+            const std::string dims = dc.ppm.substr(3, line1 - 3);
+            const auto space = dims.find(' ');
+            if (space == std::string::npos)
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimension separator", "capture"};
+            try {
+                w = static_cast<std::uint32_t>(std::stoul(dims.substr(0, space)));
+                h = static_cast<std::uint32_t>(std::stoul(dims.substr(space + 1)));
+            } catch (...) {
+                return {ErrorCode::io_failed, "invalid Dreamcast PPM dimensions", "capture"};
+            }
+            const std::size_t header_bytes = line2 + 1;
+            const std::size_t expected = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3u;
+            if (!w || !h || w > 1280 || h > 720 || dc.ppm.size() != header_bytes + expected)
+                return {ErrorCode::io_failed, "Dreamcast PPM payload size mismatch", "capture"};
+            result->source = "raw";
+            result->capture_format = "bgr888";
+            result->width = w;
+            result->height = h;
+            result->stride = w * 3u;
+            result->rgb24 = dc.ppm.substr(header_bytes, expected);
+            return {};
+        }
+        if (!queued.valid() || queued.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+            return {ErrorCode::io_failed, "frame capture did not complete", "capture"};
+        CapturedFrame frame = queued.get();
+        if (!frame.error.ok()) return frame.error;
+        *result = std::move(frame);
+        return {};
+    }
+
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package,
         std::uint64_t generation, std::string* ppm)
     {
@@ -1987,6 +2136,7 @@ public:
 				had_menu = status_.menu_display.available;
 				previous_status = status_;
 				busy_ = true;
+				RetireAudioTap();
 			} else if (request.action == HdmiPrShellAction::switch_persona ||
 				request.action == HdmiPrShellAction::stop_to_idle) {
 				if (!hdmi_pr_shell_active_)
@@ -2092,6 +2242,7 @@ public:
 			request.action == HdmiPrShellAction::stop_to_idle ||
 			request.action == HdmiPrShellAction::shutdown) {
 			std::lock_guard<std::mutex> lock(mutex_);
+			RetireAudioTap();
 			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 				(void)cpu_hdmi_.Stop();
 				cpu_hdmi_active_ = false;
@@ -2307,9 +2458,12 @@ public:
 				if (hdmi_pr_shell_persona_running_) {
 					retired_generation = active_generation_;
 					RetireCoreGeneration();
+				} else {
+					RetireAudioTap();
 				}
 			} else if (status_.state == State::idle && status_.menu_display.available) {
  busy_=true;
+				RetireAudioTap();
 			} else if (status_.state == State::idle) {
 				status_.error = {};
 				immediate = {"stop", "", "", "idle", {}};
@@ -2405,6 +2559,7 @@ public:
 				busy_ = true;
 				retire_shell = true;
 				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
+				RetireAudioTap();
 			} else if (status_.state == State::idle) {
 				status_.error = {};
 				Log("recover_idle", "", "", "idle");
@@ -2422,6 +2577,7 @@ public:
 						return error;
 					}
 				busy_ = true;
+				RetireAudioTap();
 				retire_shell = hdmi_pr_shell_active_;
 				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
 				retry_idle = true;
@@ -2468,10 +2624,21 @@ public:
 	}
 
 	private:
+	// All callers hold mutex_. Stop any active audio tap and unmap its HPS
+	// window before hardware revokes or reprograms the window.
+	void RetireAudioTap()
+	{
+		if (audio_tap_active_ || audio_tap_.Running()) {
+			audio_tap_.Stop();
+			audio_tap_active_ = false;
+		}
+	}
+
 	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
 	void RetireCoreGeneration()
 	{
 		capture_.Retire();
+		RetireAudioTap();
 		if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 			(void)cpu_hdmi_.Stop();
 			cpu_hdmi_active_ = false;
@@ -2944,6 +3111,8 @@ public:
 	std::deque<KeyboardHidRows> keyboard_snapshots_;
 	const std::string test_capture_reader_;
 	NativeCaptureWorker capture_;
+	AudioTap audio_tap_;
+	bool audio_tap_active_ = false;
 	CpuHdmiWorker cpu_hdmi_;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
@@ -2969,6 +3138,14 @@ void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBack
 
 Runtime::~Runtime() = default;
 
+Error Runtime::CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
+{
+    return impl_->CaptureFrame(source, result);
+}
+Error Runtime::CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result)
+{
+    return impl_->CaptureAudio(after_seq, result);
+}
 Error Runtime::CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
     std::uint64_t generation, std::string* ppm)
 {
@@ -2997,6 +3174,7 @@ Error Runtime::ShareMenuWindow(std::uint64_t generation,int* fd,bool* blitter,st
 Error Runtime::BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame>* output) {return impl_->BeginMenuFrame(generation,output);}
 Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus) {return impl_->SetSessionDisplay(package_id,generation,visible,launcher_focus);}
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
+Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
@@ -3023,12 +3201,13 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const std::string& root, const std::string& game_id, const AtaDiskImage* disk,
 	const InitialComputerMedia* initial_media,
 	const std::vector<InitialComputerMedia>* floppies,
-	const Pc386CdImage* cd_image)
+	const Pc386CdImage* cd_image,
+	const Pc386MidiConfig* midi)
 {
 	if (!ValidAbsolutePath(root) || (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) ||
 		!ValidAbsolutePath(disk->data_root))))
 		return Invalid("invalid core-data root or ATA disk");
-	if (initial_media && (disk || floppies || cd_image || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	if (floppies)
 		for (const auto& floppy : *floppies)
@@ -3039,7 +3218,9 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
 		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
 		return Invalid("invalid launch CD image");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image);
+	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))
+		return Invalid("invalid SoundFont path");
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)

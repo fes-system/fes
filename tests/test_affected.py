@@ -442,6 +442,7 @@ class AffectedTests(unittest.TestCase):
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
+                ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
@@ -468,6 +469,7 @@ class AffectedTests(unittest.TestCase):
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/managed/sweep_bench.v',
                      'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
                      'boards/de25nano/ramtest_managed/test_build.py',
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
@@ -541,7 +543,7 @@ class AffectedTests(unittest.TestCase):
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
             ('FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
-            ('FES', 'platform/embedded/tamago/computer/generated/fes_de25_scanout.go'),
+            ('FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
             ('libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
         })
         result = plan([definition])
@@ -696,10 +698,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
@@ -1123,7 +1125,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual({(module, path) for _, item, module, path in ast.literal_eval(registry)
                           if item == definition}, {
             ('FES', 'platform/embedded/firmware/generated/fes_embedded_tape.h'),
-            ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_tape.go'),
+            ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_tape.go'),
         })
         for path in EMBEDDED_TAPE_INPUTS:
             with self.subTest(path=path):
@@ -1131,7 +1133,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_control_input(path))
                 self.assertTrue(native_fabric_input(path))
@@ -1157,7 +1159,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_board_control_check_input(path))
         self.assertEqual(set(plan([*EMBEDDED_ROM_INPUTS,
@@ -1165,8 +1167,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
     def test_native_computer_has_no_shipped_core_consumer(self):
-        for path in ('platform/embedded/tamago/computer/computer.go',
-                     'platform/embedded/tamago/computer/testdata/probe.cpp',
+        for path in ('platform/embedded/fesos/computer/computer.go',
+                     'platform/embedded/fesos/computer/testdata/probe.cpp',
                      'sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml',
                      'sources/mister-packages/testdata/oracles/fes-embedded-computer.json'):
             with self.subTest(path=path):
@@ -1224,7 +1226,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                          if item == definition}
             self.assertEqual(consumers, {
                 ('FES', 'platform/embedded/firmware/generated/fes_embedded_' + stem + '.h'),
-                ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
+                ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
             })
             paths = ['sources/mister-packages/' + definition,
                      'sources/mister-packages/testdata/oracles/fes-embedded-' + stem + '.json']
@@ -1250,8 +1252,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
     def test_tamago_inputs_select_tamago_lane_without_broadening_unrelated_changes(self):
         for path, expected_lanes in (
-            ('platform/embedded/tamago/gic/gic.go', {'parent', 'tamago'}),
-            ('platform/embedded/tamago/toolchain.lock.toml', {'parent', 'tamago'}),
+            ('platform/embedded/fesos/gic/gic.go', {'parent', 'tamago'}),
+            ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'tamago'}),
             ('platform/embedded/experiment.py', {'parent', 'tamago'}),
             ('platform/embedded/nano/probe-profile.json', {'parent', 'tamago'}),
             ('platform/embedded/nano/hps_context.py', {'parent', 'tamago'}),
@@ -1270,7 +1272,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
                 self.assertEqual(result['cores'], [])
         # Markdown docs still select no lanes.
-        self.assertFalse(any(plan(['platform/embedded/tamago/README.md'])['lanes'].values()))
+        self.assertFalse(any(plan(['platform/embedded/fesos/README.md'])['lanes'].values()))
         self.assertFalse(any(plan(['sources/FogCast/README.md'])['lanes'].values()))
         # Unrelated FPGA RTL, Linux runtime, or image edits do not select the tamago lane.
         self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['tamago'])
@@ -1315,7 +1317,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
     def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)
@@ -1353,7 +1355,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
     def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)
@@ -1432,6 +1434,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
         for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
@@ -1450,7 +1454,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
         for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
-                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
                      'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
                      'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
             with self.subTest(path=path):

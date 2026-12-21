@@ -18,6 +18,13 @@ def main():
     args = parser.parse_args()
     for module, sources, bench in (
         ("fes_audio_i2s", ["cores/fes-common/rtl/fes_audio_i2s.v"], "audio_tb.cpp"),
+        ("fes_menu_audio_fifo", ["cores/fes-common/rtl/fes_menu_audio_fifo.v"], "menu_audio_fifo_tb.cpp"),
+        ("menu_audio_i2s_top", [
+            "cores/fes-common/sim/menu_audio_i2s_top.v",
+            "cores/fes-common/rtl/fes_menu_audio_fifo.v",
+            "cores/fes-common/rtl/fes_audio_output.v",
+            "cores/fes-common/rtl/fes_audio_i2s.v",
+        ], "menu_audio_i2s_tb.cpp"),
     ):
         output = ROOT / f"build/sim/{module}"
         output.mkdir(parents=True, exist_ok=True)

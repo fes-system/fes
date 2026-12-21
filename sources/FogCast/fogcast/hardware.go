@@ -97,9 +97,10 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 		if !cassette {
 			continue
 		}
+		slot, _ := entry.Slot(protocol.Zx81TapeUnit)
 		machine := HardwareMachine{
 			GameID: entry.GameID, Title: entry.Title, CoreID: entry.CoreID, PackageID: entry.PackageID,
-			MediaID: entry.MediaID, MediaName: hardwareTapeName(entry),
+			MediaID: slot.MediaID, MediaName: hardwareTapeName(entry),
 			Socket: HardwareSocket{ID: "rear", Label: "Rear expansion socket"}, Choices: []HardwareExpansion{},
 		}
 		selection, err := store.CoreEntryExpansion(ctx, entry.GameID)
@@ -118,7 +119,7 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 		if selection.ExpansionID == "" {
 			for _, candidate := range zx81SessionDisplayCandidates(packages, entry.PackageID, inspection.Descriptor) {
 				if !s.zx81FirmwareReady(ctx, entry, candidate.Descriptor) ||
-					s.validateCoreEntryMedia(ctx, candidate.Descriptor, entry.MediaRole, entry.MediaID) != nil {
+					s.validateCoreEntrySlots(ctx, candidate.Descriptor, entry.Media) != nil {
 					continue
 				}
 				machine.LaunchPackageID = candidate.PackageID
@@ -296,17 +297,18 @@ func (s *Service) SetCoreExpansionPresentationWithProgress(ctx context.Context, 
 }
 
 func hardwareTapeName(entry catalog.CoreEntry) string {
-	id := entry.MediaID
-	if id == "" {
+	slot, ok := entry.Slot(protocol.Zx81TapeUnit)
+	if !ok || slot.MediaID == "" {
 		return "No cassette"
 	}
+	id := slot.MediaID
 	for _, tape := range zx81tapes.Entries() {
 		if tape.SHA256 == id {
 			return tape.Name
 		}
 	}
-	if entry.MediaName != "" {
-		return entry.MediaName
+	if slot.Name != "" {
+		return slot.Name
 	}
 	return "Imported cassette " + id[:8]
 }

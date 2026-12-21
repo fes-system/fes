@@ -42,12 +42,12 @@ SOURCES = [RECIPE, CONTRACT,
     'sources/misteross/scripts/export_core_package.py',
     'sources/misteross/scripts/core_package.py',
     'platform/embedded/firmware/generated/fes_embedded_control.h',
-    'platform/embedded/tamago/scanout/testdata/frame/main.go',
-    'platform/embedded/tamago/scanout/surface.go',
-    'platform/embedded/tamago/scanout/surface_test.go',
-    'platform/embedded/tamago/scanout/reader.go',
-    'platform/embedded/tamago/scanout/reader_integration_test.go',
-    'platform/embedded/tamago/go.mod', 'platform/embedded/tamago/go.sum',
+    'platform/embedded/fesos/scanout/testdata/frame/main.go',
+    'platform/embedded/fesos/scanout/surface.go',
+    'platform/embedded/fesos/scanout/surface_test.go',
+    'platform/embedded/fesos/scanout/reader.go',
+    'platform/embedded/fesos/scanout/reader_integration_test.go',
+    'platform/embedded/fesos/go.mod', 'platform/embedded/fesos/go.sum',
     'sources/FogCast/go.mod', 'sources/FogCast/go.sum']
 
 
@@ -144,11 +144,11 @@ def main():
         project_identity = dict(build_id=inputs['embedded_control']['build_id'],
             build_inputs_sha256=inputs['embedded_control']['build_inputs_sha256'])
     environment = os.environ.copy()
-    root = subprocess.check_output(['go', '-C', str(FES/'platform/embedded/tamago'), 'env', 'GOROOT'],
+    root = subprocess.check_output(['go', '-C', str(FES/'platform/embedded/fesos'), 'env', 'GOROOT'],
                                    cwd=FES, env=environment, text=True, timeout=30).strip()
     go = Path(root)/'bin/go'
     environment['GOTOOLCHAIN'] = 'local'
-    imports = run(output, 'renderer-sources', [go, '-C', 'platform/embedded/tamago', 'list',
+    imports = run(output, 'renderer-sources', [go, '-C', 'platform/embedded/fesos', 'list',
         '-deps', '-json', '-tags', 'noglfw', './scanout/testdata/frame'], environment)
     selected = sorted(set(SOURCES) | first_party_go_sources(imports))
     source = {name: sha(FES/name) for name in selected}
@@ -165,7 +165,7 @@ def main():
     dirty = not tracked or changed != 0
     if dirty and not args.allow_dirty:
         raise ValueError('commit selected inputs or use labelled --allow-dirty simulation')
-    run(output, 'renderer-build', [go, '-C', 'platform/embedded/tamago', 'build', '-buildvcs=false',
+    run(output, 'renderer-build', [go, '-C', 'platform/embedded/fesos', 'build', '-buildvcs=false',
         '-tags', 'noglfw', '-o', output/'frame-renderer', './scanout/testdata/frame'], environment)
     tools, paths = producer.tools_snapshot()
     tools['go'] = str(go)+' | '+subprocess.check_output([str(go), 'version'], text=True, env=environment).strip()+' | sha256:'+sha(go)
@@ -254,7 +254,7 @@ def main():
     native_env = dict(environment, FES_WINDOW_APERTURE_DIR=str(aperture))
     # Menu tests require a different live RTL fixture, supplied by verify_menu.py.
     # Keep every checksum-window/unit test and the strict no-skip assertion here.
-    native = run(aperture, 'native', [go, '-C', 'platform/embedded/tamago', 'test', '-race', '-count=1',
+    native = run(aperture, 'native', [go, '-C', 'platform/embedded/fesos', 'test', '-race', '-count=1',
         '-json', '-skip', '^TestMenuActualRTL$', './scanout'], native_env, cap=60)
     events = [json.loads(line) for line in native.splitlines()]
     passed = [e['Test'] for e in events if e['Action']=='pass' and e.get('Test','').startswith('TestWindowReaderActualAvalon/')]

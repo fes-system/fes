@@ -25,8 +25,12 @@ constexpr uint32_t guest = 0x34000000 >> 4;  // Avalon addresses are 16-byte wor
 #ifndef READ_CACHE_WAYS
 #define READ_CACHE_WAYS 1
 #endif
+#ifndef READ_CACHE_RAM_MIB
+#define READ_CACHE_RAM_MIB 16
+#endif
 constexpr unsigned index_bits = READ_CACHE_INDEX_BITS;
 constexpr unsigned ways = READ_CACHE_WAYS;
+constexpr uint32_t ram_words = (uint32_t(READ_CACHE_RAM_MIB) << 20) >> 4;
 
 class Memory {
     std::map<uint32_t, Beat> words;
@@ -254,13 +258,35 @@ public:
         write(alias2, 2, 0x4182); check_read(a, 2, 0);
         write(alias2 + 1, 1, 0x1, false, false);
         write(alias2 + 1, 1, 0x2, false, false); check_read(a, 2, 0);
-        write(a + (1u << 20), 1, 0xff); check_read(a, 2, 0);
+        write(a + ram_words, 1, 0xff); check_read(a, 2, 0);
         // Present the read immediately after the matching DMA write.
         write(a + 1, 1, 0xff00, false, false); check_read(a, 2, 0);
         // BIOS/VRAM aperture, below and above guest RAM, one DMA beat,
         // unaligned pair, and unusual-length bursts bypass allocation.
-        for (uint32_t k : {guest - 2, guest + (0xa0000 >> 4), guest + (0xffff0 >> 4), guest + (0x1000000 >> 4)})
+        for (uint32_t k : {guest - 2, guest + (0xa0000 >> 4), guest + (0xffff0 >> 4), guest + ram_words})
             for (int i = 0; i < 2; ++i) check_read(k, 2, 1);
+        if (READ_CACHE_RAM_MIB > 16) {
+            // High guest RAM (including +0x0A0000) is cacheable and must not
+            // alias low RAM or the 640 KiB-1 MiB upper-memory hole.
+            const uint32_t hi = guest + (0x1000000u >> 4);
+            const uint32_t hi_um = hi + (0xa0000u >> 4);
+            const uint32_t hi_top = guest + ram_words - 2;
+            invalidate(); finish_sweep();
+            check_read(hi, 2, 1); check_read(hi, 2, 0);
+            write(hi + 1, 1, 0x33cc); check_read(hi, 2, 0);
+            check_read(hi_um, 2, 1); check_read(hi_um, 2, 0);
+            check_read(guest + (0xa0000u >> 4), 2, 1);
+            check_read(guest + (0xa0000u >> 4), 2, 1);
+            check_read(hi_top, 2, 1); check_read(hi_top, 2, 0);
+            write(hi_top, 2, 0x5aa5); check_read(hi_top, 2, 0);
+            check_read(hi, 2, -1);
+            // Low/high lines sharing an index must not alias tags.
+            const uint32_t hi_alias = a + (0x1000000u >> 4);
+            check_read(a, 2, 1); check_read(hi_alias, 2, 1);
+            write(hi_alias, 2, 0x0f0f);
+            check_read(a, 2, ways > 1 ? 0 : 1);
+            check_read(hi_alias, 2, 0);
+        }
         for (int i = 0; i < 2; ++i) {
             check_read(a + 1, 1, 1); check_read(a + 1, 2, 1);
             if (READ_CACHE_MAX_BURST > 2) check_read(a, 3, 1);

@@ -13,11 +13,25 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.handleCommandLocked(cmd, now)
+	kind, player := a.takePendingMenuSoundLocked()
+	a.mu.Unlock()
+	playMenuSound(player, kind)
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
+	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
+	wasAttract := a.attractActive
+	wasMenuActive := a.menuAudioActiveLocked()
+	a.applyCommandLocked(cmd, now)
+	if !blocked && !wasAttract && (wasMenuActive || a.menuAudioActiveLocked()) && a.menuSounds && a.menuAudio != nil {
+		if kind := menuSoundForCommand(cmd); kind != MenuSoundNone {
+			a.pendingMenuSound = kind
+		}
+	}
+}
+
+func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	a.lastTickAt = now
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return

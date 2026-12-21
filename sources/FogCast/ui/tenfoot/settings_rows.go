@@ -254,9 +254,17 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 	if a.reducedMotion {
 		motion = "On"
 	}
+	menuSounds := "Off"
+	if a.menuSounds {
+		menuSounds = "On"
+	}
 	surround := "Off"
 	if eff.Surround {
 		surround = "On"
+	}
+	pcMidi := "Off"
+	if a.pcMidiSynth {
+		pcMidi = "On"
 	}
 	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
 	var rows []SettingsRow
@@ -276,7 +284,9 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		SettingsRow{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct), Description: settingsRowDescription("safe-area")},
 		SettingsRow{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked(), Description: settingsRowDescription("theme")},
 		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
+		SettingsRow{ID: "menu-sounds", Label: "Menu sounds", Value: menuSounds, Description: settingsRowDescription("menu-sounds")},
 		SettingsRow{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+		SettingsRow{ID: "pc-midi-synth", Label: "PC MIDI synth", Value: pcMidi, Description: settingsRowDescription("pc-midi-synth")},
 	)
 	if a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked(), Description: settingsRowDescription("video-profile")})
@@ -732,7 +742,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			extra = "Left/Right · " + westWord(kind) + " reset"
 		}
 		return settingsActionHint(kind, "change", extra, leave)
-	case "refresh-rate", "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
+	case "refresh-rate", "reduced-motion", "menu-sounds", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		isCustom, _ := a.fieldOverrideMetaLocked(id)
 		extra := "Left/Right"
 		if isCustom {

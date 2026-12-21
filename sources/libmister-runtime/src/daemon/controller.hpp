@@ -12,6 +12,8 @@ namespace daemon {
 
 struct Request;
 struct MenuFrameReply;
+struct FrameCaptureReply;
+struct AudioCaptureReply;
 class Controller {
 public:
 	// Work a request leaves for the server to run once the reply has
@@ -30,6 +32,8 @@ public:
 	void RunDeferred(Deferred deferred);
  // The response, and in *fd a window descriptor the caller sends and closes.
  // One sealed PPM descriptor on success. Never exposes the loader or DMA grant.
+ std::string CaptureFrame(const Request&,int* fd);
+ std::string CaptureAudio(const Request&,int* fd);
  std::string CaptureDreamcastFrame(const Request&,int* fd);
  std::string GrantMenuWindow(const Request&,int* fd);
  std::string BeginMenuFrame(const Request&,std::unique_ptr<MenuFrame>*);
@@ -40,7 +44,9 @@ private:
 	std::string Respond(std::int64_t protocol, const Error& result,
 		const CorePackageInspection* inspection = nullptr, const CoreData* data = nullptr,const MenuFrameReply* frame=nullptr,
 		const MediaDataInspection* media = nullptr, const NativeCaptureStatus* capture = nullptr,
-		const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr);
+		const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
+		const FrameCaptureReply* frame_capture = nullptr,
+		const AudioCaptureReply* audio_capture = nullptr);
 
 	Runtime& runtime_;
 	const std::string version_;

@@ -1,4 +1,4 @@
-"""Tests for platform/embedded/tamago/deploy.py."""
+"""Tests for platform/embedded/fesos/deploy.py."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,7 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "platform/embedded/tamago"))
+sys.path.insert(0, str(ROOT / "platform/embedded/fesos"))
 import deploy  # noqa: E402
 
 
@@ -41,11 +41,11 @@ class _MockTargetState:
         self.force_bad_sha = force_bad_sha
         self.reboot_trial_mode = reboot_trial_mode
         self.boot_id = "boot-before-1"
-        self.boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
+        self.boot_os = {"active": "fesos", "default": "linux", "next": "", "source": "file"}
         self.uploads: list[tuple[bytes, str, bool]] = []
         self.lease_token: str = ""
         self.lease_released: bool = False
-        self.logs = "FES_NATIVE_BOOT_CFG_CLEARED next=tamago\nFES_NATIVE_AGENT_READY\n"
+        self.logs = "FES_NATIVE_BOOT_CFG_CLEARED next=fesos\nFES_NATIVE_AGENT_READY\n"
 
 
 def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, threading.Thread, str]:
@@ -128,7 +128,7 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
             if reboot:
                 def _rotate():
                     state.boot_id = "boot-after-2"
-                    boot_os = {"active": "tamago", "default": "linux", "next": "", "source": "file"}
+                    boot_os = {"active": "fesos", "default": "linux", "next": "", "source": "file"}
                     if state.reboot_trial_mode == "confirmed":
                         boot_os["backup_available"] = True
                         boot_os["trial"] = {"state": "confirmed", "sha256": got_sha}
@@ -153,9 +153,9 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
                     "verified": True,
                     "rebooting": reboot,
                     "boot_os": {
-                        "active": "tamago",
+                        "active": "fesos",
                         "default": "linux",
-                        "next": "tamago" if reboot else "",
+                        "next": "fesos" if reboot else "",
                         "source": "file",
                     },
                 },
@@ -239,7 +239,7 @@ class TamagoDeployTests(unittest.TestCase):
                 self.assertTrue(res_boot["upload"]["rebooting"])
                 self.assertEqual(res_boot["before_boot_id"], "boot-before-1")
                 self.assertEqual(res_boot["after_boot_id"], "boot-after-2")
-                self.assertEqual(res_boot["boot_os"]["active"], "tamago")
+                self.assertEqual(res_boot["boot_os"]["active"], "fesos")
                 self.assertIn("FES_NATIVE_AGENT_READY", res_boot["log_tail"])
             finally:
                 srv.shutdown()

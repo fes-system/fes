@@ -193,18 +193,21 @@ func TestSchemaMigrationsKeepExistingSelections(t *testing.T) {
 		t.Fatalf("ROM selection lost: %+v %v", rom, err)
 	}
 	entry, err := store.CoreEntry(ctx, gameID)
-	if err != nil || entry.MediaRole != "blob" || entry.MediaID != mediaID || entry.MediaName != "" || !entry.FirmwareRequired || entry.PackageID != packageID {
+	if err != nil || !entry.FirmwareRequired || entry.PackageID != packageID {
 		t.Fatalf("entry changed: %+v %v", entry, err)
 	}
-	disk, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, mediaID, "disk", mediaID)
-	if err != nil || disk.MediaRole != "disk" {
+	if slot, ok := entry.Slot(0); !ok || slot.Role != "blob" || slot.MediaID != mediaID || slot.Name != "" {
+		t.Fatalf("entry slot changed: %+v", entry)
+	}
+	disk, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, 0, mediaID, "disk", mediaID)
+	if slot, _ := disk.Slot(0); err != nil || slot.Role != "disk" {
 		t.Fatalf("disk role refused: %+v %v", disk, err)
 	}
-	cassette, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, mediaID, "cassette", mediaID)
-	if err != nil || cassette.MediaRole != "cassette" {
+	cassette, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, 0, mediaID, "cassette", mediaID)
+	if slot, _ := cassette.Slot(0); err != nil || slot.Role != "cassette" {
 		t.Fatalf("cassette role refused: %+v %v", cassette, err)
 	}
-	if _, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, mediaID, "tape", mediaID); err == nil {
+	if _, err := store.SelectCoreEntryMedia(ctx, gameID, packageID, 0, mediaID, "tape", mediaID); err == nil {
 		t.Fatal("unknown media role accepted")
 	}
 	rows, err := store.db.QueryContext(ctx, "PRAGMA foreign_key_check")

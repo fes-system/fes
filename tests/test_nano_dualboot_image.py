@@ -281,9 +281,9 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 (tamago_nested / "result.json").write_text((tamago_dir / "result.json").read_text())
 
                 out_tamago = root / "out-dualboot-tamago"
-                m2 = builder.assemble(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="tamago")
-                self.assertEqual(m2["default_os"], "tamago")
-                verifier.verify(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="tamago")
+                m2 = builder.assemble(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="fesos")
+                self.assertEqual(m2["default_os"], "fesos")
+                verifier.verify(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="fesos")
 
                 # Ambiguous directory with both build/u-boot.itb and u-boot.itb fails closed.
                 ambiguous_sel = root / "selector-ambiguous"

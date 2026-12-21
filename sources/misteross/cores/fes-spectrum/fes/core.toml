@@ -8,6 +8,13 @@ cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"
 # DE25 HDMI+PR shell personas this family supplies (paths from sources/misteross).
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
+# What the DE25 seal gate needs to know about this family's packages: its
+# producer, the input review profile and its reviewed signoff basis table.
+[de25]
+producer = "boards/de25nano/producers/build_spectrum_package.py"
+input_profile = "computer"
+signoff_bases = "boards/de25nano/spectrum/signoff_bases.py"
+
 [simulations.spectrum]
 full = ["sim-fes-spectrum"]
 smoke = ["sim-fes-spectrum-smoke"]

@@ -287,6 +287,7 @@ AT_RTL = (
     CORE / 'rtl/pc386_atapi.sv',
     CORE / 'rtl/pc386_gameport.sv',
     CORE / 'rtl/pc386_uart.sv',
+    CORE / 'rtl/pc386_mpu401.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
@@ -316,6 +317,7 @@ MACHINE_RTL = AT_RTL + (
     CORE / 'rtl/pc386_port2.sv',
     CORE / 'rtl/pc386_floppy_verify.sv',
     CORE / 'rtl/pc386_cdda.sv',
+    CORE / 'rtl/pc386_mpu401_bridge.sv',
     CORE / 'rtl/pc386_machine.sv',
     COMMON / 'rtl/fes_display_plane.v',
     COMMON / 'rtl/fes_display_cdc.v',
@@ -364,6 +366,8 @@ FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
 ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
 ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
 CDDA_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_cdda.sv')
+MPU401_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv')
+MPU401_BRIDGE_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv', CORE / 'rtl/pc386_mpu401_bridge.sv')
 PORT2_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_port2.sv')
 LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
 VGA_RTL = (
@@ -2385,6 +2389,30 @@ def run_cdda(args) -> dict:
             'exit': 1 if (cdda_failures or port2_failures) else 0}
 
 
+def run_mpu401(args) -> dict:
+    mpu_tb = verilate(args.verilator, 'mpu401', 'pc386_mpu401', MPU401_RTL, CORE / 'sim/mpu401_tb.cpp', [],
+                      args.jobs, defines=('PC386_RAM_COLLISION',))
+    mpu_dir = OUTPUT / 'mpu401'
+    mpu_log = mpu_dir / 'mpu401.log'
+    mpu_log.write_text('')
+    mpu_checks, mpu_failures, _ = run_checks([str(mpu_tb)], mpu_dir, mpu_log)
+
+    bridge_tb = verilate(args.verilator, 'mpu401-bridge', 'pc386_mpu401_bridge',
+                         (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401_bridge.sv'),
+                         CORE / 'sim/mpu401_bridge_tb.cpp',
+                         [LIBMISTER_RUNTIME_SRC / 'native/mpu401.cpp'],
+                         args.jobs, {'POLL_DIV': 64},
+                         include=(LIBMISTER_RUNTIME_SRC,), defines=('PC386_RAM_COLLISION',))
+    bridge_dir = OUTPUT / 'mpu401-bridge'
+    bridge_log = bridge_dir / 'mpu401_bridge.log'
+    bridge_log.write_text('')
+    bridge_checks, bridge_failures, _ = run_checks([str(bridge_tb)], bridge_dir, bridge_log)
+
+    return {'checks': mpu_checks + bridge_checks,
+            'failures': mpu_failures + bridge_failures,
+            'exit': 1 if (mpu_failures or bridge_failures) else 0}
+
+
 def run_devices(args) -> dict:
     # A fast RTC (one guest second is 2^19 clocks) keeps the update test short.
     # The RAMs poison a read of the word being written, as M10K leaves it.
@@ -2733,7 +2761,7 @@ def wfw_checks(report: dict) -> list[str]:
 def main() -> int:
     global oracle, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'cdda', 'floppy-verify', 'floppy', 'floppy-boot',
+    parser.add_argument('--suite', choices=('devices', 'fdc', 'atapi', 'cdda', 'mpu401', 'floppy-verify', 'floppy', 'floppy-boot',
                                             'cd-boot', 'cdrom', 'storage',
                                             'audio', 'opl2',
                                             'benches', 'boot', 'rtl-stops',
@@ -2848,7 +2876,7 @@ def main() -> int:
         return 2
     failed = False
     try:
-        suites = ('devices', 'fdc', 'atapi', 'cdda', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
+        suites = ('devices', 'fdc', 'atapi', 'cdda', 'mpu401', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
                   'sound') \
             if args.suite == 'all' \
             else (args.suite,)
@@ -2864,6 +2892,8 @@ def main() -> int:
                 report = run_atapi(args)
             elif suite == 'cdda':
                 report = run_cdda(args)
+            elif suite == 'mpu401':
+                report = run_mpu401(args)
             elif suite == 'floppy-verify':
                 report = run_floppy_verify(args)
             elif suite == 'storage':

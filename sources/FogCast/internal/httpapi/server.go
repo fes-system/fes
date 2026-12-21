@@ -88,6 +88,9 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		}
 		writeJSON(w, http.StatusOK, caps)
 	})))
+	mux.Handle("GET /v1/display/frame", authenticate(token, displayFrameHandler(controller)))
+	mux.Handle("GET /v1/display/stream", authenticate(token, displayStreamHandler(controller)))
+	mux.Handle("GET /v1/audio/stream", authenticate(token, audioStreamHandler(controller)))
 	mux.Handle("POST /v1/stop", authenticate(token, stopHandler(controller)))
 	if settings.launcherPairingPath != "" && settings.targetID != "" && settings.kitLease != nil {
 		mux.Handle("POST /v1/launcher/pairing", authenticate(token, launcherPairingHandler(controller, token, settings)))

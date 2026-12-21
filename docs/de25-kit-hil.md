@@ -11,14 +11,48 @@ Any core is fine on any free DE25 kit. Each kit has its own ledger
 and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
 One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
-DE25 kits share one physical HDMI capture switch. Capture defaults to J8G
-(`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so automated non-video tests
-use a non-capture kit (such as CBL or another discovered board) and video stays
-on J8G (Deano, 2026-12-15). Jobs that need video, and jobs that do not declare
-video, go to the kit with HDMI capture and wait for it.
-`de25_pool.py --kit <SHORT>` refuses a video job on any kit without capture.
-Non-video jobs (`--needs-video no`) prefer a free kit without capture so the
-capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
+DE25 kits share one physical HDMI capture switch. Only J8G (`TRWU8J8G`) is
+connected to that switch. Capture defaults to J8G. CBL (`TRWU8CBL`) has a USB
+fault (since 2026-12-15), so its HDMI capture is unusable: CBL jobs use
+framebuffer capture, network frame capture, and automated tests, and they never
+open the capture device. Automated non-video tests use a non-capture kit (such
+as CBL or another discovered board) and physical HDMI video stays on J8G
+(Deano, 2026-12-15). Jobs that need physical HDMI capture (`--needs-video yes`,
+`--needs-video hdmi`, or omitted) go to the kit with HDMI capture and wait for
+it. Non-scanout video jobs can opt into network frame capture with
+`--needs-video network`: every DE25 kit advertises `network_video`, so
+`de25_pool.py` dispatches them to any free DE25 kit (preferring non-capture
+kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
+exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
+(`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
+`fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
+kits without physical HDMI capture.
+The MENU package smoke follows the selected capture mode too. Network and
+no-video jobs capture idle MENU frames through the host frame endpoint, since
+this smoke still checks the picture and must not open an unavailable HDMI
+capture device. HDMI mode captures directly. After `core-load`, both modes
+read the MENU-owned 1280x720 scanout slot through
+`/api/v1/session/frame?source=display&format=png` and require that frame to
+be safe black.
+PR HIL runs the MENU smoke script from the exact-head source checkout, so its
+network checks match the code under test. Nightly runs use the
+policy runner copy.
+`de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
+without capture, while allowing `--needs-video network` and `--needs-video no`.
+Any DE25 kit can also open a network audio stream without HDMI capture hardware:
+`GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
+auth, no kit lease, max 4 concurrent streams) and the host proxy
+`GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
+is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
+`mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
+with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
+forwards those samples (mono upmixed to stereo) after publication fences
+and a payload CRC check; otherwise, including idle MENU, the stream emits
+timed silence rather than closing. Stopping or replacing a core unmaps
+the tap before the HPS window is revoked. Slow clients drop oldest tap
+chunks and never stall playback.
+Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
+the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
 file next to `de25_pool.py`, moves capture when the physical switch is moved to a
 capture-capable kit; incapable kits (currently `TRWU8CBL` by default due to its
@@ -29,7 +63,7 @@ is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 MS2109 device.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.
@@ -38,7 +72,7 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-the DE25 image, or bare-metal TamaGo. Video jobs default to J8G and wait for
+the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
 `D25`). Runners that still hard-code J8G are a follow-up; until they take a
@@ -358,10 +392,13 @@ Keep HDMI for physical picture, scanout and audio tests.
 
 ## Restore baseline
 
-The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
-record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
-managed image, selected bundle, target id, boot identity, and last passing
-restore evidence. A run records a fresh pre-state, then verifies after Stop:
+The DE25 baseline is separate from the two-kit DE10 baseline. Each kit's
+machine record is
+`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`. J8G still accepts
+the legacy name `current-restore-de25.json` when the serial-bound file is
+absent (`de25_pool.py`). The record names the managed image, selected
+bundle, target id, boot identity, and last passing restore evidence. A run
+records a fresh pre-state, then verifies after Stop:
 
 - The target id matches the claim. A boot id that differs from the record,
   on its own, does not fail the restore: `scripts/de25_restore.py` accepts it
@@ -441,8 +478,8 @@ kernel SysRq console path rather than an assumed login.
 
 When network restore fails, keep the DE25 claim and both locks. Before using a
 serial reboot, verify that Stop completed and J8G returned to MENU. An HPS
-reset can leave an older HPS-window bitstream running and stall the next boot
-([#2245](https://github.com/DeanoC/fes/issues/2245)). If Stop fails or the
+reset can leave an older HPS-window bitstream running and stall the next boot.
+If Stop fails or the
 fabric state is unknown, use the receive-only probe and arrange the authorized
 J8G power cycle.
 
@@ -508,8 +545,8 @@ Under the DE25 claim and both ledger locks it runs, all through `fes-update`:
 
 1. G1: update from baseline image A to B, through reboot, trial and confirm.
 2. G2: rollback from B to A, through trial and confirm. The post-confirm
-   software refresh must settle without `fes-kit-software acknowledge`
-   ([#1469](https://github.com/DeanoC/fes/issues/1469)). A blocked operation or
+   software refresh must settle without `fes-kit-software acknowledge`.
+   A blocked operation or
    a `recovery-required` lease fails the step at once.
 3. G3: update to B again, but the client is stopped once activation is
    accepted, so the trial is never confirmed. This is the hung-boot case: the
@@ -532,14 +569,12 @@ timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
 held.
 
 Both baseline image A and bundle must already carry the post-confirm refresh
-fix ([#2541](https://github.com/DeanoC/fes/pull/2541)): it lives partly in the
-image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
-first pass is recorded in
+fix: it lives partly in the image (`fes-kit-software`) and partly in the
+bundle (`mister-agent`). The first pass is recorded in
 [validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
 
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
-the trial guard covers boot only
-([#2535](https://github.com/DeanoC/fes/issues/2535)).
+the trial guard covers boot only.
 
 ## Adding DE25 kits to the pool
 
@@ -550,6 +585,8 @@ ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
 and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
 are in place. Do not reuse another kit's address, host key or baseline. J8G's
 promotion runner does not update other kits' baselines; promotion stays per kit.
+The end-to-end add, flash, re-image and register procedure is
+[kit provisioning](ops/kit-provisioning.md).
 
 ## Evidence boundary
 

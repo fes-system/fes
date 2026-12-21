@@ -34,10 +34,11 @@ MIN_SCANOUT_SDC = (
     'set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}',
     'source [file join [file dirname [info script]] clocks.sdc]',
 )
-# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL
-# in each plan build.py picks: the single IOPLL, the cascade's second stage
-# (u_s2) or the HVIO IOPLL of divider modulation and reconfiguration (u_hvio).
-CORE = E + (r'emu\|pll\|(?:fes_mister_core_pll|u_s2\|fes_mister_core_pll_s2|u_hvio\|fes_mister_core_pll_hvio)'
+# The core's clocks are its own IOPLLs' outputs, as the shell names each PLL
+# module's IOPLL (pll, and pll2 when the core has one) in the plan build.py
+# picks: the single IOPLL, the cascade's second stage (u_s2) or the HVIO IOPLL
+# of divider modulation and reconfiguration (u_hvio).
+CORE = E + (r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_s2\|fes_mister_core_pll2?_s2|u_hvio\|fes_mister_core_pll2?_hvio)'
             r'_outclk\d+')
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
@@ -97,6 +98,16 @@ AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_le
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
+FILE_COUNT = ('Transport to core: the file burst\'s bank word counts (fes.mister-shell 1.6). '
+              'fes_mister_file_burst.v writes count_a or count_b in clk_sys with the bank\'s FILE_COMMIT and '
+              'flips that bank\'s commit toggle in the same write; the transport refuses FILE_DATA and '
+              'FILE_COMMIT to a bank until its done toggle has returned, so the count stays held from the '
+              'commit until the bank has drained. The core clock copies each count every clock into held_a '
+              'and held_b with no logic between, which Quartus lists as a bus of unsynchronised registers, '
+              'but the drain reads held_a/held_b only after the two-stage commit_a_sync/commit_b_sync has '
+              'seen the toggle, more than two core clocks after the count settled. Bounded to 10 ns '
+              'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree arrives 3-5 ns '
+              'after CLOCK1_50.')
 WINDOW_BASE = ('Peripheral to machine: the grant base. fes_de25_hps_window_control.v writes base_lo only '
                'while granted is clear, so base_lo is settled long before granted crosses granted_sync '
                'and base_machine copies it. Bounded to 10 ns of flight and skew.')
@@ -151,6 +162,13 @@ AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge ear
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
+DDRAM_POINTER_HOLD = ('The DDRAM FIFOs\' Gray-coded pointers (fes_mister_ddram.v cmd_fifo, wdata_fifo, rdata_fifo: '
+                      'wgray and rgray into their *_sync0 first stages) cross as bundles bounded by set_max_skew 5 ns '
+                      'and a 10 ns net, data and max delay, as the shell\'s other held bundles. Hold is checked one '
+                      'receiving edge earlier: a pointer taken an edge early is one more whole cycle of lag, which the '
+                      'Gray rule allows, and a core IOPLL behind CLOCK1_50 moves its edges later. A core that ties '
+                      'DDRAM_* off has none of these rows; one that drives them has all six, as '
+                      'mister-shell-clocks.sdc requires of each pointer\'s endpoints.')
 MENU_REPLY_HOLD = (
     'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
     'fes_menu_control.response_data is a deliberate hold, written in the same cycle as response_valid '
@@ -184,6 +202,10 @@ BASES = (
              '(?:%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]')),
              '(?:%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]')),
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
+    crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
+             (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
+    crossing('CDC-50006', 'file-count-b', reg('file_burst|count_b[*]'), reg('file_burst|held_b[*]'),
+             (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
     crossing('CDC-50001', 'window-base', WINDOW + r'base_lo\[\d+\](?:~DUPLICATE)?',
              WINDOW + r'base_machine\[\d+\]', (SYS, MACHINE), None, BUNDLE_SDC, WINDOW_BASE),
     crossing('CDC-50001', 'window-fault-record', WINDOW + r'fault_launch\[\d+\]',
@@ -245,6 +267,11 @@ BASES = (
      'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|gp_crossing|')
                + r'(?:request|reply)_payload\[\*\]\}\}\] -to .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20019', 'name': 'file-count-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': FILE_COUNT,
+     'match': {0: r'-from \[get_registers \{\{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|file_burst|')
+               + r'count_a\[\*\]\} .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
     {'rule': 'TMC-20019', 'name': 'capture-desc-hold-multicycle', 'count': 1,
      'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': CAPTURE_HOLD,
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|capture|')
@@ -264,6 +291,18 @@ BASES = (
      'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
                + r'core_signed .*',
+               1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'ddram-pointer-hold-multicycle', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_multicycle_path -hold -end 1 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
+    {'rule': 'TMC-20021', 'name': 'ddram-pointer-max-delay-no-min', 'count': 6, 'minimum': 0,
+     'sdc': ('            set_max_delay 10.000 -from $launches -to $captures',),
+     'qualifier': DDRAM_POINTER_HOLD,
+     'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
+               + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},

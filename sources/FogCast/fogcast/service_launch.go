@@ -171,7 +171,7 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	directDisc := false
 	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
 		game, err := s.catalog.Game(ctx, gameID)
-		if err != nil || !protocol.IsDirectCDPlatform(game.System) {
+		if err != nil || !protocol.IsDirectMediaPlatform(game.System) {
 			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 		}
 		entry, entryErr = s.directCDEntry(ctx, game)
@@ -474,13 +474,18 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
-			if selected.floppy != nil {
-				if err := stageLaunchFloppy(ctx, machine, selected.floppy); err != nil {
+			for _, f := range selected.floppies {
+				if err := stageLaunchFloppy(ctx, machine, f); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
 			if selected.cd != nil {
 				if err := stageLaunchCD(ctx, machine, selected.cd); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
+			if selected.pc386 {
+				if err := s.prepareLaunchMidi(ctx, client, selected.machine); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}

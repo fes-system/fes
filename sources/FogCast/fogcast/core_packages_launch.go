@@ -44,15 +44,15 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 	}()
 	var entry catalog.CoreEntry
-	var media *coreEntryMedia
+	var launchMedia []*coreEntryMedia
 	var hardDisk *hardDiskSource
-	var floppy *floppySource
+	var floppies []*floppySource
 	var cd *cdSource
 	var imageSHA string
 	defer func() {
-		resultErr = errors.Join(resultErr, hardDisk.Close(), floppy.Close(), cd.Close())
-		if media != nil {
-			resultErr = errors.Join(resultErr, media.Close())
+		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
+		for _, f := range floppies {
+			resultErr = errors.Join(resultErr, f.Close())
 		}
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
@@ -85,7 +85,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.directCD == nil {
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
@@ -104,24 +104,31 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				disk = s.pcxtStartDisk(inspection.Descriptor, entry)
 			}
 			if inspection.Descriptor.Format != 4 && inspection.Descriptor.ROM.Role != "cartridge" {
-				media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
+				launchMedia, err = s.readCoreEntrySlots(ctx, inspection.Descriptor, disk)
 				if err != nil {
 					return coreLoadSource{}, err
 				}
 			}
 			var initial *corepackage.InitialMedia
-			if media != nil && (initialSTDisk(inspection.Descriptor, media) || initialPcxtDisk(inspection.Descriptor, media)) {
-				if initialPcxtDisk(inspection.Descriptor, media) {
-					initial, err = snapshotInitialPcxtDisk(disk, media)
-				} else {
-					initial, err = snapshotInitialSTDisk(entry, media)
+			remaining := launchMedia[:0]
+			for _, m := range launchMedia {
+				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m)) {
+					if initialPcxtDisk(inspection.Descriptor, m) {
+						initial, err = snapshotInitialPcxtDisk(disk.GameID, m)
+					} else {
+						initial, err = snapshotInitialSTDisk(entry.GameID, m)
+					}
+					closeErr := m.Close()
+					if err = errors.Join(err, closeErr); err != nil {
+						_ = closeCoreEntryMediaList(remaining)
+						launchMedia = nil
+						return coreLoadSource{}, err
+					}
+					continue
 				}
-				closeErr := media.Close()
-				media = nil
-				if err = errors.Join(err, closeErr); err != nil {
-					return coreLoadSource{}, err
-				}
+				remaining = append(remaining, m)
 			}
+			launchMedia = remaining
 			source, err := s.romLaunchSource(ctx, entry, inspection.Descriptor, data, initial)
 			if err != nil {
 				return coreLoadSource{}, err
@@ -142,22 +149,29 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return source, nil
 		}
 		if protocol.DeclaresPc386Machine(inspection.Descriptor) ||
-			(protocol.DeclaresAtaDisk(inspection.Descriptor) && entry.MediaID != "") {
-			// The game keys the disk delta and any machine record. The disk is
-			// staged on the kit by digest and written by the runtime before
-			// release, so nothing is inserted after the core starts.
-			// A floppy entry boots its disk 1 with the hard disk empty.
-			if entry.MediaRole == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor) {
-				floppy, err = s.readLaunchFloppy(ctx, entry)
-			} else if entry.MediaRole == protocol.CDRole && protocol.DeclaresAtapiCd(inspection.Descriptor) {
-				cd, err = s.readLaunchCD(ctx, entry)
-			} else if protocol.DeclaresAtaDisk(inspection.Descriptor) {
-				hardDisk, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
-			} else if entry.MediaID != "" {
-				err = protocol.HardDiskRequestError()
-			}
-			if err != nil {
-				return coreLoadSource{}, err
+			(protocol.DeclaresAtaDisk(inspection.Descriptor) && entry.HasMedia()) {
+			// The game keys the disk delta and any machine record. Every filled
+			// slot is staged on the kit by digest and written by the runtime
+			// before release, so nothing is inserted after the core starts.
+			for _, slot := range entry.Media {
+				var slotErr error
+				switch {
+				case slot.Unit == protocol.AtaDiskUnit && slot.Role == protocol.HardDiskRole && protocol.DeclaresAtaDisk(inspection.Descriptor):
+					hardDisk, slotErr = s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
+				case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor):
+					var f *floppySource
+					f, slotErr = s.readLaunchFloppy(ctx, slot)
+					if slotErr == nil {
+						floppies = append(floppies, f)
+					}
+				case slot.Unit == protocol.AtapiCdUnit && slot.Role == protocol.CDRole && protocol.DeclaresAtapiCd(inspection.Descriptor):
+					cd, slotErr = s.readLaunchCD(ctx, slot)
+				default:
+					slotErr = protocol.HardDiskRequestError()
+				}
+				if slotErr != nil {
+					return coreLoadSource{}, slotErr
+				}
 			}
 			machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
 			budget := hardDiskActivationBudget
@@ -166,8 +180,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				machine.Disk = &disk
 				budget = max(budget, HardDiskImportBudget(disk.Size))
 			}
-			if floppy != nil {
-				machine.Floppies = []protocol.StagedFloppy{floppy.floppy}
+			for _, f := range floppies {
+				machine.Floppies = append(machine.Floppies, f.floppy)
 			}
 			if cd != nil {
 				c := cd.cd
@@ -175,26 +189,42 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				budget = max(budget, CdImportBudget(c.Size))
 			}
 			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
-				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy, cd: cd}, nil
+				entry: &entry, machine: machine, pc386: protocol.DeclaresPc386Machine(inspection.Descriptor), hardDisk: hardDisk, floppies: floppies, cd: cd}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
 		if snap.directCD != nil {
+			var direct *coreEntryMedia
 			var digest string
-			media, digest, err = s.readDirectCD(ctx, entry.GameID)
-			entry.MediaID, entry.MediaRole = digest, "blob"
+			direct, digest, err = s.readDirectCD(ctx, entry.GameID)
+			if err == nil && direct != nil {
+				direct.mediaID = digest
+				launchMedia = []*coreEntryMedia{direct}
+				entry.Media = []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: digest}}
+			}
 		} else {
-			media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
+			launchMedia, err = s.readCoreEntrySlots(ctx, inspection.Descriptor, disk)
 		}
 		if err != nil {
 			return coreLoadSource{}, err
 		}
-		if initialPcxtDisk(inspection.Descriptor, media) {
-			initial, diskErr := snapshotInitialPcxtDisk(disk, media)
-			closeErr := media.Close()
-			media = nil
-			if err = errors.Join(diskErr, closeErr); err != nil {
-				return coreLoadSource{}, err
+		var initial *corepackage.InitialMedia
+		remaining := launchMedia[:0]
+		for _, m := range launchMedia {
+			if initial == nil && initialPcxtDisk(inspection.Descriptor, m) {
+				var diskErr error
+				initial, diskErr = snapshotInitialPcxtDisk(disk.GameID, m)
+				closeErr := m.Close()
+				if err = errors.Join(diskErr, closeErr); err != nil {
+					_ = closeCoreEntryMediaList(remaining)
+					launchMedia = nil
+					return coreLoadSource{}, err
+				}
+				continue
 			}
+			remaining = append(remaining, m)
+		}
+		launchMedia = remaining
+		if initial != nil {
 			if transport, err := corepackage.WritePcxtInitialInput(corepackage.PcxtInitialInput{Package: data, Media: *initial}); err != nil {
 				return coreLoadSource{}, canonicalError(protocol.CodeInvalidArchive, nil)
 			} else {
@@ -263,64 +293,70 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	// The core load recorded execution. Keep a placement claim through
 	// later media delivery. A failure before this return releases it.
 	s.settlePlacementClaim(snap)
-	if media == nil {
+	if len(launchMedia) == 0 {
 		return response, nil
 	}
 	if status.CorePackage == nil {
 		return response, canonicalError(protocol.CodeInternal, nil)
 	}
-	if media.unit != nil {
-		// Other removable-media contracts insert after Start. Writable format-3
-		// ST disks have already traveled with ROM activation before CPU release.
-		dev := s.libraryDevelopmentMediaBinding(*status.CorePackage)
-		unitBinding := protocol.MediaUnitBinding{PackageID: dev.PackageID, Generation: dev.Generation, Unit: *media.unit, Target: dev.Target, TargetID: dev.TargetID}
-		mediaBudget := 150 * time.Second
-		if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && u.Interface == protocol.AtariStFloppyInterface() {
-			mediaBudget = 300 * time.Second
+	for i, media := range launchMedia {
+		launchMedia[i] = nil
+		if media.unit != nil {
+			// Other removable-media contracts insert after Start. Writable format-3
+			// ST disks have already traveled with ROM activation before CPU release.
+			dev := s.libraryDevelopmentMediaBinding(*status.CorePackage)
+			unitBinding := protocol.MediaUnitBinding{PackageID: dev.PackageID, Generation: dev.Generation, Unit: *media.unit, Target: dev.Target, TargetID: dev.TargetID}
+			mediaBudget := 150 * time.Second
+			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && u.Interface == protocol.AtariStFloppyInterface() {
+				mediaBudget = 300 * time.Second
+			}
+			mediaCtx, mediaCancel := context.WithTimeout(parent, max(s.uploadTimeout, mediaBudget))
+			var unitStatus protocol.Status
+			var unitErr error
+			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || (u.Interface == protocol.PcxtFloppyInterface() && protocol.MediaWriteCapable(status.CorePackage))) {
+				library := protocol.LibraryMediaBinding{MediaUnitBinding: unitBinding, GameID: entry.GameID, BaseMediaID: media.mediaID}
+				unitStatus, unitErr = s.insertBoundMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding, &library)
+			} else {
+				unitStatus, unitErr = s.insertMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding)
+			}
+			mediaCancel()
+			unitErr = errors.Join(unitErr, media.Close())
+			if unitErr != nil {
+				return s.recoverLibrarySlot(parent, unitStatus, unitErr)
+			}
+			status = s.retainKitSessionIdentity(unitBinding.Target, s.retainMediaUnitSessionIdentity(unitStatus, unitBinding))
+			continue
 		}
-		mediaCtx, mediaCancel := context.WithTimeout(parent, max(s.uploadTimeout, mediaBudget))
-		defer mediaCancel()
-		var unitStatus protocol.Status
-		var unitErr error
-		if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || (u.Interface == protocol.PcxtFloppyInterface() && protocol.MediaWriteCapable(status.CorePackage))) {
-			library := protocol.LibraryMediaBinding{MediaUnitBinding: unitBinding, GameID: entry.GameID, BaseMediaID: entry.MediaID}
-			unitStatus, unitErr = s.insertBoundMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding, &library)
-		} else {
-			unitStatus, unitErr = s.insertMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding)
+		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
+		binding.Stream = media.stream
+		// The DE10 upstream-binary profiles keep cartridge saves per game. A
+		// MiSTer port behind the DE25 shell shares their core ids but not their
+		// save path, so the profile, not the id, decides. The Neo Geo port's
+		// binding only lets its cartridge pass the stream's 32 MiB.
+		profile := status.CorePackage.ProgrammingProfile
+		if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
+			(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
+			protocol.MisterPsxActive(status.CorePackage) || protocol.MisterNeoGeoActive(status.CorePackage)) {
+			binding.GameID, binding.BaseMediaID = entry.GameID, media.mediaID
 		}
-		unitErr = errors.Join(unitErr, media.Close())
-		media = nil
-		if unitErr != nil {
-			return s.recoverLibrarySlot(parent, unitStatus, unitErr)
-		}
-		unitStatus = s.retainKitSessionIdentity(unitBinding.Target, s.retainMediaUnitSessionIdentity(unitStatus, unitBinding))
-		return protocol.CachedLaunchResponse{Status: retainImageSHA(unitStatus, imageSHA)}, nil
-	}
-	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
-	binding.Stream = media.stream
-	// The DE10 upstream-binary profiles keep cartridge saves per game. A
-	// MiSTer port behind the DE25 shell shares their core ids but not their
-	// save path, so the profile, not the id, decides.
-	profile := status.CorePackage.ProgrammingProfile
-	if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
-		(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
-		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
-	}
-	mediaCtx := ctx
-	if media.stream {
-		// Staging/package activation use the normal upload deadline. Stream
-		// delivery additionally covers the daemon's 120s owned media worker.
+		mediaCtx := ctx
 		var mediaCancel context.CancelFunc
-		mediaCtx, mediaCancel = context.WithTimeout(parent, max(budget, 150*time.Second))
-		defer mediaCancel()
+		if media.stream {
+			// Staging/package activation use the normal upload deadline. Stream
+			// delivery additionally covers the daemon's 120s owned media worker.
+			mediaCtx, mediaCancel = context.WithTimeout(parent, max(budget, 150*time.Second))
+		}
+		mediaStatus, mediaErr := s.loadDevelopmentMediaReaderLocked(mediaCtx, media.size, media.ReadCloser, binding)
+		if mediaCancel != nil {
+			mediaCancel()
+		}
+		mediaErr = errors.Join(mediaErr, media.Close())
+		if mediaErr != nil {
+			return s.recoverLibrarySlot(parent, mediaStatus, mediaErr)
+		}
+		status = s.retainKitSessionIdentity(binding.Target, mediaStatus)
 	}
-	mediaStatus, mediaErr := s.loadDevelopmentMediaReaderLocked(mediaCtx, media.size, media.ReadCloser, binding)
-	mediaErr = errors.Join(mediaErr, media.Close())
-	media = nil
-	if mediaErr != nil {
-		return s.recoverLibrarySlot(parent, mediaStatus, mediaErr)
-	}
-	return protocol.CachedLaunchResponse{Status: retainImageSHA(s.retainKitSessionIdentity(binding.Target, mediaStatus), imageSHA)}, nil
+	return protocol.CachedLaunchResponse{Status: retainImageSHA(status, imageSHA)}, nil
 }
 
 func (s *Service) retainKitSessionIdentity(target string, status protocol.Status) protocol.Status {
@@ -434,9 +470,10 @@ type coreLoadSource struct {
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
 	// an ATA disk, from the package's declared machine interface.
 	pcxtFloppy bool
+	pc386      bool
 	hardDisk   *hardDiskSource
-	// floppy uploads a floppy entry's disk 1 for its drive.
-	floppy *floppySource
+	// floppies uploads floppy slots for their explicit drives (A: and/or B:).
+	floppies []*floppySource
 	// cd stages a cd entry's ISO/CUE disc for unit 3.
 	cd *cdSource
 }

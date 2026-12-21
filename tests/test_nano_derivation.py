@@ -20,7 +20,7 @@ hps=cold.hps_context
 class DerivationTests(unittest.TestCase):
     def model(self, root):
         m=Model(root)
-        tree=root/'platform/embedded/tamago';tree.mkdir(parents=True)
+        tree=root/'platform/embedded/fesos';tree.mkdir(parents=True)
         (tree/'main.go').write_text('fixture native source')
         return m
 
@@ -59,7 +59,7 @@ class DerivationTests(unittest.TestCase):
         changes=(
             lambda m:(m.projects[0]/'board/output.sof').write_bytes(b'changed'),
             lambda m:(m.root/'sources/misteross/core/core.sv').unlink(),
-            lambda m:(m.root/'platform/embedded/tamago/extra.go').write_text('new source'),
+            lambda m:(m.root/'platform/embedded/fesos/extra.go').write_text('new source'),
             lambda m:(m.root/'platform/embedded/nano/new-directory').mkdir(),
             lambda m:(m.entry/'payload.elf').write_bytes(b'changed payload'),
             lambda m:(m.entry/'result.json').write_text('{}'),

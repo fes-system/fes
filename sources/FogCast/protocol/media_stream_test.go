@@ -59,6 +59,12 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 		{name: "Sega CD bound disc", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
 		{name: "Sega CD requires a binding even for small media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: 16 << 10, want: false},
 		{name: "Sega CD rejects oversized media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes + 1, bound: true, want: false},
+		{name: "MiSTer shell file up to the stream limit", profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: MaxMediaStreamBytes, want: true},
+		{name: "MiSTer shell unbound file stays within the stream limit", profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: MaxMediaStreamBytes + 1, want: false},
+		{name: "MiSTer shell bound PSX disc", profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
+		{name: "MiSTer shell disc respects advertised maximum", profile: MisterShellProfile, max: uint32(MaxMediaStreamBytes), size: MaxMediaStreamBytes + 1, bound: true, want: false},
+		{name: "MiSTer shell bound Neo Geo cartridge past 32 MiB", profile: MisterShellProfile, max: 128 << 20, size: 89 << 20, bound: true, want: true},
+		{name: "MiSTer shell Neo Geo cartridge within its advertised 128 MiB", profile: MisterShellProfile, max: 128 << 20, size: 128<<20 + 1, bound: true, want: false},
 		{name: "NES cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 16 + 40*1024, want: true},
 		{name: "NES rejects above cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 17 + 40*1024, want: false},
 		{name: "GBA volatile diagnostic", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: GbaDiagnosticROMBytes, want: true},
@@ -157,5 +163,57 @@ func TestSharedStreamSizeVectors(t *testing.T) {
 		if accepted != v.Accept {
 			t.Fatalf("size %d accepted=%v want=%v", v.Total, accepted, v.Accept)
 		}
+	}
+}
+
+func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
+	if !IsDirectCDPlatform(PsxPlatform) || IsDirectCDPlatform("saturn") {
+		t.Fatal("direct CD platforms")
+	}
+	for _, test := range []struct {
+		name string
+		p    *CorePackageStatus
+		want bool
+	}{
+		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, true},
+		{"shell SNES", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: "mister.snes"}, false},
+		{"PSX id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterPsxCore}, false},
+		{"no package", nil, false},
+	} {
+		if got := MisterPsxActive(test.p); got != test.want {
+			t.Errorf("%s: MisterPsxActive = %v", test.name, got)
+		}
+	}
+}
+
+func TestNeoGeoCartridgesBindOnlyOnTheShellNeoGeoPort(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		p    *CorePackageStatus
+		want bool
+	}{
+		{"shell Neo Geo", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterNeoGeoCore}, true},
+		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, false},
+		{"Neo Geo id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterNeoGeoCore}, false},
+		{"no package", nil, false},
+	} {
+		if got := MisterNeoGeoActive(test.p); got != test.want {
+			t.Errorf("%s: MisterNeoGeoActive = %v", test.name, got)
+		}
+	}
+}
+
+func TestMisterShellABIServesOlderPortMinors(t *testing.T) {
+	for _, tc := range []struct {
+		runtimeMinor, packageMinor int64
+		want                       bool
+	}{{6, 3, true}, {6, 6, true}, {4, 3, true}, {6, 2, false}, {5, 6, false}} {
+		if MisterShellABIServes("fes.mister-shell", 1, tc.runtimeMinor, "fes.mister-shell", 1, tc.packageMinor) != tc.want {
+			t.Fatalf("runtime 1.%d, package 1.%d", tc.runtimeMinor, tc.packageMinor)
+		}
+	}
+	if MisterShellABIServes("fes.mister-shell", 1, 6, "fes.application", 1, 3) ||
+		MisterShellABIServes("fes.mister-shell", 2, 6, "fes.mister-shell", 2, 3) {
+		t.Fatal("another ABI or major matched")
 	}
 }

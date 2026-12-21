@@ -3,7 +3,7 @@
 This guide covers building, assembling, and using the opt-in Linux-free Tenfoot
 SD launcher on DE25-Nano (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`). For system
 architecture, delegation, and launch/return diagrams, see
-[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot TamaGo alongside DE25-Nano Linux
+[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot FesOS alongside DE25-Nano Linux
 on one SD card without QSPI reflashing, see [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 
 ## How startup and persistence work
@@ -24,7 +24,7 @@ Use the sealed computer and menu exports matching your compiled board maps
 `FES/UI.JSON` and exact package/ROM/tape inputs). From the repository root:
 
 ```sh
-GOWORK=off go -C platform/embedded/tamago run ./cmd/stage-installer \
+GOWORK=off go -C platform/embedded/fesos run ./cmd/stage-installer \
   --export /absolute/computer-export --id zx81 --id zx80 \
   --menu-export /absolute/menu-export --output /absolute/new-launcher-staging
 ```
@@ -81,13 +81,13 @@ For reads during play, also select `--c64-network-scope` in the SDK and
 fitted C64 package and an advancing CPU fetch counter. A host can then observe
 idle MENU, active `fes.c64` and returned MENU under the same boot ID with
 successive lease generations. The original CBL recovery card runs the
-local-only C64 launcher. [Native Ethernet qualification](../tamago/network/README.md#de25-nano-target-discovery)
+local-only C64 launcher. [Native Ethernet qualification](../fesos/network/README.md#de25-nano-target-discovery)
 
 ## 2. Build the matched native boot chain
 
 Build all linked artifacts from the same checked contracts:
 
-1. **Native SDK (`../tamago/run.py fpgaload --board de25-nano`):** pass the
+1. **Native SDK (`../fesos/run.py fpgaload --board de25-nano`):** pass the
    sealed computer project and firmware ROM, `--menu-project`,
    `--computer-control --computer-reload --computer-storage-return`,
    `--selected-programs --tenfoot-serial`, `--shared-usb-input boot-keyboard`,
@@ -142,9 +142,9 @@ A matched TRWU8CBL diagnostic boot (boot ID `91c8655b9adace10`, 24 November
 boot. The C64 disk uploaded in about 3.03 seconds on both runs and execution
 was verified about 3.95 seconds after FPGA activation. The USB keyboard
 launched all four sessions and returned the first three. The final C64
-return and Park used UART. [#2207](https://github.com/DeanoC/fes/issues/2207)
+return and Park used UART. archive DeanoC/fes#2207
 tracks the earlier C64 launch stall and
-[#2206](https://github.com/DeanoC/fes/issues/2206) tracks keyboard return and
+archive DeanoC/fes#2206 tracks keyboard return and
 Park. This capture used experimental SD boot with volatile JTAG startup.
 
 The SDK's optional `--lifecycle-trace` records launch checkpoints and the
@@ -247,7 +247,7 @@ renderer + modeled USB keyboard across launch/return/layout/Park, and fresh
 remount readback):
 
 ```sh
-GOWORK=off go -C platform/embedded/tamago test -race -count=1 -timeout=120s \
+GOWORK=off go -C platform/embedded/fesos test -race -count=1 -timeout=120s \
   ./nativefabric -run 'TestProgramLauncher|TestProgramStartup|TestProgramPreferences'
 ```
 
@@ -257,8 +257,8 @@ restored factory QSPI, cold-booted Terasic Linux, reinstalled native R1 and
 cold-booted the fresh launcher. The physical keyboard installed ZX81,
 launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
-[R1 trial](https://github.com/DeanoC/fes/pull/2026) ·
-[Lifecycle qualification](https://github.com/DeanoC/fes/issues/1867)
-Bare-metal TamaGo needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
+R1 trial (archive DeanoC/fes#2026) ·
+Lifecycle qualification (archive DeanoC/fes#1867)
+Bare-metal FesOS needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
 trials need no separate human approval. Flash, JTAG and QSPI writes still
 need the owner's direct message.

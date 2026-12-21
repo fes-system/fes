@@ -20,6 +20,9 @@ _IMPORT_HOME = tempfile.TemporaryDirectory()
 with patch.object(Path, "home", return_value=Path(_IMPORT_HOME.name)):
     spec.loader.exec_module(worker)
 CANDIDATE_ARGUMENTS_SOURCE = Path(worker.candidate_arguments.__code__.co_filename).resolve()
+REAL_SUBPROCESS_RUN = subprocess.run
+REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
+REAL_PATH = os.environ.get("PATH", os.defpath)
 
 
 class SimulatedClock:
@@ -53,6 +56,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_envs = []
         self.driver_builds = []
         self.driver_effect = self.pass_driver
+        self.checker_result = None
+        self.client_inspected_package = None
         self.request = None
         self.binding = None
         self.config_count = 0
@@ -141,6 +146,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
                            ("package_id", "prepared_sha256", "archive_sha256")})
 
     def check_output(self, argv, **kwargs):
+        if "core-inspect" in argv:
+            package_id = (self.request["package_id"] if self.client_inspected_package is None
+                          else self.client_inspected_package)
+            return json.dumps({"package_id": package_id}).encode()
         if "--paginate" in argv:
             return b"completed"
         return json.dumps({
@@ -153,6 +162,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
     def subprocess_run(self, argv, **kwargs):
         if argv[0] == "git":
             return subprocess.CompletedProcess(argv, 0)
+        if argv[0] == sys.executable and argv[-1] == "--preflight":
+            return subprocess.CompletedProcess(argv, 0)
         self.assertIn("hil-", str(argv[0] if argv[0] != "bash" else argv[1]))
         kit_index = 2 if argv[0] == "bash" else 1
         kit = argv[kit_index]
@@ -163,7 +174,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.driver_calls.append(kit)
         returncode = self.driver_effect(kit, evidence, len(self.driver_calls))
         if env.get("FES_NIGHTLY_CHECKER") and returncode == 0:
-            (evidence / "out/hil-check.json").write_text('{"verdict":"PASS"}\n')
+            result = self.checker_result or {"verdict": "PASS", "package_id": self.request["package_id"]}
+            (evidence / "out/hil-check.json").write_text(json.dumps(result))
         return subprocess.CompletedProcess(argv, returncode)
 
     def write_driver_result(self, evidence, verdict="PASS", returncode=0, identity=None):
@@ -184,6 +196,13 @@ class NightlyKitWorkerTest(unittest.TestCase):
 
     def pass_driver(self, kit, evidence, call_number):
         return self.write_driver_result(evidence, identity=kit)
+
+    def stage_client(self, revision, root):
+        root.mkdir(parents=True)
+        client = root / "fogcast"
+        client.write_bytes(b"a source-bound pc386 client")
+        client.chmod(0o755)
+        return client
 
     def invoke(self):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -636,6 +655,46 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("invalid package revision", str(error))
         self.assertEqual(self.driver_calls, [])
 
+    def native_request(self, folder, build, assembled="f" * 40, native=None):
+        """Turn the configured request into a native family cell built in an assembled tree."""
+        self.request["native"] = native or dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,
+                                                fes_ref="b" * 40, assembled=assembled)
+        prepared = json.loads((build / "prepared.json").read_text())
+        prepared["sources"]["misteross"] = assembled
+        (build / "prepared.json").write_text(json.dumps(prepared))
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+
+    def test_native_cell_runs_the_kit_at_the_nightly_main(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        env = self.driver_envs[0]
+        self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)
+
+    def test_native_cell_prepared_elsewhere_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build)
+        self.request["native"]["assembled"] = "e" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        (self.base / "runs").iterdir().__next__().rename(self.base / "runs" / self.binding)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("kit inputs differ", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_invalid_native_build_location_is_refused(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.native_request(folder, build, native=dict(repo="x", commit="c" * 40, fes_ref="main",
+                                                         assembled="f" * 40))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("invalid native build location", str(error))
+        self.assertEqual(self.driver_calls, [])
+
     def test_hil_requirements_expand_to_the_kits_this_worker_drives(self):
         de10 = nq.recipes.recipe_for("fes.pong")
         de25 = nq.recipes.recipe_for("fes.menu", board="de25-nano")
@@ -671,6 +730,98 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("wait start: kits=D25 ", stderr)
         self.assertNotIn("poll 1: kit CBL:", stderr)
 
+    def test_old_pc386_na_request_cannot_claim_a_pass(self):
+        with patch.object(worker, "concrete_kits", return_value=[]):
+            self.configure(board="de10-nano", kits=("N/A",), core="fes.pc386")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("needs its registered FreeDOS boot check", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_requires_the_checker_result_for_the_exact_package(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("did not pass for this package", str(error))
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_uses_policy_client_and_records_its_identity(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.request["policy_main"] = "b" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        staged = self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        result = json.loads(raw)
+        client = Path(self.driver_envs[0]["HILQ_FOGCAST_BIN"])
+        self.assertEqual(staged.call_args.args[0], "b" * 40)
+        self.assertEqual(result["smoke"]["fogcast_client"],
+                         {"revision": "b" * 40, "sha256": worker.sha(client.read_bytes())})
+        self.assertEqual(self.driver_calls, ["A"])
+
+    def test_pc386_client_rejects_another_package_before_claim(self):
+        folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
+        self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        self.set_status("A", "## KIT A FREE")
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
+        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self.client_inspected_package = "0" * 64
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("inspected a different package", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_pc386_client_build_uses_committed_policy_source(self):
+        self.repo.mkdir()
+        app = self.repo / "sources/FogCast"
+        command = app / "cmd/fogcast/main.go"
+        command.parent.mkdir(parents=True)
+        (app / "go.mod").write_text("module example.test/cli\n\ngo 1.24\n")
+        command.write_text('package main\nfunc main() { println("committed") }\n')
+        expansion = self.repo / "sources/misteross/expansion"
+        expansion.mkdir(parents=True)
+        (expansion / "go.mod").write_text("module example.test/expansion\n\ngo 1.24\n")
+        with patch.dict(os.environ, {"PATH": REAL_PATH}), \
+             patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+             patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
+            subprocess.run(["git", "init", "-q", self.repo], check=True)
+            subprocess.run(["git", "-C", self.repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", self.repo, "-c", "user.name=FES test", "-c",
+                            "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
+            revision = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"]).decode().strip()
+            command.write_text('package main\nfunc main() { println("uncommitted") }\n')
+            client = worker.stage_pc386_client(revision, self.base / "client")
+            result = subprocess.run([client], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stderr.strip(), "committed")
+
+    def test_pc386_checker_stages_and_verifies_each_frozen_input(self):
+        names = (nq.DE10_PC386_CHECK_PATH, *nq.DE10_PC386_CHECK_INPUTS)
+        files = {name: ("frozen " + name).encode() for name in names}
+        hil = {"check": names[0], "sha256": worker.sha(files[names[0]]),
+               "smoke_adapters": {name: worker.sha(files[name]) for name in names[1:]}}
+        with patch.object(worker.subprocess, "check_output",
+                          side_effect=lambda argv: files[argv[-1].split(":", 1)[1]]):
+            root = self.base / "checker"
+            path = worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+            self.assertEqual(path.read_bytes(), files[names[0]])
+            self.assertEqual((root / names[-1]).read_bytes(), files[names[-1]])
+            files[names[-1]] = b"changed"
+            with self.assertRaisesRegex(ValueError, "input differs from request"):
+                worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+
     def test_no_video_de25_cell_can_fall_back_to_j8g_without_opt_in(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)
         self.set_status("CBL", "## KIT D25 IN USE")
@@ -697,6 +848,24 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
         self.assertIn("poll 1: kit D25: ", stderr)
         self.assertNotIn("poll 1: kit CBL:", stderr)
+
+    def test_de25_network_video_prefers_cbl_and_keeps_menu_on_hdmi(self):
+        from unittest import mock
+        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+        menu = nq.recipes.recipe_for("fes.menu", board="de25-nano")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": menu.core_id, "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.ramtest", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
 
 
 if __name__ == "__main__":

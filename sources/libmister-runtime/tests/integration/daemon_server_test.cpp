@@ -1272,6 +1272,86 @@ unsigned SlotOf(const std::string& line)
 {
  const auto at=line.find("\"slot\":");assert(at!=std::string::npos);return unsigned(line[at+7]-'0');
 }
+void TestCaptureFrameSocketExchange()
+{
+#ifdef __linux__
+	using namespace mister::daemon;
+	TempDirectory temporary;
+	Fixture fixture;
+	fixture.Start();
+	fixture.hardware.menu_status.available = true;
+	fixture.hardware.menu_status.displayed_sequence = 9;
+	fixture.hardware.menu_status.geometry = {1280, 720, 5120, 3686400, 4194304};
+	fixture.hardware.capture_menu_frame = [](mister::CapturedFrame* dst) -> mister::Error {
+		dst->source = "menu";
+		dst->capture_format = "bgrx8888";
+		dst->width = 2;
+		dst->height = 1;
+		dst->stride = 6;
+		dst->sequence = 9;
+		dst->rgb24.assign("\xaa\xbb\xcc\x11\x22\x33", 6);
+		return {};
+	};
+	assert(fixture.runtime.ConfigureMenuPackage("/tmp/menu", std::string(64, 'a')).ok());
+	const auto path = temporary.Entry("runtime.sock");
+	RunningServer server(fixture.runtime, path);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	{
+		const int socket = Connect(path);
+		assert(SendFrame(socket, R"({"protocol":2,"operation":"capture_frame","source":"auto"})", -1, deadline).ok());
+		ReceivedFrame frame;
+		assert(ReceiveFrame(socket, deadline, &frame).ok());
+		assert(close(socket) == 0);
+		Contains(frame.line, "\"ok\":true");
+		Contains(frame.line, R"("frame_capture":{"source":"menu","capture_format":"bgrx8888","pixel_format":"rgb24","width":2,"height":1,"stride":6,"byte_count":6,"sequence":9})");
+		assert(frame.fds.size() == 1u);
+		char buf[16]{};
+		assert(read(frame.fds[0], buf, sizeof(buf)) == 6);
+		assert(std::string(buf, 6) == std::string("\xaa\xbb\xcc\x11\x22\x33", 6));
+		assert(pwrite(frame.fds[0], buf, 1, 0) < 0 && ftruncate(frame.fds[0], 0) < 0);
+		close(frame.fds[0]);
+	}
+	{
+		const int socket = Connect(path);
+		assert(SendFrame(socket, R"({"protocol":2,"operation":"capture_frame","source":"raw"})", -1, deadline).ok());
+		ReceivedFrame frame;
+		assert(ReceiveFrame(socket, deadline, &frame).ok());
+		assert(close(socket) == 0);
+		Contains(frame.line, "\"ok\":false");
+		assert(frame.fds.empty());
+	}
+#endif
+}
+
+void TestCaptureAudioSocketExchange()
+{
+#ifdef __linux__
+	using namespace mister::daemon;
+	TempDirectory temporary;
+	Fixture fixture;
+	fixture.Start();
+	const auto path = temporary.Entry("runtime.sock");
+	RunningServer server(fixture.runtime, path);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const int socket = Connect(path);
+	assert(SendFrame(socket, R"({"protocol":2,"operation":"capture_audio"})", -1, deadline).ok());
+	ReceivedFrame frame;
+	assert(ReceiveFrame(socket, deadline, &frame).ok());
+	assert(close(socket) == 0);
+	Contains(frame.line, "\"ok\":true");
+	Contains(frame.line, "\"audio_capture\":");
+	Contains(frame.line, "\"sample_format\":\"s16le\"");
+	Contains(frame.line, "\"sample_rate\":48000");
+	Contains(frame.line, "\"channels\":2");
+	assert(frame.fds.size() == 1u);
+	char buf[4096]{};
+	const auto n = read(frame.fds[0], buf, sizeof(buf));
+	assert(n > 0 && (n % 4) == 0);
+	assert(pwrite(frame.fds[0], buf, 1, 0) < 0 && ftruncate(frame.fds[0], 0) < 0);
+	close(frame.fds[0]);
+#endif
+}
+
 void TestDreamcastFrameExchange()
 {
 #ifdef __linux__
@@ -1722,6 +1802,8 @@ int main()
  TestMenuPatternClientAgainstDaemon();
  TestMenuMultipleAndTruncatedDescriptorsClose();
  TestDreamcastFrameExchange();
+ TestCaptureFrameSocketExchange();
+ TestCaptureAudioSocketExchange();
  TestMenuGrantAndSlotExchange();
  TestMenuBlitterGrantTakesCpuCommitsUntilAList();
  TestMenuPreparationDeadlineAndCommitDisconnect();

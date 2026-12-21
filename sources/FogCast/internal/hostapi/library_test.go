@@ -111,7 +111,7 @@ func TestGamesListAttachesCoreIDForCorePackages(t *testing.T) {
 	service.entries = []catalog.CoreEntry{{
 		GameID: "fpga-c64-game", CoreID: "fes.c64",
 		PackageID: strings.Repeat("cd", 32),
-		MediaRole: "disk", MediaID: strings.Repeat("ab", 32),
+		Media:     []catalog.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("ab", 32)}},
 	}}
 	service.game = catalog.Game{}
 	service.variants = nil
@@ -124,7 +124,7 @@ func TestGamesListAttachesCoreIDForCorePackages(t *testing.T) {
 		t.Fatal(media.Body.String())
 	}
 	mediaBody := media.Body.String()
-	for _, want := range []string{`"core_id":"fes.c64"`, `"package_id":"` + strings.Repeat("cd", 32), `"media_role":"disk"`, `"media_id":"` + strings.Repeat("ab", 32)} {
+	for _, want := range []string{`"core_id":"fes.c64"`, `"package_id":"` + strings.Repeat("cd", 32), `"role":"disk"`, `"media_id":"` + strings.Repeat("ab", 32)} {
 		if !strings.Contains(mediaBody, want) {
 			t.Fatalf("saved disk missing %s in %s", want, mediaBody)
 		}

@@ -21,6 +21,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_pc386_atapi_cd.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
@@ -766,6 +767,7 @@ public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
 	static constexpr int kCdFd = 1 << 22;
+	static constexpr int kMpuFd = 1 << 23;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
@@ -778,6 +780,16 @@ public:
 			cd_granted = true;
 			++cd_grant_calls;
 			*fd = kCdFd;
+			return {};
+		}
+		const std::uint64_t mpu_base = mister::native::generated::FesPc386Mpu401WindowOffset;
+		const std::size_t mpu_bytes = mister::native::generated::FesPc386Mpu401WindowBytes;
+		if (offset == mpu_base && bytes == mpu_bytes) {
+			if (mpu_granted) return {mister::ErrorCode::io_failed, "grant uncached rw window: Device or resource busy"};
+			if (mpu.size() != mpu_bytes) mpu.assign(mpu_bytes, 0);
+			mpu_granted = true;
+			++mpu_grant_calls;
+			*fd = kMpuFd;
 			return {};
 		}
 		return {mister::ErrorCode::io_failed, "unexpected RW-NC grant"};
@@ -807,7 +819,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kCdFd ? cd.data() :
+		*mapping = fd == kMpuFd ? mpu.data() :
+			fd == kCdFd ? cd.data() :
 			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
 			region.data() + grants[static_cast<std::size_t>(fd - 1)].first;
@@ -817,6 +830,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kMpuFd) { mpu_granted = false; return {}; }
 		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
 			guest_grants.push_back({guest_offset, guest.size(),
@@ -831,7 +845,7 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy, cd;
+	std::vector<std::uint8_t> region, guest, floppy, cd, mpu;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
@@ -840,6 +854,8 @@ public:
 	unsigned revokes = 0, closes = 0;
 	unsigned cd_grant_calls = 0;
 	bool cd_granted = false;
+	unsigned mpu_grant_calls = 0;
+	bool mpu_granted = false;
 };
 
 struct Fixture {
@@ -2482,6 +2498,10 @@ void TestNativeMenuBlitterPresent(std::uint16_t declared_minor)
  assert(hardware.menu_display().blitter_minor==(has_blitter?declared_minor:0));
  assert((operations.granted==std::vector<std::uint64_t>{8388608,has_blitter?83886080u:8388608u})&&
   operations.Granted()&&operations.cleans==0);
+ {
+  const std::int16_t sample[2]={123,123};
+  assert(hardware.PlayMenuAudio(sample,1).code==mister::ErrorCode::unsupported_interface);
+ }
  if(!has_blitter) {
   // Minor 0 remains a CPU-only menu grant. No peer can opt the shared window
   // into list-only commits, so CPU presentation remains available afterwards.
@@ -4435,17 +4455,19 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 	bool cleared_held = true;
 	fixture.native.disk_operations.on_guest_revoke = [&] { cleared_held = cleared_held && endpoint.held; };
 	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "ultima-vi").ok());
-	// Every launch zeroes guest RAM and VRAM while held (#1408).
+	// Every launch zeroes guest RAM, VRAM, and the MPU-401 control page while held (#1408).
 	const auto AssertGuestCleared = [&](std::size_t launches) {
 		const auto& cleared = fixture.native.disk_operations.guest_grants;
-		assert(cleared.size() == 5 * launches && cleared_held);
+		assert(cleared.size() == 10 * launches && cleared_held);
 		for (std::size_t launch = 0; launch < launches; ++launch) {
-			for (std::size_t at = 0; at < 4; ++at) {
-				const auto& grant = cleared[5 * launch + at];
+			for (std::size_t at = 0; at < 8; ++at) {
+				const auto& grant = cleared[10 * launch + at];
 				assert(grant.offset == 0x04000000u + (at << 22) && grant.bytes == 4u << 20 && grant.zeroed);
 			}
-			const auto& vram = cleared[5 * launch + 4];
+			const auto& vram = cleared[10 * launch + 8];
 			assert(vram.offset == 0x00800000u && vram.bytes == 256u << 10 && vram.zeroed);
+			const auto& mpu = cleared[10 * launch + 9];
+			assert(mpu.offset == 0x02500000u && mpu.bytes == 4u << 10 && mpu.zeroed);
 		}
 	};
 	AssertGuestCleared(1);
@@ -5058,6 +5080,72 @@ void TestPc386CdLaunchAndLiveSwap()
 
 	const std::string games = data.path + "/games/";
 	const std::string game = games + GameDataNamespace("fes.pc386", "descent");
+	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
+}
+
+void TestPc386MidiLaunch()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine |
+		FesComputerCapabilityRtcWallClock;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.verify_reads = 0;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.native.clock.has_local = true;
+	fixture.native.clock.local.tm_year = 126;
+	fixture.native.clock.local.tm_mday = 1;
+	fixture.native.clock.local.tm_wday = 4;
+	fixture.native.disk_operations.region.assign(4u << 20, 0xee);
+	endpoint.window = &fixture.native.disk_operations.region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data, sf_dir;
+	auto manifest = Pc386Manifest();
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+
+	// Minimal valid SoundFont file is rejected when invalid, accepted when disabled.
+	mister::Pc386MidiConfig disabled;
+	disabled.enabled = false;
+	assert(fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &disabled).ok());
+	assert(fixture.runtime.Stop().ok());
+
+	mister::Pc386MidiConfig missing;
+	missing.enabled = true;
+	missing.soundfont_path = sf_dir.path + "/missing.sf2";
+	const mister::Error err = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &missing);
+	assert(!err.ok());
+	assert(err.code == mister::ErrorCode::invalid_request);
+	assert(err.phase == "admission");
+
+	// A file with a valid RIFF/sfbk signature but corrupt SoundFont tables must
+	// also fail during admission, before replacing any running core.
+	const std::string corrupt_sf2 = sf_dir.File("corrupt.sf2", std::string("RIFF\x10\x00\x00\x00sfbk", 12) + std::string(16, 'X'));
+	mister::Pc386MidiConfig corrupt;
+	corrupt.enabled = true;
+	corrupt.soundfont_path = corrupt_sf2;
+	const mister::Error cerr = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "doom",
+		nullptr, nullptr, nullptr, nullptr, &corrupt);
+	assert(!cerr.ok());
+	assert(cerr.code == mister::ErrorCode::invalid_request);
+	assert(cerr.phase == "admission");
+
+	const std::string games = data.path + "/games/";
+	const std::string game = games + GameDataNamespace("fes.pc386", "doom");
 	assert(unlink((game + "/record.bin").c_str()) == 0 && rmdir(game.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
@@ -7135,6 +7223,12 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  const auto started=runtime.Start(menu.path,menu_package.package_id);
  if(!started.ok())fprintf(stderr,"DE25 allocated MENU startup: %s (%s)\n",started.message.c_str(),started.phase.c_str());
  assert(started.ok());
+ CapturedFrame safe_black;
+ assert(runtime.CaptureFrame(FrameCaptureSource::display,&safe_black).ok());
+ assert(safe_black.source=="menu"&&safe_black.capture_format=="bgrx8888"&&
+  safe_black.width==1280&&safe_black.height==720&&safe_black.stride==1280u*3u&&
+  safe_black.sequence==0&&safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(safe_black.rgb24.begin(),safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
  // Export the real serialized production capabilities for the independent
  // agent decoder regression; the regular test needs no output file.
  if(!clean_shutdown) {
@@ -7160,6 +7254,17 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1,
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1}));
  assert(base.fpga.hps_ddr_calls==0&&base.i2c.write_calls==0&&base.input.open_calls==0);
+ assert(runtime.LoadCore(menu.path,menu_package.package_id).ok());
+ CapturedFrame active_menu_safe_black;
+ const Error active_capture=runtime.CaptureFrame(FrameCaptureSource::display,&active_menu_safe_black);
+ if(!active_capture.ok())fprintf(stderr,"DE25 active MENU capture: %s (%s)\n",active_capture.message.c_str(),active_capture.phase.c_str());
+ assert(active_capture.ok());
+ assert(active_menu_safe_black.source=="menu"&&active_menu_safe_black.capture_format=="bgrx8888"&&
+  active_menu_safe_black.width==1280&&active_menu_safe_black.height==720&&
+  active_menu_safe_black.stride==1280u*3u&&active_menu_safe_black.sequence==0&&
+  active_menu_safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(active_menu_safe_black.rgb24.begin(),active_menu_safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
+ assert(runtime.Stop().ok());
  if(clean_shutdown) {
   // No release while a computer owns the context. A normal Stop returns to
   // MENU; the final shutdown must prove drain and OWNER_IDLE before release.
@@ -8081,6 +8186,113 @@ void TestPersistentShellDriverAttachDetachAndFloppyIO()
 		mister::ErrorCode::unsupported_interface);
 }
 
+void TestPersistentShellReportsMediaStreamCapability()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+
+	struct StreamMmio final : Mmio {
+		std::uint32_t gpo = 0;
+		bool ack = false;
+		std::uint16_t abi_tag = FesSimpleComputerAbiTag;
+		std::uint32_t caps = FesSimpleComputerCapabilityKeyboard |
+			FesSimpleComputerCapabilityVideoFixed720p60 |
+			FesSimpleComputerCapabilityMediaBlob |
+			FesSimpleComputerCapabilityMediaBlobStream |
+			FesSimpleComputerCapabilityAudioPcmS16Stereo48k |
+			FesSimpleComputerCapabilityMemoryHpsDdr |
+			FesSimpleComputerCapabilityVideoSessionDisplay;
+		const std::uint16_t build_words[8] = {0, 0, 0, 0, 0, 0, 0x03c0, 0x0e00};
+		mister::Error Read32(std::uint32_t addr, std::uint32_t* val) override
+		{
+			if (addr != kSpiGpiAddress) return {mister::ErrorCode::io_failed, "bad read", "test"};
+			const std::uint8_t opcode = static_cast<std::uint8_t>((gpo & FesGpOpcodeMask) >> 24);
+			const std::uint8_t index = static_cast<std::uint8_t>((gpo & FesGpIndexMask) >> 16);
+			std::uint16_t rsp = 0;
+			bool err = false;
+			if (opcode == FesGpOpcodeIdentity) {
+				if (index == 0) rsp = FesGpIdentityMagic0;
+				else if (index == 1) rsp = FesGpIdentityMagic1;
+				else if (index == 2) rsp = FesGpTransportMajor;
+				else if (index == 3) rsp = FesGpTransportMinor;
+				else if (index == 4) rsp = abi_tag;
+				else if (index == 5) rsp = 1;
+				else if (index == 6) rsp = 0;
+				else if (index == 7) rsp = static_cast<std::uint16_t>(caps);
+				else if (index >= 8 && index < 16) rsp = build_words[index - 8];
+			} else if (opcode == FesSimpleComputerOpcodeMediaStreamInfo) {
+				const std::uint16_t vals[5] = {
+					FesSimpleComputerMediaStreamMinBytes, 0,
+					32768u, 0,
+					FesSimpleComputerMediaStreamChunkMaxBytes};
+				rsp = index < 5 ? vals[index] : 0;
+			} else if (opcode == FesGpOpcodeGameplay ||
+				opcode == FesSimpleComputerOpcodeKeyboard ||
+				opcode == FesSimpleComputerOpcodeMenuControl) {
+				rsp = 0;
+			} else if (opcode == FesSimpleComputerOpcodeMenuInfo &&
+				index == FesSimpleComputerMenuInfoStateIndex) {
+				rsp = FesSimpleComputerMenuStateQuiesced;
+			} else {
+				err = true;
+				rsp = FesComputerErrorInvalidOpcode;
+			}
+			*val = FesGpSignature | (ack ? FesGpAckMask : 0u) | (err ? FesGpErrorMask : 0u) | rsp;
+			return {};
+		}
+		mister::Error Write32(std::uint32_t addr, std::uint32_t val) override
+		{
+			if (addr != kSpiGpoAddress) return {mister::ErrorCode::io_failed, "bad write", "test"};
+			gpo = val;
+			ack = (val & FesGpRequestMask) != 0;
+			return {};
+		}
+	};
+
+	Fixture base;
+	De25VideoBringup video;
+	NativeHardware hw(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {30000, 10000, 10000}, nullptr, {"/tmp"},
+		SplashIdle(), nullptr, nullptr, nullptr, NativePlatform::de25_nano);
+	StreamMmio mmio;
+	FesGp tp(mmio, base.clock);
+	FesGpCoreDriver sms_driver(tp);
+	CoreDescriptor sms_desc;
+	sms_desc.format = 2;
+	sms_desc.core.id = "fes.sms";
+	sms_desc.core.system = "sms";
+	sms_desc.abi = {FesSimpleComputerABIID, 1, 0};
+	sms_desc.build.id = "000000000000000000000000c003000e";
+	sms_desc.interfaces = {
+		{FesSimpleComputerInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+		{FesSimpleComputerInterfaceKeyboardID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0, true},
+		{FesSimpleComputerInterfaceMemoryHpsDdrID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoFixed720p60ID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoSessionDisplayID, 1, 0, true},
+	};
+	CoreDriverContext ctx{&sms_desc, sms_desc.core.id, 1, {}};
+	sms_driver.BeginSession();
+	const auto id_res = sms_driver.Identify(ctx, 1000);
+	if (!id_res.error.ok()) {
+		std::fprintf(stderr, "sms_driver.Identify failed: %s\n", id_res.error.message.c_str());
+	}
+	assert(id_res.error.ok());
+	assert(sms_driver.Start(ctx, 1000).error.ok());
+	hw.SetPrShellDriver(&sms_driver);
+	assert(hw.AttachPersistentShellDriver(&sms_driver, sms_desc, 14).ok());
+	const auto hw_caps = hw.capabilities();
+	assert(hw_caps.media_stream.interface.id == FesSimpleComputerInterfaceMediaBlobStreamID);
+	assert(hw_caps.media_stream.interface.major == FesSimpleComputerInterfaceMediaBlobStreamMajor);
+	assert(hw_caps.media_stream.interface.minor == FesSimpleComputerInterfaceMediaBlobStreamMinor);
+	assert(hw_caps.media_stream.min_bytes == FesSimpleComputerMediaStreamMinBytes);
+	assert(hw_caps.media_stream.max_bytes == 32768u);
+	assert(hw_caps.media_stream.chunk_bytes == FesSimpleComputerMediaStreamChunkMaxBytes);
+	assert(hw.DetachPersistentShellDriver(1000).ok());
+	assert(hw.capabilities().media_stream.interface.id.empty());
+}
+
 void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 {
 	using namespace mister::native;
@@ -8357,6 +8569,7 @@ int main(int argc,char** argv)
 	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
 	TestPc386CdLaunchAndLiveSwap();
+	TestPc386MidiLaunch();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
 	TestPc386DiskFaultSaveRealignsMailbox();
@@ -8387,6 +8600,7 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestPersistentShellReportsMediaStreamCapability();
 	TestPersistentShellCaptureSessionDisplayAndCapabilities();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();

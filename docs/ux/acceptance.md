@@ -1,7 +1,7 @@
 # UX acceptance journeys
 
 Expected behavior for native Home, Library and ZX81 Workshop. Assignments and
-results belong in [#770](https://github.com/DeanoC/fes/issues/770) and its linked
+results belong in archive DeanoC/fes#770 and its linked
 implementation issues/PRs. The first three slices have native checks and kit
 evidence. The remaining cases below must be qualified on their actual combined
 result. Browser concept QA is illustration evidence only.
@@ -21,12 +21,12 @@ at this baseline. The kit runs below identify different, explicit artifacts.
 
 | Area | Existing evidence | Still to establish |
 | --- | --- | --- |
-| Home entry and play/return | [#776 kit run](https://github.com/DeanoC/fes/pull/776#issuecomment-6234640302) | Default entry with older/missing configuration (#728); controlled Checking and Needs a choice; the Ready Details direction/Confirm route. |
-| Gameplay exit | [#787 kit run](https://github.com/DeanoC/fes/pull/787#issuecomment-6236689248) | Regression check on the combined result. The Guide-less hold is an accepted exception, not an unimplemented one-press route. |
-| Persistent UI state | [#786 persistence run](https://github.com/DeanoC/fes/pull/786#issuecomment-6239802675) | Preserve its behavior through the new navigation/content work; do not open a duplicate persistence implementation. |
-| Library and Details | [#790 kit run](https://github.com/DeanoC/fes/pull/790#issuecomment-6237617795), [#796 in the slice handoff](https://github.com/DeanoC/fes/issues/770#issuecomment-6243878257) | Shared grid/list/header styling, selected-text contrast, full-word prompts and kit Library stop/lease behavior (#805). |
-| Workshop | [#799 kit run](https://github.com/DeanoC/fes/pull/799#issuecomment-6243785291) | Paired-kit save/read-back, Restart needed, BASIC continuity and two-client conflict. Live opening/focus/return alone do not pass these. |
-| Responsiveness | [#830 comparative kit run](https://github.com/DeanoC/fes/pull/830#issuecomment-6246976562) and [#811](https://github.com/DeanoC/fes/issues/811) | Cold and warm traces for the assembled UX, with watchdog cases #761/#784/#803 assessed on their actual room paths. |
+| Home entry and play/return | #776 kit run (archive DeanoC/fes#776) | Default entry with older/missing configuration (#728); controlled Checking and Needs a choice; the Ready Details direction/Confirm route. |
+| Gameplay exit | #787 kit run (archive DeanoC/fes#787) | Regression check on the combined result. The Guide-less hold is an accepted exception, not an unimplemented one-press route. |
+| Persistent UI state | #786 persistence run (archive DeanoC/fes#786) | Preserve its behavior through the new navigation/content work; do not open a duplicate persistence implementation. |
+| Library and Details | #790 kit run (archive DeanoC/fes#790), #796 in the slice handoff (archive DeanoC/fes#770) | Shared grid/list/header styling, selected-text contrast, full-word prompts and kit Library stop/lease behavior (#805). |
+| Workshop | #799 kit run (archive DeanoC/fes#799) | Paired-kit save/read-back, Restart needed, BASIC continuity and two-client conflict. Live opening/focus/return alone do not pass these. |
+| Responsiveness | #830 comparative kit run (archive DeanoC/fes#830) and archive DeanoC/fes#811 | Cold and warm traces for the assembled UX, with watchdog cases #761/#784/#803 assessed on their actual room paths. |
 
 Earlier journey-level passes remain evidence for the tested scenario. They do
 not hide a newly identified counterexample: in particular H5's general sparse-pad
@@ -57,8 +57,8 @@ capabilities for tenfoot installed cores and the older grid's cached SMS rows.
 Do not inherit another launcher's offline claim. Cached listings or installed
 packages alone do not establish Ready.
 
-Assess the relevant parts of [#728: native-only kit UI](https://github.com/DeanoC/fes/issues/728)
-and [#764: readiness and Confirm](https://github.com/DeanoC/fes/issues/764) against
+Assess the relevant parts of #728: native-only kit UI (archive DeanoC/fes#728)
+and #764: readiness and Confirm (archive DeanoC/fes#764) against
 the first slice. Link any blocking sub-result and its evidence; neither whole
 issue must automatically close before unrelated Home work proceeds.
 
@@ -104,7 +104,7 @@ claims require a supported operation and evidence.
 ## Responsiveness and combined-build checks
 
 Use the existing [frame trace](../../sources/FogCast/docs/frame-trace.md) and
-[#811](https://github.com/DeanoC/fes/issues/811). Record cold first entry and
+archive DeanoC/fes#811. Record cold first entry and
 warm repeated navigation separately for Home shelf/routes, Library grid/list,
 Details and Workshop. Include the trace's per-stage and input-to-picture
 p50/p95, sample counts, exact artifacts and any omitted cases. Distinguish

@@ -458,7 +458,7 @@ jobs:
           go-version-file: sources/FogCast/go.mod
           cache-dependency-path: |
             sources/FogCast/go.sum
-            platform/embedded/tamago/go.sum
+            platform/embedded/fesos/go.sum
       - name: Use official Ubuntu HTTPS mirrors
         run: |
           if [ -f /etc/apt/apt-mirrors.txt ]; then
@@ -483,7 +483,7 @@ jobs:
           path: |
             out/embedded-base-tools/tamago/usr
             out/embedded-base-tools/tamago/toolchain-sha256
-          key: fes-tamago-compiler-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml') }}
+          key: fes-tamago-compiler-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}
       - name: Install pinned TamaGo compiler
         run: bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"
       - name: Cache TamaGo Go modules and build cache
@@ -492,14 +492,14 @@ jobs:
           path: |
             out/embedded-base-tools/tamago/mod
             out/embedded-base-tools/tamago/cache
-          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml', 'platform/embedded/tamago/go.sum') }}
+          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml', 'platform/embedded/fesos/go.sum') }}
           restore-keys: |
-            fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml') }}-
+            fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}-
       - name: Prepare TamaGo module cache and embedded FogCast host
         run: |
           mkdir -p out/embedded-base-tools/tamago/mod out/embedded-base-tools/tamago/cache
           (
-            cd platform/embedded/tamago
+            cd platform/embedded/fesos
             GOTOOLCHAIN=local GOENV=off GOWORK=off \
               GOMODCACHE="$PWD/../../../out/embedded-base-tools/tamago/mod" \
               "$PWD/../../../out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go" mod download

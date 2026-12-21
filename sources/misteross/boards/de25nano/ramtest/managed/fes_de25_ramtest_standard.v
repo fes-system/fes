@@ -4,6 +4,10 @@
 // The tester has no HPS DDR master and never claims either LPDDR bank.
 // fes_de25_ramtest_sdram.vh gives the model's SDRAM rate, CAS latency, read
 // capture and power-up wait; the machine clock runs at that rate.
+// A sweep model (FES_RAMTEST_SDRAM_SWEEP) measures the read window first:
+// fes_de25_ramtest_sweep moves the capture clock through the machine PLL's
+// reconfiguration bus, finds the window, leaves the clock in its middle and
+// only then lets the scan start; the screen shows the eye.
 `include "fes_de25_ramtest_sdram.vh"
 module fes_de25_ramtest_standard #(
     parameter [127:0] BUILD_ID = 128'd0,
@@ -14,7 +18,9 @@ module fes_de25_ramtest_standard #(
     parameter integer SDRAM_POWERUP_CYCLES = `FES_RAMTEST_SDRAM_POWERUP_CYCLES,
     // The screen's rate and CAS latency, 14 characters.
     parameter [8*14-1:0] SDRAM_LABEL = `FES_RAMTEST_SDRAM_LABEL,
-    parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000
+    parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000,
+    // Whole scans in one run: enough that the screen shows RUNNING for a while.
+    parameter integer SDRAM_SCANS = 4
 ) (
     // Board-owned releases are qualified independently in their clock domains.
     input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n, scanout_reset_n,
@@ -54,6 +60,14 @@ module fes_de25_ramtest_standard #(
     output wire [15:0] dram_dq_o,
     output wire dram_dq_oe,
     input wire dram_cap_clk,
+`ifdef FES_RAMTEST_SDRAM_SWEEP
+    // The machine PLL's HVIO reconfiguration bus, on the machine clock, and its lock.
+    output wire [8:0] pll_avl_address,
+    output wire pll_avl_read, pll_avl_write,
+    output wire [7:0] pll_avl_writedata,
+    input wire [7:0] pll_avl_readdata,
+    input wire pll_locked,
+`endif
     output wire ui_active, display_faulted, display_quiesced
 );
     wire [31:0] gpo, gpi, machine_gpo, machine_gpi;
@@ -140,8 +154,20 @@ module fes_de25_ramtest_standard #(
     wire [31:0] mailbox_gpo;
     wire hold_requested, scan_drained;
     wire [4:0] scan_flags;
-    wire [178:0] scan_detail;
+    wire [182:0] scan_detail;
     wire scan_detail_toggle, scan_detail_ack;
+    wire scan_calibrated, scan_only_drained;
+    // The scan sees the controller's responses only once it owns the controller:
+    // it scores any response it did not ask for as a protocol fault.
+    wire scan_owns;
+    // The scan's port to the controller, and the controller's own.
+    wire [31:0] scan_address;
+    wire [4:0] scan_burstcount;
+    wire scan_read, scan_write;
+    wire [15:0] scan_writedata;
+    wire [1:0] scan_byteenable;
+    wire [7:0] cap_phase;
+    wire [3:0] cap_clock;
     // A quiet 800 Hz fault cue accompanies the visible FAIL indicator.
     reg [15:0] tone_phase = 0;
     always @(posedge machine_clk) tone_phase <= tone_phase + 1'b1;
@@ -172,28 +198,106 @@ module fes_de25_ramtest_standard #(
         .storage_index(), .storage_argument(), .storage_response_valid(1'b0),
         .storage_response_error(1'b0), .storage_response_data(16'd0), .execution_accepted()
     );
-    fes_de25_managed_ram_scan #(.TEST_BYTES(SDRAM_TEST_BYTES)) scanner (
+    fes_de25_managed_ram_scan #(.TEST_BYTES(SDRAM_TEST_BYTES), .SCANS(SDRAM_SCANS)) scanner (
         .clk(machine_clk), .reset_n(machine_reset_n),
         .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
-        .calibrated(sdram_initialized), .drained(scan_drained), .result(), .result_flags(scan_flags),
+        .calibrated(scan_calibrated), .drained(scan_only_drained), .result(), .result_flags(scan_flags),
         .detail_payload(scan_detail), .detail_toggle(scan_detail_toggle), .detail_ack(scan_detail_ack),
-        .address(sdram_address), .burstcount(sdram_burstcount), .read(sdram_read),
-        .write(sdram_write), .writedata(sdram_writedata), .byteenable(sdram_byteenable),
-        .waitrequest(sdram_waitrequest), .readdatavalid(sdram_readdatavalid),
-        .writeresponsevalid(sdram_writeresponsevalid), .readdata(sdram_readdata),
+        .address(scan_address), .burstcount(scan_burstcount), .read(scan_read),
+        .write(scan_write), .writedata(scan_writedata), .byteenable(scan_byteenable),
+        .waitrequest(sdram_waitrequest), .readdatavalid(sdram_readdatavalid && scan_owns),
+        .writeresponsevalid(sdram_writeresponsevalid && scan_owns), .readdata(sdram_readdata),
         .response(sdram_response)
     );
-    fes_de25_ramtest_video #(.LABEL(SDRAM_LABEL)) status_video (
+`ifdef FES_RAMTEST_SDRAM_SWEEP
+    localparam integer SWEEP_CELLS = (`FES_RAMTEST_SWEEP_CLOCK_MAX - `FES_RAMTEST_SWEEP_CLOCK_MIN + 1) *
+                                     `FES_RAMTEST_SWEEP_PHASE_STEPS;
+    wire sweep_done, sweep_found, sweep_quiet, pll_ready, step_req, step_ack, home_req, home_ack;
+    wire [2*SWEEP_CELLS-1:0] sweep_eye;
+    wire [19:0] window_start_ps, window_width_ps, sample_ps;
+    wire [31:0] sweep_address;
+    wire [4:0] sweep_burstcount;
+    wire sweep_read, sweep_write;
+    wire [15:0] sweep_writedata;
+    wire [1:0] sweep_byteenable;
+    // The capture clock is output 2 of the machine PLL, its C counter 2, which
+    // the stepper moves live by whole VCO periods on the capture clock.
+    fes_de25_capture_step #(.COUNTER_INDEX(2), .PHASES(`FES_RAMTEST_SWEEP_PHASE_STEPS)) capture_phase (
+        .cap_clk(dram_cap_clk), .pll_locked(pll_locked), .clk(machine_clk),
+        .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
+        .ready(pll_ready),
+        .core_avl_address(pll_avl_address), .core_avl_read(pll_avl_read),
+        .core_avl_write(pll_avl_write), .core_avl_writedata(pll_avl_writedata),
+        .core_avl_readdata(pll_avl_readdata)
+    );
+    fes_de25_ramtest_sweep #(.CLK_PS(SDRAM_CLK_PS), .CAS(SDRAM_CAS),
+        .PHASE_STEPS(`FES_RAMTEST_SWEEP_PHASE_STEPS), .CLOCK_MIN(`FES_RAMTEST_SWEEP_CLOCK_MIN),
+        .CLOCK_MAX(`FES_RAMTEST_SWEEP_CLOCK_MAX)) sweep (
+        .clk(machine_clk), .reset_n(machine_reset_n), .calibrated(sdram_initialized),
+        .run_permitted(!exec_reset && !core_reset_hold), .hold_requested(hold_requested),
+        .done(sweep_done), .found(sweep_found), .quiet(sweep_quiet),
+        .cap_phase(cap_phase), .cap_clock(cap_clock), .pll_ready(pll_ready),
+        .step_req(step_req), .home_req(home_req), .step_ack(step_ack), .home_ack(home_ack),
+        .eye(sweep_eye), .window_start_ps(window_start_ps), .window_width_ps(window_width_ps),
+        .sample_ps(sample_ps), .address(sweep_address), .burstcount(sweep_burstcount),
+        .read(sweep_read), .write(sweep_write), .writedata(sweep_writedata),
+        .byteenable(sweep_byteenable), .waitrequest(sdram_waitrequest),
+        .readdatavalid(sdram_readdatavalid), .writeresponsevalid(sdram_writeresponsevalid),
+        .readdata(sdram_readdata)
+    );
+    // The sweep owns the controller until it is done; the scan starts after.
+    assign scan_owns = sweep_done;
+    assign scan_calibrated = sdram_initialized && sweep_done;
+    assign scan_drained = scan_only_drained && sweep_quiet;
+    assign sdram_address = sweep_done ? scan_address : sweep_address;
+    assign sdram_burstcount = sweep_done ? scan_burstcount : sweep_burstcount;
+    assign sdram_read = sweep_done ? scan_read : sweep_read;
+    assign sdram_write = sweep_done ? scan_write : sweep_write;
+    assign sdram_writedata = sweep_done ? scan_writedata : sweep_writedata;
+    assign sdram_byteenable = sweep_done ? scan_byteenable : sweep_byteenable;
+    // The result the screen shows below the scan's: held from done until reset.
+    (* preserve, dont_merge *) reg [2*SWEEP_CELLS+60:0] sweep_result = 0;
+    (* preserve, dont_merge *) reg sweep_result_valid = 1'b0;
+    always @(posedge machine_clk) begin
+        sweep_result <= {sweep_found, sweep_eye, window_start_ps, window_width_ps, sample_ps};
+        sweep_result_valid <= sweep_done;
+    end
+`else
+    assign scan_owns = 1'b1;
+    assign scan_calibrated = sdram_initialized;
+    assign scan_drained = scan_only_drained;
+    assign {sdram_address, sdram_burstcount, sdram_read, sdram_write, sdram_writedata, sdram_byteenable} =
+        {scan_address, scan_burstcount, scan_read, scan_write, scan_writedata, scan_byteenable};
+    assign cap_phase = 8'd0;
+    assign cap_clock = 4'd0;
+`endif
+    fes_de25_ramtest_video #(.LABEL(SDRAM_LABEL), .SCANS(SDRAM_SCANS)
+`ifdef FES_RAMTEST_SDRAM_SWEEP
+        , .SWEEP_CELLS(SWEEP_CELLS), .SWEEP_ROW_CELLS(`FES_RAMTEST_SWEEP_PHASE_STEPS),
+        .SWEEP_CLOCK_MIN(`FES_RAMTEST_SWEEP_CLOCK_MIN)
+`endif
+    ) status_video (
         .pixel_clk(pixel_clk), .result_flags(scan_flags), .detail_payload(scan_detail),
         .detail_toggle(scan_detail_toggle), .detail_ack(scan_detail_ack),
+`ifdef FES_RAMTEST_SDRAM_SWEEP
+        .sweep_valid(sweep_result_valid), .sweep_result(sweep_result),
+`else
+        .sweep_valid(1'b0), .sweep_result(0),
+`endif
         .sync_en(1'b1), .sync_vs_fall(sync_vs_fall), .video(machine_video)
     );
     // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the
     // machine clock at the model's rate, capturing reads on dram_cap_clk.
     fes_sdram_de25_avalon #(.CLK_PS(SDRAM_CLK_PS), .CAS(SDRAM_CAS),
         .READ_SAMPLE_PS(SDRAM_READ_SAMPLE_PS), .CAPTURE_PS(SDRAM_CAPTURE_PS),
-        .POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)) sdram (
+        .POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)
+`ifdef FES_RAMTEST_SDRAM_SWEEP
+        , .SWEEP(1), .PHASE_STEPS(`FES_RAMTEST_SWEEP_PHASE_STEPS),
+        .CLOCK_MIN(`FES_RAMTEST_SWEEP_CLOCK_MIN), .CLOCK_MAX(`FES_RAMTEST_SWEEP_CLOCK_MAX)
+`endif
+        ) sdram (
         .clk(machine_clk), .cap_clk(dram_cap_clk), .reset_n(machine_reset_n),
+        .cap_phase(cap_phase), .cap_clock(cap_clock),
         .address(sdram_address), .burstcount(sdram_burstcount), .read(sdram_read), .write(sdram_write),
         .writedata(sdram_writedata), .byteenable(sdram_byteenable),
         .waitrequest(sdram_waitrequest), .readdata(sdram_readdata),

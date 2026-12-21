@@ -31,7 +31,7 @@ Merge only when all of these hold:
 - CI is green: `gh pr checks N --json name,bucket --jq 'if length==0 then error("no checks") else map(select(.bucket!="pass" and .bucket!="skipping")) | length end'` exits 0 and prints `0`. Any error, no checks, or a non-zero count means not green.
 - 0 unresolved review threads.
 - A clean SuperGrok or Codex review on the exact head (okay / no major issues, or only nitpicky P3 findings). One exception: a clean review carries over to a new head that only adds a merge from the base branch, when the PR's own diff against its base is unchanged and CI is green on the new head.
-- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling, tests only). Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL; a flaky result is investigated and rerun, not waived. pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 hardware changes, Linux and TamaGo, use any DE25 kit and require PASS on the exact head with that kit's restore diff verified. A pass on a diagnostic build does not count. A DE10 pass does not satisfy DE25, or the reverse.
+- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling, tests only). Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL; a flaky result is investigated and rerun, not waived. pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 hardware changes, Linux and FesOS, use any DE25 kit and require PASS on the exact head with that kit's restore diff verified. A pass on a diagnostic build does not count. A DE10 pass does not satisfy DE25, or the reverse.
 - The base branch is live, and no open PR uses this head branch as its base.
 - Stacks merge top-down. After each merge, the next PR's tree must equal the reviewed tree, or it needs a fresh review.
 
@@ -58,7 +58,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 
 ### HIL
 - Run pre-merge HIL in parallel with review. Use any free kit of the required type.
-- DE25 paths (Linux board, package, runtime, image, and bare-metal TamaGo) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to J8G: both DE25 kits share one capture switch normally routed to J8G, while CBL's HDMI capture is unusable (USB fault) so non-video jobs prefer CBL. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
+- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to J8G: both DE25 kits share one capture switch normally routed to J8G, while CBL's HDMI capture is unusable (USB fault) so non-video jobs prefer CBL. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
 - Stop after 2 FAILs on the same head and fix instead.
 - Report HIL as started only once the kit is claimed in its status file (see Shared kits below) and the test bundle, image or core under test is loaded on it. A core-only run does not need a bundle install or reflash.
 - For a DE10 kit, restore exactly the baseline bundle and image named in its status file. For a DE25 kit, follow that kit's serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
@@ -66,7 +66,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 ### Kit HIL baseline tracking
 - The kit HIL baseline (shared host plus kit agent and software, recorded in `current.json` in Powerboat's hil-queue) tracks main. Do not pin it to an old host.
 - DE25 kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. Each kit has its own ledger, locks and restore baseline. J8G's promotion runner builds exact-main MENU and ZX81 with Quartus Pro 26.3, requires both exact-main smokes and verified restore, and updates J8G's record. The DE25 timer remains enabled only after a clean promotion. Recover a kit on its own serial-by-id console, as `docs/de25-kit-hil.md` describes.
-- Powerboat's `lander-baseline-promote.timer` checks every 15 minutes; `lander-baseline-nightly.timer` is the 02:30 Europe/Sofia backstop. Both start `lander-baseline-promote.service`, which runs `baseline-auto.py`. The [tracked poller and its adoption procedure](docs/kit-sharing.md#baseline-promoter-source-and-adoption) compare the complete range from the published baseline commit to `origin/main`, passing that baseline as `--since` to `post-merge-promote.sh`. Merging the tracked source does not install it; verify adoption on Powerboat before relying on this behavior. Let this automation handle main updates; do not run a manual promote after each qualifying merge. The promotion lock is non-blocking: if another run holds it, the timer records `AUTO_WAIT` and leaves the candidate for a later pass. A direct run without `--since` checks only the tip commit, so it does not catch up multiple unchecked commits.
+- Powerboat's `lander-baseline-promote.timer` checks every 15 minutes; `lander-baseline-nightly.timer` is the 02:30 Europe/Sofia backstop. Both start `lander-baseline-promote.service`, which runs `baseline-auto.py`. The [tracked poller and its adoption procedure](docs/kit-sharing.md#baseline-promoter-source-and-adoption) compare the complete range from the published baseline commit to `origin/main`, passing that baseline as `--since` to `post-merge-promote.sh`. Merging the tracked source does not install it; verify adoption on Powerboat before relying on this behavior. Let this automation handle main updates; do not run a manual promote after each qualifying merge. The promotion lock is non-blocking: if another run holds it, the timer records `AUTO_WAIT` and leaves the candidate for a later pass. A direct run without `--since` checks only the tip commit, so it does not catch up multiple unchecked commits. Kit add, flash, re-image, image update, promote and rollback steps are in [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 - Baseline promotion considers every non-documentation, non-test file under `sources/FogCast/`, `sources/libmister-runtime/`, `sources/mister-packages/`, `platform/` and `image/`, plus `Makefile`, `scripts/build.py`, `scripts/kit_software.py` and `scripts/environment.py`. ABI or capability changes, and any `abi_path` edit, select hil-queue `core+sw`; that classification does not decide whether to promote the baseline.
 - `promote-baseline.sh` builds from fetched main only. It smokes available kits and logs busy kits as `BUSY`; if neither kit is free, maintenance waits for Kit B's lock until it is `FREE`, then continues. It publishes `current.json` only after smoke and activation succeed and keeps the previous baseline. A failed candidate is latched and reported rather than retried automatically.
 - `rollback-baseline.sh` restores the previous host, databases and software. Automatic rollback uses it.
@@ -105,7 +105,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 
 ## Shared kits and Powerboat (READ FIRST)
 
-Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it; every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md).
+Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it; every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Provisioning, flashing, re-imaging and baseline update: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 
 ## Start every task here
 
@@ -150,8 +150,8 @@ never infer persistence from a display name, package path or raw RBF.
   old path, its tests, build targets and docs in the same or the next PR. Don't
   add compatibility shims, fallbacks or "kept for older kits" branches: both kits
   are test kits and an SD reburn is pre-approved. Removal needs no special
-  justification. Keeping legacy code does. [#871](https://github.com/DeanoC/fes/issues/871)
-  tracks the current list. `make deadcode` fails CI on unused Go functions,
+  justification. Keeping legacy code does. The current list is tracked as
+  archive DeanoC/fes#871. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.
 
 
@@ -169,7 +169,7 @@ Pre-release PRs validate only the changed artifact's affected software/hardware 
 
 ## Operational runbooks
 
-See [docs/ops/README.md](docs/ops/README.md) for the full extracted runbooks referenced above.
+See [docs/ops/README.md](docs/ops/README.md) for the full extracted runbooks referenced above. Kit provisioning, flashing, re-imaging and updating: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 
 ## Finish with a handoff
 

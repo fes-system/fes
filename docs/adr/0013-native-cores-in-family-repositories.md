@@ -1,6 +1,6 @@
 # 0013. Native Cores Move to Per-Family Repositories Pinned Like Ports
 
-- **Status:** Accepted
+- **Status:** Accepted; decision 2 (pins in fes) amended by [ADR 0015](0015-fes-is-a-leaf-distribution-repository.md)
 - **Date:** 2026-12-18
 - **Links:** [ADR 0006](0006-platform-monorepo-and-satellite-repositories.md), [ADR 0008](0008-core-type-abi-lock.md), [ADR 0011](0011-mister-ports-as-forks.md), plan doc "Plan: move native cores out of the fes repo" (2026-12-18), Phase 0 PRs #542 and #543
 

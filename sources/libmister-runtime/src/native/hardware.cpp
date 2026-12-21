@@ -8,11 +8,13 @@
 
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
+#include "native/mpu401_tsf.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
 #include "native/ata_disk.hpp"
@@ -22,6 +24,7 @@
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/pcxt_machine.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -43,6 +46,11 @@
 
 #include <algorithm>
 #include <cstring>
+#if defined(__linux__)
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include "native/linux/de25_dma.h"
+#endif
 #include <array>
 #include <atomic>
 #include <cctype>
@@ -144,6 +152,11 @@ bool HasMenuBlitter(const CoreDescriptor& descriptor) {
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return true;
  return false;
 }
+bool HasMenuAudio(const CoreDescriptor& descriptor) {
+ for(const auto& interface:descriptor.interfaces)
+  if(interface.id==generated::FesApplicationInterfaceAudioPcmS16Stereo48kID)return true;
+ return false;
+}
 std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
  for(const auto& interface:descriptor.interfaces)
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return std::uint16_t(interface.minor);
@@ -203,7 +216,8 @@ Error CheckMenu(const CoreDescriptor& descriptor, NativePlatform platform) {
   return error.ok()?CheckCoreCompatibility(descriptor,platform):error;
  }
  if(descriptor.format!=2||descriptor.core.id!="fes.menu"||!descriptor.core.system.empty()||
-  descriptor.abi.id!=generated::FesApplicationABIID||descriptor.interfaces.size()!=(HasMenuBlitter(descriptor)?4u:3u)||!HasMenu(descriptor))
+  descriptor.abi.id!=generated::FesApplicationABIID||
+  descriptor.interfaces.size()!=(3u+(HasMenuBlitter(descriptor)?1u:0u)+(HasMenuAudio(descriptor)?1u:0u))||!HasMenu(descriptor))
   return {ErrorCode::invalid_package,"idle menu requires the described fes.menu video/DDR/menu package","admission"};
  return CheckCoreCompatibility(descriptor,platform);
 }
@@ -401,6 +415,8 @@ public:
 	std::vector<InitialComputerMedia> launch_floppies_;
 	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
 	std::string launch_cd_base_media_id_;
+	Pc386MidiConfig launch_midi_;
+	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -493,7 +509,7 @@ Error NativeHardware::Shutdown()
     const NativeResult released = fpga_.ReleaseConfiguration(Deadline(clock_, timeouts_.core_io_ms));
     log_.Write({"shutdown", "", "", "configuration_release", released.error});
     if (!released.error.ok()) return released.error;
-    ForgetActiveCore(); menu_status_ = {}; menu_directory_.clear(); menu_package_id_.clear();
+    ForgetActiveCore(); menu_status_ = {}; menu_audio_ = false; menu_directory_.clear(); menu_package_id_.clear();
     return {};
 }
 
@@ -921,6 +937,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
 			StopAtapiCdService();
+			StopMpu401Service();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
@@ -938,6 +955,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// With no driver left, the owner itself must prove the window drained.
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
+			StopMpu401Service();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -972,6 +990,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		driver = active_driver_->Quiesce(active_context_, deadline);
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -1424,11 +1443,20 @@ Capabilities NativeHardware::capabilities() const
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk, PC386 floppies, and bound library disk report as on the DE10.
-  if (ActiveFesGpDriver() != nullptr) {
+  if (const auto* driver = ActiveFesGpDriver()) {
+   MediaStreamInfo info;
    ReportAtaDisk(&result.media_units);
    ReportPc386Floppies(&result.media_units);
    ReportPc386Cd(&result.media_units);
    ReportDurableMedia(&result.media_units);
+   if (driver->StreamInfo(&info).ok()) {
+    result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
+    result.media_stream.min_bytes = info.minimum;
+    result.media_stream.max_bytes = info.maximum;
+    result.media_stream.chunk_bytes = info.chunk_bytes;
+   }
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
       fpga_.SupportsStaticComposition())
@@ -1440,7 +1468,11 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     result.media_stream.max_bytes = generated::FesSimpleComputerMediaStreamMaxBytes;
+     // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
+     // its FESNEO1 container.
+     const std::string& core = active_package_->info().descriptor.core.id;
+     result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
+      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1769,9 +1801,19 @@ bool NativeHardware::ActiveMisterShell() const
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
-	if (!cartridge.game_id.empty())
-		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
+		return LoadMisterPsx(path, size, cartridge);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	// A Neo Geo cartridge is bound to its library game only for its size:
+	// the core keeps no save.
+	if (!cartridge.game_id.empty()) {
+		if (!active_package_ || active_package_->info().descriptor.core.id != kMisterNeoGeoCoreId)
+			return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+		std::vector<std::uint8_t> container;
+		const Error error = MisterNeoGeoReadBound(path, size, cartridge.base_media_id, clock_, deadline, &container);
+		if (!error.ok()) return error;
+		return active_driver_->LoadMedia(container, deadline);
+	}
 	ComputerMediaSnapshot snapshot;
 	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
 		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
@@ -1943,6 +1985,39 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 		});
 	}, battery ? &record.bytes : nullptr, deadline);
 	if (error.ok() && file) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
+}
+
+// A bound PSX disc: the raw FESPSX1 stream and memory card 1 as the game's
+// persistent record, served by the MiSTer shell driver's disc worker.
+Error NativeHardware::LoadMisterPsx(const std::string& path, std::uint32_t size, const MediaDataQuery& binding)
+{
+	if (binding.game_id.empty())
+		return {ErrorCode::invalid_request, "PSX requires a bound library disc", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<RawCdFile> media;
+	auto error = RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, size,
+		binding.base_media_id, clock_, deadline, &bios, &media);
+	if (!error.ok()) return error;
+	if (!media || !media->tracks().front().data)
+		return {ErrorCode::invalid_request, "PSX requires a raw disc with a data track first", "request"};
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(binding.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (!error.ok()) return error;
+	if (record.revision == "absent") record.bytes = MisterPsxBlankMemcard();
+	if (record.bytes.size() != kPsxMemcardBytes)
+		return {ErrorCode::invalid_request, "PSX memory card record is not 128 KiB", "media_data"};
+	auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+	error = driver->LoadPsxDisc(bios, std::move(media), record.bytes, deadline);
+	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
 		cartridge_record_ = std::move(record);
 	}
@@ -2180,11 +2255,13 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 // memory (#1408). A guest reset never comes back here, so it keeps memory.
 Error NativeHardware::ClearPc386GuestMemory()
 {
-	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
+	constexpr std::uint64_t kMpuCtlOffset = generated::FesPc386Mpu401WindowOffset;
+	constexpr std::uint64_t kMpuCtlBytes = generated::FesPc386Mpu401ControlBytes;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct { std::uint64_t offset, bytes; } regions[] = {
-		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}};
+		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}, {kMpuCtlOffset, kMpuCtlBytes}};
 	Error error;
 	for (const auto& region : regions)
 		for (std::uint64_t at = 0; at < region.bytes && error.ok(); at += kGrant) {
@@ -2885,6 +2962,84 @@ void NativeHardware::StopAtapiCdService()
 	cd_base_media_id_.clear();
 }
 
+void NativeHardware::StopMpu401Service()
+{
+	if (mpu401_service_) {
+		mpu401_service_->Stop();
+		mpu401_service_.reset();
+	}
+}
+
+Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
+	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
+	std::unique_ptr<Mpu401Sink> prepared_sink)
+{
+	if (mpu401_service) {
+		mpu401_service->Stop();
+		mpu401_service.reset();
+	}
+	if (!disk_window) {
+		return {ErrorCode::unsupported_interface, "MPU-401 window is unavailable", "input"};
+	}
+	std::unique_ptr<Mpu401Sink> sink = std::move(prepared_sink);
+	if (midi.enabled && !sink) {
+		std::string sf_error;
+		if (!midi.soundfont_path.empty()) {
+			sink = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+			if (!sink) {
+				return {ErrorCode::invalid_request,
+					"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "input"};
+			}
+		} else {
+			const std::string discovered = TsfMpu401Sink::DiscoverDefaultSoundFont();
+			if (!discovered.empty()) {
+				sink = TsfMpu401Sink::LoadFromFile(discovered, &sf_error);
+				if (!sink) {
+					log.Write({"load_core", "pc386", "fes.pc386", "mpu401_soundfont",
+						{ErrorCode::invalid_request, "auto-discovered SoundFont failed: " + sf_error, "input"}});
+				}
+			}
+		}
+	}
+	std::unique_ptr<Mpu401Service> service(new Mpu401Service);
+	Error error = service->Start(disk_window, std::move(sink));
+	if (!error.ok()) {
+		return error;
+	}
+	mpu401_service = std::move(service);
+	return {};
+}
+
+Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	const bool declared = std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) {
+			return i.id == generated::FesComputerInterfacePc386MachineID && i.required && i.major == 1 && i.minor == 0;
+		});
+	if (!declared)
+		return {ErrorCode::unsupported_interface, "package declares no pc386 machine", "admission"};
+	std::unique_ptr<Mpu401Sink> prepared;
+	if (midi.enabled && !midi.soundfont_path.empty()) {
+		std::string sf_error;
+		prepared = TsfMpu401Sink::LoadFromFile(midi.soundfont_path, &sf_error);
+		if (!prepared) {
+			return {ErrorCode::invalid_request,
+				"load SoundFont: " + (sf_error.empty() ? midi.soundfont_path : sf_error), "admission"};
+		}
+	}
+	admitted->launch_midi_ = midi;
+	admitted->launch_midi_sink_ = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
+{
+	return StartMpu401WithSink(disk_window_, log_, mpu401_service_, midi, nullptr);
+}
+
 void NativeHardware::ForgetPc386Cd()
 {
 	StopAtapiCdService();
@@ -3383,7 +3538,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		return {stopped.ok() ? quiesced.error : WithPhase(stopped, "input"),
 			quiesced.mutation_attempted, quiesced.observed_core};
 	}
- menu_status_={};session_display_focused_=false;
+ menu_status_={};menu_audio_=false;session_display_focused_=false;
 	const Artifact* bitstream = &admitted->opened_.payload;
 	if (admitted->has_programmed_) bitstream = &admitted->programmed_;
 	else if (admitted->composition_) bitstream = &admitted->composition_->payload;
@@ -3542,6 +3697,13 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			identified.observed_core, "atapi_cd", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
+	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
+		error = StartMpu401WithSink(disk_window_, log_, mpu401_service_,
+			admitted->launch_midi_, std::move(admitted->launch_midi_sink_));
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "mpu401", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
 		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
@@ -3645,6 +3807,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
    menu_health_sequence_mismatch_=false;menu_health_settling_.clear();
    menu_status_.geometry=info.geometry;menu_status_.blitter=blitter;menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
    menu_status_.blitter_minor=blitter?MenuBlitterMinor(admitted->opened_.descriptor):0;
+   menu_audio_=HasMenuAudio(admitted->opened_.descriptor);
   } else if(session_display) {
    MenuDisplayInfo info;error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
    if(error.ok()&&(!info.configured||info.enabled!=dreamcast_window||info.quiesced==dreamcast_window||
@@ -3657,7 +3820,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
     error={ErrorCode::io_failed,dreamcast_window ? "Dreamcast CPU HDMI must scan the XRGB format" :
         "session display must blend premultiplied RGBA","menu"};
    if(!error.ok())return {error,true,identified.observed_core};
-   menu_status_={};menu_status_.session=true;menu_status_.core_generation=generation;
+   menu_status_={};menu_audio_=false;menu_status_.session=true;menu_status_.core_generation=generation;
    menu_status_.package_id=admitted->opened_.package_id;menu_status_.geometry=info.geometry;
    menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
    menu_status_.picture=info.picture;
@@ -3832,6 +3995,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
+		StopMpu401Service();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -3844,6 +4008,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 	{
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
+		StopMpu401Service();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}
@@ -3864,6 +4029,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
  ForgetPc386Cd();
  menu_unsafe_=false;session_display_focused_=false;
  if(menu_status_.session)menu_status_={};else menu_status_.available=false;
+ menu_audio_=false;
 	const VideoResult video = idle_video_.BringUp(idle_recipe_,
 		Deadline(clock_, timeouts_.video_ms));
 	if (!video.error.ok())
@@ -4184,6 +4350,116 @@ Error NativeHardware::ShareMenuWindow(int* fd)
  }
  return error;
 }
+Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
+{
+ if(!result) return {ErrorCode::invalid_request,"missing MENU frame output","capture"};
+ *result={};
+#if defined(__linux__)
+ if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
+  return {ErrorCode::unsupported_target,"DE25 MENU display unavailable","capture"};
+ if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
+  return {ErrorCode::busy,"DE25 MENU has no displayed frame","capture"};
+ if(menu_status_.displayed_sequence==0) {
+  // DE25 MENU activation submits and verifies two black bootstrap frames,
+  // which the board adapter hides from the logical sequence. Expose that
+  // validated initial black state so capture clients can observe the
+  // safe-black screen before the presenter submits its first frame.
+  MenuDisplayInfo info;
+  const Error observed=menu_display_->PollScanout(Deadline(clock_,timeouts_.core_io_ms),&info);
+  if(!observed.ok())return observed;
+  if(!info.configured||!info.enabled||info.pending||info.quiesced||info.faulted||
+     info.displayed_sequence!=0||info.underflows!=0||
+     info.pixel_format!=generated::FesApplicationMenuPixelFormat||
+     info.geometry.width!=menu_status_.geometry.width||
+     info.geometry.height!=menu_status_.geometry.height||
+     info.geometry.stride!=menu_status_.geometry.stride)
+   return {ErrorCode::busy,"DE25 MENU has no validated initial black frame","capture"};
+  result->source="menu";
+  result->capture_format="bgrx8888";
+  result->width=info.geometry.width;
+  result->height=info.geometry.height;
+  result->stride=info.geometry.width*3u;
+  result->sequence=0;
+  result->rgb24.assign(std::size_t(info.geometry.width)*std::size_t(info.geometry.height)*3u,'\0');
+  return {};
+ }
+ int fd=-1;
+ Error err=ShareMenuWindow(&fd);
+ if(!err.ok()) return err;
+ if(fd<0) return {ErrorCode::io_failed,"DE25 MENU descriptor missing","capture"};
+ struct FdGuard {
+  int fd;
+  ~FdGuard(){ if(fd>=0) close(fd); }
+ } guard{fd};
+
+ for(unsigned attempt=0;attempt<3;++attempt) {
+  fes_de25_dma_info info{};
+  if(ioctl(fd,FES_DE25_DMA_INFO,&info)<0)
+   return {ErrorCode::io_failed,"DE25 MENU info failed","capture"};
+  if(info.version!=FES_DE25_DMA_ABI_VERSION||info.state!=FES_DE25_DMA_EXPOSED||
+     info.displayed_sequence==0||info.displayed_slot>=info.slots||
+     info.width==0||info.width>1280||info.height==0||info.height>720||
+     info.stride<info.width*4u)
+   return {ErrorCode::busy,"DE25 MENU has no healthy displayed frame","capture"};
+  const std::uint64_t slot_offset=std::uint64_t(info.displayed_slot)*std::uint64_t(info.slot_bytes);
+  const std::uint64_t frame_span=std::uint64_t(info.height-1u)*std::uint64_t(info.stride)+
+                                 std::uint64_t(info.width)*4u;
+  if(info.slot_bytes<frame_span||slot_offset+frame_span>info.allocation_bytes)
+   return {ErrorCode::io_failed,"DE25 MENU slot geometry out of range","capture"};
+
+  fes_de25_dma_info before{};
+  before.version=info.version;
+  before.generation=info.generation;
+  if(ioctl(fd,FES_DE25_DMA_POLL,&before)<0)
+   return {ErrorCode::io_failed,"DE25 MENU poll before copy failed","capture"};
+  if(before.displayed_sequence!=info.displayed_sequence||
+     before.displayed_slot!=info.displayed_slot)
+   continue;
+
+  void* mapping=mmap(nullptr,info.allocation_bytes,PROT_READ,MAP_SHARED,fd,0);
+  if(mapping==MAP_FAILED)
+   return {ErrorCode::io_failed,"cannot map DE25 MENU for readback","capture"};
+  const auto* base=static_cast<const unsigned char*>(mapping)+slot_offset;
+  std::string rgb24(std::size_t(info.width)*std::size_t(info.height)*3u,'\0');
+  for(std::uint32_t y=0;y<info.height;++y) {
+   const unsigned char* src=base+std::size_t(y)*info.stride;
+   char* dst=&rgb24[std::size_t(y)*info.width*3u];
+   for(std::uint32_t x=0;x<info.width;++x) {
+    dst[0]=static_cast<char>(src[2]);
+    dst[1]=static_cast<char>(src[1]);
+    dst[2]=static_cast<char>(src[0]);
+    src+=4;
+    dst+=3;
+   }
+  }
+  const int unmapped=munmap(mapping,info.allocation_bytes);
+  if(unmapped!=0)
+   return {ErrorCode::io_failed,"could not unmap DE25 MENU","capture"};
+
+  fes_de25_dma_info after{};
+  after.version=info.version;
+  after.generation=info.generation;
+  if(ioctl(fd,FES_DE25_DMA_POLL,&after)<0)
+   return {ErrorCode::io_failed,"DE25 MENU poll after copy failed","capture"};
+  if(after.generation!=info.generation||
+     after.displayed_slot!=info.displayed_slot||
+     after.displayed_sequence!=info.displayed_sequence)
+   continue;
+
+  result->source="menu";
+  result->capture_format="bgrx8888";
+  result->width=info.width;
+  result->height=info.height;
+  result->stride=info.width*3u;
+  result->sequence=info.displayed_sequence;
+  result->rgb24=std::move(rgb24);
+  return {};
+ }
+ return {ErrorCode::busy,"displayed DE25 MENU frame changed during readback","capture"};
+#else
+ return {ErrorCode::unsupported_target,"DE25 MENU frame capture requires Linux","capture"};
+#endif
+}
 Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 {
  if(!slot||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
@@ -4215,6 +4491,13 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
  if(!menu_status_.session||!menu_display_)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
+{
+ if(!pcm48k_stereo||frames==0u)return {};
+ if(!menu_status_.available||menu_status_.session||menu_unsafe_||!menu_display_||!menu_audio_)
+  return {ErrorCode::unsupported_interface,"menu audio unavailable","menu"};
+ return menu_display_->PlayMenuAudio(pcm48k_stereo,frames,Deadline(clock_,timeouts_.core_io_ms));
 }
 Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
 {

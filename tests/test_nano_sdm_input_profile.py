@@ -22,7 +22,7 @@ class SourceOperationBudgetTests(unittest.TestCase):
         self.assertEqual(bound, 25000000)
         header = (FW/'input_transfer.h').read_text()
         self.assertEqual(int(re.search(r'#define NANO_SDM_TRANSFER_US UINT64_C\((\d+)\)', header)[1]), bound)
-        native = ROOT/'platform/embedded/tamago/nativefabric'
+        native = ROOT/'platform/embedded/fesos/nativefabric'
         code = (native/'program_service.go').read_text()
         seconds = int(re.search(r'const sourceOperationTimeout = (\d+) \* time.Second', code)[1])
         self.assertEqual(seconds*1000000, bound)

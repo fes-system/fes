@@ -948,30 +948,94 @@ partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
 `sg1000` emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`,
 `coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and
 `sms` emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`).
-Within that bundle, `spectrum` (`0xc0030006`, `fes.spectrum`) uses
-`fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under reset
-while loading) with a 128 KiB M20K dual-bank store for `fes.media.spectrum-tape`
-and `fes.media.spectrum-snapshot`, `c64` (`0xc0030007`, `fes.c64`) uses
-`fes.fabric.firmware-upload` `1.0` for an uploaded 36 KiB ROM with a
-174,848-byte M20K dual-bank D64 disk store for `fes.media.c64-disk`, `pcxt`
-(`0xc0030008`, `fes.pcxt-dos`) uploads 73,728 bytes of BIOS+font firmware via
-`fes.fabric.firmware-upload` `1.0` and claims the 256 MiB HPS DDR window
-(`pcxt_pr_window_memory`) for 1 MiB guest RAM/ROM and a writable 360 KiB floppy
-with 720p60 CGA/MDA/Hercules output via `pcxt_video_dynamic` and
-`pcxt_pr_video_dpram`, `atari_st` (`0xc0030009`, `fes.atari-st`) uses
-`fes.fabric.firmware-upload` `1.0` for an uploaded 192 KiB TOS/diagnostic ROM
-together with a 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr`) backing 512 KiB
-ST RAM, 192 KiB ROM, and an 820 KiB writable `.st` floppy store
-(`fes.media.atari-st-floppy`), `apple2` (`0xc003000a`, `fes.apple2`) uses
-`fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM with a
-143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`),
-`pc286` (`0xc003000b`, `fes.pc286`) uses a built-in 96 KiB M20K VGA+AT BIOS ROM
-with the 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`)
-and `fes.computer` `1.1` (`fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and
-`fes.keyboard.events`), and `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`),
-`coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM),
-and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`)
-run 100 MHz M20K-inferred machines with `fes.media.blob`/`fes.media.blob-stream`
-cartridge staging and deferred `ExecutionRelease`. See
+Within that bundle, all thirteen non-idle personas write raw frames to the HPS DDR
+window for CPU-HDMI scanout (`video_active = 1'b0`, manifest `capture` field;
+`fes.fabric.de25-scanout` `1.3` + `fes.video.session-display` `1.0`) while
+leaving the static `pr_base_b2` shell unchanged:
+
+- `486sx` (`0xc0030003`, `fes.pc386`, `capture: "pc386-native"`): suppresses
+  `pc386_presenter` and emits 3-slot raw frames via `pc386_vga_scanout` and
+  `fes_de25_hps_window` (`fes.capture.pc386-native`).
+- `pc286` (`0xc003000b`, `fes.pc286`, `capture: "de25-native"`): built-in
+  96 KiB M20K VGA+AT BIOS ROM, 256 MiB HPS DDR SMMU window
+  (`fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`), `fes.computer` `1.1`
+  (`fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`),
+  and `pc386_vga` `NATIVE_CAPTURE=1` raw capture (`pc386_presenter` dropped).
+- `zx81` (`0xc0030002`, `fes.zx81`, `capture: "de25-native"`):
+  `fes_zx81_min_core` + `fes_de25_raw_capture_dyn` (`FVI1`) +
+  `fes_de25_hps_window_capture`.
+- `spectrum` (`0xc0030006`, `fes.spectrum`, `capture: "de25-native"`):
+  `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB ROM (held under
+  reset while loading), 128 KiB M20K dual-bank store for
+  `fes.media.spectrum-tape` and `fes.media.spectrum-snapshot`, and
+  `fes_de25_raw_capture` (`FVI1`, `320x240`) + `fes_de25_hps_window_capture`
+  (with `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)` so the
+  mailbox exposes `fes.memory.hps-ddr` `0x1000`).
+- `c64` (`0xc0030007`, `fes.c64`, `capture: "de25-native"`):
+  `fes.fabric.firmware-upload` `1.0` for an uploaded 36 KiB ROM, 174,848-byte
+  M20K dual-bank D64 disk store for `fes.media.c64-disk`, and
+  `fes_de25_raw_capture` (`FVI1`, `384x272`) + `fes_de25_hps_window_capture`
+  (with `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)`).
+- `pcxt` (`0xc0030008`, `fes.pcxt-dos`, `capture: "de25-native"`):
+  `fes.fabric.firmware-upload` `1.0` for 73,728 bytes of BIOS+font firmware,
+  256 MiB HPS DDR window (`pcxt_pr_window_memory`) for 1 MiB guest RAM/ROM
+  and a writable 360 KiB floppy, `fes_de25_raw_capture_dyn` (`FVI1`) +
+  `fes_de25_hps_window_capture` sharing the PR `win_*` port via
+  `fes_pr_window_capture_arbiter` (reset from `reset_q` only), and
+  `.ENABLE_SESSION_DISPLAY(1)` + `.ENABLE_HPS_DDR_WINDOW(1)` (legacy
+  `pcxt_video_dynamic` and `pcxt_pr_video_dpram.v` are removed).
+- `atari_st` (`0xc0030009`, `fes.atari-st`, `capture: "de25-native"`):
+  `fes.fabric.firmware-upload` `1.0` for an uploaded 192 KiB TOS/diagnostic
+  ROM, 256 MiB HPS DDR SMMU window (`fes.memory.hps-ddr`) backing 512 KiB ST
+  RAM, 192 KiB ROM, and an 820 KiB writable `.st` floppy store
+  (`fes.media.atari-st-floppy`), and `st_native_low_video` +
+  `fes_st_med_high_capture` -> `fes_de25_raw_capture_dyn` (`FV56`) +
+  `fes_de25_hps_window_capture` sharing `win_*` via
+  `fes_pr_window_capture_arbiter` (legacy `st_video_adapter` removed).
+
+- `pong` (`0xc0030004`, `fes.pong`, `capture: "de25-native"`): single-clock
+  100 MHz `fes_gp` (`caps=0x000f`), `pong_game`, and `320x240` scanner feeding
+  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=1`) +
+  `fes_de25_hps_window_capture` (`persona_pong_b2.sdc`, `fes_video_720p.v`, and
+  `fes_gp_crossing.v` removed).
+- `riscv` (`0xc0030005`, `fes.riscv`, `capture: "de25-native"`): single-clock
+  100 MHz `fes_application_gp` (`.ENABLE_HPS_DDR(1)`, `.ENABLE_SESSION_DISPLAY(1)`,
+  `caps=0x0903`) and `160x120` framebuffer scanner feeding
+  `fes_de25_raw_capture` (`FVI1`, RGB332 `PALETTE_WORDS=64`) +
+  `fes_de25_hps_window_capture` (`persona_riscv_b2.sdc`, `fes_video_720p.v`, and
+  `fes_gp_crossing.v` removed).
+- `apple2` (`0xc003000a`, `fes.apple2`, `capture: "de25-native"`):
+  `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM,
+  143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`), and
+  single-clock 100 MHz `apple2_pr_raw_capture` (`560x192` NTSC) ->
+  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
+  `fes_de25_hps_window_capture` (`.ENABLE_SESSION_DISPLAY(1)` +
+  `.ENABLE_HPS_DDR_WINDOW(1)`, `caps=0x301f`; `persona_apple2_b2.sdc` and
+  `apple2_video.v` removed).
+- `sg1000` (`0xc003000c`, `fes.sg1000`, `capture: "de25-native"`):
+  `fes.application` `1.0` (`caps=0x0936`) with 16 KiB `fes.media.blob` cartridge
+  staging, deferred `ExecutionRelease`, and `256x192` TMS9918 `pix_step` packer
+  -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
+  `fes_de25_hps_window_capture` (`coleco_video_720p.v` and
+  `sg1000_application_gp.v` removed; `coleco_video_dpram.v` retained for VDP
+  line buffers).
+- `coleco` (`0xc003000d`, `fes.coleco`, `capture: "de25-native"`):
+  `fes.application` `1.0` (`caps=0x097e`) with built-in 8 KiB reset ROM, 32 KiB
+  `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
+  `ExecutionRelease`, and `256x192` TMS9918 `pix_step` packer ->
+  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
+  `fes_de25_hps_window_capture` (`coleco_video_720p.v` removed;
+  `coleco_video_dpram.v` retained for VDP line buffers).
+- `sms` (`0xc003000e`, `fes.sms`, `capture: "de25-native"`):
+  `fes.simple-computer` `1.0` (`caps=0x011f`) with 32 KiB
+  `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
+  `ExecutionRelease`, and `256x192` RGB222 `pix_step` packer ->
+  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=16`) +
+  `fes_de25_hps_window_capture` (`sms_video_720p.v` removed;
+  `coleco_video_dpram.v` retained for VDP line buffers).
+
+Only `idle` omits `capture` and continues to drive the static shell's 720p60
+fabric video mux pending Phase 3 removal of `fes_hdmi_pr_video_mux` and
+`pixel_clk`. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

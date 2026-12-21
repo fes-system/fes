@@ -121,7 +121,7 @@ func validateUnpublished(d corecatalog.OSImageDescriptor) error {
 }
 
 // checkDualBootFIT applies the kit's own upload check
-// (platform/embedded/tamago/storagepolicy.ValidateDualBootFIT, in a module
+// (platform/embedded/fesos/storagepolicy.ValidateDualBootFIT, in a module
 // this one cannot import) so the catalog never lists a FIT the kit refuses.
 func checkDualBootFIT(data []byte) error {
 	bad := func(format string, args ...any) error {

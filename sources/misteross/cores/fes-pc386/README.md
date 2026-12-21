@@ -23,6 +23,8 @@ Quartus 17.0.2.
 | [`rtl/pc386_ata.sv`](rtl/pc386_ata.sv) | ATA disk with a two-sector buffer on a 64-bit image port, the dirty map and the save fence |
 | [`rtl/pc386_gameport.sv`](rtl/pc386_gameport.sv) | IBM PC Gameport (`200h–207h`), two 2-axis sticks or 4-button pad driven by `fes.gamepad.ports` |
 | [`rtl/pc386_uart.sv`](rtl/pc386_uart.sv) | NS16550A COM1 UART (`3F8h–3FFh`, IRQ 4) with logic-only 16-byte FIFOs and loopback |
+| [`rtl/pc386_mpu401.sv`](rtl/pc386_mpu401.sv) | MPU-401 MIDI controller (UART mode, `330h–331h`, IRQ 2/9) with MLAB-backed 16-byte TX/RX FIFOs |
+| [`rtl/pc386_mpu401_bridge.sv`](rtl/pc386_mpu401_bridge.sv) | HPS DDR bridge for MPU-401 MIDI TX/RX byte rings and 48 kHz stereo PCM audio return (`0x02500000`, 2 M10Ks) |
 | [`rtl/pc386_rate.sv`](rtl/pc386_rate.sv) | Rational clock enable for every guest time base |
 | [`rtl/pc386_vga.sv`](rtl/pc386_vga.sv) | VGA registers, the port and MMIO FIFO, planar read and write logic, the write coalescer, the port 1 arbiter |
 | [`rtl/pc386_vga_scanout.sv`](rtl/pc386_vga_scanout.sv) | CRTC raster at the guest dot clock, line prefetch, attribute controller, DAC, capture writer |
@@ -238,7 +240,7 @@ outside the repository.
   order, writes posted, reads blocking. Above 16 MiB is a hole.
 - **DDR.** Ports 1 and 2 are `sim/pc386_ddr_model.h` ports on one 256 MiB
   window: reads answer 17-18 clocks after the command, 32-51 for 1.5% and
-  54-79 for 0.1% (Kit B, [#1076](https://github.com/DeanoC/fes/pull/1076)),
+  54-79 for 0.1% (Kit B, archive DeanoC/fes#1076),
   commands are refused at random and while 14 reads wait, all from a seeded
   generator so a replay sees the same timing. The screen text is read from
   VRAM in the window. With `--cpu rtl`, port 0 is the 128-bit `Port0`, with
@@ -533,7 +535,7 @@ the configuration bytes and checksum), and makes the record's round trip
 through the RTC. Last it sweeps holds across port 2's write bursts, the
 capture's: trials release the machine and hold it again a clock later each
 time until four holds have cut a burst, and port 2 must take write bursts
-again after each ([#1372](https://github.com/DeanoC/fes/issues/1372)). A held port is its
+again after each (archive DeanoC/fes#1372). A held port is its
 guard's, as on a kit: the rest of a cut burst goes with byte enables clear and
 read data is hidden (`hold()` in [`sim/pc386_ddr_model.h`](sim/pc386_ddr_model.h)).
 The storage suite replays every scenario of the 1.1 golden
@@ -547,7 +549,7 @@ has this slice's seal and its Kit B run with a remote keyboard and mouse.
 package with Quartus 17.0.2 from the definitions in
 [`scripts/pc386_quartus.py`](../../scripts/pc386_quartus.py), labelled as a Quartus build
 ([Quartus-built cores](../../../../docs/design/quartus-cores.md)). nextpnr
-builds of pc386 are parked with [#1235](https://github.com/DeanoC/fes/issues/1235).
+builds of pc386 are parked with archive DeanoC/fes#1235.
 - Quartus 17.0.2 rejects some of the machine's and the CPU's SystemVerilog,
   so the core's locked Yosys elaborates `pc386_system` at the guest rates,
   with the ROM's contents, and writes it as Verilog. Memories with more than
@@ -720,5 +722,5 @@ typematic repeat or `fes.mouse.relative` wiring. The M5 Kit B runs recorded in
 the [games record](../../../../docs/validation/2026-11-01-pc386-m5-games/summary.md)
 used the separate sealed package from #1335, which includes those inputs. Those
 runs are historical and do not qualify this RTL update. Turbo while running
-([#1358](https://github.com/DeanoC/fes/issues/1358)) and the CPU's L2 also
+(archive DeanoC/fes#1358) and the CPU's L2 also
 remain unbuilt.

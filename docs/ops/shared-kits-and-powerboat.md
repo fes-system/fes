@@ -1,7 +1,9 @@
 # Shared Kits and Powerboat
 
 Policy root: [AGENTS.md](../../AGENTS.md). This is the only copy of these
-rules. Decided by Deano, 10 Dec 2026.
+rules. Decided by Deano, 10 Dec 2026. Adding a kit, writing or replacing
+its SD card, updating Linux or FesOS, promoting a baseline and rolling
+back: [kit provisioning](kit-provisioning.md).
 
 Outside agent sessions have ignored these rules. Obey them.
 
@@ -26,7 +28,7 @@ kit requires the owner to flip the switch by hand and set
 `DE25_HDMI_SWITCH`. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
 Do not open the raw MS2109 device.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL, the
+Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL, the
 same as Linux. A flaky result is investigated and rerun, not waived. QEMU,
 host tests and DE25-Nano cross-builds stay the CI lane. SD boot trials need
 no separate human approval beyond the kit claim. Flash, JTAG and QSPI writes

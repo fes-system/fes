@@ -102,6 +102,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
             'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
             'cores/fes-common/rtl/fes_audio_i2s.v': 'd' * 64,
+            'cores/fes-common/rtl/fes_menu_audio_fifo.v': 'e' * 64,
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
@@ -139,6 +140,7 @@ class ProducerUnitTests(unittest.TestCase):
                      'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
                      'cores/fes-common/rtl/fes_audio_output.v',
                      'cores/fes-common/rtl/fes_audio_i2s.v',
+                     'cores/fes-common/rtl/fes_menu_audio_fifo.v',
                      producer.VENDOR_LOCK, producer.QUARTUS_LOCK, producer.RECIPE):
             with self.subTest(static_input=path):
                 self.assertNotEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
@@ -213,14 +215,10 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/link-proof/fpga/shell.v',
             'boards/de25nano/quartus.lock',
             'boards/de25nano/hdmi_pr_shell/persona_pong_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_pong_b2.sdc',
             'boards/de25nano/hdmi_pr_shell/persona_riscv_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_riscv_b2.sdc',
             'cores/pong/rtl/pong_game.sv',
             'cores/fes-pong/rtl/fes_gp.v',
             'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-common/rtl/fes_video_720p.v',
-            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
             'cores/fes-riscv/rtl/fes_riscv_system.sv',
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv',
             'cores/fes-common/rtl/fes_application_gp.v',
@@ -229,64 +227,58 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-riscv/firmware/firmware.lane0.hex',
             'boards/de25nano/spectrum/hdmi_pr_persona/spectrum_pr_tape_store.v',
             'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_wrapper.v',
-            'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_b2.sdc',
             'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py',
             'boards/de25nano/spectrum/derive.py',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
             'boards/de25nano/spectrum/fes_spectrum_firmware_rom.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
+            'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
+            'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
+            'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
+            'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
+            'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+            'boards/de25nano/shared-rtl/fes_st_med_high_capture.v',
+            'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
             'cores/fes-spectrum/rtl/spectrum_machine.sv',
             'cores/fes-spectrum/rtl/spectrum_ula.sv',
-            'cores/fes-spectrum/rtl/spectrum_video.v',
             'cores/fes-common/rtl/ay/zonx_ay.v',
             'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
             'boards/de25nano/hdmi_pr_shell/persona_c64_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_c64_b2.sdc',
             'boards/de25nano/c64/derive.py',
             'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
             'cores/fes-c64/rtl/c64_machine.sv',
             'cores/fes-c64/rtl/c64_vic.v',
-            'cores/fes-c64/rtl/c64_frame_store.sv',
             'cores/fes-c64/rtl/c64_d64_medium.sv',
             'cores/fes-common/rtl/cpu6502/cpu6502.v',
-            'boards/de25nano/hdmi_pr_shell/pcxt_pr_video_dpram.v',
             'boards/de25nano/hdmi_pr_shell/pcxt_pr_window_memory.v',
             'boards/de25nano/hdmi_pr_shell/persona_pcxt_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_pcxt_b2.sdc',
             'boards/de25nano/pcxt/derive.py',
             'boards/de25nano/shared-rtl/fes_pcxt_firmware.v',
             'cores/fes-pcxt/rtl/pcxt_machine.sv',
-            'cores/fes-pcxt/rtl/pcxt_video_dynamic.sv',
             'cores/fes-pcxt/vendor/mcl86/i8088.sv',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
             'boards/de25nano/hdmi_pr_shell/atari_st_pr_window_memory.v',
             'boards/de25nano/hdmi_pr_shell/persona_atari_st_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_atari_st_b2.sdc',
             'boards/de25nano/atari-st/derive.py',
             'boards/de25nano/shared-rtl/fes_st_rom_sdram.v',
             'cores/fes-atari-st/rtl/st_system.sv',
             'cores/fes-atari-st/rtl/st_machine.sv',
             'cores/fes-atari-st/rtl/st_io.sv',
-            'cores/fes-atari-st/rtl/st_video.sv',
-            'cores/fes-atari-st/rtl/st_video_adapter.sv',
+            'cores/fes-atari-st/rtl/st_native_low_video.sv',
             'cores/fes-atari-st/rtl/st_floppy.sv',
             'cores/fes-common/rtl/fx68k/fx68k.sv',
             'cores/fes-common/rtl/fx68k/microrom.mem',
             'cores/fes-common/rtl/fx68k/nanorom.mem',
             'boards/de25nano/hdmi_pr_shell/apple2_pr_firmware_rom.v',
             'boards/de25nano/hdmi_pr_shell/apple2_pr_disk_store.v',
+            'boards/de25nano/hdmi_pr_shell/apple2_pr_raw_capture.v',
             'boards/de25nano/hdmi_pr_shell/persona_apple2_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_apple2_b2.sdc',
             'cores/fes-apple2/rtl/apple2_machine.sv',
             'cores/fes-apple2/rtl/apple2_ram.v',
-            'cores/fes-apple2/rtl/apple2_video.v',
             'cores/fes-apple2/rtl/apple2_disk2_card.v',
             'cores/fes-apple2/rtl/apple2_disk2_drive.v',
             'cores/fes-common/rtl/cpu6502/cpu6502.v',
-            'cores/fes-common/rtl/fes_video_part_direct.v',
-            'cores/fes-common/generated/fes_video_part.vh',
             'boards/de25nano/hdmi_pr_shell/persona_pc286_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_pc286_b2.sdc',
             'boards/de25nano/producers/hdmi_pr_personas/persona_pc286.py',
             'cores/fes-pc286/rtl/pc286_system.sv',
             'cores/fes-pc286/firmware.lock',
@@ -434,6 +426,50 @@ class ProducerUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'file set differs'):
                 producer.verify_bundle(extra)
 
+            # Capture metadata: idle refuses capture; persona mismatch/empty refused.
+            def idle_capture(body):
+                for entry in body['personas']:
+                    if entry['id'] == 'idle':
+                        entry['capture'] = 'de25-native'
+            with self.assertRaisesRegex(BuildError, 'idle persona cannot declare capture'):
+                producer.verify_bundle(rewrite_manifest('idle-capture', idle_capture))
+
+            def empty_capture(body):
+                for entry in body['personas']:
+                    if entry['id'] == 'zx81':
+                        entry['capture'] = ''
+            with self.assertRaisesRegex(BuildError, 'omitted or non-empty'):
+                producer.verify_bundle(rewrite_manifest('empty-capture', empty_capture))
+
+            def wrong_capture(body):
+                for entry in body['personas']:
+                    if entry['id'] == 'zx81':
+                        entry['capture'] = 'pc386-native' if producer.PERSONAS['zx81'].get('capture') != 'pc386-native' else 'de25-native'
+            with self.assertRaisesRegex(BuildError, 'capture mode differs'):
+                producer.verify_bundle(rewrite_manifest('wrong-capture', wrong_capture))
+
+            # Export with capture in SPEC emits it in manifest.json and verifies.
+            cap_dest = root / 'sealed-capture-bundle'
+            cap_personas = dict(producer.PERSONAS)
+            cap_personas['zx81'] = dict(cap_personas['zx81'], capture='de25-native')
+            from unittest import mock
+            with mock.patch.object(producer, 'PERSONAS', cap_personas):
+                producer.export_bundle(
+                    cap_dest,
+                    record_bytes=record,
+                    signoff=signoff,
+                    shell_rbf=shell_rbf,
+                    persona_rbfs=prbfs,
+                    root_qdb_sha256='e' * 64,
+                    pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
+                    static_shell=static_shell,
+                    personas=personas,
+                )
+                cap_manifest = producer.verify_bundle(cap_dest)
+            by_id = {entry['id']: entry for entry in cap_manifest['personas']}
+            self.assertNotIn('capture', by_id['idle'])
+            self.assertEqual(by_id['zx81']['capture'], 'de25-native')
+
     def test_sign_and_pack_archive_roundtrip_and_refusals(self):
         if shutil.which('openssl') is None:
             self.skipTest('openssl unavailable')
@@ -540,13 +576,16 @@ class ProducerUnitTests(unittest.TestCase):
         rtl_dir = MISTEROSS / producer.SHELL_DIR
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
                      'personas_realcore.v', '../spectrum/hdmi_pr_persona/spectrum_pr_tape_store.v',
-                     'c64_pr_disk_store.v', 'pcxt_pr_video_dpram.v', 'pcxt_pr_window_memory.v',
-                     'atari_st_pr_window_memory.v',
+                     'c64_pr_disk_store.v', 'pcxt_pr_window_memory.v',
+                     'atari_st_pr_window_memory.v', 'fes_pr_window_capture_arbiter.v',
                      'apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v'):
             with self.subTest(file=Path(name).name):
+                extra = []
+                if name == 'fes_de25_pr_core_bridge.v':
+                    extra = [str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v')]
                 res = subprocess.run(
                     ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
-                     str((rtl_dir / name).resolve())],
+                     str((rtl_dir / name).resolve()), *extra],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -589,6 +628,7 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                         f'-I{pcxt_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_pcxt',
                         *rtl_files,
                     ],
@@ -608,9 +648,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -618,9 +659,12 @@ class ProducerUnitTests(unittest.TestCase):
                             'st_ym_mix_rom.sv', 'st_ym_mixer.sv', 'st_ym_filter.sv', 'st_ym2149.sv',
                             'st_floppy_writer.sv', 'st_floppy.sv', 'st_media_writer.sv', 'st_media_port.sv',
                             'st_io.sv', 'st_machine.sv', 'st_system.sv',
-                            'st_video.sv', 'st_video_adapter.sv', 'fes_video_part_direct.v',
+                            'st_native_low_video.sv', 'fes_st_med_high_capture.v',
+                            'fes_de25_raw_capture_dyn.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_st_rom_sdram.v', 'atari_st_pr_window_memory.v',
+                            'fes_pr_window_capture_arbiter.v',
                             'persona_atari_st_wrapper.v',
                         )),
                     ],
@@ -648,6 +692,7 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{a2_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_apple2',
                         *rtl_files,
                     ],
@@ -669,18 +714,22 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{c64_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_c64',
                         *(str(c64_dir / name) for name in (
                             'cpu6502.v', 'cpu6502_alu.v',
                             'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
                             'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                            'c64_frame_store.sv', 'c64_vic.v',
+                            'c64_vic.v',
                             'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
                             'c64_sid_svf.sv', 'c64_sid.v',
                             'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
                             'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                            'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
+                            'c64_machine.sv', 'c64_pr_disk_store.v',
+                            'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
+                            'persona_c64_wrapper.v',
                         )),
                     ],
                     capture_output=True, text=True, check=False,
@@ -699,9 +748,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -709,9 +759,12 @@ class ProducerUnitTests(unittest.TestCase):
                             'st_ym_mix_rom.sv', 'st_ym_mixer.sv', 'st_ym_filter.sv', 'st_ym2149.sv',
                             'st_floppy_writer.sv', 'st_floppy.sv', 'st_media_writer.sv', 'st_media_port.sv',
                             'st_io.sv', 'st_machine.sv', 'st_system.sv',
-                            'st_video.sv', 'st_video_adapter.sv', 'fes_video_part_direct.v',
+                            'st_native_low_video.sv', 'fes_st_med_high_capture.v',
+                            'fes_de25_raw_capture_dyn.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_st_rom_sdram.v', 'atari_st_pr_window_memory.v',
+                            'fes_pr_window_capture_arbiter.v',
                             'persona_atari_st_wrapper.v',
                         )),
                     ],
@@ -721,41 +774,53 @@ class ProducerUnitTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
         with self.subTest(file='persona_pong_wrapper.v'):
-            res = subprocess.run(
-                [
-                    'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
-                    f'-I{MISTEROSS / "cores/fes-pong/generated"}',
-                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
-                    '--top-module', 'hdmi_pr_realcore_slot_pong',
-                    str(MISTEROSS / 'cores/pong/rtl/pong_game.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
-                    str(MISTEROSS / 'cores/fes-pong/rtl/fes_gp.v'),
-                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
-                    str(rtl_dir / 'persona_pong_wrapper.v'),
-                ],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_pong_sources(stage_root, stage_root / 'out')
+                pong_dir = stage_root / 'fes_pong'
+                rtl_files = [
+                    str(pong_dir / line.split('fes_pong/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_pong/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-SYNCASYNCNET',
+                        f'-I{pong_dir}',
+                        '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_pong',
+                        *rtl_files,
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
         with self.subTest(file='persona_riscv_wrapper.v'):
-            res = subprocess.run(
-                [
-                    'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
-                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
-                    '--top-module', 'hdmi_pr_realcore_slot_riscv',
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_alu.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_csr.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv'),
-                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_lane_ram.sv'),
-                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_system.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_application_gp.v'),
-                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
-                    str(rtl_dir / 'persona_riscv_wrapper.v'),
-                ],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            explore = producer._load_explore(MISTEROSS)
+            with tempfile.TemporaryDirectory() as temp:
+                stage_root = Path(temp)
+                qsf = explore.stage_riscv_sources(stage_root, stage_root / 'out')
+                rv_dir = stage_root / 'fes_riscv'
+                rtl_files = [
+                    str(rv_dir / line.split('fes_riscv/', 1)[1])
+                    for line in qsf.splitlines()
+                    if 'fes_riscv/' in line and line.endswith(('.sv', '.v'))
+                ]
+                res = subprocess.run(
+                    [
+                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL', '-Wno-SYNCASYNCNET',
+                        f'-I{rv_dir}',
+                        '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
+                        '--top-module', 'hdmi_pr_realcore_slot_riscv',
+                        *rtl_files,
+                    ],
+                    cwd=stage_root,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
         with self.subTest(file='persona_spectrum_wrapper.v'):
             explore = producer._load_explore(MISTEROSS)
@@ -767,9 +832,10 @@ class ProducerUnitTests(unittest.TestCase):
                     [
                         'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ', '-Wno-SYNCASYNCNET',
                         f'-I{spec_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_spectrum',
                         *(str(spec_dir / name) for name in (
                             'fes_z80_alu.sv', 'fes_z80_engine.sv', 'fes_z80_bus.sv', 'fes_z80_nmos.sv',
@@ -778,7 +844,9 @@ class ProducerUnitTests(unittest.TestCase):
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_spectrum_firmware_rom.v', 'spectrum_pr_tape_store.v',
                             'spectrum_ram.v', 'spectrum_tape.v', 'spectrum_snapshot.v',
-                            'spectrum_keyboard.v', 'spectrum_audio.v', 'spectrum_video.v',
+                            'spectrum_keyboard.v', 'spectrum_audio.v',
+                            'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
                             'zonx_ay.v', 'persona_spectrum_wrapper.v',
                         )),
                     ],
@@ -812,6 +880,7 @@ class ProducerUnitTests(unittest.TestCase):
                         )),
                         f'-I{pcxt_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_pcxt',
                         *rtl_files,
                     ],
@@ -831,9 +900,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -841,9 +911,12 @@ class ProducerUnitTests(unittest.TestCase):
                             'st_ym_mix_rom.sv', 'st_ym_mixer.sv', 'st_ym_filter.sv', 'st_ym2149.sv',
                             'st_floppy_writer.sv', 'st_floppy.sv', 'st_media_writer.sv', 'st_media_port.sv',
                             'st_io.sv', 'st_machine.sv', 'st_system.sv',
-                            'st_video.sv', 'st_video_adapter.sv', 'fes_video_part_direct.v',
+                            'st_native_low_video.sv', 'fes_st_med_high_capture.v',
+                            'fes_de25_raw_capture_dyn.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_st_rom_sdram.v', 'atari_st_pr_window_memory.v',
+                            'fes_pr_window_capture_arbiter.v',
                             'persona_atari_st_wrapper.v',
                         )),
                     ],
@@ -871,6 +944,7 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{a2_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_apple2',
                         *rtl_files,
                     ],
@@ -892,18 +966,22 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                         f'-I{c64_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_c64',
                         *(str(c64_dir / name) for name in (
                             'cpu6502.v', 'cpu6502_alu.v',
                             'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
                             'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                            'c64_frame_store.sv', 'c64_vic.v',
+                            'c64_vic.v',
                             'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
                             'c64_sid_svf.sv', 'c64_sid.v',
                             'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
                             'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                            'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
+                            'c64_machine.sv', 'c64_pr_disk_store.v',
+                            'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
+                            'persona_c64_wrapper.v',
                         )),
                     ],
                     capture_output=True, text=True, check=False,
@@ -922,9 +1000,10 @@ class ProducerUnitTests(unittest.TestCase):
                         '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                         '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                         '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                        '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                         f'-I{st_dir}',
                         '-DQUARTUS=1',
+                        '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                         *(str(st_dir / name) for name in (
                             'fx68kAlu.sv', 'uaddrPla.sv', 'fx68k.sv', 'st_cpu.sv',
@@ -932,9 +1011,12 @@ class ProducerUnitTests(unittest.TestCase):
                             'st_ym_mix_rom.sv', 'st_ym_mixer.sv', 'st_ym_filter.sv', 'st_ym2149.sv',
                             'st_floppy_writer.sv', 'st_floppy.sv', 'st_media_writer.sv', 'st_media_port.sv',
                             'st_io.sv', 'st_machine.sv', 'st_system.sv',
-                            'st_video.sv', 'st_video_adapter.sv', 'fes_video_part_direct.v',
+                            'st_native_low_video.sv', 'fes_st_med_high_capture.v',
+                            'fes_de25_raw_capture_dyn.v', 'fes_hps_ddr_guard.v',
+                            'fes_de25_hps_window_capture.v',
                             'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                             'fes_st_rom_sdram.v', 'atari_st_pr_window_memory.v',
+                            'fes_pr_window_capture_arbiter.v',
                             'persona_atari_st_wrapper.v',
                         )),
                     ],
@@ -995,6 +1077,7 @@ class ProducerUnitTests(unittest.TestCase):
                             '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                             f'-I{p_dir}',
                             '-DQUARTUS=1',
+                            '-DFES_HPS_DDR_GUARD_RESET=1',
                             '--top-module', top_name,
                             *rtl_files,
                         ],
@@ -1077,6 +1160,7 @@ int main(int argc, char** argv) {
 
     t->reset_n = 0;
     t->pr_frozen = 1;
+    t->menu_audio_pop = 0;
     t->win_waitrequest = 0;
     t->slot_win_read = 0;
     t->slot_win_write = 0;
@@ -1289,6 +1373,54 @@ int main(int argc, char** argv) {
     flt = win_ctrl_read(t, 0x24, cyc);
     if ((flt & (1U << 8)) == 0) fail("WIN_FAULT bit 8 (fault_no_grant) missing", cyc);
 
+    // 5. MENU audio FIFO CSR check at computer offset 0x0c (magic 0x4d41, push, active, clear via 0x08[0]).
+    auto comp_read = [&](uint32_t addr) -> uint32_t {
+        t->computer_address = addr;
+        t->computer_read = 1;
+        step();
+        t->computer_read = 0;
+        if (!t->computer_readdatavalid) fail("computer_readdatavalid missing", cyc);
+        return t->computer_readdata;
+    };
+    auto comp_write = [&](uint32_t addr, uint32_t data) {
+        t->computer_address = addr;
+        t->computer_byteenable = 0xf;
+        t->computer_writedata = data;
+        t->computer_write = 1;
+        step();
+        t->computer_write = 0;
+    };
+    t->menu_audio_pop = 0;
+    uint32_t ma_idle = comp_read(0x0c);
+    if ((ma_idle >> 16) != 0x4d41U || (ma_idle & 0xfffU) != 0U || (ma_idle & (1U << 12)) == 0U)
+        fail("menu_audio idle CSR mismatch", cyc);
+    comp_write(0x0c, 0x12345678U);
+    uint32_t ma_after = comp_read(0x0c);
+    if ((ma_after & 0xfffU) != 1U || !t->menu_audio_active)
+        fail("menu_audio push did not raise level/active", cyc);
+    t->menu_audio_pop = 1;
+    step();
+    t->menu_audio_pop = 0;
+    step();
+    uint32_t ma_popped = comp_read(0x0c);
+    if ((ma_popped & 0xfffU) != 0U || (ma_popped & (1U << 12)) == 0U || !t->menu_audio_active)
+        fail("menu_audio ext_pop did not drain FIFO while keeping active high", cyc);
+    for (int i = 0; i < 3; ++i) {
+        t->menu_audio_pop = 1;
+        step();
+        t->menu_audio_pop = 0;
+        step();
+    }
+    if (t->menu_audio_active)
+        fail("menu_audio remained active after 3 drain pulses", cyc);
+    comp_write(0x0c, 0x9abcdef0U);
+    if (!t->menu_audio_active)
+        fail("menu_audio push before clear did not raise active", cyc);
+    comp_write(0x08, 1U);
+    uint32_t ma_clr = comp_read(0x0c);
+    if ((ma_clr & 0xfffU) != 0U || (ma_clr & (1U << 12)) == 0U || t->menu_audio_active)
+        fail("menu_audio clear did not empty/silence FIFO", cyc);
+
     std::printf("PASS\n");
     delete t;
     return 0;
@@ -1303,7 +1435,9 @@ int main(int argc, char** argv) {
                     'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall',
                     '--top-module', 'fes_de25_pr_core_bridge',
                     '--Mdir', str(work / 'obj'),
-                    str(bridge_v), str(tb_path),
+                    str(bridge_v),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_menu_audio_fifo.v'),
+                    str(tb_path),
                 ],
                 check=True, capture_output=True, text=True,
             )
@@ -1319,13 +1453,14 @@ int main(int argc, char** argv) {
             self.skipTest('verilator unavailable')
         fw_dir = MISTEROSS / 'cores/fes-riscv/firmware'
         subprocess.run([sys.executable, str(fw_dir / 'assemble.py'), '--check'], cwd=fw_dir.parent, check=True)
-        rtl_dir = MISTEROSS / producer.SHELL_DIR
+        explore = producer._load_explore(MISTEROSS)
 
         common_tb_head = r'''
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <vector>
 
 static uint64_t sim_time = 0;
 double sc_time_stamp() { return double(sim_time); }
@@ -1333,6 +1468,11 @@ double sc_time_stamp() { return double(sim_time); }
 static void fail(const char* msg, uint64_t tick) {
     std::fprintf(stderr, "FAIL @tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
     std::exit(1);
+}
+
+static uint32_t read_u32(const std::vector<uint8_t>& mem, uint32_t off) {
+    return uint32_t(mem[off]) | (uint32_t(mem[off + 1]) << 8) |
+           (uint32_t(mem[off + 2]) << 16) | (uint32_t(mem[off + 3]) << 24);
 }
 '''
         pong_tb = common_tb_head + r'''
@@ -1345,47 +1485,49 @@ int main(int argc, char** argv) {
     top->clk = 0; top->pixel_clk = 0;
     top->reset = 1; top->pixel_reset_n = 0;
     top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
-    top->win_grant_valid = 0; top->win_waitrequest = 1;
+    top->win_grant_valid = 1; top->win_waitrequest = 0;
     top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
     for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
 
-    uint64_t sys_acc = 0, pix_acc = 0;
-    auto step_ps = [&](uint64_t ps) {
-        sys_acc += ps;
-        pix_acc += ps;
-        // 100 MHz (10000 ps period -> 5000 ps half) vs 74.25 MHz (~13468 ps -> 6734 ps half)
-        if (sys_acc >= 5000) { sys_acc -= 5000; top->clk ^= 1; }
-        if (pix_acc >= 6734) { pix_acc -= 6734; top->pixel_clk ^= 1; }
-        top->eval();
-        sim_time += ps;
-    };
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
+    uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t tick = 0;
+    bool video_active_seen = false;
+    int committed_slot = -1;
     auto step_sys = [&]() {
-        bool prev = top->clk;
-        for (int k = 0; k < 20; ++k) {
-            step_ps(2500);
-            tick++;
-            if (!prev && top->clk) break;
-            prev = top->clk;
+        top->win_writeresponsevalid = 0;
+        if (top->win_write) {
+            const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+            const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+            if (addr + 16u > ddr.size()) fail("pong capture write out of range", tick);
+            for (int w = 0; w < 4; ++w) {
+                const uint32_t val = top->win_writedata[w];
+                for (int b = 0; b < 4; ++b) {
+                    if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                        ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
+                }
+            }
+            if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+            wburst_addr = addr + 16u;
+            if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+            for (int s = 0; s < 3; ++s) {
+                const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
+                const uint32_t seq = read_u32(ddr, tr + 0u);
+                if (seq >= 1u && read_u32(ddr, tr + 44u) == 0x31495646u && read_u32(ddr, tr + 40u) == seq)
+                    committed_slot = s;
+            }
         }
-    };
-
-    auto step_pixel = [&]() {
-        bool prev = top->pixel_clk;
-        for (int k = 0; k < 20; ++k) {
-            step_ps(3367);
-            if (!prev && top->pixel_clk) break;
-            prev = top->pixel_clk;
-        }
+        top->clk = 1; top->pixel_clk = 1; top->eval();
+        if (top->video_active) video_active_seen = true;
+        top->clk = 0; top->pixel_clk = 0; top->eval();
+        ++tick;
     };
 
     for (int i = 0; i < 16; ++i) step_sys();
     top->reset = 0;
-    for (int i = 0; i < 4; ++i) step_sys();
     top->pixel_reset_n = 1;
     for (int i = 0; i < 16; ++i) step_sys();
 
-    // Verify PR slot ID read at address 0
     top->pr_address = 0; top->pr_req = 1;
     step_sys();
     top->pr_req = 0;
@@ -1399,22 +1541,18 @@ int main(int argc, char** argv) {
         step_sys();
     }
     if (!got_id) fail("missing pr_rsp_valid for pong", tick);
-
     if ((top->gpi & 0xff000000U) != 0xf5000000U) fail("missing initial FES_GP signature", tick);
 
     bool next_toggle = true;
     auto gp_exchange = [&](uint8_t opcode, uint8_t index, uint16_t arg) -> uint16_t {
         uint32_t word = (next_toggle ? 0x80000000U : 0U) |
-                        (uint32_t(opcode) << 24) |
-                        (uint32_t(index) << 16) |
-                        uint32_t(arg);
+                        (uint32_t(opcode) << 24) | (uint32_t(index) << 16) | uint32_t(arg);
         top->gpo = word;
         for (int wait = 0; wait < 200; ++wait) {
             step_sys();
             uint32_t gpi = top->gpi;
             if ((gpi & 0xff000000U) != 0xf5000000U) fail("invalid GP signature during exchange", tick);
-            bool ack = (gpi & 0x00800000U) != 0;
-            if (ack == next_toggle) {
+            if (((gpi & 0x00800000U) != 0) == next_toggle) {
                 if (gpi & 0x00400000U) fail("GP command rejected with error bit", tick);
                 next_toggle = !next_toggle;
                 return uint16_t(gpi & 0xffffU);
@@ -1427,31 +1565,25 @@ int main(int argc, char** argv) {
     if (gp_exchange(1, 0, 0) != 0x4546U) fail("pong MAGIC0 mismatch", tick);
     if (gp_exchange(1, 1, 0) != 0x3153U) fail("pong MAGIC1 mismatch", tick);
     if (gp_exchange(1, 7, 0) != 0x000fU) fail("pong caps mismatch", tick);
-    gp_exchange(2, 0, 0); // HOLD_RESET
-    gp_exchange(2, 0, 1); // RELEASE
+    gp_exchange(2, 0, 0);
+    gp_exchange(2, 0, 1);
 
-    uint64_t active_pixels = 0, de_seen = 0, hs_seen = 0, vs_seen = 0, nonzero_pixels = 0;
-    for (int f = 0; f < 1300000; ++f) {
-        step_pixel();
-        uint32_t mv = top->machine_video;
-        bool de = (mv & (1U << 24)) != 0;
-        bool hs = (mv & (1U << 25)) != 0;
-        bool vs = (mv & (1U << 26)) != 0;
-        uint32_t rgb = mv & 0xffffffU;
-        if (top->video_active && de) {
-            active_pixels++;
-            if (rgb != 0) nonzero_pixels++;
-        }
-        if (hs) hs_seen++;
-        if (vs) vs_seen++;
-        if (de) de_seen++;
-        if (active_pixels > 900000 && nonzero_pixels > 200 && hs_seen > 0 && vs_seen > 0) break;
-    }
-    if (de_seen == 0 || hs_seen == 0 || vs_seen == 0 || nonzero_pixels < 200)
-        fail("pong failed to render active 720p pixels", tick);
-    std::printf("PASS pong active_px=%llu nonzero_px=%llu\n",
-                static_cast<unsigned long long>(active_pixels),
-                static_cast<unsigned long long>(nonzero_pixels));
+    for (int f = 0; f < 400000 && committed_slot < 0; ++f) step_sys();
+    if (video_active_seen) fail("pong asserted video_active in capture mode", tick);
+    if (committed_slot < 0) fail("pong failed to commit FVI1 frame", tick);
+    const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
+    const uint32_t tr = base + 0x00200000u - 64u;
+    const uint32_t dims = read_u32(ddr, tr + 4u);
+    const uint32_t w = dims & 0xffffu, h = dims >> 16;
+    if (w != 320u || h != 240u) fail("pong FVI1 dimensions mismatch", tick);
+    if (read_u32(ddr, base + 0x1ff800u + 4u) != 0x00ffffffu) fail("pong palette[1] not white", tick);
+    uint64_t nz = 0;
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+            if (ddr[base + y * 800u + x] != 0) ++nz;
+    if (nz < 100u) fail("pong FVI1 frame has too few nonzero pixels", tick);
+    std::printf("PASS pong fvi1=%ux%u slot=%d nz=%llu\n", w, h, committed_slot,
+                static_cast<unsigned long long>(nz));
     delete top;
     return 0;
 }
@@ -1467,42 +1599,49 @@ int main(int argc, char** argv) {
     top->clk = 0; top->pixel_clk = 0;
     top->reset = 1; top->pixel_reset_n = 0;
     top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
-    top->win_grant_valid = 0; top->win_waitrequest = 1;
+    top->win_grant_valid = 1; top->win_waitrequest = 0;
     top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
     for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
 
-    uint64_t sys_acc = 0, pix_acc = 0;
-    auto step_ps = [&](uint64_t ps) {
-        sys_acc += ps;
-        pix_acc += ps;
-        if (sys_acc >= 5000) { sys_acc -= 5000; top->clk ^= 1; }
-        if (pix_acc >= 6734) { pix_acc -= 6734; top->pixel_clk ^= 1; }
-        top->eval();
-        sim_time += ps;
-    };
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
+    uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t tick = 0;
+    bool video_active_seen = false;
+    int committed_slot = -1;
+    uint32_t last_seq = 0;
     auto step_sys = [&]() {
-        bool prev = top->clk;
-        for (int k = 0; k < 20; ++k) {
-            step_ps(2500);
-            tick++;
-            if (!prev && top->clk) break;
-            prev = top->clk;
+        top->win_writeresponsevalid = 0;
+        if (top->win_write) {
+            const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+            const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+            if (addr + 16u > ddr.size()) fail("riscv capture write out of range", tick);
+            for (int w = 0; w < 4; ++w) {
+                const uint32_t val = top->win_writedata[w];
+                for (int b = 0; b < 4; ++b) {
+                    if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                        ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
+                }
+            }
+            if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+            wburst_addr = addr + 16u;
+            if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+            for (int s = 0; s < 3; ++s) {
+                const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
+                const uint32_t seq = read_u32(ddr, tr + 0u);
+                if (seq > last_seq && read_u32(ddr, tr + 44u) == 0x31495646u && read_u32(ddr, tr + 40u) == seq) {
+                    last_seq = seq;
+                    committed_slot = s;
+                }
+            }
         }
-    };
-
-    auto step_pixel = [&]() {
-        bool prev = top->pixel_clk;
-        for (int k = 0; k < 20; ++k) {
-            step_ps(3367);
-            if (!prev && top->pixel_clk) break;
-            prev = top->pixel_clk;
-        }
+        top->clk = 1; top->pixel_clk = 1; top->eval();
+        if (top->video_active) video_active_seen = true;
+        top->clk = 0; top->pixel_clk = 0; top->eval();
+        ++tick;
     };
 
     for (int i = 0; i < 16; ++i) step_sys();
     top->reset = 0;
-    for (int i = 0; i < 4; ++i) step_sys();
     top->pixel_reset_n = 1;
     for (int i = 0; i < 16; ++i) step_sys();
 
@@ -1519,22 +1658,18 @@ int main(int argc, char** argv) {
         step_sys();
     }
     if (!got_id) fail("missing pr_rsp_valid for riscv", tick);
-
     if ((top->gpi & 0xff000000U) != 0xf5000000U) fail("missing initial FES_APPLICATION signature", tick);
 
     bool next_toggle = true;
     auto gp_exchange = [&](uint8_t opcode, uint8_t index, uint16_t arg) -> uint16_t {
         uint32_t word = (next_toggle ? 0x80000000U : 0U) |
-                        (uint32_t(opcode) << 24) |
-                        (uint32_t(index) << 16) |
-                        uint32_t(arg);
+                        (uint32_t(opcode) << 24) | (uint32_t(index) << 16) | uint32_t(arg);
         top->gpo = word;
         for (int wait = 0; wait < 200; ++wait) {
             step_sys();
             uint32_t gpi = top->gpi;
             if ((gpi & 0xff000000U) != 0xf5000000U) fail("invalid application GP signature", tick);
-            bool ack = (gpi & 0x00800000U) != 0;
-            if (ack == next_toggle) {
+            if (((gpi & 0x00800000U) != 0) == next_toggle) {
                 if (gpi & 0x00400000U) fail("application GP command rejected", tick);
                 next_toggle = !next_toggle;
                 return uint16_t(gpi & 0xffffU);
@@ -1546,36 +1681,34 @@ int main(int argc, char** argv) {
 
     if (gp_exchange(1, 0, 0) != 0x4546U) fail("riscv MAGIC0 mismatch", tick);
     if (gp_exchange(1, 1, 0) != 0x3153U) fail("riscv MAGIC1 mismatch", tick);
-    if (gp_exchange(1, 7, 0) != 0x0003U) fail("riscv caps mismatch", tick);
-    gp_exchange(2, 0, 0); // HOLD_RESET
-    gp_exchange(2, 0, 1); // RELEASE
+    if (gp_exchange(1, 7, 0) != 0x0903U) fail("riscv caps mismatch (expected 0x0903)", tick);
+    gp_exchange(2, 0, 0);
+    gp_exchange(2, 0, 1);
 
+    // Wait for a second FVI1 frame (~1.7M cycles) so firmware has finished drawing gradient+banner+box.
+    for (int f = 0; f < 2200000 && last_seq < 2u; ++f) step_sys();
+    if (video_active_seen) fail("riscv asserted video_active in capture mode", tick);
+    if (committed_slot < 0) fail("riscv failed to commit FVI1 frame", tick);
+    const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
+    const uint32_t tr = base + 0x00200000u - 64u;
+    const uint32_t dims = read_u32(ddr, tr + 4u);
+    const uint32_t w = dims & 0xffffu, h = dims >> 16;
+    if (w != 160u || h != 120u) fail("riscv FVI1 dimensions mismatch", tick);
     std::set<uint32_t> colors;
-    uint64_t de_seen = 0, hs_seen = 0, vs_seen = 0, nonzero_pixels = 0;
-    // Step ~1.8M pixel_clk cycles (~1.45 frames at 74.25 MHz) so firmware draws gradient+border+banner and scans out.
-    for (int f = 0; f < 1800000; ++f) {
-        step_pixel();
-        uint32_t mv = top->machine_video;
-        bool de = (mv & (1U << 24)) != 0;
-        bool hs = (mv & (1U << 25)) != 0;
-        bool vs = (mv & (1U << 26)) != 0;
-        uint32_t rgb = mv & 0xffffffU;
-        if (top->video_active && de) {
-            if (rgb != 0) {
-                nonzero_pixels++;
-                if (colors.size() < 32) colors.insert(rgb);
+    uint64_t nz = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t idx = ddr[base + y * 800u + x];
+            uint32_t rgb = read_u32(ddr, base + 0x1ff800u + uint32_t(idx) * 4u);
+            if (rgb != 0u) {
+                ++nz;
+                if (colors.size() < 64u) colors.insert(rgb);
             }
         }
-        if (hs) hs_seen++;
-        if (vs) vs_seen++;
-        if (de) de_seen++;
-        if (de_seen > 1100000 && colors.size() >= 16 && nonzero_pixels > 50000 && hs_seen > 0 && vs_seen > 0)
-            break;
     }
-    if (de_seen == 0 || hs_seen == 0 || vs_seen == 0 || colors.size() < 8 || nonzero_pixels < 1000)
-        fail("riscv failed to render multi-color 720p framebuffer", tick);
-    std::printf("PASS riscv colors=%zu nonzero_px=%llu\n",
-                colors.size(), static_cast<unsigned long long>(nonzero_pixels));
+    if (colors.size() < 8u || nz < 1000u) fail("riscv FVI1 frame missing multi-color framebuffer", tick);
+    std::printf("PASS riscv fvi1=%ux%u seq=%u colors=%zu nz=%llu\n", w, h, last_seq,
+                colors.size(), static_cast<unsigned long long>(nz));
     delete top;
     return 0;
 }
@@ -1583,22 +1716,27 @@ int main(int argc, char** argv) {
 
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
+            pong_qsf = explore.stage_pong_sources(work, work / 'out-pong')
+            pong_dir = work / 'fes_pong'
+            pong_rtl = [
+                str(pong_dir / line.split('fes_pong/', 1)[1])
+                for line in pong_qsf.splitlines()
+                if 'fes_pong/' in line and line.endswith(('.sv', '.v'))
+            ]
             pong_tb_path = work / 'pong_tb.cpp'
             pong_tb_path.write_text(pong_tb, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
-                    f'-I{MISTEROSS / "cores/fes-pong/generated"}',
-                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-SYNCASYNCNET',
+                    f'-I{pong_dir}',
+                    '-DQUARTUS=1',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_pong',
                     '--Mdir', str(work / 'obj-pong'),
-                    str(MISTEROSS / 'cores/pong/rtl/pong_game.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
-                    str(MISTEROSS / 'cores/fes-pong/rtl/fes_gp.v'),
-                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
-                    str(rtl_dir / 'persona_pong_wrapper.v'),
+                    *pong_rtl,
                     str(pong_tb_path),
                 ],
+                cwd=work,
                 check=True, capture_output=True, text=True,
             )
             res_pong = subprocess.run(
@@ -1608,34 +1746,29 @@ int main(int argc, char** argv) {
             self.assertEqual(res_pong.returncode, 0, msg=res_pong.stdout + res_pong.stderr)
             self.assertIn('PASS pong', res_pong.stdout)
 
-            lane_flags = []
-            for idx in range(4):
-                raw_lines = (fw_dir / f'firmware.lane{idx}.hex').read_text().splitlines()
-                padded = '\n'.join([*raw_lines, *(['00'] * (8192 - len(raw_lines)))]) + '\n'
-                p = work / f'riscv_lane{idx}.hex'
-                p.write_text(padded, encoding='utf-8')
-                lane_flags.append(f'-GFIRMWARE_LANE{idx}="{p}"')
-
+            rv_qsf = explore.stage_riscv_sources(work, work / 'out-rv')
+            rv_dir = work / 'fes_riscv'
+            rv_rtl = [
+                str(rv_dir / line.split('fes_riscv/', 1)[1])
+                for line in rv_qsf.splitlines()
+                if 'fes_riscv/' in line and line.endswith(('.sv', '.v'))
+            ]
+            lane_flags = [f'-GFIRMWARE_LANE{idx}="{work / f"riscv_lane{idx}.hex"}"' for idx in range(4)]
             riscv_tb_path = work / 'riscv_tb.cpp'
             riscv_tb_path.write_text(riscv_tb, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
-                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL', '-Wno-SYNCASYNCNET',
+                    f'-I{rv_dir}',
+                    '-DQUARTUS=1',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     *lane_flags,
                     '--top-module', 'hdmi_pr_realcore_slot_riscv',
                     '--Mdir', str(work / 'obj-riscv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_alu.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_csr.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv'),
-                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_lane_ram.sv'),
-                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_system.sv'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
-                    str(MISTEROSS / 'cores/fes-common/rtl/fes_application_gp.v'),
-                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
-                    str(rtl_dir / 'persona_riscv_wrapper.v'),
+                    *rv_rtl,
                     str(riscv_tb_path),
                 ],
+                cwd=work,
                 check=True, capture_output=True, text=True,
             )
             res_riscv = subprocess.run(
@@ -1698,31 +1831,52 @@ int main(int argc, char** argv) {
     top->gpo = 0;
     top->win_grant_valid = 0;
     top->win_waitrequest = 0;
+    top->win_grant_valid = 1;
+    top->win_waitrequest = 0;
     top->win_readdata = {};
     top->win_readdatavalid = 0;
     top->win_writeresponsevalid = 0;
     top->eval();
 
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool red_border_seen = false, video_active_seen = false;
-    uint32_t active_px = 0;
+    bool video_active_seen = false;
+    uint32_t cap_writes = 0;
+    uint32_t wburst_rem = 0, wburst_addr = 0;
+    bool cap_magic_seen = false;
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     auto step_tick = [&]() {
         if (next_sys <= next_pix) {
             next_sys += 5000;  // 100 MHz
+            if (!top->clk) {
+                top->win_writeresponsevalid = 0;
+                if (top->win_write) {
+                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                    if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
+                    ++cap_writes;
+                    for (int w = 0; w < 4; ++w) {
+                        const uint32_t val = top->win_writedata[w];
+                        for (int b = 0; b < 4; ++b) {
+                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
+                        }
+                    }
+                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                    wburst_addr = addr + 16u;
+                    if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+                    for (uint32_t slot = 0; slot < 3u; ++slot) {
+                        const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
+                        const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
+                                               (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
+                        if (magic == 0x31495646u) cap_magic_seen = true;
+                    }
+                }
+            }
             top->clk = !top->clk;
         } else {
             next_pix += 6734;  // 74.25 MHz
             top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk) {
-                const uint32_t v = top->machine_video;
-                const bool de = (v >> 24) & 1u;
-                const uint32_t rgb = v & 0xffffffu;
-                if (top->video_active) video_active_seen = true;
-                if (de) {
-                    ++active_px;
-                    if (rgb == 0xcd0000u) red_border_seen = true;
-                }
-            }
+            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
         top->eval();
         ++tick;
@@ -1811,7 +1965,7 @@ int main(int argc, char** argv) {
 
     if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
     if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
-    if (gp(1, 7, 0) != 0x002fu) fail("capabilities mismatch (expected 0x002f)", tick);
+    if (gp(1, 7, 0) != 0x302fu) fail("capabilities mismatch (expected 0x302f)", tick);
     if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0600u)
         fail("build_id words mismatch", tick);
 
@@ -1856,7 +2010,7 @@ int main(int argc, char** argv) {
     gp(9, 0, 0);
     if (gp(5, 5, 0) != 3u) fail("tape state did not reach ready", tick);
 
-    // 6. Wait for 720p60 red border and turbo tape decode into $8100..$8103.
+    // 6. Wait for FVI1 raw capture writes and turbo tape decode into $8100..$8103.
     const uint8_t expected[4] = {0xa5, 0x3c, 0x81, 0x7e};
     auto ram = [&](unsigned off) {
         return root.hdmi_pr_realcore_slot_spectrum__DOT__machine__DOT__ram__DOT__bank__BRA__1__KET____DOT__mem[off];
@@ -1867,14 +2021,14 @@ int main(int argc, char** argv) {
         if (ram(0x100) == expected[0] && ram(0x101) == expected[1] &&
             ram(0x102) == expected[2] && ram(0x103) == expected[3]) {
             tape_decoded = true;
-            if (video_active_seen && red_border_seen && active_px >= 921600u) break;
+            if (cap_magic_seen && cap_writes > 0) break;
         }
-        if (step_n * 10000ull >= 55000000ull) fail("timed out waiting for Spectrum video + PZX tape load", tick);
+        if (step_n * 10000ull >= 55000000ull) fail("timed out waiting for Spectrum capture + PZX tape load", tick);
     }
-    if (!video_active_seen || !red_border_seen || !tape_decoded)
-        fail("Spectrum PR checks incomplete", tick);
+    if (video_active_seen || !cap_magic_seen || cap_writes == 0 || !tape_decoded)
+        fail("Spectrum PR capture checks incomplete", tick);
 
-    std::printf("PASS spectrum_pr_slot active_px=%u red_border=1 tape_decoded=1\n", active_px);
+    std::printf("PASS spectrum_pr_slot cap_writes=%u FVI1=1 video_active=0 tape_decoded=1\n", cap_writes);
     delete top;
     return 0;
 }
@@ -1895,8 +2049,9 @@ int main(int argc, char** argv) {
                 [
                     'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
+                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ', '-Wno-SYNCASYNCNET',
                     f'-I{spec_dir}',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_spectrum',
                     '--Mdir', str(work / 'obj-spectrum'),
                     *(str(spec_dir / name) for name in (
@@ -1906,7 +2061,9 @@ int main(int argc, char** argv) {
                         'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                         'fes_spectrum_firmware_rom.v', 'spectrum_pr_tape_store.v',
                         'spectrum_ram.v', 'spectrum_tape.v', 'spectrum_snapshot.v',
-                        'spectrum_keyboard.v', 'spectrum_audio.v', 'spectrum_video.v',
+                        'spectrum_keyboard.v', 'spectrum_audio.v',
+                        'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
+                        'fes_de25_hps_window_capture.v',
                         'zonx_ay.v', 'persona_spectrum_wrapper.v',
                     )),
                     str(tb_path),
@@ -1988,32 +2145,51 @@ int main(int argc, char** argv) {
     top->win_grant_valid = 0;
     top->win_waitrequest = 0;
     top->win_readdata = {};
+    top->win_grant_valid = 1;
+    top->win_waitrequest = 0;
     top->win_readdatavalid = 0;
     top->win_writeresponsevalid = 0;
     top->eval();
 
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool red_border_seen = false, blue_screen_seen = false, white_fg_seen = false, video_active_seen = false;
-    uint32_t active_px = 0;
+    bool video_active_seen = false;
+    uint32_t cap_writes = 0;
+    uint32_t wburst_rem = 0, wburst_addr = 0;
+    bool cap_magic_seen = false;
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     auto step_tick = [&]() {
         if (next_sys <= next_pix) {
             next_sys += 5000;  // 100 MHz
+            if (!top->clk) {
+                top->win_writeresponsevalid = 0;
+                if (top->win_write) {
+                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                    if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
+                    ++cap_writes;
+                    for (int w = 0; w < 4; ++w) {
+                        const uint32_t val = top->win_writedata[w];
+                        for (int b = 0; b < 4; ++b) {
+                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
+                        }
+                    }
+                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                    wburst_addr = addr + 16u;
+                    if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+                    for (uint32_t slot = 0; slot < 3u; ++slot) {
+                        const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
+                        const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
+                                               (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
+                        if (magic == 0x31495646u) cap_magic_seen = true;
+                    }
+                }
+            }
             top->clk = !top->clk;
         } else {
             next_pix += 6734;  // 74.25 MHz
             top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk) {
-                const uint32_t v = top->machine_video;
-                const bool de = (v >> 24) & 1u;
-                const uint32_t rgb = v & 0xffffffu;
-                if (top->video_active) video_active_seen = true;
-                if (de) {
-                    ++active_px;
-                    if (rgb == 0x813338u) red_border_seen = true;
-                    if (rgb == 0x2e2c9bu) blue_screen_seen = true;
-                    if (rgb == 0xffffffu) white_fg_seen = true;
-                }
-            }
+            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
         top->eval();
         ++tick;
@@ -2090,7 +2266,7 @@ int main(int argc, char** argv) {
 
     if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
     if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
-    if (gp(1, 7, 0) != 0x004fu) fail("capabilities mismatch (expected 0x004f)", tick);
+    if (gp(1, 7, 0) != 0x304fu) fail("capabilities mismatch (expected 0x304f)", tick);
     if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0700u)
         fail("build_id words mismatch", tick);
 
@@ -2136,7 +2312,7 @@ int main(int argc, char** argv) {
     gp(9, 0, 0);
     if (gp(5, 5, 0) != 3u) fail("C64 disk state did not reach ready", tick);
 
-    // 6. Wait for GCR track build from c64_pr_disk_store + 720p60 C64 diagnostic frame output.
+    // 6. Wait for GCR track build from c64_pr_disk_store + FVI1 raw capture writes.
     bool medium_ready = false;
     for (uint64_t step_n = 0; step_n < 10000000ull; step_n += 10000ull) {
         run_sys_cycles(10000ull);
@@ -2145,15 +2321,14 @@ int main(int argc, char** argv) {
             root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__id2 == 'E') {
             medium_ready = true;
         }
-        if (medium_ready && video_active_seen && red_border_seen && blue_screen_seen &&
-            white_fg_seen && active_px >= 921600u) {
+        if (medium_ready && cap_magic_seen && cap_writes > 0) {
             break;
         }
     }
-    if (!medium_ready || !video_active_seen || !red_border_seen || !blue_screen_seen || !white_fg_seen)
-        fail("C64 PR checks incomplete", tick);
+    if (!medium_ready || video_active_seen || !cap_magic_seen || cap_writes == 0)
+        fail("C64 PR capture checks incomplete", tick);
 
-    std::printf("PASS c64_pr_slot active_px=%u red_border=1 blue_screen=1 white_fg=1 disk_medium=1\n", active_px);
+    std::printf("PASS c64_pr_slot cap_writes=%u FVI1=1 video_active=0 disk_medium=1\n", cap_writes);
     delete top;
     return 0;
 }
@@ -2177,19 +2352,23 @@ int main(int argc, char** argv) {
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                     f'-I{c64_dir}',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_c64',
                     '--Mdir', str(work / 'obj-c64'),
                     *(str(c64_dir / name) for name in (
                         'cpu6502.v', 'cpu6502_alu.v',
                         'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
                         'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                        'c64_frame_store.sv', 'c64_vic.v',
+                        'c64_vic.v',
                         'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
                         'c64_sid_svf.sv', 'c64_sid.v',
                         'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v',
                         'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
                         'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                        'c64_machine.sv', 'c64_pr_disk_store.v', 'persona_c64_wrapper.v',
+                        'c64_machine.sv', 'c64_pr_disk_store.v',
+                        'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
+                        'fes_de25_hps_window_capture.v',
+                        'persona_c64_wrapper.v',
                     )),
                     str(tb_path),
                 ],
@@ -2338,18 +2517,17 @@ int main(int argc, char** argv) {
     top->win_writeresponsevalid = 0;
     top->eval();
 
-    // 4 MiB simulated HPS DDR backing for 512 KiB ST RAM + 820 KiB floppy + 192 KiB ROM.
-    std::vector<uint8_t> ddr(0x400000u, 0u);
+    // 16 MiB simulated HPS DDR backing for 512 KiB ST RAM + 820 KiB floppy + 192 KiB ROM + capture ring.
+    std::vector<uint8_t> ddr(0x1000000u, 0u);
     struct PendingResp {
         int delay;
         bool write;
         std::array<uint32_t, 4> data;
     };
     std::deque<PendingResp> ddr_queue;
+    uint32_t wburst_rem = 0, wburst_addr = 0, cap_writes = 0;
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
     bool video_active_seen = false;
-    uint32_t active_px = 0;
-    std::set<uint32_t> picture_colors;
 
     auto read_beat = [&](uint32_t byte_addr) -> std::array<uint32_t, 4> {
         std::array<uint32_t, 4> beat{};
@@ -2386,13 +2564,18 @@ int main(int argc, char** argv) {
                 // Deterministic intermittent waitrequest backpressure.
                 top->win_waitrequest = ((tick / 3) % 5 == 0) ? 1 : 0;
                 if ((top->win_read || top->win_write) && !top->win_waitrequest) {
-                    const uint32_t addr = top->win_address;
-                    if (addr >= ddr.size() || (addr & 0xfu) != 0 || top->win_burstcount != 1u)
-                        fail("invalid DDR address/alignment/burstcount", tick);
+                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                    const uint32_t addr = (top->win_write && wburst_rem > 0) ? wburst_addr : top->win_address;
+                    if (addr + 16u > ddr.size() || (addr & 0xfu) != 0)
+                        fail("invalid DDR address/alignment", tick);
                     if (top->win_write) {
                         write_beat(addr, top->win_writedata, top->win_byteenable);
-                        ddr_queue.push_back({2, true, {}});
+                        if (addr >= 0x00a00000u) ++cap_writes;
+                        if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                        wburst_addr = addr + 16u;
+                        if (wburst_rem == 0) ddr_queue.push_back({2, true, {}});
                     } else {
+                        if (bc != 1u || wburst_rem != 0) fail("invalid read burst", tick);
                         ddr_queue.push_back({3, false, read_beat(addr)});
                     }
                 }
@@ -2415,16 +2598,7 @@ int main(int argc, char** argv) {
         } else {
             next_pix += 6734;  // 74.25 MHz
             top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk) {
-                const uint32_t v = top->machine_video;
-                const bool de = (v >> 24) & 1u;
-                const uint32_t rgb = v & 0xffffffu;
-                if (top->video_active) video_active_seen = true;
-                if (de) {
-                    ++active_px;
-                    if (rgb != 0) picture_colors.insert(rgb);
-                }
-            }
+            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
         top->eval();
         ++tick;
@@ -2552,29 +2726,33 @@ int main(int argc, char** argv) {
         return val;
     };
     bool cpu_done = false;
+    auto has_fv56 = [&]() -> bool {
+        for (uint32_t slot = 0; slot < 3u; ++slot) {
+            const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
+            const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
+                                   (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
+            if (magic == 0x36355646u) return true;
+        }
+        return false;
+    };
     for (uint64_t step_n = 0; step_n < 12000000ull; step_n += 50000ull) {
         run_sys_cycles(50000ull);
         if (ddr_word(0x400u) == 0xc0deu) {
             cpu_done = true;
-            if (video_active_seen && picture_colors.size() >= 10u && active_px >= 921600u) break;
+            if (has_fv56() && cap_writes > 0) break;
         }
     }
     if (!cpu_done) {
         std::fprintf(stderr,
-            "diag incomplete: pr_addr1=0x%08x pr_flags2=0x%08x frame3=%u underruns4=%u ram400=0x%04x vram0=0x%04x px=%u\n",
-            read_pr(1), read_pr(2), read_pr(3), read_pr(4),
+            "diag incomplete: pr_addr1=0x%08x pr_flags2=0x%08x cap3=0x%08x ram400=0x%04x vram0=0x%04x cap_w=%u\n",
+            read_pr(1), read_pr(2), read_pr(3),
             static_cast<unsigned>(ddr_word(0x400u)),
             static_cast<unsigned>(ddr_word(0x10000u)),
-            active_px);
+            cap_writes);
         fail("68000 diagnostic did not complete ($0400 != $C0DE)", tick);
     }
-    // Run two full 720p60 frames AFTER CPU painting completes to sample all color bars cleanly.
-    picture_colors.clear();
-    run_sys_cycles(4000000ull);
-    if (!video_active_seen || picture_colors.size() < 10u || active_px < 921600u)
-        fail("Atari ST 720p60 video output missing expected palette bars", tick);
-    if (root.hdmi_pr_realcore_slot_atari_st__DOT__video_debug_underruns != 0u)
-        fail("Atari ST st_video_adapter reported scanline underruns", tick);
+    if (video_active_seen || !has_fv56() || cap_writes == 0)
+        fail("Atari ST raw FV56 capture missing or video_active stayed high", tick);
 
     // 6. Upload a 360 KiB .st floppy image while running via GP media opcodes.
     std::vector<uint8_t> disk(368640u);
@@ -2608,8 +2786,7 @@ int main(int argc, char** argv) {
     if (gp(29, 2, 0) != 2u) fail("hold dropped Atari ST firmware", tick);
     gp(2, 0, 1);
 
-    std::printf("PASS atari_st_pr_slot active_px=%u colors=%zu underruns=0\n",
-                active_px, picture_colors.size());
+    std::printf("PASS atari_st_pr_slot cap_writes=%u FV56=1 video_active=0\n", cap_writes);
     delete top;
     return 0;
 }
@@ -2628,10 +2805,11 @@ int main(int argc, char** argv) {
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-BLKANDNBLK', '-Wno-MULTIDRIVEN', '-Wno-ALWCOMBORDER',
-                    '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY',
+                    '-Wno-VARHIDDEN', '-Wno-UNOPTFLAT', '-Wno-GENUNNAMED', '-Wno-INITIALDLY', '-Wno-SYNCASYNCNET',
                     '--x-initial', 'unique', '--x-assign', 'unique',
                     f'-I{st_dir}',
                     '-DQUARTUS=1',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_atari_st',
                     '--Mdir', str(work / 'obj-atari-st'),
                     *(str(st_dir / name) for name in (
@@ -2640,9 +2818,12 @@ int main(int argc, char** argv) {
                         'st_ym_mix_rom.sv', 'st_ym_mixer.sv', 'st_ym_filter.sv', 'st_ym2149.sv',
                         'st_floppy_writer.sv', 'st_floppy.sv', 'st_media_writer.sv', 'st_media_port.sv',
                         'st_io.sv', 'st_machine.sv', 'st_system.sv',
-                        'st_video.sv', 'st_video_adapter.sv', 'fes_video_part_direct.v',
+                        'st_native_low_video.sv', 'fes_st_med_high_capture.v',
+                        'fes_de25_raw_capture_dyn.v', 'fes_hps_ddr_guard.v',
+                        'fes_de25_hps_window_capture.v',
                         'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v',
                         'fes_st_rom_sdram.v', 'atari_st_pr_window_memory.v',
+                        'fes_pr_window_capture_arbiter.v',
                         'persona_atari_st_wrapper.v',
                     )),
                     str(tb_path),
@@ -2710,35 +2891,80 @@ int main(int argc, char** argv) {
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
-    top->win_grant_valid = 0;
+    top->win_grant_valid = 1;
     top->win_waitrequest = 0;
     top->win_readdata = {};
     top->win_readdatavalid = 0;
     top->win_writeresponsevalid = 0;
     top->eval();
 
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
+    auto read_u32 = [&](uint32_t off) {
+        return uint32_t(ddr[off]) | (uint32_t(ddr[off + 1]) << 8) |
+               (uint32_t(ddr[off + 2]) << 16) | (uint32_t(ddr[off + 3]) << 24);
+    };
+    uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
     bool video_active_seen = false, black_bg_seen = false, white_fg_seen = false, color_pixel_seen = false;
+    bool cap_frame_seen = false;
+    uint32_t last_cap_seq = 0;
+    uint32_t cap_writes = 0;
     uint32_t active_px = 0;
+    auto inspect_committed = [&](int s) {
+        const uint32_t base = 0x00a00000u + uint32_t(s) * 0x00200000u;
+        const uint32_t tr = base + 0x00200000u - 64u;
+        const uint32_t dims = read_u32(tr + 4u);
+        const uint32_t w = dims & 0xffffu, h = dims >> 16;
+        if (w != 560u || h != 192u) fail("Apple II FVI1 dimensions mismatch", tick);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint8_t idx = ddr[base + y * 800u + x];
+                const uint32_t rgb = read_u32(base + 0x1ff800u + uint32_t(idx) * 4u) & 0xffffffu;
+                ++active_px;
+                if (rgb == 0x000000u) black_bg_seen = true;
+                else if (rgb == 0xffffffu) white_fg_seen = true;
+                else color_pixel_seen = true;
+            }
+        }
+        cap_frame_seen = true;
+    };
     auto step_tick = [&]() {
         if (next_sys <= next_pix) {
             next_sys += 5000;
+            if (!top->clk) {
+                top->win_writeresponsevalid = 0;
+                if (top->win_write) {
+                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                    if (addr + 16u > ddr.size()) fail("Apple II capture write out of 16 MiB range", tick);
+                    ++cap_writes;
+                    for (int w = 0; w < 4; ++w) {
+                        const uint32_t val = top->win_writedata[w];
+                        for (int b = 0; b < 4; ++b) {
+                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
+                        }
+                    }
+                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                    wburst_addr = addr + 16u;
+                    if (wburst_rem == 0) {
+                        top->win_writeresponsevalid = 1;
+                        for (int s = 0; s < 3; ++s) {
+                            const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
+                            const uint32_t seq = read_u32(tr + 0u);
+                            if (seq > last_cap_seq && read_u32(tr + 44u) == 0x31495646u && read_u32(tr + 40u) == seq) {
+                                last_cap_seq = seq;
+                                inspect_committed(s);
+                            }
+                        }
+                    }
+                }
+            }
             top->clk = !top->clk;
         } else {
             next_pix += 6734;
             top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk) {
-                const uint32_t v = top->machine_video;
-                const bool de = (v >> 24) & 1u;
-                const uint32_t rgb = v & 0xffffffu;
-                if (top->video_active) video_active_seen = true;
-                if (de) {
-                    ++active_px;
-                    if (rgb == 0x000000u) black_bg_seen = true;
-                    else if (rgb == 0xffffffu) white_fg_seen = true;
-                    else color_pixel_seen = true;
-                }
-            }
+            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
         top->eval();
         ++tick;
@@ -2814,7 +3040,7 @@ int main(int argc, char** argv) {
 
     if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
     if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
-    if (gp(1, 7, 0) != 0x001fu) fail("capabilities mismatch (expected 0x001f)", tick);
+    if (gp(1, 7, 0) != 0x301fu) fail("capabilities mismatch (expected 0x301f)", tick);
     if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0a00u)
         fail("build_id words mismatch", tick);
 
@@ -2856,18 +3082,19 @@ int main(int argc, char** argv) {
     gp(9, 0, 0);
     if (gp(5, 5, 0) != 3u) fail("Apple II disk state did not reach ready", tick);
 
-    // 6. Wait for 6502 diagnostic self-test completion ($03F0 == $11) and live 720p60 text video.
+    // 6. Wait for 6502 diagnostic self-test completion ($03F0 == $11) and committed FVI1 text frame.
     bool selftest_ok = false;
     for (uint64_t step_n = 0; step_n < 16000000ull; step_n += 100000ull) {
         run_sys_cycles(100000ull);
         if (root.hdmi_pr_realcore_slot_apple2__DOT__machine__DOT__main_ram__DOT__ram[0x03f0u] == 0x11u) {
             selftest_ok = true;
-            if (video_active_seen && black_bg_seen && white_fg_seen && active_px >= 921600u) break;
+            if (cap_frame_seen && black_bg_seen && white_fg_seen) break;
         }
     }
     if (!selftest_ok) fail("Apple II 6502 diagnostic self-test did not set $03F0 = $11", tick);
-    if (!video_active_seen || !black_bg_seen || !white_fg_seen)
-        fail("Apple II 720p60 text video missing expected white-on-black pixels", tick);
+    if (video_active_seen) fail("Apple II asserted video_active in capture mode", tick);
+    if (!cap_frame_seen || !black_bg_seen || !white_fg_seen)
+        fail("Apple II FVI1 text frame missing expected white-on-black pixels", tick);
 
     // 7. Send HID 'L' (usage 0x0f) for lo-res color mode via CDC, then 'B' (usage 0x05) to boot sector 0.
     gp(3, 0, 1u << 15);
@@ -2908,8 +3135,8 @@ int main(int argc, char** argv) {
     if (!motor_seen) fail("Apple II Disk II motor never turned on after 'B'", tick);
     if (!sector0_decoded) fail("Apple II Disk II sector 0 was not decoded into $0800..$08FF", tick);
 
-    std::printf("PASS apple2_pr_slot active_px=%u white_fg=1 black_bg=1 lores_color=1 selftest=0x11 sector0=1\n",
-                active_px);
+    std::printf("PASS apple2_pr_slot fvi1=560x192 seq=%u cap_writes=%u active_px=%u video_active=0 white_fg=1 black_bg=1 lores_color=1 selftest=0x11 sector0=1\n",
+                last_cap_seq, cap_writes, active_px);
     delete top;
     return 0;
 }
@@ -2945,6 +3172,7 @@ int main(int argc, char** argv) {
                     '--x-initial', 'unique', '--x-assign', 'unique',
                     f'-I{a2_dir}',
                     '-DQUARTUS=1',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
                     '--top-module', 'hdmi_pr_realcore_slot_apple2',
                     '--Mdir', str(work / 'obj-apple2'),
                     *rtl_files,
@@ -2986,8 +3214,11 @@ int main(int argc, char** argv) {
         )
         ata_derived, _ = derive.retarget_ata((MISTEROSS / 'cores/fes-pc386/rtl/pc386_ata.sv').read_bytes())
         rtc_derived, _ = derive.retarget_rtc((MISTEROSS / 'cores/fes-pc386/rtl/pc386_rtc.sv').read_bytes())
-        presenter_derived = p286._retarget_presenter_loaded(
-            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
+        vga_derived, _ = derive.retarget_vga(
+            (MISTEROSS / 'cores/fes-pc386/rtl/pc386_vga.sv').read_bytes()
+        )
+        vga_scanout_derived, _ = derive.retarget_vga_scanout(
+            (MISTEROSS / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes()
         )
         derived_map = {
             'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
@@ -2996,9 +3227,13 @@ int main(int argc, char** argv) {
             'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
-            'cores/fes-pc386/rtl/pc386_presenter.sv': presenter_derived,
+            'cores/fes-pc386/rtl/pc386_vga.sv': vga_derived,
+            'cores/fes-pc386/rtl/pc386_vga_scanout.sv': vga_scanout_derived,
             'cores/fes-pc286/rtl/pc286_at.sv': p286.retarget_pc286_at(
                 (MISTEROSS / 'cores/fes-pc286/rtl/pc286_at.sv').read_bytes()
+            ),
+            'cores/fes-pc286/rtl/pc286_vga.sv': p286.retarget_pc286_vga(
+                (MISTEROSS / 'cores/fes-pc286/rtl/pc286_vga.sv').read_bytes()
             ),
             'cores/fes-pc286/rtl/pc286_machine.sv': p286.retarget_pc286_machine(
                 (MISTEROSS / 'cores/fes-pc286/rtl/pc286_machine.sv').read_bytes()
@@ -3009,6 +3244,7 @@ int main(int argc, char** argv) {
             ),
         }
         drop = {
+            'cores/fes-pc386/rtl/pc386_presenter.sv',
             'cores/fes-pc386/rtl/pc386_plane_bridge.sv',
             'cores/fes-pc386/rtl/pc386_disk.sv',
             'cores/fes-common/rtl/fes_display_plane.v',
@@ -3069,15 +3305,15 @@ int main(int argc, char** argv) {
         ):
             self.assertIn(required, p486_roots)
         self.assertNotIn('scripts/build_pc386_firmware.py', p486_roots)
-        machine_486 = p486._retarget_pr_machine(
-            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
+        self.assertEqual(p486.SPEC.get('capture'), 'pc386-native')
+        machine_486, _ = derive.retarget_machine(
+            (MISTEROSS / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes()
         )
-        self.assertIn(b'pc386_presenter presenter (', machine_486)
-        self.assertIn(b'.suppress_ddr(suppress_presenter),', machine_486)
-        pres_486 = p486._retarget_presenter_loaded(
-            derive, (MISTEROSS / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes()
-        )
-        self.assertIn(b'loaded_report_gap', pres_486)
+        self.assertNotIn(b'pc386_presenter presenter (', machine_486)
+        self.assertIn(b'.suppress_presenter(suppress_presenter),',
+                      derive.retarget_system((MISTEROSS / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes())[0])
+        self.assertIn(".suppress_presenter(1'b1),",
+                      (MISTEROSS / 'boards/de25nano/hdmi_pr_shell/persona_486sx_wrapper.v').read_text(encoding='utf-8'))
 
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
@@ -3232,11 +3468,11 @@ int main(int argc, char** argv) {
             return mod
 
         cases = (
-            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000', '0xc003000cu', '0x4546u', '0x3153u', 3, '0x0036u', False,
+            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000', '0xc003000cu', '0x4546u', '0x3153u', 3, '0x0936u', False,
              MISTEROSS / 'cores/fes-sg1000/diagnostic/generate.py'),
-            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x007eu', False,
+            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x097eu', False,
              MISTEROSS / 'cores/fes-coleco/diagnostic/generate.py'),
-            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms', '0xc003000eu', '0x4546u', '0x3153u', 2, '0x001fu', True,
+            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms', '0xc003000eu', '0x4546u', '0x3153u', 2, '0x011fu', True,
              MISTEROSS / 'cores/fes-sms/diagnostic/generate.py'),
         )
         for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, use_stream, diag_path in cases:
@@ -3253,10 +3489,16 @@ int main(int argc, char** argv) {
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <vector>
 
 static void fail(const char* msg, std::uint64_t tick) {{
     std::fprintf(stderr, "FAIL[{pid}] tick=%llu: %s\\n", static_cast<unsigned long long>(tick), msg);
     std::exit(1);
+}}
+
+static std::uint32_t read_u32(const std::vector<std::uint8_t>& mem, std::uint32_t off) {{
+    return std::uint32_t(mem[off]) | (std::uint32_t(mem[off + 1]) << 8) |
+           (std::uint32_t(mem[off + 2]) << 16) | (std::uint32_t(mem[off + 3]) << 24);
 }}
 
 static std::uint32_t ieee_crc32(const std::uint8_t* data, std::size_t n) {{
@@ -3283,20 +3525,58 @@ int main(int argc, char** argv) {{
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
-    top->win_grant_valid = 0;
+    top->win_grant_valid = 1;
     top->win_waitrequest = 0;
     for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
     top->win_readdatavalid = 0;
     top->win_writeresponsevalid = 0;
+
+    std::vector<std::uint8_t> ddr(16u * 1024u * 1024u, 0u);
+    std::uint32_t wburst_rem = 0, wburst_addr = 0;
+    std::uint32_t last_cap_seq = 0;
+    int committed_slot = -1;
+    bool video_active_seen = false;
+    std::uint64_t cap_writes = 0;
+    auto service_win = [&]() {{
+        top->win_writeresponsevalid = 0;
+        if (top->win_write) {{
+            const std::uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+            const std::uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+            if (addr + 16u > ddr.size()) fail("capture write out of range", tick);
+            ++cap_writes;
+            for (int w = 0; w < 4; ++w) {{
+                const std::uint32_t val = top->win_writedata[w];
+                for (int b = 0; b < 4; ++b) {{
+                    if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                        ddr[addr + w * 4 + b] = static_cast<std::uint8_t>((val >> (b * 8)) & 0xffu);
+                }}
+            }}
+            if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+            wburst_addr = addr + 16u;
+            if (wburst_rem == 0) {{
+                top->win_writeresponsevalid = 1;
+                for (int s = 0; s < 3; ++s) {{
+                    const std::uint32_t tr = 0x00a00000u + std::uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
+                    const std::uint32_t seq = read_u32(ddr, tr + 0u);
+                    if (seq > last_cap_seq && read_u32(ddr, tr + 44u) == 0x31495646u && read_u32(ddr, tr + 40u) == seq) {{
+                        last_cap_seq = seq;
+                        committed_slot = s;
+                    }}
+                }}
+            }}
+        }}
+    }};
 
     auto step_clk = [&](int n) {{
         for (int i = 0; i < n; ++i) {{
             pix_phase += 7425u;
             bool adv_pix = (pix_phase >= 10000u);
             if (adv_pix) pix_phase -= 10000u;
+            service_win();
             top->clk = 1;
             if (adv_pix) top->pixel_clk = 1;
             top->eval();
+            if (top->video_active) video_active_seen = true;
             top->clk = 0;
             if (adv_pix) top->pixel_clk = 0;
             top->eval();
@@ -3384,41 +3664,37 @@ int main(int argc, char** argv) {{
     // Clear-VRAM warmup (~715k Z80 cycles at 3.58 MHz ~= 20M 100 MHz ticks) before display enable.
     step_clk(22000000);
 
-    std::size_t de_seen = 0, nonzero_px = 0;
-    std::set<std::uint32_t> colors;
-    bool vs_seen = false, hs_seen = false;
-    for (std::uint64_t step = 0; step < 4000000ull; ++step) {{
-        pix_phase += 7425u;
-        bool adv_pix = (pix_phase >= 10000u);
-        if (adv_pix) pix_phase -= 10000u;
-        top->clk = 1;
-        if (adv_pix) top->pixel_clk = 1;
-        top->eval();
-        if (adv_pix && top->video_active) {{
-            std::uint32_t mv = top->machine_video;
-            bool vs = (mv >> 26) & 1u;
-            bool hs = (mv >> 25) & 1u;
-            bool de = (mv >> 24) & 1u;
-            std::uint32_t rgb = mv & 0xffffffu;
-            if (vs) vs_seen = true;
-            if (hs) hs_seen = true;
-            if (de) {{
-                ++de_seen;
-                colors.insert(rgb);
-                if (rgb != 0u) ++nonzero_px;
-            }}
-        }}
-        top->clk = 0;
-        if (adv_pix) top->pixel_clk = 0;
-        top->eval();
+    std::uint32_t warmup_seq = last_cap_seq;
+    for (int tries = 0; tries < 60 && last_cap_seq == warmup_seq; ++tries) {{
+        step_clk(100000);
     }}
-    if (!vs_seen || !hs_seen || de_seen < 900000 || colors.size() < 3 || nonzero_px < 10000) {{
-        std::fprintf(stderr, "FAIL[{pid}] video vs=%d hs=%d de=%zu colors=%zu nz=%zu\\n",
-            vs_seen, hs_seen, de_seen, colors.size(), nonzero_px);
+    if (video_active_seen) fail("asserted video_active in capture mode", tick);
+    if (committed_slot < 0 || last_cap_seq == warmup_seq) fail("no post-warmup FVI1 frame committed", tick);
+    const std::uint32_t base = 0x00a00000u + std::uint32_t(committed_slot) * 0x00200000u;
+    const std::uint32_t tr = base + 0x00200000u - 64u;
+    const std::uint32_t dims = read_u32(ddr, tr + 4u);
+    const std::uint32_t w = dims & 0xffffu, h = dims >> 16;
+    if (w != 256u || h != 192u) {{
+        std::fprintf(stderr, "FAIL[{pid}] bad FVI1 dims %ux%u\\n", w, h);
         return 1;
     }}
-    std::printf("PASS {pid}_pr_slot id=%#x caps=%#x de=%zu colors=%zu nz=%zu\\n",
-        {pr_id}, {want_caps}, de_seen, colors.size(), nonzero_px);
+    std::size_t nonzero_px = 0;
+    std::set<std::uint32_t> colors;
+    for (std::uint32_t y = 0; y < h; ++y) {{
+        for (std::uint32_t x = 0; x < w; ++x) {{
+            std::uint8_t idx = ddr[base + y * 800u + x];
+            std::uint32_t rgb = read_u32(ddr, base + 0x1ff800u + std::uint32_t(idx) * 4u) & 0xffffffu;
+            colors.insert(rgb);
+            if (rgb != 0u) ++nonzero_px;
+        }}
+    }}
+    if (colors.size() < 3 || nonzero_px < 1000) {{
+        std::fprintf(stderr, "FAIL[{pid}] fvi1 colors=%zu nz=%zu seq=%u writes=%llu\\n",
+            colors.size(), nonzero_px, last_cap_seq, static_cast<unsigned long long>(cap_writes));
+        return 1;
+    }}
+    std::printf("PASS {pid}_pr_slot id=%#x caps=%#x fvi1=%ux%u seq=%u colors=%zu nz=%zu\\n",
+        {pr_id}, {want_caps}, w, h, last_cap_seq, colors.size(), nonzero_px);
     delete top;
     return 0;
 }}
@@ -3442,6 +3718,7 @@ int main(int argc, char** argv) {{
                             '-Wno-BLKSEQ', '-Wno-CASEINCOMPLETE', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
                             f'-I{p_dir}',
                             '-DQUARTUS=1',
+                            '-DFES_HPS_DDR_GUARD_RESET=1',
                             '--top-module', top_name,
                             '--Mdir', str(work / f'obj-{pid}'),
                             *rtl_files,
@@ -3458,6 +3735,153 @@ int main(int argc, char** argv) {{
                     )
                     self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
                     self.assertIn(f'PASS {pid}_pr_slot', res.stdout)
+
+    def test_capture_window_guard_resets_under_pr_uninitialized_flops(self):
+        import importlib.util
+        import re
+        from boards.de25nano.pc386 import derive as pc386_derive
+
+        def load_py(path: Path, name: str):
+            spec = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec)
+            assert spec.loader is not None
+            spec.loader.exec_module(module)
+            return module
+
+        persona_paths = {
+            'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
+            'spectrum': MISTEROSS / 'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py',
+            'c64': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_c64.py',
+            'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
+            'atari_st': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_atari_st.py',
+        }
+        for pid, ppath in persona_paths.items():
+            mod = load_py(ppath, f'pr_guard_test_{pid}')
+            self.assertIn('boards/de25nano/pc386/derive.py', mod.source_roots(), pid)
+            with tempfile.TemporaryDirectory() as temp:
+                work = Path(temp)
+                qsf = mod.stage_sources(work, work / 'out')
+                self.assertIn(
+                    'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
+                    qsf,
+                    pid,
+                )
+                staged_guards = list(work.rglob('fes_hps_ddr_guard.v'))
+                self.assertEqual(len(staged_guards), 1, f'{pid}: {staged_guards}')
+                self.assertIn(
+                    'input  wire                reset, hold,',
+                    staged_guards[0].read_text(encoding='utf-8'),
+                    pid,
+                )
+
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            guard_derived, _ = pc386_derive.retarget_window_guard(
+                (MISTEROSS / 'cores/fes-common/rtl/fes_hps_ddr_guard.v').read_bytes()
+            )
+            guard_txt = guard_derived.decode('utf-8')
+            guard_noinit = re.sub(r'(reg\s+(?:\[[^\]]+\]\s+)?\w+)\s*=\s*[^;]+;', r'\1;', guard_txt)
+            guard_noinit = re.sub(r'initial\s+begin.*?end', '', guard_noinit, flags=re.S)
+            (work / 'fes_hps_ddr_guard.v').write_text(guard_noinit, encoding='utf-8')
+
+            cap_txt = (MISTEROSS / 'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v').read_text(encoding='utf-8')
+            cap_noinit = re.sub(r'(reg\s+(?:\[[^\]]+\]\s+)?\w+)\s*=\s*[^;]+;', r'\1;', cap_txt)
+            (work / 'fes_de25_hps_window_capture.v').write_text(cap_noinit, encoding='utf-8')
+
+            tb_path = work / 'tb.cpp'
+            tb_path.write_text(
+                r'''
+#include "Vfes_de25_hps_window_capture.h"
+#include "verilated.h"
+#include <cstdio>
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* t = new Vfes_de25_hps_window_capture;
+    auto tick = [&]() {
+        t->p0_clk = 0; t->eval();
+        t->p0_clk = 1; t->eval();
+    };
+    t->reset_n = 0; t->hold = 1; t->grant_valid = 0; t->grant_base = 0; t->fault_clear = 1;
+    t->p0_address = 0x000A0000; t->p0_burstcount = 1; t->p0_write = 0; t->p0_byteenable = 0xffff;
+    t->win_waitrequest = 0; t->win_writeresponsevalid = 0;
+    for (int i = 0; i < 10; ++i) tick();
+    t->reset_n = 1; t->grant_valid = 1; t->fault_clear = 0; t->hold = 0;
+    for (int i = 0; i < 20; ++i) tick();
+    if (t->p0_reset != 0 || t->p0_waitrequest != 0 || t->p0_drained != 1 ||
+        t->fault_port != 0 || t->fault_no_grant != 0 || t->fault_outside != 0 || t->window_idle != 1) {
+        std::fprintf(stderr, "FAIL pre: reset=%d wq=%d drained=%d fault=%d ng=%d out=%d idle=%d\n",
+                     t->p0_reset, t->p0_waitrequest, t->p0_drained,
+                     t->fault_port, t->fault_no_grant, t->fault_outside, t->window_idle);
+        return 1;
+    }
+    t->p0_write = 1;
+    int accepted = 0, win_writes = 0;
+    for (int i = 0; i < 100; ++i) {
+        tick();
+        if (t->p0_write && !t->p0_waitrequest) accepted++;
+        if (t->win_write && !t->win_waitrequest) { win_writes++; t->win_writeresponsevalid = 1; }
+        else { t->win_writeresponsevalid = 0; }
+    }
+    if (accepted != 100 || win_writes != 100 || t->fault_port != 0 || t->p0_waitrequest != 0) {
+        std::fprintf(stderr, "FAIL post: accepted=%d win_writes=%d wq=%d fault=%d\n",
+                     accepted, win_writes, t->p0_waitrequest, t->fault_port);
+        return 1;
+    }
+    std::printf("PASS pr_guard_reset accepted=%d win_writes=%d\n", accepted, win_writes);
+    return 0;
+}
+''',
+                encoding='utf-8',
+            )
+            build = subprocess.run(
+                [
+                    'verilator', '--cc', '--exe', '--build', '-j', '4',
+                    '-DFES_HPS_DDR_GUARD_RESET=1',
+                    '--x-initial', 'unique', '--x-assign', 'unique',
+                    '-Wno-WIDTH', '-Wno-UNUSED',
+                    '--top-module', 'fes_de25_hps_window_capture',
+                    '--Mdir', str(work / 'obj'),
+                    str(tb_path),
+                    str(work / 'fes_de25_hps_window_capture.v'),
+                    str(work / 'fes_hps_ddr_guard.v'),
+                ],
+                cwd=work,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(build.returncode, 0, msg=build.stdout + build.stderr)
+            for seed in (0, 1, 2):
+                res = subprocess.run(
+                    [str(work / 'obj' / 'Vfes_de25_hps_window_capture'), f'+verilator+rand+reset+{seed}'],
+                    cwd=work,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=f'seed={seed}: {res.stdout}{res.stderr}')
+                self.assertIn('PASS pr_guard_reset accepted=100 win_writes=100', res.stdout)
+
+    def test_session_display_wrappers_report_quiesced_menu_state(self):
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        expectations = (
+            ('persona_sg1000_wrapper.v', 'menu_response_data'),
+            ('persona_coleco_wrapper.v', 'display_response_data'),
+            ('persona_riscv_wrapper.v', 'menu_response_data'),
+            ('persona_apple2_wrapper.v', 'display_response_data'),
+        )
+        for filename, port_name in expectations:
+            with self.subTest(wrapper=filename):
+                text = (shell_dir / filename).read_text(encoding='utf-8')
+                self.assertNotIn(f'.{port_name}(16\'d0)', text)
+                self.assertIn('reg [15:0] display_rsp_data;', text)
+                self.assertIn(f'.{port_name}(display_rsp_data)', text)
+                self.assertRegex(
+                    text,
+                    r'display_rsp_data\s*<=\s*\(!reset_q\s*&&\s*display_request\s*&&\s*'
+                    r'display_opcode\s*==\s*7\'h12\s*&&\s*display_index\s*==\s*8\'h09\)\s*'
+                    r'\?\s*16\'h0008\s*:\s*16\'d0;',
+                )
 
 
 if __name__ == '__main__':

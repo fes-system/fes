@@ -27,7 +27,15 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 	n := len(a.tapePickerRows)
 	if n == 0 {
 		if cmd == CmdBack {
+			if a.tapePickerAtSlots {
+				a.dismissMediaControlsLocked()
+				return
+			}
 			if a.tapePickerAtRoots {
+				if a.tapePickerCanReturnToSlotsLocked() {
+					a.showTapePickerSlotsLocked()
+					return
+				}
 				a.dismissMediaControlsLocked()
 				return
 			}
@@ -56,7 +64,15 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 }
 
 func (a *App) tapePickerBackLocked() {
+	if a.tapePickerAtSlots {
+		a.dismissMediaControlsLocked()
+		return
+	}
 	if a.tapePickerAtRoots {
+		if a.tapePickerCanReturnToSlotsLocked() {
+			a.showTapePickerSlotsLocked()
+			return
+		}
 		a.dismissMediaControlsLocked()
 		return
 	}
@@ -81,6 +97,8 @@ func (a *App) tapePickerDetailsLocked() {
 		return
 	}
 	switch row.Kind {
+	case tapePickerKindSlot:
+		a.enterTapePickerSlotLocked(row.Unit)
 	case tapePickerKindFile:
 		if row.Selectable {
 			a.tapePickerStatus = row.Name + " · Select to insert into the running machine."
@@ -117,6 +135,8 @@ func (a *App) tapePickerConfirmLocked() {
 		return
 	}
 	switch row.Kind {
+	case tapePickerKindSlot:
+		a.enterTapePickerSlotLocked(row.Unit)
 	case tapePickerKindOSK:
 		a.openTapePathOSKLocked()
 	case tapePickerKindEject:

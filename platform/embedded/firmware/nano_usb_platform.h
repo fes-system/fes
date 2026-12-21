@@ -10,6 +10,7 @@
 #define FES_NANO_USB_CLOCK_PHY_VBUS 4U
 #define FES_NANO_USB_PIO_DRAIN 8U
 #define FES_NANO_USB_QUALIFIED 15U
+#define FES_NANO_USB_ERR_ABSENT (-19)
 /* Trusted compiled callbacks only. No SMC arguments, default readiness or
  * physical MMIO binding. Serialize acquire/observe/stop with driver and bridge
  * operations, and retain this object until reboot even after failure. */

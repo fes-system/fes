@@ -289,7 +289,29 @@ def top_after(spec, model=None):
                            ".outclk_1(machine_audio_clk),\n  " + outputs + "\n")
         top += "\n" + " ".join(f".fes_scanout_sdram_{role}(machine_sdram_{role}),"
                                for role, _ in sdram_clocks)
+    if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
+        # A RAM Tester sweep model moves its capture clock, the machine PLL's
+        # output 2, live through the PLL's HVIO reconfiguration bus
+        # (fes_de25_capture_step), which runs on that capture clock. The
+        # model's pll_outputs wire the bus and its clock beside the audio
+        # (scanout/audio_reference.py reviews them); the bus and the PLL's lock
+        # go to the component's SDRAM conduit.
+        if [role for role, _ in sdram_clocks] != ["cap_clk"]:
+            raise ValueError(spec.NAME + " reconfigures a PLL without one SDRAM capture clock")
+        (role, output), = sdram_clocks
+        top = replace_once(top, "wire machine_clk, machine_audio_clk, machine_pll_locked;\n",
+                           "wire machine_clk, machine_audio_clk, machine_pll_locked;\n" +
+                           "".join(f"wire {width}capture_pll_avl_{name};\n" for name, width, _ in PLL_RECONF))
+        top = replace_once(top, f".outclk_{output}(machine_sdram_{role}),", spec.model_clock(model)["pll_outputs"])
+        top += "\n" + " ".join(f".fes_scanout_sdram_pll_{role}(capture_pll_avl_{name})," for name, _, role in PLL_RECONF)
+        top += " .fes_scanout_sdram_pll_locked(machine_pll_locked),"
     return top
+
+
+# A reconfigurable machine PLL's HVIO bus: its port suffix, the wire's width and
+# the component's conduit role (pll_<role>).
+PLL_RECONF = (("address", "[8:0] ", "address"), ("read", "", "read"), ("readdata", "[7:0] ", "readdata"),
+              ("write", "", "write"), ("writedata", "[7:0] ", "writedata"))
 
 
 # The pinned GHRD already exports the active-high HPS Reset Manager output
@@ -493,8 +515,9 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     board_assignments = spec.assignments(model) if hasattr(spec, "assignments") else spec.ASSIGNMENTS
     for option, value, node in board_assignments:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
-    # A machine's own report settings: they change what a report shows, not the fit.
-    for option, value in getattr(spec, "REPORT_ASSIGNMENTS", ()):
+    # The language standard a machine's HDL is written to, and its own report
+    # settings, which change what a report shows, not the fit.
+    for option, value in (*getattr(spec, "LANGUAGE_ASSIGNMENTS", ()), *getattr(spec, "REPORT_ASSIGNMENTS", ())):
         if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+" + option + r"\b", qsf):
             raise ValueError("upstream already sets " + option + "; review before overriding")
         qsf += f"set_global_assignment -name {option} {value}\n"
@@ -669,6 +692,11 @@ def verify(spec, output, scanout, hps, display):
             del expected["dq_o"], expected["dq_oe"], expected["dq_i"]
             expected["dq"] = ("Bidir", 16)
         expected.update({role: ("Input", 1) for role, _ in clocks(spec, model)[3]})
+        if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
+            expected.update({"pll_" + role: ("Input" if role == "readdata" else "Output",
+                                             int(width.strip(" []").split(":")[0]) + 1 if width else 1)
+                             for _, width, role in PLL_RECONF})
+            expected["pll_locked"] = ("Input", 1)
         if sdram != expected:
             raise ValueError("generated machine SDRAM pin geometry differs")
     else:

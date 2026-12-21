@@ -66,9 +66,28 @@ class FesSdramDe25Test(unittest.TestCase):
                 self.assertGreaterEqual(timing["clk_ps"], part["tck_min_ps"][str(timing["cas"])])
                 self.assertGreaterEqual(timing["powerup_cycles"] * timing["clk_ps"], part["t_init_ps"])
                 header = RAMTEST.sdram_header(model).decode()
-                for name in ("clk_ps", "cas", "read_sample_ps", "capture_ps", "powerup_cycles"):
+                for name in ("clk_ps", "cas", "capture_ps", "powerup_cycles"):
                     self.assertIn(f"`define FES_RAMTEST_SDRAM_{name.upper()} {timing[name]}\n", header)
                 constraints = RAMTEST.sdram_constraints(model).decode()
+                if "sweep" in entry:
+                    # A sweep model measures its read window: only its read inputs are exempt,
+                    # its handoff into the machine clock is held to half a clock.
+                    sweep = entry["sweep"]
+                    self.assertIn(f"`define FES_RAMTEST_SWEEP_PHASE_STEPS {sweep['phase_steps']}\n", header)
+                    # One step a VCO period: the capture counter's C, coprime with the stepper's move.
+                    self.assertTrue(2 <= sweep["phase_steps"] <= 32)
+                    # The DQ pins still carry the chip's read window (no missing input
+                    # delay), cut into the capture registers alone.
+                    self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)
+                    self.assertIn(f"-min {RAMTEST.READ_WINDOW_PS[timing['cas']][1] / 1000:.3f} $sdram_data", constraints)
+                    self.assertNotIn("set_multicycle_path", constraints)
+                    self.assertEqual(constraints.count("set_false_path -from $sdram_data"), 1)
+                    self.assertIn(f"set_max_delay -from $sdram_capture -to $sdram_handoff "
+                                  f"{timing['clk_ps'] / 2000:.3f}\n", constraints)
+                    self.assertEqual(RAMTEST.model_clock(model)["pll_parameters"]["gui_en_hvio_reconf"], "true")
+                    continue
+                self.assertIn(f"`define FES_RAMTEST_SDRAM_READ_SAMPLE_PS {timing['read_sample_ps']}\n", header)
+                self.assertNotIn("FES_RAMTEST_SDRAM_SWEEP", header)
                 self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)
                 self.assertIn(f"-setup -end {timing['setup_multicycle']} ", constraints)
         self.assertEqual({int(cl): (part["t_ac_ps"][cl], part["t_oh_ps"]) for cl in part["t_ac_ps"]},

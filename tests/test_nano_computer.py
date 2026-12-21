@@ -31,7 +31,7 @@ class ComputerTests(unittest.TestCase):
                     self.assertIn('PASS',p.stdout)
 
     def test_computer_receipt_requires_exact_source_and_no_active_ddr(self):
-        m=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-computer.json').read_text())
+        m=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-computer.json').read_text())
         record={'program':'fpgaload','hps_project':'fixture','hps_computer':m,'hps_computer_sha256':context.digest(m)}
         with patch.object(context,'checked_configuration') as checked,patch.object(context,'computer',return_value=m):
             self.assertEqual(context.checked_computer(record),m)
@@ -52,7 +52,7 @@ class ComputerTests(unittest.TestCase):
         with self.assertRaises(ValueError):context.checked_computer({'computer_reload':True})
 
     def test_cold_header_grants_computer_only_with_sealed_contract(self):
-        data=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        data=ROOT/'platform/embedded/fesos/nativefabric/testdata'
         hps=json.loads((data/'hps-context.json').read_text());control=json.loads((data/'hps-control.json').read_text())
         computer=json.loads((data/'hps-computer.json').read_text())
         p={'sd_pio':True,'chain_sha256':'1'*64,'owner_seed':17,'entry_image_sha256':'2'*64,'entry_image_size':128,

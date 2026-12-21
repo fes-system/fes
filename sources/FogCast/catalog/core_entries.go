@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,22 +33,93 @@ var (
 )
 
 // CoreEntry binds one stable catalog game identity and core ID to an explicit
-// installed package selection.
+// installed package selection and zero or more per-unit media slots.
 type CoreEntry struct {
-	GameID           string `json:"game_id"`
-	Title            string `json:"title"`
-	CoreID           string `json:"core_id"`
-	PackageID        string `json:"package_id"`
-	MediaID          string `json:"media_id,omitempty"`
-	MediaRole        string `json:"media_role,omitempty"`
-	MediaName        string `json:"media_name,omitempty"`
-	FirmwareRequired bool   `json:"firmware_required,omitempty"`
+	GameID           string      `json:"game_id"`
+	Title            string      `json:"title"`
+	CoreID           string      `json:"core_id"`
+	PackageID        string      `json:"package_id"`
+	Media            []SlotMedia `json:"media,omitempty"`
+	FirmwareRequired bool        `json:"firmware_required,omitempty"`
 	// DiskGeometry overrides the geometry inferred from a hard-disk image's
 	// master boot record. Nil means inferred.
 	DiskGeometry *protocol.DiskGeometry `json:"disk_geometry,omitempty"`
-	// MoreMedia holds disks 2 to N of a disk set, in order, in MediaID's role
-	// and drive. MediaID is disk 1. Empty means one medium at most.
-	MoreMedia []SetMedia `json:"more_media,omitempty"`
+}
+
+// SlotMedia binds one media unit of a CoreEntry to its library role, primary
+// medium digest, optional display/converter basename, and optional disk set.
+type SlotMedia struct {
+	Unit    uint8      `json:"unit"`
+	Role    string     `json:"role"`
+	MediaID string     `json:"media_id"`
+	Name    string     `json:"name,omitempty"`
+	More    []SetMedia `json:"more,omitempty"`
+}
+
+// Slot returns the media bound to unit, if any.
+func (e CoreEntry) Slot(unit uint8) (SlotMedia, bool) {
+	for _, m := range e.Media {
+		if m.Unit == unit {
+			return m, true
+		}
+	}
+	return SlotMedia{}, false
+}
+
+// SlotByRole returns the first media slot with role, if any.
+func (e CoreEntry) SlotByRole(role string) (SlotMedia, bool) {
+	for _, m := range e.Media {
+		if m.Role == role {
+			return m, true
+		}
+	}
+	return SlotMedia{}, false
+}
+
+// PrimaryMedia returns the lowest-unit media slot, if any.
+func (e CoreEntry) PrimaryMedia() (SlotMedia, bool) {
+	if len(e.Media) == 0 {
+		return SlotMedia{}, false
+	}
+	return e.Media[0], true
+}
+
+// HasMedia reports whether at least one media slot is populated.
+func (e CoreEntry) HasMedia() bool {
+	return len(e.Media) > 0
+}
+
+// ValidateSlotMedia checks one slot's unit, role, digest, optional name, and disk set.
+func ValidateSlotMedia(slot SlotMedia) error {
+	if !(protocol.MediaSlot{Unit: slot.Unit, Role: slot.Role}).Valid() || protocol.ValidateDigest(slot.MediaID) != nil {
+		return fmt.Errorf("%w: invalid media slot", ErrInvalidCoreMedia)
+	}
+	if slot.Name != "" && !AdmitCoreEntryMediaName(slot.Name) {
+		return fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
+	}
+	if len(slot.More) > 0 {
+		if slot.Role != protocol.DiskRole && slot.Role != protocol.CassetteRole && slot.Role != protocol.FloppyRole && slot.Role != protocol.CDRole {
+			return fmt.Errorf("%w: only a disk, cassette, floppy or cd slot can hold a set", ErrInvalidCoreMedia)
+		}
+		if err := ValidateCoreEntryMediaSet(slot.MediaID, slot.More); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSlotMediaList(media []SlotMedia) error {
+	seen := make(map[uint8]bool, len(media))
+	for _, slot := range media {
+		if err := ValidateSlotMedia(slot); err != nil {
+			return err
+		}
+		if seen[slot.Unit] {
+			return fmt.Errorf("%w: duplicate media unit %d", ErrInvalidCoreEntry, slot.Unit)
+		}
+		seen[slot.Unit] = true
+	}
+	return nil
 }
 
 // SetMedia is one further disk of a title's set and the basename it was
@@ -67,14 +139,14 @@ func ValidateCoreEntry(entry CoreEntry) error {
 	if err := validateCoreEntry(strings.TrimSpace(entry.Title), entry.CoreID, entry.PackageID); err != nil {
 		return err
 	}
-	if err := validateCoreMediaSelection(entry.MediaRole, entry.MediaID); err != nil {
+	if err := validateSlotMediaList(entry.Media); err != nil {
 		return err
 	}
-	if entry.MediaName != "" && (entry.MediaID == "" || !AdmitCoreEntryMediaName(entry.MediaName)) {
-		return fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
-	}
-	if entry.DiskGeometry != nil && (entry.MediaRole != protocol.HardDiskRole || !entry.DiskGeometry.ValidFor(protocol.AtaDiskPagedMaxBytes, protocol.AtaDiskPagedMaxBytes)) {
-		return fmt.Errorf("%w: invalid disk geometry", ErrInvalidCoreEntry)
+	if entry.DiskGeometry != nil {
+		slot, ok := entry.Slot(protocol.AtaDiskUnit)
+		if !ok || slot.Role != protocol.HardDiskRole || !entry.DiskGeometry.ValidFor(protocol.AtaDiskPagedMaxBytes, protocol.AtaDiskPagedMaxBytes) {
+			return fmt.Errorf("%w: invalid disk geometry", ErrInvalidCoreEntry)
+		}
 	}
 	return nil
 }
@@ -137,21 +209,32 @@ func (s *Store) ResolveCoreEntryID(ctx context.Context, title, coreID, packageID
 	return id, nil
 }
 
-const coreEntrySelect = `SELECT e.game_id, g.title, e.core_id, e.package_id, e.media_role, e.media_id, e.media_name, e.firmware_required,
+const coreEntrySelect = `SELECT e.game_id, g.title, e.core_id, e.package_id, e.firmware_required,
 		e.disk_cylinders, e.disk_heads, e.disk_sectors, e.disk_translation,
-		coalesce((SELECT json_group_array(json_object('media_id', m.media_id, 'media_name', m.media_name) ORDER BY m.position) FROM core_entry_media_set AS m WHERE m.game_id = e.game_id), '[]')
+		coalesce((SELECT json_group_array(json_object(
+			'unit', em.unit,
+			'role', em.media_role,
+			'media_id', em.media_id,
+			'name', em.media_name,
+			'more', json(coalesce((SELECT json_group_array(json_object('media_id', m.media_id, 'media_name', m.media_name) ORDER BY m.position) FROM core_entry_media_set AS m WHERE m.game_id = em.game_id AND m.unit = em.unit), '[]'))
+		) ORDER BY em.unit) FROM core_entry_media AS em WHERE em.game_id = e.game_id), '[]')
 		FROM core_entries AS e JOIN games AS g ON g.game_id = e.game_id`
 
 func scanCoreEntry(scan func(...any) error) (CoreEntry, error) {
 	var entry CoreEntry
 	var firmware int
 	var geometry protocol.DiskGeometry
-	var more string
-	err := scan(&entry.GameID, &entry.Title, &entry.CoreID, &entry.PackageID, &entry.MediaRole, &entry.MediaID, &entry.MediaName, &firmware,
-		&geometry.Cylinders, &geometry.Heads, &geometry.SectorsPerTrack, &geometry.Translation, &more)
+	var mediaJSON string
+	err := scan(&entry.GameID, &entry.Title, &entry.CoreID, &entry.PackageID, &firmware,
+		&geometry.Cylinders, &geometry.Heads, &geometry.SectorsPerTrack, &geometry.Translation, &mediaJSON)
 	entry.FirmwareRequired = firmware != 0
-	if err == nil && more != "[]" {
-		err = json.Unmarshal([]byte(more), &entry.MoreMedia)
+	if err == nil && mediaJSON != "[]" {
+		err = json.Unmarshal([]byte(mediaJSON), &entry.Media)
+		for i := range entry.Media {
+			if len(entry.Media[i].More) == 0 {
+				entry.Media[i].More = nil
+			}
+		}
 	}
 	if geometry != (protocol.DiskGeometry{}) {
 		entry.DiskGeometry = &geometry
@@ -168,17 +251,17 @@ func firmwareRequiredInt(required bool) int {
 
 // CreateCoreEntry creates a durable title for coreID without media.
 func (s *Store) CreateCoreEntry(ctx context.Context, title, coreID, packageID string) (CoreEntry, error) {
-	return s.CreateCoreMediaEntry(ctx, title, coreID, packageID, "", "")
+	return s.CreateCoreMediaEntry(ctx, title, coreID, packageID, nil)
 }
 
-// CreateCoreMediaEntry atomically creates a title with an explicit media selection.
-func (s *Store) CreateCoreMediaEntry(ctx context.Context, title, coreID, packageID, mediaRole, mediaID string) (CoreEntry, error) {
-	return s.createCoreEntry(ctx, title, coreID, packageID, mediaRole, mediaID, false, nil, nil, nil)
+// CreateCoreMediaEntry atomically creates a title with explicit per-unit media selections.
+func (s *Store) CreateCoreMediaEntry(ctx context.Context, title, coreID, packageID string, media []SlotMedia) (CoreEntry, error) {
+	return s.createCoreEntry(ctx, title, coreID, packageID, media, false, nil, nil, nil)
 }
 
 // CreateFirmwareRequiredEntry creates a title that requires firmware to become Ready.
-func (s *Store) CreateFirmwareRequiredEntry(ctx context.Context, title, coreID, packageID, mediaRole, mediaID string) (CoreEntry, error) {
-	return s.createCoreEntry(ctx, title, coreID, packageID, mediaRole, mediaID, true, nil, nil, nil)
+func (s *Store) CreateFirmwareRequiredEntry(ctx context.Context, title, coreID, packageID string, media []SlotMedia) (CoreEntry, error) {
+	return s.createCoreEntry(ctx, title, coreID, packageID, media, true, nil, nil, nil)
 }
 
 // CreateCoreROMEntry creates a title and its named ROM selection in one transaction.
@@ -187,7 +270,7 @@ func (s *Store) CreateCoreROMEntry(ctx context.Context, title, coreID, packageID
 		return CoreEntry{}, ErrInvalidCoreROM
 	}
 	rom := &CoreEntryROM{ROMID: romID, MediaID: mediaID, SourceSize: sourceSize}
-	return s.createCoreEntry(ctx, title, coreID, packageID, "", "", firmwareRequired, nil, nil, rom)
+	return s.createCoreEntry(ctx, title, coreID, packageID, nil, firmwareRequired, nil, nil, rom)
 }
 
 type KitHostEntryIdentity struct {
@@ -199,7 +282,7 @@ type KitHostEntryIdentity struct {
 }
 
 // CreateKitHostEntry atomically creates its provenance and optional ROM binding.
-func (s *Store) CreateKitHostEntry(ctx context.Context, title, coreID, packageID, role, mediaID string, identity KitHostEntryIdentity) (CoreEntry, error) {
+func (s *Store) CreateKitHostEntry(ctx context.Context, title, coreID, packageID string, media []SlotMedia, identity KitHostEntryIdentity) (CoreEntry, error) {
 	if protocol.ValidateDigest(identity.Identity) != nil || (identity.SourceGameID != "" && protocol.ValidateGameID(identity.SourceGameID) != nil) {
 		return CoreEntry{}, ErrInvalidCoreEntry
 	}
@@ -209,16 +292,34 @@ func (s *Store) CreateKitHostEntry(ctx context.Context, title, coreID, packageID
 	if identity.ROMID == "" && (identity.ROMMediaID != "" || identity.ROMSourceSize != 0) {
 		return CoreEntry{}, ErrInvalidCoreROM
 	}
-	return s.createCoreEntry(ctx, title, coreID, packageID, role, mediaID, false, &identity, nil, nil)
+	return s.createCoreEntry(ctx, title, coreID, packageID, media, false, &identity, nil, nil)
 }
 
-func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID, mediaRole, mediaID string, firmwareRequired bool, kit *KitHostEntryIdentity, remote *RemoteCoreEntryOrigin, initialROM *CoreEntryROM) (CoreEntry, error) {
+func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID string, media []SlotMedia, firmwareRequired bool, kit *KitHostEntryIdentity, remote *RemoteCoreEntryOrigin, initialROM *CoreEntryROM) (CoreEntry, error) {
 	title = strings.TrimSpace(title)
 	if err := validateCoreEntry(title, coreID, packageID); err != nil {
 		return CoreEntry{}, err
 	}
-	if err := validateCoreMediaSelection(mediaRole, mediaID); err != nil {
+	if err := validateSlotMediaList(media); err != nil {
 		return CoreEntry{}, err
+	}
+	sortedMedia := slices.Clone(media)
+	slices.SortFunc(sortedMedia, func(a, b SlotMedia) int {
+		if a.Unit < b.Unit {
+			return -1
+		}
+		if a.Unit > b.Unit {
+			return 1
+		}
+		return 0
+	})
+	for i := range sortedMedia {
+		if len(sortedMedia[i].More) == 0 {
+			sortedMedia[i].More = nil
+		}
+	}
+	if len(sortedMedia) == 0 {
+		sortedMedia = nil
 	}
 	// Include the exact trimmed title in the logical identity: the display slug
 	// alone loses punctuation, case, non-ASCII text, and long suffixes. Existing
@@ -242,7 +343,7 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID, m
 			gameID = retained
 		}
 	}
-	entry := CoreEntry{GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, MediaRole: mediaRole, MediaID: mediaID, FirmwareRequired: firmwareRequired}
+	entry := CoreEntry{GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, Media: sortedMedia, FirmwareRequired: firmwareRequired}
 	if remote != nil {
 		existing, err := scanCoreEntry(tx.QueryRowContext(ctx, coreEntrySelect+` WHERE e.game_id = (SELECT game_id FROM remote_core_entries WHERE source_id = ? AND source_game_id = ?)`, remote.SourceID, remote.SourceGameID).Scan)
 		if err == nil {
@@ -252,9 +353,14 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID, m
 			return CoreEntry{}, fmt.Errorf("read remote core entry: %w", err)
 		}
 	}
-	if mediaID != "" {
-		if _, err := verifyCoreMedia(ctx, tx, mediaID, io.Discard); err != nil {
+	for _, slot := range sortedMedia {
+		if _, err := verifyCoreMedia(ctx, tx, slot.MediaID, io.Discard); err != nil {
 			return CoreEntry{}, err
+		}
+		for _, m := range slot.More {
+			if _, err := verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
+				return CoreEntry{}, err
+			}
 		}
 	}
 	if err := ensureCorePackageLibrary(ctx, tx); err != nil {
@@ -317,8 +423,18 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID, m
 			return CoreEntry{}, fmt.Errorf("restore retained core entry: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entries(game_id, core_id, package_id, media_role, media_id, firmware_required) VALUES (?, ?, ?, ?, ?, ?)`, gameID, coreID, packageID, mediaRole, mediaID, firmwareRequiredInt(firmwareRequired)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entries(game_id, core_id, package_id, firmware_required) VALUES (?, ?, ?, ?)`, gameID, coreID, packageID, firmwareRequiredInt(firmwareRequired)); err != nil {
 		return CoreEntry{}, fmt.Errorf("insert core entry: %w", err)
+	}
+	for _, slot := range sortedMedia {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_media(game_id, unit, media_role, media_id, media_name) VALUES (?, ?, ?, ?, ?)`, gameID, slot.Unit, slot.Role, slot.MediaID, slot.Name); err != nil {
+			return CoreEntry{}, fmt.Errorf("insert core entry media: %w", err)
+		}
+		for i, m := range slot.More {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_media_set(game_id, unit, position, media_id, media_name) VALUES (?, ?, ?, ?, ?)`, gameID, slot.Unit, i+2, m.MediaID, m.MediaName); err != nil {
+				return CoreEntry{}, fmt.Errorf("insert core entry media set: %w", err)
+			}
+		}
 	}
 	if remote != nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO remote_core_entries(game_id, source_id, source_game_id, package_id, media_id, media_name) VALUES (?, ?, ?, ?, ?, ?)`, gameID, remote.SourceID, remote.SourceGameID, packageID, remote.MediaID, remote.MediaName); err != nil {

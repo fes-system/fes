@@ -3,7 +3,10 @@
 The managed DE25 RAM Tester runs on fes_de25_min_scanout (minimal clk_sys
 scanout) with zero HPS DDR window. Each crossing basis names its rows, the
 clocks_min.sdc lines that bound them, and the synchroniser or handshake that
-qualifies them.
+qualifies them. The read-window sweep models add their capture clock's
+crossings; their constraints are the ones ramtest_managed/build.py writes into
+ramtest-sdram.sdc, which ramtest-clocks.sdc sources, so build.py is a cited
+source.
 """
 import re
 
@@ -15,6 +18,7 @@ SOURCES = {
         '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
         '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
+    'boards/de25nano/ramtest_managed/build.py': 'c6d6ac9f78985129adba9e66bb4b9479ce3622ae73e185f6c404c889026d2d31',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -52,7 +56,81 @@ MIN_SCANOUT_FRAME_STATUS = (
     'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
     'net, data, skew and max delay to 9.500 ns.')
 
+SWEEP_PHY = E + re.escape('sdram|sweep.phy|')
+CAPTURE = 'fes_machine_pll|machine_pll_outclk2'
+MACHINE = 'fes_machine_pll|machine_pll_outclk0'
+SWEEP_SDC = ('source [file join [file dirname [info script]] ramtest-sdram.sdc]',)
+SWEEP_READ_INPUTS = ('Sweep models only (owner\'s decision, 2026-12-19): the DQ pins into the read-capture '
+                     'registers are not timed (set_false_path -from $sdram_data -to $sdram_capture in '
+                     'ramtest-sdram.sdc), because where the word can be sampled is what the sweep measures on '
+                     'the kit at every capture phase. The capture clock, the machine PLL\'s output 2, moves '
+                     'against DRAM_CLK at run time.')
+SWEEP_HANDOFF = ('Sweep models only (owner\'s decision, 2026-12-20): fes_sdram_de25_sweep hands each captured '
+                 'word to the machine clock at a rising edge (rise_q) or a falling edge then a rising edge '
+                 '(fall_q), chosen from the phase so it lands half a clock to a whole clock after the capture '
+                 'edge, and the word holds for a whole clock. ramtest-sdram.sdc holds every handoff path to '
+                 'set_max_delay of half a clock and set_min_delay 0, which then hold at every phase. Both '
+                 'clocks are outputs of the machine PLL, the capture clock moved at run time.')
+
+HELD_SDC = ('    set_max_skew 10.000 -from $launches -to $captures',
+            '    set_max_delay 10.000 -from $launches -to $captures')
+SNAPSHOT_SDC = ('set_max_skew 10.000 -from $launch -to $captures',
+                'set_max_delay 10.000 -from $launch -to $captures')
+HELD_CE = ('Reviewed and approved by Deano on 2026-12-20. Quartus reports this held bundle as a CE-type '
+           'transfer under its handshake\'s synchronised control and lists some of its skew and delays as '
+           'unconstrained, in fits whose machine clock is not a whole ratio of the other clock (first seen '
+           'with the 112 MHz sweep). The bundle\'s own set_net_delay, set_data_delay, set_max_skew and '
+           'set_max_delay of 10 ns in ramtest-clocks.sdc cover every path, less than the two-stage control '
+           'delay, and the payload is held from its toggle until the acknowledgement returns, as the MiSTer '
+           'shell\'s gp-request basis. 0 or 1 rows per fit.')
+
+
+def held_ce(name, sources, sinks, clocks, sdc, note=''):
+    return {'rule': 'CDC-50003', 'name': name, 'count': 1, 'minimum': 0, 'sdc': sdc,
+            'qualifier': HELD_CE + note,
+            'match': {0: nodes(E + sources), 1: nodes(E + sinks),
+                      2: re.escape(clocks[0]), 3: re.escape(clocks[1])}}
+
+
 BASES = (
+    held_ce('held-display-command-argument', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_argument[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-command-index', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_index[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-command-opcode', re.escape('display|crossing|payload[*]'),
+            re.escape('display|crossing|pixel_opcode[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-display-reply-data', re.escape('display|crossing|returned_payload[*]'),
+            re.escape('display|crossing|response_data[*]'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-display-reply-error', re.escape('display|crossing|returned_payload[*]'),
+            re.escape('display|crossing|response_error'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-gp-reply', re.escape('gp_crossing|reply_payload[*]'),
+            re.escape('gp_crossing|gpi[*]'), (MACHINE, SYS), HELD_SDC),
+    held_ce('held-gp-request', re.escape('gp_crossing|request_payload[*]'),
+            re.escape('gp_crossing|machine_gpo[*]'), (SYS, MACHINE), HELD_SDC),
+    held_ce('held-detail-snapshot', re.escape('scanner|detail_payload[*]'),
+            re.escape('status_video|detail[*]'), (MACHINE, PIXEL), SNAPSHOT_SDC),
+    held_ce('held-sweep-result', re.escape('sweep_result[*]'),
+            re.escape('status_video|sweep_view.sweep[*]'), (MACHINE, PIXEL), SWEEP_SDC + SNAPSHOT_SDC,
+            ' Sweep models only: the result is held from sweep_result_valid until reset; ramtest-sdram.sdc '
+            'bounds it the same way.'),
+    {'rule': 'CDC-50001', 'name': 'sweep-read-inputs', 'count': 16, 'minimum': 0, 'sdc': SWEEP_SDC,
+     'qualifier': SWEEP_READ_INPUTS,
+     'match': {0: re.escape('DRAM_DQ[') + r'\d+\]', 1: nodes(SWEEP_PHY + r'dq_capture\[\d+\]'),
+               2: re.escape('DRAM_CLK'), 3: re.escape(CAPTURE)}},
+    {'rule': 'CDC-50001', 'name': 'sweep-handoff-rise', 'count': 16, 'minimum': 0, 'sdc': SWEEP_SDC,
+     'qualifier': SWEEP_HANDOFF,
+     'match': {0: nodes(SWEEP_PHY + r'dq_capture\[\d+\]'), 1: nodes(SWEEP_PHY + r'rise_q\[\d+\]'),
+               2: re.escape(CAPTURE), 3: re.escape(MACHINE)}},
+    {'rule': 'CDC-50002', 'name': 'sweep-capture-lock', 'count': 1, 'minimum': 0, 'sdc': SWEEP_SDC,
+     'qualifier': ('Sweep models only: the machine PLL\'s lock, a level, enters fes_de25_capture_step '
+                   'through a two-stage capture-clock synchroniser (lock_sync); ramtest-sdram.sdc cuts the '
+                   'first stage\'s D pin alone. The stepper acts on the lock only after both stages.'),
+     'match': {0: re.escape('fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg'),
+               1: nodes(E + re.escape('capture_phase|lock_sync[0]')), 3: re.escape(CAPTURE)}},
+    {'rule': 'CDC-50007', 'name': 'sweep-handoff-fall', 'count': 1, 'minimum': 0, 'sdc': SWEEP_SDC,
+     'qualifier': SWEEP_HANDOFF,
+     'match': {0: nodes(SWEEP_PHY + r'dq_capture\[\*\]'), 1: nodes(SWEEP_PHY + r'fall_q\[\*\]'),
+               2: re.escape(CAPTURE), 3: re.escape(MACHINE) + r'(?: \(INVERTED\))?'}},
     # Quartus reports these two status crossings in some fits and treats them as
     # synchronised in others; each is reviewed for 0 or 1 rows while clocks_min.sdc
     # bounds both (Deano, 16-17 Dec 2026; #548).

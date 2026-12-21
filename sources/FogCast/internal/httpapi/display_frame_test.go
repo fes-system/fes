@@ -1,0 +1,207 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+type fakeDisplayFrameController struct {
+	*fakeController
+	frame  protocol.CapturedFrame
+	apiErr *protocol.APIError
+}
+
+func (f *fakeDisplayFrameController) CaptureFrame(context.Context, string) (protocol.CapturedFrame, *protocol.APIError) {
+	return f.frame, f.apiErr
+}
+
+func testRGB24Frame() protocol.CapturedFrame {
+	return protocol.CapturedFrame{
+		Meta: protocol.DisplayFrameMetadata{
+			Source:        protocol.DisplayFrameSourceRaw,
+			CaptureFormat: "fvc1",
+			PixelFormat:   protocol.DisplayFramePixelFormatRGB24,
+			Width:         4,
+			Height:        2,
+			Stride:        12,
+			Sequence:      17,
+			CoreID:        "fes.c64",
+		},
+		Data: bytes.Repeat([]byte{0x10, 0x80, 0xF0}, 8),
+	}
+}
+
+func TestDisplayFrameEndpointFormatsAndAuth(t *testing.T) {
+	ctrl := &fakeDisplayFrameController{
+		fakeController: &fakeController{status: protocol.Status{State: protocol.StateIdle}},
+		frame:          testRGB24Frame(),
+	}
+	handler := httpapi.New(ctrl, "test-token", "test", nil)
+
+	// Unauthenticated must be rejected.
+	unauth := httptest.NewRecorder()
+	handler.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/v1/display/frame", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without auth, got %d", unauth.Code)
+	}
+
+	// PNG default.
+	reqPNG := httptest.NewRequest(http.MethodGet, "/v1/display/frame?source=raw&format=png", nil)
+	reqPNG.Header.Set("Authorization", "Bearer test-token")
+	wPNG := httptest.NewRecorder()
+	handler.ServeHTTP(wPNG, reqPNG)
+	if wPNG.Code != http.StatusOK || wPNG.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("png unexpected response: code=%d ct=%q body=%s", wPNG.Code, wPNG.Header().Get("Content-Type"), wPNG.Body.String())
+	}
+	if img, err := png.Decode(bytes.NewReader(wPNG.Body.Bytes())); err != nil || img.Bounds().Dx() != 4 || img.Bounds().Dy() != 2 {
+		t.Fatalf("invalid png output: err=%v", err)
+	}
+	if wPNG.Header().Get(protocol.DisplayFrameSourceHeader) != "raw" || wPNG.Header().Get(protocol.DisplayFrameSequenceHeader) != "17" {
+		t.Fatalf("missing frame headers: %v", wPNG.Header())
+	}
+
+	// JPEG.
+	reqJPG := httptest.NewRequest(http.MethodGet, "/v1/display/frame?format=jpeg&quality=80", nil)
+	reqJPG.Header.Set("Authorization", "Bearer test-token")
+	wJPG := httptest.NewRecorder()
+	handler.ServeHTTP(wJPG, reqJPG)
+	if wJPG.Code != http.StatusOK || wJPG.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("jpeg unexpected response: %d", wJPG.Code)
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(wJPG.Body.Bytes())); err != nil {
+		t.Fatalf("invalid jpeg output: %v", err)
+	}
+
+	// Raw RGB24.
+	reqRaw := httptest.NewRequest(http.MethodGet, "/v1/display/frame?format=raw", nil)
+	reqRaw.Header.Set("Authorization", "Bearer test-token")
+	wRaw := httptest.NewRecorder()
+	handler.ServeHTTP(wRaw, reqRaw)
+	if wRaw.Code != http.StatusOK || !bytes.Equal(wRaw.Body.Bytes(), ctrl.frame.Data) {
+		t.Fatalf("raw mismatch: code=%d len=%d", wRaw.Code, wRaw.Body.Len())
+	}
+}
+
+func TestDisplayStreamEndpointMJPEGAndRaw(t *testing.T) {
+	ctrl := &fakeDisplayFrameController{
+		fakeController: &fakeController{status: protocol.Status{State: protocol.StateIdle}},
+		frame:          testRGB24Frame(),
+	}
+	handler := httpapi.New(ctrl, "test-token", "test", nil)
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// Cancel context immediately after first frame is read.
+	ctx, cancel := context.WithCancel(context.Background())
+	clientReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/display/stream?format=mjpeg&fps=10", nil)
+	clientReq.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(clientReq)
+	if err != nil {
+		cancel()
+		t.Fatalf("mjpeg request failed: %v", err)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "multipart/x-mixed-replace") {
+		cancel()
+		resp.Body.Close()
+		t.Fatalf("unexpected mjpeg ct: %q", resp.Header.Get("Content-Type"))
+	}
+	buf := make([]byte, 2048)
+	n, _ := resp.Body.Read(buf)
+	cancel()
+	resp.Body.Close()
+	if !bytes.Contains(buf[:n], []byte("--fes-frame")) || !bytes.Contains(buf[:n], []byte("image/jpeg")) {
+		t.Fatalf("unexpected mjpeg chunk: %q", string(buf[:n]))
+	}
+
+	// Raw FESF stream.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	rawReq, _ := http.NewRequestWithContext(ctx2, http.MethodGet, srv.URL+"/v1/display/stream?format=raw&fps=15", nil)
+	rawReq.Header.Set("Authorization", "Bearer test-token")
+	rawResp, err := http.DefaultClient.Do(rawReq)
+	if err != nil {
+		cancel2()
+		t.Fatalf("raw stream request failed: %v", err)
+	}
+	var hdrBuf [protocol.RawStreamFrameHeaderBytes]byte
+	if _, err := io.ReadFull(rawResp.Body, hdrBuf[:]); err != nil {
+		cancel2()
+		rawResp.Body.Close()
+		t.Fatalf("read raw header failed: %v", err)
+	}
+	hdr, err := protocol.DecodeRawStreamFrameHeader(hdrBuf)
+	if err != nil {
+		cancel2()
+		rawResp.Body.Close()
+		t.Fatalf("decode raw header failed: %v", err)
+	}
+	payload := make([]byte, hdr.PayloadBytes)
+	if _, err := io.ReadFull(rawResp.Body, payload); err != nil {
+		cancel2()
+		rawResp.Body.Close()
+		t.Fatalf("read raw payload failed: %v", err)
+	}
+	cancel2()
+	rawResp.Body.Close()
+	if !bytes.Equal(payload, ctrl.frame.Data) {
+		t.Fatal("raw stream payload mismatch")
+	}
+}
+
+func TestDisplayFrameAndStreamAllowedWithoutKitLease(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	claimKit(t, manager)
+	ctrl := &fakeDisplayFrameController{
+		fakeController: &fakeController{status: protocol.Status{State: protocol.StateIdle}},
+		frame:          testRGB24Frame(),
+	}
+	handler := httpapi.New(ctrl, "test-token", "test", nil, httpapi.WithKitLease(manager))
+
+	// Unauthenticated still rejected even for read-only display endpoints.
+	unauth := httptest.NewRecorder()
+	handler.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/v1/display/frame", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without auth, got %d", unauth.Code)
+	}
+
+	// Single frame succeeds with no kit lease header while another owner holds the lease.
+	reqFrame := httptest.NewRequest(http.MethodGet, "/v1/display/frame?format=raw", nil)
+	reqFrame.Header.Set("Authorization", "Bearer test-token")
+	wFrame := httptest.NewRecorder()
+	handler.ServeHTTP(wFrame, reqFrame)
+	if wFrame.Code != http.StatusOK || !bytes.Equal(wFrame.Body.Bytes(), ctrl.frame.Data) {
+		t.Fatalf("expected 200 without kit lease, got code=%d body=%q", wFrame.Code, wFrame.Body.String())
+	}
+
+	// Stream also succeeds with no kit lease header.
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	reqStream, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/display/stream?format=raw&fps=10", nil)
+	reqStream.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(reqStream)
+	if err != nil {
+		cancel()
+		t.Fatalf("stream request without kit lease failed: %v", err)
+	}
+	var hdrBuf [protocol.RawStreamFrameHeaderBytes]byte
+	_, readErr := io.ReadFull(resp.Body, hdrBuf[:])
+	cancel()
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || readErr != nil {
+		t.Fatalf("expected 200 stream without kit lease, got status=%d err=%v", resp.StatusCode, readErr)
+	}
+}

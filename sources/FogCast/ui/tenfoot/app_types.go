@@ -149,6 +149,7 @@ type Snapshot struct {
 	FirmwareCard        FirmwareCardSnapshot
 	TapePicker          TapePickerSnapshot
 	ReducedMotion       bool
+	MenuSounds          bool
 	HostPresentsPaused  bool
 	HostLateAdopt       bool
 	sessionObservation  uint64

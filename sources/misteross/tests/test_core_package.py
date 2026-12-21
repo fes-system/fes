@@ -166,6 +166,24 @@ class CorePackageTests(unittest.TestCase):
         package = read_package(self._directory(first, self.payload))
         self.assertEqual(package.fields, fields)
 
+    def test_source_notice_round_trips_and_checks_runtime_limit(self):
+        fields = tomllib.loads(self.basic_manifest.decode("utf-8"))
+        fields["source"] = {
+            "license": "GPL-3.0-only", "repository": "https://example.invalid/fes",
+            "revision": "a" * 40, "notice": "Source and licences\nCopyright\tFES",
+        }
+        encoded = encode_manifest(fields)
+        self.assertEqual(read_package(self._directory(encoded, self.payload)).fields["source"], fields["source"])
+        self.assertNotEqual(package_identity(encoded, self.payload), package_identity(self.basic_manifest, self.payload))
+        for changes in ({"notice": ""}, {"notice": "bad\x01"}, {"notice": "\\" * 8193},
+                        {"revision": "short"}, {"upstream_repository": "https://example.invalid/upstream"}):
+            bad = copy.deepcopy(fields)
+            bad["source"].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(PackageError):
+                encode_manifest(bad)
+        fields["source"]["notice"] = "\\" * 8192
+        self.assertTrue(encode_manifest(fields))
+
     def test_encode_manifest_preserves_an_empty_interface_array(self):
         fields = tomllib.loads(self.basic_manifest.decode("utf-8"))
         fields["interfaces"] = []

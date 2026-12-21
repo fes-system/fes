@@ -12,6 +12,7 @@
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_gp.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/linux/de25_menu.hpp"
@@ -219,9 +220,11 @@ void AppendUniqueInterface(std::vector<CoreInterface>* out, const CoreInterface&
 Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u;
-	constexpr std::uint64_t kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u;
 	constexpr std::uint64_t kVramBytes = 256u << 10;
+	constexpr std::uint64_t kMpuCtlOffset = generated::FesPc386Mpu401WindowOffset;
+	constexpr std::uint64_t kMpuCtlBytes = generated::FesPc386Mpu401ControlBytes;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct {
 		std::uint64_t offset;
@@ -229,6 +232,7 @@ Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 	} kRegions[] = {
 		{kGuestRamOffset, kGuestRamBytes},
 		{kVramOffset, kVramBytes},
+		{kMpuCtlOffset, kMpuCtlBytes},
 	};
 	for (const auto& region : kRegions) {
 		for (std::uint64_t at = 0; at < region.bytes; at += kGrant) {
@@ -925,6 +929,13 @@ Error De25HdmiPrShellSession::SubmitScanoutFrame(std::uint8_t slot, std::uint32_
 	if (!active_ || !scanout_active_)
 		return SessionFailure(ErrorCode::invalid_request, "persistent HDMI scanout is not active", "menu");
 	return scanout_.Submit(slot, sequence, deadline);
+}
+
+Error De25HdmiPrShellSession::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!active_ || poisoned_ || !scanout_active_ || !gp_)
+		return SessionFailure(ErrorCode::unsupported_interface, "menu audio unavailable", "menu");
+	return gp_->PlayMenuAudio(pcm48k_stereo, frames);
 }
 
 Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)

@@ -47,7 +47,7 @@ EMBEDDED_ARGS ?=
 .PHONY: embedded
 embedded:
 	@$(PYTHON) platform/embedded/experiment.py
-	$(PYTHON) platform/embedded/tamago/run.py $(EMBEDDED_ARGS)
+	$(PYTHON) platform/embedded/fesos/run.py $(EMBEDDED_ARGS)
 
 help:
 	@printf '%s\n' 'FES: start with AGENTS.md and docs/development.md' 'make source-status | check | doctor | build | host | image | verify | rebuild | dev | platform-provision | platform-test | target-acceptance | media | verify-media | rollback-media | test' 'Default: native-integration-dev, the DE10-Nano package-only image' 'Appliance bootstrap builds FES platform/ against the selected FogCast appliance module.' 'make media auto-embeds the private host token; use FES_UNPROVISIONED=1 for CI-only media.' 'Quartus builds the PC/XT diagnostic package and explicit oracles; build does not deploy.'

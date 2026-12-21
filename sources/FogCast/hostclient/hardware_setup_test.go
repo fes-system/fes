@@ -85,7 +85,7 @@ func TestInstalledZX81CreationFinishesEmptyROMWithoutPublicationCatalog(t *testi
 		t.Fatalf("local setup requirement: %+v %v", setup, err)
 	}
 	for i := 0; i < 2; i++ {
-		got, err := client.CreateInstalledCoreEntry(context.Background(), setup, entry.Title, map[string]string{"machine-rom": rom}, "", "")
+		got, err := client.CreateInstalledCoreEntry(context.Background(), setup, entry.Title, map[string]string{"machine-rom": rom}, nil)
 		if err != nil || got.GameID != entry.GameID {
 			t.Fatalf("create/retry: %+v %v", got, err)
 		}
@@ -93,7 +93,7 @@ func TestInstalledZX81CreationFinishesEmptyROMWithoutPublicationCatalog(t *testi
 	if writes != 1 {
 		t.Fatalf("retry overwrote ROM: %d writes", writes)
 	}
-	if _, err := client.CreateInstalledCoreEntry(context.Background(), setup, entry.Title, map[string]string{"machine-rom": strings.Repeat("c", 64)}, "", ""); err == nil {
+	if _, err := client.CreateInstalledCoreEntry(context.Background(), setup, entry.Title, map[string]string{"machine-rom": strings.Repeat("c", 64)}, nil); err == nil {
 		t.Fatal("replaced existing ROM")
 	}
 }
@@ -140,7 +140,7 @@ func TestInstalledZX80SetupAcceptsFamilyROMAndRejectsMenu(t *testing.T) {
 	if err != nil || setup.CoreID != "fes.zx80" || len(setup.ROMs) != 1 || setup.ROMs[0].ID != "zx80-rom" || setup.ROMs[0].SourceSize != 4096 {
 		t.Fatalf("zx80 setup %+v %v", setup, err)
 	}
-	got, err := client.CreateInstalledCoreEntry(context.Background(), setup, "My ZX80", map[string]string{"zx80-rom": rom}, "", "")
+	got, err := client.CreateInstalledCoreEntry(context.Background(), setup, "My ZX80", map[string]string{"zx80-rom": rom}, nil)
 	if err != nil || got.CoreID != "fes.zx80" || got.GameID != "my-zx80" {
 		t.Fatalf("create %+v %v", got, err)
 	}

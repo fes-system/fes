@@ -30,7 +30,7 @@ func TestKitHostEntryMigrationAndAtomicCreation(t *testing.T) {
 		t.Fatalf("prior=%+v err=%v", got, err)
 	}
 	bad := KitHostEntryIdentity{Identity: identity, ROMID: "cart", ROMMediaID: strings.Repeat("c", 64), ROMSourceSize: 1024}
-	if _, err := store.CreateKitHostEntry(ctx, "Generated", "fes.sms", pkg, "", "", bad); err == nil {
+	if _, err := store.CreateKitHostEntry(ctx, "Generated", "fes.sms", pkg, nil, bad); err == nil {
 		t.Fatal("accepted missing ROM")
 	}
 	if _, found, err := store.KitHostEntry(ctx, identity); err != nil || found {
@@ -40,7 +40,7 @@ func TestKitHostEntryMigrationAndAtomicCreation(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("failed create left entry: %+v %v", entries, err)
 	}
-	entry, err := store.CreateKitHostEntry(ctx, "Generated", "fes.sms", pkg, "", "", KitHostEntryIdentity{Identity: identity})
+	entry, err := store.CreateKitHostEntry(ctx, "Generated", "fes.sms", pkg, nil, KitHostEntryIdentity{Identity: identity})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestKitHostExpansionEditsDetachMapping(t *testing.T) {
 			if _, err := s.db.ExecContext(ctx, `INSERT INTO core_expansions(expansion_id,media_id,shell_package_id) VALUES(?,?,?)`, expansion, media.MediaID, pkg); err != nil {
 				t.Fatal(err)
 			}
-			entry, err := s.CreateKitHostEntry(ctx, "Machine", "fes.sms", pkg, "", "", KitHostEntryIdentity{Identity: id})
+			entry, err := s.CreateKitHostEntry(ctx, "Machine", "fes.sms", pkg, nil, KitHostEntryIdentity{Identity: id})
 			if err != nil {
 				t.Fatal(err)
 			}
