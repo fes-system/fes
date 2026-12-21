@@ -700,8 +700,10 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
 		std::size_t end = names.find(',', start);
 		if (end == std::string::npos) end = names.size();
-		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
+		// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
+		std::string name = names.substr(start, std::min(end, names.find_first_of("|(", start)) - start);
 		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+		if (name == "lt" || name == "rt") name.pop_back();
 		for (const auto& entry : pad) {
 			// A pad button drives one core button: the first that names it.
 			const bool used = std::any_of(map.begin(), map.end(),

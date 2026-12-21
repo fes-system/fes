@@ -275,6 +275,11 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(joystick("SMS;;J1,Fire 1,Fire 2,Pause;", kMisterShellPadA | kMisterShellPadStart) == 0);
 	assert(joystick("GB;;J1,A,B,Select,Start;", kMisterShellPadStart | kMisterShellPadB) == 0xa0);
 	assert(joystick("X;;J,a,b;", kMisterShellPadB) == 0x20);
+	// The SNES core's own list: notes in brackets, and LT and RT for L and R.
+	const std::string snes = "SNES;;J1,A(SS Fire),B(SS Cursor),X(SS TurboSw),Y(SS Pause),LT(SS Cursor),RT(SS Fire),Select,Start;V,v1";
+	const std::uint16_t snes_pad[] = {kMisterShellPadA, kMisterShellPadB, kMisterShellPadX, kMisterShellPadY,
+		kMisterShellPadL, kMisterShellPadR, kMisterShellPadSelect, kMisterShellPadStart};
+	for (unsigned button = 0; button < 8; ++button) assert(joystick(snes, snes_pad[button]) == 0x10u << button);
 
 	FakeShell fake;
 	fake.config = nes;

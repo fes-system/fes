@@ -156,7 +156,8 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
 // standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
-// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched, up to a
+// bracket, with LT and RT as L and R.
 std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
