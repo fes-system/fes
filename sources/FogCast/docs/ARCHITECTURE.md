@@ -5640,6 +5640,21 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
+the settings of the core's own menu across `POST /v1/session/core-options`
+(target agent under kit-lease and maintenance guards) and `POST
+/api/v1/session/core-options` (host API, bound as for CPU HDMI and open to the
+paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
+one choice first. Both answer with every setting the core shows now, because one
+choice can show, hide or grey others. They are backed by Protocol 2
+`core_options` and `set_core_option`. The agent keeps each choice that is not the
+core's default under the kit's core-data root in `options/<core_id>.json`, by
+page, label and value, not by status bit. For a streamed file on such a package
+it sets them before `load_media_stream` and again after it, for settings the core
+shows only once a game is loaded. A setting that is gone, refused or unreadable
+is recorded in diagnostics and never fails the launch. Tenfoot lists them in
+**Settings › Core settings**, which is present only while a MiSTer port runs.
+
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:

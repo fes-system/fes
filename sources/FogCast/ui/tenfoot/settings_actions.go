@@ -440,6 +440,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
 			a.openSettingsFirmwareCardLocked(index)
+		} else if option, ok := a.settingsCoreOptionLocked(id); ok {
+			a.stepCoreOptionLocked(option, cmd)
 		} else if addr, ok := parseSettingsBluetoothDeviceRowID(id); ok && cmd == CmdSelect {
 			a.handleSettingsBluetoothDeviceLocked(id, addr)
 		}

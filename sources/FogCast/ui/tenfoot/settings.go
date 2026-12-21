@@ -8,12 +8,14 @@ import (
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,
 // Settings map). Settings opens on the section list; a section is listed
-// only when it has rows, and Controllers only while a pad is attached. Library &
+// only when it has rows, Core settings only while a MiSTer port runs, and
+// Controllers only while a pad is attached. Library &
 // rooms holds the rows outside v1 and is listed with Show all cores.
 const (
 	settingsSectionList           = ""
 	settingsSectionDisplay        = "display"
 	settingsSectionEffects        = "effects"
+	settingsSectionCoreOptions    = "core-options"
 	settingsSectionControllers    = "controllers"
 	settingsSectionBluetooth      = "bluetooth"
 	settingsSectionFolders        = "folders"
@@ -31,6 +33,7 @@ const (
 var settingsSectionTitles = map[string]string{
 	settingsSectionDisplay:        "Display",
 	settingsSectionEffects:        "Screen FX",
+	settingsSectionCoreOptions:    "Core settings",
 	settingsSectionControllers:    "Controllers",
 	settingsSectionBluetooth:      "Bluetooth",
 	settingsSectionFolders:        "Games folders",
@@ -518,6 +521,9 @@ func (a *App) openSettingsSectionLocked(id string) {
 	}
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
+	}
+	if id == settingsSectionCoreOptions {
+		a.refreshCoreOptionsLocked()
 	}
 	if id == settingsSectionStorage {
 		a.refreshSettingsStorageLocked()

@@ -1214,6 +1214,10 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	// No more values than the bits can hold, and greyed when the core says so.
 	assert(options[3].low == 30 && options[3].values.size() == 4 && !options[3].disabled);
 	assert(MisterOptions(config, 4)[3].disabled);
+	// The Neo Geo's loader sets its system; another core's is the user's choice.
+	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0).size() == 1);
+	// Nothing follows a core's picture shape yet.
+	assert(MisterOptions("SNES;;P1o01,Aspect Ratio,Original,Full Screen;", 0).empty());
 
 	FakeShell fake;
 	fake.config = config;
@@ -1223,10 +1227,11 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	const CoreDescriptor descriptor = Descriptor();
 	CoreDriverContext context;
 	context.descriptor = &descriptor;
-	std::vector<De25MisterShellCoreDriver::OptionState> states;
+	std::vector<CoreOption> states;
 	assert(!driver.Options(&states, ~0ull).ok() && !driver.SetOption(70, 1, ~0ull).ok());
 	assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
 	assert(driver.Options(&states, ~0ull).ok() && states.size() == 4 && states[0].value == 0);
+	assert(states[1].id == 47 && states[1].page == "Audio & Video" && states[1].label == "Palette" && states[1].values.size() == 3);
 	assert(driver.SetOption(70, 4, ~0ull).ok() && driver.SetOption(47, 2, ~0ull).ok());
 	assert(fake.status[4] == (4u << 6) && fake.status[3] == 1 && fake.status[0] == 0);
 	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 4 && states[1].value == 2);

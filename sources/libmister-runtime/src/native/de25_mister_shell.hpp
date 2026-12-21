@@ -148,11 +148,6 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
 	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
 	kMisterShellPadR = 0x800;
-// Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
-// directions are upstream's fixed bits 0-3; button n of the core's J1 list is
-// bit 4+n. The configuration string's jn line names, per J1 button, the
-// standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
-// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
 // One setting of the core's own menu: O (or o, the upper 32 bits) in its
 // configuration string, a field of the 128 status bits.
 struct MisterOption {
@@ -163,9 +158,14 @@ struct MisterOption {
 };
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
-// Entries that drive what FES does not have (savestates, SNAC and the like)
-// are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+// Entries for what FES does not have (savestates, SNAC and the like) or
+// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
 std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
+// Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
+// directions are upstream's fixed bits 0-3; button n of the core's J1 list is
+// bit 4+n. The configuration string's jn line names, per J1 button, the
+// standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
 std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
@@ -209,12 +209,8 @@ public:
 	// Backup RAM", once its writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
-	struct OptionState {
-		MisterOption option;
-		unsigned value = 0;
-	};
 	// The settings the core shows now, and their values.
-	Error Options(std::vector<OptionState>* options, std::uint64_t deadline);
+	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
 	// Set the setting whose lowest status bit is low, as a menu choice does.
 	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
 private:

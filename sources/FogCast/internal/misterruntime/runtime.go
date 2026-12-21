@@ -35,6 +35,7 @@ type Runtime struct {
 	healthTimeout          time.Duration
 	developmentRBFPath     string
 	corePackageRoot        string
+	coreOptionsRoot        string
 	diskImageRoot          string
 	soundFontRoot          string
 	discStaging            func(context.Context) (string, error)
@@ -61,6 +62,13 @@ func WithDevelopmentRBFPath(path string) RuntimeOption {
 func WithCorePackageRoot(path string) RuntimeOption {
 	return func(runtime *Runtime) {
 		runtime.corePackageRoot = path
+	}
+}
+
+// WithCoreOptionsRoot names the directory that keeps MiSTer ports' settings.
+func WithCoreOptionsRoot(path string) RuntimeOption {
+	return func(runtime *Runtime) {
+		runtime.coreOptionsRoot = path
 	}
 }
 

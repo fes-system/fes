@@ -710,12 +710,17 @@ bool OptionBits(const std::string& name, bool upper, unsigned* low, unsigned* wi
 	return true;
 }
 
-// Settings that act on hardware or services FES does not have.
-bool UnsupportedOption(const std::string& label)
+// Settings that act on hardware or services FES does not have, that FES decides
+// itself (when a save is written), or that nothing here follows (the picture's
+// shape). The Neo Geo's system and BIOS come from the user's files.
+bool UnsupportedOption(const std::string& core, const std::string& label)
 {
-	static const char* const names[] = {"Autosave", "Savestates to SDCard", "Savestate Slot", "SNAC",
-		"Pause when OSD is open", "Cheats Enabled"};
-	return std::any_of(std::begin(names), std::end(names), [&](const char* name) { return CaseEqual(label, name); });
+	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
+		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
+		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled", "Aspect ratio"};
+	const auto is = [&](const char* name) { return CaseEqual(label, name); };
+	return std::any_of(std::begin(names), std::end(names), is) ||
+		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
 }
 } // namespace
 
@@ -760,7 +765,7 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		option.label = parts[1];
 		option.values.assign(parts.begin() + 2, std::find(parts.begin() + 2, parts.end(), std::string()));
 		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
-		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(option.label)) continue;
+		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label)) continue;
 		bool taken = false;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
@@ -890,7 +895,7 @@ Error De25MisterShellCoreDriver::PulseStatus(unsigned bit, std::uint64_t deadlin
 	return error.ok() ? cleared : error;
 }
 
-Error De25MisterShellCoreDriver::Options(std::vector<OptionState>* options, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::Options(std::vector<CoreOption>* options, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	options->clear();
@@ -899,12 +904,16 @@ Error De25MisterShellCoreDriver::Options(std::vector<OptionState>* options, std:
 	const Error error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
 	for (MisterOption& option : MisterOptions(config_, mask)) {
-		OptionState state;
+		CoreOption state;
+		state.id = option.low;
 		for (unsigned at = 0; at < option.width; ++at) {
 			const unsigned bit = option.low + at;
 			state.value |= unsigned(status_[bit / 16] >> (bit % 16) & 1u) << at;
 		}
-		state.option = std::move(option);
+		state.page = std::move(option.page);
+		state.label = std::move(option.label);
+		state.values = std::move(option.values);
+		state.disabled = option.disabled;
 		options->push_back(std::move(state));
 	}
 	return {};
