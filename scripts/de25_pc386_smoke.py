@@ -299,26 +299,27 @@ def freedos_boot_reading(frame, seen, drive="c"):
 
 
 ATAPI_SMOKE_COM = bytes.fromhex(
-    "fc8cc88ed88ec031c98a0e8000be810085c9742aac493c2074f63c0974f20c20"
-    "3c69742c3c7574623c720f84c0003c700f84d6003c730f84e6003c657455c606"
-    "0d04eec6060e0400c6060f0400e9f300be5b03bf1004b92400e843010f82d600"
-    "a8210f85d000be1804bf8b03b90300f3a60f85c100be2004bf8e03b90c00f3a6"
-    "0f85b200ba9a03e9e000b306b728baad03eb09b302b73abae203eb005352be43"
-    "03bf100431c9e8f600723aa8207536a8017432be4f03bf1004b91200e8e00072"
-    "24a82175205a5b8a26120480e40f88260e048a0e1c04880e0f0438dc750b38f9"
-    "7507e985005a5beb4da20d04eb55be6703bf1004b94000e8a500723aa8217536"
-    "c6064f0424ba1004eb60be7303bf100431c9e88a00721fa821751bbac203eb4a"
-    "be7f03bf100431c9e874007209a8217505bad203eb34a20d04c6060e0400c606"
-    "0f0400a00d04bffe03e82700a00e04bf0104e81e00a00f04bf0404e81500baf3"
-    "03b409cd21b8014ccd21b409cd21b8004ccd2150c0e804e8030058240f04303c"
+    "fc8cc88ed88ec031c98a0e8000be810085c97436ac493c2074f63c0974f20c20"
+    "3c6974383c75746e3c720f84cc003c700f84e2003c730f84f2003c670f840201"
+    "3c740f8406013c657455c6062d04eec6062e0400c6062f0400e90701be7b03bf"
+    "3004b92400e857010f82ea00a8210f85e400be3804bfab03b90300f3a60f85d5"
+    "00be4004bfae03b90c00f3a60f85c600baba03e9f400b306b728bacd03eb09b3"
+    "02b73aba0204eb005352be6303bf300431c9e80a01723aa8207536a8017432be"
+    "6f03bf3004b91200e8f4007224a82175205a5b8a26320480e40f88262e048a0e"
+    "3c04880e2f0438dc750b38f97507e999005a5beb61a22d04eb69be8703bf3004"
+    "b94000e8b900724ea821754ac6066f0424ba3004eb74be9303bf300431c9e89e"
+    "007233a821752fbae203eb5ebe9f03bf300431c9e88800721da8217519baf203"
+    "eb48b81300cd10b8004ccd21b80300cd10b8004ccd21a22d04c6062e0400c606"
+    "2f0400a02d04bf1e04e82700a02e04bf2104e81e00a02f04bf2404e81500ba13"
+    "04b409cd21b8014ccd21b409cd21b8004ccd2150c0e804e8030058240f04303c"
     "3976020407aac3ba770166b900004000eca8807408664975f7b0fff9c3f8c389"
-    "0e0904893e0b0456e8dcff5e0f829100ba7603b002eeba710130c0eeba740130"
+    "0e2904893e2b0456e8dcff5e0f829100ba7603b002eeba710130c0eeba740130"
     "c0ee42b008ee42b0a0ee42b0a0ee56e8b5ff5e7262a821755ea808745aba7001"
     "b90600f36fe89fff724da808743dba7401ec88c342ec88c743d1eb74e8ba7001"
-    "8b3e0b04ed833e0904027208ab832e090402eb0e833e0904017507aac7060904"
-    "00004b75df893e0b04ebba88c3ba760330c0ee88d8f8c388c3ba760330c0ee88"
+    "8b3e2b04ed833e2904027208ab832e290402eb0e833e2904017507aac7062904"
+    "00004b75df893e2b04ebba88c3ba760330c0ee88d8f8c388c3ba760330c0ee88"
     "d8f9c30000000000000000000000000300000012000000000000001200000024"
-    "000000000000002800000000150000010000004500000000200003840000004e"
+    "000000000000002800000000150000010000004500000000200005dc0000004e"
     "000000000000000000000046455370633338362043442d524f4d617461706920"
     "696e7175697279206f6b0d0a24617461706920617474656e74696f6e206f6b0d"
     "0a24617461706920706c6179206f6b0d0a2461746170692073746f70206f6b0d"
@@ -327,7 +328,7 @@ ATAPI_SMOKE_COM = bytes.fromhex(
     "0000000000000000000000000000000000000000000000000000000000000000"
     "00000000000000000000000000000000"
 )
-CD_AUDIO_SECTORS = 900  # 12.0 s at 75 Red Book sectors/s
+CD_AUDIO_SECTORS = 1500  # 20.0 s at 75 Red Book sectors/s
 CD_AUDIO_FREQ_HZ = 1000
 
 
@@ -636,7 +637,7 @@ class Smoke:
         self.record(name, {"capture_id": capture, "generation": self.generation, **reader})
         return capture
 
-    def stop_capture(self, name, capture, *, require_audible=True, expected_size=(320, 400)):
+    def stop_capture(self, name, capture, *, require_audible=True):
         stopped = self.cli("recording", "stop", capture)
         require(stopped.get("capture_id") == capture, "recording Stop selected another capture")
         deadline = time.monotonic() + 120
@@ -657,10 +658,7 @@ class Smoke:
         probe = json.loads(subprocess.check_output(
             ["ffprobe", "-v", "error", "-count_frames", "-show_streams", "-of", "json", str(path)], timeout=25))
         video, audio = probe["streams"]
-        actual_size = (video.get("width"), video.get("height"))
-        size_ok = (actual_size == expected_size) if expected_size is not None else (
-            all(isinstance(dim, int) and dim > 0 for dim in actual_size))
-        require(video.get("codec_name") == "ffv1" and size_ok
+        require(video.get("codec_name") == "ffv1" and (video.get("width"), video.get("height")) == (320, 400)
                 and int(video.get("nb_read_frames", 0)) > 100, f"invalid captured video: {video}")
         require(audio.get("codec_name") == "pcm_s16le" and audio.get("sample_rate") == "48000"
                 and audio.get("channels") == 1, f"invalid captured audio: {audio}")
@@ -674,8 +672,8 @@ class Smoke:
         if require_audible:
             require(audio_ok, f"native PCM was silent: {note}")
         self.record(name + "_published", {"filename": filename, "sha256": digest, "audio": note,
-                    "frames": int(video["nb_read_frames"]), "width": actual_size[0], "height": actual_size[1],
-                    "sample_rate": 48000, "strict_fogcast_completion": True})
+                    "frames": int(video["nb_read_frames"]), "width": 320, "height": 400, "sample_rate": 48000,
+                    "strict_fogcast_completion": True})
         return wave
 
     def doom(self, name, native=False):
@@ -1095,22 +1093,28 @@ class Smoke:
         no_hdmi_audio = getattr(self.args, "no_hdmi_audio", False)
         if no_hdmi_audio:
             require(native, "CD-DA audio check without physical HDMI capture requires fes.capture.pc386-native")
-            capture = self.start_capture("cd_cdda_native")
+            self.dos_command("c:\\atapitst p")
+            self.wait_marker("cd_cdda_play", "atapi play ok")
+            # pc386_native_capture_reader fixes --video-size 320 400; capture in Mode 13h.
+            self.dos_command("c:\\atapitst g")
+            time.sleep(0.5)
+            capture = None
             stopped = False
             try:
-                self.dos_command("c:\\atapitst p")
-                self.wait_marker("cd_cdda_play", "atapi play ok")
+                capture = self.start_capture("cd_cdda_native")
                 time.sleep(5)
-                self.dos_command("c:\\atapitst s")
-                self.wait_marker("cd_cdda_stop", "atapi stop ok")
-                wav_path = self.stop_capture("cd_cdda_native", capture, require_audible=True, expected_size=None)
+                wav_path = self.stop_capture("cd_cdda_native", capture, require_audible=True)
                 stopped = True
             finally:
-                if not stopped:
+                if capture is not None and not stopped:
                     try:
                         self.cli("recording", "stop", capture)
                     except Exception:
                         pass
+                self.dos_command("c:\\atapitst t")
+                time.sleep(0.5)
+            self.dos_command("c:\\atapitst s")
+            self.wait_marker("cd_cdda_stop", "atapi stop ok")
             audio_source = "pc386-native"
             audio_ok, audio_note = judge_audio(
                 audio_windows(wav_path), {"min_rms": NATIVE_AUDIO_MIN_RMS, "tone_hz": CD_AUDIO_FREQ_HZ})

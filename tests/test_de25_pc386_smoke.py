@@ -1133,7 +1133,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 2)
 
     def test_atapi_smoke_com_matches_assembled_source(self):
-        self.assertEqual(len(smoke.ATAPI_SMOKE_COM), 848)
+        self.assertEqual(len(smoke.ATAPI_SMOKE_COM), 880)
         self.assertIn(b"FESpc386 CD-ROM", smoke.ATAPI_SMOKE_COM)
         repo_root = Path(__file__).resolve().parents[1]
         nasm = repo_root / "sources/misteross/build/sim/fes-i386-test386/nasm-2.16.03/nasm"
@@ -1173,46 +1173,6 @@ class QuakeBenchmarkTests(unittest.TestCase):
             rms = (sum(x * x for x in samples) / len(samples)) ** 0.5
             self.assertGreater(rms, 10000)
 
-    def test_stop_capture_accepts_text_mode_when_expected_size_none(self):
-        probe = json.dumps({
-            "streams": [
-                {"codec_name": "ffv1", "width": 720, "height": 400, "nb_read_frames": "150"},
-                {"codec_name": "pcm_s16le", "sample_rate": "48000", "channels": 1},
-            ]
-        })
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp)
-            rec_dir = out / "recordings"
-            rec_dir.mkdir()
-            cap = "d" * 64
-            filename = f"pc386-{cap}.mkv"
-            (rec_dir / filename).write_bytes(b"mkv")
-            run = smoke.Smoke.__new__(smoke.Smoke)
-            run.args = SimpleNamespace(out=out, recordings=rec_dir)
-            run.receipt = {"checks": {}}
-            run.record = Mock()
-            run.readers = Mock(return_value="")
-            run.cli = Mock(side_effect=[
-                {"capture_id": cap},
-                {"capture_id": cap, "state": "complete", "filename": filename},
-            ])
-            with patch.object(smoke.subprocess, "check_output", return_value=probe), \
-                 patch.object(smoke.subprocess, "run"), \
-                 patch.object(smoke, "audio_windows", return_value=[(10000.0, None)] * 80):
-                run.stop_capture("cd_cdda_native", cap, require_audible=True, expected_size=None)
-            self.assertEqual(run.record.call_args.args[1]["width"], 720)
-            self.assertEqual(run.record.call_args.args[1]["height"], 400)
-
-            run.cli = Mock(side_effect=[
-                {"capture_id": cap},
-                {"capture_id": cap, "state": "complete", "filename": filename},
-            ])
-            with patch.object(smoke.subprocess, "check_output", return_value=probe), \
-                 patch.object(smoke.subprocess, "run"), \
-                 patch.object(smoke, "audio_windows", return_value=[(0.0, None)] * 80), \
-                 self.assertRaisesRegex(RuntimeError, "native PCM was silent"):
-                run.stop_capture("cd_cdda_native", cap, require_audible=True, expected_size=None)
-
     def test_cd_boot_and_live_smoke_exercise_atapi_and_cdda_with_cleanup(self):
         run = smoke.Smoke.__new__(smoke.Smoke)
         run.package = "a" * 64
@@ -1242,14 +1202,17 @@ class QuakeBenchmarkTests(unittest.TestCase):
              patch.object(smoke, "audio_windows", return_value=[(9000.0, 1000.0)] * 60):
             run.cd_live_smoke("game", fixtures, native=True)
         run.wait_ocr.assert_called_with("cd_probe_copied", r"=>>|copied")
-        import re as _re
         self.assertRegex("a:Natapitst.com =>> c:\\atapitst.com", r"=>>|copied")
         cli_ops = [c.args[0] for c in run.cli.call_args_list]
         self.assertIn("insert-floppy", cli_ops)
         self.assertIn("eject-floppy", cli_ops)
         self.assertEqual(cli_ops.count("insert-cd"), 2)
         self.assertIn("eject-cd", cli_ops)
-        run.stop_capture.assert_called_once_with("cd_cdda_native", "e" * 64, require_audible=True, expected_size=None)
+        dos_cmds = [c.args[0] for c in run.dos_command.call_args_list]
+        self.assertLess(dos_cmds.index("c:\\atapitst p"), dos_cmds.index("c:\\atapitst g"))
+        self.assertLess(dos_cmds.index("c:\\atapitst g"), dos_cmds.index("c:\\atapitst t"))
+        self.assertLess(dos_cmds.index("c:\\atapitst t"), dos_cmds.index("c:\\atapitst s"))
+        run.stop_capture.assert_called_once_with("cd_cdda_native", "e" * 64, require_audible=True)
 
         # Single transient click or wrong frequency must fail CD-DA native tone validation.
         with patch.object(smoke.time, "sleep"), \
@@ -1257,12 +1220,11 @@ class QuakeBenchmarkTests(unittest.TestCase):
              self.assertRaisesRegex(RuntimeError, "CD-DA native audio tone not detected"):
             run.cd_live_smoke("game", fixtures, native=True)
 
-        # Error during CD-DA must still stop the active native capture.
+        # Error during CD-DA capture must still stop the active native capture and restore text mode.
         run.cli.reset_mock()
-        def fail_on_play(name, marker, timeout=20):
-            if name == "cd_cdda_play":
-                raise RuntimeError("play failed")
-        run.wait_marker = Mock(side_effect=fail_on_play)
-        with patch.object(smoke.time, "sleep"), self.assertRaisesRegex(RuntimeError, "play failed"):
+        run.dos_command.reset_mock()
+        run.stop_capture = Mock(side_effect=RuntimeError("capture failed"))
+        with patch.object(smoke.time, "sleep"), self.assertRaisesRegex(RuntimeError, "capture failed"):
             run.cd_live_smoke("game", fixtures, native=True)
         self.assertIn(call("recording", "stop", "e" * 64), run.cli.call_args_list)
+        self.assertIn(call("c:\\atapitst t"), run.dos_command.call_args_list)

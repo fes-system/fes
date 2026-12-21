@@ -4,8 +4,10 @@
 ;   i: INQUIRY (FES / pc386 CD-ROM)
 ;   u: TEST UNIT READY + REQUEST SENSE (UNIT ATTENTION, sense 06h/28h)
 ;   r: READ(10) LBA 21 (prints the first $-terminated marker line)
-;   p: PLAY AUDIO(10) LBA 32, length 900 sectors (12.0 s)
+;   p: PLAY AUDIO(10) LBA 32, length 1500 sectors (20.0 s)
 ;   s: STOP PLAY / SCAN
+;   g: set VGA Mode 13h (320x200, 320x400 scanout for native capture)
+;   t: set VGA Mode 03h (80x25 text mode)
 ;   e: TEST UNIT READY + REQUEST SENSE (NOT READY / medium not present, sense 02h/3Ah)
     bits 16
     org 0x100
@@ -41,6 +43,10 @@ start:
     je cmd_play
     cmp al, 's'
     je cmd_stop
+    cmp al, 'g'
+    je cmd_gfx
+    cmp al, 't'
+    je cmd_text
     cmp al, 'e'
     je cmd_eject
 .bad_arg:
@@ -154,6 +160,18 @@ cmd_stop:
     jnz fail_status
     mov dx, msg_stop_ok
     jmp print_and_exit
+
+cmd_gfx:
+    mov ax, 0x0013
+    int 0x10
+    mov ax, 0x4c00
+    int 0x21
+
+cmd_text:
+    mov ax, 0x0003
+    int 0x10
+    mov ax, 0x4c00
+    int 0x21
 
 fail_status:
     mov [last_status], al
@@ -309,7 +327,7 @@ cdb_tur:     db 0x00,0,0,0,0,0,0,0,0,0,0,0
 cdb_sense:   db 0x03,0,0,0,18,0,0,0,0,0,0,0
 cdb_inquiry: db 0x12,0,0,0,36,0,0,0,0,0,0,0
 cdb_read:    db 0x28,0,0,0,0,21,0,0,1,0,0,0
-cdb_play:    db 0x45,0,0,0,0,32,0,0x03,0x84,0,0,0
+cdb_play:    db 0x45,0,0,0,0,32,0,0x05,0xdc,0,0,0
 cdb_stop:    db 0x4e,0,0,0,0,0,0,0,0,0,0,0
 
 str_vendor:  db 'FES'
