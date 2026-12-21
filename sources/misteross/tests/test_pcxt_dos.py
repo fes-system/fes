@@ -19,7 +19,7 @@ class DosEvidenceTest(unittest.TestCase):
             build = root / 'build/sim/fes-pcxt/dos'
             build.mkdir(parents=True)
             (build / 'result.json').write_text('old success')
-            args = SimpleNamespace(scenario='dos', writable_test=False)
+            args = SimpleNamespace(scenario='dos', writable_test=False, fes_bios=False)
             with patch.object(dos, 'ROOT', root), \
                  patch.object(dos, 'check_space', side_effect=ValueError('low disk')):
                 with self.assertRaisesRegex(ValueError, 'low disk'):
@@ -39,7 +39,7 @@ class DosEvidenceTest(unittest.TestCase):
                          'right-control.ppm', 'right-key.ppm')
                 for name in names:
                     (build / name).write_text('old evidence')
-                args = SimpleNamespace(scenario=scenario, bios=None, font=None, download=False,
+                args = SimpleNamespace(scenario=scenario, bios=None, font=None, download=False, fes_bios=False,
                                        writable_test=writable)
                 with patch.object(dos, 'ROOT', root), \
                      patch.object(dos, 'check_space'), \
@@ -51,7 +51,7 @@ class DosEvidenceTest(unittest.TestCase):
     def test_writable_application_scenarios_fail_before_input_preparation(self):
         for scenario in ('com', 'game'):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
-                args = SimpleNamespace(scenario=scenario, writable_test=True)
+                args = SimpleNamespace(scenario=scenario, writable_test=True, fes_bios=False)
                 with patch.object(dos, 'ROOT', Path(directory)), \
                      patch.object(dos.bios, 'fixture_inputs') as fixture:
                     with self.assertRaisesRegex(ValueError, 'requires the dos scenario'):
@@ -85,7 +85,7 @@ class DosEvidenceTest(unittest.TestCase):
                 tb = root / 'cores/fes-pcxt/sim/dos_tb.cpp'
                 tb.parent.mkdir(parents=True)
                 tb.write_text('testbench')
-                args = SimpleNamespace(scenario=scenario, writable_test=writable, prepare_only=prepare,
+                args = SimpleNamespace(scenario=scenario, writable_test=writable, prepare_only=prepare, fes_bios=False,
                                        disk=disk, digger_exe=None, bios=None, font=None,
                                        download=False, verilator='verilator')
                 identity = {'image_sha256': 'image', 'files': {}, 'program_sha256': 'program',

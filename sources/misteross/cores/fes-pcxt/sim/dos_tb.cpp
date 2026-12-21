@@ -119,14 +119,25 @@ int main(int argc, char **argv) {
         last_dma=dma;last_irq=irq;
         if(consumed) {
             ++instructions;
+#ifdef PCXT_FES_BIOS_POST
+            if(ip==PCXT_FES_BIOS_ERROR || ip==PCXT_FES_BIOS_POST_ERROR) {screen();require(false,"FES XT BIOS reported POST/boot error",cycles);}
+            if(ip==PCXT_FES_BIOS_POST && !post) {post=true;post_cycle=cycles;}
+            if(ip==PCXT_FES_BIOS_BOOT && !boot) {
+#else
             if(ip==0xfe47a)require(false,"BIOS reported POST error",cycles);
             if(ip==0xfe49a && !post) {require(flags==0,"BIOS POST flags",cycles);post=true;post_cycle=cycles;}
             if(ip==0xfe6f2 && !boot) {
+#endif
                 boot=true;boot_cycle=cycles;
                 require(word(0x41a)==word(0x41c),"BIOS keyboard buffer not empty after self-test",cycles);
                 const auto post_text=screen();
+#ifdef PCXT_FES_BIOS_POST
+                require(post && post_text.find("FES XT BIOS 1.00")!=std::string::npos &&
+                        post_text.find("640 KB")!=std::string::npos,"FES XT BIOS POST text missing",cycles);
+#else
                 require(post_text.find("GLaBIOS")!=std::string::npos &&
                         post_text.find("640")!=std::string::npos,"BIOS POST text missing",cycles);
+#endif
                 require(post_text.find("POST Error")==std::string::npos,"BIOS POST error text",cycles);
             }
             if(ip==0x7c00 && !sector) {

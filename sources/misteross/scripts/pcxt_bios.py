@@ -36,6 +36,10 @@ def fixture_inputs(build, bios=None, font=None, download=False):
             raise ValueError('Downloaded BIOS differs from selected fixture')
         path.write_bytes(data)
     rom = checked_file(path, spec['bios'])
+    return write_inputs(build, rom, spec, font)
+
+
+def write_inputs(build, rom, spec, font=None):
     image = firmware_window(rom)
     if font:
         glyphs = Path(font).read_bytes()

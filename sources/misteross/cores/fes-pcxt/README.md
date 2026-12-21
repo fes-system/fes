@@ -363,6 +363,33 @@ minima pooled across 0/30 pF observations alone still do not close that gap.
 The preflight retains the arithmetic, HPS launch-source gap and dedicated
 mask-output coverage distinction; it supplies no physical SDC or timing waiver.
 
+## FES XT BIOS
+
+The original, GPL-3.0-only [FES XT system ROM](firmware/fes_xt/) targets the
+8088 XT motherboard and its 8 KiB system ROM socket. It uses the 5160-style
+BIOS data area and XT model byte, 8086 instruction set, POST banner,
+keyboard BAT and modifier handling, PIC/PIT/DMA and the real 360 KiB floppy
+controller. Text output programs CGA or MDA with the period CRTC interface;
+CGA additionally supports mode selection and packed-pixel BIOS services.
+There is no VGA option ROM, hard disk, CMOS RTC or AT extended-memory service.
+
+```sh
+make -C sources/misteross pcxt-fes-bios
+make -C sources/misteross sim-fes-pcxt-fes-bios
+```
+
+The builder emits `build/firmware/fes-xt/fes-xt.bin` with a reset vector at
+FFFF0h, an XT compatibility date, model byte, ROM checksum and source/symbol
+receipt. `firmware/fes_xt/rom.lock` authenticates the ROM bytes. For a
+deliberate ROM revision, run `scripts/build_fes_xt_bios.py --update-lock`
+from the misteross directory. Graphics text uses the same public-domain
+CGA character glyphs as the display card, with attribution in
+`firmware/THIRD-PARTY-NOTICES.md`. The simulation tests the actual assembled machine with the pinned
+FreeDOS disk. The ROM is under development. The normal installable PC/XT
+profiles still use the independently qualified GLaBIOS ROM while the new ROM's
+DOS services and hardware acceptance are established.
+
+
 ## SDRAM storage
 
 `rtl/pcxt_memory.sv` implements the motherboard's byte VALID/READY/DONE port

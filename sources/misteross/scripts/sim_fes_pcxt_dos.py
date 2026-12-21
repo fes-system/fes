@@ -15,6 +15,7 @@ import subprocess
 import sim_fes_pcxt as sim
 import build_pcxt_freedos_image as freedos
 import pcxt_bios as bios
+import build_fes_xt_bios
 import pcxt_acceptance_media as acceptance
 import verilator_config as lint
 
@@ -111,25 +112,32 @@ def main():
     parser.add_argument('--disk', type=Path, help='previously built floppy image for the selected scenario')
     parser.add_argument('--digger-exe', type=Path, help='independently acquired pinned Digger executable (game only)')
     parser.add_argument('--prepare-only', action='store_true', help='verify inputs and compile without running')
-    parser.add_argument('--bios', type=Path, help='local copy of the BIOS selected by bios.lock')
+    firmware = parser.add_mutually_exclusive_group()
+    firmware.add_argument('--bios', type=Path, help='local copy of the BIOS selected by bios.lock')
+    firmware.add_argument('--fes-bios', action='store_true', help='assemble and test the original FES XT BIOS')
     parser.add_argument('--font', type=Path, help='external normalized 4096-byte CGA font')
     parser.add_argument('--download', action='store_true', help='fetch pinned BIOS, FreeDOS sources and assembler if absent')
     parser.add_argument('--writable-test', action='store_true', help='exercise guest writes and snapshot/restore')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     args = parser.parse_args()
+    if args.fes_bios and args.scenario not in ('dos', 'com'):
+        parser.error('FES XT BIOS currently supports DOS and COM test scenarios')
     if os.environ.get('FES_TOOLCHAIN_CACHE_ROOT') or os.environ.get('CACHE_ROOT'):
         parser.error('simulation does not use the shared compiler cache')
     parent = ROOT / 'build/sim/fes-pcxt'
     parent.mkdir(parents=True, exist_ok=True)
     # A simulator and its frame checker share a build directory. Serialize the
     # entire run, including publication, so evidence cannot mix across runs.
-    with (parent / ('.dos-' + args.scenario + '.lock')).open('w') as lock:
+    suffix = ('-fes-bios' + ('-write' if args.writable_test else '')) if args.fes_bios else ''
+    with (parent / ('.dos-' + args.scenario + suffix + '.lock')).open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         run(args)
 
 
 def run(args):
     name = 'dos' if args.scenario == 'dos' else 'dos-' + args.scenario
+    if args.fes_bios:
+        name += '-fes-bios'
     build = ROOT / 'build/sim/fes-pcxt' / (name + ('-write' if args.writable_test else ''))
     build.mkdir(parents=True, exist_ok=True)
     for name in ('result.json', 'result-pending.json', 'dos.ppm', 'screen.bin', 'screen.txt',
@@ -141,7 +149,17 @@ def run(args):
     if args.writable_test and args.scenario != 'dos':
         raise ValueError('writable test requires the dos scenario')
     check_space(build, args.scenario, args.writable_test)
-    bios.fixture_inputs(build, args.bios, args.font, args.download)
+    firmware_flags = ''
+    if args.fes_bios:
+        rom, info = build_fes_xt_bios.build(build)
+        bios.write_inputs(build, rom.read_bytes(), {'bios': info}, args.font)
+        symbols = info['symbols']
+        firmware_flags = (f" -DPCXT_FES_BIOS_POST={symbols['post_complete']}"
+                          f" -DPCXT_FES_BIOS_BOOT={symbols['boot']}"
+                          f" -DPCXT_FES_BIOS_ERROR={symbols['no_boot']}"
+                          f" -DPCXT_FES_BIOS_POST_ERROR={symbols['memory_failed']}")
+    else:
+        bios.fixture_inputs(build, args.bios, args.font, args.download)
     # Validate the exact bytes supplied to the device against the pinned boot
     # code, geometry and all 8086 FreeDOS files, while allowing harmless
     # unallocated-sector differences between image-building tool versions.
@@ -198,7 +216,7 @@ def run(args):
         "-GWITH_RUNTIME_KEYBOARD=1'b1", *(["-GWITH_WRITABLE=1'b1"] if args.writable_test else []), '--top-module', 'bios_top', '--Mdir', str(build), '-I' + str(build),
         '-I' + str(ROOT / 'cores/fes-common/generated'),
         *('-I' + str(sim.vendor_dir(name)) for name in sim.CHIP_VENDORS),
-        '-CFLAGS', '-std=c++17 -O2' + (' -DPCXT_WRITABLE_TEST=1' if args.writable_test else ''), '-I' + str(ROOT / 'cores/fes-pcxt/sim'),
+        '-CFLAGS', '-std=c++17 -O2' + firmware_flags + (' -DPCXT_WRITABLE_TEST=1' if args.writable_test else ''), '-I' + str(ROOT / 'cores/fes-pcxt/sim'),
         *(str(ROOT / path) for path in sources)], check=True)
     if args.prepare_only:
         print('Inputs and simulation compilation complete; no simulation run.', flush=True)
