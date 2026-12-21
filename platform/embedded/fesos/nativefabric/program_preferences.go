@@ -111,7 +111,7 @@ func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool
 }
 
 // ResolveNativeHome returns whether Tenfoot's modern Rooms home should be
-// enabled on bare-metal TamaGo and which home room ID to open. Unconfigured
+// enabled on bare-metal FesOS and which home room ID to open. Unconfigured
 // cards (absent preferences or the uncustomized SD-image bootstrap sentinel
 // containing only {"home":"library","attract_enabled":false} without Tenfoot's
 // layout/safe-area keys) default to example.home; explicit user-saved prefs

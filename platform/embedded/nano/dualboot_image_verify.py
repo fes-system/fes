@@ -12,10 +12,10 @@ import dualboot_image as image
 def verify(
     linux_image,
     selector_uboot_build,
-    tamago_uboot_build,
+    fesos_uboot_build,
     output,
     *,
-    tamago_staging=None,
+    fesos_staging=None,
     boot_splash=None,
     no_boot_splash=False,
     default_os="linux",
@@ -25,7 +25,7 @@ def verify(
         raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
     linux_image = Path(linux_image).resolve()
     selector_uboot_build = Path(selector_uboot_build).resolve()
-    tamago_uboot_build = Path(tamago_uboot_build).resolve()
+    fesos_uboot_build = Path(fesos_uboot_build).resolve()
     output = Path(output).resolve()
     if output.is_symlink() or not output.is_dir():
         raise ValueError(f"dual-boot output directory missing: {output}")
@@ -57,16 +57,16 @@ def verify(
         raise ValueError("non-FAT partition or MBR bytes differ from source Linux image")
 
     selector_fit, selector_receipt = image.validate_selector_build(selector_uboot_build)
-    tamago_fit, _tamago_receipt, tamago_meta = image.validate_tamago_build(tamago_uboot_build)
-    staged_files = image.load_tamago_staging(tamago_staging.resolve()) if tamago_staging else {}
+    fesos_fit, _tamago_receipt, fesos_meta = image.validate_fesos_build(fesos_uboot_build)
+    staged_files = image.load_fesos_staging(fesos_staging.resolve()) if fesos_staging else {}
     boot_cfg = image.canonical_boot_cfg(default_os)
 
     if manifest.get("default_os") != default_os:
         raise ValueError(f"manifest default_os={manifest.get('default_os')!r}, want {default_os!r}")
     if manifest.get("selector") != selector_receipt["dualboot_selector"]:
         raise ValueError("manifest selector receipt differs from selector build")
-    if manifest.get("tamago_handoff") != tamago_meta:
-        raise ValueError("manifest tamago_handoff differs from TamaGo FIT")
+    if manifest.get("fesos_handoff") != fesos_meta:
+        raise ValueError("manifest fesos_handoff differs from TamaGo FIT")
 
     fat_offset = layout["fat_partition"]["start_lba"] * image.SECTOR_SIZE
     fat_spec = f"{disk}@@{fat_offset}"
@@ -88,8 +88,8 @@ def verify(
         expected_inputs = {
             "linux_image_sha256": image.sha256_file(linux_image),
             "selector_uboot_fit_sha256": image.sha256_bytes(selector_fit),
-            "tamago_uboot_fit_sha256": image.sha256_bytes(tamago_fit),
-            "tamago_staging_sha256": {
+            "fesos_uboot_fit_sha256": image.sha256_bytes(fesos_fit),
+            "fesos_staging_sha256": {
                 rel: image.sha256_bytes(data) for rel, data in sorted(staged_files.items())
             },
         }
@@ -101,7 +101,7 @@ def verify(
         dualboot_expected = {
             "u-boot.itb": selector_fit,
             "FES/LINUX.ITB": None,
-            "FES/UPLOAD.BIN": tamago_fit,
+            "FES/UPLOAD.BIN": fesos_fit,
             "FES/BOOT.CFG": boot_cfg,
         }
         if splash_bytes is not None:
@@ -128,11 +128,11 @@ def verify(
             actual_data = image.read_fat_file(fat_spec, actual_by_cf[cf], scratch / f"staged-{idx}")
             if actual_data != expected_data:
                 raise ValueError(f"staged file differs on FAT partition: {rel}")
-            if manifest.get("tamago_staged_files", {}).get(rel) != {
+            if manifest.get("fesos_staged_files", {}).get(rel) != {
                 "bytes": len(expected_data),
                 "sha256": image.sha256_bytes(expected_data),
             }:
-                raise ValueError(f"manifest tamago_staged_files differs for {rel}")
+                raise ValueError(f"manifest fesos_staged_files differs for {rel}")
 
         preserved = manifest.get("preserved_linux_files", {})
         expected_preserved = {}

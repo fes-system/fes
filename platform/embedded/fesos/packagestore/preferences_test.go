@@ -490,7 +490,7 @@ func TestPreferencesPathOverrideFallbackAndCreate(t *testing.T) {
 	if err := s.WritePreferences(ctx, updated); err != nil {
 		t.Fatalf("WritePreferences create on FESDATA3: %v", err)
 	}
-	if len(fsys.mkdirCalls) != 1 || fsys.mkdirCalls[0] != "fesdata3/tamago" {
+	if len(fsys.mkdirCalls) != 1 || fsys.mkdirCalls[0] != "fesdata3/fesos" {
 		t.Fatalf("unexpected MkdirAll calls: %v", fsys.mkdirCalls)
 	}
 	gotPrimary, err := s.ReadPreferences(ctx)

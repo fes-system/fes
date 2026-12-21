@@ -8,7 +8,7 @@ distinction. Which cores exist, and what ABI they declare, is
 
 FES is a two-board platform. **DE25-Nano** is the primary board. Bare-metal
 FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)); DE25 Linux is the
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)); DE25 Linux is the
 backup path. **DE10-Nano** remains supported. The parent `make` default is
 still the DE10 `native-integration-dev` package-only image. That default is a
 build convenience, not a statement that DE10 is the only product board.

@@ -384,18 +384,18 @@ func buildMediaUnitStatuses(
 }
 
 // DE25TargetCapabilities returns the target capabilities advertised by bare-metal
-// DE25 TamaGo. hasPRShell indicates whether the persistent HDMI+PR shell is enabled.
+// DE25 FesOS. hasPRShell indicates whether the persistent HDMI+PR shell is enabled.
 func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	seen := map[string]protocol.RuntimeInterface{
 		cg.FesComputerInterfaceVideoFixed720p60ID:     {ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1},
-		cg.FesComputerInterfaceKeyboardHidID:        {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
-		cg.FesComputerInterfaceGamepadPortsID:       {ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1},
+		cg.FesComputerInterfaceKeyboardHidID:          {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
+		cg.FesComputerInterfaceGamepadPortsID:         {ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1},
 		cg.FesComputerInterfaceAudioPcmS16Stereo48kID: {ID: cg.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1},
 		cg.FesComputerInterfaceVideoSessionDisplayID:  {ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1},
-		"fes.fabric.video.display-plane":             {ID: "fes.fabric.video.display-plane", Major: 1},
+		"fes.fabric.video.display-plane":              {ID: "fes.fabric.video.display-plane", Major: 1},
 		runtimeadmission.DE25ScanoutInterfaceID:       {ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
-		runtimeadmission.PC386NativeCaptureID:        {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
-		runtimeadmission.DE25NativeCaptureID:         {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
+		runtimeadmission.PC386NativeCaptureID:         {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
+		runtimeadmission.DE25NativeCaptureID:          {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
 	}
 	for _, iface := range runtimeadmission.DE25MachineInterfaces() {
 		seen[iface.ID] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}
@@ -716,8 +716,7 @@ func (t controllableProgramTarget) loadUploaded(
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	if t.backend.hasPendingLaunch() || t.backend.inputFault != nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "native target is busy or input faulted"}
@@ -802,8 +801,7 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	if !binding.Matches(st) {
@@ -867,8 +865,7 @@ func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding proto
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	if !binding.Matches(st) {
@@ -894,8 +891,7 @@ func (t controllableProgramTarget) ReplaceLiveMedia(ctx context.Context, size in
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	if !binding.Matches(st) {
@@ -926,8 +922,7 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	if !binding.Matches(st) {
@@ -948,12 +943,13 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.Valid() || binding.GameID != "" || size < 1 {
 		return t.Status(), protocol.DevelopmentMediaRequestError()
 	}
-	if err := t.backend.lockOperation(ctx); err != nil {
-		return t.Status(), apiBusyOrLockError(err)
+	if size > maxDevAtapiCdRAMBytes {
+		return t.Status(), &protocol.APIError{
+			Code:    protocol.CodeCacheFull,
+			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
+			Phase:   "request",
+		}
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
-
 	st := t.Status()
 	if !binding.Matches(st) {
 		return st, protocol.DevelopmentMediaIdentityError()
@@ -961,16 +957,21 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
-	if size > maxDevAtapiCdRAMBytes {
-		return st, &protocol.APIError{
-			Code:    protocol.CodeCacheFull,
-			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
-			Phase:   "request",
-		}
-	}
 	data, err := readExactMedia(ctx, size, r)
 	if err != nil {
 		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.unlockAndPublish()
+
+	st = t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if !binding.AcceptsSize(st, size) {
+		return st, protocol.DevelopmentMediaRequestError()
 	}
 	if err := t.backend.withInputPaused(ctx, func() error {
 		return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)

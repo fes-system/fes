@@ -459,7 +459,7 @@ class ParentAffectedTests(unittest.TestCase):
         # compile TamaGo (the room reaches it); any other change keeps them all,
         # as it does every unassigned module.
         self.assertEqual({test.split('.')[0] for test in platform(room['selected'])},
-                         policy.TAMAGO_GO_MODULES)
+                         policy.FESOS_GO_MODULES)
         self.assertEqual(platform(receipt['selected']), platform(full['selected']))
         self.assertEqual(set(receipt['selected']) - platform(receipt['selected']),
                          set(room['selected']) - platform(room['selected']))
@@ -488,8 +488,8 @@ class ParentAffectedTests(unittest.TestCase):
         # documentation, not TamaGo inputs.
         self.assertEqual(policy.platform_modules(
             [host_only, 'docs/development.md', 'sources/FogCast/docs/ARCHITECTURE.md']), frozenset())
-        self.assertEqual(policy.platform_modules([tamago]), policy.TAMAGO_GO_MODULES)
-        self.assertLess(policy.TAMAGO_GO_MODULES, everything)
+        self.assertEqual(policy.platform_modules([tamago]), policy.FESOS_GO_MODULES)
+        self.assertLess(policy.FESOS_GO_MODULES, everything)
         for other in ('scripts/build.py', 'platform/embedded/nano/launcher.md',
                       'sources/misteross/cores/fes-zx81/rtl/top.v', 'sources/FogCastOther/x.go',
                       'sources/libmister-runtime/src/runtime.cpp'):

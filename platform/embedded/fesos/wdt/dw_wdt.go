@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package wdt provides an opt-in Synopsys DesignWare APB Watchdog Timer
-// (snps,dw-wdt) driver for bare-metal TamaGo boards such as Agilex 5 DE25-Nano.
+// (snps,dw-wdt) driver for bare-metal FesOS boards such as Agilex 5 DE25-Nano.
 //
 // Opening a watchdog verifies its DesignWare component type register and never
 // arms the timer. Callers must invoke Start explicitly; once WDT_EN is set in

@@ -56,6 +56,14 @@ func (r *Instance) installRoom() *lua.LTable {
 		r.modal = L.ToBool(1)
 		return 0
 	}))
+	// room.text_input(on) asks the launcher for typed text: while on, a
+	// physical keyboard's characters reach on_text(str) instead of acting
+	// as shortcuts, and Backspace reaches on_input as "backspace". The
+	// room draws its own field and on-screen keys.
+	t.RawSetString("text_input", L.NewFunction(func(L *lua.LState) int {
+		r.textInput = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {

@@ -44,11 +44,11 @@ func linuxDescriptor(t *testing.T) OSImageDescriptor {
 	}
 }
 
-func tamagoDescriptor() OSImageDescriptor {
+func fesosDescriptor() OSImageDescriptor {
 	fit := strings.Repeat("c", 64)
 	return OSImageDescriptor{
 		Format: OSImageDescriptorFormat, FormatVersion: "1.0",
-		Platform: "de25-nano.fesos", Board: "de25-nano", OS: OSTamaGo,
+		Platform: "de25-nano.fesos", Board: "de25-nano", OS: OSFesOS,
 		Version: "2026.12.15-1", FESRevision: testRev,
 		Payload:  OSImagePayload{Kind: PayloadDualBootFIT, URL: "blobs/sha256/cc/" + fit + ".itb", SHA256: fit, Size: 9 << 20},
 		Requires: OSImageRequires{DualBootABI: DualBootABIV1},
@@ -65,7 +65,7 @@ func roundTrip(t *testing.T, d OSImageDescriptor) (OSImageDescriptor, error) {
 }
 
 func TestOSImageDescriptorRoundTrip(t *testing.T) {
-	for _, d := range []OSImageDescriptor{linuxDescriptor(t), tamagoDescriptor()} {
+	for _, d := range []OSImageDescriptor{linuxDescriptor(t), fesosDescriptor()} {
 		got, err := roundTrip(t, d)
 		if err != nil {
 			t.Fatalf("%s: %v", d.Platform, err)
@@ -110,7 +110,7 @@ func TestOSImageDescriptorRefusesInconsistentRecords(t *testing.T) {
 		"dotted board name": func(d *OSImageDescriptor) { d.Board, d.Platform = "de25.nano", "de25.nano.fesos" },
 	}
 	for name, mutate := range tamago {
-		d := tamagoDescriptor()
+		d := fesosDescriptor()
 		mutate(&d)
 		if _, err := roundTrip(t, d); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -119,7 +119,7 @@ func TestOSImageDescriptorRefusesInconsistentRecords(t *testing.T) {
 }
 
 func TestOSImageDescriptorFormatVersions(t *testing.T) {
-	raw, err := json.Marshal(tamagoDescriptor())
+	raw, err := json.Marshal(fesosDescriptor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestOSImageDescriptorFormatVersions(t *testing.T) {
 }
 
 func TestOSImageDescriptorMatchesEntry(t *testing.T) {
-	d := tamagoDescriptor()
+	d := fesosDescriptor()
 	entry := OSImageV2{Platform: d.Platform, Version: d.Version}
 	if err := d.MatchesEntry(entry); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestOSImageDescriptorMatchesEntry(t *testing.T) {
 func TestFetchOSImageIntoMemory(t *testing.T) {
 	fit := []byte(strings.Repeat("fit", 1000))
 	sum := sha256.Sum256(fit)
-	d := tamagoDescriptor()
+	d := fesosDescriptor()
 	d.Payload.SHA256, d.Payload.Size, d.Payload.URL = hex.EncodeToString(sum[:]), int64(len(fit)), "blobs/fit.itb"
 	raw, err := json.Marshal(d)
 	if err != nil {

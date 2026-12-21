@@ -60,22 +60,22 @@ type ProgramBackend struct {
 	librarySettings hostclient.LibrarySettings
 	session         ProgramSession
 	play            programPlay
-	romLink       *hostclient.SessionROMLink
-	keyboard      *programKeyboard
-	inputAttached bool
-	inputFault    error
-	inputPolling  programInputPolling
-	inputBoundary uint64
-	catalog       []*ProgramInstall
-	catalogBytes  int
-	stagedError   error
-	c64Disks      *ProgramC64DiskSet
-	storage       ProgramStorageHandler
-	contentPage   ProgramContentPageProvider
-	gameCovers    map[string]string
-	artwork       map[string]ProgramArtworkAsset
-	pendingMu     sync.Mutex
-	pendingLaunch *pendingMenuLaunch
+	romLink         *hostclient.SessionROMLink
+	keyboard        *programKeyboard
+	inputAttached   bool
+	inputFault      error
+	inputPolling    programInputPolling
+	inputBoundary   uint64
+	catalog         []*ProgramInstall
+	catalogBytes    int
+	stagedError     error
+	c64Disks        *ProgramC64DiskSet
+	storage         ProgramStorageHandler
+	contentPage     ProgramContentPageProvider
+	gameCovers      map[string]string
+	artwork         map[string]ProgramArtworkAsset
+	pendingMu       sync.Mutex
+	pendingLaunch   *pendingMenuLaunch
 }
 
 func (b *ProgramBackend) hasPendingLaunch() bool {
@@ -285,6 +285,18 @@ func (b *ProgramBackend) publish() {
 	b.wire = wire
 	b.viewMu.Unlock()
 }
+
+// unlockAndPublish snapshots state while b.operation is held, releases
+// b.operation, and only then makes the new cached wire view visible so
+// concurrent callers reacting to the published state cannot observe
+// ErrProgramBusy from the completing operation.
+func (b *ProgramBackend) unlockAndPublish() {
+	wire := b.snapshot()
+	b.viewMu.Lock()
+	b.operation.Unlock()
+	b.wire = wire
+	b.viewMu.Unlock()
+}
 func (b *ProgramBackend) cached() map[string]any {
 	b.viewMu.RLock()
 	wire := b.wire
@@ -444,8 +456,7 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
-	defer b.publish()
+	defer b.unlockAndPublish()
 	var data []byte
 	var err error
 	if r.Body != nil {
@@ -675,8 +686,7 @@ func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, 
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
-	defer b.publish()
+	defer b.unlockAndPublish()
 
 	v := b.service.Status()
 	_, _, _, _, prActive := b.service.prShellCoreStatus()

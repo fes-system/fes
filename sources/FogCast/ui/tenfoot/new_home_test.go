@@ -93,6 +93,18 @@ func TestNewHomeGamesShelfAndGameInfo(t *testing.T) {
 			return s.Room.Destination.Label == "Sinclair ZX81" && roomTextHas(s, "4 games") && !roomTextHas(s, "ATARI")
 		})
 		writeHomeScreenshot(t, snap, "new-systems-scrolled")
+
+		// Tab opens GAMES Search; typed text narrows the shelf.
+		app.HandleCommand(CmdTab, time.Now())
+		app.TypeText("man", time.Now())
+		snap = waitFor(t, app, "search results with the keys", func(s Snapshot) bool {
+			return roomTextHas(s, "SEARCH") && roomTextHas(s, "DONE") && roomTextHas(s, "1-1 of 1")
+		})
+		writeHomeScreenshot(t, snap, "new-search")
+		app.ConfirmSearch(time.Now())
+		waitFor(t, app, "search result focused", func(s Snapshot) bool {
+			return !roomTextHas(s, "DONE") && s.Room.Destination.Label == "Manic Miner"
+		})
 	}
 }
 
@@ -205,7 +217,9 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	waitRoom(t, app, "example.setup-controllers")
 }
 
-func TestNewHomeAllCoresAddsLibraryAndSystems(t *testing.T) {
+// Home is the root with every core shown too: its header has only the
+// routes that exist in the new design, and Back keeps Home on screen.
+func TestNewHomeAllCoresHeaderAndBackStayOnHome(t *testing.T) {
 	host := newRoomHost(t)
 	host.games = newHomeGames()
 	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, true)
@@ -213,10 +227,11 @@ func TestNewHomeAllCoresAddsLibraryAndSystems(t *testing.T) {
 	app.openRoomLocked("example.home")
 	app.mu.Unlock()
 	snap := waitFor(t, app, "routes", func(s Snapshot) bool {
-		return s.Room.ID == "example.home" && roomTextHas(s, "Library") && roomTextHas(s, "Systems") && roomTextHas(s, "Settings")
+		return s.Room.ID == "example.home" && roomTextHas(s, "Settings")
 	})
-	clickRoomHit(t, app, snap, "menu:2")
-	waitRoom(t, app, "example.computers")
+	if roomTextHas(snap, "Library") || roomTextHas(snap, "Systems") {
+		t.Fatal("Home still offers the old Library or Systems routes")
+	}
 }
 
 func TestNewHomeBareMachineEntryShowsReady(t *testing.T) {

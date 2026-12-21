@@ -829,17 +829,19 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		}
 		s.done = true
 	}
-	if split && s.ep.In() && s.ep.TransferType == usb.TransferInterrupt && dterr && !s.done && !s.received {
-		s.toggleResync = true
-	}
-	if ints&(1<<4) != 0 {
-		s.nak = true
-	}
-	if wantAck && ints&(1<<5) != 0 {
-		s.ack = true
-	}
-	if (split || hsOut) && ints&(1<<6) != 0 {
-		s.nyet = true
+	if !s.done {
+		if split && s.ep.In() && s.ep.TransferType == usb.TransferInterrupt && dterr && !s.received {
+			s.toggleResync = true
+		}
+		if ints&(1<<4) != 0 {
+			s.nak = true
+		}
+		if wantAck && ints&(1<<5) != 0 {
+			s.ack = true
+		}
+		if (split || hsOut) && ints&(1<<6) != 0 {
+			s.nyet = true
+		}
 	}
 	if !s.done && !s.nak && !s.ack && !s.nyet && !s.toggleResync {
 		if !now.Before(s.deadline) {
@@ -881,7 +883,7 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			h.io.Write32(chReg(ch, hcmask), hcintChHltd)
 			s.halting = true
 			s.haltDeadline = now.Add(50 * time.Millisecond)
-			if split && s.ep.TransferType == usb.TransferInterrupt && ((s.ack && !s.completeSplit) || (s.nyet && s.completeSplit)) {
+			if split && s.ep.TransferType == usb.TransferInterrupt && ((s.ack && !s.completeSplit) || (s.nyet && s.completeSplit) || s.done) {
 				h.waitSplitHalt(ch, now)
 				if h.fault != nil {
 					return
@@ -941,6 +943,36 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		s.waitingSplit = true
 		return
 	}
+	if s.done {
+		s.completeSplit = false
+		s.nak = false
+		s.nyet = false
+		if s.ep.In() {
+			if !s.received {
+				return
+			}
+			s.statRX++
+			s.toggle ^= 2
+			s.inReady = true
+			s.inReadyLen = s.inLen
+			s.nextDue = now.Add(s.effectiveInterval())
+			if irqTS := h.irqTimestampNS.Swap(0); irqTS > 0 {
+				h.latency.record(now.UnixNano() - irqTS)
+			}
+		} else {
+			s.toggle ^= 2
+			if hsOut {
+				s.doPing = false
+			}
+			s.outPending = false
+			s.outDone = true
+			if s.ep.TransferType == usb.TransferInterrupt {
+				s.nextDue = now.Add(s.effectiveInterval())
+			}
+		}
+		return
+	}
+
 	if split && s.nyet && s.completeSplit {
 		s.statNYET++
 		s.nextFrame = (s.csplitFrame + 1) & 0x3fff
@@ -973,32 +1005,6 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 			s.nextDue = now.Add(s.effectiveInterval())
 		}
 		return
-	}
-
-	if s.done {
-		if s.ep.In() {
-			if !s.received {
-				return
-			}
-			s.statRX++
-			s.toggle ^= 2
-			s.inReady = true
-			s.inReadyLen = s.inLen
-			s.nextDue = now.Add(s.effectiveInterval())
-			if irqTS := h.irqTimestampNS.Swap(0); irqTS > 0 {
-				h.latency.record(now.UnixNano() - irqTS)
-			}
-		} else {
-			s.toggle ^= 2
-			if hsOut {
-				s.doPing = false
-			}
-			s.outPending = false
-			s.outDone = true
-			if s.ep.TransferType == usb.TransferInterrupt {
-				s.nextDue = now.Add(s.effectiveInterval())
-			}
-		}
 	}
 }
 

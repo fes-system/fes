@@ -45,14 +45,14 @@ delegate to each other.
 
 ## Verification and CI
 
-- **Automated `tamago` CI lane** (`scripts/ci_tamago.sh`, `scripts/tamago_ci.py`):
+- **Automated `fesos` CI lane** (`scripts/ci_tamago.sh`, `scripts/fesos_ci.py`):
   runs host `go vet` and `-race` tests, dual-board bare-metal cross-builds
   (QEMU `virt` and DE25-Nano), and 12 QEMU regression runs (`probe`,
   `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`,
   `network`, `network-dhcp`, `tenfoot`, `storage`, `play`).
 - **Kit boundary:** Bare-metal TamaGo needs exact-head HIL on any DE25 kit
   (J8G or CBL), the same as Linux. A flaky result is investigated and rerun,
-  not waived. The `tamago` CI lane above stays the host, QEMU and cross-build
+  not waived. The `fesos` CI lane above stays the host, QEMU and cross-build
   check. SD boot trials need no separate human approval. Flash, JTAG and QSPI
   writes still need the owner's direct message. Video jobs default to CBL
   because the two kits share one HDMI capture switch. Historical DE25

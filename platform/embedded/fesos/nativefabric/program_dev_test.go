@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -817,4 +819,90 @@ func TestProgramTargetPartsRoutes(t *testing.T) {
 		t.Fatalf("LoadPartsCore locked = %+v, want BUSY", apiErr)
 	}
 	backend.operation.Unlock()
+}
+
+type blockingMidRead struct {
+	data    []byte
+	offset  int
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingMidRead) Read(p []byte) (int, error) {
+	if r.offset == 0 && len(r.data) > 0 {
+		n := len(r.data) / 2
+		if n == 0 {
+			n = 1
+		}
+		if n > len(p) {
+			n = len(p)
+		}
+		copy(p, r.data[:n])
+		r.offset += n
+		return n, nil
+	}
+	r.once.Do(func() { close(r.entered) })
+	<-r.release
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.offset:])
+	r.offset += n
+	return n, nil
+}
+
+func TestUnlockAndPublishReleasesLockBeforePublishingWire(t *testing.T) {
+	f, _, _ := newSharedMenuFixture(t)
+	b, err := NewProgramBackend(f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const iterations = 200
+	var lastPtr uintptr
+	if initWire := b.cached(); initWire != nil {
+		lastPtr = reflect.ValueOf(initWire).Pointer()
+	}
+	for i := 1; i <= iterations; i++ {
+		if err := b.lockOperation(context.Background()); err != nil {
+			t.Fatalf("producer lockOperation iter %d: %v", i, err)
+		}
+		f.s.state.viewMu.Lock()
+		f.s.state.view.Generation = uint64(i)
+		f.s.state.viewMu.Unlock()
+
+		stop := make(chan struct{})
+		observed := make(chan error, 1)
+		go func(prev uintptr) {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				w := b.cached()
+				if w != nil {
+					ptr := reflect.ValueOf(w).Pointer()
+					if ptr != prev {
+						if err := b.lockOperation(context.Background()); err != nil {
+							observed <- err
+							return
+						}
+						b.operation.Unlock()
+						lastPtr = ptr
+						observed <- nil
+						return
+					}
+				}
+				runtime.Gosched()
+			}
+		}(lastPtr)
+
+		b.unlockAndPublish()
+		if err := <-observed; err != nil {
+			close(stop)
+			t.Fatalf("consumer saw lock error after observing published wire (iter %d): %v", i, err)
+		}
+		close(stop)
+	}
 }

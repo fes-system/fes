@@ -40,25 +40,27 @@ type PlayerSlot struct {
 	Kind      controllers.Kind
 	State     controllers.State
 
-	ctrlOpen       bool
-	intrOpen       bool
-	initStep       uint8
-	initWaitingAck bool
-	initNextTry    time.Time
-	initAttempts   uint8
-	cal            controllers.SwitchStickCal
-	outputSeq      uint8
-	ledManaged     bool
-	ledAssigned    bool
-	ledPort        uint8
-	ledSentPort    uint8
-	ledDirty       bool
-	ledWaiting     bool
-	ledNextTry     time.Time
-	ledAttempts    uint8
-	rumbleRight    uint8
-	rumbleLeft     uint8
-	MouseButtons   uint8
+	ctrlOpen          bool
+	intrOpen          bool
+	initStep          uint8
+	initWaitingAck    bool
+	initNextTry       time.Time
+	initAttempts      uint8
+	cal               controllers.SwitchStickCal
+	outputSeq         uint8
+	ledManaged        bool
+	ledAssigned       bool
+	ledPort           uint8
+	ledSentPort       uint8
+	ledDirty          bool
+	ledWaiting        bool
+	ledNextTry        time.Time
+	ledAttempts       uint8
+	rumbleRight       uint8
+	rumbleLeft        uint8
+	MouseButtons      uint8
+	firstReportLogged bool
+	ctrlRxCount       uint8
 }
 
 func (p *PlayerSlot) ready() bool {
@@ -97,8 +99,9 @@ type Session struct {
 	mgr *l2cap.Manager
 	now func() time.Time
 
-	slots [MaxPlayerSlots]PlayerSlot
-	txBuf [1 + controllers.DualSenseBTOutputLen]byte
+	slots   [MaxPlayerSlots]PlayerSlot
+	txBuf   [1 + controllers.DualSenseBTOutputLen]byte
+	onTrace func(string)
 
 	OnGamepadState       func(slot uint8, kind controllers.Kind, state controllers.State)
 	OnKeyboardReport     func(report []byte)
@@ -141,6 +144,7 @@ func (s *Session) SetTrace(fn func(string)) {
 	if s.tr != nil {
 		s.tr.OnTrace = fn
 	}
+	s.onTrace = fn
 }
 
 // ServiceDataOnly pumps active ACL HIDP traffic without triggering blocking

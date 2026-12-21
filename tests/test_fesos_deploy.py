@@ -303,7 +303,7 @@ class TamagoDeployTests(unittest.TestCase):
                 srv.server_close()
 
     def test_build_fpgaload_command_usb_and_parity_flags(self) -> None:
-        out_dir = Path("/tmp/test-tamago-deploy-out")
+        out_dir = Path("/tmp/test-fesos-deploy-out")
 
         default_cmd = deploy.build_fpgaload_command(
             deploy.parse_args(["--target", "http://127.0.0.1:8182"]),

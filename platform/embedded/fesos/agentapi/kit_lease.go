@@ -48,7 +48,7 @@ type maintenanceRecord struct {
 	startToken string
 }
 
-// KitLeaseManager owns exclusive session and maintenance admission on TamaGo,
+// KitLeaseManager owns exclusive session and maintenance admission on FesOS,
 // matching the wire contract of FogCast internal/kitlease.
 //
 // TTL expiry is tracked strictly using Go's monotonic clock (time.Now()) so

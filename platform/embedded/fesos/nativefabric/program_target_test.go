@@ -175,7 +175,7 @@ func TestProgramTargetServiceWithBootSwitchOptions(t *testing.T) {
 	}
 	ep := &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:02")}
 	sw := &targetBootSwitcherStub{
-		status: agentapi.BootOSStatus{Active: bootconfig.OSTamago, Default: bootconfig.OSLinux, Source: "file"},
+		status: agentapi.BootOSStatus{Active: bootconfig.OSFesOS, Default: bootconfig.OSLinux, Source: "file"},
 	}
 	reboots := 0
 	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f7", Token: "controller-secret", Port: 8181}
@@ -212,7 +212,7 @@ func TestProgramTargetServiceWithBootSwitchOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || st.Active != bootconfig.OSTamago || st.Default != bootconfig.OSLinux {
+	if resp.StatusCode != http.StatusOK || st.Active != bootconfig.OSFesOS || st.Default != bootconfig.OSLinux {
 		t.Fatalf("authenticated GET = %d %+v", resp.StatusCode, st)
 	}
 
@@ -228,7 +228,7 @@ func TestProgramTargetServiceWithBootSwitchOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || res.Next != bootconfig.OSTamago || res.Rebooting || reboots != 0 {
+	if resp.StatusCode != http.StatusOK || res.Next != bootconfig.OSFesOS || res.Rebooting || reboots != 0 {
 		t.Fatalf("POST reboot=false = %d %+v reboots=%d", resp.StatusCode, res, reboots)
 	}
 
