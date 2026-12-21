@@ -171,6 +171,10 @@ def quake_console_ready(text):
                for line in text.splitlines())
 
 
+def quake_dos_prompt_visible(text):
+    return re.search(r"c[:!i1l]\\marks\\quakes[>)}\]_»?]", "".join(text.lower().split())) is not None
+
+
 def bound_console_demo(log):
     marker = re.search(r"(?m)^benchready[ \t]*$", log)
     command = "]" + benchmark.CONSOLE_DEMO
@@ -731,10 +735,10 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            for video_filter in dos_prompt_crop_filters(frame):
-                text = read_region(frame, video_filter, 7)
-                if re.search(r"c[:!i1]\\marks\\quakes[>)}\]_»]", "".join(text.lower().split())):
-                    return {"prompt": "C:\\MARKS\\QUAKES>"}
+            for psm in (7, 8):
+                for video_filter in dos_prompt_crop_filters(frame):
+                    if quake_dos_prompt_visible(read_region(frame, video_filter, psm)):
+                        return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))

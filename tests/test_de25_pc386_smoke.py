@@ -144,6 +144,46 @@ class Pc386SmokeTests(unittest.TestCase):
             ),
         ])
 
+    def test_quake_dos_prompt_visible_accepts_psm8_ocr_variants(self):
+        self.assertTrue(smoke.quake_dos_prompt_visible("C!\\MARKS\\QUAKES? my"))
+        self.assertTrue(smoke.quake_dos_prompt_visible("CI\\MARKS\\QUAKES)"))
+        self.assertFalse(smoke.quake_dos_prompt_visible("CO NMARKSS QUAKES? ge"))
+
+    def test_quake_return_to_dos_retries_with_psm8(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "486dx"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock(return_value=4.0)
+        run.command = Mock(return_value=10.0)
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=0)
+        run.record_quake_arm = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-return-to-dos"):
+                frame = Path("return.png")
+                with patch.object(smoke, "read_region", side_effect=[
+                    "CO NMARKSS QUAKES? ge",
+                    "CO NMARKSS QUAKES? ge",
+                    "C!\\MARKS\\QUAKES? my",
+                ]) as region:
+                    observed["result"] = predicate(frame)
+                    observed["calls"] = region.call_args_list
+                return observed["result"]
+            if name.endswith("-console"):
+                return {"settled_from_monotonic": 58.0}
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        run.quake("sound_off")
+        self.assertEqual(observed["result"], {"prompt": "C:\\MARKS\\QUAKES>"})
+        self.assertEqual([c.args[2] for c in observed["calls"]], [7, 7, 8])
+
     def test_model_is_bound_to_package_manifest(self):
         for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
