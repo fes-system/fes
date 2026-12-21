@@ -2294,7 +2294,16 @@ theme, draw on the same `retro` grid through the stdlib `setup` module, and rout
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
-`letter_offsets` every `library.window` page returns). Its header
+`letter_offsets` every `library.window` page returns; Search on GAMES reads
+`library.window{q = text}`, and Game info's X sets a favourite through
+`library.set_favorite`). Room text entry: while a room has called
+`room.text_input(true)`, `App.textEntryOpenLocked` is true (unless a launcher
+overlay is above the room), so every keyboard path (SDL text events,
+`linuxfb` keys and the delegated native keyboard in
+`native_keyboard_ui_dispatch_linux.go`) treats keys as text, as for the
+launcher's own fields: characters go to the room's `on_text`, Backspace to
+`on_input("backspace")` and Enter to `on_input("text_done")`. The room draws
+its own field and on-screen keys. Its header
 routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
