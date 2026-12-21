@@ -473,7 +473,7 @@ func (a *App) closeCollectionOverlaysLocked() {
 func (a *App) OSKOpen() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked()
+	return a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() || a.roomTextInputLocked()
 }
 
 func (a *App) CollectionMenuOpen() bool {

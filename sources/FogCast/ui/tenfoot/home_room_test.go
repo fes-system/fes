@@ -599,3 +599,40 @@ func TestThemeDefaultsToRetro(t *testing.T) {
 		t.Fatalf("saved theme %q", got)
 	}
 }
+
+// Search on the GAMES Home takes a keyboard's text: Tab opens it, typed
+// characters reach the room instead of acting as shortcuts, and Enter ends
+// it.
+func TestKitHomeSearchTakesTypedText(t *testing.T) {
+	t.Setenv("FOGCAST_HOME_ROOM", "")
+	h := newRoomHost(t)
+	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(opts.PrefsPath)
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(opts.HomeRoom)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "kit Home root", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == defaultHomeID && s.Room.Err == ""
+	})
+	if app.OSKOpen() {
+		t.Fatal("Home takes typed text before Search opens")
+	}
+	app.HandleCommand(CmdTab, time.Now())
+	if !app.OSKOpen() {
+		t.Fatal("Tab on Home did not open Search for typed text")
+	}
+	app.TypeText("hq", time.Now())
+	waitFor(t, app, "typed text in the search field", func(s Snapshot) bool { return roomTextHas(s, "hq") })
+	app.SearchBackspace(time.Now())
+	waitFor(t, app, "backspace in the search field", func(s Snapshot) bool { return !roomTextHas(s, "hq") && roomTextHas(s, "h") })
+	app.ConfirmSearch(time.Now())
+	if app.OSKOpen() {
+		t.Fatal("Enter did not end Search's typing")
+	}
+	if snap := app.Snapshot(); !snap.Room.Open || snap.Room.ID != defaultHomeID {
+		t.Fatalf("Search left Home: %+v", snap.Room)
+	}
+}
