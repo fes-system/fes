@@ -393,6 +393,30 @@ func (s *fakeMultiSource) ForgetBluetoothDevice(address string) error {
 	s.btGen++
 	return nil
 }
+func (s *fakeMultiSource) SetPlayerPort(padID int, player int) error {
+	var targetIdx, otherIdx = -1, -1
+	for i := range s.padDevices {
+		if s.padDevices[i].ID == padID {
+			targetIdx = i
+		} else if s.padDevices[i].Player == player {
+			otherIdx = i
+		}
+	}
+	if targetIdx < 0 || player < 1 || player > usbhub.MaxPlayerPorts {
+		return errors.New("fake: invalid player port reassignment")
+	}
+	oldPlayer := s.padDevices[targetIdx].Player
+	if oldPlayer == player {
+		return nil
+	}
+	s.padDevices[targetIdx].Player = player
+	if otherIdx >= 0 {
+		s.padDevices[otherIdx].Player = oldPlayer
+	}
+	s.padGen++
+	s.btGen++
+	return nil
+}
 func (s *fakeMultiSource) SaveBondsIfDirty(context.Context) (bool, error) {
 	s.saveCalls++
 	if !s.bondsDirty {
@@ -2285,5 +2309,131 @@ func TestProgramMultiInputMenuServiceFastDefersPairingToggle(t *testing.T) {
 	if src.serviceCount == 0 || !src.PairingActive() || p.pendingTogglePairing {
 		t.Fatalf("expected Next to apply deferred pairing toggle: full=%d active=%t pending=%t",
 			src.serviceCount, src.PairingActive(), p.pendingTogglePairing)
+	}
+}
+
+func TestProgramMultiInputPlayerPortSwapRoutesCorePortsAndGuardsRunning(t *testing.T) {
+	f, b, c := backendFixture(t)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second}), 1280, 720, 40)
+	bus := newMultiTestBus()
+	hub, err := usbhub.NewHub(bus, usbhub.Config{Now: func() time.Time { return time.Unix(500, 0) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	cfg := multiTestConfig()
+	cfg.App = app
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, hub, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetBluetooth(p); err != nil {
+		t.Fatalf("SetBluetooth: %v", err)
+	}
+	if err := app.SetPlayerPortController(p); err != nil {
+		t.Fatalf("SetPlayerPortController: %v", err)
+	}
+
+	step := func() {
+		t.Helper()
+		frame, err := p.Next(context.Background())
+		if err != nil {
+			t.Fatalf("Next failed: %v", err)
+		}
+		for _, cmd := range frame.Commands {
+			app.HandleCommand(cmd, frame.At)
+		}
+	}
+
+	// Enumerate wired USB gamepad (ID=1 -> P1), then attach a BT Switch Pro (ID=101 -> P2).
+	step()
+	hub.Bluetooth().OnSlotChanged(0, true, controllers.KindSwitchPro, "Pro Controller")
+	step()
+
+	// Verify initial P1=USB, P2=BT in Tenfoot.
+	now := time.Now()
+	app.HandleCommand(tenfoot.CmdSettings, now)
+	for i, row := range app.Snapshot().Settings.Rows {
+		if row.ID == "section-controllers" {
+			for range i {
+				app.HandleCommand(tenfoot.CmdDown, now)
+			}
+			app.HandleCommand(tenfoot.CmdSelect, now)
+			break
+		}
+	}
+	snap := app.Snapshot().Controllers
+	if !snap.Open || !snap.CanAssignPort || len(snap.Tabs) != 2 || snap.Tabs[0].Label != "P1" || snap.Tabs[1].Label != "P2" {
+		t.Fatalf("unexpected initial tabs: %+v", snap)
+	}
+
+	// Select P2 (BT Pro Controller), open Player port picker, assign to Player 1.
+	if snap.Tabs[snap.Tab].Name != "Pro Controller" {
+		app.HandleCommand(tenfoot.CmdFilterNext, now)
+	}
+	if snap = app.Snapshot().Controllers; snap.Tabs[snap.Tab].Name != "Pro Controller" {
+		t.Fatalf("expected Pro Controller tab selected before swap, got %+v", snap)
+	}
+	for _, cmd := range []tenfoot.Command{tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdDown, tenfoot.CmdRight, tenfoot.CmdRight, tenfoot.CmdSelect, tenfoot.CmdUp, tenfoot.CmdSelect} {
+		app.HandleCommand(cmd, now)
+	}
+	snap = app.Snapshot().Controllers
+	if snap.Player != 1 || snap.Tabs[0].Label != "P1" || snap.Tabs[0].Name != "Pro Controller" ||
+		snap.Tabs[1].Label != "P2" || snap.Tabs[1].Name != "HID 0000:0000" {
+		t.Fatalf("unexpected swapped tabs: %+v", snap)
+	}
+
+	// Verify hub device snapshots reflect the swap immediately.
+	var devs [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+	n := hub.GamepadDevicesInto(devs[:])
+	if n != 2 || devs[0].ID != 1 || devs[0].Player != 2 || devs[1].ID != 101 || devs[1].Player != 1 {
+		t.Fatalf("unexpected hub device ports after swap: %+v", devs[:n])
+	}
+
+	// Release neutral reports before launching a fes.gamepad.ports core.
+	bus.keys()
+	bus.report(multiTestPad, padIdleReport)
+	step()
+
+	ctx := context.Background()
+	play, err := c.Launch(ctx, "native-0")
+	if err != nil || play.ErrorCode != "" {
+		t.Fatalf("Launch failed: play=%+v err=%v", play, err)
+	}
+	wantCaps := cg.FesComputerCapabilityVideoFixed720p60 | cg.FesComputerCapabilityKeyboardHid | cg.FesComputerCapabilityGamepadPorts
+	f.cpu.words[7] = uint16(wantCaps)
+	var build [16]byte
+	for i := range 8 {
+		binary.LittleEndian.PutUint16(build[2*i:], f.cpu.words[8+i])
+	}
+	reopened, err := computer.Open(ctx, f.s.state.computer.port, computerLimits(), computer.Identity{
+		Capabilities: wantCaps,
+		Build:        build,
+	})
+	if err != nil {
+		t.Fatalf("reopen Computer: %v", err)
+	}
+	f.s.state.computer.control = reopened
+	f.s.state.viewMu.Lock()
+	f.s.state.capabilities = wantCaps
+	f.s.state.viewMu.Unlock()
+
+	step() // Enter ProgramRunning & arm neutral fences.
+	// Changing player ports must be refused while a core is running.
+	if err := p.SetPlayerPort(1, 1); err == nil {
+		t.Fatal("expected SetPlayerPort refused while ProgramRunning")
+	}
+
+	// BT Pro Controller (swapped to P1) drives port 0; wired pad (swapped to P2) drives port 1.
+	hub.Bluetooth().OnGamepadState(0, controllers.KindSwitchPro, controllers.State{Buttons: controllers.ButtonSouth})
+	bus.report(multiTestPad, padConfirmReport)
+	step()
+	if f.cpu.controllerPorts[0]&(1<<4) == 0 || f.cpu.controllerPorts[1]&(1<<4) == 0 {
+		t.Fatalf("expected both swapped ports active on P1/P2, got %#v", f.cpu.controllerPorts)
+	}
+	hub.Bluetooth().OnGamepadState(0, controllers.KindSwitchPro, controllers.State{})
+	step()
+	if f.cpu.controllerPorts[0] != 0 || f.cpu.controllerPorts[1]&(1<<4) == 0 {
+		t.Fatalf("expected BT release to clear P1 (port 0) only, keeping wired on P2 (port 1), got %#v", f.cpu.controllerPorts)
 	}
 }

@@ -200,7 +200,11 @@ remain unqualified.
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
-Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
+`App.SetPlayerPortController` similarly attaches an optional local
+`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
+selector in **Settings › Controllers** so players can swap or reassign attached
+pads between Player 1..4 (updating physical player LEDs on the backend;
+implementations must never call back into `App`). Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair controller` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).

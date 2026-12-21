@@ -62,7 +62,8 @@ two clean injection seams:
    supplies frame presentation (`ProgramMenuPlatform`), USB/Bluetooth input
    (`ProgramInputPlatform` / `ProgramGamepadPlatform` /
    `ProgramMultiInputPlatform`, wiring `input/usbhub`, `input/controllers`
-   family glyphs & per-pad Settings › Controllers profiles, and `bt/`), and
+   family glyphs, per-pad Settings › Controllers profiles & P1–P4 player-port
+   reassignment/swap with physical LED sync, and `bt/`), and
    serial control/exit (`ProgramSerialPlatform`).
 
 ```mermaid

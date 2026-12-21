@@ -326,6 +326,13 @@ func (s *sharedProgramMulti) BluetoothGeneration() uint64 { return s.hub.Bluetoo
 func (s *sharedProgramMulti) ForgetBluetoothDevice(address string) error {
 	return s.hub.ForgetBluetoothDevice(address)
 }
+func (s *sharedProgramMulti) SetPlayerPort(padID int, player int) error {
+	err := s.hub.SetPlayerPort(padID, player)
+	if err == nil {
+		s.syncDiagnostics()
+	}
+	return err
+}
 func (s *sharedProgramMulti) SaveBondsIfDirty(ctx context.Context) (bool, error) {
 	return s.hub.SaveBondsIfDirty(ctx)
 }

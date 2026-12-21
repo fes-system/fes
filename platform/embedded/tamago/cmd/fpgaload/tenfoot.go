@@ -545,6 +545,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if err == nil {
 				err = app.SetBluetooth(multiPlatform)
 			}
+			if err == nil {
+				err = app.SetPlayerPortController(multiPlatform)
+			}
 			platform = multiPlatform
 		default:
 			platform, err = nativefabric.NewProgramInputPlatform(serialPlatform, nativeProgramBackend, &sharedProgramKeyboard{programKeyboardSource, &sharedInputMetrics})

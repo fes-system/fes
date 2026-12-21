@@ -3,9 +3,18 @@
 package usbhub
 
 import (
+	"errors"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hidp"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+)
+
+var (
+	errNilHub         = errors.New("usbhub: nil hub")
+	errInvalidPlayer  = errors.New("usbhub: invalid player port")
+	errUnknownGamepad = errors.New("usbhub: gamepad not connected")
 )
 
 // KeyboardNeutral reports whether the combined keyboard is known to be
@@ -307,7 +316,7 @@ func wiredKindHasPlayerLED(kind controllers.Kind) bool {
 	}
 }
 
-func (h *Hub) syncPlayerPortLED(source playerPortSource, slot uint8, port uint8) {
+func (h *Hub) syncPlayerPortLED(source playerPortSource, slot uint8, port uint8, assigned bool) {
 	switch source {
 	case playerPortWired:
 		if int(slot) >= len(h.wiredGamepads) {
@@ -317,6 +326,12 @@ func (h *Hub) syncPlayerPortLED(source playerPortSource, slot uint8, port uint8)
 		if !w.active {
 			return
 		}
+		if !assigned {
+			w.ledAssigned = false
+			w.ledPort = 0
+			w.ledDirty = false
+			return
+		}
 		if !w.ledAssigned || w.ledPort != port {
 			w.ledAssigned = true
 			w.ledPort = port
@@ -324,9 +339,69 @@ func (h *Hub) syncPlayerPortLED(source playerPortSource, slot uint8, port uint8)
 		}
 	case playerPortBT:
 		if h.bt != nil {
-			_ = h.bt.SetPlayerPort(slot, port, true)
+			_ = h.bt.SetPlayerPort(slot, port, assigned)
 		}
 	}
+}
+
+func (h *Hub) padOwnerForID(padID int) (playerPortOwner, bool) {
+	if padID >= 1 && padID <= maxWiredGamepads {
+		slot := padID - 1
+		if h.wiredGamepads[slot].active {
+			return playerPortOwner{source: playerPortWired, slot: uint8(slot)}, true
+		}
+		return playerPortOwner{}, false
+	}
+	if padID >= 101 && padID < 101+hidp.MaxPlayerSlots {
+		slot := padID - 101
+		if h.btSlotActive[slot] {
+			return playerPortOwner{source: playerPortBT, slot: uint8(slot)}, true
+		}
+		return playerPortOwner{}, false
+	}
+	return playerPortOwner{}, false
+}
+
+// SetPlayerPort reassigns or swaps the connected gamepad identified by padID
+// onto player port player (1..MaxPlayerPorts) and updates affected physical
+// player LEDs. Moving a pad to an occupied port swaps the two owners;
+// promoting an unassigned overflow pad displaces the previous owner to
+// unassigned (Player 0).
+func (h *Hub) SetPlayerPort(padID int, player int) error {
+	if h == nil {
+		return errNilHub
+	}
+	if player < 1 || player > MaxPlayerPorts {
+		return errInvalidPlayer
+	}
+	target, ok := h.padOwnerForID(padID)
+	if !ok {
+		return errUnknownGamepad
+	}
+	dstPort := uint8(player - 1)
+	srcPort, hadSrc := h.playerPortFor(target.source, target.slot)
+	if hadSrc && srcPort == dstPort {
+		return nil
+	}
+	displaced := h.playerPorts[dstPort]
+	h.playerPorts[dstPort] = target
+	if hadSrc {
+		h.playerPorts[srcPort] = displaced
+	}
+	h.syncPlayerPortLED(target.source, target.slot, dstPort, true)
+	if displaced.source != playerPortNone {
+		if hadSrc {
+			h.syncPlayerPortLED(displaced.source, displaced.slot, srcPort, true)
+		} else {
+			h.syncPlayerPortLED(displaced.source, displaced.slot, 0, false)
+		}
+	}
+	h.padGeneration++
+	if target.source == playerPortBT || displaced.source == playerPortBT {
+		h.btGeneration++
+	}
+	h.recomputeGamepad()
+	return nil
 }
 
 func (h *Hub) assignPlayerPort(source playerPortSource, slot uint8) int {
@@ -338,7 +413,7 @@ func (h *Hub) assignPlayerPort(source playerPortSource, slot uint8) int {
 	for p, owner := range h.playerPorts {
 		if owner.source == playerPortNone {
 			h.playerPorts[p] = playerPortOwner{source: source, slot: slot}
-			h.syncPlayerPortLED(source, slot, uint8(p))
+			h.syncPlayerPortLED(source, slot, uint8(p), true)
 			h.padGeneration++
 			return p
 		}
