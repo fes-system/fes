@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -48,33 +49,63 @@ func NewMenuDisplayFrameController(capturer MenuFrameCapturer) DisplayFrameContr
 	return menuDisplayFrameController{capturer: capturer}
 }
 
+// MonotonicDisplayFrameController extends DisplayFrameController with a
+// capture-time monotonic nanosecond timestamp for FESF A/V alignment.
+type MonotonicDisplayFrameController interface {
+	DisplayFrameController
+	CaptureFrameMonotonic(ctx context.Context, source string) (protocol.CapturedFrame, uint64, *protocol.APIError)
+}
+
+type menuFrameMetaCapturer interface {
+	CaptureWithMeta(ctx context.Context) (*image.RGBA, string, uint32, uint64, error)
+}
+
 func (m menuDisplayFrameController) CaptureFrame(ctx context.Context, source string) (protocol.CapturedFrame, *protocol.APIError) {
+	frame, _, apiErr := m.CaptureFrameMonotonic(ctx, source)
+	return frame, apiErr
+}
+
+func (m menuDisplayFrameController) CaptureFrameMonotonic(ctx context.Context, source string) (protocol.CapturedFrame, uint64, *protocol.APIError) {
 	if source == "" {
 		source = protocol.DisplayFrameSourceAuto
 	}
 	switch source {
 	case protocol.DisplayFrameSourceAuto, protocol.DisplayFrameSourceDisplay:
 	case protocol.DisplayFrameSourceRaw:
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnsupportedOperation,
 			Message: "raw frame capture requires an active CPU-HDMI core",
 			Phase:   "capture",
 		}
 	default:
-		return protocol.CapturedFrame{}, protocol.DisplayFrameRequestError("frame source must be auto, raw, or display")
+		return protocol.CapturedFrame{}, 0, protocol.DisplayFrameRequestError("frame source must be auto, raw, or display")
 	}
-	img, _, seq, err := m.capturer.CaptureWithSequence(ctx)
+	var (
+		img    *image.RGBA
+		seq    uint32
+		monoNS uint64
+		err    error
+	)
+	if metaCap, ok := m.capturer.(menuFrameMetaCapturer); ok {
+		img, _, seq, monoNS, err = metaCap.CaptureWithMeta(ctx)
+	} else {
+		img, _, seq, err = m.capturer.CaptureWithSequence(ctx)
+		monoNS = monoclock.NowNS()
+	}
 	if err != nil {
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnavailable,
 			Message: err.Error(),
 			Phase:   "capture",
 		}
 	}
+	if monoNS == 0 {
+		monoNS = monoclock.NowNS()
+	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 || uint64(w)*uint64(h)*3 > protocol.MaxDisplayFrameBytes {
-		return protocol.CapturedFrame{}, &protocol.APIError{
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnavailable,
 			Message: "menu framebuffer dimensions out of range",
 			Phase:   "capture",
@@ -102,7 +133,7 @@ func (m menuDisplayFrameController) CaptureFrame(ctx context.Context, source str
 		},
 		Data:        rgb,
 		ContentType: "application/octet-stream",
-	}, nil
+	}, monoNS, nil
 }
 
 func parseDisplayFrameOptions(r *http.Request) (protocol.DisplayFrameOptions, error) {
@@ -255,9 +286,24 @@ func newDisplayFrameMux(
 			return
 		}
 
+		captureOne := func(ctx context.Context, source string) (protocol.CapturedFrame, uint64, *protocol.APIError) {
+			if monoCtrl, ok := ctrl.(MonotonicDisplayFrameController); ok {
+				f, ts, apiErr := monoCtrl.CaptureFrameMonotonic(ctx, source)
+				if apiErr == nil && ts == 0 {
+					ts = monoclock.NowNS()
+				}
+				return f, ts, apiErr
+			}
+			f, apiErr := ctrl.CaptureFrame(ctx, source)
+			if apiErr != nil {
+				return f, 0, apiErr
+			}
+			return f, monoclock.NowNS(), nil
+		}
+
 		// Grab the first frame before committing streaming headers so initial
 		// failures return a clean JSON HTTP error code.
-		frame, apiErr := ctrl.CaptureFrame(r.Context(), opts.Source)
+		frame, monoNS, apiErr := captureOne(r.Context(), opts.Source)
 		if apiErr != nil {
 			writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 			return
@@ -275,7 +321,7 @@ func newDisplayFrameMux(
 		rc := http.NewResponseController(w)
 		flusher, _ := w.(http.Flusher)
 
-		writeOne := func(f protocol.CapturedFrame) error {
+		writeOne := func(f protocol.CapturedFrame, ts uint64) error {
 			// Override HTTPServer.WriteTimeout per frame so monitoring streams stay open.
 			_ = rc.SetWriteDeadline(time.Now().Add(displayStreamWriteTimeout))
 			if opts.Format == protocol.DisplayStreamFormatMJPEG {
@@ -301,13 +347,16 @@ func newDisplayFrameMux(
 					return err
 				}
 			} else {
+				if ts == 0 {
+					ts = monoclock.NowNS()
+				}
 				hdr, err := protocol.EncodeRawStreamFrameHeader(protocol.RawStreamFrameHeader{
 					Width:        uint16(f.Meta.Width),
 					Height:       uint16(f.Meta.Height),
 					PixelFormat:  protocol.DisplayFramePixelFormatRGB24,
 					Source:       f.Meta.Source,
 					Sequence:     f.Meta.Sequence,
-					MonoNS:       uint64(time.Now().UnixNano()),
+					MonoNS:       ts,
 					PayloadBytes: uint32(len(f.Data)),
 				})
 				if err != nil {
@@ -326,7 +375,7 @@ func newDisplayFrameMux(
 			return nil
 		}
 
-		if err := writeOne(frame); err != nil {
+		if err := writeOne(frame, monoNS); err != nil {
 			return
 		}
 		interval := time.Second / time.Duration(opts.FPS)
@@ -339,7 +388,7 @@ func newDisplayFrameMux(
 			case <-r.Context().Done():
 				return
 			case <-ticker.C:
-				next, capErr := ctrl.CaptureFrame(r.Context(), opts.Source)
+				next, nextTS, capErr := captureOne(r.Context(), opts.Source)
 				if capErr != nil {
 					if r.Context().Err() != nil {
 						return
@@ -359,7 +408,7 @@ func newDisplayFrameMux(
 					continue
 				}
 				firstFailure = time.Time{}
-				if err := writeOne(next); err != nil {
+				if err := writeOne(next, nextTS); err != nil {
 					return
 				}
 			}

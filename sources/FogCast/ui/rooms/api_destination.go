@@ -136,8 +136,8 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 		}
 	case optString(opts, "availability") != "":
 		d.Availability = parseAvailability(optString(opts, "availability"))
-	case d.Kind == KindRoom, d.Kind == KindLibrary:
-		// Confirm is enter / open library; availability is unused.
+	case d.Kind == KindRoom:
+		// Confirm enters the room; availability is unused.
 	case len(d.Matches) > 0:
 		d.storePlay(d.Matches, false)
 		if d.Kind == "" {
@@ -445,7 +445,7 @@ func applyPlayFacts(g hostclient.Game, row *lua.LTable) hostclient.Game {
 
 func parseKind(s string) Kind {
 	switch Kind(strings.ToLower(strings.TrimSpace(s))) {
-	case KindGame, KindRoom, KindLibrary, KindUnresolved, KindAction, KindCore, KindFamily:
+	case KindGame, KindRoom, KindUnresolved, KindAction, KindCore, KindFamily:
 		return Kind(strings.ToLower(strings.TrimSpace(s)))
 	default:
 		return ""

@@ -12,14 +12,6 @@ import (
 
 func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 	switch id {
-	case "layout":
-		switch cmd {
-		case CmdLeft:
-			a.setLayoutLocked(prevLayout(a.grid.Mode), true)
-			a.status = "layout " + a.grid.Mode.Label()
-		case CmdRight, CmdSelect:
-			a.cycleLayoutLocked()
-		}
 	case "safe-area":
 		switch cmd {
 		case CmdLeft, CmdSafeAreaOut:
@@ -33,13 +25,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.toggleAttractPrefLocked()
-		}
-	case "home":
-		switch cmd {
-		case CmdLeft, CmdRight:
-			a.toggleHomePrefLocked()
-		case CmdSelect:
-			a.goHomeNowLocked()
 		}
 	case "theme":
 		switch cmd {
@@ -392,11 +377,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		case CmdRight, CmdSelect:
 			a.cycleUpdateChannelLocked(1)
 		}
-	case "rooms-installed":
-		if cmd == CmdSelect {
-			a.settingsOpen = false
-			a.openRoomPickerLocked()
-		}
 	case "themes-installed":
 		if cmd == CmdSelect {
 			a.openSettingsSectionLocked(settingsSectionDisplay)
@@ -520,17 +500,6 @@ func (a *App) openCatalogRoomLocked() {
 	a.openRoomLocked("example.catalog")
 }
 
-func prevLayout(mode LayoutKind) LayoutKind {
-	switch mode {
-	case LayoutGrid:
-		return LayoutList
-	case LayoutShelf:
-		return LayoutGrid
-	default:
-		return LayoutShelf
-	}
-}
-
 func clampSettingsIdle(seconds int) int {
 	if seconds < minSettingsIdleSeconds {
 		return minSettingsIdleSeconds
@@ -576,33 +545,6 @@ func prefsAttractEnabled(prefs tenfootPrefs) bool {
 	return *prefs.AttractEnabled
 }
 
-func (a *App) settingsHomeValueLocked() string {
-	if !a.roomsAvailableLocked() {
-		return "Library (no rooms installed)"
-	}
-	if a.homeRooms {
-		return fmt.Sprintf("Rooms (%d)", a.publicRoomCountLocked())
-	}
-	return "Library"
-}
-
-func (a *App) toggleHomePrefLocked() {
-	if !a.roomsAvailableLocked() {
-		a.settingsStatus = "no rooms installed"
-		if dir := strings.TrimSpace(a.roomsDir); dir != "" {
-			a.settingsStatus = "no rooms in " + dir
-		}
-		a.status = a.settingsStatus
-		return
-	}
-	a.homeRooms = !a.homeRooms
-	if a.homeRooms {
-		a.homeRoom = menuDisplayDefaultHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
-	}
-	a.persistPrefsLocked("home")
-	a.status = "home: " + homePrefValue(a.homeRooms)
-}
-
 func (a *App) toggleReducedMotionLocked() {
 	a.setReducedMotionLocked(!a.reducedMotion, true)
 }
@@ -620,7 +562,6 @@ func (a *App) setReducedMotionLocked(on bool, persist bool) {
 			parent.SetReducedMotion(on)
 		}
 	}
-	a.setSuspendedReducedMotionLocked(on)
 	if on {
 		a.status = "reduced motion on"
 		return

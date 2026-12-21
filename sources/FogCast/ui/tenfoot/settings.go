@@ -41,7 +41,7 @@ var settingsSectionTitles = map[string]string{
 	settingsSectionCatalogSources: "Catalog sources",
 	settingsSectionAbout:          "About & help",
 	settingsSectionDiagnostics:    "Diagnostics",
-	settingsSectionBrowse:         "Library & rooms",
+	settingsSectionBrowse:         "Attract",
 	settingsSectionOverrides:      "Active overrides",
 }
 
@@ -261,7 +261,6 @@ func (a *App) closeSettingsLocked() {
 	a.discardSettingsDraftsLocked()
 	if refreshHome && !a.sessionStopOfferedLocked() && a.launch.Phase != "launching" {
 		a.closeAllRoomsLocked()
-		a.discardLibraryOriginLocked()
 		a.goHomeNowLocked()
 		return
 	}

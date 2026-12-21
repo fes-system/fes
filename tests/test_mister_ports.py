@@ -295,6 +295,18 @@ class RegistryTest(unittest.TestCase):
             self.assertFalse(any(core_id.startswith("mister.") for core_id in loaded))
             self.assertEqual(nightly_catalog.port_rows({}, registry=missing), [])
 
+    def test_distribution_checkout_supplies_pins_and_catalog_spec(self):
+        # The distribution's farm runs a clean fes checkout with FES_DISTRIBUTION set (ADR 0015).
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "config").mkdir()
+            self.registry(tmp, self.ROW).rename(Path(tmp) / "config/cores.toml")
+            code = ("import sys; sys.path.insert(0, 'scripts'); import cores, nightly_catalog; "
+                    "print(cores.REGISTRY, [p.core_id for p in cores.load()], nightly_catalog.SPEC)")
+            output = subprocess.check_output([sys.executable, "-c", code], cwd=cores.ROOT, text=True,
+                                             env=dict(os.environ, FES_DISTRIBUTION=tmp))
+            self.assertEqual(output.split(), [str(Path(tmp) / "config/cores.toml"), "['mister.nes']",
+                                              str(Path(tmp) / "config/catalog-v2/official.toml")])
+
     def test_registry_no_longer_carries_producer_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = self.registry(tmp).with_name("old.toml")
@@ -425,21 +437,21 @@ class ProducerTest(unittest.TestCase):
                                         check_reviewed=lambda tree, core_id: ["not reached"])
         unreviewed = types.SimpleNamespace(
             check_port=lambda tree: [],
-            check_reviewed=lambda tree, core_id: [f"{core_id} has no reviewed config/port-sdram table"])
+            check_reviewed=lambda tree, core_id: ["the core drives SDRAM_* and has no reviewed fes/sdram.toml"])
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=refuses), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
                 self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=unreviewed), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
-            with self.assertRaisesRegex(self.producer.BuildError, "mister.nes has no reviewed config/port-sdram"):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "has no reviewed fes/sdram.toml"):
                 self.producer.check(source)
         broken = self.producer.BuildError("mister.nes table must be version 1")
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value="0" * 64), \
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=b"version = 1\n"), \
                 mock.patch.object(machine_findings, "port_bases", side_effect=broken):
             with self.assertRaisesRegex(self.producer.BuildError, "table must be version 1"):
                 self.producer.check(source)

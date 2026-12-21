@@ -77,30 +77,25 @@ Built-in rooms remain the offline recovery defaults; refreshing those binary
 snapshots is a software update, separate from normal room-pack delivery.
 
 Open **Home** with **h** / **Home** on a keyboard, or **hold B** on a
-gamepad (a shortcut, not the only Home route). When `home` is `rooms`
-and `home_room` names a pack that can be opened, start and Home open
-that room as the root and clear the nested stack. Home does not toggle
-the picker in that case; if that root room is already showing, Home
-stays there. Otherwise the Menu lists pinned rooms, recently played games, Home, Systems,
-installed presentation rooms and the full library. Selecting a room opens it
-(first visit uses the authored start; later visits restore the last
-valid location). Settings has a **Home** row: Left/Right chooses the
-start screen (`library` or `rooms`, persisted as `home` in
-`tenfoot.json`, or `-home`); Confirm goes Home now. There is no Settings
-row for `home_room`. Details / **Y** / `i` pins or unpins the focused
-room (`pinned_rooms` in `tenfoot.json`). **GUIDE/o** opens that system
-menu as a tap.
+gamepad (a shortcut, not the only Home route). Start and Home open
+`home_room` as the root and clear the nested stack; if that root room is
+already showing, Home stays there. When `home_room` is unset or cannot be
+opened, the built-in GAMES / SYSTEMS Home (`example.home`) opens instead.
+There is no room picker and no Settings row for the start screen. The old
+`home` value in `tenfoot.json` is no longer read; only an explicit
+`-home library` keeps the bare library grid, for diagnostic harnesses that
+still drive it. **GUIDE/o** opens the system menu as a tap.
 
 `home_room` is a room id. Precedence is `-home-room`, then `tenfoot.json`
 `home_room`, then `FOGCAST_HOME_ROOM`. The id must match the pack id
-rule (`[a-z0-9][a-z0-9._-]{0,63}`). It applies only when `home` is
-`rooms`; `library` is unchanged. If the id is malformed, the pack is
-missing or invalid, or the room cannot be created, the Home picker is
-shown. The id and reason are written to stderr and posted once per
+rule (`[a-z0-9][a-z0-9._-]{0,63}`). If the id is malformed, the pack is
+missing or invalid, or the room cannot be created, the built-in Home is
+opened. The id and reason are written to stderr and posted once per
 start or Home attempt as `ui.home_room_fallback` (`room`, `reason`).
 They are not shown on the TV. Back inside a nested room pops as usual.
-Back at the home-room root opens Menu, except on a failed root Home,
-where Back or Confirm reopens a fresh Home (see Budgets). While a session is
+Back at the home-room root keeps Home open, except on a failed root Home,
+where Back or Confirm reopens a fresh Home (see Budgets). Back from any
+other root room opens Home. While a session is
 active, Home keeps the playing-view path and does not substitute
 `home_room`.
 
@@ -382,7 +377,7 @@ is ignored) so FES can say so before Play. A pad is not listed: its
 presence does not establish a mapping. With `resolving=true`, `status`
 replaces the generic Checking sentence (for example "Looking for this
 kit's machines…"); Confirm still waits.
-`kind` is `game`, `room`, `library`, `action`, `core`, `family`, or `unresolved`. Omit availability to
+`kind` is `game`, `room`, `action`, `core`, `family`, or `unresolved`. Omit availability to
 let the host classify `matches` into Checking / Missing / Needs a choice /
 Unavailable / Ready. `resolving=true` is Checking. Unresolved without a
 match probe is a non-game location (a platform row, an empty list): the
@@ -482,8 +477,8 @@ destinations expose the same `played` / `completed` / `history` fields.
 Confirm never silently no-ops: Ready plays, a room destination enters,
 and an allowlisted action runs or explains why it cannot. Needs a choice
 opens an edition list unless a household edition preference
-is saved for that query and platform, Missing opens the library, Checking
-and Unavailable show honest copy (Unavailable also opens Details). Confirm
+is saved for that query and platform, Missing says to add the game to a
+games folder in Settings, Checking and Unavailable show honest copy (Unavailable also opens Details). Confirm
 during Checking is acknowledged ("Still checking. Press A again once it
 has finished.") and is not queued: a queued Confirm could start whatever the
 finished list focuses, which the player has not seen. The acknowledgement
@@ -553,7 +548,7 @@ An older agent omits `inputs`.
   launcher rejects Launch while
   a session is active. A script must explain Stop's memory consequences.
 - `rooms.home()` opens the home room when `home_room` is valid, and
-  otherwise the FES Home picker. In a room visited during play,
+  otherwise the built-in Home. In a room visited during play,
   Back returns to the playing view without stopping it. The visible Hardware
   room button, physical keyboard Home and controller Select/View return to
   the active system workbench (or the Sinclair specialist workbench); a
@@ -562,10 +557,7 @@ An older agent omits `inputs`.
 - `rooms.open(id, {game_id=..., core_id=...})` opens a nested room (Back returns
   here and calls `on_resume`). The optional selection is exposed as
   `room.initial_game_id` and `room.initial_core_id`. `rooms.back()` and
-  `rooms.list()` navigate or list rooms. `rooms.open_library{platform=,
-  core_ids=, collection=, layout=}` leaves to the library browser with those
-  filters applied. `core_ids` is an array of core IDs, like
-  `{"fes.coleco"}`.
+  `rooms.list()` navigate or list rooms.
 - `store.get(key[, default])` / `store.set(key, value)` persist strings,
   numbers, booleans and plain tables per room in
   `<config>/FogCast/rooms/<id>.state.json`. On a kit, config is
@@ -698,9 +690,8 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 
 | id | purpose |
 | --- | --- |
-| `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (Search, All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; Up and Down move between rows, and when focus leaves the view the wall turns a page (the focused row lands at the top going down, at the bottom going up). Wall tiles and shelf covers are `gfx.segment` runs, so an unchanged tile or cover is copied rather than drawn; shelf page turns made while a page loads count from the page last asked for. X (`sort`) on GAMES jumps the shelf to the next letter that has games ("#", then A to Z, wrapping) from the focused game's, using the page's `letter_offsets`; presses made while that page loads count from the letter jumped to. Search (Confirm on it, or Tab) takes text with `room.text_input` and `room.modal`: the search field replaces the Continue strip, on-screen keys (A to Z, 0 to 9, a few marks, SPACE, DELETE, DONE) cover the lower shelf, a keyboard types straight in, and the shelf reads `library.window{q = text}` after a 0.3 s pause; B deletes a character and, with none left, puts the keys away; DONE or Enter leaves focus on the results. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, and Get More with `room.has_catalog`; Back at Home keeps Home open; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
+| `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (Search, All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade, plus a bottom-pinned **Workbench** `local_shell` action when `room.has_local_shell` is true) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; Up and Down move between rows, and when focus leaves the view the wall turns a page (the focused row lands at the top going down, at the bottom going up). Wall tiles and shelf covers are `gfx.segment` runs, so an unchanged tile or cover is copied rather than drawn; shelf page turns made while a page loads count from the page last asked for. X (`sort`) on GAMES jumps the shelf to the next letter that has games ("#", then A to Z, wrapping) from the focused game's, using the page's `letter_offsets`; presses made while that page loads count from the letter jumped to. Search (Confirm on it, or Tab) takes text with `room.text_input` and `room.modal`: the search field replaces the Continue strip, on-screen keys (A to Z, 0 to 9, a few marks, SPACE, DELETE, DONE) cover the lower shelf, a keyboard types straight in, and the shelf reads `library.window{q = text}` after a 0.3 s pause; B deletes a character and, with none left, puts the keys away; DONE or Enter leaves focus on the results. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, and Get More with `room.has_catalog`; Back at Home keeps Home open; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
 | `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. X marks or clears the game as a favourite (`library.set_favorite`), shown as a FAVOURITE tag. |
-| `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
 | `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model, read 50 at a time from `library.window` as the list scrolls, so every title is listed; X jumps to the next letter; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
 | `example.setup-controllers` | **First-run setup, step 1, Controls** (#980): waits for a pad (Continue with keyboard; the keyboard and a mouse work without a step), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`), Controller settings (`controllers`) and Skip setup (`setup_skip`). Bluetooth pads pair by holding their pairing button; the step says so. The footer names choose and back with Player 1's own printed glyphs (they follow Swap A / B and saved mappings). |

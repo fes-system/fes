@@ -44,8 +44,8 @@ Any DE25 kit can also open a network audio stream without HDMI capture hardware:
 auth, no kit lease, max 4 concurrent streams) and the host proxy
 `GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
 is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
-`mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
-with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
+`mono_ns` (capture-time `CLOCK_MONOTONIC` nanoseconds) fields as `FESF` so a
+capture tool can align audio with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
 forwards those samples (mono upmixed to stereo) after publication fences
 and a payload CRC check; otherwise, including idle MENU, the stream emits
 timed silence rather than closing. Stopping or replacing a core unmaps

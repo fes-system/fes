@@ -606,6 +606,7 @@ SHARED_RTL = {
     'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
     'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
@@ -794,10 +795,13 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
+        if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_audio_capture_fifo.v':
+            return ('application',), 'shared audio capture FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_menu_audio_fifo.v':
             return ('application', 'menu'), 'shared menu audio FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
+                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/audio_capture_fifo_tb.cpp',
+                'sim/menu_audio_fifo_tb.cpp',
                 'sim/menu_audio_i2s_top.v', 'sim/menu_audio_i2s_tb.cpp',
                 'generated/exchanges.json', 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
@@ -948,7 +952,8 @@ def fpga_cores(path):
 COMMON = 'cores/fes-common/'
 BENCH_INPUTS = {
     'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v',
-                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v'}),
+                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v',
+                              COMMON + 'rtl/fes_audio_capture_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',

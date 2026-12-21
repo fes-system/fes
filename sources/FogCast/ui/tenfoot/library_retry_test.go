@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net"
 	"net/http"
@@ -18,8 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/testwait"
+
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestLibraryNetRetryClassifiesErrors(t *testing.T) {
@@ -165,71 +165,6 @@ func TestLibraryRetriesATruncatedResponseThenRestoresFocus(t *testing.T) {
 	if launches.Load() != 0 {
 		t.Fatalf("launches = %d", launches.Load())
 	}
-}
-
-func TestHomeRecentsRetryAfterARefusedConnection(t *testing.T) {
-	var recentDrops atomic.Int32
-	retryRelease := make(chan struct{})
-	var releaseRetry sync.Once
-	release := func() { releaseRetry.Do(func() { close(retryRelease) }) }
-	recentDrops.Store(1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/games" && strings.Contains(r.URL.RawQuery, "collection=recents"):
-			if takeDrop(&recentDrops) {
-				dropConn(w)
-				return
-			}
-			// Keep recovery behind the error observation instead of racing Tick.
-			select {
-			case <-retryRelease:
-			case <-r.Context().Done():
-				return
-			}
-			writeGames(w, availableGame("nes-pong", "Pong", "nes"))
-		case r.URL.Path == "/api/v1/games":
-			writeGames(w, availableGame("snes-mario", "Mario", "snes"))
-		case r.URL.Path == "/api/v1/platforms":
-			_, _ = w.Write([]byte(`{"platforms":[]}`))
-		case r.URL.Path == "/api/v1/library/collections":
-			_, _ = w.Write([]byte(`{"collections":[]}`))
-		case r.URL.Path == "/api/v1/session":
-			_, _ = w.Write([]byte(`{"state":"idle"}`))
-		default:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	client := server.Client()
-	// A reused connection lets net/http silently retry the injected disconnect.
-	// Force a fresh connection so the application observes that failure.
-	client.Transport.(*http.Transport).DisableKeepAlives = true
-	app := newTestApp(NewClient(server.URL, client), 1280, 720, 50)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, "arcade", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
-	}), "")
-	app.SetHomeRooms(true)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	t.Cleanup(release)
-
-	saw := false
-	deadline := time.Now().Add(testwait.Timeout)
-	for time.Now().Before(deadline) {
-		app.Tick(time.Now())
-		snap := app.Snapshot()
-		if recentDetail(snap) == "couldn't load recently played" {
-			saw = true
-			release()
-		}
-		if saw && homeHasRow(snap, HomeKindRecent, "nes-pong") && recentDetail(snap) != "couldn't load recently played" {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("recents did not recover: saw=%v detail=%q rows=%+v", saw, recentDetail(app.Snapshot()), app.Snapshot().RoomPicker.Rows)
 }
 
 func TestLibraryDoesNotRetryAHostStatus(t *testing.T) {
@@ -994,58 +929,6 @@ func TestLibraryRecoversAfterATruncatedResponse(t *testing.T) {
 	t.Fatalf("truncated shelf did not recover: saw=%v status=%q err=%q games=%v attempts=%d", saw, snap.Status, snap.LoadErr, gameIDs(snap.Games), attempts.Load())
 }
 
-func TestRecentsRecoverAfterATruncatedResponse(t *testing.T) {
-	var drops atomic.Int32
-	var attempts atomic.Int32
-	drops.Store(1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/games" && strings.Contains(r.URL.RawQuery, "collection=recents"):
-			attempts.Add(1)
-			if takeDrop(&drops) {
-				writeTruncated(w, []byte(`{"games":[{"id":"nes-pong"}]}`))
-				return
-			}
-			writeGames(w, availableGame("nes-pong", "Pong", "nes"))
-		case r.URL.Path == "/api/v1/games":
-			writeGames(w, availableGame("snes-mario", "Mario", "snes"))
-		case r.URL.Path == "/api/v1/platforms":
-			_, _ = w.Write([]byte(`{"platforms":[]}`))
-		case r.URL.Path == "/api/v1/library/collections":
-			_, _ = w.Write([]byte(`{"collections":[]}`))
-		case r.URL.Path == "/api/v1/session":
-			_, _ = w.Write([]byte(`{"state":"idle"}`))
-		default:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, "arcade", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
-	}), "")
-	app.SetHomeRooms(true)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-
-	saw := false
-	deadline := time.Now().Add(testwait.Timeout)
-	for time.Now().Before(deadline) {
-		app.Tick(time.Now())
-		snap := app.Snapshot()
-		if recentDetail(snap) == "couldn't load recently played" {
-			saw = true
-		}
-		if saw && homeHasRow(snap, HomeKindRecent, "nes-pong") && recentDetail(snap) != "couldn't load recently played" && attempts.Load() >= 2 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("truncated recents did not recover: saw=%v detail=%q attempts=%d rows=%+v", saw, recentDetail(app.Snapshot()), attempts.Load(), app.Snapshot().RoomPicker.Rows)
-}
-
 func takeDrop(n *atomic.Int32) bool {
 	for {
 		v := n.Load()
@@ -1123,13 +1006,4 @@ func writeCatalogPage(w http.ResponseWriter, games []hostclient.Game, cursor str
 		next = "p" + strconv.Itoa(end)
 	}
 	writeGamePage(w, games[idx:end], next)
-}
-
-func recentDetail(snap Snapshot) string {
-	for _, row := range snap.RoomPicker.Rows {
-		if row.Kind == HomeKindRecents {
-			return row.Detail
-		}
-	}
-	return ""
 }

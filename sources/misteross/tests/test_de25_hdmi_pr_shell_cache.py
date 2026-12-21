@@ -26,6 +26,8 @@ from boards.de25nano.producers import build_hdmi_pr_shell_package as producer  #
 from boards.de25nano.producers import hdmi_pr_shell_personas as registry  # noqa: E402
 from scripts.fes_build_common import BuildError  # noqa: E402
 
+_REAL_CONTROLLED_ENV = producer.common.controlled_environment
+
 PERSONAS = ('idle', 'pong', 'riscv')
 SHELL = producer.SHELL_DIR
 POF_HASH = 'a' * 64
@@ -38,6 +40,8 @@ FAKE_OWNERS = {
     'persona_idle_b2': (),
     'persona_pong_b2': (PONG_FILE, PONG_WRAPPER),
     'persona_riscv_b2': (RISCV_FILE,),
+    'persona_pc286_b2': (),
+    'persona_486sx_b2': (),
 }
 
 
@@ -88,6 +92,7 @@ class FakeExplore:
         self.state = state
         self.compiled: list[str] = []
         self.staged: list[str] = []
+        self.staged_env: dict[str, dict[str, str]] = {}
         self.prepared = 0
 
     def resolve_quartus(self, _path):
@@ -108,6 +113,7 @@ class FakeExplore:
     def _stage(self, pid):
         def stage(project, _output):
             self.staged.append(pid)
+            self.staged_env[pid] = dict(os.environ)
             return f'# staged {pid}\n'
         return stage
 
@@ -192,13 +198,14 @@ class HdmiPrShellCacheTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def run_build(self, *, use_cache=True, personas=PERSONAS):
+    def run_build(self, *, use_cache=True, personas=PERSONAS, toolchain_cache_root=None):
         self.runs += 1
         self.explore = FakeExplore(self.state)
         bundle = producer.build(
             MISTEROSS, quartus_root='/fake', vendor_archive=self.work / 'vendor.zip',
             output=self.work / f'out-{self.runs}', package_output=self.work / f'bundle-{self.runs}',
-            personas=personas, cache_dir=self.cache_dir, use_cache=use_cache,
+            personas=personas, toolchain_cache_root=toolchain_cache_root,
+            cache_dir=self.cache_dir, use_cache=use_cache,
         )
         summary = json.loads((self.work / f'out-{self.runs}' / 'build-summary.json').read_text())
         producer.verify_bundle(bundle)
@@ -421,6 +428,54 @@ class HdmiPrShellCacheTests(unittest.TestCase):
             self.assertEqual(producer.resolve_cache_dir(MISTEROSS),
                              (self.work / 'xdg/fes/de25-hdmi-pr-shell').resolve())
 
+    def test_pc286_only_build_forwards_toolchain_cache_root(self):
+        toolchain = self.work / 'toolchains'
+        toolchain.mkdir()
+        execution_env_seen = {}
+
+        def record_execution_inputs(paths, env):
+            execution_env_seen.update(env)
+            return {'toolchain': 'quartus', 'installations': {'/': 'a' * 64}}
+
+        clean_outer = dict(os.environ)
+        clean_outer.pop('FES_TOOLCHAIN_CACHE_ROOT', None)
+        with mock.patch.dict(os.environ, clean_outer, clear=True), \
+                mock.patch.object(producer.common, 'controlled_environment', _REAL_CONTROLLED_ENV), \
+                mock.patch.object(producer.common, 'execution_inputs', record_execution_inputs):
+            _, _, explore = self.run_build(personas=('idle', 'pc286'), toolchain_cache_root=toolchain)
+            self.assertEqual(explore.staged, ['pc286'])
+            self.assertEqual(
+                explore.staged_env['pc286'].get('FES_TOOLCHAIN_CACHE_ROOT'),
+                str(toolchain.resolve()),
+            )
+            self.assertNotIn('FES_TOOLCHAIN_CACHE_ROOT', execution_env_seen)
+
+            _, _, pong_explore = self.run_build(personas=('idle', 'pong'), toolchain_cache_root=None)
+            self.assertEqual(pong_explore.staged, ['pong'])
+            self.assertNotIn('FES_TOOLCHAIN_CACHE_ROOT', pong_explore.staged_env['pong'])
+
+    def test_toolchain_cache_required_for_pc286_and_486sx(self):
+        missing = self.work / 'missing-toolchains'
+        not_a_dir = self.work / 'toolchain-file'
+        not_a_dir.write_text('not a directory\n')
+        cases = (
+            (('idle', 'pc286'), r'pc286 persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+            (('idle', '486sx'), r'486sx persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+            (('idle', '486sx', 'pc286'),
+             r'486sx, pc286 personas require --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+        )
+        for personas, expected in cases:
+            for bad_root in (None, missing, not_a_dir):
+                with self.subTest(personas=personas, toolchain_cache_root=bad_root):
+                    self.runs += 1
+                    self.explore = FakeExplore(self.state)
+                    with self.assertRaisesRegex(BuildError, expected):
+                        producer.build(
+                            MISTEROSS, quartus_root='/fake', vendor_archive=self.work / 'vendor.zip',
+                            output=self.work / f'bad-{self.runs}', package_output=self.work / f'bad-bundle-{self.runs}',
+                            personas=personas, toolchain_cache_root=bad_root, cache_dir=self.cache_dir,
+                        )
+
 
 class PersonaInputAttributionTests(unittest.TestCase):
     def test_every_persona_has_roots_and_a_staging_function(self):
@@ -569,6 +624,15 @@ print(json.dumps({
         self.assertFalse(any(path.startswith('cores/fes-pc386/rtl') for path in owned['pong']))
         for digests in owned.values():
             self.assertFalse(set(digests) & set(static['source_inputs']))
+
+    def test_toolchain_cache_personas_matches_persona_modules(self):
+        observed = set()
+        for mod in registry.iter_persona_modules():
+            source = (MISTEROSS / registry._MODULE_PATHS[mod.PERSONA_ID]).read_text(encoding='utf-8')
+            if 'FES_TOOLCHAIN_CACHE_ROOT' in source:
+                observed.add(mod.PERSONA_ID)
+        self.assertEqual(observed, set(producer.TOOLCHAIN_CACHE_PERSONAS))
+        self.assertLessEqual(producer.TOOLCHAIN_CACHE_PERSONAS, set(producer.PERSONAS))
 
 
 if __name__ == '__main__':

@@ -1945,10 +1945,12 @@ void TestQueueFrameCaptureFormatsAndCoalescing()
 			assert(f.error.ok());
 			assert(f.source == "raw" && f.capture_format == "fvc1");
 			assert(f.width == kW && f.height == kH && f.stride == kW * 3u && f.sequence == 1u);
+			assert(f.monotonic_ns > 0);
 			assert(f.rgb24 == expected_rgb24);
 		}
 		assert(fd1.error.ok() && fd1.source == "display" && fd1.capture_format == "bgrx8888");
 		assert(fd1.width == 1280u && fd1.height == 720u && fd1.stride == 1280u * 3u);
+		assert(fd1.monotonic_ns > 0);
 		assert(fd1.rgb24.size() == 1280u * 720u * 3u);
 		// Left pillarbox on cropped display frame must be pure black.
 		assert(fd1.rgb24[0] == 0 && fd1.rgb24[1] == 0 && fd1.rgb24[2] == 0);

@@ -22,11 +22,16 @@ import (
 
 type fakeDisplayFrameCtrl struct {
 	frame  protocol.CapturedFrame
+	monoNS uint64
 	apiErr *protocol.APIError
 }
 
 func (f fakeDisplayFrameCtrl) CaptureFrame(context.Context, string) (protocol.CapturedFrame, *protocol.APIError) {
 	return f.frame, f.apiErr
+}
+
+func (f fakeDisplayFrameCtrl) CaptureFrameMonotonic(context.Context, string) (protocol.CapturedFrame, uint64, *protocol.APIError) {
+	return f.frame, f.monoNS, f.apiErr
 }
 
 func testCapturedRGB24() protocol.CapturedFrame {
@@ -47,7 +52,8 @@ func testCapturedRGB24() protocol.CapturedFrame {
 
 func TestDisplayFrameHTTPFormatsAuthAndNoKitLease(t *testing.T) {
 	frame := testCapturedRGB24()
-	ctrl := fakeDisplayFrameCtrl{frame: frame}
+	const wantMonoNS uint64 = 123456789
+	ctrl := fakeDisplayFrameCtrl{frame: frame, monoNS: wantMonoNS}
 	leaseMgr := NewKitLeaseManager(KitLeaseManagerConfig{BootID: "boot-test"})
 	if _, err := leaseMgr.Claim(kitlease.ClaimRequest{
 		RequestID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -157,6 +163,38 @@ func TestDisplayFrameHTTPFormatsAuthAndNoKitLease(t *testing.T) {
 	rawResp.Body.Close()
 	if err != nil || !bytes.Equal(payload, frame.Data) {
 		t.Fatalf("raw stream payload mismatch: err=%v", err)
+	}
+	if hdr.MonoNS != wantMonoNS {
+		t.Fatalf("raw stream MonoNS = %d, want %d", hdr.MonoNS, wantMonoNS)
+	}
+}
+
+func TestDisplayStreamFallbackMonotonicNS(t *testing.T) {
+	frame := testCapturedRGB24()
+	ctrl := fakeDisplayFrameCtrl{frame: frame, monoNS: 0}
+	base := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	handler := newDisplayFrameMux(base, ctrl, "secret-token", false)
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/display/stream?format=raw&fps=15", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("raw stream failed: %v", err)
+	}
+	defer resp.Body.Close()
+	var hdrBuf [protocol.RawStreamFrameHeaderBytes]byte
+	if _, err := io.ReadFull(resp.Body, hdrBuf[:]); err != nil {
+		t.Fatalf("read raw header: %v", err)
+	}
+	hdr, err := protocol.DecodeRawStreamFrameHeader(hdrBuf)
+	if err != nil || hdr.MonoNS == 0 {
+		t.Fatalf("expected non-zero fallback MonoNS, got hdr=%+v err=%v", hdr, err)
 	}
 }
 

@@ -133,11 +133,12 @@ def check(source):
     if not problems:
         problems += shell().check_reviewed(source.tree, source.core_id)
     from boards.de25nano.scanout import machine_findings
-    if machine_findings.port_table_sha256(source.core_id) is not None:
-        try:
-            machine_findings.port_bases(source.core_id)
-        except BuildError as error:
-            problems.append(str(error))
+    try:
+        table = machine_findings.port_table_bytes(source.tree)
+        if table is not None:
+            machine_findings.port_bases(source.core_id, table)
+    except BuildError as error:
+        problems.append(str(error))
     if problems:
         raise BuildError(f'{source.repo}@{source.commit}: ' + '; '.join(problems))
 

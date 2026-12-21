@@ -19,9 +19,9 @@ machine identity.
 
 Settings (and Get More with a catalog) are Home's header routes. Up from
 Home's top row reaches the header. Home is the root: Back there leaves Home
-open, with or without Show all cores. The room picker remains the fallback
-when Home cannot open, and Back on it, or in a Library with no room to
-return to, goes Home. Show all cores adds the remaining families. Delayed catalog or artwork replies
+open, with or without Show all cores. Back from any other root room opens
+Home, and the built-in Home is the fallback when `home_room` cannot open;
+there is no room picker or Library to fall back to. Show all cores adds the remaining families. Delayed catalog or artwork replies
 must not move focus. A changed item, readiness intent, package, media, target
 or session invalidates captured action focus before activation.
 

@@ -326,17 +326,6 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionBack})
 			return 0
 		},
-		"open_library": func(L *lua.LState) int {
-			opts := L.OptTable(1, nil)
-			r.actions = append(r.actions, Action{
-				Kind:       ActionOpenLibrary,
-				Platform:   optString(opts, "platform"),
-				CoreIDs:    optStrings(opts, "core_ids"),
-				Collection: optString(opts, "collection"),
-				Layout:     optString(opts, "layout"),
-			})
-			return 0
-		},
 		"list": func(L *lua.LState) int {
 			out := L.NewTable()
 			if r.opts.Index != nil {
@@ -425,6 +414,14 @@ func (r *Instance) installSession() *lua.LTable {
 				L.ArgError(2, "core id required")
 			}
 			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			return 0
+		},
+		"launch_core": func(L *lua.LState) int {
+			packageID := strings.TrimSpace(L.CheckString(1))
+			if protocol.ValidateDigest(packageID) != nil {
+				L.ArgError(1, "installed core package ID required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
 			return 0
 		},
 		"state": func(L *lua.LState) int {
