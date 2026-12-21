@@ -1,0 +1,255 @@
+package tenfoot
+
+import (
+	"context"
+	"time"
+)
+
+// DesktopDirEntry is one directory listing entry displayed by the Workbench File Manager.
+type DesktopDirEntry struct {
+	Name  string
+	IsDir bool
+	Size  int64
+}
+
+// DesktopServices exposes bounded filesystem and shell command operations to
+// the Amiga Workbench 2.0-style on-kit Desktop OS view.
+type DesktopServices struct {
+	Exec       func(ctx context.Context, cmdLine string) (string, int)
+	Writable   func() bool
+	ReadDir    func(ctx context.Context, path string) ([]DesktopDirEntry, error)
+	ReadFile   func(ctx context.Context, path string, maxBytes int64) ([]byte, bool, error)
+	WriteFile  func(ctx context.Context, path string, data []byte) error
+	Mkdir      func(ctx context.Context, path string) error
+	Remove     func(ctx context.Context, path string, recursive bool) error
+	CopyFile   func(ctx context.Context, src, dst string) error
+	StatMounts func(ctx context.Context) []string
+}
+
+// desktopWinKind selects which built-in Workbench applet a window renders.
+type desktopWinKind int
+
+const (
+	winShell desktopWinKind = iota + 1
+	winFiles
+	winEditor
+	winSystem
+	winFSCheck
+	winAbout
+)
+
+const (
+	wbMenuBarH      = 24
+	wbTitleBarH     = 22
+	wbToolbarH      = 26
+	wbStatusBarH    = 20
+	wbBorder        = 3
+	wbIconW         = 86
+	wbIconH         = 74
+	wbIconGapY      = 12
+	wbIconStartX    = 14
+	wbIconStartY    = wbMenuBarH + 14
+	wbEditorMaxSize = 64 << 10
+	wbDoubleClickMS = 450
+)
+
+type wbRect struct {
+	X, Y, W, H int
+}
+
+func (r wbRect) contains(x, y int) bool {
+	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
+}
+
+type desktopMenuItem struct {
+	ID       string
+	Label    string
+	Disabled bool
+	Sep      bool
+}
+
+type desktopMenuDef struct {
+	ID    string
+	Label string
+	Items []desktopMenuItem
+}
+
+type desktopIcon struct {
+	ID    string
+	Label string
+	Kind  string // "drive", "shell", "system", "fsck"
+	Path  string
+	X, Y  int
+}
+
+type desktopPrompt struct {
+	Kind   string // "mkdir", "copy", "delete", "unzip"
+	Title  string
+	Path   string // base dir or target file
+	Value  string
+	Cursor int
+}
+
+type desktopButton struct {
+	ID    string
+	Label string
+	Rect  wbRect
+}
+
+type desktopWindow struct {
+	ID       int
+	Kind     desktopWinKind
+	Title    string
+	X, Y     int
+	W, H     int
+	Zoomed   bool
+	Saved    wbRect
+	Scroll   int
+	Busy     bool
+	Status   string
+	ErrorMsg string
+	ReqGen   uint64
+
+	// File Manager fields.
+	Path     string
+	Entries  []DesktopDirEntry
+	Selected int
+
+	// Editor fields.
+	FilePath   string
+	Lines      []string
+	RawHex     []string
+	HexMode    bool
+	Binary     bool
+	Truncated  bool
+	Modified   bool
+	CursorLine int
+	CursorCol  int
+	HorizOff   int
+
+	// System & Diagnostics fields.
+	Tab       string // "system", "storage", "network", "hardware", "boot"
+	Output    []string
+	CheckTag  string // "Idle", "Running", "CLEAN", "ISSUES"
+}
+
+type desktopState struct {
+	initialized bool
+	screenW     int
+	screenH     int
+	nextWinID   int
+	cursorX     int
+	cursorY     int
+	cursorVis   bool
+	leftDown    bool
+	dragWinID   int
+	dragOffX    int
+	dragOffY    int
+	openMenu    string
+	selectedIco string
+	icons       []desktopIcon
+	windows     []*desktopWindow // back-to-front; last element is active
+	prompt      *desktopPrompt
+	toast       string
+	toastUntil  time.Time
+	writable    bool
+
+	lastClickAt     time.Time
+	lastClickX      int
+	lastClickY      int
+	lastClickTarget string
+
+	escState int
+	escBuf   []byte
+}
+
+// DesktopIconSnapshot is the renderer-facing snapshot of a desktop icon.
+type DesktopIconSnapshot struct {
+	ID       string
+	Label    string
+	Kind     string
+	X, Y     int
+	Selected bool
+}
+
+// DesktopMenuItemSnapshot is the renderer-facing snapshot of one dropdown item.
+type DesktopMenuItemSnapshot struct {
+	ID       string
+	Label    string
+	Disabled bool
+	Sep      bool
+}
+
+// DesktopMenuSnapshot is the renderer-facing snapshot of one top menu.
+type DesktopMenuSnapshot struct {
+	ID    string
+	Label string
+	Rect  wbRect
+	Open  bool
+	Items []DesktopMenuItemSnapshot
+}
+
+// DesktopPromptSnapshot is the renderer-facing snapshot of an inline dialog prompt.
+type DesktopPromptSnapshot struct {
+	Kind   string
+	Title  string
+	Value  string
+	Cursor int
+}
+
+// DesktopWindowSnapshot is the renderer-facing snapshot of one Workbench window.
+type DesktopWindowSnapshot struct {
+	ID         int
+	Kind       desktopWinKind
+	Title      string
+	X, Y, W, H int
+	Active     bool
+	Zoomed     bool
+	Scroll     int
+	Busy       bool
+	Status     string
+	ErrorMsg   string
+
+	// File Manager.
+	Path     string
+	Entries  []DesktopDirEntry
+	Selected int
+
+	// Editor.
+	FilePath   string
+	Lines      []string
+	HexMode    bool
+	Binary     bool
+	Truncated  bool
+	Modified   bool
+	CursorLine int
+	CursorCol  int
+	HorizOff   int
+
+	// System & fsck.
+	Tab      string
+	Output   []string
+	CheckTag string
+}
+
+// DesktopSnapshot is the complete renderer-facing Workbench OS state.
+type DesktopSnapshot struct {
+	Active       bool
+	ScreenW      int
+	ScreenH      int
+	Writable     bool
+	CursorX      int
+	CursorY      int
+	CursorVis    bool
+	Icons        []DesktopIconSnapshot
+	Menus        []DesktopMenuSnapshot
+	ExitRect     wbRect
+	Windows      []DesktopWindowSnapshot
+	Prompt       *DesktopPromptSnapshot
+	Toast        string
+	ShellRunning bool
+	ShellLines   []string
+	ShellRow     int
+	ShellCol     int
+	ShellScroll  int
+}

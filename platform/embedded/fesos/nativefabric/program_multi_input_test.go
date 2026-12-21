@@ -2516,6 +2516,14 @@ func TestProgramMultiInputLocalConsoleRouting(t *testing.T) {
 		t.Fatal("timed out waiting for 'q' in console")
 	}
 
+	// Mouse movement inside the open Workbench desktop routes to the cursor.
+	src.mice(usbhub.MouseUpdate{DX: 12, DY: -8, Buttons: 0})
+	multiNext(t, p, "Workbench mouse move")
+	snap := app.Snapshot()
+	if snap.Console.Desktop.CursorX != 640+12 || snap.Console.Desktop.CursorY != 360-8 {
+		t.Fatalf("unexpected Workbench cursor: (%d,%d)", snap.Console.Desktop.CursorX, snap.Console.Desktop.CursorY)
+	}
+
 	// Escape (usage 0x29) closes the console overlay.
 	src.keys([8]byte{0, 0, 0x29, 0, 0, 0, 0, 0})
 	multiNext(t, p, "Escape closes console")

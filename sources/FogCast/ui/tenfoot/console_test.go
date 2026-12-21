@@ -138,7 +138,7 @@ func TestHomeUtilitiesAndDiagnosticsShellTriggers(t *testing.T) {
 	app.openSettingsSectionLocked(settingsSectionDiagnostics)
 	app.mu.Unlock()
 	row := settingsRowByID(t, app, "local-shell")
-	if row.Label != "System shell" {
+	if row.Label != "FesOS Workbench" {
 		t.Fatalf("unexpected row: %+v", row)
 	}
 	focusSettingsRow(t, app, "local-shell", now)
