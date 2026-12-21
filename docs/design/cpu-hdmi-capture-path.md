@@ -369,8 +369,11 @@ read-only network frame capture and streaming endpoints:
      prefixes each chunk with a 32-byte little-endian header (`magic[4]`,
      `version u8`, `format u8`, `channels u8`, `reserved u8`,
      `sample_rate u32`, `sequence u32`, `mono_ns u64`, `payload_bytes u32`,
-     `reserved2 u32`). `mono_ns` is `time.Now().UnixNano()`, matching
-     `FESF` frames from `/v1/display/stream`.
+     `reserved2 u32`). Both `FESF` and `FESA` carry capture-time
+     `CLOCK_MONOTONIC` nanoseconds (`monotonic_ns` from runtime
+     `capture_frame`/`capture_audio`, falling back to `CLOCK_MONOTONIC`
+     when unset) so a host muxer can align video and audio without NTP or
+     HTTP-send jitter.
    - Idle / no live PCM: the stream stays open and emits timed silence
      chunks (`source=silence`) rather than failing, so muxing with
      `/v1/display/stream` continues while MENU is idle. Capture fails with

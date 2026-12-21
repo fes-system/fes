@@ -668,6 +668,7 @@ struct CapturedFrame {
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
 	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
 	std::string rgb24;          // width * height * 3 bytes
 };
 

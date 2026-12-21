@@ -5668,7 +5668,9 @@ transition lock:
   streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
   and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
   header; `fesa` prefixes each chunk with a 32-byte little-endian header
-  whose `mono_ns` matches `FESF`. PCM1 samples are fenced and CRC-checked
+  whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
+  (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
+  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
   before publish; core retirement unmaps the tap. When `PCM1` is absent,
   `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
   (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.

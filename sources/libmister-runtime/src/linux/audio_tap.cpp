@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <thread>
 
 #if defined(__linux__)
@@ -27,6 +28,13 @@ constexpr std::uint64_t kLiveHoldNs = 80000000ull; // 80 ms
 
 std::uint64_t MonoNs()
 {
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
 	return static_cast<std::uint64_t>(
 		std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count());

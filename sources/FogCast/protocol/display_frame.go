@@ -157,6 +157,7 @@ type DisplayFrameMetadata struct {
 	Height        uint32 `json:"height"`
 	Stride        uint32 `json:"stride"`
 	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns,omitempty"`
 	CoreID        string `json:"core_id,omitempty"`
 	PackageID     string `json:"package_id,omitempty"`
 	Generation    uint64 `json:"core_generation,omitempty"`

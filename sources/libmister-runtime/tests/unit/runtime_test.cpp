@@ -3847,7 +3847,7 @@ int main(int argc, char** argv)
 		assert(f.runtime.ConfigureMenuPackage("/tmp/menu", std::string(64, 'a')).ok());
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::raw, &out).code == ErrorCode::unsupported_target);
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).ok());
-		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5);
+		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5 && out.monotonic_ns > 0);
 		assert(out.rgb24 == std::string("\x11\x22\x33\x44\x55\x66", 6));
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::display, &out).ok());
 		assert(out.source == "menu");
