@@ -176,3 +176,21 @@ func TestDisplayRefreshNormalizesRetiredValues(t *testing.T) {
 		}
 	}
 }
+
+// A request can change the output and still fail (a late reply), so the safety
+// revert must send 60 Hz at once even though 60 Hz was the last success.
+func TestDisplayRefreshRevertsAfterUncertainFailure(t *testing.T) {
+	app, _ := refreshTestApp(t)
+	out := &refreshOutput{errs: []error{nil, context.DeadlineExceeded}}
+	app.SetDisplayModesEnabled(true)
+	app.SetDisplayRefreshSetter(out.set)
+	out.want(t, app, 60)
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	app.Tick(now)
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "refresh-rate", now)
+	app.HandleCommand(CmdRight, now)
+	out.want(t, app, 60, 50)
+	app.HandleCommand(CmdBack, now.Add(time.Second))
+	out.want(t, app, 60, 50, 60)
+}

@@ -142,7 +142,7 @@ func (a *App) syncDisplayRefreshLocked() {
 		rate = normalizeDisplayRefresh(a.activeSessionEffectiveSettingsLocked().DisplayRefresh)
 	}
 	key := strings.Join([]string{rate, a.session.State, a.session.GameID}, "|")
-	if key == a.displayRefreshApplied || a.clockNowLocked().Before(a.displayRefreshRetryAt) {
+	if key == a.displayRefreshApplied || key == a.displayRefreshFailed && a.clockNowLocked().Before(a.displayRefreshRetryAt) {
 		return
 	}
 	hz := 60
@@ -159,14 +159,17 @@ func (a *App) syncDisplayRefreshLocked() {
 		defer a.mu.Unlock()
 		a.displayRefreshBusy = false
 		if err != nil && !errors.Is(err, ErrDisplayRefreshUnsupported) {
+			// The output may have changed before the failure, so no rate is
+			// known to be applied. Only repeating this request has to wait.
+			a.displayRefreshApplied, a.displayRefreshFailed = "", key
 			a.displayRefreshRetryAt = a.clockNowLocked().Add(displayRefreshRetryDelay)
 			if hz != 60 {
 				a.status = fmt.Sprintf("Refresh rate not applied: %s", err)
 			}
+			a.syncDisplayRefreshLocked()
 			return
 		}
-		a.displayRefreshRetryAt = time.Time{}
-		a.displayRefreshApplied = key
+		a.displayRefreshApplied, a.displayRefreshFailed = key, ""
 		if err != nil && hz != 60 {
 			a.status = "Refresh rate stays 60 Hz: " + ErrDisplayRefreshUnsupported.Error()
 		}

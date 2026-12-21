@@ -460,6 +460,7 @@ type App struct {
 	displayRefreshSet        DisplayRefreshSetter
 	displayRefreshBusy       bool
 	displayRefreshApplied    string
+	displayRefreshFailed     string
 	displayRefreshRetryAt    time.Time
 	settingsOverrides        SettingsOverrides
 	settingsScopeKind        SettingsScopeKind
