@@ -31,6 +31,7 @@ type captureFrameEnvelope struct {
 	Stride        uint32 `json:"stride"`
 	ByteCount     uint32 `json:"byte_count"`
 	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
 }
 
 func (c *Client) CaptureFrame(ctx context.Context, source string) (protocol.CapturedFrame, error) {
@@ -219,6 +220,7 @@ func decodeCaptureFrameResponse(line []byte, fds []int) (protocol.CapturedFrame,
 			Height:        meta.Height,
 			Stride:        meta.Stride,
 			Sequence:      meta.Sequence,
+			MonotonicNS:   meta.MonotonicNS,
 		},
 		Data:        data,
 		ContentType: "application/octet-stream",

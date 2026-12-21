@@ -84,6 +84,7 @@ func TestCaptureFrameMemfdScmRights(t *testing.T) {
 		"stride":         9,
 		"byte_count":     len(payload),
 		"sequence":       99,
+		"monotonic_ns":   123456789,
 	}
 
 	// Happy path.
@@ -100,8 +101,34 @@ func TestCaptureFrameMemfdScmRights(t *testing.T) {
 	}
 	if frame.Meta.Source != "raw" || frame.Meta.CaptureFormat != "fvc1" ||
 		frame.Meta.Width != 3 || frame.Meta.Height != 2 || frame.Meta.Sequence != 99 ||
-		frame.Meta.CoreID != "fes.pc386" {
+		frame.Meta.MonotonicNS != 123456789 || frame.Meta.CoreID != "fes.pc386" {
 		t.Fatalf("unexpected metadata: %+v", frame.Meta)
+	}
+
+	// Backward-compatible omission of monotonic_ns stays accepted as 0.
+	legacyReply := make(map[string]any, len(reply))
+	for k, v := range reply {
+		legacyReply[k] = v
+	}
+	legacyReply["frame_capture"] = map[string]any{
+		"source":         "raw",
+		"capture_format": "fvc1",
+		"pixel_format":   "rgb24",
+		"width":          3,
+		"height":         2,
+		"stride":         9,
+		"byte_count":     len(payload),
+		"sequence":       99,
+	}
+	legacyFD := makeCaptureMemfd(t, payload, true)
+	defer unix.Close(legacyFD)
+	legacySock := startCaptureFrameServer(t, legacyReply, legacyFD, true)
+	legacyFrame, apiErr := NewRuntime(NewClient(legacySock), "", 0, 0).CaptureFrame(context.Background(), protocol.DisplayFrameSourceRaw)
+	if apiErr != nil {
+		t.Fatalf("legacy CaptureFrame without monotonic_ns failed: %+v", apiErr)
+	}
+	if legacyFrame.Meta.MonotonicNS != 0 {
+		t.Fatalf("expected 0 MonotonicNS when omitted, got %d", legacyFrame.Meta.MonotonicNS)
 	}
 
 	// Unsealed FD rejected.

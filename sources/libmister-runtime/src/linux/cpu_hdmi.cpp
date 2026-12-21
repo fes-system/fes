@@ -1913,6 +1913,20 @@ CpuHdmiStatus CpuHdmiWorker::Stop()
 
 namespace {
 
+std::uint64_t CaptureMonotonicNs()
+{
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 std::string PresentedFramePpm(const std::uint32_t* pixels, bool cropped)
 {
 	constexpr auto width = CpuHdmiScaler::kOutWidth;
@@ -2201,6 +2215,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					raw_frame.height = raw_meta.height;
 					raw_frame.stride = raw_meta.width * 3u;
 					raw_frame.sequence = raw_meta.sequence;
+					raw_frame.monotonic_ns = CaptureMonotonicNs();
 					raw_race_retries = 0;
 					FulfillWaiters(raw_batch, raw_frame);
 					FulfillWaiters(auto_batch, raw_frame);
@@ -2230,6 +2245,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			CaptureDisplayFrameRgb24(
 				mapping.scanout_slots[active_slot], active_slot_cropped, &disp_frame.rgb24);
+			disp_frame.monotonic_ns = CaptureMonotonicNs();
 			FulfillWaiters(display_batch, disp_frame);
 			FulfillWaiters(auto_batch, disp_frame);
 		}

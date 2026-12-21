@@ -1289,6 +1289,7 @@ void TestCaptureFrameSocketExchange()
 		dst->height = 1;
 		dst->stride = 6;
 		dst->sequence = 9;
+		dst->monotonic_ns = 555666777ull;
 		dst->rgb24.assign("\xaa\xbb\xcc\x11\x22\x33", 6);
 		return {};
 	};
@@ -1303,7 +1304,7 @@ void TestCaptureFrameSocketExchange()
 		assert(ReceiveFrame(socket, deadline, &frame).ok());
 		assert(close(socket) == 0);
 		Contains(frame.line, "\"ok\":true");
-		Contains(frame.line, R"("frame_capture":{"source":"menu","capture_format":"bgrx8888","pixel_format":"rgb24","width":2,"height":1,"stride":6,"byte_count":6,"sequence":9})");
+		Contains(frame.line, R"("frame_capture":{"source":"menu","capture_format":"bgrx8888","pixel_format":"rgb24","width":2,"height":1,"stride":6,"byte_count":6,"sequence":9,"monotonic_ns":555666777})");
 		assert(frame.fds.size() == 1u);
 		char buf[16]{};
 		assert(read(frame.fds[0], buf, sizeof(buf)) == 6);

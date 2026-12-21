@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <limits>
@@ -44,6 +45,20 @@ constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
 Error Busy(const char* message)
 {
 	return {ErrorCode::busy, message, "lifecycle"};
+}
+
+std::uint64_t CaptureMonotonicNs()
+{
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 Error Invalid(const char* message)
@@ -1690,6 +1705,9 @@ public:
         }
         if (use_menu) {
             const Error err = hardware_.CaptureMenuFrame(result);
+            if (err.ok() && result->monotonic_ns == 0) {
+                result->monotonic_ns = CaptureMonotonicNs();
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 busy_ = false;
@@ -1731,6 +1749,7 @@ public:
             result->width = w;
             result->height = h;
             result->stride = w * 3u;
+            result->monotonic_ns = CaptureMonotonicNs();
             result->rgb24 = dc.ppm.substr(header_bytes, expected);
             return {};
         }
@@ -1738,6 +1757,9 @@ public:
             return {ErrorCode::io_failed, "frame capture did not complete", "capture"};
         CapturedFrame frame = queued.get();
         if (!frame.error.ok()) return frame.error;
+        if (frame.monotonic_ns == 0) {
+            frame.monotonic_ns = CaptureMonotonicNs();
+        }
         *result = std::move(frame);
         return {};
     }

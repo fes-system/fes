@@ -37,6 +37,7 @@
 #include "native/menu_display.hpp"
 #include "native/menu_underflow.hpp"
 #include "native/linux/menu_window.hpp"
+#include <ctime>
 #include <thread>
 #include <fcntl.h>
 #include <unistd.h>
@@ -4355,6 +4356,15 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
  if(!result) return {ErrorCode::invalid_request,"missing MENU frame output","capture"};
  *result={};
 #if defined(__linux__)
+ const auto capture_monotonic_ns=[]() -> std::uint64_t {
+  struct timespec ts {};
+  if(clock_gettime(CLOCK_MONOTONIC,&ts)==0)
+   return static_cast<std::uint64_t>(ts.tv_sec)*1000000000ull+
+          static_cast<std::uint64_t>(ts.tv_nsec);
+  return static_cast<std::uint64_t>(
+   std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());
+ };
  if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::unsupported_target,"DE25 MENU display unavailable","capture"};
  if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
@@ -4380,6 +4390,7 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
   result->height=info.geometry.height;
   result->stride=info.geometry.width*3u;
   result->sequence=0;
+  result->monotonic_ns=capture_monotonic_ns();
   result->rgb24.assign(std::size_t(info.geometry.width)*std::size_t(info.geometry.height)*3u,'\0');
   return {};
  }
@@ -4452,6 +4463,7 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
   result->height=info.height;
   result->stride=info.width*3u;
   result->sequence=info.displayed_sequence;
+  result->monotonic_ns=capture_monotonic_ns();
   result->rgb24=std::move(rgb24);
   return {};
  }

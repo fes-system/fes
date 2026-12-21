@@ -74,9 +74,10 @@ void TestCaptureFrameProtocol()
 	reply.stride = 960;
 	reply.byte_count = 192000;
 	reply.sequence = 42;
+	reply.monotonic_ns = 987654321ull;
 	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
-	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42})") != std::string::npos);
+	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42,"monotonic_ns":987654321})") != std::string::npos);
 }
 
 void TestCaptureAudioProtocol()
