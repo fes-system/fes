@@ -516,10 +516,14 @@ type App struct {
 	firmwarePickerRows       []FirmwarePickerRow
 	firmwarePickerGame       hostclient.Game
 	tapePickerOpen           bool
+	tapePickerAtSlots        bool
 	tapePickerAtRoots        bool
 	tapePickerBusy           bool
+	tapePickerOpenedDirect   bool
 	// diskChangeBusy is a core screen Next disk in flight.
 	diskChangeBusy     bool
+	tapePickerUnit     uint8
+	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
 	tapePickerGen      int
 	tapePickerPath     string

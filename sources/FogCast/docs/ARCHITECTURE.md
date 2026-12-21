@@ -5425,21 +5425,31 @@ media imports of at most the largest image the media selector inserts
 (839,680 bytes, a declared-geometry Atari ST floppy) and live
 replace/clear/display operations. The unit still checks its exact format and
 size on insert. These do not change the library's next-start media selection.
-The Change media selector header shows `media_name` from the last confirmed
-live-media insert, retained by the target's session coordinator for that package
-generation. Eject, library disk insertion, and development-media loading clear
-it because they can replace unit 0 without providing a live-media filename; disk
-save preserves it. Preflight failures and explicit no-change rejections retain
-the confirmed name; an uncertain reply after dispatch clears the cached name
-and prior confirmed-eject marker rather than reporting old media state as
-current. Status clears the cached name and binding after
-it observes an inactive or changed session, preventing a restarted runtime from
+The Change media selector lists each observed removable media unit as a slot
+on multi-unit cores (for example Spectrum +3 cassette and disk, or pc386 floppy
+A:, floppy B:, and CD-ROM), showing each slot's label and observed state/name.
+Opening a slot filters filesystem and saved-drive rows strictly by that slot's
+interface and limits, loads that slot's own disk set from `entry.Slot(unit)`,
+and preserves per-slot navigation state while switching between slots. On
+single-unit cores it opens directly into that slot. The selector header shows
+`media_names[unit]` (with legacy unit-0 fallback to `media_name`) from the last
+confirmed live-media insert, retained by the target's session coordinator for
+that package generation. Eject, library disk insertion, and development-media
+loading clear only the mutated unit's confirmed name because they can replace
+that unit without providing a live-media filename; disk save preserves it.
+Preflight failures and explicit no-change rejections retain the confirmed
+name; an uncertain reply after dispatch clears only the target unit's cached
+name (and unit 0's prior confirmed-eject marker) rather than reporting old
+media state as current. Status clears the cached names and binding after it
+observes an inactive or changed session, preventing a restarted runtime from
 reviving a filename when it reuses a package generation. Existing launch
 selections and adopted sessions have no recorded original filename and display
 that the name is unavailable. A confirmed eject also carries `media_ejected` in
 the session projection for legacy `fes.simple-computer` media, so tenfoot can
 show no media without treating an unknown launch filename as an empty unit.
-Empty and loading units show their observed state. Numeric GP rejections from a
+Empty and loading units show their observed state. Core setup and next-start
+media selection likewise address each slot by `(unit, role)` so selecting or
+clearing one slot leaves all other slots intact. Numeric GP rejections from a
 dispatched insert do not retain the prior filename: the runtime cannot
 distinguish a `MediaBegin` rejection from a later data or commit rejection.
 Completed busy rejections from media-unit insert or eject retain the prior

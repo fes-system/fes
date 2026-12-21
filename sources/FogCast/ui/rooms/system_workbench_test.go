@@ -156,6 +156,26 @@ func TestSystemWorkbenchNamesSavedMediaByRole(t *testing.T) {
 	}
 }
 
+func TestSystemWorkbenchShowsMultipleSavedMediaSlots(t *testing.T) {
+	game := preparedComputer("multi-slot", "Multi PC", "fes.pc386")
+	game.PackageID = strings.Repeat("a", 64)
+	hdd := strings.Repeat("1", 64)
+	floppyA := strings.Repeat("2", 64)
+	cd := strings.Repeat("3", 64)
+	game.Media = []hostclient.SlotMedia{
+		{Unit: 0, Role: "hard-disk", MediaID: hdd},
+		{Unit: 1, Role: "floppy", MediaID: floppyA},
+		{Unit: 3, Role: "cd", MediaID: cd},
+	}
+	r := loadSystemWorkbench(t, &fakeServices{games: []hostclient.Game{game}}, game.ID, "fes.pc386")
+	frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Multi PC") && frameHas(f, workbenchSetupLabel("fes.pc386")) })
+	for _, want := range []string{"Hard disk .img  ·  " + hdd[:8], "Floppy A:  ·  " + floppyA[:8], "CD-ROM  ·  " + cd[:8]} {
+		if !frameHas(frame, want) {
+			t.Fatalf("workbench missing slot %q:\n%s", want, frameText(frame))
+		}
+	}
+}
+
 func TestSystemWorkbenchKeepsRunningMachineForLiveMediaAndResume(t *testing.T) {
 	game := preparedComputer("c64-game", "C64 game", "fes.c64")
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}

@@ -14,6 +14,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Options) *Instance {
@@ -951,6 +952,76 @@ func TestCoreScreenServesACoreWithNoPresentation(t *testing.T) {
 	}
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCoreScreenSpectrumPlus3ShowsBothSlotsAndRoutesByUnit(t *testing.T) {
+	tapeID := strings.Repeat("1", 64)
+	disk1ID := strings.Repeat("2", 64)
+	disk2ID := strings.Repeat("3", 64)
+	pkg := strings.Repeat("a", 64)
+	game := preparedComputer("plus3-combo", "Harbour Combo", "fes.spectrum-plus3")
+	game.CoreEntryKind, game.PackageID = "title", pkg
+	game.Media = []hostclient.SlotMedia{
+		{Unit: protocol.SpectrumTapeUnit, Role: protocol.CassetteRole, MediaID: tapeID, Name: "COMBO.TZX"},
+		{Unit: protocol.SpectrumDiskUnit, Role: protocol.DiskRole, MediaID: disk1ID, Name: "COMBO1.DSK",
+			More: []hostclient.SetMedia{{MediaID: disk2ID, MediaName: "COMBO2.DSK"}}},
+	}
+	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
+	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
+	text := frameText(stepUntil(t, r, coreScreenSettled))
+	for _, want := range []string{"tape + 2 disks\n", "COMBO.TZX", "COMBO1.DSK", "Disk 1 of 2, for next start"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("stopped +3 combo missing %q:\n%s", want, text)
+		}
+	}
+	r.Activate("drive")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || !acts[0].HasMediaUnit || acts[0].MediaUnit != 0 || acts[0].ExpectedMediaID != tapeID {
+		t.Fatalf("unit 0 open_media = %+v", acts)
+	}
+	r.Activate("drive:1")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].ExpectedMediaID != disk1ID {
+		t.Fatalf("unit 1 open_media = %+v", acts)
+	}
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Add a disk to this game") && frameHas(f, "Add a tape to this game") })
+	r.Activate("add_disk:1")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareAddDisk || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].ExpectedMediaID != disk1ID {
+		t.Fatalf("unit 1 add_disk = %+v", acts)
+	}
+
+	tape := protocol.SpectrumTapeInterface()
+	disk := protocol.SpectrumDiskInterface()
+	host.snap.Session = &hostclient.SessionResult{
+		ID: "plus3-session", GameID: game.ID, State: "active", Target: "kit-a",
+		MediaName: "COMBO.TZX", MediaNames: map[uint8]string{0: "COMBO.TZX", 1: "COMBO1.DSK"},
+		CorePackage: &hostclient.SessionCorePackage{
+			PackageID: pkg, Generation: 4, ABI: hostclient.SessionCoreABI{ID: "fes.computer", Major: 1},
+			ActiveInterfaces: []hostclient.SessionCoreInterface{
+				{ID: tape.ID, Major: tape.Major, Minor: tape.Minor},
+				{ID: disk.ID, Major: disk.Major, Minor: disk.Minor},
+			},
+			MediaUnits: []protocol.MediaUnitStatus{
+				{Unit: protocol.SpectrumTapeUnit, Interface: tape, MinBytes: uint32(protocol.SpectrumTapeMinBytes), MaxBytes: uint32(protocol.SpectrumTapeMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitReady},
+				{Unit: protocol.SpectrumDiskUnit, Interface: disk, MinBytes: uint32(protocol.SpectrumDiskMinBytes), MaxBytes: uint32(protocol.SpectrumDiskMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitReady},
+			},
+		},
+	}
+	r = loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
+	r.SetSessionState("active")
+	text = frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Next disk") }))
+	for _, want := range []string{"Cassette\n", "COMBO.TZX", "Disk\n", "COMBO1.DSK"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("running +3 combo missing %q:\n%s", want, text)
+		}
+	}
+	r.Activate("drive:1")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenTape || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 {
+		t.Fatalf("running unit 1 open_tape = %+v", acts)
+	}
+	r.Activate("next_disk:1")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionChangeDisk || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].MediaID != disk2ID || acts[0].MediaName != "COMBO2.DSK" {
+		t.Fatalf("running unit 1 next_disk = %+v", acts)
 	}
 }
 

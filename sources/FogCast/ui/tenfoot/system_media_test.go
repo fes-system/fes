@@ -129,7 +129,7 @@ func TestSetupMediaRowsIncludeDeclaredCassetteAndDisk(t *testing.T) {
 	for _, row := range a.coreLibraryRowsLocked() {
 		seen[row.Kind] = true
 	}
-	if !seen["media:cassette"] || !seen["media:disk"] {
+	if !seen["media:0:cassette"] || !seen["media:0:disk"] {
 		t.Fatalf("missing media choices: %+v", a.coreLibraryRowsLocked())
 	}
 	if admitSetupMedia(protocol.CoreMediaCapability{MinBytes: 1, MaxBytes: 32, Extensions: []string{".d64"}}, "tape.tap", 16) {
