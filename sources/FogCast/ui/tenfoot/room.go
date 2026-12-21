@@ -395,23 +395,8 @@ func (a *App) resizeRoomsLocked() {
 	}
 }
 
-// Workbenches draw their own action rows across the room body. Keep native
-// status and hints in the reserved footer instead of over those controls.
-func roomHasWorkbenchFooter(id string) bool {
-	switch id {
-	case systemRoomID:
-		return true
-	default:
-		return false
-	}
-}
-
-func (a *App) roomContentSizeLocked(id string) (int, int) {
-	w, h := a.grid.contentWidth(), a.grid.contentHeight()
-	if roomHasWorkbenchFooter(id) {
-		h = max(1, h-hardwareRoomFooterHeight)
-	}
-	return w, h
+func (a *App) roomContentSizeLocked(string) (int, int) {
+	return a.grid.contentWidth(), a.grid.contentHeight()
 }
 
 func roomCommandName(cmd Command) string {

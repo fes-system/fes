@@ -199,11 +199,27 @@ func lineStep(size int, w gfx.Weight) int { return gfx.TextHeightWeight(size, w)
 // roomFooterStatus is the footer's left line: only conditions a player can
 // act on. Lease generations and routine health stay in Settings/Details.
 func roomFooterStatus(snap Snapshot) string {
+	if snap.Room.ID == systemRoomID || snap.Room.ID == hardwareRoomID {
+		// The machine workbenches report the session, health and lease
+		// conditions that bear on their Start and Stop. Their own title is
+		// already the room's heading.
+		if status := hardwareRoomStatus(snap); status != snap.Room.Title {
+			return status
+		}
+		return ""
+	}
 	if snap.Session.KeyboardUnavailable {
 		return kitLocalKeyboardUnavailableStatus
 	}
-	if notice := strings.TrimSpace(snap.Room.Notice); notice != "" {
-		return notice
+	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.Coleco {
+		// The running cartridge is fixed: say so where the room's legend
+		// offers Play, before and after a refused Confirm.
+		if strings.TrimSpace(snap.Room.Notice) == colecoCartridgeSessionStatus || strings.TrimSpace(snap.Status) == colecoCartridgeSessionStatus {
+			return colecoCartridgeSessionStatus
+		}
+		if snap.Session.State == "active" {
+			return colecoRunningDestinationStatus
+		}
 	}
 	if snap.Room.NoPanel && strings.TrimSpace(snap.Status) == setupBlockedStatus {
 		return setupBlockedStatus

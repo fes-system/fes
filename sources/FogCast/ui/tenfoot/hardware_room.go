@@ -24,7 +24,6 @@ const colecoArcadeRoomID = "example.coleco-arcade"
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
 const gameInfoRoomID = "example.game-info"
 const colecoCoreID = "fes.coleco"
-const hardwareRoomFooterHeight = 52
 const maxPendingPlayHID = 128
 const colecoCartridgeSessionStatus = "Coleco cartridges are fixed for this launch. Stop and choose another title from the library."
 const colecoSelectorUnavailableStatus = "The Coleco title selector is unavailable."
