@@ -1,6 +1,7 @@
 package hostapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -379,7 +381,14 @@ func (m *recordingManager) finish(r *hostRecording, folder string, listener *net
 		args = append(args, "--source-clock", r.sourceClock)
 	}
 	cmd := exec.CommandContext(encode, "python3", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 512 {
+			msg = msg[:512]
+		}
+		slog.Warn("native recording encoder failed", "capture_id", r.result.ID, "err", err, "stderr", msg)
 		failure("recording integrity check or encoding failed")
 		return
 	}
