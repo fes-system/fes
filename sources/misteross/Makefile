@@ -163,6 +163,7 @@ help:
 		"  sim-fes-pcxt-dos  Test XT BIOS POST and boot the pinned FreeDOS floppy (downloads fixtures)" \
 		"  pcxt-fes-bios       Assemble the original 8 KiB FES XT BIOS" \
 		"  sim-fes-pcxt-fes-bios  Boot FreeDOS with the original FES XT BIOS" \
+		"  sim-fes-pcxt-fes-bios-services  Exercise the original XT BIOS services directly" \
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
@@ -2925,12 +2926,16 @@ sim-fes-pcxt-dos:
 
 # Original XT ROM bring-up; the package's existing BIOS remains selectable through
 # the established DOS fixture until the FES ROM is qualified.
-.PHONY: pcxt-fes-bios sim-fes-pcxt-fes-bios
+.PHONY: pcxt-fes-bios sim-fes-pcxt-fes-bios sim-fes-pcxt-fes-bios-services
 pcxt-fes-bios:
 	$(PYTHON) scripts/build_fes_xt_bios.py
 
 sim-fes-pcxt-fes-bios:
+	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt_dos.py --fes-bios --disk cores/fes-pcxt/firmware/freedos-1.4-xt-360.img --verilator "$(VERILATOR)"
+
+sim-fes-pcxt-fes-bios-services:
+	$(PYTHON) scripts/sim_fes_pcxt_dos.py --fes-bios --scenario bios-services --verilator "$(VERILATOR)"
 
 sim-fes-pcxt-dos-write:
 	$(require_local_sim)

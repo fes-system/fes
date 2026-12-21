@@ -122,7 +122,16 @@ video_mode:
     add dx, 4
     mov al, bl
     out dx, al
-    mov word ptr [0x4e], 0
+    cmp byte ptr [0x49], 7
+    je 9f
+    mov dx, 0x3d9
+    mov al, 0x30 /* black border, high-intensity CGA palette 1 */
+    cmp byte ptr [0x49], 6
+    jne 10f
+    mov al, 0x0f /* white foreground in 640x200 monochrome graphics */
+10: out dx, al
+    mov byte ptr [0x66], al
+9:  mov word ptr [0x4e], 0
     mov byte ptr [0x62], 0
     mov word ptr [0x60], 0x0607
     cmp byte ptr [0x49], 7

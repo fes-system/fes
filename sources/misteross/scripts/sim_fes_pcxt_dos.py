@@ -33,7 +33,7 @@ def die_with_parent(expected_parent_pid):
 
 def check_space(path, scenario, writable=False):
     """Keep long application and writable simulations off nearly full filesystems."""
-    if (writable or scenario in ('com', 'game')) and shutil.disk_usage(path).free < 30 * 1024**3:
+    if (writable or scenario in ('com', 'game', 'bios-services')) and shutil.disk_usage(path).free < 30 * 1024**3:
         raise ValueError('PC/XT simulation requires at least 30 GiB free')
 
 
@@ -107,7 +107,7 @@ def run_simulation(cmd, cwd, scenario, *, timeout=3 * 60 * 60, heartbeat=30, gra
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scenario', choices=('dos', 'com', 'game', 'reboot', 'relaunch'), default='dos',
+    parser.add_argument('--scenario', choices=('dos', 'com', 'game', 'reboot', 'relaunch', 'bios-services'), default='dos',
                         help='reboot: Ctrl+Alt+Del at the DOS prompt; relaunch: a warm-boot flag left in SDRAM')
     parser.add_argument('--disk', type=Path, help='previously built floppy image for the selected scenario')
     parser.add_argument('--digger-exe', type=Path, help='independently acquired pinned Digger executable (game only)')
@@ -120,8 +120,10 @@ def main():
     parser.add_argument('--writable-test', action='store_true', help='exercise guest writes and snapshot/restore')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     args = parser.parse_args()
-    if args.fes_bios and args.scenario not in ('dos', 'com'):
-        parser.error('FES XT BIOS currently supports DOS and COM test scenarios')
+    if args.fes_bios and args.scenario not in ('dos', 'com', 'bios-services'):
+        parser.error('FES XT BIOS currently supports DOS, COM and BIOS service test scenarios')
+    if args.scenario == 'bios-services' and (not args.fes_bios or args.disk):
+        parser.error('BIOS service test requires FES XT BIOS and its generated disk')
     if os.environ.get('FES_TOOLCHAIN_CACHE_ROOT') or os.environ.get('CACHE_ROOT'):
         parser.error('simulation does not use the shared compiler cache')
     parent = ROOT / 'build/sim/fes-pcxt'
@@ -146,6 +148,7 @@ def run(args):
                  'saved-floppy.img'):
         (build / name).unlink(missing_ok=True)
     reboot = args.scenario in ('reboot', 'relaunch')
+    service_test = args.scenario == 'bios-services'
     if args.writable_test and args.scenario != 'dos':
         raise ValueError('writable test requires the dos scenario')
     check_space(build, args.scenario, args.writable_test)
@@ -163,7 +166,20 @@ def run(args):
     # Validate the exact bytes supplied to the device against the pinned boot
     # code, geometry and all 8086 FreeDOS files, while allowing harmless
     # unallocated-sector differences between image-building tool versions.
-    if args.scenario == 'dos' or reboot:
+    if service_test:
+        source = ROOT / 'cores/fes-pcxt/sim/fes_xt_services.S'
+        obj = build / 'services.o'
+        sector = build / 'services.bin'
+        subprocess.run(['as', '--32', '-o', str(obj), str(source)], check=True)
+        subprocess.run(['ld', '-m', 'elf_i386', '-Ttext', '0x7c00', '-e', '_start',
+                        '--oformat', 'binary', '-o', str(sector), str(obj)], check=True)
+        boot_sector = sector.read_bytes()
+        if len(boot_sector) != 512 or boot_sector[-2:] != b'\x55\xaa':
+            raise ValueError('invalid BIOS service test boot sector')
+        disk = boot_sector + b'\xa5\x5a' + bytes(360 * 1024 - 514)
+        disk_identity = {'image_sha256': hashlib.sha256(disk).hexdigest(),
+                         'files': {'boot_sector_source': hashlib.sha256(source.read_bytes()).hexdigest()}}
+    elif args.scenario == 'dos' or reboot:
         disk_path = args.disk.resolve() if args.disk else freedos.image(download=args.download)
         disk = disk_path.read_bytes()
         disk_identity = freedos.validate_selected_image(disk)
@@ -195,7 +211,7 @@ def run(args):
     inputs['runner_sha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     bench = 'cores/fes-pcxt/sim/' + ('reboot_tb.cpp' if reboot else 'dos_tb.cpp')
     inputs['testbench_sha256'] = hashlib.sha256((ROOT / bench).read_bytes()).hexdigest()
-    if args.scenario != 'dos' and not reboot:
+    if args.scenario != 'dos' and not reboot and not service_test:
         inputs['media_builder_sha256'] = hashlib.sha256(Path(acceptance.__file__).read_bytes()).hexdigest()
         inputs['program_source_sha256'] = hashlib.sha256(acceptance.COM_SOURCE.read_bytes()).hexdigest() if args.scenario == 'com' else None
         inputs['program_sha256'] = disk_identity['program_sha256']
@@ -213,7 +229,7 @@ def run(args):
         '--timescale-override', '1ns/1ps',
         lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/cpu.vlt', build), lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/chipset.vlt', build),
         "-GWITH_FLOPPY=1'b1", "-GWITH_RUNTIME_MEDIA=1'b1", "-GWAIT_FOR_MEDIA=1'b1",
-        "-GWITH_RUNTIME_KEYBOARD=1'b1", *(["-GWITH_WRITABLE=1'b1"] if args.writable_test else []), '--top-module', 'bios_top', '--Mdir', str(build), '-I' + str(build),
+        "-GWITH_RUNTIME_KEYBOARD=1'b1", *(["-GWITH_WRITABLE=1'b1"] if args.writable_test or service_test else []), '--top-module', 'bios_top', '--Mdir', str(build), '-I' + str(build),
         '-I' + str(ROOT / 'cores/fes-common/generated'),
         *('-I' + str(sim.vendor_dir(name)) for name in sim.CHIP_VENDORS),
         '-CFLAGS', '-std=c++17 -O2' + firmware_flags + (' -DPCXT_WRITABLE_TEST=1' if args.writable_test else ''), '-I' + str(ROOT / 'cores/fes-pcxt/sim'),
@@ -223,7 +239,7 @@ def run(args):
         return
     cmd = [str(build / 'Vbios_top'), str(build / 'firmware.bin'), str(build / 'floppy.img'), args.scenario]
     run_simulation(cmd, build, args.scenario)
-    if reboot:
+    if reboot or service_test:
         return
     if args.writable_test:
         verify_snapshot(build)

@@ -269,7 +269,7 @@ class SimulationMatrixTests(unittest.TestCase):
         smoke = [row['target'] for row in simulation_matrix(['pcxt'], 'smoke')['include']]
         self.assertEqual(full, ['sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                 'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
-                                'sim-fes-pcxt-video'])
+                                'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'])
         self.assertEqual(smoke, ['sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                  'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'])
         self.assertNotIn('sim-fes-pcxt-dos', smoke)

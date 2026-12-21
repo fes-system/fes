@@ -375,6 +375,7 @@ There is no VGA option ROM, hard disk, CMOS RTC or AT extended-memory service.
 
 ```sh
 make -C sources/misteross pcxt-fes-bios
+make -C sources/misteross sim-fes-pcxt-fes-bios-services
 make -C sources/misteross sim-fes-pcxt-fes-bios
 ```
 
@@ -384,8 +385,10 @@ receipt. `firmware/fes_xt/rom.lock` authenticates the ROM bytes. For a
 deliberate ROM revision, run `scripts/build_fes_xt_bios.py --update-lock`
 from the misteross directory. Graphics text uses the same public-domain
 CGA character glyphs as the display card, with attribution in
-`firmware/THIRD-PARTY-NOTICES.md`. The simulation tests the actual assembled machine with the pinned
-FreeDOS disk. The ROM is under development. The normal installable PC/XT
+`firmware/THIRD-PARTY-NOTICES.md`. The synthetic boot-sector service test uses the real FDC, DMA, CGA and
+keyboard to check equipment, memory size, cursor/character, CGA pixels,
+sector read/write and DMA boundary handling. The full DOS simulation uses
+the actual assembled machine with the pinned FreeDOS disk. The ROM is under development. The normal installable PC/XT
 profiles still use the independently qualified GLaBIOS ROM while the new ROM's
 DOS services and hardware acceptance are established.
 
