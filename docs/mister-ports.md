@@ -196,6 +196,13 @@ for native cores: NES/SNES/GBA cartridges from the system folder; PSX
 BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
 BIOS files. Stop returns to MENU.
 
+A cartridge's battery save is kept per game and written at Stop. It works for
+any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"
+entry, with nothing to declare: the runtime reads both from the core's
+configuration string. A new NES or GBA game starts from a blank save, because
+those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
+are not supported.
+
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is
 CPU-HDMI capable. Control is `POST /v1/session/cpu-hdmi` on the kit and
