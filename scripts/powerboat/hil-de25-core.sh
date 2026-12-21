@@ -851,7 +851,8 @@ for i in "${!PKGS[@]}"; do
   elif [ "$CORE_ID" = fes.menu ]; then
     MENU_SMOKE="$Q/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
-    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
+    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_VIDEO_MODE="$EFFECTIVE_VIDEO_MODE" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
       C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
       C_MENU_BOUNDARY_CMD="${HIL_DE25_MENU_BOUNDARY_CMD:-${D}/out/menu-live-boundary.sh}" \

@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-API = PKG = OUT = VIDEO = FOGCAST = FRAMES = None
+API = PKG = OUT = VIDEO = VIDEO_MODE = FOGCAST = FRAMES = None
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 RESULT = None
 
@@ -75,6 +75,30 @@ def request(path, payload=None):
         return error.code, json.loads(error.read())
 
 
+def selected_video_source(api, mode, local_device):
+    if mode.strip().lower() == 'network':
+        return api.rstrip('/') + '/api/v1/session/frame?source=auto&format=png'
+    return local_device
+
+
+def fetch_network_frame(url, path, timeout, opener=None):
+    """Save one PNG from the host frame endpoint, or return False on capture failure."""
+    if not url.startswith(('http://', 'https://')):
+        return False
+    opener = opener or OPENER
+    try:
+        with opener.open(url, timeout=timeout) as response:
+            if response.status != 200 or response.headers.get_content_type() != 'image/png':
+                return False
+            payload = response.read((8 << 20) + 1)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+    if len(payload) > (8 << 20) or not payload.startswith(b'\x89PNG\r\n\x1a\n'):
+        return False
+    path.write_bytes(payload)
+    return True
+
+
 def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
           settle_timeout=10.0):
     path = FRAMES / f'{name}.png'
@@ -84,30 +108,38 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
         nonlocal capture_attempt
         attempt = capture_attempt
         capture_attempt += 1
-        args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2']
-        if attempt % 2:
-            args += ['-input_format', 'mjpeg']
-        args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
-        if subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0 and path.exists() and path.stat().st_size > 2000:
-            raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, capture_output=True).stdout
-            count = len(raw) // 3
-            width = 1920 if count >= 1920 * 1080 else 1280
-            height = count // width
-            bright = 0
-            total = 0
-            digest = hashlib.sha256()
-            for y in range(height // 4, 3 * height // 4, 4):
-                for x in range(width // 4, 3 * width // 4, 4):
-                    offset = (y * width + x) * 3
-                    pixel = raw[offset:offset + 3]
-                    digest.update(pixel)
-                    bright += sum(pixel) / 3 > 40
-                    total += 1
-            value = {'path': str(path), 'size': path.stat().st_size, 'width': width,
-                     'height': height, 'center_sha': digest.hexdigest()[:16],
-                     'bright_fraction': round(bright / max(1, total), 4)}
-            return value
-        return None
+        if VIDEO.startswith(('http://', 'https://')):
+            if not fetch_network_frame(VIDEO, path, capture_timeout):
+                return None
+        else:
+            args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'v4l2']
+            if attempt % 2:
+                args += ['-input_format', 'mjpeg']
+            args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
+            if subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True).returncode != 0:
+                return None
+        if not path.exists() or path.stat().st_size <= 2000:
+            return None
+        raw = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, capture_output=True).stdout
+        count = len(raw) // 3
+        if count == 0:
+            return None
+        width = 1920 if count >= 1920 * 1080 else 1280
+        height = count // width
+        bright = 0
+        total = 0
+        digest = hashlib.sha256()
+        for y in range(height // 4, 3 * height // 4, 4):
+            for x in range(width // 4, 3 * width // 4, 4):
+                offset = (y * width + x) * 3
+                pixel = raw[offset:offset + 3]
+                digest.update(pixel)
+                bright += sum(pixel) / 3 > 40
+                total += 1
+        value = {'path': str(path), 'size': path.stat().st_size, 'width': width,
+                 'height': height, 'center_sha': digest.hexdigest()[:16],
+                 'bright_fraction': round(bright / max(1, total), 4)}
+        return value
 
     if not settle_visible:
         # Safe-black polling must be able to observe a captured black frame.
@@ -132,6 +164,77 @@ def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
 
 def is_safe_black(value):
     return bool(value) and value.get('width') == 1920 and value.get('height') == 1080 and value.get('bright_fraction') == 0
+
+
+def safe_black_status(value, package_id):
+    """Check the runtime's hardware-acknowledged MENU bootstrap on network-only kits."""
+    if not isinstance(value, dict) or value.get('ok') is not True:
+        return False, 'runtime status unavailable'
+    active = value.get('active_package')
+    menu = value.get('menu_display')
+    if value.get('state') != 'running_development':
+        return False, 'runtime is not running the development package'
+    if not isinstance(active, dict) or active.get('package_id') != package_id:
+        return False, 'active package identity changed'
+    descriptor = active.get('descriptor') or {}
+    if (descriptor.get('core') or {}).get('id') != 'fes.menu':
+        return False, 'active package is not fes.menu'
+    if not isinstance(menu, dict) or menu.get('available') is not True or menu.get('package_id') != package_id:
+        return False, 'MENU display is unavailable or belongs to another package'
+    if menu.get('displayed_sequence') != 0 or menu.get('underflows') != 0 or menu.get('error') is not None:
+        return False, 'MENU is no longer at its confirmed black bootstrap state'
+    live = menu.get('live')
+    if not isinstance(live, dict):
+        return False, 'MENU scanout health has not been measured'
+    if (live.get('enabled') is not True or live.get('faulted') is not False or
+            live.get('quiesced') is not False or live.get('underflows_total') != 0 or
+            live.get('recovery_abandoned') is not False or
+            live.get('scanout_frame') not in ('matching', 'unknown')):
+        return False, 'live MENU scanout reports a fault or changed frame'
+    return True, f'package={package_id} displayed_sequence=0 underflows=0'
+
+
+def read_runtime_status(status_cmd=None, run=subprocess.run):
+    status_cmd = status_cmd or os.environ.get('C_MENU_STATUS_CMD', '')
+    if not _executable(status_cmd):
+        return None
+    try:
+        proc = run([status_cmd], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError, TimeoutError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def wait_for_safe_black_status(read_status, package_id, clock, sleep,
+                               timeout=10.0, interval=0.25):
+    """Wait for two consecutive hardware-status polls at MENU's black sequence zero."""
+    started = clock()
+    attempts = 0
+    consecutive = 0
+    last_status = None
+    last_detail = 'runtime status unavailable'
+    while True:
+        attempts += 1
+        try:
+            last_status = read_status()
+        except Exception:
+            last_status = None
+        ready, last_detail = safe_black_status(last_status, package_id)
+        consecutive = consecutive + 1 if ready else 0
+        elapsed = max(0.0, clock() - started)
+        if consecutive >= 2:
+            return {'ok': True, 'status': last_status, 'detail': last_detail,
+                    'elapsed_s': round(elapsed, 3), 'attempts': attempts, 'timed_out': False}
+        remaining = timeout - elapsed
+        if remaining <= 0:
+            return {'ok': False, 'status': last_status, 'detail': last_detail,
+                    'elapsed_s': round(elapsed, 3), 'attempts': attempts, 'timed_out': True}
+        sleep(min(interval, remaining))
 
 
 def _executable(path):
@@ -300,11 +403,12 @@ def wait_for_safe_black(capture, clock, sleep, timeout=10.0, interval=0.25):
 
 def configure_runtime():
     """Load kit-specific settings only for an actual script run."""
-    global API, PKG, OUT, VIDEO, FOGCAST, FRAMES, RESULT
+    global API, PKG, OUT, VIDEO, VIDEO_MODE, FOGCAST, FRAMES, RESULT
     API = os.environ['C_API']
     PKG = Path(os.environ['C_PKG'])
     OUT = Path(os.environ['C_OUT'])
-    VIDEO = os.environ['C_VID']
+    VIDEO_MODE = os.environ.get('C_VIDEO_MODE', 'auto')
+    VIDEO = selected_video_source(API, VIDEO_MODE, os.environ['C_VID'])
     FOGCAST = os.environ.get('C_FOGCAST') or str(Path.home() / '.local/bin/fogcast')
     OUT.mkdir(parents=True, exist_ok=True)
     FRAMES = OUT / 'frames'
@@ -342,20 +446,34 @@ def run():
         core = session.get('core_package') or {}
         active = status == 200 and session.get('state') == 'active' and session.get('execution') == 'fpga_development' and core.get('package_id') == package_id
         record('exact_menu_active', active, json.dumps({'state': session.get('state'), 'execution': session.get('execution'), 'package_id': core.get('package_id')}))
-        def capture_loaded():
-            return frame('10-menu-loaded', attempts=1, capture_timeout=2, settle_visible=False)
+        if VIDEO.startswith(('http://', 'https://')):
+            settle = wait_for_safe_black_status(read_runtime_status, package_id,
+                                                time.monotonic, time.sleep,
+                                                timeout=10.0, interval=0.25)
+            active_status = settle['status'] or {}
+            detail = (f"runtime_status={settle['detail']}; settle_s={settle['elapsed_s']}; "
+                      f"attempts={settle['attempts']}" if settle['ok'] else
+                      f"runtime_status={settle['detail']}; timeout after {settle['elapsed_s']}s; "
+                      f"attempts={settle['attempts']}")
+            value = {'capture': 'runtime_status', 'state': active_status.get('state'),
+                     'active_package': active_status.get('active_package'),
+                     'menu_display': active_status.get('menu_display'),
+                     'settle_s': settle['elapsed_s'], 'attempts': settle['attempts'],
+                     'elapsed_s': settle['elapsed_s'], 'timed_out': settle['timed_out']}
+        else:
+            def capture_loaded():
+                return frame('10-menu-loaded', attempts=1, capture_timeout=2, settle_visible=False)
 
-        settle = wait_for_safe_black(capture_loaded, time.monotonic, time.sleep, timeout=10.0, interval=0.25)
-        active_frame = settle['frame']
-        detail = (f"{active_frame}; settle_s={settle['settle_s']}; attempts={settle['attempts']}" if settle['ok'] else
-                  f"{active_frame}; timeout after {settle['elapsed_s']}s; attempts={settle['attempts']}")
+            settle = wait_for_safe_black(capture_loaded, time.monotonic, time.sleep, timeout=10.0, interval=0.25)
+            active_frame = settle['frame']
+            detail = (f"{active_frame}; settle_s={settle['settle_s']}; attempts={settle['attempts']}" if settle['ok'] else
+                      f"{active_frame}; timeout after {settle['elapsed_s']}s; attempts={settle['attempts']}")
+            value = dict(active_frame or {})
+            value.update({'settle_s': settle['settle_s'], 'attempts': settle['attempts'],
+                          'elapsed_s': settle['elapsed_s'], 'timed_out': settle['timed_out']})
         record('loaded_menu_safe_black', settle['ok'], detail)
-        # Persist the final poll result alongside the last captured PNG. frame()
-        # writes this JSON on every successful capture; augment it with timing.
+        # Persist the final frame/status evidence and its settle timing.
         loaded_json = OUT / '10-menu-loaded.json'
-        value = dict(active_frame or {})
-        value.update({'settle_s': settle['settle_s'], 'attempts': settle['attempts'],
-                      'elapsed_s': settle['elapsed_s'], 'timed_out': settle['timed_out']})
         loaded_json.write_text(json.dumps(value, indent=2) + '\n')
     finally:
         try:

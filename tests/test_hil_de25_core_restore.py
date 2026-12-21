@@ -634,6 +634,12 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertEqual(run.count("refresh_boundary=False"), 2)
         self.assertNotIn("wait_for_structured_menu()", run)
 
+    def test_menu_smoke_receives_the_pool_capture_mode(self) -> None:
+        source = DRIVER.read_text()
+        menu = source[source.index('elif [ "$CORE_ID" = fes.menu ]'):]
+        self.assertIn('EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"', menu)
+        self.assertIn('C_VIDEO_MODE="$EFFECTIVE_VIDEO_MODE"', menu)
+
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER):]

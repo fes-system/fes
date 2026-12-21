@@ -370,5 +370,129 @@ class MenuSmokeMarkerTests(unittest.TestCase):
         self.assertFalse(menu.menu_up(bright, False))
 
 
+class MenuSmokeNetworkVideoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "hil_de25_menu", ROOT / "scripts/powerboat/hil-de25-menu.py")
+        self.menu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.menu)
+        self.package_id = "ab" * 32
+
+    def runtime_status(self, *, package_id=None, sequence=0, underflows=0,
+                       live=None) -> dict:
+        value = {
+            "protocol": 2,
+            "ok": True,
+            "state": "running_development",
+            "active_package": {
+                "package_id": package_id or self.package_id,
+                "descriptor": {"core": {"id": "fes.menu"}},
+            },
+            "menu_display": {
+                "available": True,
+                "package_id": package_id or self.package_id,
+                "displayed_sequence": sequence,
+                "underflows": underflows,
+                "error": None,
+            },
+        }
+        if live is not None:
+            value["menu_display"]["live"] = live
+        return value
+
+    def test_network_mode_uses_the_host_frame_endpoint(self) -> None:
+        self.assertEqual(
+            self.menu.selected_video_source("http://127.0.0.1:8787/", "network", "/dev/video0"),
+            "http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png",
+        )
+        self.assertEqual(
+            self.menu.selected_video_source("http://127.0.0.1:8787", "hdmi", "/dev/video0"),
+            "/dev/video0",
+        )
+
+    def test_network_frame_fetch_accepts_only_png_responses(self) -> None:
+        class Headers:
+            def __init__(self, content_type):
+                self.content_type = content_type
+
+            def get_content_type(self):
+                return self.content_type
+
+        class Response:
+            status = 200
+
+            def __init__(self, content_type, payload):
+                self.headers = Headers(content_type)
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return self.payload
+
+        class Opener:
+            def __init__(self, response):
+                self.response = response
+                self.calls = []
+
+            def open(self, url, timeout):
+                self.calls.append((url, timeout))
+                return self.response
+
+        png = b"\x89PNG\r\n\x1a\nfixture"
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "frame.png"
+            opener = Opener(Response("image/png", png))
+            self.assertTrue(self.menu.fetch_network_frame("http://host/frame", path, 2, opener))
+            self.assertEqual(path.read_bytes(), png)
+            self.assertEqual(opener.calls, [("http://host/frame", 2)])
+            wrong_type = Opener(Response("application/json", png))
+            self.assertFalse(self.menu.fetch_network_frame("http://host/frame", path, 2, wrong_type))
+
+    def test_network_safe_black_requires_exact_package_and_two_stable_statuses(self) -> None:
+        healthy_live = {
+            "enabled": True,
+            "faulted": False,
+            "quiesced": False,
+            "displayed_sequence": 0,
+            "scanout_frame": "matching",
+            "underflows_total": 0,
+            "recovery_abandoned": False,
+        }
+        good = self.runtime_status(live=healthy_live)
+        self.assertTrue(self.menu.safe_black_status(good, self.package_id)[0])
+        self.assertFalse(self.menu.safe_black_status(
+            self.runtime_status(package_id="cd" * 32), self.package_id)[0])
+        self.assertFalse(self.menu.safe_black_status(
+            self.runtime_status(sequence=1), self.package_id)[0])
+        self.assertFalse(self.menu.safe_black_status(
+            self.runtime_status(underflows=1), self.package_id)[0])
+        self.assertFalse(self.menu.safe_black_status(
+            self.runtime_status(live={"enabled": True, "faulted": True}), self.package_id)[0])
+        unmeasured = self.runtime_status()
+        self.assertFalse(self.menu.safe_black_status(unmeasured, self.package_id)[0])
+
+        state = {"now": 0.0, "sleeps": []}
+
+        def clock():
+            return state["now"]
+
+        def sleep(seconds):
+            state["sleeps"].append(seconds)
+            state["now"] += seconds
+
+        answers = iter([self.runtime_status(sequence=1, live=healthy_live), good, good])
+        result = self.menu.wait_for_safe_black_status(
+            lambda: next(answers), self.package_id, clock, sleep, timeout=1, interval=0.25)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["attempts"], 3)
+        self.assertEqual(result["status"], good)
+
+
 if __name__ == "__main__":
     unittest.main()
