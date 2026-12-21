@@ -35,6 +35,9 @@ active package's runtime status for the hardware-acknowledged black bootstrap
 (the exact MENU package, sequence zero, no underflows, and measured healthy
 scanout status). HDMI
 mode retains the captured-pixel black check.
+PR HIL runs the MENU smoke script from the exact-head source checkout, so its
+network and status checks match the code under test. Nightly runs use the
+policy runner copy.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
 without capture, while allowing `--needs-video network` and `--needs-video no`.
 Any DE25 kit can also open a network audio stream without HDMI capture hardware:
