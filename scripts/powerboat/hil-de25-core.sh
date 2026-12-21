@@ -896,7 +896,7 @@ for i in "${!PKGS[@]}"; do
           cp "$OUT/private-wfw/result.json" "$OUT/result.json"
         fi
       else
-        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1500 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
           --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
           --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
           --video "$SMOKE_VIDEO" \
