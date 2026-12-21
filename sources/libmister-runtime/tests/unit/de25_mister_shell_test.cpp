@@ -123,17 +123,69 @@ public:
 			dout = 0;
 		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
-			if (++count == 0) { command = word; dout = 0; }
+			if (++count == 0) { command = word; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
+			else if (sd_core) dout = Sd(word);
 			else dout = 0;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
+			if (command == 0x22 || command == 0x24) times.push_back(word);
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
 			if (command == 0x02 && count == 2) joystick_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
+	// A core with battery RAM behind SD slot 0, shaped like the NES and SNES
+	// ports: a save mounted during the download is read back once it ends, and
+	// a rising save bit writes every sector. ram is the core's battery RAM.
+	std::uint16_t Sd(std::uint16_t word)
+	{
+		const std::size_t sectors = ram.size() / 512;
+		if (command == 0x1d && count == 1) mount_size = word;
+		if (command == 0x1d && count == 2) mount_size |= std::uint32_t(word) << 16;
+		if (command == 0x1c && count == 1) {
+			mounted = word;
+			mounted_in_download = files.size() >= 2 && files.back()[0] == 0x54;
+			reading = mount_size ? 0 : -1;
+		}
+		if (command == 0x1e && count == 1) {
+			const bool save = word & save_bit;
+			if (save && !save_level && sector < 0 && reading < 0 && saves) writing = 0;
+			save_level = save;
+		}
+		if (command == 0x16) {
+			if (count == 1) return 0;
+			sector = reading >= 0 ? reading : writing;
+			return count == 2 ? std::uint16_t(sector < 0 ? 0 : sector) : 0;
+		}
+		const std::size_t at = std::size_t(sector) * 512 + std::size_t(count - 1) * (wide ? 2 : 1);
+		if ((command == 0x17 || command == 0x18) && sector >= 0 && at < ram.size()) {
+			if (command == 0x17) {
+				ram[at] = std::uint8_t(word);
+				if (wide) ram[at + 1] = std::uint8_t(word >> 8);
+			}
+			const std::uint16_t out = std::uint16_t(ram[at] | (wide ? ram[at + 1] << 8 : 0));
+			if (at + (wide ? 2 : 1) == std::size_t(sector + 1) * 512) {
+				int& active = reading >= 0 ? reading : writing;
+				if (std::size_t(++active) == sectors) active = -1;
+				sector = -1;
+			}
+			return command == 0x18 ? out : 0;
+		}
+		return 0;
+	}
+	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, slot 0, one block.
+	std::uint16_t SdStatus() const
+	{
+		return std::uint16_t(0x8000 | 2 << 6 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
+	}
+	bool sd_core = false, saves = true, save_level = false, mounted_in_download = false;
+	std::vector<std::uint8_t> ram;
+	std::uint16_t save_bit = 0, mounted = 0;
+	std::uint32_t mount_size = 0;
+	int reading = -1, writing = -1, sector = -1;
+	std::vector<std::uint16_t> times;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
@@ -1004,8 +1056,149 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 	assert(fake.files.empty());
 }
 
+// Every reading of the clock is a millisecond later, so waits end.
+class SteppingClock final : public Clock {
+public:
+	std::uint64_t NowMs() const override { return ++now; }
+	bool WallTime(std::time_t* seconds, std::tm* local) const override
+	{
+		if (!wall) return false;
+		*seconds = wall;
+		*local = {};
+		local->tm_year = 126; local->tm_mon = 11; local->tm_mday = 21; local->tm_wday = 1;
+		local->tm_hour = 23; local->tm_min = 45; local->tm_sec = 6;
+		return true;
+	}
+	mutable std::atomic<std::uint64_t> now{1};
+	std::time_t wall = 0;
+};
+
+constexpr const char* kNesConfig = "NES;SS3E000000:200000;FS,NESFDSNSF;H5D0R6,Load Backup RAM;H5D0R7,Save Backup RAM;";
+constexpr const char* kSnesConfig = "SNES;UART31250,MIDI;FS1,SFCSMCBINBS ;D0RC,Load Backup RAM;D0RD,Save Backup RAM;";
+
+void TestTheSaveEntryIsTheCoresOwnMenuTrigger()
+{
+	MisterSaveEntry entry;
+	// NES hides the entry while Autosave is on, which does not disable it.
+	assert(MisterSaveTrigger(kNesConfig, 1u << 5, &entry) && entry.status_bit == 7 && !entry.disabled && !entry.hidden);
+	assert(MisterSaveTrigger(kNesConfig, 1u, &entry) && entry.disabled);
+	assert(MisterSaveTrigger(kSnesConfig, 0, &entry) && entry.status_bit == 13 && !entry.disabled);
+	assert(MisterSaveTrigger("GBA;;FS,GBA;D0R[13],Save Backup RAM;", 0, &entry) && entry.status_bit == 13);
+	assert(MisterSaveTrigger("X;;d0R[42],Save Backup RAM;", 1, &entry) && entry.status_bit == 42 && !entry.disabled);
+	assert(MisterSaveTrigger("X;;h1P2T[13],Save Backup RAM;", 0, &entry) && entry.hidden && !entry.disabled);
+	assert(MisterSaveTrigger("X;;P1rA,Save Backup RAM;", 0, &entry) && entry.status_bit == 42);
+	for (const char* config : {"X;;RC,Load Backup RAM;", "X;;O7,Save Backup RAM;", "X;;R[1x],Save Backup RAM;",
+		"X;;R[200],Save Backup RAM;", "X;;R0,Save Backup RAM;", "X;;R,Save Backup RAM;", "X;;"})
+		assert(!MisterSaveTrigger(config, 0, &entry));
+}
+
+void TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack()
+{
+	for (const bool wide : {false, true}) {
+		FakeShell fake;
+		fake.wide = wide;
+		fake.config = wide ? kSnesConfig : kNesConfig;
+		fake.sd_core = true;
+		fake.save_bit = wide ? 1u << 13 : 1u << 7;
+		fake.ram.assign(8192, 0);
+		SteppingClock clock;
+		clock.wall = 1798000000;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		std::vector<std::uint8_t> rom(1024, 0x11);
+		std::memcpy(rom.data(), "NES\x1a\x01\x01\x12", 7);
+		assert(driver.KeepsSave(rom));
+
+		// A new game mounts an empty, writable image; the core reads none.
+		std::vector<std::uint8_t> save, saved;
+		assert(driver.LoadCartridge(rom, &save, ~0ull).ok());
+		assert(driver.ReadBackup(&saved, ~0ull).ok());
+		assert(saved == fake.ram && fake.mounted == 1 && fake.mounted_in_download && fake.mount_size == 0);
+		// Main's calendar and seconds went ahead of the game.
+		assert((fake.times == std::vector<std::uint16_t>{0x22, 0x4506, 0x2123, 0x2612, 0x4001,
+			0x24, std::uint16_t(1798000000), std::uint16_t(1798000000u >> 16)}));
+		for (std::size_t i = 0; i < 4096; ++i) fake.ram[i] = std::uint8_t(i * 3 + 1);
+		const auto played = fake.ram;
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+		assert(!driver.ReadBackup(&saved, ~0ull).ok());
+
+		// The next launch gives the core that save before it may write one.
+		fake.ram.assign(8192, 0);
+		fake.files.clear();
+		driver.BeginSession();
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		save = played;
+		assert(driver.LoadCartridge(rom, &save, ~0ull).ok());
+		assert(driver.ReadBackup(&saved, ~0ull).ok());
+		assert(fake.mount_size == 8192 && fake.ram == played && saved == played);
+
+		// Without battery RAM in use the core greys its entry out: no write.
+		fake.osd_mask = 1;
+		fake.ram.assign(8192, 0x77);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+		// A core that offers the entry and writes nothing has not saved.
+		fake.osd_mask = 0;
+		fake.saves = false;
+		assert(driver.ReadBackup(&saved, ~0ull).code == mister::ErrorCode::save_failed);
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+	}
+}
+
+void TestOnlyAFileWithBatteryRamKeepsASave()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	std::vector<std::uint8_t> rom(1024, 0);
+	std::memcpy(rom.data(), "NES\x1a", 4);
+	assert(!driver.KeepsSave(rom));
+	fake.config = kNesConfig;
+	IdentifyAndStart(driver, descriptor);
+	assert(!driver.KeepsSave(rom));
+	rom[6] = 0x02;
+	assert(driver.KeepsSave(rom));
+	rom[6] = 0; rom[7] = 0x01;
+	assert(driver.KeepsSave(rom));
+	assert(!driver.KeepsSave({'N', 'E', 'S', 0x1a}));
+	// A file entry that opens no save, or a core that cannot write one back.
+	for (const char* config : {"SNES;;F1,SFC;D0RD,Save Backup RAM;", "SNES;;FS1,SFC;"}) {
+		fake.config = config;
+		driver.BeginSession();
+		IdentifyAndStart(driver, descriptor);
+		assert(!driver.KeepsSave(rom));
+	}
+}
+
+void TestTheSaveImageGrowsToWhatTheCoreWrites()
+{
+	MisterSaveImage save({1, 2, 3});
+	std::vector<std::uint8_t> block(512, 0);
+	save.ReadSd(0, 0, 512, &block);
+	assert(block[2] == 3 && block[3] == 0xff && block[511] == 0xff);
+	std::fill(block.begin(), block.end(), 9);
+	assert(save.WriteSd(0, 2, 512, block).ok());
+	assert(save.image().size() == 1536 && save.image()[1023] == 0xff && save.image()[1024] == 9 && save.writes() == 1);
+	// Another slot has nothing mounted: zeros, and its writes go nowhere.
+	std::fill(block.begin(), block.end(), 0);
+	save.ReadSd(1, 0, 512, &block);
+	assert(block[0] == 0);
+	assert(save.WriteSd(1, 0, 512, block).ok() && save.writes() == 1);
+	assert(save.WriteSd(0, 2048, 512, block).code == mister::ErrorCode::save_failed);
+}
+
 int main()
 {
+	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
+	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
+	TestOnlyAFileWithBatteryRamKeepsASave();
+	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
 	TestAnotherImageIsRefusedBeforeAnyWrite();

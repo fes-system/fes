@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
 #include "native/diagnostic.hpp"
+#include "native/fes_gp.hpp"
 #include "native/mister_neogeo.hpp"
 
 #include <algorithm>
@@ -612,7 +613,8 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 		unsigned& position = positions[page];
 		if (entry[0] == 'F') {
 			std::size_t at = 1;
-			if (at < entry.size() && entry[at] == 'S') ++at;
+			const bool opens_save = at < entry.size() && entry[at] == 'S';
+			if (opens_save) ++at;
 			if (at < entry.size() && entry[at] == 'C') ++at;
 			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
 			const std::size_t comma = entry.find(',');
@@ -622,9 +624,53 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 			if (extension.empty() || extension.find_first_of("*?,") != std::string::npos) return false;
 			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
 			found->extension = extension;
+			found->opens_save = opens_save;
 			return found->slot < 64;
 		}
 		++position;
+	}
+	return false;
+}
+
+bool MisterSaveTrigger(const std::string& config, std::uint32_t mask, MisterSaveEntry* found)
+{
+	for (std::string entry : ConfigFields(config)) {
+		MisterSaveEntry save;
+		bool greys = false;
+		while (entry.size() > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd')) {
+			const int bit = StatusBit(entry[1]);
+			const bool set = bit >= 0 && (mask >> bit) & 1u;
+			if (entry[0] == 'H') save.hidden = save.hidden || set;
+			if (entry[0] == 'h') save.hidden = save.hidden || !set;
+			if (entry[0] == 'D') save.disabled = save.disabled || set;
+			if (entry[0] == 'd') save.disabled = save.disabled || !set;
+			greys = greys || entry[0] == 'D' || entry[0] == 'd';
+			entry.erase(0, 2);
+		}
+		if (entry.size() > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9') entry.erase(0, 2);
+		const std::size_t comma = entry.find(',');
+		if (comma == std::string::npos || !CaseEqual(entry.substr(comma + 1), "Save Backup RAM")) continue;
+		// R and T pulse a status bit, r and t one of the upper 32. The bit is
+		// one name, or a number in brackets.
+		if (std::string("RTrt").find(entry[0]) == std::string::npos) continue;
+		const std::string name = entry.substr(1, comma - 1);
+		int bit = -1;
+		if (name.size() == 1) {
+			bit = StatusBit(name[0]);
+			if (bit >= 0 && (entry[0] == 'r' || entry[0] == 't')) bit += 32;
+		} else if (name.size() >= 3 && name.size() <= 5 && name.front() == '[' && name.back() == ']') {
+			bit = 0;
+			for (std::size_t at = 1; at + 1 < name.size(); ++at) {
+				if (name[at] < '0' || name[at] > '9') { bit = -1; break; }
+				bit = bit * 10 + (name[at] - '0');
+			}
+		}
+		// Bit 0 is reset.
+		if (bit < 1 || bit > 127) continue;
+		save.status_bit = unsigned(bit);
+		save.hidden = save.hidden && !greys;
+		*found = save;
+		return true;
 	}
 	return false;
 }
@@ -669,28 +715,45 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 
 De25MisterShellCoreDriver::~De25MisterShellCoreDriver()
 {
-	StopDisc();
+	StopSd();
 }
 
-void De25MisterShellCoreDriver::StopDisc()
+void De25MisterShellCoreDriver::StopSd()
 {
-	poll_disc_.store(false);
-	if (disc_thread_.joinable()) disc_thread_.join();
+	poll_sd_.store(false);
+	if (sd_thread_.joinable()) sd_thread_.join();
 	std::lock_guard<std::mutex> lock(mutex_);
 	psx_.reset();
+	save_.reset();
 }
 
-void De25MisterShellCoreDriver::RunDisc()
+void De25MisterShellCoreDriver::StartSd()
 {
-	while (poll_disc_.load()) {
+	poll_sd_.store(true);
+	sd_thread_ = std::thread(&De25MisterShellCoreDriver::RunSd, this);
+}
+
+Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
+{
+	if (psx_) return psx_->Poll(deadline);
+	bool served = true;
+	Error error;
+	for (int request = 0; error.ok() && served && request < 4; ++request)
+		error = MisterSdServe(shell_, wide_, *save_, &served, deadline);
+	return error;
+}
+
+void De25MisterShellCoreDriver::RunSd()
+{
+	while (poll_sd_.load()) {
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (!poll_disc_.load()) return;
-			const Error error = psx_->Poll(shell_.NowMs() + 100);
+			if (!poll_sd_.load()) return;
+			const Error error = PollSd(shell_.NowMs() + 100);
 			if (!error.ok()) {
-				EmitDiagnostic(kDiagnosticLayerFpga, "mister_psx.cd", "error",
+				EmitDiagnostic(kDiagnosticLayerFpga, psx_ ? "mister_psx.cd" : "mister_shell.save", "error",
 					{DiagnosticString("message", error.message)});
-				poll_disc_.store(false);
+				poll_sd_.store(false);
 				return;
 			}
 		}
@@ -700,10 +763,10 @@ void De25MisterShellCoreDriver::RunDisc()
 
 void De25MisterShellCoreDriver::BeginSession()
 {
-	StopDisc();
+	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = wide_ = false;
-	status_ = 0;
+	status_.fill(0);
 	config_.clear();
 	joystick_.clear();
 	uart_line_.clear();
@@ -711,15 +774,54 @@ void De25MisterShellCoreDriver::BeginSession()
 	if (display_) display_->BeginSession();
 }
 
-Error De25MisterShellCoreDriver::StatusWord(std::uint16_t low, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::SendStatus(bool reset, int trigger, std::uint64_t deadline)
 {
-	// Upstream's 128-bit status; bit 0 is the core's reset.
-	return shell_.Exchange(kUserIoTarget, {0x1e, low, 0, 0, 0, 0, 0, 0, 0}, nullptr, deadline);
+	std::vector<std::uint16_t> words{0x1e};
+	words.insert(words.end(), status_.begin(), status_.end());
+	if (reset) words[1] |= 1;
+	if (trigger >= 0) words[1 + unsigned(trigger) / 16] |= std::uint16_t(1u << (unsigned(trigger) % 16));
+	return shell_.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
 
 Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
 {
-	return StatusWord(std::uint16_t(status_ | std::uint16_t(reset)), deadline);
+	return SendStatus(reset, -1, deadline);
+}
+
+Error De25MisterShellCoreDriver::PulseStatus(unsigned bit, std::uint64_t deadline)
+{
+	const Error error = SendStatus(false, int(bit), deadline);
+	const Error cleared = SendStatus(false, -1, deadline);
+	return error.ok() ? cleared : error;
+}
+
+Error De25MisterShellCoreDriver::OsdMask(std::uint16_t* mask, std::uint64_t deadline)
+{
+	// UIO_GET_OSDMASK, which Main_MiSTer reads before it draws the menu.
+	std::vector<std::uint16_t> words;
+	const Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &words, deadline);
+	*mask = words.size() > 1 ? words[1] : 0;
+	return error;
+}
+
+Error De25MisterShellCoreDriver::SendTime(std::uint64_t deadline)
+{
+	// user_io_send_rtc: the calendar in BCD (UIO_RTC), then seconds
+	// (UIO_TIMESTAMP). The seconds are UTC, so a cartridge clock that adds up
+	// elapsed time does not jump with the time zone. A kit that does not know
+	// the time sends none.
+	std::time_t now = 0;
+	std::tm local{};
+	if (!shell_.WallTime(&now, &local) || now <= 0 || std::uint64_t(now) > UINT32_MAX || !WallClockSynced(local)) return {};
+	const auto bcd = [](int value) { return std::uint16_t(value / 10 % 10 << 4 | value % 10); };
+	const auto pair = [&](int low, int high) { return std::uint16_t(bcd(high) << 8 | bcd(low)); };
+	Error error = shell_.Exchange(kUserIoTarget, {0x22, pair(local.tm_sec, local.tm_min),
+		pair(local.tm_hour, local.tm_mday), pair(local.tm_mon + 1, local.tm_year),
+		std::uint16_t(0x4000 | local.tm_wday)}, nullptr, deadline);
+	const auto seconds = static_cast<std::uint32_t>(now);
+	if (error.ok()) error = shell_.Exchange(kUserIoTarget,
+		{0x24, std::uint16_t(seconds), std::uint16_t(seconds >> 16)}, nullptr, deadline);
+	return error;
 }
 
 Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
@@ -757,7 +859,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 
 CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
-	StopDisc();
+	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
@@ -821,23 +923,59 @@ Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<Conso
 Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	return SendGame(bytes, nullptr, deadline);
+}
+
+bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	MisterFileEntry entry;
+	MisterSaveEntry save;
+	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry) || !entry.opens_save ||
+		!MisterSaveTrigger(config_, 0, &save)) return false;
+	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
+	// The NES core offers its save for every cartridge, battery or not; Main
+	// writes none until the game does. The iNES header says which has one: a
+	// battery (byte 6 bit 1) or a Vs. System board (byte 7).
+	MisterBootLoad boot;
+	if (!MisterBootPlan(bytes, &boot).ok() || bytes.size() - boot.file_offset < 16) return false;
+	const std::uint8_t* header = bytes.data() + boot.file_offset;
+	return !std::memcmp(header, "NES\x1a", 4) && ((header[6] & 2) || (header[7] & 3) == 1);
+}
+
+Error De25MisterShellCoreDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
+	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
+{
+	if (!backup) return LoadMedia(bytes, deadline);
+	StopSd();
+	std::lock_guard<std::mutex> lock(mutex_);
+	const Error error = SendGame(bytes, backup, deadline);
+	if (!error.ok()) return error;
+	save_.reset(new MisterSaveImage(*backup));
+	StartSd();
+	return {};
+}
+
+Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
+	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+{
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	MisterBootLoad boot;
 	Error error = MisterBootPlan(bytes, &boot);
+	if (error.ok()) error = SendTime(deadline);
 	if (!error.ok()) return error;
 	// Main_MiSTer sends a core's boot ROMs before its file (user_io_file_tx).
 	for (const MisterBootRom& rom : boot.roms) {
 		error = SendFile(rom.index, bytes.data() + rom.offset, rom.size, deadline);
 		if (!error.ok()) return error;
 	}
-	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
-	std::vector<std::uint16_t> mask;
-	error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+	std::uint16_t mask = 0;
+	error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
 	MisterFileEntry entry;
-	if (!MisterFirstFileEntry(config_, mask.size() > 1 ? mask[1] : 0, &entry))
+	if (!MisterFirstFileEntry(config_, mask, &entry))
 		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
 	// user_io_file_tx: the index is the extension's position (the first, 0)
 	// above the slot, then the name's extension with its dot, upper case.
@@ -868,6 +1006,8 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 		}
 		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
+	// The core only takes a save mounted before its download ends.
+	if (error.ok() && save) error = MisterSdMount(shell_, 0, save->size(), false, deadline);
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
@@ -921,7 +1061,7 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 	if (!error.ok()) return error;
 	// Main_MiSTer holds the core in reset through the load, and the core
 	// latches its system type (bit 1, MVS) there.
-	status_ = load.mvs ? 0x2 : 0;
+	status_[0] = load.mvs ? 0x2 : 0;
 	error = Status(true, deadline);
 	// On an image with both chips, Main's UIO_SET_MEMSZ for a 128 MB module
 	// (sdram_sz: bit 15 a known size, 3 the 128 MB code), which the core
@@ -957,7 +1097,7 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
 	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t> memcard, std::uint64_t deadline)
 {
-	StopDisc();
+	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (!CaseEqual(MisterCoreName(config_), "PSX"))
@@ -972,29 +1112,70 @@ Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bi
 		psx_.reset();
 		return error;
 	}
-	poll_disc_.store(true);
-	disc_thread_ = std::thread(&De25MisterShellCoreDriver::RunDisc, this);
+	StartSd();
 	return {};
 }
 
 Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!psx_) return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
+	if (psx_) return ReadPsxCard(bytes, deadline);
+	if (save_) return ReadCartridgeSave(bytes, deadline);
+	return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
+}
+
+Error De25MisterShellCoreDriver::ReadPsxCard(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
 	// PSX_MiSTer's menu mask: bit 10 a changed card, bit 12 a save in progress.
 	constexpr std::uint16_t kPending = 1u << 10, kSaving = 1u << 12;
-	Error error = StatusWord(1u << 13, deadline);
-	if (error.ok()) error = StatusWord(0, deadline);
+	Error error = PulseStatus(13, deadline);
 	for (int quiet = 0; error.ok() && quiet < 2;) {
-		std::vector<std::uint16_t> mask;
-		error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+		std::uint16_t mask = 0;
+		error = OsdMask(&mask, deadline);
 		if (!error.ok()) break;
-		quiet = mask.size() > 1 && !(mask[1] & (kPending | kSaving)) ? quiet + 1 : 0;
+		quiet = !(mask & (kPending | kSaving)) ? quiet + 1 : 0;
 		// The core writes the card through the SD slot while it saves.
-		error = psx_->Poll(deadline);
+		error = PollSd(deadline);
 		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
 	}
 	if (error.ok()) *bytes = psx_->memcard();
+	return error;
+}
+
+Error De25MisterShellCoreDriver::SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline)
+{
+	Error error;
+	std::uint64_t last = shell_.NowMs();
+	while (error.ok() && shell_.NowMs() - last < quiet_ms) {
+		bool served = false;
+		error = MisterSdServe(shell_, wide_, *save_, &served, deadline);
+		if (served) last = shell_.NowMs();
+		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
+	}
+	return error;
+}
+
+Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
+	// hps_io reports no end of a save. A core asks for the next sector within
+	// microseconds of the last, so a pause this long is one. A core still
+	// reading its save after the load ignores the trigger; let that end first.
+	constexpr std::uint64_t kQuietMs = 50, kFirstWriteMs = 1000;
+	Error error = SettleSave(kQuietMs, deadline);
+	std::uint16_t mask = 0;
+	if (error.ok()) error = OsdMask(&mask, deadline);
+	MisterSaveEntry entry;
+	if (error.ok() && MisterSaveTrigger(config_, mask, &entry) && !entry.disabled) {
+		const std::size_t before = save_->writes();
+		error = PulseStatus(entry.status_bit, deadline);
+		const std::uint64_t first = std::min(deadline, shell_.NowMs() + kFirstWriteMs);
+		while (error.ok() && save_->writes() == before && shell_.NowMs() < first) error = PollSd(deadline);
+		if (error.ok() && save_->writes() != before) error = SettleSave(kQuietMs, deadline);
+		// A hidden entry may be out of use; an offered one must save.
+		else if (error.ok() && !entry.hidden)
+			error = {ErrorCode::save_failed, "MiSTer core did not write its battery RAM", "media_data"};
+	}
+	if (error.ok()) *bytes = save_->image();
 	return error;
 }
 

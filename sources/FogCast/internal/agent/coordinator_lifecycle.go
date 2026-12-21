@@ -261,8 +261,8 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	if protocol.PersistentMediaBound(current.CorePackage) {
 		stopBudget = max(stopBudget, 135*time.Second)
 	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile ||
-		protocol.MisterPsxActive(current.CorePackage) {
-		// Stop reads the disc's internal backup RAM or memory card and then loads MENU.
+		protocol.MisterShellActive(current.CorePackage) {
+		// Stop reads the game's backup RAM or memory card and then loads MENU.
 		stopBudget = max(stopBudget, 15*time.Second)
 	}
 	var observed string
