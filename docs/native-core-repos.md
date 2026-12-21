@@ -34,6 +34,7 @@ a fes tree:
 fes/core.toml                     # the family's contract with fes (below)
 fes/core.mk                       # its make targets (sims, diagnostics, builds)
 cores/fes-<family>/...            # RTL, sims, locks, OSS constraints
+cores/fes-<family>/source_closures.json  # audited source roots of its OSS producers
 boards/de25nano/<family>/...      # DE25 board top, derive, signoff bases
 boards/de25nano/producers/build_<family>_package.py
 scripts/build_fes_<family>_oss.py # and the family's other scripts
