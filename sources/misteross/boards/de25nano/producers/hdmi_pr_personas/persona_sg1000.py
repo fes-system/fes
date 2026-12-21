@@ -24,18 +24,22 @@ SPEC = {
     "core_id": "fes.sg1000",
     "revision": "persona_sg1000_b2",
     "entity": "hdmi_pr_realcore_slot_sg1000",
+    "capture": "de25-native",
 }
 SHELL_FILES = ("persona_sg1000_wrapper.v",)
 
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/pc386/derive.py",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
         "cores/fes-common/generated/fes_application.vh",
         "cores/fes-common/rtl/coleco_dpram.v",
         "cores/fes-common/rtl/coleco_vdp.sv",
-        "cores/fes-common/rtl/coleco_video_720p.v",
         "cores/fes-common/rtl/coleco_video_dpram.v",
         "cores/fes-common/rtl/fes_application_gp.v",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/fes_sn76489.sv",
         "cores/fes-common/rtl/fes_z80_ce.sv",
         "cores/fes-common/rtl/z80",
@@ -213,27 +217,12 @@ def retarget_fes_application_gp_sync_reset(source: bytes) -> bytes:
     return out
 
 
-def retarget_sg1000_application_gp_sync_reset(source: bytes) -> bytes:
-    """Wire PR-slot reset through sg1000_application_gp into fes_application_gp."""
-    replacements = (
-        (b"    input wire clk,\n",
-         b"    input wire clk,\n    input wire reset,\n", 1),
-        (b"        .clk(clk), .gpo(gpo),",
-         b"        .clk(clk), .reset(reset), .gpo(gpo),", 1),
-    )
-    out = source
-    for before, after, count in replacements:
-        if out.count(before) != count:
-            raise ValueError(f"sg1000_application_gp sync-reset contract changed near {before!r}")
-        out = out.replace(before, after)
-    return out
-
-
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived Sega SG-1000 RTL (100 MHz machine + M20K VDP/media RAM) into project/fes_sg1000/."""
+    """Stage derived Sega SG-1000 RTL (100 MHz machine + FVI1 raw capture + M20K media RAM) into project/fes_sg1000/."""
     del output
     dst = project / "fes_sg1000"
     dst.mkdir(parents=True, exist_ok=True)
+    board_dir = _common.BOARD
     common_rtl = ROOT / "sources/misteross/cores/fes-common/rtl"
     sg_rtl = ROOT / "sources/misteross/cores/fes-sg1000/rtl"
 
@@ -248,9 +237,11 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "fes_application_gp.v").write_bytes(
         retarget_fes_application_gp_sync_reset((common_rtl / "fes_application_gp.v").read_bytes())
     )
-    (dst / "sg1000_application_gp.v").write_bytes(
-        retarget_sg1000_application_gp_sync_reset((sg_rtl / "sg1000_application_gp.v").read_bytes())
+    pc386_derive = _common.load(board_dir / "pc386/derive.py", "explore_pc386_derive_sg1000")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_rtl / "fes_hps_ddr_guard.v").read_bytes()
     )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_application.vh",
@@ -260,7 +251,8 @@ def stage_sources(project: Path, output: Path) -> str:
         common_rtl / "z80/fes_z80_nmos.sv",
         common_rtl / "fes_sn76489.sv",
         common_rtl / "coleco_vdp.sv",
-        common_rtl / "coleco_video_720p.v",
+        board_dir / "shared-rtl/fes_de25_raw_capture.v",
+        board_dir / "shared-rtl/fes_de25_hps_window_capture.v",
         SHELL_RTL / "persona_sg1000_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
@@ -268,6 +260,7 @@ def stage_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_sg1000',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
         "fes_z80_alu.sv",
@@ -279,9 +272,10 @@ def stage_sources(project: Path, output: Path) -> str:
         "coleco_dpram.v",
         "coleco_video_dpram.v",
         "coleco_vdp.sv",
-        "coleco_video_720p.v",
         "fes_application_gp.v",
-        "sg1000_application_gp.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "sg1000_machine.sv",
         "persona_sg1000_wrapper.v",
     ):

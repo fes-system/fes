@@ -25,11 +25,11 @@ func (s *mediaService) LoadDevelopmentMedia(_ context.Context, n int64, r io.Rea
 	s.calls++
 	return s.status, s.err
 }
-func (s *mediaService) ReplaceLiveMedia(_ context.Context, _, _ string, _ protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *mediaService) ReplaceLiveMedia(_ context.Context, _ uint8, _, _ string, _ protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.replaceCalls++
 	return s.status, nil
 }
-func (s *mediaService) ClearLiveMedia(_ context.Context, _ protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *mediaService) ClearLiveMedia(_ context.Context, _ uint8, _ protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	return s.status, nil
 }
 func TestDevelopmentMediaHostSessionBindingPreservesInput(t *testing.T) {
@@ -45,7 +45,7 @@ func TestDevelopmentMediaHostSessionBindingPreservesInput(t *testing.T) {
 	if err := json.Unmarshal(before.Body.Bytes(), &session); err != nil || session.ID == "" {
 		t.Fatalf("session: %s", before.Body)
 	}
-	liveInsert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"prior.p"}`))
+	liveInsert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"prior.p"}`))
 	liveInsert.Host = "127.0.0.1"
 	liveInsert.Header.Set("Content-Type", "application/json")
 	liveInsert.Header.Set(protocol.HostSessionIDHeader, session.ID)

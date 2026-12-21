@@ -45,7 +45,7 @@ func TestLibrarySourceHandlerIsReadOnlyAndUsesExistingWireShapes(t *testing.T) {
 	token := "source-test-token-0123456789abcdef"
 	payload := []byte("zx81 cassette")
 	id := meshcontent.SumSHA256(payload)
-	entry := catalog.CoreEntry{GameID: "zx81-game", Title: "Game", CoreID: "fes.zx81", PackageID: strings.Repeat("a", 64), MediaRole: "cassette", MediaID: id.Digest}
+	entry := catalog.CoreEntry{GameID: "zx81-game", Title: "Game", CoreID: "fes.zx81", PackageID: strings.Repeat("a", 64), Media: []catalog.SlotMedia{{Unit: 0, Role: "cassette", MediaID: id.Digest}}}
 	source := &cassetteSource{entry: entry, data: payload}
 	server := httptest.NewServer(hostapi.NewLibrarySourceHandler(source, token))
 	defer server.Close()

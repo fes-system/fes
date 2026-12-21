@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -12,6 +13,36 @@ import (
 	"github.com/fes-system/fes/sources/software/storage"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
+
+func slotPickID(unit uint8, role string) string {
+	return fmt.Sprintf("media:%d:%s", unit, role)
+}
+
+func findSetupMediaCap(caps []protocol.CoreMediaCapability, pickID string) (protocol.CoreMediaCapability, bool) {
+	rest, ok := strings.CutPrefix(pickID, "media:")
+	if !ok {
+		return protocol.CoreMediaCapability{}, false
+	}
+	if unitStr, role, hasUnit := strings.Cut(rest, ":"); hasUnit {
+		parsed, err := strconv.ParseUint(unitStr, 10, 8)
+		if err != nil {
+			return protocol.CoreMediaCapability{}, false
+		}
+		target := uint8(parsed)
+		for _, c := range caps {
+			if mediaCapUnit(c) == target && c.Role == role {
+				return c, true
+			}
+		}
+		return protocol.CoreMediaCapability{}, false
+	}
+	for _, c := range caps {
+		if c.Role == rest {
+			return c, true
+		}
+	}
+	return protocol.CoreMediaCapability{}, false
+}
 
 func mediaCapabilityLabel(cap protocol.CoreMediaCapability) string {
 	label := cap.Role
@@ -21,6 +52,17 @@ func mediaCapabilityLabel(cap protocol.CoreMediaCapability) string {
 	return label
 }
 
+func mediaCapabilitySlotLabel(cap protocol.CoreMediaCapability) string {
+	if cap.Role == protocol.FloppyRole {
+		label := "floppy " + protocol.PcFloppyDriveName(mediaCapUnit(cap))
+		if len(cap.Extensions) > 0 {
+			label += " · " + strings.Join(cap.Extensions, " / ")
+		}
+		return label
+	}
+	return mediaCapabilityLabel(cap)
+}
+
 func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) bool {
 	if size < cap.MinBytes || size > cap.MaxBytes {
 		return false
@@ -28,7 +70,19 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 	if cap.Role == protocol.HardDiskRole && !protocol.AdmitAtaDiskSizeFor(size, cap.MaxBytes) {
 		return false
 	}
-	if cap.Role == protocol.FloppyRole && !protocol.AdmitPcFloppySize(size) {
+	if cap.Role == protocol.FloppyRole {
+		f, ok := protocol.PcFloppyFormatFor(size)
+		if !ok {
+			return false
+		}
+		if cap.Unit != nil {
+			unit := *cap.Unit
+			if !((unit == protocol.PcFloppyUnitA && f.DriveA) || (unit == protocol.PcFloppyUnitB && f.DriveB)) {
+				return false
+			}
+		}
+	}
+	if cap.Role == protocol.CDRole && !protocol.AdmitAtapiCdSize(size) {
 		return false
 	}
 	if len(cap.Extensions) == 0 {
@@ -47,12 +101,18 @@ func (a *App) openSetupMediaFile(ctx context.Context, manager *storage.Manager, 
 	if role == protocol.HardDiskRole {
 		return openHardDiskPickerFile(ctx, manager, a.client, path)
 	}
+	if role == protocol.CDRole {
+		return openCdPickerFile(ctx, manager, a.client, path)
+	}
 	return openPickerFile(ctx, manager, a.client, path, storage.MaxFileBytes)
 }
 
 func (a *App) importSetupMedia(ctx context.Context, role string, size int64, content io.Reader) (hostclient.CoreMedia, error) {
 	if role == protocol.HardDiskRole {
 		return a.client.ImportHardDiskMedia(ctx, size, content)
+	}
+	if role == protocol.CDRole {
+		return a.client.ImportCdMedia(ctx, size, content)
 	}
 	return a.client.ImportCoreMedia(ctx, size, content)
 }
@@ -63,6 +123,13 @@ func (a *App) openSystemMediaLocked(action rooms.Action) {
 
 // openSystemMediaModeLocked opens the next-start media picker, or with
 // addDisk the picker that adds a disk after the game's last.
+func mediaCapUnit(cap protocol.CoreMediaCapability) uint8 {
+	if cap.Unit != nil {
+		return *cap.Unit
+	}
+	return 0
+}
+
 func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 	if a.client == nil || a.session.State == "active" || a.stopPhase == "stopping" || a.retryStopLock || a.launch.Phase == "launching" {
 		a.status = "Stop the machine before choosing media for its next start."
@@ -76,32 +143,60 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 	s := &a.coreLibrary
 	s.HardwareMode = "system-media"
 	s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID = action.GameID, action.PackageID, action.ExpectedMediaID
+	s.ExpectedMediaUnit = 0
+	s.ExpectedMediaByUnit = nil
+	s.SlotMediaByUnit = nil
 	s.AddDisk = addDisk
 	s.Status = "Checking this machine's media…"
 	var setup hostclient.CoreSetup
 	var role string
+	var targetUnit uint8
+	var mediaByUnit map[uint8]string
+	var slotsByUnit map[uint8]hostclient.SlotMedia
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		entry, err := a.client.CoreEntry(ctx, action.GameID)
 		if err != nil {
 			return err
 		}
-		if entry.PackageID != action.PackageID || entry.CoreID != action.CoreID || entry.MediaID != action.ExpectedMediaID {
+		var target hostclient.SlotMedia
+		var hasTarget bool
+		if action.HasMediaUnit {
+			target, hasTarget = entry.Slot(action.MediaUnit)
+		} else {
+			target, hasTarget = entry.PrimaryMedia()
+		}
+		if entry.PackageID != action.PackageID || entry.CoreID != action.CoreID || target.MediaID != action.ExpectedMediaID {
 			return fmt.Errorf("Machine setup changed. Close the picker and refresh the room.")
 		}
+		targetUnit = target.Unit
+		if action.HasMediaUnit {
+			targetUnit = action.MediaUnit
+		}
+		mediaByUnit = make(map[uint8]string, len(entry.Media))
+		slotsByUnit = make(map[uint8]hostclient.SlotMedia, len(entry.Media))
+		for _, m := range entry.Media {
+			mediaByUnit[m.Unit] = m.MediaID
+			slotsByUnit[m.Unit] = m
+		}
 		if addDisk {
-			if entry.MediaRole != protocol.DiskRole && entry.MediaRole != protocol.CassetteRole {
+			if !hasTarget || (target.Role != protocol.DiskRole && target.Role != protocol.CassetteRole) {
 				return fmt.Errorf("Choose this game's first disk or tape before adding another.")
 			}
-			if len(entry.MoreMedia)+1 >= maxSetDisks {
-				return fmt.Errorf("This game already has %d %ss.", maxSetDisks, setWord(entry.MediaRole))
+			if len(target.More)+1 >= maxSetDisks {
+				return fmt.Errorf("This game already has %d %ss.", maxSetDisks, setWord(target.Role))
 			}
-			role = entry.MediaRole
+			role = target.Role
+			targetUnit = target.Unit
 		}
 		setup, err = a.client.InstalledCoreSetup(ctx, action.PackageID)
 		return err
 	}, func() {
 		s.Setup = &setup
 		s.Online = true
+		s.ExpectedMediaUnit = targetUnit
+		s.ExpectedMediaByUnit = mediaByUnit
+		s.SlotMediaByUnit = slotsByUnit
+		s.AddDiskUnit = targetUnit
 		s.AddDiskRole = role
 		s.Status = "Choose media for the next start. The running machine is unchanged."
 		if addDisk {
@@ -115,23 +210,63 @@ func (a *App) systemMediaRowsLocked() []FirmwarePickerRow {
 	if s.Setup == nil {
 		return nil
 	}
-	rows := []FirmwarePickerRow{{Name: "No removable media", Kind: "clear-media", Selectable: true}}
+	caps := s.Setup.Capabilities.Media
 	if s.AddDisk {
-		rows = rows[:0]
-	}
-	for _, cap := range s.Setup.Capabilities.Media {
-		// A disk added to a set goes in the drive the game's first disk is in.
-		if s.AddDisk && cap.Role != s.AddDiskRole {
-			continue
+		var rows []FirmwarePickerRow
+		for _, cap := range caps {
+			unit := mediaCapUnit(cap)
+			if unit != s.AddDiskUnit || cap.Role != s.AddDiskRole {
+				continue
+			}
+			rows = append(rows, FirmwarePickerRow{Name: "Import " + mediaCapabilitySlotLabel(cap) + "…", Kind: slotPickID(unit, cap.Role), Selectable: true})
 		}
-		rows = append(rows, FirmwarePickerRow{Name: "Import " + mediaCapabilityLabel(cap) + "…", Kind: "media:" + cap.Role, Selectable: true})
+		return rows
+	}
+	if len(caps) <= 1 {
+		rows := []FirmwarePickerRow{{Name: "No removable media", Kind: "clear-media", Selectable: true}}
+		for _, cap := range caps {
+			unit := mediaCapUnit(cap)
+			rows = append(rows, FirmwarePickerRow{Name: "Import " + mediaCapabilitySlotLabel(cap) + "…", Kind: slotPickID(unit, cap.Role), Selectable: true})
+		}
+		return rows
+	}
+	var rows []FirmwarePickerRow
+	for _, cap := range caps {
+		unit := mediaCapUnit(cap)
+		label := "Import " + mediaCapabilitySlotLabel(cap) + "…"
+		filled := s.expectedMediaForUnit(unit) != ""
+		if filled {
+			label += " · selected"
+		}
+		rows = append(rows, FirmwarePickerRow{Name: label, Kind: slotPickID(unit, cap.Role), Selectable: true})
+		if filled {
+			rows = append(rows, FirmwarePickerRow{Name: "Clear " + mediaCapabilitySlotLabel(cap), Kind: fmt.Sprintf("clear-media:%d", unit), Selectable: true})
+		}
 	}
 	return rows
 }
 
+func (s *coreLibraryState) expectedMediaForUnit(unit uint8) string {
+	if s.ExpectedMediaByUnit != nil {
+		return s.ExpectedMediaByUnit[unit]
+	}
+	if unit == s.ExpectedMediaUnit {
+		return s.ExpectedMediaID
+	}
+	return ""
+}
+
 func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 	if row.Kind == "clear-media" {
-		a.saveSystemMediaLocked("", "")
+		a.saveSystemMediaLocked(a.coreLibrary.ExpectedMediaUnit, "", "")
+		return
+	}
+	if unitStr, ok := strings.CutPrefix(row.Kind, "clear-media:"); ok {
+		parsed, err := strconv.ParseUint(unitStr, 10, 8)
+		if err != nil {
+			return
+		}
+		a.saveSystemMediaLocked(uint8(parsed), "", "")
 		return
 	}
 	if !strings.HasPrefix(row.Kind, "media:") {
@@ -146,20 +281,30 @@ func (a *App) handleSystemMediaLocked(row FirmwarePickerRow) {
 	s.Status = "Choose a file from this launcher or a saved media drive."
 }
 
-func (a *App) saveSystemMediaLocked(role, id string) {
+func (a *App) saveSystemMediaLocked(unit uint8, role, id string) {
 	s := &a.coreLibrary
-	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
+	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	var entry hostclient.CoreEntry
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		var err error
-		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, id)
+		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, id)
 		return err
 	}, func() { a.systemMediaSavedLocked(entry) })
 }
 
 func (a *App) systemMediaSavedLocked(entry hostclient.CoreEntry) {
 	s := &a.coreLibrary
-	s.ExpectedMediaID = entry.MediaID
+	primary, _ := entry.PrimaryMedia()
+	s.ExpectedMediaID = primary.MediaID
+	s.ExpectedMediaUnit = primary.Unit
+	byUnit := make(map[uint8]string, len(entry.Media))
+	slotsByUnit := make(map[uint8]hostclient.SlotMedia, len(entry.Media))
+	for _, m := range entry.Media {
+		byUnit[m.Unit] = m.MediaID
+		slotsByUnit[m.Unit] = m
+	}
+	s.ExpectedMediaByUnit = byUnit
+	s.SlotMediaByUnit = slotsByUnit
 	s.PickID, s.Path = "", ""
 	s.Files = nil
 	s.Index = 0
@@ -175,23 +320,17 @@ func (a *App) importSystemMediaLocked(path string) {
 	if s.Setup == nil || !s.Online {
 		return
 	}
-	role := strings.TrimPrefix(s.PickID, "media:")
-	var capability *protocol.CoreMediaCapability
-	for _, cap := range s.Setup.Capabilities.Media {
-		if cap.Role == role {
-			copy := cap
-			capability = &copy
-			break
-		}
-	}
-	if capability == nil {
+	capability, ok := findSetupMediaCap(s.Setup.Capabilities.Media, s.PickID)
+	if !ok {
 		return
 	}
+	role := capability.Role
 	if s.AddDisk {
-		a.addDiskFileLocked(path, role, *capability)
+		a.addDiskFileLocked(path, role, capability)
 		return
 	}
-	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
+	unit := mediaCapUnit(capability)
+	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
 	// A file named as one disk of a set brings the rest of its folder's set.
@@ -202,18 +341,18 @@ func (a *App) importSystemMediaLocked(path string) {
 	if members != nil {
 		a.coreLibraryAsyncDisksLocked(len(members), func(ctx context.Context) error {
 			disks, err := a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
-				if !admitSetupMedia(*capability, name, size) {
-					return fmt.Errorf("choose %s of %d–%d bytes", mediaCapabilityLabel(*capability), capability.MinBytes, capability.MaxBytes)
+				if !admitSetupMedia(capability, name, size) {
+					return fmt.Errorf("choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
 				}
 				return nil
 			})
 			if err != nil {
 				return err
 			}
-			if entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, disks[0].MediaID); err != nil {
+			if entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, disks[0].MediaID); err != nil {
 				return err
 			}
-			entry, err = a.keepDiskSet(ctx, entry, disks)
+			entry, err = a.keepDiskSet(ctx, entry, unit, disks)
 			return err
 		}, func() {
 			a.systemMediaSavedLocked(entry)
@@ -228,14 +367,14 @@ func (a *App) importSystemMediaLocked(path string) {
 			return err
 		}
 		defer f.Close()
-		if !admitSetupMedia(*capability, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilityLabel(*capability), capability.MinBytes, capability.MaxBytes)
+		if !admitSetupMedia(capability, name, size) {
+			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
 		}
 		media, err := a.importSetupMedia(ctx, role, size, f)
 		if err != nil {
 			return err
 		}
-		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, expected, role, media.MediaID)
+		entry, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, unit, expected, role, media.MediaID)
 		if err != nil {
 			return err
 		}
@@ -244,7 +383,7 @@ func (a *App) importSystemMediaLocked(path string) {
 			// The filename is display text, and a disk set's Next disk needs
 			// it to put this disk back. Older hosts may not expose the route,
 			// or take only cassette names, so keep the selection either way.
-			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, media.MediaID, name)
+			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
 		return nil
 	}, func() { a.systemMediaSavedLocked(entry) })

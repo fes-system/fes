@@ -18,6 +18,10 @@ constexpr std::uint32_t kOwned = FesMisterShellGpStrobeMask | FesMisterShellGpFi
 	FesMisterShellGpOsdSelectMask | FesMisterShellGpUserSelectMask | FesMisterShellGpDataMask;
 // The longest configuration string the driver reads, in bytes.
 constexpr std::size_t kConfigBytes = 4096;
+// The bytes of a file one 0x54 command carries. A burst (1.6) waits for its
+// last bank to drain before the next command, so long commands keep both
+// banks busy; hps_io counts addresses across commands either way.
+constexpr std::size_t kFileCommandBytes = 1u << 20;
 // A core.uart event carries at most this many bytes of one line.
 constexpr std::size_t kUartLineBytes = 160;
 // The shell's UART FIFO holds 256 bytes; one service step drains it.
@@ -36,7 +40,7 @@ bool CaseEqual(const std::string& a, const char* b)
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 {
-	if (!value || (offset & 3u) || offset > FesMisterShellUartOffset)
+	if (!value || (offset & 3u) || offset > FesMisterShellFileCommitOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
@@ -47,7 +51,8 @@ Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 Error De25MisterShellMmio::Write32(std::uint32_t offset, std::uint32_t value)
 {
 	if (offset != FesMisterShellControlOffset && offset != FesMisterShellGpoOffset &&
-		offset != FesMisterShellDisplayOffset && offset != FesMisterShellFaultOffset)
+		offset != FesMisterShellDisplayOffset && offset != FesMisterShellFaultOffset &&
+		offset != FesMisterShellFileDataOffset && offset != FesMisterShellFileCommitOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell write registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Write32(De25MisterShellCpuBase + offset, value);
@@ -190,6 +195,20 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
 	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
 	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
+	// From 1.6 a file transfer's data words go through the shell's burst: the
+	// 0x54 command word over GP, then the words in banks the shell strobes
+	// into hps_io itself, with the file target held selected.
+	const bool burst = minor_ >= 6 && target == kFileIoTarget && !output && request.size() > 1 &&
+		request[0] == 0x54;
+	if (minor_ >= 6) {
+		// A burst left pending (its transfer failed) would strobe stale words
+		// into the next file command; only a new image clears it.
+		std::uint32_t status = 0;
+		Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+		if (!error.ok()) return error;
+		if (status & FesMisterShellStatusFileBusy)
+			return {ErrorCode::io_failed, "MiSTer shell file burst still pending", "transport"};
+	}
 	const std::uint32_t original = gpo_;
 	const std::uint32_t selected = (original & ~kOwned) | select;
 	Error error = WriteGpo(selected, deadline);
@@ -203,7 +222,7 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 			if (!result.ok()) return result;
 		}
 	};
-	for (std::size_t index = 0; error.ok() && index < request.size(); ++index) {
+	for (std::size_t index = 0; error.ok() && index < (burst ? 1 : request.size()); ++index) {
 		const std::uint32_t low = selected | request[index];
 		error = WriteGpo(low | FesMisterShellGpStrobeMask, deadline);
 		std::uint32_t observed = 0;
@@ -212,12 +231,44 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 		if (error.ok()) error = WriteGpo(low, deadline);
 		if (error.ok()) error = await_ack(false, &observed);
 	}
+	if (error.ok() && burst) error = Burst(request.data() + 1, request.size() - 1, deadline);
 	// Deselect even after a failure, unless the shell itself is unreachable.
 	const Error deselect = WriteGpo(original & ~kOwned, deadline);
 	if (error.ok()) error = deselect;
 	if (!error.ok()) return error;
 	if (output) *output = std::move(response);
 	return {};
+}
+
+Error De25MisterShellSpi::Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline)
+{
+	auto wait_status = [&](std::uint32_t bit, bool set) -> Error {
+		for (;;) {
+			std::uint32_t status = 0;
+			Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+			if (!error.ok() || bool(status & bit) == set) return error;
+			error = Expired(deadline);
+			if (!error.ok()) return error;
+		}
+	};
+	Error error;
+	for (std::size_t at = 0; error.ok() && at < count;) {
+		// One bank fills while the other drains.
+		error = wait_status(FesMisterShellStatusFileReady, true);
+		const std::size_t n = std::min<std::size_t>(count - at, FesMisterShellFileBankWords);
+		for (std::size_t i = 0; error.ok() && i < n; i += 2) {
+			const std::uint32_t high = i + 1 < n ? words[at + i + 1] : 0;
+			error = mmio_.Write32(FesMisterShellFileDataOffset, words[at + i] | high << 16);
+		}
+		if (error.ok()) error = mmio_.Write32(FesMisterShellFileCommitOffset, std::uint32_t(n));
+		at += n;
+	}
+	if (error.ok()) error = wait_status(FesMisterShellStatusFileBusy, false);
+	std::uint32_t fault = 0;
+	if (error.ok()) error = mmio_.Read32(FesMisterShellFaultOffset, &fault);
+	if (error.ok() && (fault & FesMisterShellFaultFile))
+		return {ErrorCode::io_failed, "MiSTer shell refused file burst data", "transport"};
+	return error;
 }
 
 Error De25MisterShellSpi::ReadWide(bool* wide, std::uint64_t deadline)
@@ -237,6 +288,16 @@ Error De25MisterShellSpi::ReadWide(bool* wide, std::uint64_t deadline)
 		if (clock_.NowMs() >= deadline)
 			return {ErrorCode::core_mismatch, "MiSTer core did not leave its signature", "identity"};
 	}
+}
+
+Error De25MisterShellSpi::SdramChips(unsigned* chips)
+{
+	*chips = 1;
+	if (minor_ < 7) return {};
+	std::uint32_t status = 0;
+	const Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+	if (error.ok() && (status & FesMisterShellStatusSdramTwoChips)) *chips = 2;
+	return error;
 }
 
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
@@ -475,6 +536,34 @@ std::uint32_t SnesMirror(std::uint32_t addr, std::uint32_t size)
 	return base + addr;
 }
 } // namespace
+
+Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load)
+{
+	static constexpr char kMagic[8] = {'F', 'E', 'S', 'B', 'O', 'O', 'T', '1'};
+	constexpr std::size_t kMaximumRoms = 4;
+	*load = {};
+	if (stream.size() < sizeof kMagic || std::memcmp(stream.data(), kMagic, sizeof kMagic) != 0) return {};
+	auto le32 = [&](std::size_t at) {
+		return std::uint32_t(stream[at]) | std::uint32_t(stream[at + 1]) << 8 |
+			std::uint32_t(stream[at + 2]) << 16 | std::uint32_t(stream[at + 3]) << 24;
+	};
+	auto refused = [](const char* message) { return Error{ErrorCode::invalid_request, message, "request"}; };
+	if (stream.size() < 12) return refused("FESBOOT1 stream ends in its header");
+	const std::uint32_t count = le32(8);
+	if (count < 1 || count > kMaximumRoms) return refused("FESBOOT1 names 1 to 4 boot ROMs");
+	std::size_t at = 12 + 8 * std::size_t(count);
+	if (stream.size() < at) return refused("FESBOOT1 stream ends in its header");
+	for (std::uint32_t i = 0; i < count; ++i) {
+		const std::uint32_t index = le32(12 + 8 * i), size = le32(16 + 8 * i);
+		if (index > 0xff || size == 0) return refused("a FESBOOT1 ROM needs an index below 256 and bytes");
+		if (stream.size() - at < size) return refused("FESBOOT1 stream ends in a boot ROM");
+		load->roms.push_back({std::uint8_t(index), at, size});
+		at += size;
+	}
+	if (at == stream.size()) return refused("FESBOOT1 stream carries no file");
+	load->file_offset = at;
+	return {};
+}
 
 std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
 {
@@ -735,9 +824,17 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
+	MisterBootLoad boot;
+	Error error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	// Main_MiSTer sends a core's boot ROMs before its file (user_io_file_tx).
+	for (const MisterBootRom& rom : boot.roms) {
+		error = SendFile(rom.index, bytes.data() + rom.offset, rom.size, deadline);
+		if (!error.ok()) return error;
+	}
 	// Main_MiSTer reads the mask before it draws the menu (UIO_GET_OSDMASK).
 	std::vector<std::uint16_t> mask;
-	Error error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
+	error = shell_.Exchange(kUserIoTarget, {0x2e, 0}, &mask, deadline);
 	if (!error.ok()) return error;
 	MisterFileEntry entry;
 	if (!MisterFirstFileEntry(config_, mask.size() > 1 ? mask[1] : 0, &entry))
@@ -749,16 +846,19 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
 	};
 	// Main_MiSTer gives the SNES core its own block ahead of a ROM file.
+	std::vector<std::uint8_t> game;
+	if (boot.file_offset) game.assign(bytes.begin() + boot.file_offset, bytes.end());
+	const std::vector<std::uint8_t>& stream_file = boot.file_offset ? game : bytes;
 	std::vector<std::uint8_t> snes;
-	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(bytes);
-	const std::vector<std::uint8_t>& file = snes.empty() ? bytes : snes;
+	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(stream_file);
+	const std::vector<std::uint8_t>& file = snes.empty() ? stream_file : snes;
 	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
 		nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < file.size();) {
-		const std::size_t end = std::min(file.size(), offset + 4096);
+		const std::size_t end = std::min(file.size(), offset + kFileCommandBytes);
 		std::vector<std::uint16_t> words{0x54};
 		words.reserve(1 + (end - offset + 1) / (wide_ ? 2 : 1));
 		while (offset < end) {
@@ -769,6 +869,27 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
 	// End the download even after a failed word, so the core leaves it.
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size,
+	std::uint64_t deadline)
+{
+	// user_io_set_index, then the bytes in 4 KiB steps between
+	// user_io_set_download(1) and (0), as LoadMedia sends a file.
+	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	for (std::size_t offset = 0; error.ok() && offset < size;) {
+		const std::size_t end = std::min(size, offset + 4096);
+		std::vector<std::uint16_t> words{0x54};
+		while (offset < end) {
+			std::uint16_t word = data[offset++];
+			if (wide_ && offset < end) word |= std::uint16_t(data[offset++]) << 8;
+			words.push_back(word);
+		}
+		error = shell_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	}
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
 }
@@ -792,17 +913,25 @@ Error De25MisterShellCoreDriver::Download(std::uint8_t index, const std::vector<
 Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline)
 {
 	if (!wide_) return {ErrorCode::core_mismatch, "the NEOGEO core's file port is not WIDE", "identity"};
+	unsigned chips = 1;
+	Error error = shell_.SdramChips(&chips);
+	if (!error.ok()) return error;
 	MisterNeoGeoLoad load;
-	Error error = MisterNeoGeoPlan(container, &load);
+	error = MisterNeoGeoPlan(container, chips * kMisterNeoGeoSdramChipBytes, &load);
 	if (!error.ok()) return error;
 	// Main_MiSTer holds the core in reset through the load, and the core
 	// latches its system type (bit 1, MVS) there.
 	status_ = load.mvs ? 0x2 : 0;
 	error = Status(true, deadline);
+	// On an image with both chips, Main's UIO_SET_MEMSZ for a 128 MB module
+	// (sdram_sz: bit 15 a known size, 3 the 128 MB code), which the core
+	// latches in that reset. Its controller sends addresses from 64 MiB to
+	// the second chip either way.
+	if (error.ok() && chips == 2) error = shell_.Exchange(kUserIoTarget, {0x31, 0x8003}, nullptr, deadline);
 	// neogeo_romset_tx: a first record with only cd_en (off), the parts, then
 	// the cartridge's configuration.
 	if (error.ok()) error = Download(10, MisterNeoGeoConfigRecord(0), deadline);
-	constexpr std::size_t kStep = 4096;
+	constexpr std::size_t kStep = kFileCommandBytes;
 	std::vector<std::uint16_t> words;
 	for (const MisterNeoGeoSection& section : load.sections) {
 		if (!error.ok()) break;

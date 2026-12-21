@@ -112,14 +112,21 @@ func TestReplaceLiveMediaAndClearLiveMedia(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Errorf("decode: %v", err)
 			}
+			if req.Unit == nil || *req.Unit != 0 {
+				t.Errorf("replace unit = %v, want 0", req.Unit)
+			}
 			gotMediaID, gotName = req.MediaID, req.Name
 			_, _ = io.WriteString(w, sessionBody())
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media/clear":
 			clearCalls++
 			if r.Header.Get("X-FogCast-Session-ID") != "host-1" ||
 				r.Header.Get("X-FogCast-Package-ID") != pkg ||
-				r.ContentLength != 0 {
+				r.Header.Get("Content-Type") != "application/json" {
 				t.Errorf("clear headers = %v len=%d", r.Header, r.ContentLength)
+			}
+			var req protocol.LiveMediaClearRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Unit == nil || *req.Unit != 0 {
+				t.Errorf("clear body = %+v err=%v", req, err)
 			}
 			_, _ = io.WriteString(w, sessionBody())
 		default:

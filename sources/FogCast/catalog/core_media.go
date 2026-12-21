@@ -417,10 +417,14 @@ func (s *Store) SetCoreEntryDiskGeometry(ctx context.Context, gameID, expectedPa
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("read core entry geometry: %w", err)
 	}
-	if entry.PackageID != expectedPackageID || entry.MediaID != expectedMediaID {
+	if entry.PackageID != expectedPackageID {
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
-	if entry.MediaRole != protocol.HardDiskRole {
+	slot, ok := entry.Slot(protocol.AtaDiskUnit)
+	if !ok || slot.MediaID != expectedMediaID {
+		return CoreEntry{}, ErrCoreEntryConflict
+	}
+	if slot.Role != protocol.HardDiskRole {
 		return CoreEntry{}, fmt.Errorf("%w: geometry needs a hard-disk selection", ErrInvalidCoreEntry)
 	}
 	var value protocol.DiskGeometry
@@ -448,10 +452,10 @@ func (s *Store) SetCoreEntryDiskGeometry(ctx context.Context, gameID, expectedPa
 	return entry, nil
 }
 
-// SelectCoreEntryMedia changes only media, conditional on the package and media
-// IDs observed by the caller. Empty role and ID clear the selection.
-func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackageID, expectedMediaID, mediaRole, mediaID string) (CoreEntry, error) {
-	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackageID) != nil {
+// SelectCoreEntryMedia changes one unit's media slot, conditional on the package
+// and expected media ID observed by the caller. Empty role and ID clear that slot.
+func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackageID string, unit uint8, expectedMediaID, mediaRole, mediaID string) (CoreEntry, error) {
+	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackageID) != nil || !protocol.ValidMediaUnit(unit) {
 		return CoreEntry{}, fmt.Errorf("%w: invalid selection identity", ErrInvalidCoreEntry)
 	}
 	if expectedMediaID != "" && protocol.ValidateDigest(expectedMediaID) != nil {
@@ -472,7 +476,8 @@ func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackag
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("read core entry media selection: %w", err)
 	}
-	if entry.PackageID != expectedPackageID || entry.MediaID != expectedMediaID {
+	cur, hasCur := entry.Slot(unit)
+	if entry.PackageID != expectedPackageID || cur.MediaID != expectedMediaID {
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
 	if mediaID != "" {
@@ -483,41 +488,54 @@ func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackag
 	// A geometry override and a recorded name belong to their image:
 	// selecting the same image again keeps them, and any other selection
 	// clears them.
-	same := mediaRole == entry.MediaRole && mediaID == entry.MediaID
-	update := `UPDATE core_entries SET media_role = ?, media_id = ?, media_name = '',
-		disk_cylinders = 0, disk_heads = 0, disk_sectors = 0, disk_translation = 0 WHERE game_id = ? AND package_id = ? AND media_id = ?`
-	if same {
-		update = `UPDATE core_entries SET media_role = ?, media_id = ? WHERE game_id = ? AND package_id = ? AND media_id = ?`
+	same := hasCur && mediaRole == cur.Role && mediaID == cur.MediaID
+	switch {
+	case mediaID == "":
+		if hasCur {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM core_entry_media WHERE game_id = ? AND unit = ?`, gameID, unit); err != nil {
+				return CoreEntry{}, fmt.Errorf("clear core entry media selection: %w", err)
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM kit_host_entries WHERE game_id = ?`, gameID); err != nil {
+				return CoreEntry{}, fmt.Errorf("detach kit host entry: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE remote_core_entries SET pending = 0 WHERE game_id = ?`, gameID); err != nil {
+				return CoreEntry{}, fmt.Errorf("consume remote entry pending flag: %w", err)
+			}
+		}
+	case same:
+		if _, err := tx.ExecContext(ctx, `UPDATE core_entry_media SET media_role = ?, media_id = ? WHERE game_id = ? AND unit = ?`, mediaRole, mediaID, gameID, unit); err != nil {
+			return CoreEntry{}, fmt.Errorf("update core entry media selection: %w", err)
+		}
+	case hasCur:
+		if _, err := tx.ExecContext(ctx, `UPDATE core_entry_media SET media_role = ?, media_id = ?, media_name = '' WHERE game_id = ? AND unit = ?`, mediaRole, mediaID, gameID, unit); err != nil {
+			return CoreEntry{}, fmt.Errorf("update core entry media selection: %w", err)
+		}
+	default:
+		if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_media(game_id, unit, media_role, media_id, media_name) VALUES (?, ?, ?, ?, '')`, gameID, unit, mediaRole, mediaID); err != nil {
+			return CoreEntry{}, fmt.Errorf("insert core entry media selection: %w", err)
+		}
 	}
-	result, err := tx.ExecContext(ctx, update, mediaRole, mediaID, gameID, expectedPackageID, expectedMediaID)
+	if !same && unit == protocol.AtaDiskUnit {
+		if _, err := tx.ExecContext(ctx, `UPDATE core_entries SET disk_cylinders = 0, disk_heads = 0, disk_sectors = 0, disk_translation = 0 WHERE game_id = ?`, gameID); err != nil {
+			return CoreEntry{}, fmt.Errorf("clear core entry disk geometry: %w", err)
+		}
+	}
+	entry, err = scanCoreEntry(tx.QueryRowContext(ctx, coreEntrySelect+` WHERE e.game_id = ?`, gameID).Scan)
 	if err != nil {
-		return CoreEntry{}, fmt.Errorf("update core entry media selection: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return CoreEntry{}, fmt.Errorf("count core entry media selection: %w", err)
-	}
-	if changed != 1 {
-		return CoreEntry{}, ErrCoreEntryConflict
+		return CoreEntry{}, fmt.Errorf("read updated core entry media selection: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return CoreEntry{}, fmt.Errorf("commit core entry media selection: %w", err)
 	}
-	entry.MediaRole, entry.MediaID = mediaRole, mediaID
-	if !same {
-		// Schema 26's trigger has ended the disk set with the old disk 1.
-		entry.MediaName = ""
-		entry.DiskGeometry = nil
-		entry.MoreMedia = nil
-	}
 	return entry, nil
 }
 
-// SetCoreEntryMediaName records the basename the entry's selected cassette
-// was imported under. It writes only while the package and media IDs still
+// SetCoreEntryMediaName records the basename one unit's selected medium was
+// imported under. It writes only while the package, unit and media ID still
 // match the caller's selection. The name is display text and never a path.
-func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPackageID, mediaID, name string) (CoreEntry, error) {
-	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackageID) != nil || protocol.ValidateDigest(mediaID) != nil {
+func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPackageID string, unit uint8, mediaID, name string) (CoreEntry, error) {
+	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackageID) != nil || protocol.ValidateDigest(mediaID) != nil || !protocol.ValidMediaUnit(unit) {
 		return CoreEntry{}, fmt.Errorf("%w: invalid media name identity", ErrInvalidCoreEntry)
 	}
 	if !AdmitCoreEntryMediaName(name) {
@@ -528,7 +546,9 @@ func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPacka
 		return CoreEntry{}, fmt.Errorf("begin core entry media name: %w", err)
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE core_entries SET media_name = ? WHERE game_id = ? AND package_id = ? AND media_id = ?`, name, gameID, expectedPackageID, mediaID)
+	result, err := tx.ExecContext(ctx, `UPDATE core_entry_media SET media_name = ?
+		WHERE game_id = ? AND unit = ? AND media_id = ?
+		AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = core_entry_media.game_id AND e.package_id = ?)`, name, gameID, unit, mediaID, expectedPackageID)
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("update core entry media name: %w", err)
 	}

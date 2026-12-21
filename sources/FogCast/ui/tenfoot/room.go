@@ -555,5 +555,6 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		LocalShell:             a.localShell != nil,
 		Local:                  a.localCores,
 		Catalog:                a.catalogSvc,
+		Budget:                 a.roomBudget,
 	})
 }

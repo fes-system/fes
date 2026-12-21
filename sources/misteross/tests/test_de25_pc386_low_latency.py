@@ -931,6 +931,23 @@ static void require(bool cond, const char* msg) {
     }
 }
 
+static uint32_t fvi1_expanded_crc(const std::vector<uint64_t>& words, uint32_t width, uint32_t height) {
+    uint32_t crc = 0xffffffffu;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            uint64_t fvi_word = words[y * 100u + (x >> 3)];
+            uint8_t idx = uint8_t((fvi_word >> (8u * (x & 7u))) & 0xffu);
+            uint64_t pal_word = words[0x3ff00u + (idx >> 1)];
+            uint32_t px = uint32_t((pal_word >> (32u * (idx & 1u))) & 0xffffffffu);
+            for (int b = 0; b < 4; ++b) {
+                crc ^= (px >> (8 * b)) & 0xffu;
+                for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+            }
+        }
+    }
+    return ~crc;
+}
+
 struct CapturedFrame {
     std::array<std::vector<uint64_t>, 0x40000> unused;
 };
@@ -1102,7 +1119,8 @@ int main(int argc, char** argv) {
     }
     require(nonzero_px > 0, "all captured pixels were zero");
 
-    // 3. Inject scanline-0 dac_write -> in-flight FVI1 aborts cleanly (frame_valid=0), and next commit is FVC1!
+    // 3. Inject scanline-0 dac_write -> in-flight FVI1 MUST commit cleanly with frozen SOF palette
+    //    and bit-exact CRC32, and the next frame commits as FVC1 (63-frame cooldown).
     inject_midframe_dac_write = true;
     prev_commits = committed_frames;
     while (committed_frames == prev_commits && cyc < 900000) {
@@ -1120,20 +1138,34 @@ int main(int argc, char** argv) {
     dut.dac_write = 0;
     inject_midframe_dac_write = false;
     require(midframe_dac_pulsed, "line-0 dac_write was not injected");
+    require(committed_frames == prev_commits + 1, "in-flight FVI1 frame did not commit after line-0 dac_write");
+    SlotMem inflight_dac = slots[last_committed_slot];
+    require(inflight_dac.format_magic == kMagicFvi1, "in-flight frame aborted instead of staying FVI1 on dac_write");
+    require(inflight_dac.sig_magic == kMagicFvi1, "in-flight frame SIGNATURE magic != FVI1 on dac_write");
+    require(inflight_dac.sig_crc == fvc1.sig_crc, "in-flight FVI1 CRC32 drifted from frozen SOF palette");
+    require(inflight_dac.sig_crc == fvi1_expanded_crc(inflight_dac.words, width, height),
+            "in-flight FVI1 DDR pixels/palette CRC32 mismatch");
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 1100000) tick(cyc++);
     require(committed_frames == prev_commits + 1, "fallback FVC1 frame did not commit");
     SlotMem fallback = slots[last_committed_slot];
-    require(fallback.format_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 FORMAT");
-    require(fallback.sig_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 SIGNATURE");
+    require(fallback.format_magic == kMagicFvc1, "frame after line-0 dac_write did not fall back to FVC1 FORMAT");
+    require(fallback.sig_magic == kMagicFvc1, "frame after line-0 dac_write did not fall back to FVC1 SIGNATURE");
+    require(fallback.sig_crc != inflight_dac.sig_crc, "post-dac FVC1 did not reflect updated DAC entry");
 
-    // 4. After the 63-frame midframe_fallback cooldown expires, clean frames return to FVI1;
-    //    setting compact_index8=0 reverts to FVC1.
-    for (int f = 0; f < 64; ++f) {
+    // 4. After the 63-frame midframe_fallback cooldown expires, clean frames return to FVI1
+    //    with the synced updated palette and bit-exact CRC32; setting compact_index8=0 reverts to FVC1.
+    for (int f = 0; f < 66; ++f) {
         prev_commits = committed_frames;
         while (committed_frames == prev_commits && cyc < 3000000) tick(cyc++);
         require(committed_frames == prev_commits + 1, "cooldown frame did not commit");
         if (slots[last_committed_slot].format_magic == kMagicFvi1) break;
     }
-    require(slots[last_committed_slot].format_magic == kMagicFvi1, "clean frame did not recover FVI1");
+    SlotMem recovered = slots[last_committed_slot];
+    require(recovered.format_magic == kMagicFvi1, "clean frame did not recover FVI1");
+    require(recovered.sig_crc == fallback.sig_crc, "recovered FVI1 did not sync updated palette");
+    require(recovered.sig_crc == fvi1_expanded_crc(recovered.words, width, height),
+            "recovered FVI1 DDR pixels/palette CRC32 mismatch");
 
     dut.compact_index8 = 0;
     // Allow at most one in-flight frame already opened with compact_index8=1 to settle.
@@ -1147,10 +1179,11 @@ int main(int argc, char** argv) {
     // 5. Re-enable compact_index8=1, blank at COMMIT so next frame opens with sof_black=1,
     //    then unblank mid-frame (b_black=0 != sof_black): in-flight FVI1 aborts and next commit is non-black FVC1.
     dut.compact_index8 = 1;
-    for (int f = 0; f < 2; ++f) {
+    for (int f = 0; f < 3; ++f) {
         prev_commits = committed_frames;
         while (committed_frames == prev_commits && cyc < 3400000) tick(cyc++);
         require(committed_frames == prev_commits + 1, "re-enable FVI1 frame did not commit");
+        if (slots[last_committed_slot].format_magic == kMagicFvi1) break;
     }
     require(slots[last_committed_slot].format_magic == kMagicFvi1, "re-enabled frame did not return to FVI1");
 
@@ -1169,10 +1202,17 @@ int main(int argc, char** argv) {
     while (committed_frames == prev_commits && cyc < 4100000) tick(cyc++);
     inject_midframe_unblank = false;
     require(midframe_unblank_done, "mid-frame unblank was not injected");
+    require(committed_frames == prev_commits + 1, "in-flight blank FVI1 frame did not commit");
+    SlotMem inflight_blank = slots[last_committed_slot];
+    require(inflight_blank.format_magic == kMagicFvi1, "mid-frame unblank aborted in-flight blank FVI1");
+    require(inflight_blank.sig_crc == fvi1_expanded_crc(inflight_blank.words, width, height),
+            "in-flight blank FVI1 CRC32 mismatch");
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 4300000) tick(cyc++);
     require(committed_frames == prev_commits + 1, "unblank fallback FVC1 frame did not commit");
     SlotMem unblank_fb = slots[last_committed_slot];
-    require(unblank_fb.format_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 FORMAT");
-    require(unblank_fb.sig_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 SIGNATURE");
+    require(unblank_fb.format_magic == kMagicFvc1, "frame after mid-frame unblank did not fall back to FVC1 FORMAT");
+    require(unblank_fb.sig_magic == kMagicFvc1, "frame after mid-frame unblank did not fall back to FVC1 SIGNATURE");
     uint32_t unblank_nz = 0;
     for (uint32_t y = 0; y < height; ++y) {
         for (uint32_t x = 0; x < width; ++x) {
@@ -1928,7 +1968,8 @@ int main(int argc, char** argv) {
     const uint32_t kMagicFvc1 = 0x31435646u;
     const uint32_t kMagicFvi1 = 0x31495646u;
     std::array<uint32_t, 3> slot_fmt_magic = {0, 0, 0};
-    struct CommitRec { uint32_t token; uint32_t magic; };
+    std::array<uint64_t, 3> slot_stamp = {0, 0, 0};
+    struct CommitRec { uint32_t token; uint32_t magic; uint64_t stamp; };
     std::vector<CommitRec> commits;
 
     uint32_t burst_left = 0, burst_addr = 0;
@@ -1973,9 +2014,11 @@ int main(int argc, char** argv) {
                 }
                 if (word == 0x3fffdu) {
                     slot_fmt_magic[slot] = uint32_t(dut.cap_writedata >> 32);
+                } else if (word == 0x3fff9u) {
+                    slot_stamp[slot] = dut.cap_writedata;
                 } else if (word == 0x3fff8u && (dut.cap_writedata & 0xffffffffu) != 0u) {
                     uint32_t tok = uint32_t(dut.cap_writedata & 0xffffffffu);
-                    commits.push_back({tok, slot_fmt_magic[slot]});
+                    commits.push_back({tok, slot_fmt_magic[slot], slot_stamp[slot]});
                     if (blank_next) {
                         dut.video_enable = 0;
                         blank_next = false;
@@ -2004,34 +2047,45 @@ int main(int argc, char** argv) {
     dut.reset = 0;
 
     // Warmup + 2 clean FVI1 commits.
-    while (commits.size() < 3 && cyc < 500000) tick(cyc++);
-    require(commits.size() == 3, "missing warmup FVI1 commits");
-    require(commits[1].token == commits[0].token + 1 && commits[2].token == commits[1].token + 1,
+    while (commits.size() < 4 && cyc < 500000) tick(cyc++);
+    require(commits.size() == 4, "missing warmup FVI1 commits");
+    require(commits[2].token == commits[1].token + 1 && commits[3].token == commits[2].token + 1,
             "initial FVI1 tokens not contiguous");
-    require(commits[2].magic == kMagicFvi1, "expected FVI1 before fallback test");
+    require(commits[3].magic == kMagicFvi1, "expected FVI1 before fallback test");
+    const uint64_t frame_period = commits[3].stamp - commits[2].stamp;
+    require(frame_period > 0, "invalid frame period");
 
-    // 1. Mid-frame dac_write aborts in-flight FVI1; next FVC1 must reclaim its token (advance == 1)!
+    // 1. Mid-frame dac_write keeps in-flight FVI1 intact (no dropped frame, exact period),
+    //    and the next frame commits as FVC1 with token+1 and exact period.
     arm_dac_abort = true;
     size_t n_before = commits.size();
     while (commits.size() == n_before && cyc < 800000) tick(cyc++);
     arm_dac_abort = false;
-    require(dac_pulsed && commits.size() == n_before + 1, "dac_write fallback frame did not commit");
+    require(dac_pulsed && commits.size() == n_before + 1, "in-flight FVI1 frame did not commit on dac_write");
+    require(commits.back().magic == kMagicFvi1, "in-flight frame must stay FVI1 on dac_write");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "dac_write dropped a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "dac_write dropped a frame period");
+    n_before = commits.size();
+    while (commits.size() == n_before && cyc < 1000000) tick(cyc++);
+    require(commits.size() == n_before + 1, "dac_write fallback FVC1 frame did not commit");
     require(commits.back().magic == kMagicFvc1, "post-dac frame must be FVC1");
-    require(commits.back().token == commits[n_before - 1].token + 1u,
-            "INDEX8 dac_write fallback burned a token (gap != 1)");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "post-dac FVC1 burned a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "post-dac FVC1 dropped a frame period");
 
-    // 2. Run through 63-frame cooldown back to FVI1; every single commit must be strictly +1.
+    // 2. Run through 63-frame cooldown back to FVI1; every single commit must be strictly +1 and exact period.
     for (int f = 0; f < 66; ++f) {
         n_before = commits.size();
         uint64_t f_limit = cyc + 200000u;
         while (commits.size() == n_before && cyc < f_limit) tick(cyc++);
         require(commits.size() == n_before + 1, "cooldown frame missing");
         require(commits.back().token == commits[n_before - 1].token + 1u, "gap during cooldown");
+        require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "period gap during cooldown");
         if (commits.back().magic == kMagicFvi1) break;
     }
     require(commits.back().magic == kMagicFvi1, "did not recover FVI1 after cooldown");
 
-    // 3. Inject mid-frame unblank (b_black != sof_black); next FVC1 must STILL advance by 1!
+    // 3. Inject mid-frame unblank (b_black != sof_black); in-flight blank FVI1 commits cleanly,
+    //    then next FVC1 commits with token+1 and exact frame period (zero dropped frames).
     blank_next = true;
     n_before = commits.size();
     uint64_t c3_limit = cyc + 400000u;
@@ -2044,10 +2098,17 @@ int main(int argc, char** argv) {
     c3_limit = cyc + 600000u;
     while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
     arm_unblank_abort = false;
-    require(unblank_pulsed && commits.size() == n_before + 1, "unblank fallback did not commit");
+    require(unblank_pulsed && commits.size() == n_before + 1, "in-flight blank FVI1 did not commit on unblank");
+    require(commits.back().magic == kMagicFvi1, "in-flight frame must stay FVI1 on unblank");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "unblank dropped a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "unblank dropped a frame period");
+    n_before = commits.size();
+    c3_limit = cyc + 600000u;
+    while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
+    require(commits.size() == n_before + 1, "unblank fallback FVC1 did not commit");
     require(commits.back().magic == kMagicFvc1, "post-unblank frame must be FVC1");
-    require(commits.back().token == commits[n_before - 1].token + 1u,
-            "INDEX8 unblank fallback burned a token (gap != 1)");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "post-unblank FVC1 burned a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "post-unblank FVC1 dropped a frame period");
 
     // 4. Genuine beat_dropped stall must NOT reclaim its token (real loss still leaves token gap >= 2).
     arm_drop = true;

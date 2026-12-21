@@ -119,14 +119,15 @@ func TestCoreMediaCapabilitiesServiceOversizeAdmissionPreservesEntry(t *testing.
 	}
 	for _, operation := range []string{"select", "create", "forged-launch"} {
 		t.Run(operation, func(t *testing.T) {
+			slot, _ := entry.Slot(0)
 			switch operation {
 			case "select":
-				_, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "blob", large.MediaID)
+				_, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, slot.MediaID, "blob", large.MediaID)
 			case "create":
-				_, err = s.CreateCoreMediaEntry(ctx, "Oversized new title", entry.PackageID, "blob", large.MediaID)
+				_, err = s.CreateCoreMediaEntry(ctx, "Oversized new title", entry.PackageID, []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: large.MediaID}})
 			case "forged-launch":
 				forged := entry
-				forged.MediaID = large.MediaID
+				forged.Media = []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: large.MediaID}}
 				store.forged = &forged
 				_, err = s.Launch(ctx, entry.GameID, nil)
 				store.forged = nil

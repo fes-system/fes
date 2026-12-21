@@ -14,7 +14,10 @@ func (s *Store) MarkShelfDisk(ctx context.Context, gameID string) error {
 		return ErrInvalidCoreEntry
 	}
 	result, err := s.db.ExecContext(ctx, `INSERT INTO shelf_disks(game_id)
-		SELECT game_id FROM core_entries WHERE game_id = ? AND media_role = ? AND media_id <> ''
+		SELECT e.game_id FROM core_entries e
+		WHERE e.game_id = ? AND EXISTS (
+			SELECT 1 FROM core_entry_media em WHERE em.game_id = e.game_id AND em.media_role = ?
+		)
 		ON CONFLICT(game_id) DO NOTHING`, gameID, protocol.DiskRole)
 	if err != nil {
 		return fmt.Errorf("mark shelf disk: %w", err)

@@ -340,9 +340,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   `menu_sounds` preference (`Settings › Display › Menu sounds`). Command-triggered
   sounds are queued under `App.mu` across both `HandleCommand` and Linux
   delegated native keyboard UI dispatch (`handleNativeKeyboardUIOnly`) and
-  invoked after releasing `App.mu`. Hardware HDMI menu-audio playback wiring on
-  DE25/DE10 MENU cores is still pending (#211); without an injected player,
-  playback is a no-op.
+  invoked after releasing `App.mu`. On Linux `menu-display` (`runDirectDisplay`),
+  Tenfoot installs a non-blocking, latest-wins background player that forwards
+  PCM bursts via `menudisplay.Client.PlayMenuAudio` (`menu_audio` protocol-2
+  RPC on `/run/mister-runtime.sock`) into `libmister-runtime`. The runtime
+  plays those bursts on the DE25 HDMI PR-shell `0x1030c` / `0x10308` 48 kHz
+  stereo PCM FIFO (`FesGpTransport::de25_pr_bridge`, magic `0x4d41`, allowing
+  idle and in-session overlay contexts without poisoning the mailbox or
+  mutating `status_.error`); DE10 `fes-menu` / `FesGpTransport::de10_gp`
+  playback remains unsupported until the DE10 PCM FIFO lands (#211).
 - A reproducible target image toolchain with a development image containing
   SSH and curl.
 - A separate reproducible `native-dev` image that packages the native runtime,

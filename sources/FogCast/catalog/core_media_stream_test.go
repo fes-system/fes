@@ -128,14 +128,14 @@ func TestCoreMediaStreamPolicyAndRestart(t *testing.T) {
 	}
 	// Selection validates the large object without requesting an allocating read.
 	large := media[len(media)-1]
-	entry, err := s.CreateCoreMediaEntry(ctx, "Large", "fes.test", strings.Repeat("a", 64), "blob", large.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Large", "fes.test", strings.Repeat("a", 64), []SlotMedia{{Unit: 0, Role: "blob", MediaID: large.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, large.MediaID, "", ""); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, large.MediaID, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", large.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", large.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	assertMediaTemps(t, temp, 0)
@@ -214,7 +214,7 @@ func TestCoreMediaStreamRejectsCorruption(t *testing.T) {
 			if _, added, err := s.ImportCoreMediaStream(ctx, size, &patternMediaReader{remaining: size}); !errors.Is(err, ErrInvalidCoreMedia) || added {
 				t.Fatalf("duplicate repaired corruption: %v %v", added, err)
 			}
-			if _, err := s.CreateCoreMediaEntry(ctx, "Corrupt", "fes.test", strings.Repeat("a", 64), "blob", media.MediaID); !errors.Is(err, ErrInvalidCoreMedia) {
+			if _, err := s.CreateCoreMediaEntry(ctx, "Corrupt", "fes.test", strings.Repeat("a", 64), []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}}); !errors.Is(err, ErrInvalidCoreMedia) {
 				t.Fatalf("bind corrupt: %v", err)
 			}
 			assertMediaTemps(t, temp, 0)

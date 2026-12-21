@@ -360,7 +360,16 @@ func (r *Instance) installSession() *lua.LTable {
 			return 0
 		},
 		"open_tape": func(L *lua.LState) int {
-			r.actions = append(r.actions, roomSessionAction(L, ActionOpenTape))
+			act := roomSessionAction(L, ActionOpenTape)
+			if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
+				n := L.CheckInt(2)
+				if n < 0 || n > 255 || !protocol.ValidMediaUnit(uint8(n)) {
+					L.ArgError(2, "invalid media unit")
+				}
+				act.MediaUnit = uint8(n)
+				act.HasMediaUnit = true
+			}
+			r.actions = append(r.actions, act)
 			return 0
 		},
 		"change_disk": func(L *lua.LState) int {
@@ -371,6 +380,14 @@ func (r *Instance) installSession() *lua.LTable {
 			}
 			if !protocol.AdmitLiveMediaName(act.MediaName) {
 				L.ArgError(3, "media name is not a disk or tape name")
+			}
+			if L.GetTop() >= 4 && L.Get(4) != lua.LNil {
+				n := L.CheckInt(4)
+				if n < 0 || n > 255 || !protocol.ValidMediaUnit(uint8(n)) {
+					L.ArgError(4, "invalid media unit")
+				}
+				act.MediaUnit = uint8(n)
+				act.HasMediaUnit = true
 			}
 			r.actions = append(r.actions, act)
 			return 0

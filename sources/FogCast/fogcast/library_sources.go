@@ -205,8 +205,9 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 	}
 	seen := map[string]bool{}
 	for _, entry := range document.Entries {
+		slot, ok := entry.Slot(protocol.Zx81TapeUnit)
 		if seen[entry.GameID] || protocol.ValidateGameID(entry.GameID) != nil ||
-			protocol.ValidateDigest(entry.MediaID) != nil || protocol.ValidateDigest(entry.PackageID) != nil ||
+			!ok || protocol.ValidateDigest(slot.MediaID) != nil || protocol.ValidateDigest(entry.PackageID) != nil ||
 			strings.TrimSpace(entry.Title) == "" || len(entry.Title) > 512 {
 			return result, sourceUnavailable()
 		}
@@ -218,7 +219,8 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 	}
 	defer release()
 	for _, entry := range document.Entries {
-		if entry.MediaRole != "cassette" {
+		slot, _ := entry.Slot(protocol.Zx81TapeUnit)
+		if slot.Role != "cassette" {
 			result.Skipped++
 			continue
 		}
@@ -237,7 +239,7 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 				return result, err
 			}
 			local, err = store.CreateRemoteCoreEntry(ctx, entry.Title, entry.CoreID, entry.PackageID,
-				catalog.RemoteCoreEntryOrigin{SourceID: id, SourceGameID: entry.GameID, PackageID: entry.PackageID, MediaID: entry.MediaID, MediaName: entry.MediaName})
+				catalog.RemoteCoreEntryOrigin{SourceID: id, SourceGameID: entry.GameID, PackageID: entry.PackageID, MediaID: slot.MediaID, MediaName: slot.Name})
 			if err != nil {
 				return result, mapCoreEntryError(err)
 			}
@@ -258,7 +260,7 @@ func (s *Service) remoteMediaPending(ctx context.Context, entry catalog.CoreEntr
 		return true, false
 	}
 	return found && origin.Pending, found && origin.Pending && configured &&
-		entry.PackageID == origin.PackageID && entry.MediaID == "" && protocol.ValidateDigest(origin.MediaID) == nil
+		entry.PackageID == origin.PackageID && !entry.HasMedia() && protocol.ValidateDigest(origin.MediaID) == nil
 }
 
 // remoteSelectionSnapshot protects the local package, firmware and expansion
@@ -411,7 +413,7 @@ func (s *Service) prepareRemoteLibraryLaunch(ctx context.Context, gameID string,
 	}
 	snap.remoteSelection = &selection
 	entry := selection.entry
-	if entry.MediaID != "" || entry.PackageID != origin.PackageID {
+	if entry.HasMedia() || entry.PackageID != origin.PackageID {
 		return nil
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
@@ -454,7 +456,7 @@ func (s *Service) prepareRemoteLibraryLaunch(ctx context.Context, gameID string,
 	if media.MediaID != origin.MediaID || media.Size < 1 || media.Size > 16<<10 {
 		return sourceUnavailable()
 	}
-	if err := s.validateCoreEntryMedia(ctx, inspection.Descriptor, "cassette", origin.MediaID); err != nil {
+	if err := s.validateCoreSlotForEntry(ctx, inspection.Descriptor, protocol.Zx81TapeUnit, "cassette", origin.MediaID); err != nil {
 		return err
 	}
 	if err := s.validateLaunchSnapshot(*snap); err != nil {

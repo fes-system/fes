@@ -87,7 +87,8 @@ func (c *Client) ReplaceLiveMediaForSession(ctx context.Context, prior SessionRe
 	if err != nil {
 		return SessionResult{}, err
 	}
-	payload, err := json.Marshal(protocol.LiveMediaRequest{MediaID: mediaID, Name: name})
+	u := uint8(0)
+	payload, err := json.Marshal(protocol.LiveMediaRequest{Unit: &u, MediaID: mediaID, Name: name})
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -110,7 +111,12 @@ func (c *Client) ClearLiveMediaForSession(ctx context.Context, prior SessionResu
 	if err != nil {
 		return SessionResult{}, err
 	}
-	return c.postLiveMedia(ctx, "/api/v1/session/live-media/clear", http.NoBody, 0, prior.ID, b)
+	u := uint8(0)
+	payload, err := json.Marshal(protocol.LiveMediaClearRequest{Unit: &u})
+	if err != nil {
+		return SessionResult{}, err
+	}
+	return c.postLiveMedia(ctx, "/api/v1/session/live-media/clear", bytes.NewReader(payload), int64(len(payload)), prior.ID, b)
 }
 
 func (c *Client) postLiveMedia(ctx context.Context, path string, body io.Reader, contentLength int64, sessionID string, b protocol.DevelopmentMediaBinding) (SessionResult, error) {

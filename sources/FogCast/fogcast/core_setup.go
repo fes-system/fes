@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -27,15 +28,39 @@ type CoreSetup struct {
 	Capabilities    protocol.CoreMediaCapabilities `json:"capabilities"`
 }
 type CoreSetupRequest struct {
-	LibrarySourceID  string            `json:"library_source_id"`
-	SourceID         string            `json:"source_id"`
-	CoreID           string            `json:"core_id"`
-	PackageID        string            `json:"package_id"`
-	Title            string            `json:"title"`
-	ROMs             map[string]string `json:"roms,omitempty"`
-	MediaRole        string            `json:"media_role,omitempty"`
-	MediaID          string            `json:"media_id,omitempty"`
-	FirmwareRequired bool              `json:"firmware_required,omitempty"`
+	LibrarySourceID  string              `json:"library_source_id"`
+	SourceID         string              `json:"source_id"`
+	CoreID           string              `json:"core_id"`
+	PackageID        string              `json:"package_id"`
+	Title            string              `json:"title"`
+	ROMs             map[string]string   `json:"roms,omitempty"`
+	Media            []catalog.SlotMedia `json:"media,omitempty"`
+	FirmwareRequired bool                `json:"firmware_required,omitempty"`
+}
+
+func sameSlotMediaSelection(a, b []catalog.SlotMedia) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sa := slices.Clone(a)
+	sb := slices.Clone(b)
+	cmp := func(x, y catalog.SlotMedia) int {
+		if x.Unit < y.Unit {
+			return -1
+		}
+		if x.Unit > y.Unit {
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(sa, cmp)
+	slices.SortFunc(sb, cmp)
+	for i := range sa {
+		if sa[i].Unit != sb[i].Unit || sa[i].Role != sb[i].Role || sa[i].MediaID != sb[i].MediaID {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) CoreSetup(ctx context.Context, sourceID, coreID, packageID string) (CoreSetup, error) {
@@ -107,7 +132,7 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	if err = s.validateCoreEntryMedia(ctx, setup.Descriptor, req.MediaRole, req.MediaID); err != nil {
+	if err = s.validateCoreEntrySlots(ctx, setup.Descriptor, req.Media); err != nil {
 		return catalog.CoreEntry{}, err
 	}
 	known := map[string]SetupROM{}
@@ -134,7 +159,7 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	var entry catalog.CoreEntry
 	for _, existing := range setup.Entries {
 		if existing.Title == strings.TrimSpace(req.Title) {
-			if existing.PackageID != req.PackageID || existing.MediaID != req.MediaID || existing.MediaRole != req.MediaRole || existing.FirmwareRequired != firmwareRequired {
+			if existing.PackageID != req.PackageID || !sameSlotMediaSelection(existing.Media, req.Media) || existing.FirmwareRequired != firmwareRequired {
 				return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
 			}
 			entry = existing
@@ -154,13 +179,13 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 			if !ok {
 				return entry, canonicalError(protocol.CodeUnsupportedOperation, nil)
 			}
-			entry, err = f.CreateFirmwareRequiredEntry(ctx, req.Title, req.CoreID, req.PackageID, req.MediaRole, req.MediaID)
-		} else if req.MediaID != "" {
+			entry, err = f.CreateFirmwareRequiredEntry(ctx, req.Title, req.CoreID, req.PackageID, req.Media)
+		} else if len(req.Media) > 0 {
 			m, ok := s.catalog.(coreMediaCatalog)
 			if !ok {
 				return entry, canonicalError(protocol.CodeUnsupportedOperation, nil)
 			}
-			entry, err = m.CreateCoreMediaEntry(ctx, req.Title, req.CoreID, req.PackageID, req.MediaRole, req.MediaID)
+			entry, err = m.CreateCoreMediaEntry(ctx, req.Title, req.CoreID, req.PackageID, req.Media)
 		} else {
 			entry, err = store.CreateCoreEntry(ctx, req.Title, req.CoreID, req.PackageID)
 		}

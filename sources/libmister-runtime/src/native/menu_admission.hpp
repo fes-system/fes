@@ -18,7 +18,8 @@
 	X("fes.memory.hps-ddr", 1, 0) \
 	X("fes.video.menu-display", 1, 0) \
 	X("fes.fabric.de25-scanout", 1, 3) \
-	X("fes.video.menu-blitter", 1, 1)
+	X("fes.video.menu-blitter", 1, 1) \
+	X("fes.audio.pcm-s16-stereo-48k", 1, 0)
 
 namespace mister {
 namespace native {

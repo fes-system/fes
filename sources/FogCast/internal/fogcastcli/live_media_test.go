@@ -35,9 +35,9 @@ func TestChangeTapeAndEjectTapeCommands(t *testing.T) {
 				r.Header.Get("X-FogCast-Core-Generation") != "9" || r.Header.Get("Content-Type") != "application/json" {
 				t.Fatalf("headers=%v", r.Header)
 			}
-			var body map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["media_id"] != mediaID || body["name"] != "tape.p" {
-				t.Fatalf("body=%v err=%v", body, err)
+			var body protocol.LiveMediaRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Unit == nil || *body.Unit != 0 || body.MediaID != mediaID || body.Name != "tape.p" {
+				t.Fatalf("body=%+v err=%v", body, err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "host-one", "target": "dev", "state": "active", "execution": "fpga_development",
@@ -199,10 +199,10 @@ func testChangeAndEjectDisk(t *testing.T, execution, iface string, size int64, n
 			_ = json.NewEncoder(w).Encode(session())
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media":
 			posts = append(posts, "change")
-			var body map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["media_id"] != mediaID || body["name"] != name ||
+			var body protocol.LiveMediaRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Unit == nil || *body.Unit != 0 || body.MediaID != mediaID || body.Name != name ||
 				r.Header.Get("X-FogCast-Core-Generation") != "3" {
-				t.Fatalf("body=%v err=%v headers=%v", body, err, r.Header)
+				t.Fatalf("body=%+v err=%v headers=%v", body, err, r.Header)
 			}
 			_ = json.NewEncoder(w).Encode(session())
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media/clear":
@@ -269,13 +269,13 @@ func TestChangeDiskDigestUsesTheActiveDisk(t *testing.T) {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/session":
 					_ = json.NewEncoder(w).Encode(session)
 				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media":
-					var body map[string]string
+					var body protocol.LiveMediaRequest
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Fatal(err)
 					}
-					got = body["name"]
-					if body["media_id"] != mediaID {
-						t.Fatalf("media_id %q", body["media_id"])
+					got = body.Name
+					if body.Unit == nil || *body.Unit != 0 || body.MediaID != mediaID {
+						t.Fatalf("body %+v", body)
 					}
 					_ = json.NewEncoder(w).Encode(session)
 				default:
@@ -339,13 +339,17 @@ func testChangeSpectrumDisk(t *testing.T, system, file, digestName string, size 
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/session":
 			_ = json.NewEncoder(w).Encode(session)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media":
-			var body map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["media_id"] != mediaID {
-				t.Fatalf("body=%v err=%v", body, err)
+			var body protocol.LiveMediaRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Unit == nil || *body.Unit != protocol.SpectrumDiskUnit || body.MediaID != mediaID {
+				t.Fatalf("body=%+v err=%v", body, err)
 			}
-			names = append(names, body["name"])
+			names = append(names, body.Name)
 			_ = json.NewEncoder(w).Encode(session)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/live-media/clear":
+			var body protocol.LiveMediaClearRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Unit == nil || *body.Unit != protocol.SpectrumDiskUnit {
+				t.Fatalf("clear body=%+v err=%v", body, err)
+			}
 			clears++
 			_ = json.NewEncoder(w).Encode(session)
 		default:
@@ -375,8 +379,8 @@ func testChangeSpectrumDisk(t *testing.T, system, file, digestName string, size 
 	if result := runLiveMediaCommand(context.Background(), server.URL, []string{"change-disk", huge}); result.err == nil || len(names) != 2 {
 		t.Fatalf("oversized image posted: %v", result.err)
 	}
-	// The host's clear would eject the cassette, so eject-disk refuses.
-	if result := runLiveMediaCommand(context.Background(), server.URL, []string{"eject-disk"}); result.err == nil || clears != 0 {
-		t.Fatalf("eject-disk posted to a Spectrum session: %v", result.err)
+	// Clear now targets unit 1 explicitly, so eject-disk succeeds on Spectrum disk units.
+	if result := runLiveMediaCommand(context.Background(), server.URL, []string{"eject-disk"}); result.err != nil || clears != 1 {
+		t.Fatalf("eject-disk on Spectrum session failed: err=%v clears=%d", result.err, clears)
 	}
 }

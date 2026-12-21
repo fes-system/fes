@@ -137,11 +137,11 @@ func (f failingMediaImport) CoreMediaInfo(ctx context.Context, id string) (catal
 func (f failingMediaImport) OpenCoreMedia(ctx context.Context, id string) (catalog.CoreMedia, io.ReadCloser, error) {
 	return f.media.OpenCoreMedia(ctx, id)
 }
-func (f failingMediaImport) CreateCoreMediaEntry(ctx context.Context, a, b, c, d, e string) (catalog.CoreEntry, error) {
-	return f.media.CreateCoreMediaEntry(ctx, a, b, c, d, e)
+func (f failingMediaImport) CreateCoreMediaEntry(ctx context.Context, a, b, c string, media []catalog.SlotMedia) (catalog.CoreEntry, error) {
+	return f.media.CreateCoreMediaEntry(ctx, a, b, c, media)
 }
-func (f failingMediaImport) SelectCoreEntryMedia(ctx context.Context, a, b, c, d, e string) (catalog.CoreEntry, error) {
-	return f.media.SelectCoreEntryMedia(ctx, a, b, c, d, e)
+func (f failingMediaImport) SelectCoreEntryMedia(ctx context.Context, a, b string, unit uint8, c, d, e string) (catalog.CoreEntry, error) {
+	return f.media.SelectCoreEntryMedia(ctx, a, b, unit, c, d, e)
 }
 
 // An object the host can't import is not installed: the install fails and

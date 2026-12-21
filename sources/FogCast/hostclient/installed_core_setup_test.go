@@ -19,19 +19,22 @@ func TestInstalledCoreSetupCreatesManifestROMAndMediaSelections(t *testing.T) {
 		name       string
 		descriptor corepackage.Descriptor
 		roms       map[string]string
-		mediaRole  string
-		mediaID    string
+		media      []SlotMedia
 	}{
 		{name: "romless", descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.pong"}, ABI: corepackage.Contract{ID: "fes.simple-game", Major: 1}}},
-		{name: "spectrum-cassette", descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.spectrum128"}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, ROM: &corepackage.ROM{ID: "spectrum-firmware", Role: "firmware", SourceSize: 32768}}, roms: map[string]string{"spectrum-firmware": firmware}, mediaRole: protocol.CassetteRole, mediaID: tape},
+		{name: "spectrum-cassette", descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.spectrum128"}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, ROM: &corepackage.ROM{ID: "spectrum-firmware", Role: "firmware", SourceSize: 32768}}, roms: map[string]string{"spectrum-firmware": firmware}, media: []SlotMedia{{Unit: 0, Role: protocol.CassetteRole, MediaID: tape}}},
 		{name: "coleco-bios-and-cartridge", descriptor: corepackage.Descriptor{Format: 4, Core: corepackage.Core{ID: "fes.coleco"}, ABI: corepackage.Contract{ID: "fes.application", Major: 1}, ROMs: []corepackage.ROMRequirement{{ID: "bios", Role: "firmware", SourceSize: 8192}, {ID: "cartridge", Role: "cartridge", SourceSize: 16384}}}, roms: map[string]string{"bios": firmware, "cartridge": cartridge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			entry := CoreEntry{GameID: "my-machine", Title: "My machine", CoreID: tc.descriptor.Core.ID, PackageID: pkg, MediaRole: tc.mediaRole, MediaID: tc.mediaID, FirmwareRequired: len(tc.descriptor.ROMs) > 0}
+			entry := CoreEntry{GameID: "my-machine", Title: "My machine", CoreID: tc.descriptor.Core.ID, PackageID: pkg, Media: tc.media, FirmwareRequired: len(tc.descriptor.ROMs) > 0}
 			created, romWrites := false, 0
 			bindings := map[string]CoreEntryROMSelection{}
-			capabilities := protocol.CoreMediaCapabilities{PackageID: pkg, Media: []protocol.CoreMediaCapability{{Role: tc.mediaRole, Format: "manifest-media", Extensions: []string{".tap", ".z80"}}}}
+			capRole := ""
+			if len(tc.media) > 0 {
+				capRole = tc.media[0].Role
+			}
+			capabilities := protocol.CoreMediaCapabilities{PackageID: pkg, Media: []protocol.CoreMediaCapability{{Role: capRole, Format: "manifest-media", Extensions: []string{".tap", ".z80"}}}}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/core-packages/" + pkg:
@@ -50,7 +53,7 @@ func TestInstalledCoreSetupCreatesManifestROMAndMediaSelections(t *testing.T) {
 						return
 					}
 					var request CoreEntry
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Title != entry.Title || request.PackageID != entry.PackageID || request.MediaID != entry.MediaID || request.MediaRole != entry.MediaRole || request.FirmwareRequired != entry.FirmwareRequired {
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Title != entry.Title || request.PackageID != entry.PackageID || !reflect.DeepEqual(request.Media, entry.Media) || request.FirmwareRequired != entry.FirmwareRequired {
 						t.Errorf("creation did not retain selections: %+v err=%v", request, err)
 					}
 					created = true
@@ -88,7 +91,7 @@ func TestInstalledCoreSetupCreatesManifestROMAndMediaSelections(t *testing.T) {
 				t.Fatalf("installed setup %+v err=%v", setup, err)
 			}
 			for i := 0; i < 2; i++ {
-				got, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, tc.mediaRole, tc.mediaID)
+				got, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, tc.media)
 				if err != nil || !reflect.DeepEqual(got, entry) {
 					t.Fatalf("create/retry: %+v err=%v", got, err)
 				}
@@ -99,14 +102,14 @@ func TestInstalledCoreSetupCreatesManifestROMAndMediaSelections(t *testing.T) {
 			}
 			if tc.name == "coleco-bios-and-cartridge" {
 				changed := map[string]string{"bios": strings.Repeat("e", 64), "cartridge": tc.roms["cartridge"]}
-				if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, changed, tc.mediaRole, tc.mediaID); err == nil {
+				if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, changed, tc.media); err == nil {
 					t.Fatal("retry replaced selected BIOS")
 				}
 				if romWrites != wantWrites || bindings["cartridge"].MediaID != tc.roms["cartridge"] {
 					t.Fatal("failed BIOS retry changed an existing ROM")
 				}
 			}
-			if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, "disk", strings.Repeat("e", 64)); err == nil {
+			if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, []SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("e", 64)}}); err == nil {
 				t.Fatal("overwrote existing media selection")
 			}
 		})

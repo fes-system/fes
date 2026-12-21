@@ -77,7 +77,7 @@ func TestColecoNativeROMLaunchLinksBIOSCartridgeAndVideoPart(t *testing.T) {
 		return media.MediaID
 	}
 	bios, cart, otherCart := importMedia(0x31, 8192), importMedia(0x55, 16384), importMedia(0x66, 16384)
-	entry, err := s.CreateCoreMediaEntry(ctx, "Coleco cartridge", inspection.PackageID, "cartridge", cart)
+	entry, err := s.CreateCoreCartridgeEntry(ctx, "Coleco cartridge", inspection.PackageID, cart, false)
 	if err != nil {
 		t.Fatal(err)
 	}

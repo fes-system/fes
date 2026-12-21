@@ -412,6 +412,23 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn(b"sdramclk_ddr", spec.port_files["rtl/core.sv"][1])
         self.assertEqual(spec.GUEST_MEMORY, "board-sdram")
 
+    def test_sdram_chips_sets_the_component_parameter(self):
+        # 1.7: a table's chips (1 when absent) becomes the component's
+        # SDRAM_CHIPS, which drives DRAM_CS_n[1] from the core's nCS with 2.
+        for extra, chips in (("", 1), ("chips = 1\n", 1), ("chips = 2\n", 2)):
+            with self.subTest(chips=chips), tempfile.TemporaryDirectory() as directory, \
+                    Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE + extra}):
+                spec = build.port_spec(sdram_port(directory), "mister.core")
+                files, _ = build.component_files(spec, shell_sources())
+                tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+                self.assertEqual(build.sdram_chips(spec.PORT_SDRAM), chips)
+                self.assertEqual(tcl.count("add_parameter SDRAM_CHIPS INTEGER"), 1)
+                self.assertIn(f"add_parameter SDRAM_CHIPS INTEGER {chips}\n", tcl)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+            files, _ = build.component_files(spec, shell_sources())
+            self.assertIn("add_parameter SDRAM_CHIPS INTEGER 1\n", files["fes_de25_mister_shell_hw.tcl"].decode())
+
     def test_refuses_sdram_without_the_clock_cell(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
@@ -463,7 +480,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.5 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.7 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -880,8 +897,10 @@ class SdramReadTest(unittest.TestCase):
 
     def test_malformed_tables_are_refused(self):
         for text, message in (
-                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "exactly the keys"),
-                (SDRAM_TABLE + "extra = 1\n", "exactly the keys"),
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "may have chips"),
+                (SDRAM_TABLE + "extra = 1\n", "may have chips"),
+                (SDRAM_TABLE + "chips = 3\n", "chips is 1 or 2"),
+                (SDRAM_TABLE + "chips = true\n", "chips is a whole"),
                 (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = 1"), "cas_latency is one of 2, 3"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = true"), "cas_latency is a whole"),
@@ -1154,6 +1173,14 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|clear_toggle": ["r16"],
                 f"{base}|audio_toggle": ["audio_toggle"],
                 f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|file_burst|commit_a": ["fca"],
+                f"{base}|file_burst|commit_b": ["fcb"],
+                f"{base}|file_burst|done_a": ["fda"],
+                f"{base}|file_burst|done_b": ["fdb"],
+                f"{base}|file_burst|count_a[*]": ["fna" + str(i) for i in range(11)],
+                f"{base}|file_burst|count_b[*]": ["fnb" + str(i) for i in range(11)],
+                f"{base}|file_burst|held_a[*]": ["fha" + str(i) for i in range(11)],
+                f"{base}|file_burst|held_b[*]": ["fhb" + str(i) for i in range(11)],
                 f"{base}|emu|*|video_calc|vid_htime[*]": ["w0"],
                 f"{base}|emu|*|video_calc|dout[*]": ["d0"],
                 f"{base}|gp_crossing|request_payload[*]": ["p" + str(i) for i in range(32)],
@@ -1211,6 +1238,10 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
                 f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|file_burst|commit_a_sync[0]|d": ["fca0d"],
+                f"{base}|file_burst|commit_b_sync[0]|d": ["fcb0d"],
+                f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
+                f"{base}|file_burst|done_b_sync[0]|d": ["fdb0d"],
                 f"{base}|audio_ack_sync[0]|d": ["aa0d"],
                 f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
                 f"{base}|link|core_vs_sync[0]|d": ["cv0d"],
@@ -1395,6 +1426,37 @@ foreach c $::CALLS {puts $c}
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
 
+
+    def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core_clk = prefix + "emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk1"
+        # The rows as a Neo Geo fit reported them (20 Dec 2026).
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50006 - CDC Bus Constructed with Unsynchronized Registers ; High ; 2 ; 0 ; synchronizer, cdc-bus ;\n"
+            "; CDC-50006 - CDC Bus Constructed with Unsynchronized Registers ;\n"
+            "; Source Nodes ; Synchronization Nodes ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            f"; {prefix}file_burst|count_a[*] ; {prefix}file_burst|held_a[*] ; pll_inst|iopll_0_outclk0 ; {core_clk} ; 1 ; ;\n"
+            f"; {prefix}file_burst|count_b[*] ; {prefix}file_burst|held_b[*] ; pll_inst|iopll_0_outclk0 ; {core_clk} ; 1 ; ;\n"
+        )
+        tmc19 = (
+            "Status: Failed\n"
+            "; TMC-20019 - Partial Multicycle Assignment ; High ; 1 ; 0 ; sdc ;\n"
+            "; TMC-20019 - Partial Multicycle Assignment ;\n"
+            "; Assignment ; Reason ; Location ; Waived ;\n"
+            f"; -from [get_registers {{{{{prefix}file_burst|count_a[*]}} {{{prefix}file_burst|count_b[*]}}}}] "
+            f"-to [get_registers {{{{{prefix}file_burst|held_a[*]}} {{{prefix}file_burst|held_b[*]}}}}] ; "
+            "Hold multicycle for this path exists but no setup multicycle was set. ; machine-clocks.sdc:156 ; ;\n"
+        )
+        bases = [b for b in signoff_bases.BASES if b["name"].startswith("file-count")]
+        entries = mf.review(cdc + tmc19, sdc_text, bases, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule, {
+            "CDC-50006": {"file-count-a": 1, "file-count-b": 1},
+            "TMC-20019": {"file-count-hold-multicycle": 1},
+        })
 
     def test_signoff_bases_cover_gp_request_ce_transfer(self):
         from boards.de25nano.scanout import machine_findings as mf

@@ -931,6 +931,13 @@ Error De25HdmiPrShellSession::SubmitScanoutFrame(std::uint8_t slot, std::uint32_
 	return scanout_.Submit(slot, sequence, deadline);
 }
 
+Error De25HdmiPrShellSession::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!active_ || poisoned_ || !scanout_active_ || !gp_)
+		return SessionFailure(ErrorCode::unsupported_interface, "menu audio unavailable", "menu");
+	return gp_->PlayMenuAudio(pcm48k_stereo, frames);
+}
+
 Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 {
 	if (!active_ && !poisoned_ && !scanout_bound_) return {};

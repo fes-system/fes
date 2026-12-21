@@ -150,7 +150,7 @@ def validate_build_evidence(output, root, *, mode='test-pattern', menu_gp=False,
     result = evidence.validate_build_evidence(output, root, ordinary_resources=ORDINARY,
         required_resources=required, forbidden_resources=forbidden,
         required_zero_resources=frozenset({'cyclonev_oscillator'}),
-        gpu_backend=gpu_backend)
+        audio=menu_gp, gpu_backend=gpu_backend)
     if mode == 'ddr':
         for filename in ('synth.json','routed.json'):
             graph = board._read_json(Path(output)/filename,filename)

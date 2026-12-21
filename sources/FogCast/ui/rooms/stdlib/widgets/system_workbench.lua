@@ -330,14 +330,24 @@ local function extra_line(game)
   return "Expansion  ·  " .. short_id(id) .. "  ·  " .. mark
 end
 local function disk_line(game)
-  if game.media_id and game.media_id ~= "" then
-    local label = "Media"
-    if game.media_role == "disk" or game.media_role == "hard-disk" then label = spec().disk or spec().media
-    elseif game.media_role == "cassette" then label = spec().cassette or spec().media
-    elseif game.media_role == "blob" then label = spec().media end
-    return label .. "  ·  " .. short_id(game.media_id)
+  local slots = game and game.media
+  if not slots or #slots == 0 then
+    return spec().media .. "  ·  none saved"
   end
-  return spec().media .. "  ·  none saved"
+  local parts = {}
+  for _, slot in ipairs(slots) do
+    if slot.media_id and slot.media_id ~= "" then
+      local label = "Media"
+      if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or spec().media
+      elseif slot.role == "floppy" then label = slot.unit == 2 and "Floppy B:" or "Floppy A:"
+      elseif slot.role == "cd" then label = "CD-ROM"
+      elseif slot.role == "cassette" then label = spec().cassette or spec().media
+      elseif slot.role == "blob" then label = spec().media end
+      parts[#parts + 1] = label .. "  ·  " .. short_id(slot.media_id)
+    end
+  end
+  if #parts == 0 then return spec().media .. "  ·  none saved" end
+  return table.concat(parts, "  ·  ")
 end
 local function model_line(game)
   local line = game.title or game.id
@@ -513,7 +523,8 @@ local function picture(part)
   local setup_label = family().id == "zx81" and ("Set up " .. spec().mark) or "Set up system"
   button("setup", setup_label, 24, 480, 200, 38, idle, function() hardware.setup({core_id=selected_core}) end)
   button("media", "Media for next start", 240, 480, 240, 38, idle and game and game.package_id and game.package_id ~= "", function()
-    hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
+    local slot = game.media and game.media[1]
+    hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=slot and slot.media_id or ""})
   end)
   button("expansions", "Expansion sockets", 496, 480, 240, 38, idle and game and game.package_id and game.package_id ~= "", function()
     hardware.open_expansions({game_id=game.id, core_id=game.core_id, package_id=game.package_id})
