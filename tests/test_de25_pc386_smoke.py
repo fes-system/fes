@@ -1239,7 +1239,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
             "disc2_cue": {"media_id": "4" * 64, "marker": "delta echo foxtrot"},
         }
         with patch.object(smoke.time, "sleep"), \
-             patch.object(smoke, "audio_windows", return_value=[(9000.0, None)] * 60):
+             patch.object(smoke, "audio_windows", return_value=[(9000.0, 1000.0)] * 60):
             run.cd_live_smoke("game", fixtures, native=True)
         cli_ops = [c.args[0] for c in run.cli.call_args_list]
         self.assertIn("insert-floppy", cli_ops)
@@ -1247,6 +1247,12 @@ class QuakeBenchmarkTests(unittest.TestCase):
         self.assertEqual(cli_ops.count("insert-cd"), 2)
         self.assertIn("eject-cd", cli_ops)
         run.stop_capture.assert_called_once_with("cd_cdda_native", "e" * 64, require_audible=True, expected_size=None)
+
+        # Single transient click or wrong frequency must fail CD-DA native tone validation.
+        with patch.object(smoke.time, "sleep"), \
+             patch.object(smoke, "audio_windows", return_value=[(9000.0, 300.0)] + [(0.0, None)] * 59), \
+             self.assertRaisesRegex(RuntimeError, "CD-DA native audio tone not detected"):
+            run.cd_live_smoke("game", fixtures, native=True)
 
         # Error during CD-DA must still stop the active native capture.
         run.cli.reset_mock()

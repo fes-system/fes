@@ -328,6 +328,7 @@ ATAPI_SMOKE_COM = bytes.fromhex(
     "00000000000000000000000000000000"
 )
 CD_AUDIO_SECTORS = 900  # 12.0 s at 75 Red Book sectors/s
+CD_AUDIO_FREQ_HZ = 1000
 
 
 def make_eltorito_iso(boot_image, media_type=2, data_sectors=None, minimum_sectors=32):
@@ -411,7 +412,7 @@ def make_data_iso(data_sectors, minimum_sectors=32):
     return bytes(buf)
 
 
-def make_atapi_cue_bin(directory, stem, data_lba21, audio_sectors=CD_AUDIO_SECTORS, freq_hz=1000, amplitude=16000):
+def make_atapi_cue_bin(directory, stem, data_lba21, audio_sectors=CD_AUDIO_SECTORS, freq_hz=CD_AUDIO_FREQ_HZ, amplitude=16000):
     """Build a 2-track MODE1/2352 + AUDIO .cue/.bin disc image."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -1111,7 +1112,9 @@ class Smoke:
                     except Exception:
                         pass
             audio_source = "pc386-native"
-            audio_ok, audio_note = judge_audio(audio_windows(wav_path), {"min_rms": NATIVE_AUDIO_MIN_RMS})
+            audio_ok, audio_note = judge_audio(
+                audio_windows(wav_path), {"min_rms": NATIVE_AUDIO_MIN_RMS, "tone_hz": CD_AUDIO_FREQ_HZ})
+            require(audio_ok, f"CD-DA native audio tone not detected: {audio_note}")
         else:
             audio_dir = self.args.out / "cd-cdda-audio"
             audio_dir.mkdir(exist_ok=True)
@@ -1126,7 +1129,8 @@ class Smoke:
             finally:
                 recorder.stop()
             audio_source = "hdmi"
-            audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": HDMI_AUDIO_MIN_RMS})
+            audio_ok, audio_note = judge_audio(
+                audio_windows(recorder.path), {"min_rms": HDMI_AUDIO_MIN_RMS, "tone_hz": CD_AUDIO_FREQ_HZ})
             require(audio_ok, f"CD-DA HDMI audio not detected: {audio_note}")
         self.record("cd_cdda_audio", {"audio_source": audio_source, "audio": audio_note})
 
