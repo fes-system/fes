@@ -42,6 +42,7 @@ module hdmi_pr_realcore_slot_apple2 (
     reg [7:0]  pipe1_addr;
     reg [31:0] counter;
     reg        display_rsp_valid;
+    reg [15:0] display_rsp_data;
     reg [63:0] machine_clocks;
 
     wire [31:0]  firmware_gpi, mailbox_gpo, mailbox_gpi;
@@ -126,7 +127,7 @@ module hdmi_pr_realcore_slot_apple2 (
         .display_argument(display_argument),
         .display_response_valid(display_rsp_valid),
         .display_response_error(1'b0),
-        .display_response_data(16'd0),
+        .display_response_data(display_rsp_data),
         .display_quiesced(1'b1),
         .storage_request(),
         .storage_opcode(),
@@ -381,6 +382,9 @@ module hdmi_pr_realcore_slot_apple2 (
         addr_q            <= pr_address;
         gpo_q             <= reset ? 32'd0 : gpo;
         display_rsp_valid <= !reset_q && display_request;
+        display_rsp_data  <= (!reset_q && display_request &&
+                              display_opcode == 7'h12 && display_index == 8'h09)
+                             ? 16'h0008 : 16'd0;
 
         if (reset_q) begin
             counter        <= 32'd0;

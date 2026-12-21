@@ -45,6 +45,7 @@ module hdmi_pr_realcore_slot_riscv #(
     reg [7:0]  pipe1_addr;
     reg [31:0] counter;
     reg        display_rsp_valid;
+    reg [15:0] display_rsp_data;
     reg [63:0] machine_clocks;
 
     wire [31:0] mailbox_gpi;
@@ -71,7 +72,7 @@ module hdmi_pr_realcore_slot_riscv #(
         .menu_argument(display_argument),
         .menu_response_valid(display_rsp_valid),
         .menu_response_error(1'b0),
-        .menu_response_data(16'd0),
+        .menu_response_data(display_rsp_data),
         .menu_quiesced(1'b1),
         .gpi(mailbox_gpi),
         .exec_reset(mailbox_reset),
@@ -314,6 +315,9 @@ module hdmi_pr_realcore_slot_riscv #(
         addr_q            <= pr_address;
         gpo_q             <= reset ? 32'd0 : gpo;
         display_rsp_valid <= !reset_q && display_request;
+        display_rsp_data  <= (!reset_q && display_request &&
+                              display_opcode == 7'h12 && display_index == 8'h09)
+                             ? 16'h0008 : 16'd0;
 
         if (reset_q) begin
             counter        <= 32'd0;

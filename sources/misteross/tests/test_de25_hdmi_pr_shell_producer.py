@@ -3862,6 +3862,27 @@ int main(int argc, char** argv) {
                 self.assertEqual(res.returncode, 0, msg=f'seed={seed}: {res.stdout}{res.stderr}')
                 self.assertIn('PASS pr_guard_reset accepted=100 win_writes=100', res.stdout)
 
+    def test_session_display_wrappers_report_quiesced_menu_state(self):
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        expectations = (
+            ('persona_sg1000_wrapper.v', 'menu_response_data'),
+            ('persona_coleco_wrapper.v', 'display_response_data'),
+            ('persona_riscv_wrapper.v', 'menu_response_data'),
+            ('persona_apple2_wrapper.v', 'display_response_data'),
+        )
+        for filename, port_name in expectations:
+            with self.subTest(wrapper=filename):
+                text = (shell_dir / filename).read_text(encoding='utf-8')
+                self.assertNotIn(f'.{port_name}(16\'d0)', text)
+                self.assertIn('reg [15:0] display_rsp_data;', text)
+                self.assertIn(f'.{port_name}(display_rsp_data)', text)
+                self.assertRegex(
+                    text,
+                    r'display_rsp_data\s*<=\s*\(!reset_q\s*&&\s*display_request\s*&&\s*'
+                    r'display_opcode\s*==\s*7\'h12\s*&&\s*display_index\s*==\s*8\'h09\)\s*'
+                    r'\?\s*16\'h0008\s*:\s*16\'d0;',
+                )
+
 
 if __name__ == '__main__':
     unittest.main()
