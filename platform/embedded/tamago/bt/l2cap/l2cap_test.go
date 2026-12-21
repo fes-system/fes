@@ -30,8 +30,8 @@ func (p *l2capMockPipe) SetIntervalOverride(d time.Duration) {
 	p.lastInterval = d
 	p.intervals = append(p.intervals, d)
 }
-func (p *l2capMockPipe) Close() error                      { return nil }
-func (p *l2capMockPipe) WriteDone() (bool, error)          { return !p.writeStalled, nil }
+func (p *l2capMockPipe) Close() error             { return nil }
+func (p *l2capMockPipe) WriteDone() (bool, error) { return !p.writeStalled, nil }
 func (p *l2capMockPipe) Write(data []byte) error {
 	if !p.noOutLog {
 		p.outLog = append(p.outLog, append([]byte(nil), data...))
@@ -2392,10 +2392,10 @@ func TestExtendedInquiryEIRNameConfigMTURetryAndServiceDataOnly(t *testing.T) {
 	eir[1] = byte(15 + 2 + len(nameBytes))
 	eir[2] = 1
 	copy(eir[3:9], peer[:])
-	eir[9] = 1                               // psrm R1
+	eir[9] = 1                                   // psrm R1
 	eir[11], eir[12], eir[13] = 0x08, 0x25, 0x00 // CoD Gamepad
-	eir[17] = byte(1 + len(nameBytes))       // AD length
-	eir[18] = 0x09                           // Complete Local Name
+	eir[17] = byte(1 + len(nameBytes))           // AD length
+	eir[18] = 0x09                               // Complete Local Name
 	copy(eir[19:], nameBytes)
 	bus.evPipe.inQueue = append(bus.evPipe.inQueue, eir)
 	if err := mgr.Service(); err != nil {
@@ -2531,5 +2531,243 @@ func TestManagerSyncTransportPolling(t *testing.T) {
 	mgr.handleEvent(evDisc)
 	if bus.aclInPipe.lastInterval == 0 || bus.evPipe.lastInterval == 0 {
 		t.Fatalf("expected both pipes throttled after disconnect, got acl=%v ev=%v", bus.aclInPipe.lastInterval, bus.evPipe.lastInterval)
+	}
+}
+
+func TestManagerEchoRequestRepliesWithEchoResponse(t *testing.T) {
+	bus := newL2CAPMockBus()
+	now := time.Unix(2000, 0)
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(tr, NewBondStore(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := mgr.allocConn(0x0046, BDAddr{0x11, 0x22, 0x33, 0x44, 0x55, 0x66})
+	if conn == nil {
+		t.Fatal("allocConn failed")
+	}
+	bus.aclOutPipe.outLog = nil
+	echoPayload := []byte{0xde, 0xad, 0xbe, 0xef}
+	req := make([]byte, 4+len(echoPayload))
+	req[0] = sigEchoReq
+	req[1] = 0x07 // identifier
+	binary.LittleEndian.PutUint16(req[2:4], uint16(len(echoPayload)))
+	copy(req[4:], echoPayload)
+	mgr.handleACL(0x0046, hci.ACLBoundaryFirstAutoFlush, makeACLPacket(0x0046, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, req)[4:])
+	var sawEchoRsp bool
+	for _, pkt := range bus.aclOutPipe.outLog {
+		// ACL hdr (4) + L2CAP hdr (4) + sig hdr (4) + echoPayload (4)
+		if len(pkt) == 12+len(echoPayload) && pkt[8] == sigEchoRsp && pkt[9] == 0x07 && bytes.Equal(pkt[12:], echoPayload) {
+			sawEchoRsp = true
+		}
+	}
+	if !sawEchoRsp {
+		t.Fatalf("expected sigEchoRsp id=0x07 payload=%x, got outLog=%x", echoPayload, bus.aclOutPipe.outLog)
+	}
+}
+
+func TestIncomingBondedAuthCommandDisallowedRetriesAndSucceeds(t *testing.T) {
+	bus := newL2CAPMockBus()
+	bus.manualAuth = true
+	now := time.Unix(2100, 0)
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	bonds := NewBondStore()
+	peer := BDAddr{0x7a, 0xa4, 0x7a, 0x77, 0x31, 0x48}
+	if err := bonds.Upsert(BondRecord{Addr: peer, Name: "Pro Controller", Kind: controllers.KindSwitchPro, LinkKey: [16]byte{1, 2, 3}}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(tr, bonds, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened []uint16
+	mgr.OnChannelOpen = func(_ uint16, _ BDAddr, _ string, _ controllers.Kind, psm uint16) {
+		opened = append(opened, psm)
+	}
+
+	// 1. Incoming bonded connection triggers AuthenticationRequested.
+	conn1 := append([]byte{hci.EventConnectionComplete, 11, 0, 0x51, 0x00}, peer[:]...)
+	conn1 = append(conn1, 0x01, 0x00)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, conn1)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeAuthenticationRequested]; len(got) < 2 || binary.LittleEndian.Uint16(got[:2]) != 0x0051 {
+		t.Fatalf("expected initial AuthenticationRequested(0x0051), got %x", got)
+	}
+	// Peer sends incoming HID Control ConnReq while auth is in flight.
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0051, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConnReq, 1, 4, 0, 0x11, 0x00, 0x61, 0x00}),
+	)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Transient 0x0c (Command Disallowed) retries instead of disconnecting.
+	delete(bus.lastParams, hci.OpcodeDisconnect)
+	delete(bus.lastParams, hci.OpcodeAuthenticationRequested)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, []byte{hci.EventAuthenticationComplete, 3, 0x0c, 0x51, 0x00})
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if disc, ok := bus.lastParams[hci.OpcodeDisconnect]; ok {
+		t.Fatalf("unexpected Disconnect on transient 0x0c: %x", disc)
+	}
+	c := mgr.findConnByHandle(0x0051)
+	if c == nil || !c.active || !c.securityInProgress() {
+		t.Fatalf("expected active conn with securityInProgress after 0x0c, got %+v", c)
+	}
+
+	// Advance clock by nameRetryBackoff -> AuthenticationRequested is re-issued.
+	now = now.Add(nameRetryBackoff)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeAuthenticationRequested]; len(got) < 2 || binary.LittleEndian.Uint16(got[:2]) != 0x0051 {
+		t.Fatalf("expected retried AuthenticationRequested(0x0051) after backoff, got %x", got)
+	}
+
+	// Success + EncryptionChange opens parked PSMHIDControl after config.
+	bus.aclOutPipe.outLog = nil
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue,
+		[]byte{hci.EventAuthenticationComplete, 3, 0x00, 0x51, 0x00},
+		[]byte{hci.EventEncryptionChange, 4, 0x00, 0x51, 0x00, 0x01},
+	)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0051, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigReq, 2, 4, 0, 0x40, 0x00, 0x00, 0x00}),
+		makeACLPacket(0x0051, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigRsp, 1, 6, 0, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}),
+	)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || opened[0] != PSMHIDControl {
+		t.Fatalf("expected PSMHIDControl opened after 0x0c retry success, got %v", opened)
+	}
+
+	// 3. Repeated 0x0c past maxSecRetries MUST fail closed with Disconnect(0x05).
+	conn2 := append([]byte{hci.EventConnectionComplete, 11, 0, 0x52, 0x00}, peer[:]...)
+	conn2 = append(conn2, 0x01, 0x00)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, conn2)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	delete(bus.lastParams, hci.OpcodeDisconnect)
+	for attempt := uint8(0); attempt < maxSecRetries; attempt++ {
+		bus.evPipe.inQueue = append(bus.evPipe.inQueue, []byte{hci.EventAuthenticationComplete, 3, 0x0c, 0x52, 0x00})
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+		if disc, ok := bus.lastParams[hci.OpcodeDisconnect]; ok {
+			t.Fatalf("unexpected Disconnect on retry %d/%d: %x", attempt+1, maxSecRetries, disc)
+		}
+		now = now.Add(nameRetryBackoff)
+		if err := mgr.Service(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Fourth 0x0c exceeds maxSecRetries -> must disconnect with 0x05.
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, []byte{hci.EventAuthenticationComplete, 3, 0x0c, 0x52, 0x00})
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if disc := bus.lastParams[hci.OpcodeDisconnect]; len(disc) < 3 || binary.LittleEndian.Uint16(disc[:2]) != 0x0052 || disc[2] != 0x05 {
+		t.Fatalf("expected Disconnect(0x0052, 0x05) after exhausting 0x0c retries, got %x", disc)
+	}
+}
+
+func TestIncomingBondedPeerEncryptionChangeSecuresLink(t *testing.T) {
+	bus := newL2CAPMockBus()
+	bus.manualAuth = true
+	now := time.Unix(2200, 0)
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	bonds := NewBondStore()
+	peer := BDAddr{0x7a, 0xa4, 0x7a, 0x77, 0x31, 0x48}
+	if err := bonds.Upsert(BondRecord{Addr: peer, Name: "Pro Controller", Kind: controllers.KindSwitchPro, LinkKey: [16]byte{4, 5, 6}}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(tr, bonds, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened []uint16
+	mgr.OnChannelOpen = func(_ uint16, _ BDAddr, _ string, _ controllers.Kind, psm uint16) {
+		opened = append(opened, psm)
+	}
+
+	connEv := append([]byte{hci.EventConnectionComplete, 11, 0, 0x53, 0x00}, peer[:]...)
+	connEv = append(connEv, 0x01, 0x00)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, connEv)
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0053, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConnReq, 1, 4, 0, 0x11, 0x00, 0x62, 0x00}),
+	)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Peer enables encryption directly without a host-initiated EventAuthenticationComplete.
+	bus.aclOutPipe.outLog = nil
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, []byte{hci.EventEncryptionChange, 4, 0x00, 0x53, 0x00, 0x01})
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	c := mgr.findConnByHandle(0x0053)
+	if c == nil || !c.secured() {
+		t.Fatalf("expected conn.secured()==true after EncryptionChange(1), got %+v", c)
+	}
+	var sawConnSuccess bool
+	for _, pkt := range bus.aclOutPipe.outLog {
+		if len(pkt) >= 20 && pkt[8] == sigConnRsp && binary.LittleEndian.Uint16(pkt[16:18]) == 0x0000 {
+			sawConnSuccess = true
+		}
+	}
+	if !sawConnSuccess {
+		t.Fatalf("expected sigConnRsp(Success) after EncryptionChange(1), got out=%x", bus.aclOutPipe.outLog)
+	}
+
+	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue,
+		makeACLPacket(0x0053, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigReq, 2, 4, 0, 0x40, 0x00, 0x00, 0x00}),
+		makeACLPacket(0x0053, hci.ACLBoundaryFirstAutoFlush, CIDSignaling, []byte{sigConfigRsp, 1, 6, 0, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}),
+	)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || opened[0] != PSMHIDControl {
+		t.Fatalf("expected PSMHIDControl opened after peer EncryptionChange(1), got %v", opened)
+	}
+	// Stale 0x0c arriving after EncryptionChange(1) already secured the link must be ignored.
+	delete(bus.lastParams, hci.OpcodeDisconnect)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, []byte{hci.EventAuthenticationComplete, 3, 0x0c, 0x53, 0x00})
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if disc, ok := bus.lastParams[hci.OpcodeDisconnect]; ok {
+		t.Fatalf("unexpected Disconnect on stale 0x0c after link secured: %x", disc)
+	}
+	if !c.secured() {
+		t.Fatalf("expected conn to stay secured after stale 0x0c, got %+v", c)
 	}
 }
