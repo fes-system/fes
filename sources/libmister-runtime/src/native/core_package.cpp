@@ -37,6 +37,7 @@ namespace {
 
 constexpr std::uint64_t kMaximumManifestSize = 65536;
 constexpr std::uint64_t kMaximumPayloadSize = 32u * 1024u * 1024u;
+constexpr std::uint64_t kMaximumLinkedROMSource = 256u * 1024u;
 // corepackage.MaxSourceNotice: the bound is on the notice as the protocol echoes
 // it (JSON-escaped), so a response carrying two descriptors (the running
 // package and an inspected one) with admitted notices fits 64 KiB.
@@ -467,7 +468,8 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			if (!error.ok()) return error;
 			if (!ValidIdentifier(candidate.rom.id) ||
 				(candidate.rom.role != "firmware" && candidate.rom.role != "cartridge") ||
-				source_size < 1024 || source_size > 262144 || source_size % 1024 != 0 ||
+				source_size < 1024 || source_size > generated::FesFirmwareUploadMaxBytes ||
+				source_size % 1024 != 0 ||
 				candidate.rom.file != "rom-map.json" || size < 1 ||
 				size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
 				!ValidHex(candidate.rom.sha256, 64, true)) return Invalid("invalid ROM map metadata");
@@ -494,14 +496,14 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 				if (!ValidIdentifier(source.id) ||
 					source.role != (first ? "firmware" : "cartridge") ||
 					(!first && source.id == candidate.roms.front().id) ||
-					size < 1024 || size > 262144 || size % 1024 != 0 || offset != total)
+					size < 1024 || size > static_cast<std::int64_t>(kMaximumLinkedROMSource) || size % 1024 != 0 || offset != total)
 					return Invalid("invalid ordered ROM source metadata");
 				source.source_size = static_cast<std::uint64_t>(size);
 				source.source_offset = static_cast<std::uint64_t>(offset);
 				candidate.roms.push_back(std::move(source));
 				total += size;
 			}
-			if (total > 262144) return Invalid("combined ROM source exceeds 256 KiB");
+			if (total > static_cast<std::int64_t>(kMaximumLinkedROMSource)) return Invalid("combined ROM source exceeds 256 KiB");
 			const toml::table* rom_map = nullptr;
 			error = TableField(root, "rom_map", &rom_map);
 			if (error.ok()) error = CheckKeys(*rom_map, {"file", "size", "sha256"});
@@ -632,6 +634,17 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			error = ParseSource(root, &candidate.source);
 			if (!error.ok()) return error;
 			candidate.has_source = true;
+		}
+		// A linked ROM fills memory blocks, at most 256 KiB of source; a DE25
+		// firmware image the runtime uploads fills none, up to the endpoint's
+		// FesFirmwareUploadMaxBytes.
+		if (format == 3 && candidate.rom.source_size > kMaximumLinkedROMSource) {
+			bool upload = false;
+			for (const auto& interface : candidate.interfaces)
+				upload |= interface.id == kFirmwareUploadInterfaceID && interface.required &&
+					interface.major == 1 && interface.minor == 0;
+			if (candidate.target.platform != "de25_nano" || !upload)
+				return Invalid("ROM source over 256 KiB requires a DE25 firmware upload");
 		}
 		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
 			candidate.target.programming_profile != "de25-linux-static-computer-v1"))

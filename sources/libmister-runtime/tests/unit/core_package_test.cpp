@@ -1549,13 +1549,20 @@ void TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage()
   package.Add("manifest.toml",manifest);package.Add("core.rbf",payload);package.Add("rom-map.json",map);
   return OpenCorePackage(package.path,"",opened);
  };
- for(const int bytes:{1024,16384,32768,196608,262144}) {
+ // An uploaded image may pass the 256 KiB a linked ROM may not, up to the
+ // endpoint's FesFirmwareUploadMaxBytes and no further.
+ for(const int bytes:{1024,16384,32768,196608,262144,655360,1048576}) {
   const std::string name="valid-nano-upload-"+std::to_string(bytes);
   OpenedCorePackage opened;
   assert(open(ReadFile(root+"manifests/"+name+".toml"),ReadFile(root+"maps/"+name+".json"),&opened).ok());
   assert(opened.descriptor.format==3&&opened.descriptor.rom.role=="firmware"&&
    opened.descriptor.rom.source_size==static_cast<std::uint64_t>(bytes));
   assert(RecheckCorePackage(opened).ok()&&CheckFirmwareUploadMap(opened).ok());
+ }
+ {
+  OpenedCorePackage opened;
+  assert(!open(ReadFile(root+"manifests/invalid-nano-upload-over-bound.toml"),
+   ReadFile(root+"maps/invalid-nano-upload-over-bound.json"),&opened).ok());
  }
  for(const char* name:{"invalid-map-nano-upload-encoding","invalid-map-nano-upload-size",
    "invalid-map-nano-upload-address","invalid-map-nano-upload-device","valid-nano-4096","valid-basic"}) {

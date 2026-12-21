@@ -13,7 +13,7 @@ import (
 
 // MaxROMInputSize bounds the package, source ROM, one optional single-socket
 // expansion or up to MaxSlotCards slot cards, one initial ST disk, and framing.
-const MaxROMInputSize = MaxArchiveSize + MaxSlotCards*expansion.MaxArchiveBytes + (256 << 10) + 16384 + AtariStGeometryMaxBytes + 512
+const MaxROMInputSize = MaxArchiveSize + MaxSlotCards*expansion.MaxArchiveBytes + MaxUploadedFirmwareSize + 16384 + AtariStGeometryMaxBytes + 512
 
 // ROMInput transports source bytes only. The target derives all programmed bytes
 // using the map sealed inside Package; callers cannot supply a map or bitstream.
@@ -45,7 +45,7 @@ type ROMLinkIdentity struct {
 func (r ROMLinkIdentity) ValidFor(d Descriptor) bool {
 	return d.Format == 3 && d.ROM != nil && identifier(r.ROMID, "rom.id") == nil && r.ROMID == d.ROM.ID && (r.Role == "" || r.Role == d.ROM.Role) && r.MapSHA256 == d.ROM.SHA256 &&
 		hex64RE.MatchString(r.MapSHA256) && hex64RE.MatchString(r.SourceSHA256) && hex64RE.MatchString(r.ProgrammedSHA256) &&
-		r.SourceSize == d.ROM.SourceSize && r.SourceSize >= 1024 && r.SourceSize <= 256<<10 && r.SourceSize%1024 == 0 &&
+		r.SourceSize == d.ROM.SourceSize && r.SourceSize >= 1024 && r.SourceSize <= maxROMSource(d) && r.SourceSize%1024 == 0 &&
 		r.ProgrammedSize > 0 && r.ProgrammedSize <= MaxPayloadSize &&
 		(!nanoROM(d) || r.Role == "firmware" && r.ProgrammedSHA256 == d.Payload.SHA256 && r.ProgrammedSize == d.Payload.Size)
 }

@@ -58,7 +58,7 @@ func ValidateDescriptor(d Descriptor) error {
 		if r.Role != "firmware" && r.Role != "cartridge" {
 			return errors.New("invalid ROM role")
 		}
-		if r.SourceSize < 1024 || r.SourceSize > 262144 || r.SourceSize%1024 != 0 || r.File != "rom-map.json" || r.Size < 1 || r.Size > MaxROMMapSize || !hex64RE.MatchString(r.SHA256) {
+		if r.SourceSize < 1024 || r.SourceSize > maxROMSource(d) || r.SourceSize%1024 != 0 || r.File != "rom-map.json" || r.Size < 1 || r.Size > MaxROMMapSize || !hex64RE.MatchString(r.SHA256) {
 			return errors.New("invalid ROM metadata")
 		}
 	}

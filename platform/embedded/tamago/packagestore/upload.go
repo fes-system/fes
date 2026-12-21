@@ -191,7 +191,8 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 	if err != nil {
 		return UploadedSelection{}, err
 	}
-	romBytes, err := tr.read("rom.bin", 256<<10)
+	// Bounded by the largest source; the receipt then binds it to the package's own.
+	romBytes, err := tr.read("rom.bin", corepackage.MaxUploadedFirmwareSize)
 	if err != nil {
 		return UploadedSelection{}, err
 	}

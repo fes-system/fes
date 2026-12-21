@@ -153,7 +153,8 @@ func readPreparedROMInput(ctx context.Context, data []byte) (preparedROMInput, e
 	if err != nil {
 		return preparedROMInput{}, err
 	}
-	rom, err := reader.read("rom.bin", 256<<10)
+	// Bounded by the largest source; ValidFor then binds it to the package's own.
+	rom, err := reader.read("rom.bin", MaxUploadedFirmwareSize)
 	if err != nil {
 		return preparedROMInput{}, err
 	}

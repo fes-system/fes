@@ -98,9 +98,14 @@ def generated_files():
     def upload_map(size,**change):
         return encode_map(dict(dict(format=1,device='A5EB013BB23BE4SCS',encoding='gp-firmware-upload-v1',
                                     base_sha256=v2.PAYLOAD_SHA256,source_size=size),**change))
-    for size in (1024,16384,32768,49152,65536,196608,262144):
+    # An uploaded image takes no memory block, so it may pass the 256 KiB a
+    # linked ROM may not, up to the endpoint's FesFirmwareUploadMaxBytes.
+    for size in (1024,16384,32768,49152,65536,196608,262144,655360,1048576):
         data=upload_map(size)
         add(f'valid-nano-upload-{size}',nano_manifest(data,size).replace(held,upload),data)
+    data=upload_map(1049600)
+    add('invalid-nano-upload-over-bound',nano_manifest(data,1049600).replace(held,upload),data,
+        'firmware upload over FesFirmwareUploadMaxBytes')
     data=upload_map(16384);man=nano_manifest(data,16384).replace(held,upload)
     for name,raw in [('encoding',upload_map(4096,encoding='cpu-csr-v1')),
             ('size',upload_map(32768)),('address',upload_map(16384,cpu_base=0)),
