@@ -25,6 +25,31 @@ spec = importlib.util.spec_from_file_location('fesos_2b', ROOT / 'scripts/powerb
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 
+
+def ocr_frame(path):
+    """Read the DOS screen at its original and half capture resolution."""
+    texts = []
+    for psm in ('6', '11'):
+        ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', psm], capture_output=True, timeout=30)
+        texts.append(ocr.stdout.decode(errors='replace'))
+    # Keep ordinary OCR for prompts and errors; a restricted alphabet can
+    # distinguish short hexadecimal markers in the DOS font.
+    ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', '6', '-c',
+                          'tessedit_char_whitelist=0123456789abcdefp'],
+                         capture_output=True, timeout=30)
+    texts.append(ocr.stdout.decode(errors='replace'))
+    # The physical capture can make individual characters too large for
+    # Tesseract. Keep the scaled image alongside the evidence frame.
+    half = path.with_name(path.stem + '-half.png')
+    scaled = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', str(path),
+                             '-vf', 'scale=iw/2:ih/2:flags=area', str(half)],
+                            capture_output=True, timeout=30)
+    if scaled.returncode == 0 and half.is_file():
+        ocr = subprocess.run(['tesseract', str(half), 'stdout', '--psm', '6'], capture_output=True, timeout=30)
+        texts.append(ocr.stdout.decode(errors='replace'))
+    return '\n'.join(texts)
+
+
 def screen_contains_marker(text, marker):
     """Allow two OCR edits on one line; disk readback checks the exact bytes."""
     expected = re.sub(r'[^a-z0-9]', '', marker.lower())
@@ -187,18 +212,7 @@ class Pc286Runner(base.Runner):
                     raise RuntimeError(f'guest frame has no published source sequence: {meta}')
                 (self.D / 'kit' / (name + '-metadata.json')).write_text(json.dumps(meta, indent=2) + '\n')
                 path.write_bytes(raw)
-            texts = []
-            for psm in ('6', '11'):
-                ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', psm], capture_output=True, timeout=30)
-                texts.append(ocr.stdout.decode(errors='replace'))
-            # The DOS font can be misread several times within a short hex
-            # marker. A restricted alphabet improves that reading without
-            # replacing the normal OCR used for the DOS prompt and errors.
-            ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', '6', '-c',
-                                  'tessedit_char_whitelist=0123456789abcdefp'],
-                                 capture_output=True, timeout=30)
-            texts.append(ocr.stdout.decode(errors='replace'))
-            text = '\n'.join(texts)
+            text = ocr_frame(path)
             (self.D / 'kit' / (name + '.txt')).write_text(text)
             return text
 

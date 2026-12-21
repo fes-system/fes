@@ -19,10 +19,30 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
         self.assertTrue(MODULE.screen_contains_marker(r'C:\>echo pe28bae0ee826>FES286.TXT', marker))
         self.assertTrue(MODULE.screen_contains_marker('pe2865d234?fc', 'pc2865d2347fc'))
         self.assertTrue(MODULE.screen_contains_marker('ecape2868b1f2a2adfee286', 'pc2868b1f2a2a'))
+        self.assertTrue(MODULE.screen_contains_marker('pe286d9b2f838', 'pc286d9b2f838'))
         self.assertFalse(MODULE.screen_contains_marker(r'C:\> another unrelated value', marker))
         self.assertFalse(MODULE.screen_contains_marker('pc286xxxee826', marker))
         self.assertFalse(MODULE.screen_contains_marker('pc286ae\n0ee826', marker))
         self.assertFalse(MODULE.screen_contains_marker('short', 'short'))
+
+    def test_half_size_ocr_can_recognize_a_marker_missed_at_capture_size(self):
+        with tempfile.TemporaryDirectory() as td:
+            frame = Path(td) / 'screen.png'
+            frame.write_bytes(b'capture')
+            calls = []
+
+            def run(command, **_kwargs):
+                calls.append(command)
+                if command[0] == 'ffmpeg':
+                    Path(command[-1]).write_bytes(b'scaled')
+                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+                text = b'pe286d9b2f838' if command[1].endswith('-half.png') else b'unreadable'
+                return SimpleNamespace(returncode=0, stdout=text, stderr=b'')
+
+            with patch.object(MODULE.subprocess, 'run', run):
+                text = MODULE.ocr_frame(frame)
+            self.assertTrue(MODULE.screen_contains_marker(text, 'pc286d9b2f838'))
+            self.assertEqual(sum(call[0] == 'ffmpeg' for call in calls), 1)
 
     def test_guest_startup_error_is_distinct_from_a_command_prompt(self):
         self.assertTrue(MODULE.guest_startup_error('Bad or missing Command Interpreter'))
@@ -194,6 +214,9 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             runner.http_req = http
 
             def run(command, **_kwargs):
+                if command[0] == 'ffmpeg':
+                    Path(command[-1]).write_bytes(b'scaled')
+                    return SimpleNamespace(returncode=0, stderr=b'', stdout=b'')
                 if command[0] == 'tesseract':
                     if state['pending'] == 2:
                         raise AssertionError('stale generation was sent to OCR')
