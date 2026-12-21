@@ -344,18 +344,37 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
   gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
-  `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
-  `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
-  zoom, depth (send-to-back), and titlebar drag:
+  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
+  second column on shorter displays; top menu bar (`Workbench`, `Window`,
+  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
+  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
+  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
     over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
-  - **File Manager:** async directory browser with navigation, `Shell Here`,
-    `New Dir`, `Copy`, `Delete`, and `Unzip` (inline prompt bar).
+  - **File Manager:** async directory browser with navigation, name/size sort,
+    `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
+    `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
+    `Copy`, confirmation-gated `Del`, and `Unzip`.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
-    files into read-only hex mode, supports keyboard editing and `Ctrl-S` save.
-  - **System & Diagnostics:** tabbed view (`System`, `Storage`, `Network`,
-    `Hardware`, `Boot/SSH`) with `Refresh`, `Sync`, and `Screenshot`.
-  - **Disk Check (`fsck`):** read-only FAT32/ext4 checks and optional FAT32 repair.
+    files as read-only hex, gates editing/saving on successful load, and
+    serializes saves with `EditRev` tracking.
+  - **PNG Image Viewer:** opens `.png` files up to 2 MiB (pre-checked via
+    `png.DecodeConfig` with a 2048×2048 cap), uploads textures via
+    `syncDesktopTextures` under `wb-img:<winID>` with automatic eviction on
+    window/desktop close, and supports `Fit`, `1:1`, `Reload`, and `Open Hex`.
+  - **Prefs & Control Panel:** tabbed management for Network (`net`), SSH
+    (`ssh`, with live `ssh <user>@<ip>` hint), Boot (`boot` / reboot /
+    poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
+    gating destructive actions behind confirmation-only requesters.
+  - **Packages & Cores:** parses `packages list` alongside `core status`, with
+    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+  - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
+    substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
+    `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
+    (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks and confirmation-gated
+    FAT32 repair (`fsck -y fat`).
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
