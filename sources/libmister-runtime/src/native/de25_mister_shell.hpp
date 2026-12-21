@@ -57,6 +57,9 @@ public:
 	// FIFO was full, so the loss is after the bytes the FIFO kept. An image
 	// older than 1.2 has no UART register and yields none.
 	Error ReadUart(std::size_t max_bytes, std::string* bytes, bool* overflow);
+	// The board SDRAM chips the image gives the core: 2 when STATUS says so
+	// (1.7, SDRAM_TWO_CHIPS), else 1.
+	Error SdramChips(unsigned* chips);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);

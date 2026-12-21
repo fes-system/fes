@@ -176,6 +176,13 @@ burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
 Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
 10 to 15 s.
 
+A shell image of 1.7 or later built for a port whose SDRAM table asks for
+both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives
+P and the sprites 128 MiB instead of one chip's 64 MiB, and, with the core
+held in reset for the load, sends Main's `UIO_SET_MEMSZ` (0x31) word for a
+128 MB module, 0x8003. On an older image or a one-chip build it sends none and
+refuses a set whose sprites end past 64 MiB.
+
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
 `corepackage.validateSource`'s rules and echoed whole in the descriptor, which the

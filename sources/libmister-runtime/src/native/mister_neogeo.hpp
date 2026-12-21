@@ -23,14 +23,17 @@ constexpr std::size_t kMisterNeoGeoHeaderBytes = 32;
 constexpr std::uint32_t kMisterNeoGeoMvs = 1u << 0;
 constexpr std::uint32_t kMisterNeoGeoSystemBytes = 128u << 10, kMisterNeoGeoLoBytes = 64u << 10,
 	kMisterNeoGeoSfixBytes = 128u << 10;
-// The shell drives one SDRAM chip: sprites must end inside its 64 MiB.
-constexpr std::uint32_t kMisterNeoGeoSdramBytes = 64u << 20;
+// Each of the board's SDRAM chips holds 64 MiB. A shell built with one chip
+// gives the core 64 MiB, one built with both (fes.mister-shell 1.7,
+// SDRAM_CHIPS 2) 128 MiB: P and the sprites must end inside it.
+constexpr std::uint32_t kMisterNeoGeoSdramChipBytes = 64u << 20;
 // The Neo Geo port behind the DE25 MiSTer shell. A launch bound to a library
 // game streams its container past the stream's 32 MiB: P and sprites fill
-// the 64 MiB SDRAM and the ADPCM ROMs come on top, so 128 MiB holds every
-// set the plan can place. The binding carries no save: the core has none.
+// up to the 128 MiB of two SDRAM chips and the ADPCM ROMs (at most 32 MiB)
+// come on top, so 160 MiB holds every set the plan can place. The binding
+// carries no save: the core has none.
 constexpr const char* kMisterNeoGeoCoreId = "mister.neogeo";
-constexpr std::uint32_t kMisterNeoGeoMaximumBytes = 128u << 20;
+constexpr std::uint32_t kMisterNeoGeoMaximumBytes = 160u << 20;
 
 class Clock;
 // Reads a bound container whole from the agent's staged file. The 32 MiB
@@ -66,7 +69,10 @@ struct MisterNeoGeoLoad {
 	std::uint32_t config = 0;
 	std::vector<MisterNeoGeoSection> sections;
 };
-Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoLoad* load);
+// sdram_bytes is the SDRAM the image gives the core: kMisterNeoGeoSdramChipBytes
+// times its chips.
+Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, std::uint32_t sdram_bytes,
+	MisterNeoGeoLoad* load);
 
 // The words for bytes [at, at + count) of a section, count a multiple of 128
 // (or the section's end), converted as its kind says.
