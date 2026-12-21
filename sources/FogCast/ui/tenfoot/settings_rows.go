@@ -431,7 +431,7 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 		{ID: "release-kit", Label: "Release kit", Value: release},
 	}
 	if a.localShell != nil {
-		rows = append(rows, SettingsRow{ID: "local-shell", Label: "System shell", Value: "A open"})
+		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: "A open"})
 	}
 	return rows
 }

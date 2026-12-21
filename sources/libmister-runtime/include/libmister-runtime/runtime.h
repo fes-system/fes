@@ -789,6 +789,23 @@ public:
   (void)frames;
   return {ErrorCode::unsupported_interface, "menu audio unavailable", "menu"};
  }
+ enum class AudioCaptureFifoRead {
+  unavailable,
+  busy,
+  ok,
+ };
+ // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
+ // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
+ // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
+ // were currently queued), `busy` when the shell mutex is temporarily contended
+ // (callers preserve attachment and buffered samples and retry), or
+ // `unavailable` when no capture FIFO is available.
+ virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) {
+  (void)stereo_out; (void)max_frames; (void)clear_first;
+  if (frames_read) *frames_read = 0;
+  return AudioCaptureFifoRead::unavailable;
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.

@@ -217,6 +217,7 @@ func TestWiredControllersZeroAllocs(t *testing.T) {
 		ParseDualSenseUSB(ds[:], &st)
 		ParseDualShock4USB(ds4[:], &st)
 		BuildXInputLED(out[:], 0)
+		BuildXInputLEDOff(out[:])
 		BuildXInputRumble(out[:], 10, 20)
 		BuildXboxGIPPowerOn(out[:], 1)
 		BuildXboxGIPSInit(out[:], 1)
@@ -226,14 +227,39 @@ func TestWiredControllersZeroAllocs(t *testing.T) {
 		BuildXboxGIPRumble(out[:], 2, 10, 20)
 		BuildDualSenseUSBOutput(out[:], 0, 10, 20)
 		BuildDualSenseUSBRumble(out[:], 10, 20)
+		BuildDualSenseUSBLEDOff(out[:], 10, 20)
 		BuildDualShock4USBOutput(out[:], 0, 10, 20)
 		BuildDualShock4USBRumble(out[:], 10, 20)
+		BuildDualShock4USBLEDOff(out[:], 10, 20)
 		BuildDualSenseBTRumble(out[:], 1, 10, 20)
 		BuildDualShock4BTRumble(out[:], 10, 20)
 		BuildSwitchProUSBHandshake(out[:])
 		BuildSwitchProUSBEnableHID(out[:])
+		BuildSwitchProClearPlayerLEDs(out[:], 1)
 	})
 	if allocs > 0 {
 		t.Fatalf("wired controller parse/build allocated %.2f allocs/run, want 0", allocs)
+	}
+}
+
+func TestWiredControllerLEDOffBuilders(t *testing.T) {
+	var out [DualSenseBTOutputLen]byte
+
+	if n := BuildXInputLEDOff(out[:]); n != XInputLEDOutputLen || out[0] != 0x01 || out[1] != 0x03 || out[2] != 0x00 {
+		t.Fatalf("BuildXInputLEDOff = n=%d %x, want 3 [01 03 00]", n, out[:3])
+	}
+	if n := BuildDualSenseUSBLEDOff(out[:], 0x33, 0x44); n != DualSenseUSBOutputLen ||
+		out[0] != 0x02 || out[1] != 0x03 || out[2] != 0x14 || out[3] != 0x33 || out[4] != 0x44 ||
+		out[44] != 0 || out[45] != 0 || out[46] != 0 || out[47] != 0 {
+		t.Fatalf("BuildDualSenseUSBLEDOff = n=%d %x", n, out[:DualSenseUSBOutputLen])
+	}
+	if n := BuildDualShock4USBLEDOff(out[:], 0x55, 0x66); n != DualShock4USBOutputLen ||
+		out[0] != 0x05 || out[1] != 0x07 || out[4] != 0x55 || out[5] != 0x66 ||
+		out[6] != 0 || out[7] != 0 || out[8] != 0 {
+		t.Fatalf("BuildDualShock4USBLEDOff = n=%d %x", n, out[:DualShock4USBOutputLen])
+	}
+	if n := BuildSwitchProClearPlayerLEDs(out[:], 0x07); n != SwitchProOutputLen ||
+		out[0] != 0x01 || out[1] != 0x07 || out[10] != SwitchProSubcmdSetPlayerLD || out[11] != 0x00 {
+		t.Fatalf("BuildSwitchProClearPlayerLEDs = n=%d %x", n, out[:12])
 	}
 }

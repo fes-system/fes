@@ -1260,6 +1260,8 @@ void PersonaDriverTests()
 		std::uint32_t firmware_received = 0;
 		std::uint32_t firmware_upload_words = 0;
 		bool firmware_cmd_err = false;
+		std::uint16_t snapshot_flags = 0;
+		bool snapshot_resumed = false;
 
 		Error Read32(std::uint32_t addr, std::uint32_t* val) override
 		{
@@ -1317,6 +1319,17 @@ void PersonaDriverTests()
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesFirmwareUploadOpcodeCommit && firmware_bytes > 0) {
 				err = firmware_cmd_err;
 				if (err) rsp = FesComputerErrorInvalidState;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaSnapshotInfo) {
+				if (index == 0) rsp = snapshot_flags;
+				else rsp = 0;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaSnapshotControl) {
+				if (index == 0 && arg == FesComputerMediaSnapshotResume) {
+					snapshot_flags = static_cast<std::uint16_t>(snapshot_flags & ~FesComputerMediaSnapshotFrozenMask);
+					snapshot_resumed = true;
+				} else {
+					err = true;
+					rsp = FesComputerErrorInvalidState;
+				}
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDiskInfo) {
 				if (index == 0) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes & 0xffffu);
 				else if (index == 1) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes >> 16);
@@ -1990,15 +2003,20 @@ void PersonaDriverTests()
 			});
 		};
 
-		// fes.computer 1.0 (zx81, de25-native)
+		// fes.computer 1.0 (zx81, de25-native) with stale PR dirty+frozen wake-up bits
 		cops.expected_persona = cb.specs[1].bytes;
 		cops.loaded_hw_persona = cb.specs[1].hardware_id;
 		cphys_gp.abi_tag = FesComputerAbiTag;
 		cphys_gp.abi_minor = 0;
-		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr |
+			FesComputerCapabilityMediaZx81Tape | FesComputerCapabilityMediaZx81TapeWrite;
 		cphys_gp.build_lo = cb.specs[1].hardware_id;
+		cphys_gp.snapshot_flags = FesComputerMediaSnapshotDirtyMask | FesComputerMediaSnapshotFrozenMask;
+		cphys_gp.snapshot_resumed = false;
 		cphys_gp.ack = false;
 		assert(csession.SwitchPersona("zx81", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		assert(cphys_gp.snapshot_resumed);
+		assert((cphys_gp.snapshot_flags & FesComputerMediaSnapshotFrozenMask) == 0);
 		assert(csession.Status().window_open && cwin.IsOpen());
 		assert(has_iface(desc, kDe25HpsWindowInterfaceID, 1, 0, true));
 		assert(has_iface(desc, FesComputerInterfaceMemoryHpsDdrID, 1, 0, true));
