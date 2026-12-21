@@ -2,6 +2,7 @@ import ast
 import hashlib
 import io
 import json
+import os
 import struct
 import subprocess
 import tarfile
@@ -663,6 +664,12 @@ class Spec(unittest.TestCase):
             with self.assertRaises(ValueError):
                 conf.key_tap(bad)
 
+    def test_local_names_are_plain_file_names(self):
+        for name in ("../disc.cue", "a/b.cue", "", ".hidden"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"fes.x": {"steps": [{"name": "s", "cli": ["core-cd-install", f"local:{name}"]}]}}))
+        conf.load_spec(self.write({"fes.x": {"steps": [{"name": "s", "cli": ["core-cd-install", "local:disc-1.cue"]}]}}))
+
     def test_rejects_bad_steps(self):
         bad = [
             [{"name": "a", "keys": ["p"], "mouse": [1, 1, 0]}],
@@ -709,6 +716,7 @@ class Spec(unittest.TestCase):
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "fes.cdi": [audio, "fes.media.atapi-cd"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -1089,6 +1097,25 @@ class Run(unittest.TestCase):
             report = self.run_steps(steps, FakeHost(), [])
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_cli_local_argument(self):
+        steps = [{"name": "disc", "cli": ["core-cd-install", "local:disc.cue"], "bind": {"disc": "media_id"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "disc.cue").write_text("FILE")
+            host = FakeHost()
+            host.replies = {"core-cd-install": {"media_id": "c" * 64}}
+            with mock.patch.dict(os.environ, {conf.LOCAL_MEDIA_ENV: tmp}):
+                report = self.run_steps(steps, host, [])
+            self.assertEqual(report["verdict"], "PASS", report)
+            self.assertIn(("core-cd-install", str(Path(tmp) / "disc.cue")), host.calls)
+            # Not supplied, or not there: the step fails and runs no command.
+            for root in ("", str(Path(tmp) / "none")):
+                with self.subTest(root=root), mock.patch.dict(os.environ, {conf.LOCAL_MEDIA_ENV: root}):
+                    host = FakeHost()
+                    report = self.run_steps(steps, host, [])
+                    self.assertFalse(report["checks"]["disc"]["ok"])
+                    self.assertIn("not supplied", report["checks"]["disc"]["detail"])
+                    self.assertEqual([c for c in host.calls if c[0] == "core-cd-install"], [])
 
     def test_zx80_tape_selection_is_idempotent(self):
         spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
