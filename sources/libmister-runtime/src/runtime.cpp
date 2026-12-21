@@ -838,7 +838,7 @@ public:
 			const auto& info = package->info();
 			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
 				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
-				Error{ErrorCode::unsupported_interface, "use the opt-in Dreamcast load with BIOS and GDI", "admission"};
+				Error{ErrorCode::unsupported_interface, "select Dreamcast firmware and optional disc", "admission"};
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3213,7 +3213,10 @@ Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
+	if (!files.image_path.empty()) {
+		if (!ValidAbsolutePath(files.image_path) || !files.bios_path.empty() || !files.gdi_path.empty() || !files.flash_path.empty())
+			return Invalid("staged Dreamcast media must be a single absolute path");
+	} else if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,

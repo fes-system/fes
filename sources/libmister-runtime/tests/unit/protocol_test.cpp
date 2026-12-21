@@ -976,6 +976,11 @@ void TestDreamcastWipProtocol()
 		{"/bios boot.bin", "/media/\"disc\".gdi", ""});
 	Request request;
 	assert(Parse(launch, &request).ok());
+	const auto staged = R"({"protocol":2,"operation":"load_dreamcast_core","package_path":"/pkg","package_id":")" +
+		id + R"(","image_path":"/games/disc.img")";
+	Request image;
+	assert(Parse(staged + "}", &image).ok() && image.dreamcast.image_path == "/games/disc.img");
+	assert(!Parse(staged + R"(,"bios_path":"/extra"})", &image).ok());
 	assert(request.operation == Operation::load_dreamcast_core && request.package_id == id);
 	assert(request.dreamcast.bios_path == "/bios boot.bin");
 	assert(request.dreamcast.gdi_path == "/media/\"disc\".gdi" && request.dreamcast.flash_path.empty());

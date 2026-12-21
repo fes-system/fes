@@ -5,6 +5,11 @@ Which packages exist, their ABI and their standing are
 and select one. For persistent Pong settings and best rally, see
 [core persistence](core-persistence.md).
 
+Dreamcast on DE25 uses a separately installed `fes.dreamcast` CPU HDMI
+package. See [GDI and firmware setup](../sources/FogCast/docs/core-package-library.md#dreamcast-gdi)
+for the Linux launcher and the [board project](../sources/misteross/boards/de25nano/dreamcast/README.md)
+for producer scope. Keep personal firmware, flash and media outside the package.
+
 The locked idle core is the in-tree misteross seal
 `sources/misteross/sealed/fes-splash.rbf`. It is installed twice: FAT
 `/idle.rbf`, which U-Boot programs at boot (`core=idle.rbf`), and rootfs

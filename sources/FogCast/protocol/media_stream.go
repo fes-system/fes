@@ -59,7 +59,7 @@ func MisterNeoGeoActive(p *CorePackageStatus) bool {
 // IsDirectMediaPlatform is a platform whose scanned games launch straight on
 // an installed core package, the host building the media with firmware.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == DreamcastPlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

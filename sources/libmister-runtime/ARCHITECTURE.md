@@ -1622,6 +1622,22 @@ This does not establish native factory or physical display acceptance.
 
 ## DE25 Dreamcast disc transport
 
+The agent sends a single `image_path` to `load_dreamcast_core` for library
+Play. This is exclusive with the separate local firmware and GDI paths.
+The CPU HDMI profile requires its HPS window. Before programming, the
+driver checks the file and keeps one read-only handle for sector service.
+
+The first 4096 bytes start with `FESGDI1` followed by NUL, a little-endian
+32-bit track count, then a zero word. Each track record contains four
+little-endian 32-bit words for first FAD, exclusive end FAD, control and
+sector byte size. The unused header bytes are zero. The 2 MiB BIOS,
+128 KiB initial flash and track bytes in record order follow. The host
+pads the result to 512 bytes. Zero tracks means an empty drive. Stop
+discards the running session and any in-memory writes.
+
+The HPS boot loader owns offsets 0x34 and 0x38. This path keeps CD-DA
+on the drive clock even when the shared status advertises a PCM FIFO.
+
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
 task file. The local launch option `--no-disc` leaves media unmounted while
 the WIP driver continues to service that task file. Generation-checked local
@@ -1634,7 +1650,7 @@ an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
 4 pauses it and CD PLAY mode 7 resumes it. Headless profiles advance at
 75 sectors per second on the drive clock, retaining fractional sectors.
 
-On native PCM profiles, the HPS reads the selected GDI audio track at
+On the standalone PCM path, the HPS reads the selected GDI audio track at
 its declared file offset. Each 2,352-byte sector supplies 588 signed
 little-endian stereo pairs. The service fills a 512-pair FIFO in bursts
 of at most eight writes per mailbox poll. Only pairs taken by AICA advance
