@@ -55,10 +55,11 @@ type CpuHdmiCaptureProvider interface {
 }
 
 // PersonaMedia owns a persona's storage while its HPS window is open.
-// Prepare runs with the new machine held; Stop runs after the old machine is
-// held and before its window is revoked.
+// Prepare runs with the new machine held; Save fences its writes while it is
+// running; Stop runs after it is held and the slot frozen, before revocation.
 type PersonaMedia interface {
 	Prepare(context.Context, corepackage.Descriptor, uint32, *BridgeGP, HPSWindowBackend) error
+	Save(context.Context, *BridgeGP) error
 	Stop(context.Context) error
 }
 
@@ -256,12 +257,24 @@ func (s *Session) SwitchPersonaWithMedia(ctx context.Context, personaIDOrCoreID 
 	// Step A: hold outgoing core reset and release any open HPS window while frozen.
 	s.hasDescriptor = false
 	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.activeMedia != nil {
+		if err := s.activeMedia.Save(ctx, s.gp); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+	}
 	if s.coreRunning && s.gp != nil {
 		if err := s.gp.HoldReset(ctx); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
 		s.coreRunning = false
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
+		if err := s.prControl.Freeze(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
 	}
 	if s.activeMedia != nil {
 		if err := s.activeMedia.Stop(ctx); err != nil {
@@ -271,10 +284,6 @@ func (s *Session) SwitchPersonaWithMedia(ctx context.Context, personaIDOrCoreID 
 		s.activeMedia = nil
 	}
 	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
-		if err := s.prControl.Freeze(ctx); err != nil {
-			s.poisoned = true
-			return s.statusLocked(), err
-		}
 		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
@@ -341,7 +350,9 @@ func (s *Session) SwitchPersonaWithMedia(ctx context.Context, personaIDOrCoreID 
 		if media != nil {
 			s.activeMedia = media
 			if err := media.Prepare(ctx, desc, caps, s.gp, s.hpsWindow); err != nil {
-				if media.Stop(ctx) == nil {
+				// The machine has not been released, but the window's Held bit
+				// reflects the PR slot, not the execution reset. Freeze first.
+				if s.prControl.Freeze(ctx) == nil && media.Stop(ctx) == nil {
 					s.activeMedia = nil
 				}
 				s.poisoned = true
@@ -426,12 +437,24 @@ func (s *Session) Shutdown(ctx context.Context) error {
 	}
 	s.hasDescriptor = false
 	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.activeMedia != nil {
+		if err := s.activeMedia.Save(ctx, s.gp); err != nil {
+			s.poisoned = true
+			return err
+		}
+	}
 	if s.coreRunning && s.gp != nil {
 		if err := s.gp.HoldReset(ctx); err != nil {
 			s.poisoned = true
 			return err
 		}
 		s.coreRunning = false
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
+		if err := s.prControl.Freeze(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
 	}
 	if s.activeMedia != nil {
 		if err := s.activeMedia.Stop(ctx); err != nil {
@@ -441,10 +464,6 @@ func (s *Session) Shutdown(ctx context.Context) error {
 		s.activeMedia = nil
 	}
 	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
-		if err := s.prControl.Freeze(ctx); err != nil {
-			s.poisoned = true
-			return err
-		}
 		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
 			s.poisoned = true
 			return err

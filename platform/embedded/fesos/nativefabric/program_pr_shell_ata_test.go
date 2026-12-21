@@ -39,6 +39,7 @@ func (w testPRAtaWindow) PagedAtaWindow() (*hpswindow.Window, error) { return w.
 type testPRAtaDelta struct {
 	state    atapaged.CommittedState
 	hasState bool
+	failSave bool
 	chunks   map[uint32][]byte
 }
 
@@ -47,6 +48,9 @@ func (d *testPRAtaDelta) LoadChunk(_ context.Context, i uint32) ([]byte, bool, e
 	return bytes.Clone(b), ok, nil
 }
 func (d *testPRAtaDelta) SaveChunk(_ context.Context, i uint32, b []byte) error {
+	if d.failSave {
+		return fmt.Errorf("injected delta failure")
+	}
 	d.chunks[i] = bytes.Clone(b)
 	return nil
 }
@@ -62,6 +66,7 @@ type testPRAtaBridge struct {
 	gpo, gpi        uint32
 	words           [8]uint16
 	prepare, commit int
+	controls        []uint16
 }
 
 func (b *testPRAtaBridge) Read32(off uint32) (uint32, error) {
@@ -87,6 +92,7 @@ func (b *testPRAtaBridge) Write32(off, v uint32) error {
 		b.words[index] = arg
 	}
 	if op == cg.FesComputerOpcodeDiskControl {
+		b.controls = append(b.controls, arg)
 		if uint32(arg) == cg.FesComputerDiskControlPrepare {
 			b.prepare++
 		}
@@ -150,6 +156,20 @@ func TestPRShellAtaCommitSaveAndRelaunch(t *testing.T) {
 	if handled, err := first.server.ServiceOnce(ctx); err != nil || !handled {
 		t.Fatalf("write handled=%t err=%v", handled, err)
 	}
+	// Execution hold does not set the window's Held bit. Save must fence
+	// disk writes and persist the delta while the PR slot is still running.
+	io.mu.Lock()
+	io.regs[cg.FesDe25HpsWindowStatusOffset] = cg.FesDe25HpsWindowStatusGranted | cg.FesDe25HpsWindowStatusDrained
+	io.mu.Unlock()
+	if err := first.Save(ctx, gp); err != nil {
+		t.Fatal(err)
+	}
+	if got := bridge.controls; len(got) != 4 || got[2] != uint16(cg.FesComputerDiskControlFreeze) || got[3] != uint16(cg.FesComputerDiskControlSaved) || len(delta.chunks) != 1 {
+		t.Fatalf("disk must freeze, save its delta, then mark saved: controls=%v chunks=%d", got, len(delta.chunks))
+	}
+	io.mu.Lock()
+	io.regs[cg.FesDe25HpsWindowStatusOffset] |= cg.FesDe25HpsWindowStatusHeld
+	io.mu.Unlock()
 	if err := first.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +185,21 @@ func TestPRShellAtaCommitSaveAndRelaunch(t *testing.T) {
 	if !bytes.Equal(mem.region[cg.FesDe25AtaPagedDataOffset:int(cg.FesDe25AtaPagedDataOffset)+atapaged.SectorBytes], bytes.Repeat([]byte{0x5a}, atapaged.SectorBytes)) {
 		t.Fatal("relaunch did not restore the guest-written sector")
 	}
-	if err := second.Stop(ctx); err != nil {
-		t.Fatal(err)
+	copy(mem.region[cg.FesDe25AtaPagedDataOffset:], bytes.Repeat([]byte{0x6b}, atapaged.SectorBytes))
+	binary.LittleEndian.PutUint64(mem.region[cg.FesDe25AtaPagedRequestOffset:], uint64(3)|(uint64(1)<<32)|(uint64(7)<<36))
+	if handled, err := second.server.ServiceOnce(ctx); err != nil || !handled {
+		t.Fatalf("second write handled=%t err=%v", handled, err)
+	}
+	delta.failSave = true
+	before := len(bridge.controls)
+	if err := second.Save(ctx, gp); err == nil {
+		t.Fatal("failed delta write must fail the save")
+	}
+	if got := bridge.controls[before:]; len(got) != 1 || got[0] != uint16(cg.FesComputerDiskControlFreeze) {
+		t.Fatalf("failed save must leave disk frozen and must not mark it saved: %v", got)
+	}
+	if err := second.Stop(ctx); err == nil {
+		t.Fatal("failed delta write must remain visible during retirement")
 	}
 }
 

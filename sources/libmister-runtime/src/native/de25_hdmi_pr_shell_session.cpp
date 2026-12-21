@@ -719,6 +719,13 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		}
 		core_running_ = false;
 	}
+	if (hps_window_ && hps_window_->IsOpen()) {
+		const auto frozen = fpga_.FreezeTwoTierSlot(deadline);
+		if (!frozen.error.ok()) {
+			poisoned_ = true;
+			return frozen.error;
+		}
+	}
 	if (retire_media) {
 		error = retire_media();
 		if (!error.ok()) {
@@ -727,11 +734,6 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		}
 	}
 	if (hps_window_ && hps_window_->IsOpen()) {
-		const auto frozen = fpga_.FreezeTwoTierSlot(deadline);
-		if (!frozen.error.ok()) {
-			poisoned_ = true;
-			return frozen.error;
-		}
 		error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
 		if (!error.ok()) {
 			poisoned_ = true;
@@ -970,6 +972,13 @@ Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline, const std::functi
 		}
 		core_running_ = false;
 	}
+	if (hps_window_ && hps_window_->IsOpen()) {
+		const auto frozen = fpga_.FreezeTwoTierSlot(deadline);
+		if (!frozen.error.ok()) {
+			poisoned_ = true;
+			return frozen.error;
+		}
+	}
 	if (retire_media) {
 		const Error error = retire_media();
 		if (!error.ok()) {
@@ -978,11 +987,6 @@ Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline, const std::functi
 		}
 	}
 	if (hps_window_ && hps_window_->IsOpen()) {
-		const auto frozen = fpga_.FreezeTwoTierSlot(deadline);
-		if (!frozen.error.ok()) {
-			poisoned_ = true;
-			return frozen.error;
-		}
 		Error error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
 		if (!error.ok()) {
 			poisoned_ = true;

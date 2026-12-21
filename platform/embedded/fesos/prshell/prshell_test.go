@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hash/crc32"
 	"io/fs"
 	"path"
@@ -676,10 +675,13 @@ func (h *fakeSessionHardware) ReleaseAfterQuiesce(context.Context) error {
 }
 
 type recordingPersonaMedia struct {
-	hw       *fakeSessionHardware
-	prepared bool
-	stopped  bool
-	failStop bool
+	hw          *fakeSessionHardware
+	prepared    bool
+	saved       bool
+	stopped     bool
+	failPrepare bool
+	failSave    bool
+	failStop    bool
 }
 
 func (m *recordingPersonaMedia) held() bool {
@@ -697,65 +699,105 @@ func (m *recordingPersonaMedia) Prepare(_ context.Context, _ corepackage.Descrip
 		return errors.New("media prepared without a held machine and open window")
 	}
 	m.prepared = true
+	if m.failPrepare {
+		return errors.New("injected media prepare failure")
+	}
+	return nil
+}
+
+func (m *recordingPersonaMedia) Save(_ context.Context, _ *BridgeGP) error {
+	if !m.hw.windowOpen || m.held() || m.hw.pr.status&cg.FesDe25PrControlStatusRunning == 0 {
+		return errors.New("media saved without a running machine and open window")
+	}
+	if m.failSave {
+		return errors.New("injected media save failure")
+	}
+	m.saved = true
 	return nil
 }
 
 func (m *recordingPersonaMedia) Stop(context.Context) error {
-	if !m.hw.windowOpen || !m.held() {
-		return errors.New("media stopped without a held machine and open window")
+	if !m.hw.windowOpen || !m.held() || m.hw.pr.status&cg.FesDe25PrControlStatusFrozen == 0 {
+		return errors.New("media stopped without held execution, frozen slot and open window")
+	}
+	if !m.failPrepare && !m.saved {
+		return errors.New("media stopped before saving")
 	}
 	if m.failStop {
-		return errors.New("injected media save failure")
+		return errors.New("injected media stop failure")
 	}
 	m.stopped = true
 	return nil
 }
 
 func TestSessionPersonaMediaHeldAndSavedBeforeWindowRelease(t *testing.T) {
-	for _, failStop := range []bool{false, true} {
-		t.Run(fmt.Sprintf("save_failure_%t", failStop), func(t *testing.T) {
-			ctx := context.Background()
-			archive, err := BuildTestArchive(makeSyntheticBundleMembers(t, nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-			bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
-			if err != nil {
-				t.Fatal(err)
-			}
-			prIO := newFakePrIO(bundle.ControlBuildID)
-			bridgeIO := &fakeBridgeIO{pr: prIO, gpi: cg.FesComputerSignature}
-			hw := &fakeSessionHardware{pr: prIO, bridge: bridgeIO}
-			ctrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			gp, err := NewBridgeGP(BridgeGPConfig{IO: bridgeIO, Yield: func() {}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			session, err := NewSession(SessionConfig{FPGA: hw, PRControl: ctrl, Scanout: hw, HPSWindow: hw, GP: gp})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := session.Start(ctx, bundle); err != nil {
-				t.Fatal(err)
-			}
-			media := &recordingPersonaMedia{hw: hw, failStop: failStop}
-			st, err := session.SwitchPersonaWithMedia(ctx, "zx81", true, nil, media)
-			if err != nil || !media.prepared || !st.CoreRunning {
-				t.Fatalf("media launch: status=%+v prepared=%t err=%v", st, media.prepared, err)
-			}
-			before := hw.partialLoads
-			st, err = session.StopToIdle(ctx)
-			if failStop {
-				if err == nil || !st.Poisoned || !hw.windowOpen || hw.partialLoads != before {
-					t.Fatalf("save failure must retain the window and persona: status=%+v err=%v", st, err)
+	for _, transition := range []string{"idle", "shutdown"} {
+		for _, failure := range []string{"none", "save", "stop", "prepare"} {
+			t.Run(transition+"_"+failure, func(t *testing.T) {
+				ctx := context.Background()
+				archive, err := BuildTestArchive(makeSyntheticBundleMembers(t, nil))
+				if err != nil {
+					t.Fatal(err)
 				}
-			} else if err != nil || !media.stopped || hw.windowOpen || st.ActivePersona != "idle" {
-				t.Fatalf("media stop: status=%+v stopped=%t err=%v", st, media.stopped, err)
-			}
-		})
+				bundle, err := VerifyArchive(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+				if err != nil {
+					t.Fatal(err)
+				}
+				prIO := newFakePrIO(bundle.ControlBuildID)
+				bridgeIO := &fakeBridgeIO{pr: prIO, gpi: cg.FesComputerSignature}
+				hw := &fakeSessionHardware{pr: prIO, bridge: bridgeIO}
+				ctrl, err := NewController(ControllerConfig{IO: prIO, AllowCorePersonas: true, Yield: func() {}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				gp, err := NewBridgeGP(BridgeGPConfig{IO: bridgeIO, Yield: func() {}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := NewSession(SessionConfig{FPGA: hw, PRControl: ctrl, Scanout: hw, HPSWindow: hw, GP: gp})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := session.Start(ctx, bundle); err != nil {
+					t.Fatal(err)
+				}
+				media := &recordingPersonaMedia{hw: hw, failPrepare: failure == "prepare", failSave: failure == "save", failStop: failure == "stop"}
+				st, err := session.SwitchPersonaWithMedia(ctx, "zx81", true, nil, media)
+				if failure == "prepare" {
+					if err == nil || !media.stopped || !st.Poisoned || !hw.windowOpen {
+						t.Fatalf("failed prepare must freeze and clean up media: status=%+v stopped=%t err=%v", st, media.stopped, err)
+					}
+					if err := session.Shutdown(ctx); err != nil {
+						t.Fatalf("shutdown after failed prepare: %v", err)
+					}
+					return
+				}
+				if err != nil || !media.prepared || !st.CoreRunning {
+					t.Fatalf("media launch: status=%+v prepared=%t err=%v", st, media.prepared, err)
+				}
+				before := hw.partialLoads
+				if transition == "idle" {
+					st, err = session.StopToIdle(ctx)
+				} else {
+					err = session.Shutdown(ctx)
+					st = session.Status()
+				}
+				if failure != "none" {
+					if err == nil || !st.Poisoned || !hw.windowOpen || hw.partialLoads != before {
+						t.Fatalf("failure must retain the window and persona: status=%+v err=%v", st, err)
+					}
+					if failure == "save" && (media.held() || hw.pr.status&cg.FesDe25PrControlStatusRunning == 0) {
+						t.Fatal("save failure must leave the machine running with its media attached")
+					}
+					media.failSave, media.failStop = false, false
+					if err := session.Shutdown(ctx); err != nil {
+						t.Fatalf("shutdown after media failure: %v", err)
+					}
+				} else if err != nil || !media.saved || !media.stopped || hw.windowOpen || (transition == "idle" && st.ActivePersona != "idle") || (transition == "shutdown" && st.Active) {
+					t.Fatalf("media stop: status=%+v stopped=%t err=%v", st, media.stopped, err)
+				}
+			})
+		}
 	}
 }
 

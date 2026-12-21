@@ -141,6 +141,28 @@ func (m *prShellAtaMedia) Prepare(ctx context.Context, desc corepackage.Descript
 	})
 }
 
+// Save fences accepted disk writes while the guest and paged service can still
+// complete them. Only mark the disk saved after its dirty chunks are durable.
+func (m *prShellAtaMedia) Save(ctx context.Context, gp *prshell.BridgeGP) error {
+	if gp == nil || m.window == nil || m.server == nil {
+		return fmt.Errorf("paged ATA disk is unavailable during save")
+	}
+	if _, err := gp.Exchange(ctx, uint8(cg.FesComputerOpcodeDiskControl), uint8(cg.FesComputerAtaDiskUnit), uint16(cg.FesComputerDiskControlFreeze)); err != nil {
+		return err
+	}
+	if err := m.window.Check(); err != nil {
+		return err
+	}
+	if err := m.server.FlushDirty(ctx); err != nil {
+		return err
+	}
+	if err := m.window.Check(); err != nil {
+		return err
+	}
+	_, err := gp.Exchange(ctx, uint8(cg.FesComputerOpcodeDiskControl), uint8(cg.FesComputerAtaDiskUnit), uint16(cg.FesComputerDiskControlSaved))
+	return err
+}
+
 func (m *prShellAtaMedia) Stop(ctx context.Context) error {
 	if m.server != nil {
 		if m.window == nil {
