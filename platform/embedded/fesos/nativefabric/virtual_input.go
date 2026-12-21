@@ -4,6 +4,7 @@ package nativefabric
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -463,6 +464,39 @@ func (v *VirtualMultiSource) ForgetBluetoothDevice(addr string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.base.ForgetBluetoothDevice(addr)
+}
+
+func (v *VirtualMultiSource) SetPlayerPort(padID int, player int) error {
+	if player < 1 || player > usbhub.MaxPlayerPorts {
+		return errors.New("virtual input: invalid player port")
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if vp, ok := v.virtPads[padID]; ok {
+		oldPlayer := vp.player
+		if oldPlayer == player {
+			return nil
+		}
+		for oid, other := range v.virtPads {
+			if oid != padID && other.player == player {
+				other.player = oldPlayer
+				break
+			}
+		}
+		vp.player = player
+		v.virtPadGen++
+		v.recomputeGamepadLocked(false)
+		return nil
+	}
+	if v.base == nil {
+		return errors.New("virtual input: gamepad not connected")
+	}
+	if err := v.base.SetPlayerPort(padID, player); err != nil {
+		return err
+	}
+	v.drainPhysicalLocked()
+	v.recomputeGamepadLocked(false)
+	return nil
 }
 
 func (v *VirtualMultiSource) SaveBondsIfDirty(ctx context.Context) (bool, error) {

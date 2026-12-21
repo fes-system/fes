@@ -2357,7 +2357,7 @@ func TestProgramMultiInputPlayerPortSwapRoutesCorePortsAndGuardsRunning(t *testi
 	for i, row := range app.Snapshot().Settings.Rows {
 		if row.ID == "section-controllers" {
 			for range i {
-				app.HandleCommand(tenfoot.CmdDown, now)
+				app.HandleCommand(tenfoot.CmdRight, now)
 			}
 			app.HandleCommand(tenfoot.CmdSelect, now)
 			break
@@ -2365,7 +2365,7 @@ func TestProgramMultiInputPlayerPortSwapRoutesCorePortsAndGuardsRunning(t *testi
 	}
 	snap := app.Snapshot().Controllers
 	if !snap.Open || !snap.CanAssignPort || len(snap.Tabs) != 2 || snap.Tabs[0].Label != "P1" || snap.Tabs[1].Label != "P2" {
-		t.Fatalf("unexpected initial tabs: %+v", snap)
+		t.Fatalf("unexpected initial tabs: %+v (settings=%+v)", snap, app.Snapshot().Settings)
 	}
 
 	// Select P2 (BT Pro Controller), open Player port picker, assign to Player 1.
