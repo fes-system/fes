@@ -131,20 +131,23 @@ type residentChunk struct {
 
 // Server services FPGA demand-paged ATA read/write requests over the DE25 HPS window.
 type Server struct {
-	mu          sync.Mutex
-	region      PagedRegion
-	base        BaseImage
-	sectors     uint32
-	store       DeltaStore
-	lastSeq     uint32
-	hasLastSeq  bool
-	chunks      map[uint32]*residentChunk
-	dirtyOrder  []uint32
-	lastErr     error
-	running     bool
-	cancel      context.CancelFunc
-	done        chan struct{}
-	sectorScratch [SectorBytes]byte
+	mu              sync.Mutex
+	region          PagedRegion
+	base            BaseImage
+	sectors         uint32
+	store           DeltaStore
+	lastSeq         uint32
+	hasLastSeq      bool
+	chunks          map[uint32]*residentChunk
+	dirtyOrder      []uint32
+	lastErr         error
+	running         bool
+	cancel          context.CancelFunc
+	done            chan struct{}
+	sectorScratch   [SectorBytes]byte
+	prefetched      [SectorBytes]byte
+	prefetchedLBA   uint32
+	prefetchedValid bool
 }
 
 // OpenFromWindow maps the 8 KiB ATA control region from win and opens a Server.
@@ -189,11 +192,11 @@ func OpenRegion(region PagedRegion, base BaseImage, sectors uint32, store DeltaS
 	region.Barrier()
 
 	return &Server{
-		region: region,
-		base:   base,
+		region:  region,
+		base:    base,
 		sectors: sectors,
-		store:  store,
-		chunks: make(map[uint32]*residentChunk),
+		store:   store,
+		chunks:  make(map[uint32]*residentChunk),
 	}, nil
 }
 
@@ -229,6 +232,33 @@ func (s *Server) CheckError() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastErr
+}
+
+// PrefetchSector prepares one read while the guest is held. It observes saved
+// deltas just like an ordinary read and is consumed by the first matching
+// request. A write to the same sector invalidates it.
+func (s *Server) PrefetchSector(ctx context.Context, lba uint32) error {
+	if s == nil {
+		return ErrServerClosed
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prefetchedValid = false
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if lba >= s.sectors {
+		return fmt.Errorf("%w: sector %d outside disk", ErrInvalidImage, lba)
+	}
+	if err := s.readSectorLocked(ctx, lba, s.prefetched[:]); err != nil {
+		return err
+	}
+	s.prefetchedLBA = lba
+	s.prefetchedValid = true
+	return nil
 }
 
 // Start launches the background request-servicing loop until ctx is canceled or Stop is called.
@@ -485,6 +515,11 @@ func (s *Server) loadChunkDataLocked(ctx context.Context, chunkIndex uint32) ([]
 }
 
 func (s *Server) readSectorLocked(ctx context.Context, lba uint32, dst []byte) error {
+	if s.prefetchedValid && s.prefetchedLBA == lba {
+		copy(dst, s.prefetched[:])
+		s.prefetchedValid = false
+		return nil
+	}
 	chunkIdx := lba / uint32(ChunkSectors)
 	sectorInChunk := int(lba % uint32(ChunkSectors))
 	off := sectorInChunk * SectorBytes
@@ -550,6 +585,9 @@ func (s *Server) dirtyCountLocked() int {
 }
 
 func (s *Server) writeSectorLocked(ctx context.Context, lba uint32, src []byte) error {
+	if s.prefetchedValid && s.prefetchedLBA == lba {
+		s.prefetchedValid = false
+	}
 	chunkIdx := lba / uint32(ChunkSectors)
 	sectorInChunk := int(lba % uint32(ChunkSectors))
 	off := sectorInChunk * SectorBytes

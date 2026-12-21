@@ -40,10 +40,12 @@ type testPRAtaDelta struct {
 	state    atapaged.CommittedState
 	hasState bool
 	failSave bool
+	loads    int
 	chunks   map[uint32][]byte
 }
 
 func (d *testPRAtaDelta) LoadChunk(_ context.Context, i uint32) ([]byte, bool, error) {
+	d.loads++
 	b, ok := d.chunks[i]
 	return bytes.Clone(b), ok, nil
 }
@@ -148,6 +150,9 @@ func TestPRShellAtaCommitSaveAndRelaunch(t *testing.T) {
 		return m
 	}
 	first := start()
+	if delta.loads != 1 {
+		t.Fatalf("boot sector was not prepared while held: loads=%d", delta.loads)
+	}
 	if bridge.prepare != 1 || bridge.commit != 1 || bridge.words != [8]uint16{2048, 0, 2, 16, 63, 0, 0, 1} {
 		t.Fatalf("disk commit prepare=%d commit=%d words=%v", bridge.prepare, bridge.commit, bridge.words)
 	}
@@ -155,6 +160,11 @@ func TestPRShellAtaCommitSaveAndRelaunch(t *testing.T) {
 	binary.LittleEndian.PutUint64(mem.region[cg.FesDe25AtaPagedRequestOffset:], uint64(1)|(uint64(1)<<32)|(uint64(7)<<36))
 	if handled, err := first.server.ServiceOnce(ctx); err != nil || !handled {
 		t.Fatalf("write handled=%t err=%v", handled, err)
+	}
+	copy(mem.region[cg.FesDe25AtaPagedDataOffset:], bytes.Repeat([]byte{0x7c}, atapaged.SectorBytes))
+	binary.LittleEndian.PutUint64(mem.region[cg.FesDe25AtaPagedRequestOffset:], uint64(2)|(uint64(1)<<32))
+	if handled, err := first.server.ServiceOnce(ctx); err != nil || !handled {
+		t.Fatalf("boot sector write handled=%t err=%v", handled, err)
 	}
 	// Execution hold does not set the window's Held bit. Save must fence
 	// disk writes and persist the delta while the PR slot is still running.
@@ -178,6 +188,14 @@ func TestPRShellAtaCommitSaveAndRelaunch(t *testing.T) {
 	}
 
 	second := start()
+	loadsAfterPrepare := delta.loads
+	binary.LittleEndian.PutUint64(mem.region[cg.FesDe25AtaPagedRequestOffset:], uint64(1))
+	if handled, err := second.server.ServiceOnce(ctx); err != nil || !handled {
+		t.Fatalf("boot sector read handled=%t err=%v", handled, err)
+	}
+	if delta.loads != loadsAfterPrepare || !bytes.Equal(mem.region[cg.FesDe25AtaPagedDataOffset:int(cg.FesDe25AtaPagedDataOffset)+atapaged.SectorBytes], bytes.Repeat([]byte{0x7c}, atapaged.SectorBytes)) {
+		t.Fatal("relaunch did not serve the prepared saved boot sector")
+	}
 	binary.LittleEndian.PutUint64(mem.region[cg.FesDe25AtaPagedRequestOffset:], uint64(2)|(uint64(7)<<36))
 	if handled, err := second.server.ServiceOnce(ctx); err != nil || !handled {
 		t.Fatalf("read handled=%t err=%v", handled, err)

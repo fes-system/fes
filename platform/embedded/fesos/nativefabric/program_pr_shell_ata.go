@@ -97,6 +97,12 @@ func (m *prShellAtaMedia) Prepare(ctx context.Context, desc corepackage.Descript
 	if err != nil {
 		return err
 	}
+	// The 286 BIOS can request LBA 0 immediately after release. Resolve its
+	// saved or base sector while the persona is still held, before the timed
+	// ATA request starts.
+	if err = m.server.PrefetchSector(ctx, 0); err != nil {
+		return fmt.Errorf("prepare pc286 boot sector: %w", err)
+	}
 	if err = m.server.Start(context.Background()); err != nil {
 		return err
 	}

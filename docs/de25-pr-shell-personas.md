@@ -119,7 +119,9 @@ DE25 hardware qualification for the particular software and shell bundle used.
 ### FesOS
 
 A Nano `fpgaload` build needs `--pr-shell`, or `--de25-parity-profile`
-on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
+on a PIO SD profile (that profile sets `--pr-shell`). For PC286, FesOS reads
+the saved or base boot sector while the guest is held and serves it to the
+first matching disk request. Target routes:
 
 | Route | Effect |
 | --- | --- |
