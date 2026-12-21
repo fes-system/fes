@@ -30,8 +30,7 @@ class PcxtMachine(Machine):
         spec.SOURCES.update(firmware + name for name in (
             'fes_xt/bios.S', 'fes_xt/video.inc', 'fes_xt/floppy.inc',
             'fes_xt/fes-xt.bin', 'fes_xt/rom.lock', 'fes_xt/COPYING',
-            'hardware-dos.json', 'cga-font-8x8.bin', 'mda-font-8x14.bin',
-            'THIRD-PARTY-NOTICES.md'))
+            'hardware-dos.json', 'cga-font-8x8.bin', 'mda-font-8x14.bin'))
         spec.SOURCES.update('sources/misteross/scripts/' + name for name in (
             'build_fes_xt_bios.py', 'pcxt_bios.py', 'sim_fes_pcxt.py'))
         return spec
