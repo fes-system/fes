@@ -7,7 +7,7 @@
 // for the first region's 131072-word read-back, so the shell builds it as it
 // would a core. It is a kit-test build of the shell's DDRAM path (1.4), not
 // a port, built as mister.ddram-probe; its clock crossings are cut in its
-// reviewed constraints, config/port-sdc/mister.ddram-probe.sdc.
+// reviewed constraints, its fes/port.sdc.
 module emu
 (
 	`include "sys/emu_ports.vh"

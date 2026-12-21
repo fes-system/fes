@@ -425,21 +425,21 @@ class ProducerTest(unittest.TestCase):
                                         check_reviewed=lambda tree, core_id: ["not reached"])
         unreviewed = types.SimpleNamespace(
             check_port=lambda tree: [],
-            check_reviewed=lambda tree, core_id: [f"{core_id} has no reviewed config/port-sdram table"])
+            check_reviewed=lambda tree, core_id: ["the core drives SDRAM_* and has no reviewed fes/sdram.toml"])
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=refuses), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
                 self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=unreviewed), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
-            with self.assertRaisesRegex(self.producer.BuildError, "mister.nes has no reviewed config/port-sdram"):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "has no reviewed fes/sdram.toml"):
                 self.producer.check(source)
         broken = self.producer.BuildError("mister.nes table must be version 1")
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value="0" * 64), \
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=b"version = 1\n"), \
                 mock.patch.object(machine_findings, "port_bases", side_effect=broken):
             with self.assertRaisesRegex(self.producer.BuildError, "table must be version 1"):
                 self.producer.check(source)
