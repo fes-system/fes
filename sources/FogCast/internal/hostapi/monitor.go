@@ -81,18 +81,47 @@ const monitorHTML = `<!doctype html>
     return out.length ? "?" + out.join("&") : "";
   }
 
-  function updateTileMedia(tile) {
+  function clearTileRetry(tile) {
+    if (tile.retryTimer) {
+      clearTimeout(tile.retryTimer);
+      tile.retryTimer = null;
+    }
+  }
+
+  function scheduleStreamRetry(tile) {
+    if (globalPaused || tile.paused || tile.retryTimer) {
+      return;
+    }
+    tile.streamFailed = true;
+    const delay = tile.retryDelayMs;
+    tile.retryDelayMs = Math.min(delay * 2, 15000);
+    tile.retryTimer = setTimeout(function () {
+      tile.retryTimer = null;
+      if (!globalPaused && !tile.paused) {
+        updateTileMedia(tile, true);
+      }
+    }, delay);
+  }
+
+  function updateTileMedia(tile, forceRetry) {
     const src = srcSelect.value;
     const fps = fpsSelect.value;
     const active = !globalPaused && !tile.paused;
+    clearTileRetry(tile);
     tile.pauseBtn.textContent = tile.paused ? "Resume" : "Pause";
     tile.snapLink.href = "/api/v1/session/frame" + query({ target: tile.name, source: src, format: "png" });
     tile.mkvLink.href = "/api/v1/session/av/stream" + query({ target: tile.name, source: src, format: "mkv", fps: fps });
     if (active) {
       tile.pausedLabel.style.display = "none";
       tile.img.style.display = "block";
-      tile.img.src = "/api/v1/session/stream" + query({ target: tile.name, format: "mjpeg", source: src, fps: fps });
+      const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
+      if (forceRetry) {
+        tile.streamGen += 1;
+        params.r = String(tile.streamGen);
+      }
+      tile.img.src = "/api/v1/session/stream" + query(params);
     } else {
+      tile.streamFailed = false;
       tile.img.removeAttribute("src");
       tile.img.style.display = "none";
       tile.pausedLabel.style.display = "block";
@@ -162,11 +191,20 @@ const monitorHTML = `<!doctype html>
     card.appendChild(foot);
     card.appendChild(meta);
 
-    const tile = { name: name, paused: false, audioEl: null, badge: badge, meta: meta, img: img, pausedLabel: pausedLabel, pauseBtn: pauseBtn, audioBtn: audioBtn, audioWrap: audioWrap, snapLink: snapLink, mkvLink: mkvLink };
+    const tile = { name: name, paused: false, audioEl: null, retryTimer: null, retryDelayMs: 2000, streamFailed: false, wasOffline: false, streamGen: 0, badge: badge, meta: meta, img: img, pausedLabel: pausedLabel, pauseBtn: pauseBtn, audioBtn: audioBtn, audioWrap: audioWrap, snapLink: snapLink, mkvLink: mkvLink };
+
+    img.addEventListener("load", function () {
+      tile.streamFailed = false;
+      tile.retryDelayMs = 2000;
+      clearTileRetry(tile);
+    });
+    img.addEventListener("error", function () {
+      scheduleStreamRetry(tile);
+    });
 
     pauseBtn.addEventListener("click", function () {
       tile.paused = !tile.paused;
-      updateTileMedia(tile);
+      updateTileMedia(tile, false);
     });
 
     audioBtn.addEventListener("click", function () {
@@ -214,8 +252,17 @@ const monitorHTML = `<!doctype html>
           if (data && data.core) { parts.push("core: " + data.core); }
           if (data && data.game_id) { parts.push("game: " + data.game_id); }
           tile.meta.textContent = parts.join(" | ");
+          if ((tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
+            tile.wasOffline = false;
+            tile.streamFailed = false;
+            tile.retryDelayMs = 2000;
+            updateTileMedia(tile, true);
+          } else {
+            tile.wasOffline = false;
+          }
         })
         .catch(function (err) {
+          tile.wasOffline = true;
           tile.badge.textContent = "offline";
           tile.badge.className = "badge error";
           tile.meta.textContent = err && err.message ? err.message : "status unavailable";
@@ -225,6 +272,7 @@ const monitorHTML = `<!doctype html>
 
   function cleanupTiles() {
     tiles.forEach(function (tile) {
+      clearTileRetry(tile);
       tile.img.removeAttribute("src");
       if (tile.audioEl) {
         tile.audioEl.pause();
@@ -268,12 +316,12 @@ const monitorHTML = `<!doctype html>
       });
   }
 
-  srcSelect.addEventListener("change", function () { tiles.forEach(updateTileMedia); });
-  fpsSelect.addEventListener("change", function () { tiles.forEach(updateTileMedia); });
+  srcSelect.addEventListener("change", function () { tiles.forEach(function (t) { updateTileMedia(t, false); }); });
+  fpsSelect.addEventListener("change", function () { tiles.forEach(function (t) { updateTileMedia(t, false); }); });
   pauseAllBtn.addEventListener("click", function () {
     globalPaused = !globalPaused;
     pauseAllBtn.textContent = globalPaused ? "Resume All" : "Pause All";
-    tiles.forEach(updateTileMedia);
+    tiles.forEach(function (t) { updateTileMedia(t, false); });
   });
   refreshBtn.addEventListener("click", loadTargets);
 
