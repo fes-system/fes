@@ -212,6 +212,24 @@ def prepare_elaboration_inputs(source: Path, work: Path, *, dos_profile=False) -
     }
 
 
+def named_records(module, category):
+    """Compare records independently of identifier spelling.
+
+    Current Yosys renames a collected memory's MEMID with its cell name.
+    Require that identifier to refer to its own unique cell on both sides;
+    all memory properties, initial contents and connection bits still match.
+    """
+    records = Counter()
+    for name, value in module[category].items():
+        if category == 'cells' and value['type'] == '$mem_v2':
+            parameters = value['parameters']
+            if parameters.get('MEMID') != '\\' + name:
+                raise ValueError('portable naming changed a memory identifier: ' + name)
+            value = {**value, 'parameters': {**parameters, 'MEMID': '<cell name>'}}
+        records[json.dumps(value, sort_keys=True)] += 1
+    return records
+
+
 def validate_renaming(work: Path, *, package_profile=False, dos_profile=False, capture_pipeline=None) -> dict:
     if capture_pipeline is None:
         capture_pipeline = package_profile
@@ -224,8 +242,7 @@ def validate_renaming(work: Path, *, package_profile=False, dos_profile=False, c
         if old['ports'] != new['ports']:
             raise ValueError('portable naming changed ports: ' + name)
         for category in ('cells', 'netnames'):
-            records = lambda m: Counter(json.dumps(v, sort_keys=True) for v in m[category].values())
-            if records(old) != records(new):
+            if named_records(old, category) != named_records(new, category):
                 raise ValueError('portable naming changed ' + category + ': ' + name)
     cells = after['top']['cells']
     counts = dict(Counter(c['type'] for c in cells.values()))

@@ -201,10 +201,9 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                          ('17.0.2', '17.0', '17.0.2 Lite Edition', 'quartus-17.0.2', 'Quartus Prime Lite 17.0.2'))
         self.assertEqual(lock.version, 'Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition')
         self.assertEqual(lock.yosys_commit, 'a4f4f071d05121a0c961dacd49fe7403b56bf8de')
-        # Binary digest of the previous pin's gcc-14 install. The first
-        # rebuild of a4f4f071 replaces this value in quartus.lock.
+        # Binary digest of the authenticated a4f4f071 gcc-14 install.
         self.assertEqual(lock.yosys_sha256,
-                         'a17b4c8aeac5373dba86faa67124456834c585924503457387631408f84549f8')
+                         '21dd866dac7301d0e8b2f06abc955dca2be014532366a88510d931981258eb88')
         with tempfile.TemporaryDirectory() as directory:
             tools, quartus_sh, yosys = self.authenticate_with_fakes(directory)
         self.assertEqual(tools['quartus'], producer.Tool(
@@ -568,6 +567,18 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                     # A valid port set and primitive count do not prove the audio clock.
                     before_path, after_path = work / 'before-names.json', work / 'elaborated.json'
                     originals = [path.read_text() for path in (before_path, after_path)]
+                    # The new Yosys renames MEMID with the memory's cell.
+                    # A different identifier is a structural failure, as is
+                    # changing any memory parameter other than the name.
+                    for parameter in ('MEMID', 'INIT'):
+                        data = json.loads(originals[1])
+                        memory = next(cell for cell in data['modules']['top']['cells'].values()
+                                      if cell['type'] == '$mem_v2')
+                        memory['parameters'][parameter] = 'invalid'
+                        after_path.write_text(json.dumps(data))
+                        with self.assertRaisesRegex(ValueError, 'portable naming changed'):
+                            producer.board.validate_renaming(work, package_profile=True, dos_profile=True)
+                    after_path.write_text(originals[1])
                     for path, original in zip((before_path, after_path), originals):
                         data = json.loads(original)
                         plls = [cell for cell in data['modules']['top']['cells'].values()
@@ -582,7 +593,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                         path.write_text(original)
                 before = json.loads((work / 'before-names.json').read_text())['modules']['top']
                 after = json.loads((work / 'elaborated.json').read_text())['modules']['top']
-                producer.board.validate_mailbox(before, after, half_rate_board=False)
+                producer.board.validate_mailbox(before, after, half_rate_board=False, dynamic_video=dos_profile)
                 if dos_profile:
                     binding = producer.board.validate_audio(before, after)
                     self.assertEqual(len(binding['chains']), 4)
