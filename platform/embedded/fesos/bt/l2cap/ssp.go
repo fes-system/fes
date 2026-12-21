@@ -68,7 +68,29 @@ func NewManager(tr *hci.Transport, bonds *BondStore, now func() time.Time) (*Man
 	if now == nil {
 		now = time.Now
 	}
-	return &Manager{tr: tr, bonds: bonds, now: now}, nil
+	m := &Manager{tr: tr, bonds: bonds, now: now}
+	m.syncTransportPolling()
+	return m, nil
+}
+
+func (m *Manager) syncTransportPolling() {
+	if m == nil || m.tr == nil {
+		return
+	}
+	hasConn := false
+	evBusy := m.pairingActive || m.connecting || m.inquiryActive || m.cancelInquiryPending || m.cancelConnPending
+	for i := range m.conns {
+		c := &m.conns[i]
+		if !c.active {
+			continue
+		}
+		hasConn = true
+		if !c.secured() || c.namePending || c.disconnectPending || c.pendingOpenPSM != 0 || c.pendingOpenSDP || c.sdpSendPending {
+			evBusy = true
+		}
+	}
+	m.tr.SetACLIdle(!hasConn)
+	m.tr.SetEventIdle(!evBusy)
 }
 
 func (m *Manager) tracef(format string, args ...any) {
@@ -100,6 +122,7 @@ func (m *Manager) PairingRemaining() time.Duration {
 // SetPairingMode opens or closes a bounded SSP pairing window. Outside pairing
 // mode, unknown devices and SSP User Confirmation requests are rejected fail-closed.
 func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
+	defer m.syncTransportPolling()
 	pendingConnecting, pendingAddr := m.connecting, m.connectAddr
 	hasCancelTarget := pendingConnecting || m.cancelConnPending
 	cancelTarget := pendingAddr
@@ -525,6 +548,7 @@ func (m *Manager) ServiceDataOnly() error {
 			}
 		}
 	}
+	m.syncTransportPolling()
 	return nil
 }
 
@@ -591,5 +615,6 @@ func (m *Manager) Service() error {
 			}
 		}
 	}
+	m.syncTransportPolling()
 	return nil
 }

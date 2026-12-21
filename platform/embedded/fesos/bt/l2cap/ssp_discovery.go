@@ -184,6 +184,7 @@ func (m *Manager) maybeInitiatePair(addr BDAddr, cod uint32, pageScanRep byte, c
 	m.connectName = name
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
+	m.syncTransportPolling()
 	m.tracef("l2cap: pair_initiate addr=%s cod=%#06x name=%q kind=%s psrm=%d",
 		addr, cod, name, kind, pageScanRep)
 	if err := m.tr.CancelInquiry(); err == nil {

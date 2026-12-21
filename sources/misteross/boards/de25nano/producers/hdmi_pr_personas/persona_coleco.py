@@ -24,19 +24,23 @@ SPEC = {
     "core_id": "fes.coleco",
     "revision": "persona_coleco_b2",
     "entity": "hdmi_pr_realcore_slot_coleco",
+    "capture": "de25-native",
 }
 SHELL_FILES = ("persona_coleco_wrapper.v",)
 
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/pc386/derive.py",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
         "cores/fes-coleco/rtl",
         "cores/fes-common/generated/fes_application.vh",
         "cores/fes-common/rtl/coleco_dpram.v",
         "cores/fes-common/rtl/coleco_vdp.sv",
-        "cores/fes-common/rtl/coleco_video_720p.v",
         "cores/fes-common/rtl/coleco_video_dpram.v",
         "cores/fes-common/rtl/fes_application_gp.v",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/fes_sn76489.sv",
         "cores/fes-common/rtl/fes_z80_ce.sv",
         "cores/fes-common/rtl/t80pa.v",
@@ -221,10 +225,11 @@ def retarget_coleco_application_gp_sync_reset(source: bytes) -> bytes:
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived ColecoVision RTL (100 MHz machine + M20K reset/VDP/media RAM) into project/fes_coleco/."""
+    """Stage derived ColecoVision RTL (100 MHz machine + FVI1 raw capture + M20K reset/media RAM) into project/fes_coleco/."""
     del output
     dst = project / "fes_coleco"
     dst.mkdir(parents=True, exist_ok=True)
+    board_dir = _common.BOARD
     common_rtl = ROOT / "sources/misteross/cores/fes-common/rtl"
     col_rtl = ROOT / "sources/misteross/cores/fes-coleco/rtl"
 
@@ -242,6 +247,11 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "coleco_application_gp.v").write_bytes(
         retarget_coleco_application_gp_sync_reset((col_rtl / "coleco_application_gp.v").read_bytes())
     )
+    pc386_derive = _common.load(board_dir / "pc386/derive.py", "explore_pc386_derive_coleco")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_rtl / "fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     shutil.copyfile(col_rtl / "coleco_reset_rom.hex", dst / "coleco_reset_rom.hex")
     shutil.copyfile(col_rtl / "coleco_reset_rom.hex", project / "coleco_reset_rom.hex")
@@ -255,7 +265,8 @@ def stage_sources(project: Path, output: Path) -> str:
         common_rtl / "t80pa.v",
         common_rtl / "fes_sn76489.sv",
         common_rtl / "coleco_vdp.sv",
-        common_rtl / "coleco_video_720p.v",
+        board_dir / "shared-rtl/fes_de25_raw_capture.v",
+        board_dir / "shared-rtl/fes_de25_hps_window_capture.v",
         SHELL_RTL / "persona_coleco_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
@@ -263,6 +274,7 @@ def stage_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_coleco',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
         "tv80_alu.v",
@@ -275,9 +287,11 @@ def stage_sources(project: Path, output: Path) -> str:
         "coleco_dpram.v",
         "coleco_video_dpram.v",
         "coleco_vdp.sv",
-        "coleco_video_720p.v",
         "fes_application_gp.v",
         "coleco_application_gp.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "coleco_machine.sv",
         "persona_coleco_wrapper.v",
     ):

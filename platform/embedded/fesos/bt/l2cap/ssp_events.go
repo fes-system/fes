@@ -85,6 +85,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		if params[0] != 0 {
 			m.tracef("l2cap: conn_complete fail status=%#02x addr=%s out=%t", params[0], addr, outgoing)
 			m.resumeInquiryIfPairing()
+			m.syncTransportPolling()
 			return
 		}
 		handle := binary.LittleEndian.Uint16(params[1:3]) & 0x0fff
@@ -137,6 +138,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		// Require explicit link authentication + encryption before opening or
 		// accepting HID Control/Interrupt L2CAP channels.
 		m.requestAuthentication(conn)
+		m.syncTransportPolling()
 
 	case hci.EventDisconnectionComplete:
 		// [0]=status [1..2]=handle [3]=reason
@@ -154,6 +156,7 @@ func (m *Manager) handleEvent(ev []byte) {
 			}
 		}
 		m.resumeInquiryIfPairing()
+		m.syncTransportPolling()
 
 	case hci.EventRemoteNameRequestComplete:
 		// [0]=status [1..6]=BD_ADDR [7..254]=UTF-8 name (null-terminated)
@@ -210,6 +213,7 @@ func (m *Manager) handleEvent(ev []byte) {
 				m.startSDPQuery(conn)
 			}
 		}
+		m.syncTransportPolling()
 
 	case hci.EventIOCapabilityRequest:
 		if len(params) < 6 {
@@ -322,6 +326,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		m.inquiryActive = false
 		m.cancelInquiryPending = false
 		m.resumeInquiryIfPairing()
+		m.syncTransportPolling()
 
 	case hci.EventSimplePairingComplete:
 		// [0]=status [1..6]=BD_ADDR
@@ -342,8 +347,10 @@ func (m *Manager) handleEvent(ev []byte) {
 			m.connectName = ""
 		}
 		m.resumeInquiryIfPairing()
+		m.syncTransportPolling()
 
 	case hci.EventAuthenticationComplete:
+		defer m.syncTransportPolling()
 		// [0]=status [1..2]=handle
 		if len(params) < 3 {
 			return
@@ -380,6 +387,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		m.requestEncryption(conn)
 
 	case hci.EventEncryptionChange:
+		defer m.syncTransportPolling()
 		// [0]=status [1..2]=handle [3]=encryption_enabled
 		if len(params) < 4 {
 			return

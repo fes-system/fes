@@ -8186,6 +8186,113 @@ void TestPersistentShellDriverAttachDetachAndFloppyIO()
 		mister::ErrorCode::unsupported_interface);
 }
 
+void TestPersistentShellReportsMediaStreamCapability()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+
+	struct StreamMmio final : Mmio {
+		std::uint32_t gpo = 0;
+		bool ack = false;
+		std::uint16_t abi_tag = FesSimpleComputerAbiTag;
+		std::uint32_t caps = FesSimpleComputerCapabilityKeyboard |
+			FesSimpleComputerCapabilityVideoFixed720p60 |
+			FesSimpleComputerCapabilityMediaBlob |
+			FesSimpleComputerCapabilityMediaBlobStream |
+			FesSimpleComputerCapabilityAudioPcmS16Stereo48k |
+			FesSimpleComputerCapabilityMemoryHpsDdr |
+			FesSimpleComputerCapabilityVideoSessionDisplay;
+		const std::uint16_t build_words[8] = {0, 0, 0, 0, 0, 0, 0x03c0, 0x0e00};
+		mister::Error Read32(std::uint32_t addr, std::uint32_t* val) override
+		{
+			if (addr != kSpiGpiAddress) return {mister::ErrorCode::io_failed, "bad read", "test"};
+			const std::uint8_t opcode = static_cast<std::uint8_t>((gpo & FesGpOpcodeMask) >> 24);
+			const std::uint8_t index = static_cast<std::uint8_t>((gpo & FesGpIndexMask) >> 16);
+			std::uint16_t rsp = 0;
+			bool err = false;
+			if (opcode == FesGpOpcodeIdentity) {
+				if (index == 0) rsp = FesGpIdentityMagic0;
+				else if (index == 1) rsp = FesGpIdentityMagic1;
+				else if (index == 2) rsp = FesGpTransportMajor;
+				else if (index == 3) rsp = FesGpTransportMinor;
+				else if (index == 4) rsp = abi_tag;
+				else if (index == 5) rsp = 1;
+				else if (index == 6) rsp = 0;
+				else if (index == 7) rsp = static_cast<std::uint16_t>(caps);
+				else if (index >= 8 && index < 16) rsp = build_words[index - 8];
+			} else if (opcode == FesSimpleComputerOpcodeMediaStreamInfo) {
+				const std::uint16_t vals[5] = {
+					FesSimpleComputerMediaStreamMinBytes, 0,
+					32768u, 0,
+					FesSimpleComputerMediaStreamChunkMaxBytes};
+				rsp = index < 5 ? vals[index] : 0;
+			} else if (opcode == FesGpOpcodeGameplay ||
+				opcode == FesSimpleComputerOpcodeKeyboard ||
+				opcode == FesSimpleComputerOpcodeMenuControl) {
+				rsp = 0;
+			} else if (opcode == FesSimpleComputerOpcodeMenuInfo &&
+				index == FesSimpleComputerMenuInfoStateIndex) {
+				rsp = FesSimpleComputerMenuStateQuiesced;
+			} else {
+				err = true;
+				rsp = FesComputerErrorInvalidOpcode;
+			}
+			*val = FesGpSignature | (ack ? FesGpAckMask : 0u) | (err ? FesGpErrorMask : 0u) | rsp;
+			return {};
+		}
+		mister::Error Write32(std::uint32_t addr, std::uint32_t val) override
+		{
+			if (addr != kSpiGpoAddress) return {mister::ErrorCode::io_failed, "bad write", "test"};
+			gpo = val;
+			ack = (val & FesGpRequestMask) != 0;
+			return {};
+		}
+	};
+
+	Fixture base;
+	De25VideoBringup video;
+	NativeHardware hw(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {30000, 10000, 10000}, nullptr, {"/tmp"},
+		SplashIdle(), nullptr, nullptr, nullptr, NativePlatform::de25_nano);
+	StreamMmio mmio;
+	FesGp tp(mmio, base.clock);
+	FesGpCoreDriver sms_driver(tp);
+	CoreDescriptor sms_desc;
+	sms_desc.format = 2;
+	sms_desc.core.id = "fes.sms";
+	sms_desc.core.system = "sms";
+	sms_desc.abi = {FesSimpleComputerABIID, 1, 0};
+	sms_desc.build.id = "000000000000000000000000c003000e";
+	sms_desc.interfaces = {
+		{FesSimpleComputerInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+		{FesSimpleComputerInterfaceKeyboardID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0, true},
+		{FesSimpleComputerInterfaceMemoryHpsDdrID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoFixed720p60ID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoSessionDisplayID, 1, 0, true},
+	};
+	CoreDriverContext ctx{&sms_desc, sms_desc.core.id, 1, {}};
+	sms_driver.BeginSession();
+	const auto id_res = sms_driver.Identify(ctx, 1000);
+	if (!id_res.error.ok()) {
+		std::fprintf(stderr, "sms_driver.Identify failed: %s\n", id_res.error.message.c_str());
+	}
+	assert(id_res.error.ok());
+	assert(sms_driver.Start(ctx, 1000).error.ok());
+	hw.SetPrShellDriver(&sms_driver);
+	assert(hw.AttachPersistentShellDriver(&sms_driver, sms_desc, 14).ok());
+	const auto hw_caps = hw.capabilities();
+	assert(hw_caps.media_stream.interface.id == FesSimpleComputerInterfaceMediaBlobStreamID);
+	assert(hw_caps.media_stream.interface.major == FesSimpleComputerInterfaceMediaBlobStreamMajor);
+	assert(hw_caps.media_stream.interface.minor == FesSimpleComputerInterfaceMediaBlobStreamMinor);
+	assert(hw_caps.media_stream.min_bytes == FesSimpleComputerMediaStreamMinBytes);
+	assert(hw_caps.media_stream.max_bytes == 32768u);
+	assert(hw_caps.media_stream.chunk_bytes == FesSimpleComputerMediaStreamChunkMaxBytes);
+	assert(hw.DetachPersistentShellDriver(1000).ok());
+	assert(hw.capabilities().media_stream.interface.id.empty());
+}
+
 void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 {
 	using namespace mister::native;
@@ -8493,6 +8600,7 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestPersistentShellReportsMediaStreamCapability();
 	TestPersistentShellCaptureSessionDisplayAndCapabilities();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();

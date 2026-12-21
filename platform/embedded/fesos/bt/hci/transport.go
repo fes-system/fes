@@ -20,6 +20,8 @@ const (
 	maxDeferredEvents   = 32
 	maxDeferredOverflow = 256
 	defaultCmdTimeout   = 2 * time.Second
+	aclIdleInterval     = 100 * time.Millisecond
+	evIdleInterval      = 8 * time.Millisecond
 )
 
 type aclTxFrame struct {
@@ -51,11 +53,15 @@ type Transport struct {
 	ifaceNum uint8
 	spec     DongleSpec
 
-	evPipe     usb.Pipe
-	aclInPipe  usb.Pipe
-	aclOutPipe usb.Pipe
-	cmdTimeout time.Duration
-	now        func() time.Time
+	evPipe             usb.Pipe
+	aclInPipe          usb.Pipe
+	aclOutPipe         usb.Pipe
+	aclAppliedInterval time.Duration
+	evAppliedInterval  time.Duration
+	evIdle             bool
+	inCommand          bool
+	cmdTimeout         time.Duration
+	now                func() time.Time
 
 	version    LocalVersion
 	bdAddr     [6]byte
@@ -163,6 +169,48 @@ func (t *Transport) LocalVersion() LocalVersion { return t.version }
 
 // ACLCredits returns currently available controller ACL TX buffer slots.
 func (t *Transport) ACLCredits() int { return t.credits }
+
+// SetACLIdle throttles Bulk-IN ACL polling when no ACL connections are active
+// so idle Bulk-IN NAK splits do not contend with Interrupt/EP0 on single-TT hubs.
+func (t *Transport) SetACLIdle(idle bool) {
+	if t == nil || t.aclInPipe == nil {
+		return
+	}
+	var want time.Duration
+	if idle {
+		want = aclIdleInterval
+	}
+	if want == t.aclAppliedInterval {
+		return
+	}
+	t.aclInPipe.SetIntervalOverride(want)
+	t.aclAppliedInterval = want
+}
+
+// SetEventIdle throttles Interrupt-IN HCI event polling while the stack is idle
+// (no active pairing/inquiry, pending HCI command, or partial event buffered).
+func (t *Transport) SetEventIdle(idle bool) {
+	if t == nil {
+		return
+	}
+	t.evIdle = idle
+	t.syncEventInterval()
+}
+
+func (t *Transport) syncEventInterval() {
+	if t == nil || t.evPipe == nil {
+		return
+	}
+	want := evIdleInterval
+	if t.inCommand || !t.evIdle || t.evLen > 0 {
+		want = 0
+	}
+	if want == t.evAppliedInterval {
+		return
+	}
+	t.evPipe.SetIntervalOverride(want)
+	t.evAppliedInterval = want
+}
 
 // Close releases the 3 USB pipes held by this Bluetooth dongle.
 func (t *Transport) Close() error {
@@ -305,6 +353,12 @@ func (t *Transport) SendCommand(opcode uint16, params []byte, resp []byte) (int,
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	t.inCommand = true
+	t.syncEventInterval()
+	defer func() {
+		t.inCommand = false
+		t.syncEventInterval()
+	}()
 	t.finishActiveSplits()
 	var ctrlErr error
 	busyDeadline := nowFn().Add(50 * time.Millisecond)
@@ -443,8 +497,12 @@ func (t *Transport) Initialize(fw FirmwareLoader) error {
 	if t.aclInPipe != nil {
 		// Throttle Bulk-IN ACL polling while streaming EP0 init/patch commands
 		// so continuous Bulk-IN NAK splits do not contend with Interrupt/EP0 on hub TTs.
-		t.aclInPipe.SetIntervalOverride(100 * time.Millisecond)
-		defer t.aclInPipe.SetIntervalOverride(0)
+		t.aclInPipe.SetIntervalOverride(aclIdleInterval)
+		t.aclAppliedInterval = aclIdleInterval
+		defer func() {
+			t.aclInPipe.SetIntervalOverride(0)
+			t.aclAppliedInterval = 0
+		}()
 	}
 	if err := t.sendStatusCommand(OpcodeReset, nil); err != nil {
 		return fmt.Errorf("bt/hci: initial reset: %w", err)
@@ -735,6 +793,12 @@ func (t *Transport) popCompleteEvent(dst []byte) (int, bool) {
 }
 
 func (t *Transport) pollEvent(dst []byte) (int, error) {
+	prevNonEmpty := t.evLen > 0
+	defer func() {
+		if (t.evLen > 0) != prevNonEmpty {
+			t.syncEventInterval()
+		}
+	}()
 	if n, ok := t.popCompleteEvent(dst); ok {
 		return n, nil
 	}

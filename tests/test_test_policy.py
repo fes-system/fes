@@ -360,6 +360,41 @@ class HostCommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             test_policy.host_test_commands(
                 packages=list(test_policy.EXPENSIVE_HOST_PACKAGES))
+        with self.assertRaises(ValueError):
+            test_policy.host_test_commands(full=True, packages=[])
+
+    def test_sharded_full_mode_partitions_packages_and_spreads_heavy_suites(self):
+        heavy = list(test_policy.HEAVY_FULL_RACE_PACKAGES)
+        extra = [f'github.com/fes-system/fes/sources/software/p{i}' for i in range(6)]
+        # Shuffle heavy packages to the tail to verify they are placed first.
+        packages = [*extra, *reversed(heavy)]
+        commands = test_policy.host_test_commands(full=True, packages=packages)
+        shards = [test_policy.shard_host_commands(commands, i, 3) for i in range(3)]
+        seen = []
+        heavy_per_shard = []
+        for idx, shard in enumerate(shards):
+            primary = next(c for c in shard if c['label'].startswith(test_policy.EXHAUSTIVE_RACE_LABEL))
+            self.assertEqual(primary['label'], f'{test_policy.EXHAUSTIVE_RACE_LABEL} ({idx + 1}/3)')
+            self.assertNotIn('-short', primary['argv'])
+            self.assertEqual(primary['argv'][:4], ['go', 'test', '-race', '-timeout'])
+            shard_pkgs = primary['argv'][5:]
+            seen.extend(shard_pkgs)
+            heavy_per_shard.append(sum(1 for pkg in shard_pkgs if pkg in heavy))
+        self.assertCountEqual(seen, packages)
+        self.assertEqual(sorted(heavy_per_shard), [1, 2, 2])
+        others = [(c['cwd'], c['argv']) for shard in shards for c in shard
+                  if not c['label'].startswith(test_policy.EXHAUSTIVE_RACE_LABEL)]
+        self.assertCountEqual(others, [(c['cwd'], c['argv']) for c in commands
+                                       if c['label'] != test_policy.EXHAUSTIVE_RACE_LABEL])
+
+        listing = '\n'.join(packages) + '\n'
+        with patch.object(host_tests.subprocess, 'check_output', return_value=listing), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(host_tests.main(['--full', '--plan-only', '--shard', '2/3']), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report['mode'], 'full')
+        self.assertEqual(report['shard'], '2/3')
+        self.assertEqual(report['commands'], shards[1])
 
     def test_race_focus_matches_concurrency_names_only(self):
         pattern = re.compile(test_policy.HOST_RACE_FOCUS)

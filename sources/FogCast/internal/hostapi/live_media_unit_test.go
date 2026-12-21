@@ -70,14 +70,15 @@ func TestLiveMediaRoutesRequireExplicitUnitAndKeepPerUnitNames(t *testing.T) {
 		t.Fatalf("invalid requests reached service: replace=%d clear=%d", service.replaceCalls, service.clearCalls)
 	}
 
-	// Insert unit 0 (tape), then insert and eject unit 1 (disk); unit 0's name must remain intact.
-	if w := post("/api/v1/session/live-media", `{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"game.tzx"}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) {
+	// Insert unit 0 (tape), then insert and eject unit 1 (disk); unit 0's name must remain intact
+	// and media_names must reflect every ready unit independently.
+	if w := post("/api/v1/session/live-media", `{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"game.tzx"}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) || !strings.Contains(w.Body.String(), `"media_names":{"0":"game.tzx"}`) {
 		t.Fatalf("insert unit 0: %d %s", w.Code, w.Body)
 	}
-	if w := post("/api/v1/session/live-media", `{"unit":1,"media_id":"`+strings.Repeat("c", 64)+`","name":"disc.dsk"}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) {
+	if w := post("/api/v1/session/live-media", `{"unit":1,"media_id":"`+strings.Repeat("c", 64)+`","name":"disc.dsk"}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) || !strings.Contains(w.Body.String(), `"media_names":{"0":"game.tzx","1":"disc.dsk"}`) {
 		t.Fatalf("insert unit 1 clobbered unit 0 name: %d %s", w.Code, w.Body)
 	}
-	if w := post("/api/v1/session/live-media/clear", `{"unit":1}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) || strings.Contains(w.Body.String(), `"media_ejected"`) {
+	if w := post("/api/v1/session/live-media/clear", `{"unit":1}`, "application/json"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"media_name":"game.tzx"`) || !strings.Contains(w.Body.String(), `"media_names":{"0":"game.tzx"}`) || strings.Contains(w.Body.String(), `"media_ejected"`) {
 		t.Fatalf("eject unit 1 clobbered unit 0 name: %d %s", w.Code, w.Body)
 	}
 }

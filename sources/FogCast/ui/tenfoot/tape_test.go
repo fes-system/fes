@@ -53,7 +53,7 @@ func TestListTapePickerDirMarksPFiles(t *testing.T) {
 	if err := os.WriteFile(oversized, bytes.Repeat([]byte{1}, int(protocol.MaxDevelopmentMediaBytes)+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := listTapePickerDir(tapeTestPackage(), dir)
+	rows, err := listTapePickerDir(tapeTestPackage(), 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestListTapePickerDirMarksPFiles(t *testing.T) {
 }
 
 func TestTapePickerDriveRowsKeepActionsAndFilterFiles(t *testing.T) {
-	rows := tapePickerDriveRows(tapeTestPackage(), []FirmwarePickerRow{
+	rows := tapePickerDriveRows(tapeTestPackage(), 0, []FirmwarePickerRow{
 		{Name: "..", Kind: tapePickerKindParent},
 		{Name: "ZX81/", Kind: tapePickerKindDir},
 		{Name: "maze.p", Kind: tapePickerKindFile, Size: 10},
@@ -117,10 +117,10 @@ func TestOpenTapeFileRejectsWrongClass(t *testing.T) {
 	if err := os.WriteFile(path, []byte("nope"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := importAndArmTape(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, path, nil); err == nil {
+	if _, _, err := importAndArmUnit(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, 0, path, nil); err == nil {
 		t.Fatalf("tzx err = %v", err)
 	}
-	if _, _, err := importAndArmTape(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, dir, nil); err == nil {
+	if _, _, err := importAndArmUnit(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, 0, dir, nil); err == nil {
 		t.Fatalf("directory err = %v", err)
 	}
 }
@@ -757,7 +757,7 @@ func TestEmptyDirectoryDoesNotHideTapePicker(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("not a tape"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := listTapePickerDir(zx81ComputerTapePackage(), dir)
+	rows, err := listTapePickerDir(zx81ComputerTapePackage(), 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +816,7 @@ func TestTapePickerBrowsesAccessibleDirectoriesAndFiltersSystemFiles(t *testing.
 	if !saw {
 		t.Fatalf("configured accessible library missing from roots: %+v", app.tapePickerRows)
 	}
-	top, err := listTapePickerDir(zx81ComputerTapePackage(), root)
+	top, err := listTapePickerDir(zx81ComputerTapePackage(), 0, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,7 +836,7 @@ func TestTapePickerBrowsesAccessibleDirectoriesAndFiltersSystemFiles(t *testing.
 	if !bios || !shelf || files["linux.img"] || files["core.rbf"] {
 		t.Fatalf("directories must stay navigable while system files are filtered: %+v", top)
 	}
-	rows, err := listTapePickerDir(zx81ComputerTapePackage(), games)
+	rows, err := listTapePickerDir(zx81ComputerTapePackage(), 0, games)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +862,7 @@ func TestMediaPickerUsesRunningDiskFormat(t *testing.T) {
 	p := &hostclient.SessionCorePackage{ABI: hostclient.SessionCoreABI{ID: "fes.computer", Major: 1},
 		ActiveInterfaces: []hostclient.SessionCoreInterface{{ID: contract.ID, Major: 1}},
 		MediaUnits:       []protocol.MediaUnitStatus{{Unit: 0, Interface: contract, MinBytes: 174848, MaxBytes: 174848, ChunkBytes: 512, State: "empty"}}}
-	rows, err := listTapePickerDir(p, dir)
+	rows, err := listTapePickerDir(p, 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
