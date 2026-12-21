@@ -585,6 +585,8 @@ ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
 and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
 are in place. Do not reuse another kit's address, host key or baseline. J8G's
 promotion runner does not update other kits' baselines; promotion stays per kit.
+The end-to-end add, flash, re-image and register procedure is
+[kit provisioning](ops/kit-provisioning.md).
 
 ## Evidence boundary
 
