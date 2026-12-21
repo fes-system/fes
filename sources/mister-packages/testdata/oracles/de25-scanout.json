@@ -3,7 +3,7 @@
     "repository": "DeanoC/fes",
     "runtime_base_commit": "9c3635b270a5171bc7b8bbe2217fa0ab56983dfc",
     "note": "Reviewed scanout1.3 contract and generated runtime consumer in the same FES change; base identifies preceding runtime. No physical acceptance.",
-    "header_sha256": "0dae1667dc5dae2c097bb06ec57ba310340f957d07c7bcfb065dcb6d1ff108e9"
+    "header_sha256": "0194804e9fa48408802fc9032ed84a856bbe2877bb67e5306f5ba88256f88f97"
   },
   "fabric_major": 1,
   "fabric_minor": 3,
@@ -14,7 +14,12 @@
     "FesDe25ScanoutErrorDisplay": 128,
     "FesDe25ScanoutFirstFaultStateOffset": 116,
     "FesDe25ScanoutFirstFaultOccupancyOffset": 120,
-    "FesDe25ScanoutFirstFaultGapsOffset": 124
+    "FesDe25ScanoutFirstFaultGapsOffset": 124,
+    "FesDe25ScanoutCommandMode720p60": 16,
+    "FesDe25ScanoutCommandMode720p50": 32,
+    "FesDe25ScanoutModeSupported": 2147483648,
+    "FesDe25ScanoutModeRequested720p50": 1,
+    "FesDe25ScanoutModeActive720p50": 2
   },
   "hardware_acceptance": "not-run"
 }
