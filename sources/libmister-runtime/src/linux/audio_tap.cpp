@@ -268,7 +268,11 @@ bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
 	std::int16_t scratch[kSilenceFrames * kChannels];
 	std::size_t got = 0;
 	const bool clear_first = !fifo_attached_;
-	if (!hardware_->ReadAudioCaptureFifo(scratch, kSilenceFrames, &got, clear_first)) {
+	const auto status = hardware_->ReadAudioCaptureFifo(scratch, kSilenceFrames, &got, clear_first);
+	if (status == Hardware::AudioCaptureFifoRead::busy) {
+		return false;
+	}
+	if (status != Hardware::AudioCaptureFifoRead::ok) {
 		fifo_attached_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;

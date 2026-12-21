@@ -3821,31 +3821,38 @@ int main(int argc, char** argv)
 		assert(next.sequence != chunk.sequence);
 	}
 	{
-		// Generic FPGA audio capture FIFO (0x4143): clears on attach, emits
-		// stereo fpga_fifo chunks, and falls back to silence if detached.
+		// Generic FPGA audio capture FIFO (0x4143): clears on attach, preserves
+		// attachment and buffered samples across busy polls, emits stereo
+		// fpga_fifo chunks, and falls back to silence if unavailable.
 		Fixture f;
 		std::atomic<bool> fifo_present{true};
 		std::atomic<int> clears{0};
 		std::atomic<int> calls{0};
 		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
-				std::size_t* got, bool clear_first) -> bool {
+				std::size_t* got, bool clear_first) -> mister::Hardware::AudioCaptureFifoRead {
 			if (!fifo_present.load()) {
 				*got = 0;
-				return false;
+				return mister::Hardware::AudioCaptureFifoRead::unavailable;
+			}
+			const int n = calls.fetch_add(1);
+			if (n == 1 || n == 2) {
+				*got = 0;
+				return mister::Hardware::AudioCaptureFifoRead::busy;
 			}
 			if (clear_first) clears.fetch_add(1);
-			const int n = calls.fetch_add(1);
-			if (n == 0) {
-				const std::size_t frames = std::min<std::size_t>(max_frames, 960);
+			if (n == 0 || n == 3) {
+				const std::size_t base = (n == 3) ? 480u : 0u;
+				const std::size_t frames = std::min<std::size_t>(max_frames, 480);
 				for (std::size_t i = 0; i < frames; ++i) {
-					out[i * 2] = static_cast<std::int16_t>(100 + i);
-					out[i * 2 + 1] = static_cast<std::int16_t>(-200 - static_cast<int>(i));
+					const std::size_t idx = base + i;
+					out[i * 2] = static_cast<std::int16_t>(100 + idx);
+					out[i * 2 + 1] = static_cast<std::int16_t>(-200 - static_cast<int>(idx));
 				}
 				*got = frames;
 			} else {
 				*got = 0;
 			}
-			return true;
+			return mister::Hardware::AudioCaptureFifoRead::ok;
 		};
 		assert(f.runtime.Start().ok());
 		mister::CapturedAudioChunk live;
@@ -3862,7 +3869,7 @@ int main(int argc, char** argv)
 		assert(live.frames == 960 && live.pcm.size() == 960u * 4u);
 		const auto* stereo = reinterpret_cast<const std::int16_t*>(live.pcm.data());
 		assert(stereo[0] == 100 && stereo[1] == -200);
-		assert(stereo[2] == 101 && stereo[3] == -201);
+		assert(stereo[480 * 2] == 580 && stereo[480 * 2 + 1] == -680);
 
 		fifo_present.store(false);
 		bool saw_silence = false;
