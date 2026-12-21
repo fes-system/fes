@@ -831,7 +831,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
             scaled_16x9 = Path(tmp) / "scaled.png"
             write_png_hdr(raw_vga, 320, 400)
             write_png_hdr(scaled_16x9, 1280, 720)
-            self.assertIn("iw*0.147", smoke.doom_hud_crop_filter(raw_vga))
+            self.assertIn("iw*0.170", smoke.doom_hud_crop_filter(raw_vga))
             self.assertIn("iw*0.11", smoke.doom_hud_crop_filter(scaled_16x9))
 
     def test_dos_prompt_crop_filters_handles_raw_cropped_and_pillarboxed_frames(self):

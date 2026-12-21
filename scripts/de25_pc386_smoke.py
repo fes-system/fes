@@ -142,7 +142,7 @@ def doom_hud_crop_filter(frame: Path) -> str:
     """Select the Doom E1M1 HUD crop for raw VGA (<= 1.55) vs 16:9 pillarboxed frames."""
     dims = png_dimensions(frame)
     if dims is not None and dims[1] > 0 and (dims[0] / dims[1]) <= 1.55:
-        return "crop=iw*0.147:ih*0.041:iw*0.160:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
+        return "crop=iw*0.170:ih*0.041:iw*0.150:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
     return "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor"
 
 
