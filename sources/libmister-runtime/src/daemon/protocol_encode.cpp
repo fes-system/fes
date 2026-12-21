@@ -909,6 +909,7 @@ void AppendCoreOptions(BoundedOutput* output, const std::vector<CoreOption>* opt
 		output->Append("],\"value\":");
 		output->Append(std::to_string(option.value));
 		if (option.disabled) output->Append(",\"disabled\":true");
+		if (option.next_launch) output->Append(",\"next_launch\":true");
 		output->Append("}");
 	}
 	output->Append("]");

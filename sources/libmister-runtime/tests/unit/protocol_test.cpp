@@ -1393,12 +1393,12 @@ void TestCoreOptionsAreReadAndSet()
 	mister::CoreOption first, second;
 	first.id = 70; first.value = 1; first.label = "System \"Type\""; first.values = {"Auto", "PAL"};
 	second.id = 47; second.page = "Audio & Video"; second.label = "Palette"; second.values = {"A", "B"};
-	second.disabled = true;
+	second.disabled = second.next_launch = true;
 	const std::vector<mister::CoreOption> options = {first, second};
 	const std::string encoded = mister::daemon::EncodeResponse(2, true, Status{}, "v1", nullptr, nullptr, nullptr, nullptr, nullptr,
 		nullptr, nullptr, nullptr, nullptr, &options);
 	assert(encoded.find(",\"core_options\":[{\"id\":70,\"label\":\"System \\\"Type\\\"\",\"values\":[\"Auto\",\"PAL\"],\"value\":1},"
-		"{\"id\":47,\"page\":\"Audio & Video\",\"label\":\"Palette\",\"values\":[\"A\",\"B\"],\"value\":0,\"disabled\":true}]") !=
+		"{\"id\":47,\"page\":\"Audio & Video\",\"label\":\"Palette\",\"values\":[\"A\",\"B\"],\"value\":0,\"disabled\":true,\"next_launch\":true}]") !=
 		std::string::npos);
 	assert(mister::daemon::EncodeResponse(2, true, Status{}, "v1").find("core_options") == std::string::npos);
 }

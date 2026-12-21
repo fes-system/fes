@@ -49,6 +49,9 @@ func (a *App) settingsCoreOptionsRowsLocked() []SettingsRow {
 			value = option.Values[option.Value]
 		}
 		description := option.Page
+		if option.NextLaunch {
+			description = "A change applies the next time a game starts."
+		}
 		if option.Disabled {
 			description = "Not available with this game or these settings."
 		}
@@ -72,7 +75,7 @@ func (a *App) settingsCoreOptionLocked(rowID string) (protocol.CoreOption, bool)
 }
 
 // stepCoreOptionLocked moves a setting to its next or previous value. The core
-// takes it at once; a press during that exchange is dropped.
+// takes it at once, or at the next launch if it says so; a press during that exchange is dropped.
 func (a *App) stepCoreOptionLocked(option protocol.CoreOption, cmd Command) {
 	n := uint(len(option.Values))
 	value := option.Value

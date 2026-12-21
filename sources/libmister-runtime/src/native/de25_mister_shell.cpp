@@ -723,6 +723,24 @@ bool UnsupportedOption(const std::string& core, const std::string& label)
 	return std::any_of(std::begin(names), std::end(names), is) ||
 		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
 }
+
+// The region settings of the cores that make the memory clock with the PLL they
+// retune for the region. The SDRAM restarts with that PLL.
+bool RetunesMemory(const std::string& core, const std::string& label)
+{
+	return (CaseEqual(core, "NES") && CaseEqual(label, "System Type")) ||
+		(CaseEqual(core, "SNES") && CaseEqual(label, "Video Region")) ||
+		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode"));
+}
+
+void SetField(std::array<std::uint16_t, 8>* status, const MisterOption& option, unsigned value)
+{
+	for (unsigned at = 0; at < option.width; ++at) {
+		const unsigned bit = option.low + at;
+		const auto flag = std::uint16_t(1u << (bit % 16));
+		(*status)[bit / 16] = std::uint16_t(((*status)[bit / 16] & ~flag) | ((value >> at & 1u) ? flag : 0));
+	}
+}
 } // namespace
 
 std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask)
@@ -771,6 +789,7 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) used[bit] = true;
+		option.retunes = RetunesMemory(fields.front(), option.label);
 		options.push_back(option);
 	}
 	return options;
@@ -866,8 +885,9 @@ void De25MisterShellCoreDriver::BeginSession()
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = wide_ = false;
+	shell_seen_ = identified_ = wide_ = file_sent_ = false;
 	status_.fill(0);
+	chosen_.fill(0);
 	config_.clear();
 	joystick_.clear();
 	uart_line_.clear();
@@ -909,12 +929,13 @@ Error De25MisterShellCoreDriver::Options(std::vector<CoreOption>* options, std::
 		state.id = option.low;
 		for (unsigned at = 0; at < option.width; ++at) {
 			const unsigned bit = option.low + at;
-			state.value |= unsigned(status_[bit / 16] >> (bit % 16) & 1u) << at;
+			state.value |= unsigned(chosen_[bit / 16] >> (bit % 16) & 1u) << at;
 		}
 		state.page = std::move(option.page);
 		state.label = std::move(option.label);
 		state.values = std::move(option.values);
 		state.disabled = option.disabled;
+		state.next_launch = option.retunes && file_sent_;
 		options->push_back(std::move(state));
 	}
 	return {};
@@ -931,15 +952,17 @@ Error De25MisterShellCoreDriver::SetOption(unsigned low, unsigned value, std::ui
 		if (option.low != low) continue;
 		if (option.disabled) return {ErrorCode::invalid_request, "the core has this setting greyed out now", "input"};
 		if (value >= option.values.size()) break;
-		const auto previous = status_;
-		for (unsigned at = 0; at < option.width; ++at) {
-			const unsigned bit = option.low + at;
-			const auto flag = std::uint16_t(1u << (bit % 16));
-			status_[bit / 16] = std::uint16_t((status_[bit / 16] & ~flag) | ((value >> at & 1u) ? flag : 0));
+		if (!option.retunes || !file_sent_) {
+			const auto previous = status_;
+			SetField(&status_, option, value);
+			const Error error = Status(false, deadline);
+			if (!error.ok()) {
+				status_ = previous;
+				return error;
+			}
 		}
-		const Error error = Status(false, deadline);
-		if (!error.ok()) status_ = previous;
-		return error;
+		SetField(&chosen_, option, value);
+		return {};
 	}
 	return {ErrorCode::invalid_request, "the core has no such setting or value", "input"};
 }
@@ -1134,6 +1157,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 {
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	file_sent_ = true;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	MisterBootLoad boot;
 	Error error = MisterBootPlan(bytes, &boot);

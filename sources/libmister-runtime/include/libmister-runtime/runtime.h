@@ -241,12 +241,13 @@ struct MediaUnitCapability {
 };
 
 // One setting of a running MiSTer core's own menu. id is its lowest status
-// bit, value an index into values. A disabled one is shown greyed.
+// bit, value an index into values. A disabled one is shown greyed. A
+// next_launch one shows the user's choice, which the running game does not have.
 struct CoreOption {
 	unsigned id = 0, value = 0;
 	std::string page, label;
 	std::vector<std::string> values;
-	bool disabled = false;
+	bool disabled = false, next_launch = false;
 };
 
 struct CoreOptionChange {

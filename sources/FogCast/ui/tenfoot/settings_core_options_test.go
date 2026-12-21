@@ -35,7 +35,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		if req.Set != nil && req.Set.ID == 70 {
 			region = req.Set.Value
 		}
-		options := []protocol.CoreOption{{ID: 70, Label: "Region", Values: []string{"NTSC", "PAL"}, Value: region}}
+		options := []protocol.CoreOption{{ID: 70, Label: "Region", Values: []string{"NTSC", "PAL"}, Value: region, NextLaunch: true}}
 		if region == 1 {
 			// A setting that shows only in PAL, ahead of the one in use.
 			options = append([]protocol.CoreOption{{ID: 20, Page: "Video", Label: "Border", Values: []string{"Off", "On"}, Disabled: true}}, options...)
@@ -78,6 +78,9 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		}
 	}
 	waitSnapshot(t, app, rowsAre("Region=NTSC"))
+	if row := app.Snapshot().Settings.Rows[0]; !strings.Contains(row.Description, "next time a game starts") {
+		t.Fatalf("a setting that waits for the next launch says %q", row.Description)
+	}
 	app.HandleCommand(CmdRight, now)
 	waitSnapshot(t, app, rowsAre("Border=Off Region=PAL"))
 	// The row in use stays in use when another appears above it.

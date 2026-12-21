@@ -131,7 +131,8 @@ neither panel becomes a long list:
 ### Core settings (`section-core-options`)
 Present only while a MiSTer port runs. One row per setting of the core's own
 menu, in its order, with the page as the description. Left/Right changes a value
-and the core takes it at once. A greyed row is one the core does not offer with
+and the core takes it at once, or at the next launch where the description says
+so (the region on NES, SNES and Neo Geo). A greyed row is one the core does not offer with
 this game. The kit keeps the choices per core, so the section has no override
 scope.
 

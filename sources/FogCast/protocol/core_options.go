@@ -1,8 +1,9 @@
 package protocol
 
 // CoreOption is one setting of a running MiSTer core's own menu. Value is an
-// index into Values, and a disabled setting is shown greyed. ID holds within
-// one core package; a setting is known across packages by its page and label.
+// index into Values, and a disabled setting is shown greyed. A NextLaunch one
+// shows the choice, which the running game does not have. ID holds within one
+// core package; a setting is known across packages by its page and label.
 type CoreOption struct {
 	ID       uint     `json:"id"`
 	Page     string   `json:"page,omitempty"`
@@ -10,6 +11,8 @@ type CoreOption struct {
 	Values   []string `json:"values"`
 	Value    uint     `json:"value"`
 	Disabled bool     `json:"disabled,omitempty"`
+
+	NextLaunch bool `json:"next_launch,omitempty"`
 }
 
 // CoreOptions is what the core shows now, in its menu's order.

@@ -206,8 +206,11 @@ are not supported.
 A port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
-shows the ones the core shows. The core takes a change at once, and the kit
-keeps it in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
+shows the ones the core shows. The core takes a change at once, except the
+region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
+a running game does not survive, so it waits for the next launch. A port whose
+region setting does the same needs a line in the driver's `RetunesMemory`. The kit
+keeps a change in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
 again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`.
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES

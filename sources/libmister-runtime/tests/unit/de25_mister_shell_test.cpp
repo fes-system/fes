@@ -1271,10 +1271,22 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(fake.status[1] == greyed);
 	fake.osd_mask = 0;
 	assert(driver.SetOption(30, 1, ~0ull).ok() && fake.status[1] == (greyed | 1u << 14));
+	// A game keeps its region: that setting retunes the memory clock under it.
+	assert(driver.Options(&states, ~0ull).ok() && !states[0].next_launch);
+	assert(driver.LoadMedia({1, 2, 3}, ~0ull).ok());
+	const auto running = fake.status[4];
+	assert(driver.SetOption(70, 2, ~0ull).ok() && fake.status[4] == running);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 2 && states[0].next_launch && !states[1].next_launch);
+	// Another choice still reaches the core, without the one that waits.
+	assert(driver.SetOption(47, 1, ~0ull).ok() && fake.status[2] == (1u << 15) && fake.status[4] == running);
 	// The next session starts from the core's defaults.
 	driver.BeginSession();
 	assert(driver.Identify(context, ~0ull).error.ok());
-	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && fake.status[4] == 0);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && !states[0].next_launch && fake.status[4] == 0);
+	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
+		assert(MisterOptions(retunes, 0).at(0).retunes);
+	// The PSX retunes only its video clock.
+	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
 }
 
 int main()

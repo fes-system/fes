@@ -5655,7 +5655,10 @@ page, label and value, not by status bit. For a streamed file on such a package
 it sets them before `load_media_stream` and again after it, for settings the core
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
-it. A setting that is gone, refused or unreadable
+it. One marked `next_launch` (the region of a
+core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+reported, but reaches the core only before the next launch's file, because a
+game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
 **Settings › Core settings**, which is present only while a MiSTer port runs.
 

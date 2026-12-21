@@ -159,6 +159,8 @@ struct MisterOption {
 	std::string page, label;
 	std::vector<std::string> values;
 	bool disabled = false;
+	// The core retunes its memory clock for it, so a game cannot run through a change.
+	bool retunes = false;
 };
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
@@ -216,6 +218,8 @@ public:
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
 	// Set the setting whose lowest status bit is low, as a menu choice does.
+	// Once a file is loaded, one that retunes the memory clock is only
+	// reported back, for the caller to set before the next launch's file.
 	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
 private:
 	Error Status(bool reset, std::uint64_t deadline);
@@ -250,6 +254,9 @@ private:
 	// Status bits the session's media sets beside reset (bit 0): the Neo Geo
 	// core's bit 1 selects MVS, which the core latches while it is in reset.
 	std::array<std::uint16_t, 8> status_{};
+	// The settings as the user chose them: status_ but for those that wait.
+	std::array<std::uint16_t, 8> chosen_{};
+	bool file_sent_ = false;
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
