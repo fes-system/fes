@@ -22,8 +22,6 @@ import (
 const pceSectorBytes = 2352
 const pceSystemCardBytes = 256 << 10
 
-var ErrPceCHDUnavailable = errors.New("PC Engine CD CHD launch requires chdman and prlimit on the Linux FogCast host")
-
 type pceCueTrack struct {
 	file           int
 	mode           uint32
@@ -71,7 +69,25 @@ func cueSector(value string) (int64, error) {
 	return (msf[0]*60+msf[1])*75 + msf[2], nil
 }
 
+// rawCDKind is the stream one CD core takes: its signature, BIOS size and
+// whether its data tracks may be Mode 2 (the PlayStation's).
+type rawCDKind struct {
+	magic     string
+	biosBytes int64
+	mode2     bool
+}
+
+var (
+	pceRawCD  = rawCDKind{"FESPCD2\x00", pceSystemCardBytes, false}
+	megaRawCD = rawCDKind{"FESMCD1\x00", 128 << 10, false}
+	psxRawCD  = rawCDKind{"FESPSX1\x00", 512 << 10, true}
+)
+
 func parsePceCue(data []byte) ([]string, []pceCueTrack, error) {
+	return parseRawCue(data, false)
+}
+
+func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	references, err := ParseReferencedMedia("disc.cue", bytes.NewReader(data))
 	if err != nil {
@@ -113,6 +129,11 @@ func parsePceCue(data []byte) ([]string, []pceCueTrack, error) {
 			switch strings.ToUpper(fields[2]) {
 			case "AUDIO":
 			case "MODE1/2352":
+				track.mode = 1
+			case "MODE2/2352":
+				if !mode2 {
+					return nil, nil, fmt.Errorf("unsupported PC Engine CD track mode %q", fields[2])
+				}
 				track.mode = 1
 			default:
 				return nil, nil, fmt.Errorf("unsupported PC Engine CD track mode %q", fields[2])
@@ -180,21 +201,27 @@ func IsPceCDImage(name string) bool {
 }
 
 func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, systemCard, false)
+	return openRawCD(ctx, libraryRoot, discPath, systemCard, pceRawCD)
 }
 
 func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, bios, true)
+	return openRawCD(ctx, libraryRoot, discPath, bios, megaRawCD)
 }
 
-func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, megaCD bool) (*PceCDImage, error) {
+// OpenPsxCD builds the FESPSX1 stream the MiSTer shell's PSX core takes: the
+// raw-CD track table, the user's 512 KiB BIOS, then the disc's sectors.
+func OpenPsxCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCD(ctx, libraryRoot, discPath, bios, psxRawCD)
+}
+
+func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
 	if strings.EqualFold(path.Ext(discPath), ".chd") {
-		return openPceCHD(ctx, libraryRoot, discPath, systemCard, megaCD)
+		return openPceCHD(ctx, libraryRoot, discPath, systemCard, kind)
 	}
-	return openPceCue(ctx, libraryRoot, discPath, systemCard, megaCD)
+	return openPceCue(ctx, libraryRoot, discPath, systemCard, kind)
 }
 
-func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, megaCD bool) (_ *PceCDImage, resultErr error) {
+func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -213,7 +240,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, me
 	if err := errors.Join(readErr, cue.Close()); err != nil {
 		return nil, err
 	}
-	names, tracks, err := parsePceCue(data)
+	names, tracks, err := parseRawCue(data, kind.mode2)
 	if err != nil {
 		return nil, err
 	}
@@ -227,10 +254,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, me
 			resultErr = errors.Join(resultErr, image.Close())
 		}
 	}()
-	magic, biosBytes := "FESPCD2\x00", int64(pceSystemCardBytes)
-	if megaCD {
-		magic, biosBytes = "FESMCD1\x00", 128<<10
-	}
+	magic, biosBytes := kind.magic, kind.biosBytes
 	info, err := bios.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != biosBytes {
 		return nil, fmt.Errorf("CD launch requires a %d KiB BIOS", biosBytes>>10)

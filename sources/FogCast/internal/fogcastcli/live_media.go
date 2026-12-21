@@ -28,6 +28,8 @@ func runLiveMediaCommand(ctx context.Context, origin string, args []string) comm
 		return diskDataThroughHostAPI(ctx, origin, "", "")
 	case "insert-floppy", "eject-floppy":
 		return floppyThroughHostAPI(ctx, origin, args)
+	case "insert-cd", "eject-cd":
+		return cdThroughHostAPI(ctx, origin, args)
 	case "insert-library-disk":
 		if len(args) != 3 {
 			return fail(errors.New("usage: fogcast insert-library-disk <game-id> <base-media-id>"))
@@ -86,7 +88,8 @@ func changeTapeThroughHostAPI(ctx context.Context, origin, arg string) commandRe
 	if !b.Valid() || !protocol.LiveMediaCapable(prior.CorePackage) {
 		return fail(protocol.LiveMediaIdentityError())
 	}
-	payload, _ := json.Marshal(protocol.LiveMediaRequest{MediaID: mediaID, Name: name})
+	u := uint8(0)
+	payload, _ := json.Marshal(protocol.LiveMediaRequest{Unit: &u, MediaID: mediaID, Name: name})
 	after, err := postLiveMediaSession(ctx, hostMutationClient(), origin, "/api/v1/session/live-media", payload, &b, prior.ID)
 	if err != nil {
 		return fail(err)
@@ -112,7 +115,9 @@ func ejectTapeThroughHostAPI(ctx context.Context, origin string) commandResult {
 	if !b.Valid() || !protocol.LiveMediaCapable(prior.CorePackage) {
 		return fail(protocol.LiveMediaIdentityError())
 	}
-	after, err := postLiveMediaSession(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", nil, &b, prior.ID)
+	u := uint8(0)
+	payload, _ := json.Marshal(protocol.LiveMediaClearRequest{Unit: &u})
+	after, err := postLiveMediaSession(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", payload, &b, prior.ID)
 	if err != nil {
 		return fail(err)
 	}
@@ -233,12 +238,10 @@ var (
 	// change-tape accepts native library play. A fes.computer ZX81 launch is
 	// native; the legacy blob mailbox remains a development load.
 	tapeMedia = sessionMediaForm{capable: protocol.LiveMediaCapable, native: true}
-	// A recognized fes.computer library launch runs as native play.
-	diskMedia = sessionMediaForm{capable: diskCapable, native: true}
-	// change-disk also inserts into a running Spectrum's unit-1 disk.
-	// eject-disk stays on diskMedia: the host's clear ejects a Spectrum's
-	// cassette, not its disk.
-	changeDiskMedia = sessionMediaForm{capable: func(p *protocol.CorePackageStatus) bool { return diskCapable(p) || spectrumDiskCapable(p) }, native: true}
+	// change-disk and eject-disk target unit 1 on a Spectrum with a disk drive,
+	// or unit 0 on single-disk home computers.
+	diskMedia = sessionMediaForm{capable: func(p *protocol.CorePackageStatus) bool { return diskCapable(p) || spectrumDiskCapable(p) }, native: true}
+	changeDiskMedia = diskMedia
 	cassetteMedia   = sessionMediaForm{capable: cassetteCapable, native: true}
 )
 
@@ -298,7 +301,7 @@ func postSessionMedia(ctx context.Context, client *http.Client, origin, path str
 }
 
 func liveMediaCommand(name string) bool {
-	return name == "save-disk" || name == "insert-library-disk" || name == "insert-floppy" || name == "eject-floppy" || name == "change-tape" || name == "eject-tape" || name == "change-disk" || name == "eject-disk" ||
+	return name == "save-disk" || name == "insert-library-disk" || name == "insert-floppy" || name == "eject-floppy" || name == "insert-cd" || name == "eject-cd" || name == "change-tape" || name == "eject-tape" || name == "change-disk" || name == "eject-disk" ||
 		name == "change-cassette" || name == "eject-cassette"
 }
 
@@ -340,8 +343,9 @@ func changeDiskThroughHostAPI(ctx context.Context, origin, arg string) commandRe
 	if err != nil {
 		return fail(err)
 	}
+	unit := diskUnitForPackage(prior.CorePackage)
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
-	payload, _ := json.Marshal(protocol.LiveMediaRequest{MediaID: mediaID, Name: name})
+	payload, _ := json.Marshal(protocol.LiveMediaRequest{Unit: &unit, MediaID: mediaID, Name: name})
 	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media", payload, &b, prior.ID, changeDiskMedia)
 	if err != nil {
 		return fail(err)
@@ -356,12 +360,21 @@ func ejectDiskThroughHostAPI(ctx context.Context, origin string) commandResult {
 	if err != nil {
 		return fail(err)
 	}
+	unit := diskUnitForPackage(prior.CorePackage)
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
-	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", nil, &b, prior.ID, diskMedia)
+	payload, _ := json.Marshal(protocol.LiveMediaClearRequest{Unit: &unit})
+	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", payload, &b, prior.ID, diskMedia)
 	if err != nil {
 		return fail(err)
 	}
 	return diskResult(prior, after, b)
+}
+
+func diskUnitForPackage(p *protocol.CorePackageStatus) uint8 {
+	if spectrumDiskCapable(p) {
+		return protocol.SpectrumDiskUnit
+	}
+	return 0
 }
 
 func changeCassetteThroughHostAPI(ctx context.Context, origin, arg string) commandResult {
@@ -375,8 +388,9 @@ func changeCassetteThroughHostAPI(ctx context.Context, origin, arg string) comma
 	if err != nil {
 		return fail(err)
 	}
+	unit := protocol.SpectrumTapeUnit
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
-	payload, _ := json.Marshal(protocol.LiveMediaRequest{MediaID: mediaID, Name: name})
+	payload, _ := json.Marshal(protocol.LiveMediaRequest{Unit: &unit, MediaID: mediaID, Name: name})
 	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media", payload, &b, prior.ID, cassetteMedia)
 	if err != nil {
 		return fail(err)
@@ -391,8 +405,10 @@ func ejectCassetteThroughHostAPI(ctx context.Context, origin string) commandResu
 	if err != nil {
 		return fail(err)
 	}
+	unit := protocol.SpectrumTapeUnit
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
-	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", nil, &b, prior.ID, cassetteMedia)
+	payload, _ := json.Marshal(protocol.LiveMediaClearRequest{Unit: &unit})
+	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", payload, &b, prior.ID, cassetteMedia)
 	if err != nil {
 		return fail(err)
 	}

@@ -15,7 +15,7 @@ const (
 	ConfigRelPath  = "FES/BOOT.CFG"
 	MaxConfigBytes = 256
 	OSLinux        = "linux"
-	OSTamago       = "tamago"
+	OSFesOS        = "fesos"
 )
 
 var (
@@ -30,7 +30,7 @@ type Config struct {
 }
 
 func ValidTarget(target string) bool {
-	return target == OSLinux || target == OSTamago
+	return target == OSLinux || target == OSFesOS
 }
 
 // Parse decodes FES/BOOT.CFG text according to the shared selector contract.

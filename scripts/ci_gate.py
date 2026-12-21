@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.affected import CORES, LANES
+from scripts.affected import CORES, LANES, RUNTIME_SIMULATION_CORES
 from scripts.ci_simulations import TIERS, simulation_matrix, tier_for_event
 from scripts.test_policy import validate_test_modes
 from scripts.parent_tests import parent_partitions
@@ -12,7 +12,7 @@ from scripts.parent_tests import parent_partitions
 JOB_LANES = {
     'parent-tests': 'parent', 'consistency': 'parent', 'host': 'host',
     'runtime': 'runtime', 'contracts': 'contracts',
-    'fpga-producer': 'fpga', 'tamago': 'tamago',
+    'fpga-producer': 'fpga', 'fesos': 'fesos',
 }
 
 
@@ -25,7 +25,7 @@ def validate_plan(lanes, cores):
         raise ValueError('Core selections must be a list of names')
     if len(cores) != len(set(cores)) or not set(cores) <= set(CORES):
         raise ValueError('Core selections must be unique known cores')
-    if cores and not lanes['fpga']:
+    if not lanes['fpga'] and not set(cores) <= RUNTIME_SIMULATION_CORES:
         raise ValueError('Simulation selections require the FPGA lane')
 
 

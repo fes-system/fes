@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,13 +36,53 @@ _GPU_LEASE_ENVIRONMENT = (
     "NEXTPNR_REQUIRE_GPU", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
     "CUDA_VISIBLE_DEVICES",
 )
+# Fallback search path after authenticated tool directories. /usr/local/bin is
+# the usual location of a manually installed ninja when ninja-build is absent.
+_SYSTEM_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
+
+
+def _recorded_ninja_directory() -> str | None:
+    """Directory of the ninja binary the toolchain cache probe records.
+
+    ``compiler_inventory`` finds ``ninja`` with ``shutil.which`` on the caller
+    PATH. Functional builds replace that PATH, so the directory that held the
+    recorded command has to be copied into the controlled search path. The
+    lexical parent is kept: resolving a symlink would drop the ``ninja`` name
+    the later PATH lookup uses.
+    """
+    found = shutil.which("ninja")
+    if not found:
+        return None
+    path = Path(found)
+    try:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path.parent)
+    except OSError:
+        return None
+    return None
+
+
+def _controlled_path(tools: dict[str, Path]) -> str:
+    parents = {str(path.parent) for path in tools.values()}
+    ninja_dir = _recorded_ninja_directory()
+    if ninja_dir is not None and ninja_dir not in _SYSTEM_PATH:
+        parents.add(ninja_dir)
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for directory in (*sorted(parents), *_SYSTEM_PATH):
+        if directory not in seen:
+            seen.add(directory)
+            ordered.append(directory)
+    return ":".join(ordered)
+
 
 def execution_environment(home: Path, tools: dict[str, Path]) -> dict[str, str]:
     # No ambient loader, Yosys, GPU, Python-path or user rc/cache settings enter
     # synthesis/placement. FunctionalInvocation separately restores gpu-run's
     # lease marker and visibility mask when one is active. Executables are absolute.
-    bins = sorted({str(path.parent) for path in tools.values()})
-    return {"PATH": ":".join([*bins, "/usr/bin", "/bin"]),
+    # The recorded ninja directory is included so a later build stage runs the
+    # same binary the cache check saw, including a custom install prefix.
+    return {"PATH": _controlled_path(tools),
             "HOME": str(home), "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}
 
 

@@ -12,6 +12,7 @@
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_gp.hpp"
+#include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/linux/de25_menu.hpp"
@@ -76,6 +77,14 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.pong") return "pong";
 	if (persona.core_id == "fes.riscv") return "riscv";
 	if (persona.core_id == "fes.spectrum") return "spectrum";
+	if (persona.core_id == "fes.c64") return "c64";
+	if (persona.core_id == "fes.pcxt-dos") return "pcxt-dos";
+	if (persona.core_id == "fes.atari-st") return "atari-st";
+	if (persona.core_id == "fes.apple2") return "apple2";
+	if (persona.core_id == "fes.pc286") return "pc286";
+	if (persona.core_id == "fes.sg1000") return "sg1000";
+	if (persona.core_id == "fes.coleco") return "coleco";
+	if (persona.core_id == "fes.sms") return "sms";
 	return persona.id;
 }
 
@@ -197,12 +206,25 @@ void AppendInterfacesFromCaps(std::uint32_t caps, const CapInterfaceSpec* table,
 	}
 }
 
+void AppendUniqueInterface(std::vector<CoreInterface>* out, const CoreInterface& iface)
+{
+	const bool exists = std::any_of(out->begin(), out->end(),
+		[&](const CoreInterface& item) {
+			return item.id == iface.id &&
+				item.major == iface.major &&
+				item.minor == iface.minor;
+		});
+	if (!exists) out->push_back(iface);
+}
+
 Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 {
 	constexpr std::uint64_t kGuestRamOffset = 0x04000000u;
-	constexpr std::uint64_t kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kGuestRamBytes = 32u << 20;
 	constexpr std::uint64_t kVramOffset = 0x00800000u;
 	constexpr std::uint64_t kVramBytes = 256u << 10;
+	constexpr std::uint64_t kMpuCtlOffset = generated::FesPc386Mpu401WindowOffset;
+	constexpr std::uint64_t kMpuCtlBytes = generated::FesPc386Mpu401ControlBytes;
 	constexpr std::size_t kGrant = 4u << 20;
 	const struct {
 		std::uint64_t offset;
@@ -210,6 +232,7 @@ Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 	} kRegions[] = {
 		{kGuestRamOffset, kGuestRamBytes},
 		{kVramOffset, kVramBytes},
+		{kMpuCtlOffset, kMpuCtlBytes},
 	};
 	for (const auto& region : kRegions) {
 		for (std::uint64_t at = 0; at < region.bytes; at += kGrant) {
@@ -239,7 +262,13 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		return {};
 	}
-	if (persona.core_id == "fes.spectrum") {
+	const std::uint32_t required_firmware_bytes =
+		(persona.core_id == "fes.spectrum") ? 16384u :
+		(persona.core_id == "fes.c64") ? 36864u :
+		(persona.core_id == "fes.pcxt-dos") ? 73728u :
+		(persona.core_id == "fes.atari-st") ? 196608u :
+		(persona.core_id == "fes.apple2") ? 16384u : 0u;
+	if (required_firmware_bytes > 0) {
 		if (firmware_path.empty()) {
 			return SessionFailure(ErrorCode::invalid_request,
 				"PR persona requires firmware_path", "firmware");
@@ -250,7 +279,8 @@ Error PrevalidateDe25PrPersonaFirmware(const De25HdmiPrShellPersona& persona,
 		}
 		ComputerMediaSnapshot local_snapshot;
 		ComputerMediaSnapshot* target_snapshot = out_snapshot ? out_snapshot : &local_snapshot;
-		const Error err = target_snapshot->Prepare(firmware_path, 16384u, 16384u, clock, deadline);
+		const Error err = target_snapshot->Prepare(
+			firmware_path, required_firmware_bytes, required_firmware_bytes, clock, deadline);
 		if (!err.ok()) {
 			return {ErrorCode::invalid_request,
 				"firmware source cannot be admitted at its declared size: " + err.message, "firmware"};
@@ -338,6 +368,7 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 		caps |= static_cast<std::uint32_t>(caps_high) << 16;
 	}
 
+	const bool wants_capture = !persona.capture.empty();
 	const bool requires_hps_window =
 		(abi_tag == FesComputerAbiTag && (caps & FesComputerCapabilityMemoryHpsDdr)) ||
 		(abi_tag == FesApplicationAbiTag && (caps & FesApplicationCapabilityMemoryHpsDdr)) ||
@@ -345,6 +376,19 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 	if (requires_hps_window && !window_open) {
 		return SessionFailure(ErrorCode::invalid_request,
 			"PR persona declares fes.memory.hps-ddr without an open HPS DDR window",
+			"admission");
+	}
+	if (wants_capture && !window_open) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR capture persona requires an open HPS DDR window",
+			"admission");
+	}
+	if (wants_capture &&
+		(abi_tag == FesComputerAbiTag || abi_tag == FesApplicationAbiTag ||
+			abi_tag == FesSimpleComputerAbiTag) &&
+		!requires_hps_window) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR capture persona must declare fes.memory.hps-ddr",
 			"admission");
 	}
 
@@ -500,6 +544,33 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 			sizeof(kSimpleComputerTable) / sizeof(kSimpleComputerTable[0]), &desc.interfaces);
 	}
 
+	if (wants_capture && abi_tag == FesGpAbiTag) {
+		AppendUniqueInterface(&desc.interfaces, {FesComputerInterfaceMemoryHpsDdrID, 1, 0, true});
+	}
+	if (requires_hps_window || wants_capture) {
+		AppendUniqueInterface(&desc.interfaces, {kDe25HpsWindowInterfaceID, 1, 0, true});
+	}
+	if (wants_capture) {
+		if (persona.capture == "pc386-native") {
+			if (abi_tag != FesComputerAbiTag || abi_major != 1 || abi_minor != 1 ||
+				!(caps & FesComputerCapabilityPc386Machine)) {
+				return SessionFailure(ErrorCode::invalid_request,
+					"pc386-native capture persona requires fes.computer 1.1 with fes.pc386.machine",
+					"admission");
+			}
+			AppendUniqueInterface(&desc.interfaces, {"fes.capture.pc386-native", 1, 0, false});
+		} else if (persona.capture == "de25-native") {
+			AppendUniqueInterface(&desc.interfaces, {"fes.capture.de25-native", 1, 0, false});
+		} else {
+			return SessionFailure(ErrorCode::invalid_request,
+				"unsupported PR persona capture value: " + persona.capture,
+				"admission");
+		}
+		AppendUniqueInterface(&desc.interfaces, {"fes.fabric.de25-scanout", 1, 3, true});
+		AppendUniqueInterface(&desc.interfaces,
+			{FesComputerInterfaceVideoSessionDisplayID, 1, 0, true});
+	}
+
 	std::sort(desc.interfaces.begin(), desc.interfaces.end(),
 		[](const CoreInterface& left, const CoreInterface& right) {
 			return left.id < right.id;
@@ -613,11 +684,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	const auto* target = bundle_->FindPersona(persona_id_or_core_id);
 	if (!target)
 		return SessionFailure(ErrorCode::invalid_request, "unknown PR persona: " + persona_id_or_core_id, "admission");
-	if (target->hardware_id == kIdlePersonaId && requires_hps_window)
+	const bool needs_window = requires_hps_window || !target->capture.empty();
+	if (target->hardware_id == kIdlePersonaId && needs_window)
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission");
 	if (target->hardware_id == kIdlePersonaId && !firmware_path.empty())
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission");
-	if (requires_hps_window && !hps_window_)
+	if (needs_window && !hps_window_)
 		return SessionFailure(ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission");
 
 	ComputerMediaSnapshot prevalidated_fw;
@@ -660,7 +732,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	// Step B: hot-swap the PR slot, granting the HPS DDR window (if needed)
 	// while fes_pr_control is verified FROZEN before PR_RESUME.
 	std::function<Error()> before_resume;
-	if (requires_hps_window) {
+	if (needs_window) {
 		before_resume = [&]() -> Error { return hps_window_->Open(build_words_); };
 	}
 	const auto swapped = fpga_.ProgramTwoTierSlot(
@@ -669,7 +741,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		poisoned_ = true;
 		return swapped.error;
 	}
-	window_open_ = requires_hps_window;
+	window_open_ = needs_window;
 
 	// Step C: verify GP identity and start non-idle personas, attaching the
 	// runtime FesGpCoreDriver + machine initialization when wired.
@@ -696,8 +768,24 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				}
 				if (fw_bytes > 0) upload_fw = &fallback_fw;
 			}
+			CoreDescriptor gp_desc = discovered;
+			const bool gp_declares_session_display =
+				(discovered.abi.id == generated::FesComputerABIID &&
+					(caps32 & generated::FesComputerCapabilityVideoSessionDisplay)) ||
+				(discovered.abi.id == generated::FesApplicationABIID &&
+					(caps32 & generated::FesApplicationCapabilityVideoSessionDisplay)) ||
+				(discovered.abi.id == generated::FesSimpleComputerABIID &&
+					(caps32 & generated::FesSimpleComputerCapabilityVideoSessionDisplay));
+			if (!gp_declares_session_display) {
+				gp_desc.interfaces.erase(
+					std::remove_if(gp_desc.interfaces.begin(), gp_desc.interfaces.end(),
+						[](const CoreInterface& item) {
+							return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+						}),
+					gp_desc.interfaces.end());
+			}
 			CoreDriverContext drv_ctx;
-			drv_ctx.descriptor = &discovered;
+			drv_ctx.descriptor = &gp_desc;
 			drv_ctx.expected_core = target->core_id;
 			gp_driver_->BeginSession();
 			error = gp_driver_->Identify(drv_ctx, deadline).error;
@@ -729,14 +817,17 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				poisoned_ = true;
 				return error;
 			}
-			// Keep session-display withheld from the advertised active descriptor until
-			// the persistent shell path establishes active_package_ and the session menu.
-			discovered.interfaces.erase(
-				std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
-					[](const CoreInterface& item) {
-						return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
-					}),
-				discovered.interfaces.end());
+			// Keep session-display withheld from legacy non-capture personas until
+			// they attach their own session menu. Capture personas bind directly to
+			// the persistent shell scanout plane.
+			if (target->capture.empty()) {
+				discovered.interfaces.erase(
+					std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
+						[](const CoreInterface& item) {
+							return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+						}),
+					discovered.interfaces.end());
+			}
 			active_descriptor_ = std::move(discovered);
 			has_active_descriptor_ = true;
 			core_running_ = true;
@@ -745,7 +836,7 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			if (active_descriptor) *active_descriptor = active_descriptor_;
 		} else {
 			gp_->BeginSession();
-			std::uint16_t magic0 = 0, magic1 = 0, caps = 0, resp = 0;
+			std::uint16_t magic0 = 0, magic1 = 0, abi_tag = 0, caps = 0, resp = 0;
 			error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
 				generated::FesSimpleComputerIdentityMagic0Index, 0, deadline, &magic0);
 			if (error.ok()) {
@@ -756,6 +847,10 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				magic1 != generated::FesSimpleComputerIdentityMagic1)) {
 				error = SessionFailure(ErrorCode::core_mismatch,
 					"PR persona GP identity magic differs", "identity");
+			}
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
+					generated::FesSimpleComputerIdentityAbiTagIndex, 0, deadline, &abi_tag);
 			}
 			if (error.ok()) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
@@ -789,7 +884,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			if (upload_fw) {
 				error = SendRawFirmwareOverGp(*gp_, *upload_fw, clock_, deadline);
 			}
-			if (error.ok()) {
+			const bool defers_release_for_media =
+				(abi_tag == generated::FesApplicationAbiTag &&
+					(caps & generated::FesApplicationCapabilityMediaBlob)) ||
+				(abi_tag == generated::FesSimpleComputerAbiTag &&
+					(caps & generated::FesSimpleComputerCapabilityMediaBlobStream));
+			if (error.ok() && !defers_release_for_media) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
 					generated::FesSimpleComputerControlIndex,
 					generated::FesSimpleComputerExecutionRelease, deadline, &resp);
@@ -829,6 +929,13 @@ Error De25HdmiPrShellSession::SubmitScanoutFrame(std::uint8_t slot, std::uint32_
 	if (!active_ || !scanout_active_)
 		return SessionFailure(ErrorCode::invalid_request, "persistent HDMI scanout is not active", "menu");
 	return scanout_.Submit(slot, sequence, deadline);
+}
+
+Error De25HdmiPrShellSession::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!active_ || poisoned_ || !scanout_active_ || !gp_)
+		return SessionFailure(ErrorCode::unsupported_interface, "menu audio unavailable", "menu");
+	return gp_->PlayMenuAudio(pcm48k_stereo, frames);
 }
 
 Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)

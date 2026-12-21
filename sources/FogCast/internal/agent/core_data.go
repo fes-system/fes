@@ -28,6 +28,10 @@ type diskImageRuntime interface {
 	DiskImage(context.Context, string) (protocol.DiskImageStatus, *protocol.APIError)
 	StageDiskImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
 }
+type soundFontRuntime interface {
+	SoundFont(context.Context, string) (protocol.SoundFontStatus, *protocol.APIError)
+	StageSoundFont(context.Context, string, int64, io.Reader) (protocol.SoundFontStatus, *protocol.APIError)
+}
 
 // LoadLibraryMachineCore launches a pc386 library game with its staged disk.
 func (c *Coordinator) LoadLibraryMachineCore(ctx context.Context, size int64, body io.Reader, id string, machine protocol.LibraryMachineBinding) (protocol.Status, *protocol.APIError) {
@@ -71,6 +75,29 @@ func (c *Coordinator) StageDiskImage(ctx context.Context, sha string, size int64
 		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	return runtime.StageDiskImage(ctx, sha, size, body)
+}
+
+// SoundFont reports a staged SoundFont without changing the kit.
+func (c *Coordinator) SoundFont(ctx context.Context, sha string) (protocol.SoundFontStatus, *protocol.APIError) {
+	runtime, ok := c.runtime.(soundFontRuntime)
+	if !ok {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	return runtime.SoundFont(ctx, sha)
+}
+
+// StageSoundFont writes a SoundFont; serialized as a target transition so it
+// never overlaps a launch reading staged SoundFonts.
+func (c *Coordinator) StageSoundFont(ctx context.Context, sha string, size int64, body io.Reader) (protocol.SoundFontStatus, *protocol.APIError) {
+	if !c.beginContext(ctx) {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another target transition is running"}
+	}
+	defer c.end()
+	runtime, ok := c.runtime.(soundFontRuntime)
+	if !ok {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	return runtime.StageSoundFont(ctx, sha, size, body)
 }
 func (c *Coordinator) InspectCoreData(ctx context.Context, size int64, body io.Reader, id string) (protocol.CoreDataInspection, *protocol.APIError) {
 	return c.coreData(ctx, size, body, id, nil)

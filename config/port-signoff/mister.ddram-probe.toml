@@ -1,0 +1,6 @@
+# The shell's DDRAM probe fixture (sources/misteross/boards/de25nano/
+# mister_shell/sim/ddram_probe), built as mister.ddram-probe for kit tests of
+# the shell's DDRAM path (1.4). It has no reviewed Design Assistant findings
+# of its own: the shell's table (mister_shell/signoff_bases.py) covers the
+# rows the shell reports.
+version = 1

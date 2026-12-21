@@ -85,7 +85,7 @@ func (a *App) showHomeLocked() {
 	}
 	a.roomStartup = roomStartup{until: time.Now().Add(roomStartupGrace)}
 	if a.openHomeRoomAsRootLocked() {
-		if a.rootHomeLocked() || (a.setup.step == 0 && a.setupRoomOpenLocked()) {
+		if a.rootHomeLocked() || a.setupRoomOpenLocked() {
 			a.roomStartup.room = a.room
 			if a.room.Err() != nil {
 				a.roomFailedLocked(time.Now())
@@ -207,7 +207,7 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 		if a.setupRoomOpenLocked() {
 			return true
 		}
-		if a.openSetupStepLocked(max(a.setup.step, 0)) {
+		if a.openSetupStepLocked(a.setupStartStepLocked()) {
 			return true
 		}
 	}
@@ -390,11 +390,9 @@ func (a *App) leaveRoomLocked() {
 		a.applyRoomActionsLocked()
 		return
 	}
-	// The release-scoped Home is the v1 root destination. Keep it on screen
-	// when Back is pressed; the broader picker is available when Home cannot
-	// open, or when Show all cores restores the full navigation routes.
-	if a.room != nil && builtinHomeRoom(a.room.ID()) &&
-		a.room.ReleaseOnly() && a.room.Err() == nil {
+	// Home is the root destination: Back there keeps it on screen. The
+	// picker is only the fallback when Home cannot open.
+	if a.room != nil && builtinHomeRoom(a.room.ID()) && a.room.Err() == nil {
 		return
 	}
 	if a.failedRootHomeLocked() {
@@ -546,12 +544,15 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		CorePresentations:      a.coreInfo.Presented,
 		CoreIcon:               a.coreInfo.Icon,
 		KitName:                a.shownKitName,
+		SetupStatus:            a.shownSetupStatus,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
 		InitialCoreID:          coreID,
 		SessionDisplayRequired: a.needsSessionDisplayLocked(),
 		StorePath:              a.roomStorePathLocked(pack.ID),
+		LocalShell:             a.localShell != nil,
 		Local:                  a.localCores,
 		Catalog:                a.catalogSvc,
+		Budget:                 a.roomBudget,
 	})
 }

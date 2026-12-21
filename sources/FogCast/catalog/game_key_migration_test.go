@@ -12,8 +12,8 @@ func TestGameKeyMigrationFillsExistingRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Back to version 29: drop the index and the column it adds.
-	if _, err := s.db.ExecContext(ctx, `DROP INDEX games_game_key; ALTER TABLE games DROP COLUMN game_key; PRAGMA user_version = 29`); err != nil {
+	// Back to version 29: restore pre-v32 single-slot core_entries, core_entry_media_set, and drop game_key.
+	if _, err := s.db.ExecContext(ctx, dropSchemaV32ForTest+`CREATE TABLE core_entry_media_set (game_id TEXT NOT NULL REFERENCES core_entries(game_id) ON DELETE CASCADE, position INTEGER NOT NULL CHECK (position BETWEEN 2 AND 16), media_id TEXT NOT NULL REFERENCES core_media(media_id), media_name TEXT NOT NULL CHECK (media_name <> ''), PRIMARY KEY (game_id, position), UNIQUE (game_id, media_id)); DROP INDEX games_game_key; ALTER TABLE games DROP COLUMN game_key; PRAGMA user_version = 29`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

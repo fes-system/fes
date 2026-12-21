@@ -12,12 +12,12 @@ from boards.de25nano.scanout.machine_findings import E, PIXEL, nodes, advisory
 
 TABLE = 'boards/de25nano/c64/signoff_bases.py'
 SOURCES = {
-    'boards/de25nano/pc386/fes_de25_hps_window_control.v':
+    'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '4d08cf3517e291639df4c4a1744bf3bc518a05bfe5f6b211dc0d36a3507e1f06',
+        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '4498ad7f507ae05a601dba960d798ff95f5b3e00df947d3dd19f56e0416a0dd8',
+        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -89,7 +89,7 @@ MIN_SCANOUT_SDC = (
     'source [file join [file dirname [info script]] clocks.sdc]',
 )
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
@@ -98,11 +98,22 @@ MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: a
                     'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
                     'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
                     'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_CROP_SINGLE_PATH = (MIN_SCANOUT_CROP + ' When the fitter leaves arm_crop_sys unduplicated, '
+                                'Quartus Pro 26.3 ignores set_max_skew on its one path (Warning 332182) and '
+                                'reports the crossing under CDC-50002, not CDC-50102; the net, data and max '
+                                'delay bounds still hold it. One rule or the other carries it (#622).')
 MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
                      'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
                      'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
                      'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
                      'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FRAME_STATUS = (
+    'Pixel to sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net, data, skew and max delay to 9.500 ns.')
 
 BASES = (
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
@@ -113,6 +124,19 @@ BASES = (
      'qualifier': WINDOW_FAULT,
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
+    # Quartus reports these two status crossings in some fits and treats them as
+    # synchronised in others; each is reviewed for 0 or 1 rows while clocks_min.sdc
+    # bounds both (Deano, 16-17 Dec 2026; #548).
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-started-ok', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FRAME_STATUS,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_pix'),
+               1: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_cap'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
+    {'rule': 'CDC-50001', 'name': 'min-scanout-frame-underflow', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FRAME_STATUS,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_underflow_pix'),
+               1: nodes(MIN_SCANOUT_MEM + 'frame_underflow_cap'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
@@ -123,11 +147,18 @@ BASES = (
      'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
                1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
                2: re.escape(PIXEL), 3: re.escape(SYS), 4: '2'}},
-    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+    # Quartus Pro reports the crop crossing under CDC-50102 or, in a fit that leaves arm_crop_sys
+    # unduplicated, under CDC-50002; each basis admits 0..1 rows (#622, as #614 for CDC-50001).
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_CROP,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
                1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
                2: re.escape(SYS), 3: re.escape(PIXEL)}},
+    {'rule': 'CDC-50002', 'name': 'min-scanout-arm-crop-single-path', 'count': 1, 'minimum': 0,
+     'sdc': MIN_SCANOUT_SDC, 'qualifier': MIN_SCANOUT_CROP_SINGLE_PATH,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: re.escape(SYS), 3: re.escape(PIXEL), 4: re.escape('Asynchronous transfer')}},
     {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FAULT,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),

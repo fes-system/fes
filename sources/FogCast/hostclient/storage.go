@@ -98,6 +98,18 @@ func (c *Client) OpenStorageHardDisk(ctx context.Context, id, path string) (io.R
 	return file, size, err
 }
 
+// OpenStorageCd opts in to the host's bounded raw ATAPI CD-ROM image read.
+func (c *Client) OpenStorageCd(ctx context.Context, id, path string) (io.ReadCloser, int64, error) {
+	client := *c.launchHTTP
+	client.Timeout = HardDiskImportBudget(protocol.AtapiCdMaxBytes)
+	file, size, err := c.openStorageFile(ctx, id, url.Values{"path": []string{path}, "purpose": []string{"cd"}}, protocol.AtapiCdMaxBytes, &client)
+	if err == nil && !protocol.AdmitAtapiCdSize(size) {
+		file.Close()
+		return nil, 0, fmt.Errorf("CD image must be %d bytes to %d MiB", protocol.AtapiCdMinBytes, protocol.AtapiCdMaxBytes>>20)
+	}
+	return file, size, err
+}
+
 func (c *Client) openStorageFile(ctx context.Context, id string, query url.Values, limit int64, client *http.Client) (io.ReadCloser, int64, error) {
 	endpoint := c.baseURL + "/api/v1/storage/drives/" + url.PathEscape(id) + "/file?" + query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)

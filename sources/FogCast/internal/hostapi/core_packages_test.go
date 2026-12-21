@@ -207,8 +207,8 @@ func TestCoreDataAPIRequiresCompleteTypedCASAndEmptyReads(t *testing.T) {
 
 type coreFirmwareAPIService struct{ coreLibraryAPIService }
 
-func (s *coreFirmwareAPIService) CreateCoreEntryWithFirmware(context.Context, string, string, string, string, bool) (catalog.CoreEntry, error) {
-	return catalog.CoreEntry{Title: "Frogger", FirmwareRequired: true}, nil
+func (s *coreFirmwareAPIService) CreateCoreEntryWithFirmware(_ context.Context, _ string, _ string, media []catalog.SlotMedia, _ bool) (catalog.CoreEntry, error) {
+	return catalog.CoreEntry{Title: "Frogger", Media: media, FirmwareRequired: true}, nil
 }
 
 type bundledFirmwareAPIService struct {
@@ -305,5 +305,50 @@ func TestPutCoreEntryPcxtSettings(t *testing.T) {
 	handler.ServeHTTP(badOut, badReq)
 	if badOut.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for mixed settings, got %d %s", badOut.Code, badOut.Body.String())
+	}
+}
+
+type catalogFirmwareAPIService struct {
+	coreFirmwareAPIService
+	id   string
+	body []byte
+	err  error
+}
+
+func (s *catalogFirmwareAPIService) InstallCatalogFirmware(_ context.Context, id string, size int64, body io.Reader) error {
+	if s.err != nil {
+		return s.err
+	}
+	data, err := io.ReadAll(body)
+	if err != nil || int64(len(data)) != size {
+		return err
+	}
+	s.id, s.body = id, data
+	return nil
+}
+
+func TestCatalogFirmwareInstallRoute(t *testing.T) {
+	svc := &catalogFirmwareAPIService{}
+	put := func(h http.Handler, contentType string, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/library/firmware/catalog/emutos-192us", strings.NewReader(body))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", contentType)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	if got := put(hostapi.New(svc), "application/x-tar", "archive"); got.Code != http.StatusNoContent || svc.id != "emutos-192us" || string(svc.body) != "archive" {
+		t.Fatalf("install = %d %s (%q)", got.Code, got.Body.String(), svc.id)
+	}
+	if got := put(hostapi.New(svc), "application/json", "archive"); got.Code != http.StatusBadRequest {
+		t.Fatalf("wrong type = %d", got.Code)
+	}
+	if got := put(hostapi.New(&coreFirmwareAPIService{}), "application/x-tar", "archive"); got.Code != http.StatusNotImplemented {
+		t.Fatalf("host without catalog firmware = %d", got.Code)
+	}
+	// A damaged archive is the sender's fault, and says so.
+	bad := &catalogFirmwareAPIService{err: &protocol.APIError{Code: protocol.CodeInvalidArchive}}
+	if got := put(hostapi.New(bad), "application/x-tar", "archive"); got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), `"archive is invalid"`) {
+		t.Fatalf("damaged archive = %d %s", got.Code, got.Body.String())
 	}
 }

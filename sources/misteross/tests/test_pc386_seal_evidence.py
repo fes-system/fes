@@ -122,13 +122,15 @@ class SealedEntryFixture(unittest.TestCase):
         cls.payload = b'synthetic pc386 payload'
         cls.sta = (CLOCK_TABLE + MET + UNCONSTRAINED).encode()
         cls.fit = FIT_SUMMARY.encode()
-        cls.qsf = seal.project_qsf(cls.root, cls.root / seal.OUTPUT / 'project', cls.build_id, 1, threads=2).encode()
+        seed = cls.fields['parameters']['seed']
+        cls.qsf = seal.project_qsf(cls.root, cls.root / seal.OUTPUT / 'project', cls.build_id, seed, threads=2).encode()
         cls.summary = {
             'status': 'pass', 'build_id': cls.build_id, 'device': seal.board.TARGET, 'top': seal.board.TOP,
-            'seed': 1, 'gpu_backend': 'hip', 'guest_rates': seal.guest_rates(),
+            'seed': seed, 'gpu_backend': 'hip', 'guest_rates': seal.guest_rates(),
             'rbf': {'sha256': sha(cls.payload), 'size': len(cls.payload)},
             'timing': seal.validate_timing_report(cls.sta.decode()), 'resources': seal.fit_resources(cls.fit.decode()),
-            'firmware': {**seal.firmware_digests(cls.root), 'rom_hex': seal.pinned_rom_digest(cls.root)},
+            'firmware': {**seal.machine.fes_firmware_digests(cls.root),
+                         'rom_hex': seal.machine.fes_pinned_rom_digest(cls.root)},
             'inputs': {p: cls.fields['source_inputs'][p] for p in sorted(seal.PINNED_INPUTS)},
             'tools': cls.tools, 'toolchain': seal.manifest_toolchain(cls.record), 'lockstep': cls.lockstep,
             'netlist': {'program_sha256': cls.report['netlist']['program_sha256'],

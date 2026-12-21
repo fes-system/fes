@@ -1,6 +1,6 @@
 # HIL plan
 
-DE25 is part of the normal development and HIL process. J8G and CBL use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on a DE25 kit and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Promotion and per-kit restore are in [the DE25 kit HIL guide](de25-kit-hil.md).
+DE25 is part of the normal development and HIL process. Discovered DE25 kits (e.g. J8G, CBL, and any newly added `de25-<SERIAL>-STATUS.md` kits) use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on the DE25 pool (`kit_target() == "D25"`, the legacy DE25-pool wire token) and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Promotion and per-kit restore are in [the DE25 kit HIL guide](de25-kit-hil.md).
 
 The planner's `kit_types` is `DE10`, `DE25`, or both. `kit_targets` lists those types and the historical individual names (`A`, `B`, `D25`) so older readers that match those strings still see them. Any kit of the named type can run the job.
 
@@ -45,15 +45,16 @@ Each changed path gets a class and a component:
   full-fleet seal and is unchanged.
   These require a claimed DE25 kit and the corresponding Quartus package. A DE10
   test cannot satisfy them; an executor without a DE25 kit must stop for that
-  hardware check. Bare-metal TamaGo (`platform/embedded/`) needs the same
+  hardware check. Bare-metal FesOS (`platform/embedded/`) needs the same
   exact-head DE25 kit HIL. Host tests, QEMU and cross-builds are the CI lane,
   not a waiver. A flaky kit result is investigated and rerun. The classifier
   can still label shared DE25 board code as both MENU and ZX81, and
   computer-specific code as ZX81. Those labels are not the PR seal.
   The captured ZX81 firmware generator also selects the ZX81 hardware check.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
-  DE25 HIL is a normal exact-head merge gate. Video jobs default to CBL
-  because that kit is normally routed through the shared HDMI switch.
+  DE25 HIL is a normal exact-head merge gate. Physical HDMI jobs default to
+  J8G; CBL has no usable HDMI capture. Claim and capture routing:
+  [kit provisioning](ops/kit-provisioning.md).
   MENU uses volatile `fogcast core-load`; ZX81 and other DE25 machines use
   package import and launch.
   PASS requires visible capture from

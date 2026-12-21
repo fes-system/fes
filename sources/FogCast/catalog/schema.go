@@ -4,7 +4,7 @@ import (
 	_ "embed"
 )
 
-const schemaVersion = 30
+const schemaVersion = 32
 
 const schemaV8 = `
 CREATE TABLE core_media_chunks (

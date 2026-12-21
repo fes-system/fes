@@ -156,7 +156,8 @@ constexpr std::uint16_t kComputerHighCapabilityMask = static_cast<std::uint16_t>
 	 FesComputerCapabilityRtcWallClock | FesComputerCapabilityPc386Machine |
 	 FesComputerCapabilityPcxtMachine |
 	 FesComputerCapabilityMediaPcxtFloppy | FesComputerCapabilityMediaPcxtFloppyWrite |
-	 FesComputerCapabilityMediaPcFloppy | FesComputerCapabilityKeyboardEvents) >> 16);
+	 FesComputerCapabilityMediaPcFloppy | FesComputerCapabilityKeyboardEvents |
+	 FesComputerCapabilityMediaAtapiCd) >> 16);
 
 std::uint64_t AddDeadline(std::uint64_t now, std::uint64_t duration)
 {
@@ -270,6 +271,32 @@ bool FesGp::Poisoned()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	return poisoned_;
+}
+
+Error FesGp::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!pcm48k_stereo || frames == 0u) return {};
+	if (frames > 2048u) frames = 2048u;
+	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return {};
+	if (poisoned_)
+		return {ErrorCode::unsupported_interface, "GP mailbox poisoned", "menu"};
+	if (transport_ != FesGpTransport::de25_pr_bridge)
+		return {ErrorCode::unsupported_interface, "menu audio unsupported on transport", "menu"};
+	std::uint32_t csr = 0;
+	Error err = mmio_.Read32(0x0cu, &csr);
+	if (!err.ok()) return err;
+	if ((csr >> 16) != 0x4d41u)
+		return {ErrorCode::unsupported_interface, "PR shell lacks menu audio FIFO", "menu"};
+	err = mmio_.Write32(0x08u, 0x01u);
+	if (!err.ok()) return err;
+	for (std::size_t i = 0; i < frames; ++i) {
+		const std::uint32_t left = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u]);
+		const std::uint32_t right = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u + 1u]);
+		err = mmio_.Write32(0x0cu, (left << 16) | right);
+		if (!err.ok()) return err;
+	}
+	return {};
 }
 
 Error FesGp::WaitVideoReady(std::uint64_t deadline)
@@ -719,6 +746,8 @@ Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 				capabilities |= FesComputerCapabilityMediaAtaDisk;
 			else if (interface.id == FesComputerInterfaceMediaPcFloppyID)
 				capabilities |= FesComputerCapabilityMediaPcFloppy;
+			else if (interface.id == FesComputerInterfaceMediaAtapiCdID)
+				capabilities |= FesComputerCapabilityMediaAtapiCd;
 			else if (interface.id == FesComputerInterfacePersistenceWordsID)
 				capabilities |= FesComputerCapabilityPersistenceWords;
 			else if (interface.id == FesComputerInterfacePc386MachineID)
@@ -996,6 +1025,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	ata_disk_ = false;
 	ata_disk_paged_ = false;
 	pc_floppy_ = false;
+	atapi_cd_ = false;
 	keyboard_hid_ = false;
 	keyboard_events_ = false;
 	key_events_.Reset();
@@ -1026,6 +1056,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk_ = true;
 			if (interface.id == kDe25AtaPagedInterfaceID) ata_disk_paged_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy_ = true;
+			if (interface.id == FesComputerInterfaceMediaAtapiCdID) atapi_cd_ = true;
 			if (interface.id == kFirmwareUploadInterfaceID) firmware_upload_ = true;
 			if (interface.id == FesComputerInterfaceMediaApple2FloppyID ||
 				interface.id == FesComputerInterfaceMediaSpectrumTapeID ||
@@ -1119,6 +1150,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			ata_disk_ = false;
 			ata_disk_paged_ = false;
 			pc_floppy_ = false;
+			atapi_cd_ = false;
 			firmware_upload_ = false;
 			media_units_.clear();
 		}
@@ -2511,6 +2543,38 @@ Error FesGpCoreDriver::ReadFloppyFlags(std::uint8_t unit, std::uint64_t deadline
 	return WithPhase(gp_.Exchange(FesComputerOpcodeDiskInfo,
 		static_cast<std::uint8_t>(unit * FesComputerDiskInfoStride + FesComputerDiskInfoFlagsField), 0, deadline,
 		flags), "input");
+}
+
+Error FesGpCoreDriver::AtapiCdControl(std::uint16_t argument, std::uint64_t deadline)
+{
+	if (!atapi_cd_)
+		return {ErrorCode::unsupported_interface, "ATAPI CD-ROM is unavailable", "input"};
+	Error error = RecoverComputerMailbox(deadline);
+	if (!error.ok()) return error;
+	return ComputerCommand(FesComputerOpcodeDiskControl, FesComputerAtapiCdUnit, argument, deadline);
+}
+
+Error FesGpCoreDriver::ReadAtapiCdInfo(std::uint64_t deadline, AtaDiskInfo* info)
+{
+	if (!atapi_cd_ || !info)
+		return {ErrorCode::unsupported_interface, "ATAPI CD-ROM is unavailable", "input"};
+	*info = {};
+	std::uint16_t words[FesComputerDiskInfoStride]{};
+	for (std::uint8_t field = 0; field < FesComputerDiskInfoStride; ++field) {
+		const std::uint8_t index = static_cast<std::uint8_t>(
+			FesComputerAtapiCdUnit * FesComputerDiskInfoStride + field);
+		const Error error = gp_.Exchange(FesComputerOpcodeDiskInfo, index, 0, deadline, &words[field]);
+		if (!error.ok()) return WithPhase(error, "input");
+	}
+	info->minimum = static_cast<std::uint32_t>(words[FesComputerDiskInfoMinLoField]) |
+		(static_cast<std::uint32_t>(words[FesComputerDiskInfoMinHiField]) << 16);
+	info->maximum = static_cast<std::uint32_t>(words[FesComputerDiskInfoMaxLoField]) |
+		(static_cast<std::uint32_t>(words[FesComputerDiskInfoMaxHiField]) << 16);
+	info->chunk_sectors = words[FesComputerDiskInfoChunkSectorsField];
+	info->state = words[FesComputerDiskInfoStateField];
+	info->flags = words[FesComputerDiskInfoFlagsField];
+	info->epoch = words[FesComputerDiskInfoEpochField];
+	return {};
 }
 
 Error FesGpCoreDriver::CommitFloppy(std::uint8_t unit, std::uint32_t sectors, std::uint16_t cylinders,

@@ -1,17 +1,21 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "native/artifacts.hpp"
 #include "native/de25_hdmi_pr_shell.hpp"
 #include "native/de25_hdmi_pr_shell_session.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
+#include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
 #include "native/linux/de25_pr_bridge_mmio.hpp"
 #include "native/linux/mmio.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -114,7 +118,91 @@ void WaitStage(const std::string& stage_dir, const std::string& name,
 void Usage(const char* argv0)
 {
 	std::cerr << "Usage: " << argv0
-		<< " --bundle DIR [--verify-only | --run-cycle] [--firmware PERSONA=PATH]... [--pause-ms MS] [--op-timeout-ms MS] [--stage-dir DIR]\n";
+		<< " --bundle DIR [--verify-only | --run-cycle] [--firmware PERSONA=PATH]... [--media PERSONA=PATH]... [--pause-ms MS] [--op-timeout-ms MS] [--stage-dir DIR]\n";
+}
+
+Error UploadPersonaMediaOverGp(FesGp& gp, const std::string& path,
+	Clock& clock, std::uint64_t deadline)
+{
+	ComputerMediaSnapshot media;
+	Error error = media.Prepare(path, FesSimpleComputerMediaMinBytes,
+		FesSimpleComputerMediaStreamGuaranteedMaxBytes, clock, deadline);
+	if (!error.ok()) return error;
+	std::uint16_t resp = 0;
+	error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeExecution),
+		static_cast<std::uint8_t>(FesSimpleComputerControlIndex),
+		static_cast<std::uint16_t>(FesSimpleComputerExecutionHoldReset), deadline, &resp);
+	if (!error.ok()) return error;
+
+	if (media.size() <= FesSimpleComputerMediaMaxBytes) {
+		error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaBegin),
+			static_cast<std::uint8_t>(FesSimpleComputerControlIndex),
+			static_cast<std::uint16_t>(media.size()), deadline, &resp);
+		std::array<std::uint8_t, 512> chunk = {};
+		for (std::uint32_t offset = 0; offset < media.size() && error.ok();) {
+			const auto length = std::min<std::uint32_t>(chunk.size(), media.size() - offset);
+			error = media.Read(offset, chunk.data(), length, clock, deadline);
+			for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
+				if (byte + 1 < length) {
+					const std::uint16_t word = static_cast<std::uint16_t>(chunk[byte]) |
+						(static_cast<std::uint16_t>(chunk[byte + 1]) << 8);
+					error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaData),
+						static_cast<std::uint8_t>(FesSimpleComputerMediaDataPairIndex), word, deadline, &resp);
+				} else {
+					error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaData),
+						static_cast<std::uint8_t>(FesSimpleComputerMediaDataTailIndex),
+						static_cast<std::uint16_t>(chunk[byte]), deadline, &resp);
+				}
+			}
+			offset += length;
+		}
+		if (error.ok()) {
+			error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaCommit),
+				static_cast<std::uint8_t>(FesSimpleComputerControlIndex), 0, deadline, &resp);
+		}
+	} else {
+		const std::uint16_t header[] = {
+			static_cast<std::uint16_t>(media.size()),
+			static_cast<std::uint16_t>(media.size() >> 16),
+			static_cast<std::uint16_t>(media.crc32()),
+			static_cast<std::uint16_t>(media.crc32() >> 16),
+		};
+		for (std::uint8_t index = 0; index < 4 && error.ok(); ++index) {
+			error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaStreamBegin),
+				index, header[index], deadline, &resp);
+		}
+		std::array<std::uint8_t, FesSimpleComputerMediaStreamChunkMaxBytes> chunk = {};
+		for (std::uint32_t offset = 0; offset < media.size() && error.ok();) {
+			const auto length = std::min<std::uint32_t>(chunk.size(), media.size() - offset);
+			error = media.Read(offset, chunk.data(), length, clock, deadline);
+			const std::uint16_t meta[] = {
+				static_cast<std::uint16_t>(offset),
+				static_cast<std::uint16_t>(offset >> 16),
+				static_cast<std::uint16_t>(length),
+			};
+			for (std::uint8_t index = 0; index < 3 && error.ok(); ++index) {
+				error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaStreamChunk),
+					index, meta[index], deadline, &resp);
+			}
+			for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
+				const std::uint16_t word = static_cast<std::uint16_t>(chunk[byte]) |
+					(byte + 1 < length ? static_cast<std::uint16_t>(chunk[byte + 1]) << 8 : 0u);
+				error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaStreamData),
+					static_cast<std::uint8_t>(byte / 2), word, deadline, &resp);
+			}
+			offset += length;
+		}
+		if (error.ok()) {
+			error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeMediaStreamCommit),
+				static_cast<std::uint8_t>(FesSimpleComputerControlIndex), 0, deadline, &resp);
+		}
+	}
+	if (error.ok()) {
+		error = gp.Exchange(static_cast<std::uint8_t>(FesSimpleComputerOpcodeExecution),
+			static_cast<std::uint8_t>(FesSimpleComputerControlIndex),
+			static_cast<std::uint16_t>(FesSimpleComputerExecutionRelease), deadline, &resp);
+	}
+	return error;
 }
 
 } // namespace
@@ -122,7 +210,7 @@ void Usage(const char* argv0)
 int main(int argc, char** argv)
 {
 	std::string bundle_dir, stage_dir;
-	std::map<std::string, std::string> firmware_paths;
+	std::map<std::string, std::string> firmware_paths, media_paths;
 	bool verify_only = false;
 	bool run_cycle = false;
 	std::uint64_t pause_ms = 0;
@@ -140,6 +228,14 @@ int main(int argc, char** argv)
 				return 2;
 			}
 			firmware_paths[spec.substr(0, eq)] = spec.substr(eq + 1);
+		} else if (arg == "--media" && i + 1 < argc) {
+			const std::string spec = argv[++i];
+			const std::size_t eq = spec.find('=');
+			if (eq == std::string::npos || eq == 0 || eq + 1 >= spec.size()) {
+				Usage(argv[0]);
+				return 2;
+			}
+			media_paths[spec.substr(0, eq)] = spec.substr(eq + 1);
 		} else if (arg == "--stage-dir" && i + 1 < argc) {
 			stage_dir = argv[++i];
 		} else if (arg == "--pause-ms" && i + 1 < argc) {
@@ -216,7 +312,8 @@ int main(int argc, char** argv)
 
 	for (const auto& persona : bundle->personas) {
 		if (persona.id == "idle") continue;
-		const bool needs_window = (persona.id == "486sx");
+		const bool needs_window =
+			(persona.id == "486sx" || persona.id == "pcxt" || persona.id == "atari_st" || persona.id == "pc286");
 		std::string firmware_path;
 		if (firmware_paths.count(persona.id)) {
 			firmware_path = firmware_paths[persona.id];
@@ -227,6 +324,16 @@ int main(int argc, char** argv)
 		error = session.SwitchPersona(persona.id, needs_window, clock.NowMs() + op_timeout_ms,
 			&caps, nullptr, nullptr, firmware_path);
 		if (!error.ok()) return die(("SWITCH_" + persona.id).c_str(), error);
+		std::string media_path;
+		if (media_paths.count(persona.id)) {
+			media_path = media_paths[persona.id];
+		} else if (media_paths.count(persona.core_id)) {
+			media_path = media_paths[persona.core_id];
+		}
+		if (!media_path.empty()) {
+			error = UploadPersonaMediaOverGp(gp, media_path, clock, clock.NowMs() + op_timeout_ms);
+			if (!error.ok()) return die(("MEDIA_" + persona.id).c_str(), error);
+		}
 		error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
 		if (!error.ok()) return die((persona.id + "_SCANOUT").c_str(), error);
 		std::cout << "STATUS: stage=" << persona.id << " caps=0x" << std::hex << caps << std::dec

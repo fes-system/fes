@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/systems"
@@ -30,6 +31,7 @@ type RoomsAdapter struct {
 var (
 	_ rooms.CatalogService          = (*RoomsAdapter)(nil)
 	_ rooms.CatalogFolderOnboarding = (*RoomsAdapter)(nil)
+	_ rooms.CatalogStarterGames     = (*RoomsAdapter)(nil)
 )
 
 const SupportedUIAPI = 1
@@ -109,12 +111,13 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 
 	states := a.Manager.Sources()
 	snap := rooms.CatalogSnapshot{
-		CanRemoveCore:     a.RemoveCoreByID != nil,
-		CanOnboardFolders: a.DetectFolders != nil && a.AddFolder != nil,
-		Sources:           make([]rooms.CatalogSourceItem, 0, len(states)),
-		Cores:             make([]rooms.CatalogCoreItem, 0),
-		Rooms:             make([]rooms.CatalogPackItem, 0),
-		Themes:            make([]rooms.CatalogPackItem, 0),
+		CanRemoveCore:          a.RemoveCoreByID != nil,
+		CanOnboardFolders:      a.DetectFolders != nil && a.AddFolder != nil,
+		CanInstallStarterGames: a.Manager.starter != nil,
+		Sources:                make([]rooms.CatalogSourceItem, 0, len(states)),
+		Cores:                  make([]rooms.CatalogCoreItem, 0),
+		Rooms:                  make([]rooms.CatalogPackItem, 0),
+		Themes:                 make([]rooms.CatalogPackItem, 0),
 	}
 
 	for _, st := range states {
@@ -182,7 +185,17 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				InstalledPackageID: pkgID,
 				UpdateAvailable:    updateAvail,
 				ArtifactKind:       string(c.Artifact.Kind),
+				FirmwareFile:       c.MediaProfile.FirmwareFile,
+				Firmware:           firmwareItems(*st.Index, c.CoreID),
 			})
+		}
+		if a.Manager.starter != nil {
+			for _, g := range st.Index.StarterGames {
+				snap.StarterGames = append(snap.StarterGames, rooms.CatalogStarterGameItem{
+					SourceID: st.Source.ID, ID: g.ID, Name: g.Name, Version: g.Version, System: g.System,
+					Author: g.Author, Licence: g.Licence, LicenceName: g.LicenceName, Size: g.Size,
+				})
+			}
 		}
 		for _, rm := range st.Index.Rooms {
 			if rm.MinUIAPI > SupportedUIAPI {
@@ -239,6 +252,32 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	return snap, nil
 }
 
+// installCapabilityWaits spaces the capability reads an install retries.
+// Just after the launcher or host starts, the target answers 503 for some
+// seconds (seen on a DE25 kit during first-run setup, where every pick
+// failed once and Try again then worked).
+var installCapabilityWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// installCapabilities reads the target's capabilities for an install,
+// reading again after each wait in installCapabilityWaits while it fails.
+func (a *RoomsAdapter) installCapabilities(ctx context.Context) (corecatalog.RuntimeCapabilities, error) {
+	caps, err := a.Capabilities(ctx)
+	for _, wait := range installCapabilityWaits {
+		if err == nil {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return caps, err
+		case <-timer.C:
+		}
+		caps, err = a.Capabilities(ctx)
+	}
+	return caps, err
+}
+
 func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
@@ -248,7 +287,7 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
 	}
 	if a.Capabilities != nil {
-		caps, err := a.Capabilities(ctx)
+		caps, err := a.installCapabilities(ctx)
 		if err != nil {
 			return rooms.CatalogJobItem{}, fmt.Errorf("read target capabilities: %w", err)
 		}
@@ -284,6 +323,35 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 		return rooms.CatalogJobItem{}, err
 	}
 	return jobToRoomItem(j), nil
+}
+
+func firmwareItems(idx corecatalog.IndexV2, coreID string) []rooms.CatalogFirmwareItem {
+	var out []rooms.CatalogFirmwareItem
+	for _, fw := range coreFirmware(idx, coreID) {
+		out = append(out, rooms.CatalogFirmwareItem{ID: fw.ID, Kind: fw.Kind, Name: fw.Name, Version: fw.Version, Licence: fw.Licence, LicenceName: fw.LicenceName})
+	}
+	return out
+}
+
+// InstallStarterGame queues one of sourceID's starter games.
+func (a *RoomsAdapter) InstallStarterGame(_ context.Context, sourceID, gameID string) (rooms.CatalogJobItem, error) {
+	if a == nil || a.Manager == nil {
+		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
+	}
+	idx, ok := a.Manager.IndexFor(sourceID)
+	if !ok {
+		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
+	}
+	for _, g := range idx.StarterGames {
+		if g.ID == gameID {
+			j, err := a.Manager.EnqueueStarterGame(sourceID, g)
+			if err != nil {
+				return rooms.CatalogJobItem{}, err
+			}
+			return jobToRoomItem(j), nil
+		}
+	}
+	return rooms.CatalogJobItem{}, fmt.Errorf("starter game %q not found in %q", gameID, sourceID)
 }
 
 func (a *RoomsAdapter) RemoveCore(ctx context.Context, coreID string) error {

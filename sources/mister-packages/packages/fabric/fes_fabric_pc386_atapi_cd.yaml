@@ -1,0 +1,65 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.pc386-atapi-cd
+description: >-
+  ATAPI CD-ROM transport and control-page layout for pc386 cores over the
+  fixed HPS DDR window region 0x02000000..0x024FFFFF. The FPGA implements the
+  secondary IDE task file (170h-177h, 376h, IRQ 15), 12-byte packet intake,
+  2-block M10K PIO streamer, 4x rate limiter, 44.1 kHz CD-DA ring player, and
+  DDR ring consumer/producer handshake while the runtime MMC-1/SFF-8020i library
+  serves SCSI packets from staged ISO or CUE/BIN disc images.
+
+  CD-DA control words in the control page (all 64-bit aligned):
+    0x0380 (CddaCtl, runtime-written):
+      [0] play, [1] pause, [15:8] vol_l, [23:16] vol_r,
+      [27:24] out_sel_l, [31:28] out_sel_r, [47:32] generation
+    0x0388 (CddaRange, runtime-written):
+      [31:0] start_lba, [63:32] length_sectors
+    0x0390 (CddaProduced, runtime-written):
+      [31:0] audio_produced, [47:32] generation
+    0x03a0 (CddaPosition, core-written):
+      [31:0] audio_consumed, [47:32] frame_in_sector, [63:48] generation
+    0x03a8 (CddaStatus, core-written):
+      [31:0] underrun_count, [47:32] generation, [48] idle, [49] done
+major: 1
+minor: 0
+constants:
+  - {name: FesPc386AtapiCdMagic, value: 0x4344524d}
+  - {name: FesPc386AtapiCdVersion, value: 0x00010000}
+  - {name: FesPc386AtapiCdControlOffset, value: 0x02000000}
+  - {name: FesPc386AtapiCdControlBytes, value: 0x00010000}
+  - {name: FesPc386AtapiCdRingOffset, value: 0x02010000}
+  - {name: FesPc386AtapiCdRingBytes, value: 0x003f0000}
+  - {name: FesPc386AtapiCdCddaOffset, value: 0x02400000}
+  - {name: FesPc386AtapiCdCddaBytes, value: 0x00100000}
+  - {name: FesPc386AtapiCdIdentifyOffset, value: 0x0000}
+  - {name: FesPc386AtapiCdIdentifyBytes, value: 0x0200}
+  - {name: FesPc386AtapiCdRequestOffset, value: 0x0200}
+  - {name: FesPc386AtapiCdConsumedOffset, value: 0x0240}
+  - {name: FesPc386AtapiCdResponseOffset, value: 0x0280}
+  - {name: FesPc386AtapiCdProducedOffset, value: 0x02c0}
+  - {name: FesPc386AtapiCdFinalOffset, value: 0x0300}
+  - {name: FesPc386AtapiCdHostStatusOffset, value: 0x0340}
+  - {name: FesPc386AtapiCdCddaCtlOffset, value: 0x0380}
+  - {name: FesPc386AtapiCdCddaRangeOffset, value: 0x0388}
+  - {name: FesPc386AtapiCdCddaProducedOffset, value: 0x0390}
+  - {name: FesPc386AtapiCdCddaPositionOffset, value: 0x03a0}
+  - {name: FesPc386AtapiCdCddaStatusOffset, value: 0x03a8}
+  - {name: FesPc386AtapiCdSectorBytes, value: 2048}
+  - {name: FesPc386AtapiCdRawSectorBytes, value: 2352}
+  - {name: FesPc386AtapiCdCddaSlots, value: 445}
+  - {name: FesPc386AtapiCdCddaFramesPerSector, value: 588}
+  - {name: FesPc386AtapiCdCddaWordsPerSector, value: 294}
+  - {name: FesPc386AtapiCdCddaStartWatermark, value: 75}
+  - {name: FesPc386AtapiCdCddaCtlPlayBit, value: 1}
+  - {name: FesPc386AtapiCdCddaCtlPauseBit, value: 2}
+  - {name: FesPc386AtapiCdCddaStatusIdleBit, value: 1}
+  - {name: FesPc386AtapiCdCddaStatusDoneBit, value: 2}
+  - {name: FesPc386AtapiCdDirNone, value: 0}
+  - {name: FesPc386AtapiCdDirIn, value: 1}
+  - {name: FesPc386AtapiCdDirOut, value: 2}
+  - {name: FesPc386AtapiCdStatusGood, value: 0}
+  - {name: FesPc386AtapiCdStatusCheck, value: 1}
+  - {name: FesPc386AtapiCdReqFlagAbort, value: 1}
+  - {name: FesPc386AtapiCdMediaPresentBit, value: 1}
+  - {name: FesPc386AtapiCdMediaTrayOpenBit, value: 2}

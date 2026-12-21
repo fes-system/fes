@@ -86,6 +86,33 @@ foreach {bit chain} {1 run_sync 2 pass_sync 3 fail_sync 4 stop_sync} {
     set_false_path -from $launch -to $first
 }
 
+# The text screen's detail snapshot: a toggle into the pixel domain and its
+# acknowledgement back, each into a two-stage synchronizer whose first D pin
+# alone is cut, and a 183-bit payload the scanner holds from the toggle until
+# the acknowledgement returns. The payload keeps the bounds of the bundles
+# below.
+foreach {label source head second} {
+    detail_toggle {scanner|detail_toggle} {status_video|detail_sync[0]} {status_video|detail_sync[1]}
+    detail_ack {status_video|detail_ack} {scanner|detail_ack_sync[0]} {scanner|detail_ack_sync[1]}
+} {
+    set launch [get_registers "${base}|${source}"]
+    set first [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
+    set next [get_registers "${base}|${second}"]
+    if {[get_collection_size $launch] != 1 || [get_collection_size $first] != 1 ||
+        [get_collection_size $next] != 1} {error "DE25 RAM Tester $label crossing changed"}
+    set_false_path -from $launch -to $first
+}
+set launch [get_registers "${base}|scanner|detail_payload\[*\]"]
+set captures [get_registers "${base}|status_video|detail\[*\]"]
+if {[get_collection_size $launch] != 183 || [get_collection_size $captures] != 183} {
+    error "DE25 RAM Tester detail snapshot endpoints changed"
+}
+set_net_delay -max 10.000 -from $launch -to $captures
+set_data_delay 10.000 -from $launch -to $captures
+set_max_skew 10.000 -from $launch -to $captures
+set_max_delay 10.000 -from $launch -to $captures
+set_min_delay 0.000 -from $launch -to $captures
+
 # Bundles are held throughout their toggle round trip. A ten-nanosecond flight
 # is at most one fast system period, less than either two-stage control delay.
 # Keep physical net, data, skew and min/max path bounds, rather than cutting
@@ -236,10 +263,12 @@ set_false_path -from $i2s_lock -to $i2s_data
 set machine_clock_source [get_pins {fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[0]}]
 if {[get_collection_size $machine_clock_source] != 1} {error "DE25 RAM Tester machine clock source changed"}
 create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {DRAM_CLK}]
-# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of the
-# -5, -6 and -75 grades: command, address and data-in setup 2.0 ns and hold
-# 1.0 ns. No board trace delay is documented, so the pin budget assumes zero
-# external flight time for the clock and for every signal. The read path's
+# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, for the fitted -6 grade
+# (IS42VM16320G-6BLI, docs/de25-sdram.md; owner's decision 2026-12-20, which
+# replaced the worst of the -5, -6 and -75 grades): command, address and
+# data-in setup 1.5 ns and hold 1.0 ns. No board trace delay is documented, so
+# the pin budget assumes zero external flight time for the clock and for every
+# signal. The read path's
 # input delays and capture window depend on the model's CAS latency and capture
 # clock: ramtest_managed/build.py writes them beside this file.
 set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
@@ -248,6 +277,6 @@ set sdram_data [get_ports {DRAM_DQ[*]}]
 if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
     error "DE25 RAM Tester SDRAM pins changed"
 }
-set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
+set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs
 set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
 source [file join [file dirname [info script]] ramtest-sdram.sdc]

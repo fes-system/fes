@@ -194,7 +194,7 @@ func TestLauncherAdmitsSetupRoomCoreEntryPost(t *testing.T) {
 		Descriptor:    corepackage.Descriptor{ABI: corepackage.Contract{ID: "fes.computer", Major: 1}},
 		ROMs:          []hostclient.SetupROM{{ID: "machine-rom", Role: "firmware", SourceSize: 8192, Binding: "entry"}},
 	}
-	entry, err := client.CreateInstalledCoreEntry(context.Background(), setup, "My Zx81", map[string]string{"machine-rom": rom}, "", "")
+	entry, err := client.CreateInstalledCoreEntry(context.Background(), setup, "My Zx81", map[string]string{"machine-rom": rom}, nil)
 	if err != nil || entry.GameID != "my-zx81" || entry.PackageID != pkg || entry.CoreID != "fes.zx81" {
 		t.Fatalf("create = %+v, %v", entry, err)
 	}

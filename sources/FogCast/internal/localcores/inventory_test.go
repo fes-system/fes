@@ -538,6 +538,7 @@ func TestLaunchRequirementsComeFromDescriptor(t *testing.T) {
 		abi        string
 		abiMinor   int64
 		role       string
+		platform   string
 		interfaces []corepackage.Interface
 		needs      string
 		block      string
@@ -555,7 +556,8 @@ func TestLaunchRequirementsComeFromDescriptor(t *testing.T) {
 		{name: "PC/XT fixed-video package", coreID: "fes.pcxt-dos", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.video.fixed-720p60", Major: 1, Required: true}}, needs: "none", launchable: true},
 		{name: "computer spectrum tape starts empty", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.spectrum-tape", Major: 2, Required: true}}, needs: "none", launchable: true},
 		{name: "computer c64 disk starts empty", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.c64-disk", Major: 1, Required: true}}, needs: "none", launchable: true},
-		{name: "format-2 ZX81 requires a local machine ROM splice", coreID: "fes.zx81", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.zx81-tape", Major: 1, Required: true}}, needs: "firmware", block: "Needs machine ROM"},
+		{name: "format-2 ZX81 requires a local machine ROM splice", coreID: "fes.zx81", format: 2, platform: "de10_nano", abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.zx81-tape", Major: 1, Required: true}}, needs: "firmware", block: "Needs machine ROM"},
+		{name: "format-2 DE25 ZX81 has its ROM built in", coreID: "fes.zx81", format: 2, platform: "de25_nano", abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.zx81-tape", Major: 1, Required: true}}, needs: "none", launchable: true},
 		{name: "computer st floppy starts empty", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.atari-st-floppy", Major: 1, Required: true}}, needs: "none", launchable: true},
 		{name: "computer st empty-drive extensions", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{
 			{ID: "fes.media.atari-st-floppy", Major: 1, Required: true},
@@ -579,7 +581,7 @@ func TestLaunchRequirementsComeFromDescriptor(t *testing.T) {
 			if coreID == "" {
 				coreID = "fes.new-core"
 			}
-			d := corepackage.Descriptor{Format: tc.format, Core: corepackage.Core{ID: coreID, Name: "New core"}, Target: corepackage.Target{ProgrammingProfile: "fes-gp-v1"}, ABI: corepackage.Contract{ID: tc.abi, Major: 1, Minor: tc.abiMinor}, Interfaces: tc.interfaces}
+			d := corepackage.Descriptor{Format: tc.format, Core: corepackage.Core{ID: coreID, Name: "New core"}, Target: corepackage.Target{Platform: tc.platform, ProgrammingProfile: "fes-gp-v1"}, ABI: corepackage.Contract{ID: tc.abi, Major: 1, Minor: tc.abiMinor}, Interfaces: tc.interfaces}
 			if tc.role != "" {
 				d.ROM = &corepackage.ROM{Role: tc.role}
 			}

@@ -128,7 +128,7 @@ func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title st
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", asset.MediaID)
+		entry, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", asset.MediaID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -294,11 +294,11 @@ func TestSavedZx81BlobRoleUsesTheCassetteUnit(t *testing.T) {
 		Interfaces: []corepackage.Interface{{ID: "fes.media.zx81-tape", Major: 1, Required: true}}}
 	s := &Service{catalog: store}
 	for _, role := range []string{"blob", protocol.CassetteRole} {
-		opened, err := s.readCoreEntryMedia(ctx, descriptor, role, media.MediaID)
-		if err != nil || opened == nil || opened.unit == nil || *opened.unit != protocol.Zx81TapeUnit || opened.size != int64(len(body)) {
+		opened, err := s.readCoreEntrySlots(ctx, descriptor, catalog.CoreEntry{Media: []catalog.SlotMedia{{Unit: protocol.Zx81TapeUnit, Role: role, MediaID: media.MediaID}}})
+		if err != nil || len(opened) != 1 || opened[0].unit == nil || *opened[0].unit != protocol.Zx81TapeUnit || opened[0].size != int64(len(body)) {
 			t.Fatalf("role %s: %+v %v", role, opened, err)
 		}
-		if err := opened.Close(); err != nil {
+		if err := opened[0].Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -312,7 +312,7 @@ func pcxtLaunchBody(t *testing.T, boot []byte) ([]byte, catalog.CoreEntry) {
 	if boot != nil {
 		root := t.TempDir()
 		addBundledDisk(t, root, pcxtCoreID, boot)
-		s.LoadBundledFirmware(context.Background(), root)
+		s.LoadFirmware(context.Background(), root, "")
 	}
 	var body []byte
 	client.coreLoad = func(_ context.Context, _ int64, r io.Reader) (protocol.Status, error) {
@@ -343,7 +343,7 @@ func TestPcxtTitleWithoutADiskStartsFromTheBundledFreeDOSDisk(t *testing.T) {
 		t.Fatalf("binding %+v", staged.InitialMedia)
 	}
 	// Nothing about the title was saved: the default stays derived.
-	if entry.MediaID != "" {
+	if entry.HasMedia() {
 		t.Fatal("fixture title has a disk")
 	}
 }
@@ -363,7 +363,7 @@ func TestPcxtTitleWithoutADiskLaunchesOnTheBundledFreeDOSDisk(t *testing.T) {
 	s, client, entry, inspection := newCoreEntryLaunchFixture(t, pcxtShelfPackage(t, true), "PC/XT")
 	root := t.TempDir()
 	addBundledDisk(t, root, pcxtCoreID, boot)
-	s.LoadBundledFirmware(context.Background(), root)
+	s.LoadFirmware(context.Background(), root, "")
 	active := func(base string) protocol.Status {
 		status := coreEntryActiveStatus(inspection, 3, false)
 		cp := status.CorePackage

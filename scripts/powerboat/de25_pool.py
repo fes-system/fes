@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
 """Capability-aware physical-board selection and FIFO lease queue for DE25 kits.
 
-DE25 kits of one type are equivalent (Deano, 2026-12-10, fes#133): both J8G and
-CBL take any DE25 job and the first free capable one is used. The one difference
-is HDMI capture. Both kits share a single physical HDMI switch. Capture defaults
-to J8G (Deano, 2026-12-15): CBL has a USB fault, so video jobs and jobs that do
-not declare ``needs_video`` go to J8G and wait for it. ``--kit CBL`` with video
-is refused while capture is on J8G. Jobs that declare ``needs_video`` = no prefer
-CBL, which leaves J8G free for video. Record a moved switch with
-DE25_HDMI_SWITCH=CBL or J8G, or a one-word file ``DE25_HDMI_SWITCH`` next to this
-module. ``DE25_HDMI_SWITCH=J8G`` still pins capture to J8G. A video job is never
-put on the kit that does not have capture.
+DE25 kits are equivalent (Deano, 2026-12-10, fes#133): boards are discovered
+dynamically from ``DE25_KIT_STATUS_DIR`` (default ``/home/deano/kit-status``)
+using ``de25-<SERIAL>-STATUS.md`` files, and the first free capable board is
+used. The one difference is HDMI capture. DE25 kits share a single physical
+HDMI switch. Capture defaults to J8G (``TRWU8J8G``): video jobs and jobs that
+do not declare ``needs_video`` go to the capture kit and wait for it. ``--kit``
+on a non-capture kit with video is refused while capture is elsewhere. Jobs
+that declare ``needs_video`` = no prefer a free kit without capture, leaving
+the capture kit free for video. Record a moved switch with
+``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
+next to this module. A video job is never put on a kit without capture.
+
+Physical capture capability is tracked per kit via ``board["capture_capable"]``:
+new discovered kits default to capture-capable, while ``DEFAULT_NO_CAPTURE_SERIALS``
+marks ``TRWU8CBL`` (CBL) capture-incapable (USB fault since 2026-12-15).
+``hdmi_switch()`` only ever returns a capture-capable kit and falls back to
+J8G (or the first capture-capable kit) if ``DE25_HDMI_SWITCH`` names an
+incapable kit. Runtime overrides (comma/space-separated short names, serials,
+or ``kit_id``s), in order of precedence:
+
+1. ``DE25_CAPTURE_KITS`` (when non-empty): explicit allowlist of the only
+   capture-capable kits (overrides ``DE25_NO_CAPTURE_KITS`` and the default).
+2. ``DE25_NO_CAPTURE_KITS`` (when set in the environment, including ``""`` to
+   clear the default): overrides ``DEFAULT_NO_CAPTURE_SERIALS``.
+3. ``DEFAULT_NO_CAPTURE_SERIALS`` (``TRWU8CBL`` only).
 
 Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
@@ -21,6 +36,7 @@ waiters are pruned automatically with zero daemon processes.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from contextlib import contextmanager
 import datetime
 import fcntl
@@ -29,7 +45,9 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,48 +56,216 @@ import time
 from typing import Iterable
 
 
-BOARDS = {
-    "TRWU8J8G": {
-        "kit_id": "de25-j8g",
-        "serial": "TRWU8J8G",
-        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch()
-        "status": Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.md"),
+DEFAULT_KIT_STATUS_DIR = Path("/home/deano/kit-status")
+DEFAULT_LOCKS_DIR = Path("/home/deano/fes-hil/locks")
+DEFAULT_BASELINES_DIR = Path("/home/deano/fes-hil/baselines")
+DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
+DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
+DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
+SHORT_OVERRIDES: dict[str, str] = {}
+_STATUS_FILE_RE = re.compile(r"^de25-([A-Za-z0-9]+)-STATUS\.md$")
+
+
+def _parse_kit_tokens(raw: str) -> set[str]:
+    return {tok.upper() for tok in re.split(r"[\s,]+", raw.strip()) if tok}
+
+
+def _capture_capable_for(serial: str, short: str, kit_id: str,
+                         board_flag: object = None) -> bool:
+    """Resolve whether a DE25 board can physically capture HDMI."""
+    tokens = {serial.upper(), short.upper(), kit_id.upper()}
+    cap_env = os.environ.get("DE25_CAPTURE_KITS")
+    if cap_env is not None and cap_env.strip():
+        return bool(tokens & _parse_kit_tokens(cap_env))
+    no_cap_env = os.environ.get("DE25_NO_CAPTURE_KITS")
+    if no_cap_env is not None:
+        return not bool(tokens & _parse_kit_tokens(no_cap_env))
+    if board_flag is not None:
+        return bool(board_flag)
+    return serial.upper() not in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}
+
+
+def kit_status_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing ``de25-<SERIAL>-STATUS.md`` ledger files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_KIT_STATUS_DIR")
+    return Path(raw) if raw else DEFAULT_KIT_STATUS_DIR
+
+
+def locks_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing per-kit ``de25-<short>.lock`` files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_LOCKS_DIR")
+    return Path(raw) if raw else DEFAULT_LOCKS_DIR
+
+
+def baselines_dir(override: str | os.PathLike | None = None) -> Path:
+    """Directory storing ``current-restore-de25-<SERIAL>.json`` files."""
+    if override is not None:
+        return Path(override)
+    raw = os.environ.get("DE25_BASELINES_DIR")
+    return Path(raw) if raw else DEFAULT_BASELINES_DIR
+
+
+def short_name(serial: str) -> str:
+    """Short display name for a DE25 board serial (override or last 3 chars)."""
+    if serial in SHORT_OVERRIDES:
+        return SHORT_OVERRIDES[serial]
+    token = serial.strip()
+    return (token[-3:] if len(token) >= 3 else token).upper()
+
+
+def _restore_baseline_path(serial: str, bdir: Path) -> str:
+    candidate = bdir / f"current-restore-de25-{serial}.json"
+    try:
+        if not candidate.exists() and serial == "TRWU8J8G":
+            legacy = bdir / "current-restore-de25.json"
+            if legacy.exists():
+                return str(legacy)
+    except OSError:
+        pass
+    return str(candidate)
+
+
+def _build_board(serial: str, status_dir: Path,
+                 ldir: Path | None = None,
+                 bdir: Path | None = None) -> dict:
+    short = short_name(serial)
+    kit_id = f"de25-{short.lower()}"
+    resolved_ldir = ldir if ldir is not None else locks_dir()
+    resolved_bdir = bdir if bdir is not None else baselines_dir()
+    return {
+        "kit_id": kit_id,
+        "short": short,
+        "serial": serial,
+        "capture_capable": _capture_capable_for(serial, short, kit_id),
+        "capabilities": frozenset({"serial", "ssh", "network_video"}),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "status": status_dir / f"de25-{serial}-STATUS.md",
         "locks": (
-            Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8J8G-STATUS.md.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8J8G-UART.lock"),
-            Path("/home/deano/fes-hil/locks/de25-j8g.lock"),
+            status_dir / f"de25-{serial}-STATUS.lock",
+            status_dir / f"de25-{serial}-STATUS.md.lock",
+            status_dir / f"de25-{serial}-UART.lock",
+            resolved_ldir / f"de25-{short.lower()}.lock",
         ),
         "free_marker": "KIT D25 FREE (baseline verified)",
         "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
-        "restore_baseline": "/home/deano/fes-hil/baselines/current-restore-de25.json",
-    },
-    "TRWU8CBL": {
-        "kit_id": "de25-cbl",
-        "serial": "TRWU8CBL",
-        "capabilities": frozenset({"serial", "ssh"}),  # hdmi_capture is dynamic: see hdmi_switch()
-        "status": Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.md"),
-        "locks": (
-            Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8CBL-STATUS.md.lock"),
-            Path("/home/deano/kit-status/de25-TRWU8CBL-UART.lock"),
-            Path("/home/deano/fes-hil/locks/de25-cbl.lock"),
-        ),
-        "free_marker": "KIT D25 FREE (baseline verified)",
-        "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
-        "restore_baseline": "/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json",
-    },
-}
+        "restore_baseline": _restore_baseline_path(serial, resolved_bdir),
+    }
 
 
+def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, dict]:
+    """Discover DE25 boards from ``de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
+
+    When neither ``status_dir`` nor ``DE25_KIT_STATUS_DIR`` is set and
+    ``DEFAULT_KIT_STATUS_DIR`` does not exist (for example in host unit tests),
+    fall back to ``DEFAULT_SERIALS`` so capability-routing checks still work.
+    """
+    explicit = status_dir is not None or bool(os.environ.get("DE25_KIT_STATUS_DIR"))
+    sdir = kit_status_dir(status_dir)
+    ldir = locks_dir()
+    bdir = baselines_dir()
+    try:
+        entries = sorted(sdir.iterdir(), key=lambda p: p.name) if sdir.is_dir() else None
+    except OSError:
+        entries = None
+    if entries is not None:
+        serials: list[str] = []
+        for entry in entries:
+            match = _STATUS_FILE_RE.fullmatch(entry.name)
+            try:
+                is_file = entry.is_file()
+            except OSError:
+                is_file = False
+            if match and is_file:
+                serials.append(match.group(1))
+        return {serial: _build_board(serial, sdir, ldir, bdir) for serial in sorted(serials)}
+    if explicit:
+        return {}
+    return {serial: _build_board(serial, sdir, ldir, bdir) for serial in DEFAULT_SERIALS}
+
+
+class _BoardsView(Mapping):
+    """Dynamic read-only mapping of discovered DE25 boards keyed by serial."""
+
+    def __getitem__(self, key: str) -> dict:
+        return discover_boards()[key]
+
+    def __iter__(self):
+        return iter(discover_boards())
+
+    def __len__(self) -> int:
+        return len(discover_boards())
+
+    def __contains__(self, key: object) -> bool:
+        return key in discover_boards()
+
+    def copy(self) -> dict[str, dict]:
+        return discover_boards()
+
+    def __repr__(self) -> str:
+        return repr(discover_boards())
+
+
+class _ShortView(Mapping):
+    """Dynamic read-only mapping from DE25 board serial to short display name."""
+
+    def _data(self) -> dict[str, str]:
+        return {
+            serial: board.get("short") or short_name(serial)
+            for serial, board in _boards().items()
+        }
+
+    def __getitem__(self, key: str) -> str:
+        data = self._data()
+        if key in data:
+            return data[key]
+        if key in SHORT_OVERRIDES:
+            return SHORT_OVERRIDES[key]
+        raise KeyError(key)
+
+    def __iter__(self):
+        return iter(self._data())
+
+    def __len__(self) -> int:
+        return len(self._data())
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data() or key in SHORT_OVERRIDES
+
+    def __repr__(self) -> str:
+        return repr(self._data())
+
+
+_BOARDS_VIEW = _BoardsView()
+BOARDS: Mapping[str, dict] = _BOARDS_VIEW
+_SHORT_VIEW = _ShortView()
+SHORT: Mapping[str, str] = _SHORT_VIEW
 SWITCH_FILE = Path(__file__).resolve().parent / "DE25_HDMI_SWITCH"
-SHORT = {"TRWU8J8G": "J8G", "TRWU8CBL": "CBL"}
 DEFAULT_QUEUE_DIR = Path("/home/deano/fes-hil/locks/de25-queue")
 DEFAULT_POLL_SECONDS = 2.0
 _TICKET_SEQ = itertools.count()
 
 # Deano: J8G is out of dispatch until he says otherwise (Dec 7 2026). Set DE25_ALLOW_J8G=1 only with his OK.
 OUT_OF_DISPATCH = set()  # J8G back in dispatch: Deano via Bob 2026-12-08 20:29 Sofia
+
+
+def _boards() -> Mapping[str, dict]:
+    """Return active boards mapping: explicit override if patched, else live discovery."""
+    if BOARDS is not _BOARDS_VIEW:
+        return BOARDS
+    return discover_boards()
+
+
+def _short_for(serial: str, boards: Mapping[str, dict] | None = None) -> str:
+    if SHORT is not _SHORT_VIEW and serial in SHORT:
+        return SHORT[serial]
+    active = boards if boards is not None else _boards()
+    board = active.get(serial)
+    if board and board.get("short"):
+        return str(board["short"])
+    return short_name(serial)
 
 
 def queue_dir(override: str | os.PathLike | None = None) -> Path:
@@ -102,11 +288,33 @@ def _poll_seconds(override: float | None = None) -> float:
         return DEFAULT_POLL_SECONDS
 
 
-def hdmi_switch() -> str:
+def is_capture_capable(name: str, boards: Mapping[str, dict] | None = None) -> bool:
+    """Return True if board ``name`` is physically capable of HDMI capture."""
+    active = boards if boards is not None else _boards()
+    board = active.get(name, {})
+    short = _short_for(name, active)
+    kit_id = str(board.get("kit_id") or f"de25-{short.lower()}")
+    return _capture_capable_for(name, short, kit_id, board.get("capture_capable"))
+
+
+def _default_capture_switch(boards: Mapping[str, dict]) -> str:
+    """Return J8G when capture-capable, else the first capture-capable board."""
+    if DEFAULT_SWITCH_SERIAL in boards and is_capture_capable(DEFAULT_SWITCH_SERIAL, boards):
+        return DEFAULT_SWITCH_SERIAL
+    for serial in boards:
+        if is_capture_capable(serial, boards):
+            return serial
+    return DEFAULT_SWITCH_SERIAL
+
+
+def hdmi_switch(boards: Mapping[str, dict] | None = None) -> str:
     """Serial of the board the shared HDMI capture switch is routed to (default J8G).
 
-    Unset, empty, J8G and TRWU8J8G select J8G. CBL and TRWU8CBL select CBL.
-    The environment wins over the switch file. Any other value selects J8G.
+    Only capture-capable kits can be selected. Unset, empty, J8G and TRWU8J8G
+    select J8G (when capture-capable). Any discovered capture-capable board's
+    short name, serial or kit_id selects that board. The environment wins over
+    the switch file. Any unknown or capture-incapable value falls back to J8G
+    (or the first capture-capable board).
     """
     raw = os.environ.get("DE25_HDMI_SWITCH")
     if not raw:
@@ -114,51 +322,131 @@ def hdmi_switch() -> str:
             raw = SWITCH_FILE.read_text()
         except OSError:
             raw = ""
-    if raw.strip().upper() in ("CBL", "TRWU8CBL"):
-        return "TRWU8CBL"
-    return "TRWU8J8G"
+    token = raw.strip().upper()
+    active = boards if boards is not None else _boards()
+    if token:
+        for serial, board in active.items():
+            if token in (
+                serial.upper(),
+                _short_for(serial, active).upper(),
+                str(board.get("kit_id", "")).upper(),
+            ):
+                if is_capture_capable(serial, active):
+                    return serial
+                return _default_capture_switch(active)
+        if token in ("CBL", "TRWU8CBL") and is_capture_capable("TRWU8CBL", active):
+            return "TRWU8CBL"
+    return _default_capture_switch(active)
 
 
-def board_capabilities(name: str, switch: str | None = None) -> frozenset:
-    caps = set(BOARDS[name]["capabilities"])
-    if name == (switch or hdmi_switch()):
+def board_capabilities(name: str, switch: str | None = None,
+                       boards: Mapping[str, dict] | None = None) -> frozenset:
+    active = boards if boards is not None else _boards()
+    caps = set(active[name]["capabilities"])
+    sw = switch or hdmi_switch(active)
+    if name == sw and is_capture_capable(name, active):
         caps.add("hdmi_capture")
     return frozenset(caps)
 
 
-def eligible_boards(needs_video: bool | None = None, switch: str | None = None) -> tuple[str, ...]:
-    """Return board order for a job; unspecified needs are video jobs."""
-    video = True if needs_video is None else bool(needs_video)
-    sw = switch or hdmi_switch()
-    needed = {"serial", "ssh"} | ({"hdmi_capture"} if video else set())
-    names = [n for n in BOARDS if needed <= board_capabilities(n, sw)]
-    if not video:  # keep the capture kit free for video jobs
-        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw))
+def _normalize_video_need(needs_video: bool | str | None) -> str:
+    """Normalize a job's video requirement into 'hdmi', 'network', or 'none'."""
+    if needs_video is None or needs_video is True:
+        return "hdmi"
+    if needs_video is False:
+        return "none"
+    if isinstance(needs_video, str):
+        val = needs_video.strip().lower()
+        if val in ("yes", "hdmi"):
+            return "hdmi"
+        if val == "network":
+            return "network"
+        if val in ("no", "none"):
+            return "none"
+    raise ValueError(f"invalid needs_video value: {needs_video!r}")
+
+
+def eligible_boards(needs_video: bool | str | None = None, switch: str | None = None,
+                    boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
+    """Return board order for a job; unspecified needs require physical HDMI capture."""
+    mode = _normalize_video_need(needs_video)
+    active = boards if boards is not None else _boards()
+    sw = switch or hdmi_switch(active)
+    if mode == "hdmi":
+        needed = {"serial", "ssh", "hdmi_capture"}
+    elif mode == "network":
+        needed = {"serial", "ssh", "network_video"}
+    else:
+        needed = {"serial", "ssh"}
+    names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
+    if mode != "hdmi":  # keep the HDMI capture kit free for scanout/HDMI-audio jobs
+        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
     return tuple(names)
 
 
-def choose_board(needs_video: bool | None = None,
+def choose_board(needs_video: bool | str | None = None,
                  available: Iterable[str] | None = None,
-                 switch: str | None = None) -> str | None:
-    """Choose the first free capable board; both DE25 kits are otherwise equivalent."""
-    free = set(available) if available is not None else set(BOARDS)
-    return next((name for name in eligible_boards(needs_video, switch) if name in free), None)
+                 switch: str | None = None,
+                 boards: Mapping[str, dict] | None = None) -> str | None:
+    """Choose the first free capable board; DE25 kits are otherwise equivalent."""
+    active = boards if boards is not None else _boards()
+    free = set(available) if available is not None else set(active)
+    return next((name for name in eligible_boards(needs_video, switch, boards=active) if name in free), None)
 
 
-def refusal(needs_video: bool | None, available: Iterable[str],
-            switch: str | None = None) -> str:
+def refusal(needs_video: bool | str | None, available: Iterable[str],
+            switch: str | None = None,
+            boards: Mapping[str, dict] | None = None) -> str:
     """Why a video job gets no board although another DE25 kit is free ('' if none)."""
-    video = True if needs_video is None else bool(needs_video)
-    sw = switch or hdmi_switch()
+    mode = _normalize_video_need(needs_video)
+    active = boards if boards is not None else _boards()
+    sw = switch or hdmi_switch(active)
     free = set(available)
-    if not video or choose_board(needs_video, free, sw) is not None:
+    if mode != "hdmi" or choose_board(needs_video, free, sw, boards=active) is not None:
         return ""
-    other = next((n for n in free if n != sw), None)
-    if other is None:
+    others = [n for n in active if n in free and n != sw]
+    for n in sorted(free):
+        if n != sw and n not in others:
+            others.append(n)
+    if not others:
         return ""
-    return (f"video job waits: HDMI capture is on {SHORT[sw]} (busy); {SHORT[other]} is free but has no capture. "
-            f"Deano must flip the shared HDMI switch to {SHORT[other]}, then set DE25_HDMI_SWITCH={SHORT[other]} "
-            f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    sw_short = _short_for(sw, active)
+    capable_others = [n for n in others if is_capture_capable(n, active)]
+    incapable_others = [n for n in others if not is_capture_capable(n, active)]
+    if not capable_others:
+        if len(incapable_others) == 1:
+            incap_serial = incapable_others[0]
+            incap_short = _short_for(incap_serial, active)
+            reason = (
+                f" ({incap_short} HDMI capture unusable: USB fault)"
+                if incap_serial.upper() in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}
+                else ""
+            )
+            return (f"video job waits: HDMI capture is on {sw_short}, which is busy; "
+                    f"{incap_short} is free but cannot capture{reason}. Waiting for {sw_short} to be free.")
+        incap_shorts = ", ".join(_short_for(n, active) for n in incapable_others)
+        return (f"video job waits: HDMI capture is on {sw_short}, which is busy; "
+                f"{incap_shorts} are free but cannot capture. Waiting for {sw_short} to be free.")
+    target_short = _short_for(capable_others[0], active)
+    if len(capable_others) == 1 and not incapable_others:
+        return (f"video job waits: HDMI capture is on {sw_short} (busy); {target_short} is free but has no capture. "
+                f"Deano must flip the shared HDMI switch to {target_short}, then set DE25_HDMI_SWITCH={target_short} "
+                f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    if len(capable_others) == 1:
+        incap_shorts = ", ".join(_short_for(n, active) for n in incapable_others)
+        return (f"video job waits: HDMI capture is on {sw_short} (busy); {target_short} is free without capture "
+                f"({incap_shorts} also free but cannot capture). "
+                f"Deano must flip the shared HDMI switch to {target_short}, then set DE25_HDMI_SWITCH={target_short} "
+                f"(or write it to {SWITCH_FILE}); nothing flips it automatically")
+    capable_shorts = ", ".join(_short_for(n, active) for n in capable_others)
+    extra = (
+        f" ({', '.join(_short_for(n, active) for n in incapable_others)} also free but cannot capture)"
+        if incapable_others
+        else ""
+    )
+    return (f"video job waits: HDMI capture is on {sw_short} (busy); {capable_shorts} are free but have no capture{extra}. "
+            f"Deano must flip the shared HDMI switch to {target_short} (or another free capture-capable kit), "
+            f"then set DE25_HDMI_SWITCH={target_short} (or write it to {SWITCH_FILE}); nothing flips it automatically")
 
 
 def _lock_held(path: Path) -> bool:
@@ -169,6 +457,16 @@ def _lock_held(path: Path) -> bool:
     wanted = (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
     try:
         rows = Path("/proc/locks").read_text().splitlines()
+    except FileNotFoundError:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
     except OSError:
         return False
     for row in rows:
@@ -201,7 +499,7 @@ def _heading_free(board: dict, heading: str) -> bool:
 def available_boards() -> tuple[str, ...]:
     """Return currently FREE boards with the required locks unheld."""
     result = []
-    for name, board in BOARDS.items():
+    for name, board in _boards().items():
         if name in OUT_OF_DISPATCH:
             continue
         try:
@@ -219,24 +517,57 @@ def available_boards() -> tuple[str, ...]:
 
 def check() -> dict:
     """Policy checks with synthetic availability and switch, independent of live claims."""
-    both = ("TRWU8J8G", "TRWU8CBL")
-    j8g, cbl = "TRWU8J8G", "TRWU8CBL"
+    j8g, cbl, new = "TRWU8J8G", "TRWU8CBL", "TRWU8NEW"
+    both = (j8g, cbl)
+    three = (j8g, cbl, new)
+    synthetic = {s: _build_board(s, DEFAULT_KIT_STATUS_DIR) for s in three}
+    two_only = {s: synthetic[s] for s in both}
+    two_only_cbl_capable = {
+        j8g: dict(synthetic[j8g], capture_capable=True),
+        cbl: dict(synthetic[cbl], capture_capable=True),
+    }
+    incap_refusal = refusal(True, (cbl,), j8g, boards=two_only)
+    cap_refusal = refusal(True, (cbl, new), j8g, boards=synthetic)
     checks = {
-        "video_picks_j8g": choose_board(True, both, j8g) == j8g,
-        "undeclared_defaults_to_video": choose_board(None, both, j8g) == j8g,
-        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g) == cbl,
-        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g) == j8g,
-        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g) == cbl,
-        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g) is None,
-        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g) is None,
-        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g) == (),
-        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g) == (),
-        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g) == (cbl,),
-        "refusal_names_hdmi_switch": "flip the shared HDMI switch" in refusal(True, (cbl,), j8g),
-        "no_refusal_when_capture_kit_free": refusal(True, both, j8g) == "",
-        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl) == cbl,
-        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl) is None,
-        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl) == j8g,
+        "video_picks_j8g": choose_board(True, both, j8g, boards=two_only) == j8g,
+        "undeclared_defaults_to_video": choose_board(None, both, j8g, boards=two_only) == j8g,
+        "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g, boards=two_only) == cbl,
+        "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g, boards=two_only) == j8g,
+        "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g, boards=two_only) == cbl,
+        "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g, boards=two_only) is None,
+        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g, boards=two_only) is None,
+        "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g, boards=two_only) == (),
+        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g, boards=two_only) == (),
+        "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g, boards=two_only) == (cbl,),
+        "cbl_incapable_by_default": (
+            not is_capture_capable(cbl, two_only)
+            and is_capture_capable(j8g, two_only)
+            and is_capture_capable(new, synthetic)
+        ),
+        "incapable_kit_never_gets_capture": choose_board(True, (cbl,), cbl, boards=two_only) is None,
+        "refusal_with_only_incapable_free_waits_for_capture_kit": (
+            "J8G" in incap_refusal
+            and "CBL" in incap_refusal
+            and "flip the shared HDMI switch" not in incap_refusal
+            and "DE25_HDMI_SWITCH" not in incap_refusal
+        ),
+        "refusal_advises_flip_when_capture_capable_free": (
+            "flip the shared HDMI switch to NEW" in cap_refusal
+            and "DE25_HDMI_SWITCH=NEW" in cap_refusal
+        ),
+        "no_refusal_when_capture_kit_free": refusal(True, both, j8g, boards=two_only) == "",
+        "cbl_switch_video_picks_cbl": choose_board(True, both, cbl, boards=two_only_cbl_capable) == cbl,
+        "cbl_switch_video_never_uses_j8g": choose_board(True, (j8g,), cbl, boards=two_only_cbl_capable) is None,
+        "cbl_switch_nonvideo_prefers_j8g": choose_board(False, both, cbl, boards=two_only_cbl_capable) == j8g,
+        "nonvideo_uses_third_kit_when_cbl_busy": choose_board(False, (j8g, new), j8g, boards=synthetic) == new,
+        "video_never_uses_third_kit_while_switch_on_j8g": choose_board(True, (cbl, new), j8g, boards=synthetic) is None,
+        "nonvideo_kit_third_allowed": _ticket_candidates(False, "NEW", j8g, boards=synthetic) == (new,),
+        "third_kit_switch_video_picks_third": choose_board(True, three, new, boards=synthetic) == new,
+        "network_video_prefers_non_capture_kit": choose_board("network", both, j8g, boards=two_only) == cbl,
+        "network_video_uses_j8g_when_cbl_busy": choose_board("network", (j8g,), j8g, boards=two_only) == j8g,
+        "network_video_kit_cbl_allowed": _ticket_candidates("network", "CBL", j8g, boards=two_only) == (cbl,),
+        "network_video_no_refusal_when_only_cbl_free": refusal("network", (cbl,), j8g, boards=two_only) == "",
+        "hdmi_alias_requires_capture": choose_board("hdmi", (cbl,), j8g, boards=two_only) is None,
     }
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -268,23 +599,90 @@ def _append_status(path: Path, text: str) -> None:
             pass
 
 
-def _unverified_mutation(run_dir: str | None) -> str:
+def _foreign_claim_token(doc: dict, claim_token: str | None) -> bool:
+    """True when ``doc`` carries a non-empty ``claim_token`` from another invocation."""
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False
+    tok = doc.get("claim_token")
+    return isinstance(tok, str) and bool(tok.strip()) and tok.strip() != claim_token.strip()
+
+
+def _has_matching_claim_token(doc: dict, claim_token: str | None) -> bool:
+    """True when ``doc`` carries a ``claim_token`` equal to ``claim_token``."""
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False
+    tok = doc.get("claim_token")
+    return isinstance(tok, str) and bool(tok.strip()) and tok.strip() == claim_token.strip()
+
+
+def _read_claim_token_file(path: Path) -> tuple[str | None, str]:
+    """Read a claim-token file fail-closed: missing -> (None, ''), unreadable/empty -> error."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, ""
+    except OSError:
+        return None, f"{path.name} unreadable"
+    if not stat.S_ISREG(st.st_mode):
+        return None, f"{path.name} unreadable"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None, f"{path.name} unreadable"
+    if not text:
+        return None, f"{path.name} unreadable"
+    return text, ""
+
+
+def _snapshot_run_dir(run_dir: Path | None) -> dict[str, bool]:
+    """Record whether verdict.json / state.json already exist before the job runs."""
+    if run_dir is None:
+        return {"verdict": False, "state": False}
+    snap: dict[str, bool] = {}
+    for key, fname in (("verdict", "verdict.json"), ("state", "state.json")):
+        try:
+            os.lstat(run_dir / fname)
+            snap[key] = True
+        except FileNotFoundError:
+            snap[key] = False
+        except OSError:
+            snap[key] = True
+    return snap
+
+
+def _unverified_mutation(board: dict, run_dir: Path | str | None, *,
+                         claim_token: str | None = None,
+                         pre_existing_verdict: bool = False) -> str:
     """Why a run directory shows a kit change without a verified restore ('' if none)."""
     if not run_dir:
         return ""
+    state_path = Path(run_dir) / "state.json"
     try:
-        state = json.loads((Path(run_dir) / "state.json").read_text())
-    except (OSError, ValueError):
+        os.lstat(state_path)
+    except FileNotFoundError:
         return ""
-    if not state.get("mutated"):
+    except OSError:
+        return "state.json unreadable"
+    state = _read_json(state_path)
+    if state is None:
+        return "state.json unreadable"
+    if state.get("mutated") is not True:
         return ""
-    try:
-        verdict = json.loads((Path(run_dir) / "verdict.json").read_text())
-    except (OSError, ValueError):
+    if _verified_restore(board, run_dir, claim_token=claim_token,
+                         pre_existing_verdict=pre_existing_verdict):
+        return ""
+    verdict = _read_json(Path(run_dir) / "verdict.json")
+    if verdict is None:
         return "state.json mutated=true and no verdict.json"
+    if _foreign_claim_token(verdict, claim_token) or (
+        pre_existing_verdict and not _has_matching_claim_token(verdict, claim_token)
+    ):
+        return "state.json mutated=true and verdict.json is stale"
     if verdict.get("restore_verified") is not True:
         return "state.json mutated=true and restore_verified is not true"
-    return ""
+    if "head_match" in verdict and verdict["head_match"] is not True:
+        return "state.json mutated=true and head_match is not true"
+    return "state.json mutated=true and verdict.json does not match this kit"
 
 
 def _read_json(path: Path) -> dict | None:
@@ -295,17 +693,40 @@ def _read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _explicitly_unmutated(run_dir: str | None) -> bool:
-    """True only when ``DE25_RUN_DIR/state.json`` explicitly records ``mutated: false``."""
+def _explicitly_unmutated(run_dir: Path | str | None, *,
+                          claim_token: str | None = None,
+                          pre_existing_state: bool = False) -> bool:
+    """True only when ``state.json`` explicitly records ``mutated: false`` for this claim."""
     if not run_dir:
         return False
     state = _read_json(Path(run_dir) / "state.json")
-    return isinstance(state, dict) and state.get("mutated") is False
+    if not isinstance(state, dict) or state.get("mutated") is not False:
+        return False
+    if _foreign_claim_token(state, claim_token):
+        return False
+    if pre_existing_state and not _has_matching_claim_token(state, claim_token):
+        return False
+    return True
 
 
 def _kit_tokens(board: dict) -> set[str]:
     serial = board["serial"]
-    return {serial, board["kit_id"], SHORT[serial]}
+    return {serial, board["kit_id"], _short_for(serial)}
+
+
+_NAME_SERIAL = re.compile(r"^(\S+)\s*\((\S+)\)$")
+
+
+def _names_this_kit(value: str, accept: set[str]) -> bool:
+    """True when ``value`` names this kit, alone or as ``NAME (SERIAL)``.
+
+    Both halves of ``NAME (SERIAL)`` must name this kit, so ``J8G (TRWU8CBL)``
+    matches neither kit.
+    """
+    if value in accept:
+        return True
+    match = _NAME_SERIAL.match(value)
+    return bool(match) and match.group(1) in accept and match.group(2) in accept
 
 
 def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
@@ -322,20 +743,28 @@ def _verdict_matches_kit(board: dict, verdict: dict) -> bool:
     if not named:
         return False
     accept = _kit_tokens(board)
-    return all(value in accept for value in named)
+    return all(_names_this_kit(value, accept) for value in named)
 
 
-def _verified_restore(board: dict, run_dir: str | None) -> bool:
-    """True when ``verdict.json`` says this kit's restore was verified."""
+def _verified_restore(board: dict, run_dir: Path | str | None, *,
+                      claim_token: str | None = None,
+                      pre_existing_verdict: bool = False) -> bool:
+    """True when ``verdict.json`` says this kit's restore was verified for this claim."""
     if not run_dir:
         return False
     verdict = _read_json(Path(run_dir) / "verdict.json")
     if not verdict or verdict.get("restore_verified") is not True:
         return False
+    if _foreign_claim_token(verdict, claim_token):
+        return False
+    if pre_existing_verdict and not _has_matching_claim_token(verdict, claim_token):
+        return False
+    if "head_match" in verdict and verdict["head_match"] is not True:
+        return False
     return _verdict_matches_kit(board, verdict)
 
 
-def _never_claimed_or_mutated(run_dir: str | None) -> bool:
+def _never_claimed_or_mutated(run_dir: Path | str | None) -> bool:
     """True when the job left no claim and no mutation.
 
     A missing run directory or a missing ``state.json`` recorded nothing, so
@@ -345,8 +774,12 @@ def _never_claimed_or_mutated(run_dir: str | None) -> bool:
     if not run_dir:
         return True
     path = Path(run_dir) / "state.json"
-    if not path.exists():
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
         return True
+    except OSError:
+        return False
     state = _read_json(path)
     if state is None:
         return False
@@ -360,7 +793,380 @@ def _free_line(board: dict, end: str, note: str = "") -> str:
     return f"{line}.\n"
 
 
-def _release_text(board: dict, name: str, rc, end: str) -> str:
+_MENU_READY_RE = re.compile(r"FES_MENU_READY seq=([1-9][0-9]*) package=([A-Za-z0-9._:-]+)")
+
+
+def _menu_display(doc: object) -> dict | None:
+    """Mirror scripts/de25_menu_ready.py:_menu."""
+    if not isinstance(doc, dict):
+        return None
+    menu = doc.get("menu_display")
+    if isinstance(menu, dict):
+        return menu
+    if "available" in doc and "live" in doc:
+        return doc
+    return None
+
+
+def _menu_status_hard_failure(doc: object) -> str | None:
+    """Hard-failure check mirroring _status_faulted and _scanout_mismatched in scripts/de25_menu_ready.py."""
+    menu = _menu_display(doc)
+    if menu is None:
+        return None
+    live = menu.get("live")
+    if not isinstance(live, dict):
+        return None
+    if live.get("faulted") is True:
+        return "live.faulted=true"
+    if live.get("recovery_abandoned") is True:
+        return "live.recovery_abandoned=true"
+    if live.get("scanout_frame") == "mismatched":
+        return "live.scanout_frame=mismatched"
+    return None
+
+
+def _check_menu_statuses(evidence_dir: Path) -> tuple[bool, str]:
+    """Fail-closed hard-failure check on ``<evidence_dir>/statuses.jsonl``."""
+    statuses = evidence_dir / "statuses.jsonl"
+    if not statuses.is_file():
+        return False, f"{evidence_dir.name}/statuses.jsonl missing"
+    try:
+        raw = statuses.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False, f"{evidence_dir.name}/statuses.jsonl unreadable"
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            return False, f"{evidence_dir.name}/statuses.jsonl unreadable"
+        failure = _menu_status_hard_failure(doc)
+        if failure:
+            return False, f"{evidence_dir.name}/statuses.jsonl has {failure}"
+    return True, ""
+
+
+def _list_menu_evidence_dirs(run_dir: Path) -> tuple[list[Path] | None, str]:
+    """Enumerate ``out/restore-menu.*`` directories fail-closed."""
+    out_dir = run_dir / "out"
+    try:
+        os.lstat(out_dir)
+    except FileNotFoundError:
+        return [], ""
+    except OSError:
+        return None, "out/ unreadable"
+    try:
+        with os.scandir(out_dir) as entries:
+            candidates = sorted(
+                (entry for entry in entries if entry.name.startswith("restore-menu.")),
+                key=lambda entry: entry.name,
+            )
+    except OSError:
+        return None, "out/ unreadable"
+    dirs: list[Path] = []
+    for entry in candidates:
+        try:
+            st = os.stat(entry.path)
+        except OSError:
+            return None, f"{entry.name} unreadable"
+        if stat.S_ISDIR(st.st_mode):
+            dirs.append(Path(entry.path))
+    return dirs, ""
+
+
+def _check_job_menu_statuses(run_dir: Path, *, claim_token: str | None = None) -> tuple[bool, list[Path], str]:
+    """Scan ``out/restore-menu.*`` dirs for hard menu failures, scoped to this claim."""
+    evidence_dirs, err = _list_menu_evidence_dirs(run_dir)
+    if evidence_dirs is None:
+        return False, [], err
+    matching_dirs: list[Path] = []
+    for evidence_dir in evidence_dirs:
+        dir_token, tok_err = _read_claim_token_file(evidence_dir / "claim-token.txt")
+        if tok_err:
+            return False, [], f"{evidence_dir.name}/{tok_err}"
+        if claim_token and dir_token is not None and dir_token != claim_token:
+            continue
+        ok, detail = _check_menu_statuses(evidence_dir)
+        if not ok:
+            return False, [], detail
+        if claim_token and dir_token == claim_token:
+            matching_dirs.append(evidence_dir)
+    return True, matching_dirs, ""
+
+
+def _resolve_job_run_dirs(command=None) -> tuple[Path | None, str]:
+    """Resolve explicit job run directories ($DE25_RUN_DIR and --run-dir), failing closed on ambiguity."""
+    raw_dirs: list[str] = []
+    env_dir = os.environ.get("DE25_RUN_DIR")
+    if env_dir:
+        if not env_dir.strip():
+            return None, "malformed DE25_RUN_DIR"
+        raw_dirs.append(env_dir)
+    args = [str(a) for a in (command or [])]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--run-dir":
+            if i + 1 >= len(args) or not args[i + 1].strip():
+                return None, "malformed --run-dir argument"
+            raw_dirs.append(args[i + 1])
+            i += 2
+            continue
+        if arg.startswith("--run-dir="):
+            val = arg.split("=", 1)[1]
+            if not val.strip():
+                return None, "malformed --run-dir argument"
+            raw_dirs.append(val)
+        i += 1
+    canonical: dict[tuple[str, str], Path] = {}
+    for raw in raw_dirs:
+        try:
+            resolved = Path(raw).resolve(strict=True)
+        except FileNotFoundError:
+            normalized = raw.rstrip("/") or raw
+            canonical[("missing", normalized)] = Path(raw)
+            continue
+        except OSError as exc:
+            return None, f"run directory {raw!r} unreadable ({exc})"
+        if not resolved.is_dir():
+            return None, f"run directory {raw!r} is not a directory"
+        canonical[("existing", str(resolved))] = resolved
+    if len(canonical) > 1:
+        return None, f"ambiguous run directories declared ({len(canonical)} distinct paths)"
+    if not canonical:
+        return None, ""
+    return next(iter(canonical.values())), ""
+
+
+def _verification_kit_error(board: dict, ver: dict, label: str) -> str:
+    accept = _kit_tokens(board)
+    for key in ("serial", "kit_id"):
+        value = ver.get(key)
+        if value is not None and value not in accept:
+            return f"{label} names another kit ({key}={value})"
+    if ver.get("serial") is None and ver.get("kit_id") is None:
+        return f"{label} names no kit"
+    return ""
+
+
+def _release_veto_reason(board: dict, run_dir: Path | None, run_dir_error: str, *,
+                         claim_token: str | None = None) -> str:
+    """Fail-closed veto across all release paths (menu hard failures, failed verification, bad verdict)."""
+    if run_dir_error:
+        return run_dir_error
+    if run_dir is None:
+        return ""
+    try:
+        st = os.stat(run_dir)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "run directory unreadable"
+    if not stat.S_ISDIR(st.st_mode):
+        return f"run directory {str(run_dir)!r} is not a directory"
+    ok, _, detail = _check_job_menu_statuses(run_dir, claim_token=claim_token)
+    if not ok:
+        return detail
+    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
+        path = run_dir / rel
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return f"{rel} unreadable"
+        ver = _read_json(path)
+        if ver is None:
+            return f"{rel} unreadable"
+        if _foreign_claim_token(ver, claim_token):
+            continue
+        if ver.get("passed") is not True:
+            return f"{rel} not passed"
+        checks = ver.get("checks")
+        if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
+            return f"{rel} checks not all true"
+        kit_err = _verification_kit_error(board, ver, rel)
+        if kit_err:
+            return kit_err
+    verdict_path = run_dir / "verdict.json"
+    try:
+        os.lstat(verdict_path)
+        verdict_exists = True
+    except FileNotFoundError:
+        verdict_exists = False
+    except OSError:
+        return "verdict.json unreadable"
+    if verdict_exists:
+        verdict = _read_json(verdict_path)
+        if verdict is None:
+            return "verdict.json unreadable"
+        if not _foreign_claim_token(verdict, claim_token):
+            if verdict.get("restore_verified") is False:
+                return "verdict.json says restore_verified=false"
+            has_kit_field = any(
+                isinstance(verdict.get(k), str) and verdict[k].strip()
+                for k in ("serial", "kit", "kit_id", "board")
+            )
+            if verdict.get("restore_verified") is True:
+                if "head_match" in verdict and verdict["head_match"] is not True:
+                    return "verdict.json head_match is not true"
+                if not _verdict_matches_kit(board, verdict):
+                    return "verdict.json names another or no kit"
+            elif has_kit_field and not _verdict_matches_kit(board, verdict):
+                return "verdict.json names another kit"
+    return ""
+
+
+def _restore_evidence(board: dict, run_dir: Path, *,
+                      claim_token: str | None = None) -> tuple[bool, str]:
+    """LAN-663: True only when this invocation's own evidence proves the kit was restored.
+
+    Requires a non-empty ``claim_token`` and all of: a restore verification
+    (``out/restore-verification.json``, ``kit/restore-after-rerecord.json``, or
+    ``kit/restore-after.json``) stamped with ``claim_token``, ``passed=true``,
+    every check true, ``boot_id_changed=false``, identical ``boot_ids``, and
+    naming this kit (any applicable failing or unreadable verification file
+    rejects); no hard-failure status sample in any applicable
+    ``out/restore-menu.*/statuses.jsonl``; and either a valid kit-bound
+    ``de25_pool restore receipt`` stamped with ``claim_token`` or a
+    ``FES_MENU_READY`` line for the baseline menu package
+    (``out/menu-baseline-package.txt`` with matching
+    ``out/menu-baseline-package.claim``) in a post-restore serial capture
+    stamped with ``claim_token``. Anything missing, stale, unreadable,
+    failing, or contradictory is not verified.
+    """
+    if not isinstance(claim_token, str) or not claim_token.strip():
+        return False, "missing claim token"
+    selected_ver: dict | None = None
+    for rel in ("out/restore-verification.json", "kit/restore-after-rerecord.json", "kit/restore-after.json"):
+        path = run_dir / rel
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False, f"{rel} unreadable"
+        doc = _read_json(path)
+        if doc is None:
+            return False, f"{rel} unreadable"
+        if _foreign_claim_token(doc, claim_token):
+            continue
+        if doc.get("passed") is not True:
+            return False, f"{rel} not passed"
+        checks = doc.get("checks")
+        if not isinstance(checks, dict) or not checks or not all(v is True for v in checks.values()):
+            return False, f"{rel} checks not all true"
+        kit_err = _verification_kit_error(board, doc, rel)
+        if kit_err:
+            return False, kit_err
+        if _has_matching_claim_token(doc, claim_token) and selected_ver is None:
+            selected_ver = doc
+    if selected_ver is None:
+        return False, "no restore verification matching claim_token"
+    if selected_ver.get("boot_id_changed") is not False:
+        return False, "boot_id changed or not recorded"
+    ids = selected_ver.get("boot_ids")
+    if not isinstance(ids, dict):
+        return False, "boot ids missing"
+    boot_vals = [ids.get(k) for k in ("before", "after", "baseline")]
+    if not all(isinstance(v, str) and v for v in boot_vals):
+        return False, "boot ids incomplete"
+    if len(set(boot_vals)) != 1:
+        return False, "boot ids differ"
+    state = None
+    state_path = run_dir / "state.json"
+    try:
+        os.lstat(state_path)
+        state_exists = True
+    except FileNotFoundError:
+        state_exists = False
+    except OSError:
+        return False, "state.json unreadable"
+    if state_exists:
+        state = _read_json(state_path)
+        if state is None:
+            return False, "state.json unreadable"
+    current_verdict = None
+    verdict_path = run_dir / "verdict.json"
+    try:
+        os.lstat(verdict_path)
+        verdict_exists = True
+    except FileNotFoundError:
+        verdict_exists = False
+    except OSError:
+        return False, "verdict.json unreadable"
+    if verdict_exists:
+        verdict = _read_json(verdict_path)
+        if verdict is None:
+            return False, "verdict.json unreadable"
+        if not _foreign_claim_token(verdict, claim_token):
+            current_verdict = verdict
+            if current_verdict.get("restore_verified") is False:
+                return False, "verdict.json says restore_verified=false"
+            has_kit_field = any(
+                isinstance(current_verdict.get(k), str) and current_verdict[k].strip()
+                for k in ("serial", "kit", "kit_id", "board")
+            )
+            if has_kit_field and not _verdict_matches_kit(board, current_verdict):
+                return False, "verdict.json names another kit"
+    # Keep this mutated-state guard above the restore-receipt early return so a
+    # mutated run can never bypass verdict/token/kit-identity validation.
+    if state and not _foreign_claim_token(state, claim_token) and state.get("mutated") is True:
+        if (
+            not current_verdict
+            or current_verdict.get("restore_verified") is not True
+            or not _has_matching_claim_token(current_verdict, claim_token)
+            or not _verdict_matches_kit(board, current_verdict)
+        ):
+            return False, "mutated run lacks verified kit-bound restore verdict for this claim"
+    ok, matching_evidence_dirs, detail = _check_job_menu_statuses(run_dir, claim_token=claim_token)
+    if not ok:
+        return False, detail
+    if current_verdict and current_verdict.get("kind") == "de25_pool restore receipt":
+        if not _has_matching_claim_token(current_verdict, claim_token):
+            return False, "restore receipt missing matching claim_token"
+        if current_verdict.get("restore_verified") is not True or not _verdict_matches_kit(board, current_verdict):
+            return False, "restore receipt missing verification or names another kit"
+        if "head_match" in current_verdict and current_verdict["head_match"] is not True:
+            return False, "restore receipt head mismatch"
+        return True, "restore receipt and verification passed, boot_id unchanged"
+    base_claim, base_claim_err = _read_claim_token_file(run_dir / "out/menu-baseline-package.claim")
+    if base_claim_err:
+        return False, base_claim_err
+    if base_claim != claim_token:
+        return False, "no baseline menu package for this claim"
+    base_file = run_dir / "out/menu-baseline-package.txt"
+    try:
+        os.lstat(base_file)
+    except FileNotFoundError:
+        return False, "no baseline menu package"
+    except OSError:
+        return False, "menu-baseline-package.txt unreadable"
+    try:
+        base_pkg = base_file.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return False, "menu-baseline-package.txt unreadable"
+    if not base_pkg:
+        return False, "no baseline menu package"
+    for evidence_dir in matching_evidence_dirs:
+        serial = evidence_dir / "serial.txt"
+        if not serial.is_file():
+            continue
+        try:
+            text = serial.read_text(errors="replace")
+        except OSError:
+            continue
+        for _seq, pkg in _MENU_READY_RE.findall(text):
+            if pkg == base_pkg:
+                return True, f"restore verification passed, boot_id unchanged, {evidence_dir.name} has FES_MENU_READY"
+    return False, "no FES_MENU_READY marker after the restore"
+
+
+def _release_text(board: dict, name: str, rc, end: str, command=None, *,
+                  claim_token: str | None = None,
+                  pre_existing: dict[str, bool] | None = None) -> str:
     """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored.
 
     A non-zero job rc is not itself a restore failure. ``verdict.json`` with
@@ -369,23 +1175,49 @@ def _release_text(board: dict, name: str, rc, end: str) -> str:
     is unmutated. A real unverified change stays ``RESTORE_INCOMPLETE``.
     """
     last = _last_heading(board["status"])
+    run_dir, run_dir_error = _resolve_job_run_dirs(command)
+    veto = _release_veto_reason(board, run_dir, run_dir_error, claim_token=claim_token)
+    if _heading_free(board, last):
+        if veto:
+            return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
+                    f"child wrote FREE but restore evidence failed ({veto}). "
+                    f"Needs a human restore check before the kit is FREE.\n")
+        return ""  # the child runner already verified restore and released FREE
+    # LAN-663 (Deano 2026-12-17): a non-zero job rc is not a restore failure when
+    # this invocation's own evidence proves the restore (verification all-pass,
+    # boot_id unchanged, menu-ready marker after the restore). This also covers a
+    # RESTORE_INCOMPLETE the runner wrote itself (for example the restored-MENU
+    # check failing on scanout_frame "unknown"). Anything short of that proof
+    # keeps the old behaviour.
+    if rc not in (0, None) and ("RESTORE_INCOMPLETE" in last or "IN USE" in last):
+        if not run_dir_error and run_dir is not None:
+            job_ok, job_detail = _restore_evidence(board, run_dir, claim_token=claim_token)
+            if job_ok:
+                return _free_line(board, end, f"job rc={rc}, restore verified ({job_detail})")
     if "RESTORE_INCOMPLETE" in last:
         return ""  # the runner already marked the kit; never write FREE over it
-    if _heading_free(board, last):
-        return ""  # the child runner already verified restore and released FREE
-    run_dir = os.environ.get("DE25_RUN_DIR")
-    verified = _verified_restore(board, run_dir)
-    preflight = rc == 3 and _never_claimed_or_mutated(run_dir)
+    pre_verdict = bool((pre_existing or {}).get("verdict"))
+    pre_state = bool((pre_existing or {}).get("state"))
+    verified = False if veto else _verified_restore(
+        board, run_dir, claim_token=claim_token, pre_existing_verdict=pre_verdict,
+    )
+    preflight = False if veto else (rc == 3 and _never_claimed_or_mutated(run_dir))
     reason = ""
-    if verified or preflight:
+    if veto:
+        reason = veto
+    elif verified or preflight:
         reason = ""
     elif rc is None:
         reason = "pool interrupted before the child exited"
     elif rc == 75:
         reason = "child exited rc=75 (runner reports no verified restore)"
-    elif unverified := _unverified_mutation(run_dir):
+    elif unverified := _unverified_mutation(
+        board, run_dir, claim_token=claim_token, pre_existing_verdict=pre_verdict,
+    ):
         reason = unverified
-    elif rc != 0 and not _explicitly_unmutated(run_dir):
+    elif rc != 0 and not _explicitly_unmutated(
+        run_dir, claim_token=claim_token, pre_existing_state=pre_state,
+    ):
         reason = "child exited non-zero without verified restore or explicit no-mutation state"
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
@@ -461,10 +1293,23 @@ def _prune_dead_tickets(qdir: Path, own_id: str | None = None) -> list[dict]:
     return live
 
 
-def _ticket_candidates(needs_video: bool | None, only: str | None, switch: str | None = None) -> tuple[str, ...]:
-    names = tuple(n for n in eligible_boards(needs_video, switch) if n not in OUT_OF_DISPATCH)
+def _matches_only(serial: str, only: str, boards: Mapping[str, dict]) -> bool:
+    norm = only.strip().upper()
+    board = boards.get(serial, {})
+    return norm in (
+        serial.upper(),
+        _short_for(serial, boards).upper(),
+        str(board.get("kit_id", "")).upper(),
+    )
+
+
+def _ticket_candidates(needs_video: bool | None, only: str | None,
+                       switch: str | None = None,
+                       boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
+    active = boards if boards is not None else _boards()
+    names = tuple(n for n in eligible_boards(needs_video, switch, boards=active) if n not in OUT_OF_DISPATCH)
     if only is not None:
-        names = tuple(n for n in names if SHORT[n] == only)
+        names = tuple(n for n in names if _matches_only(n, only, active))
     return names
 
 
@@ -546,7 +1391,7 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
     sw = hdmi_switch()
     return {
         "queue_dir": str(qdir),
-        "hdmi_switch": SHORT[sw],
+        "hdmi_switch": _short_for(sw),
         "available": free,
         "waiters": waiters,
     }
@@ -554,13 +1399,14 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
 
 def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: list[dict]):
     """Try to lock the first eligible unreserved FREE board; returns ``(name, board, fds)`` or ``None``."""
-    sw = hdmi_switch()
+    active = _boards()
+    sw = hdmi_switch(active)
     for name in names:
         if name in OUT_OF_DISPATCH:
             continue
         if _board_reserved_by_earlier(name, my_id, live_tickets, sw):
             continue
-        board = BOARDS[name]
+        board = active[name]
         fds: list[int] = []
         claimed = False
         try:
@@ -615,16 +1461,26 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
         raise ValueError("--run requires a command after --")
     initial_names = _ticket_candidates(needs_video, only)
     if only is not None and not initial_names:
-        print(
-            f"refused: {only} cannot take this job"
-            + (
-                f" (HDMI capture is on {SHORT[hdmi_switch()]}; Deano must flip the shared switch to {only} "
-                f"and set DE25_HDMI_SWITCH={only})"
-                if (needs_video is None or needs_video)
-                else ""
-            ),
-            file=sys.stderr,
-        )
+        active = _boards()
+        matched = [s for s in active if _matches_only(s, only, active)]
+        sw = hdmi_switch(active)
+        sw_short = _short_for(sw, active)
+        if not matched:
+            print(f"refused: unknown DE25 kit {only!r}", file=sys.stderr)
+            return 4
+        target_short = _short_for(matched[0], active)
+        detail = ""
+        if _normalize_video_need(needs_video) == "hdmi" and matched[0] != sw:
+            if is_capture_capable(matched[0], active):
+                detail = (
+                    f" (HDMI capture is on {sw_short}; Deano must flip the shared switch to {target_short} "
+                    f"and set DE25_HDMI_SWITCH={target_short})"
+                )
+            elif matched[0].upper() in {s.upper() for s in DEFAULT_NO_CAPTURE_SERIALS}:
+                detail = f" (HDMI capture is on {sw_short}; {target_short} cannot capture: USB fault)"
+            else:
+                detail = f" (HDMI capture is on {sw_short}; {target_short} cannot capture)"
+        print(f"refused: {only} cannot take this job{detail}", file=sys.stderr)
         return 4
 
     qdir = queue_dir(queue_dir_override)
@@ -697,13 +1553,19 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             board["status"],
             f"\n## KIT D25 IN USE ({name}) \u2014 owner de25-pool-run; needs_video={needs_video}{owner_tag}; started {stamp}.\n",
         )
+        claim_token = f"{board['serial']}-{time.time_ns()}-{os.getpid()}-{secrets.token_hex(8)}"
+        pre_run_dir, pre_err = _resolve_job_run_dirs(command)
+        pre_existing = {"verdict": True, "state": True} if pre_err else _snapshot_run_dir(pre_run_dir)
         env = os.environ.copy()
+        mode = _normalize_video_need(needs_video)
         env.update({
             "DE25_KIT_ID": board["kit_id"],
             "DE25_SERIAL": board["serial"],
             "DE25_CAPABILITIES": ",".join(sorted(board_capabilities(name))),
             "DE25_RESTORE_BASELINE": board["restore_baseline"],
+            "DE25_VIDEO_MODE": mode,
             "DE25_POOL_HELD": "1",
+            "DE25_CLAIM_TOKEN": claim_token,
         })
         if owner:
             env["DE25_POOL_OWNER"] = owner
@@ -712,6 +1574,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "needs_video": needs_video,
             "owner": owner,
             "capabilities": sorted(board_capabilities(name)),
+            "claim_token": claim_token,
             "command": command,
         }), flush=True)
         result = None
@@ -723,7 +1586,11 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                 result = 127
         finally:
             end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-            _append_status(board["status"], _release_text(board, name, result, end))
+            _append_status(
+                board["status"],
+                _release_text(board, name, result, end, command,
+                              claim_token=claim_token, pre_existing=pre_existing),
+            )
         return result
     finally:
         for fd in reversed(fds):
@@ -747,10 +1614,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="run capability routing checks")
     parser.add_argument("--queue", action="store_true", help="inspect live FIFO queue waiters (read-only)")
-    parser.add_argument("--needs-video", choices=("yes", "no"), default=None,
-                        help="job requirement; omitted means video")
-    parser.add_argument("--kit", choices=("J8G", "CBL"), default=None,
-                        help="optional: restrict --run to one kit; a video job on CBL is refused while HDMI capture is on J8G")
+    parser.add_argument("--needs-video", choices=("yes", "no", "network", "hdmi"), default=None,
+                        help="job requirement; omitted or yes/hdmi requires physical HDMI capture, network allows any DE25 kit")
+    parser.add_argument("--kit", default=None,
+                        help="optional: restrict --run to one DE25 kit (short name, serial, or kit id); a video job on a non-capture kit is refused")
     parser.add_argument("--wait", action="store_true",
                         help="wait in FIFO queue until an eligible DE25 kit is free")
     parser.add_argument("--wait-timeout", type=float, default=0.0,
@@ -767,7 +1634,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.queue:
         print(json.dumps(queue_status(), indent=2, sort_keys=True))
         return 0
-    need = None if args.needs_video is None else args.needs_video == "yes"
+    if args.needs_video is None:
+        need: bool | str | None = None
+    elif args.needs_video == "yes":
+        need = True
+    elif args.needs_video == "no":
+        need = False
+    else:
+        need = args.needs_video
     if run_cmd is not None:
         return run_job(
             need, run_cmd, args.kit,
@@ -776,7 +1650,7 @@ def main(argv: list[str] | None = None) -> int:
     free = available_boards()
     out = {
         "needs_video": need,
-        "hdmi_switch": SHORT[hdmi_switch()],
+        "hdmi_switch": _short_for(hdmi_switch()),
         "available": free,
         "selected": choose_board(need, free),
     }

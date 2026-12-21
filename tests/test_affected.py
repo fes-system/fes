@@ -12,10 +12,11 @@ from unittest.mock import patch
 
 from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
-                               tamago_fogcast_input, tamago_fogcast_packages)
+                               fesos_fogcast_input, fesos_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input, skew_plan
+from scripts.test_policy import de25_combined_proof_paths
 
 
 def graph(paths):
@@ -362,7 +363,7 @@ class AffectedTests(unittest.TestCase):
                             ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
                             ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
-                            ('shared-rtl/fes_spectrum_core.v', ['spectrum']),
+                            ('spectrum/fes_spectrum_core.v', ['spectrum']),
                             ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
@@ -379,7 +380,7 @@ class AffectedTests(unittest.TestCase):
                             ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
                             ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('scanout/fes_de25_min_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
                             ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('producers/__init__.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
                             ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
@@ -441,6 +442,7 @@ class AffectedTests(unittest.TestCase):
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
+                ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
@@ -467,6 +469,7 @@ class AffectedTests(unittest.TestCase):
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/managed/sweep_bench.v',
                      'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
                      'boards/de25nano/ramtest_managed/test_build.py',
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
@@ -540,7 +543,7 @@ class AffectedTests(unittest.TestCase):
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
             ('FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
-            ('FES', 'platform/embedded/tamago/computer/generated/fes_de25_scanout.go'),
+            ('FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
             ('libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
         })
         result = plan([definition])
@@ -632,7 +635,7 @@ class AffectedTests(unittest.TestCase):
     def test_parent_owned_changes_union_with_component_lanes(self):
         result = plan(['image/Makefile', 'sources/FogCast/catalog/query.go'])
         self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
-                         {'parent', 'host', 'tamago'})
+                         {'parent', 'host', 'fesos'})
         self.assertEqual(result['cores'], [])
         result = plan(['scripts/media.py',
                        'sources/misteross/cores/fes-atari-st/rtl/st_machine.sv'])
@@ -672,7 +675,7 @@ class AffectedTests(unittest.TestCase):
             for path in (MODULE_ROOTS[module], MODULE_ROOTS[module] + '/src/main.cpp'):
                 result = plan([path])
                 self.assertEqual({k for k,v in result['lanes'].items() if v},
-                                 {'parent', module} | ({'host'} if module == 'runtime' else {'tamago'}))
+                                 {'parent', module} | ({'host'} if module == 'runtime' else {'fesos'}))
 
     def test_core_families_include_cross_core_consumers(self):
         cases = {
@@ -695,10 +698,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
@@ -751,7 +754,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-atari-st/rtl/st_machine.sv': {'atari-st'},
             'cores/fes-atari-st/sim/machine_tb.cpp': {'atari-st'},
             'cores/fes-c64/rtl/c64_system_pll.v': {'c64', 'atari-st'},
-            'cores/fes-zx81/expansions/zonx_ay.v': {'zx81', 'atari-st', 'spectrum'},
+            'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st', 'spectrum'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'atari-st', 'pcxt'},
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
@@ -826,8 +829,6 @@ class AffectedTests(unittest.TestCase):
         cases = {
             'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/producers/build_zx81_package.py': {'zx81'},
-            'boards/de25nano/producers/build_zx81_static_package.py': {'zx81'},
-            'boards/de25nano/producers/export_static_persona.py': {'zx81'},
             'boards/de25nano/producers/review_audio_clocks.py': {'zx81', *standard},
             'boards/de25nano/package/core_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', 'sh4', *standard},
@@ -1037,6 +1038,12 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for name in ('MAKEFLAGS', 'MFLAGS', 'FES_TOOLCHAIN_CACHE_ROOT', 'CACHE_ROOT'):
             environment.pop(name, None)
         for core in CORES:
+            if core == 'de25-combined':
+                # Its runtime inputs are the declared capture set (routed by
+                # de25_combined_proof_source, tested below) and its RTL inputs
+                # are the receipt's compiler sources, which build_test.py
+                # checks on every fpga-lane run.
+                continue
             targets = ['sim-fes-' + core]
             if core in ('sg1000', 'sms'):
                 targets.append('sim-fes-' + core + '-oss')
@@ -1077,7 +1084,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for path in ('rbf.go', 'asset_test.go', 'go.mod', 'go.sum', 'testdata/linked.rbf'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/expansion/' + path])
-                self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled}, {'parent', 'host', 'tamago'})
+                self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled}, {'parent', 'host', 'fesos'})
                 self.assertEqual(result['cores'], [])
         # The software module exception must not swallow adjacent FPGA trees.
         self.assertEqual(set(plan(['sources/misteross/expansion-other/new.v'])['cores']), set(CORES))
@@ -1118,7 +1125,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual({(module, path) for _, item, module, path in ast.literal_eval(registry)
                           if item == definition}, {
             ('FES', 'platform/embedded/firmware/generated/fes_embedded_tape.h'),
-            ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_tape.go'),
+            ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_tape.go'),
         })
         for path in EMBEDDED_TAPE_INPUTS:
             with self.subTest(path=path):
@@ -1126,7 +1133,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'fesos'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_control_input(path))
                 self.assertTrue(native_fabric_input(path))
@@ -1152,7 +1159,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'fesos'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_board_control_check_input(path))
         self.assertEqual(set(plan([*EMBEDDED_ROM_INPUTS,
@@ -1160,14 +1167,14 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
     def test_native_computer_has_no_shipped_core_consumer(self):
-        for path in ('platform/embedded/tamago/computer/computer.go',
-                     'platform/embedded/tamago/computer/testdata/probe.cpp',
+        for path in ('platform/embedded/fesos/computer/computer.go',
+                     'platform/embedded/fesos/computer/testdata/probe.cpp',
                      'sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml',
                      'sources/mister-packages/testdata/oracles/fes-embedded-computer.json'):
             with self.subTest(path=path):
                 result = plan([path])
                 lanes = ({'parent', 'contracts'} if path.startswith('sources/')
-                         else {'parent', 'tamago'})
+                         else {'parent', 'fesos'})
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v}, lanes)
         self.assertEqual(set(plan(['sources/mister-packages/packages/fabric/unknown.yaml'])['cores']), set(CORES))
@@ -1219,7 +1226,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                          if item == definition}
             self.assertEqual(consumers, {
                 ('FES', 'platform/embedded/firmware/generated/fes_embedded_' + stem + '.h'),
-                ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
+                ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
             })
             paths = ['sources/mister-packages/' + definition,
                      'sources/mister-packages/testdata/oracles/fes-embedded-' + stem + '.json']
@@ -1243,36 +1250,36 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertFalse(any(result['test_modes'].values()))
         self.assertTrue(native_compatibility_input(path))
 
-    def test_tamago_inputs_select_tamago_lane_without_broadening_unrelated_changes(self):
+    def test_fesos_inputs_select_fesos_lane_without_broadening_unrelated_changes(self):
         for path, expected_lanes in (
-            ('platform/embedded/tamago/gic/gic.go', {'parent', 'tamago'}),
-            ('platform/embedded/tamago/toolchain.lock.toml', {'parent', 'tamago'}),
-            ('platform/embedded/experiment.py', {'parent', 'tamago'}),
-            ('platform/embedded/nano/probe-profile.json', {'parent', 'tamago'}),
-            ('platform/embedded/nano/hps_context.py', {'parent', 'tamago'}),
-            ('platform/embedded/runtime/admission_oracle.cpp', {'parent', 'tamago'}),
-            ('scripts/ci_tamago.sh', {'parent', 'tamago'}),
-            ('scripts/tamago_ci.py', {'parent', 'tamago'}),
-            ('tests/test_tamago_ci.py', {'parent', 'tamago'}),
-            ('sources/FogCast/corepackage/archive.go', {'parent', 'host', 'tamago'}),
-            ('sources/misteross/expansion/rbf.go', {'parent', 'host', 'tamago'}),
-            ('sources/misteross/scripts/core_package.py', {'parent', 'fpga', 'tamago'}),
-            ('sources/libmister-runtime/src/native/core_package.cpp', {'parent', 'host', 'runtime', 'tamago'}),
-            ('sources/libmister-runtime/src/daemon/json.hpp', {'parent', 'host', 'runtime', 'tamago'}),
+            ('platform/embedded/fesos/gic/gic.go', {'parent', 'fesos'}),
+            ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'fesos'}),
+            ('platform/embedded/experiment.py', {'parent', 'fesos'}),
+            ('platform/embedded/nano/probe-profile.json', {'parent', 'fesos'}),
+            ('platform/embedded/nano/hps_context.py', {'parent', 'fesos'}),
+            ('platform/embedded/runtime/admission_oracle.cpp', {'parent', 'fesos'}),
+            ('scripts/ci_tamago.sh', {'parent', 'fesos'}),
+            ('scripts/fesos_ci.py', {'parent', 'fesos'}),
+            ('tests/test_fesos_ci.py', {'parent', 'fesos'}),
+            ('sources/FogCast/corepackage/archive.go', {'parent', 'host', 'fesos'}),
+            ('sources/misteross/expansion/rbf.go', {'parent', 'host', 'fesos'}),
+            ('sources/misteross/scripts/core_package.py', {'parent', 'fpga', 'fesos'}),
+            ('sources/libmister-runtime/src/native/core_package.cpp', {'parent', 'host', 'runtime', 'fesos'}),
+            ('sources/libmister-runtime/src/daemon/json.hpp', {'parent', 'host', 'runtime', 'fesos'}),
         ):
             with self.subTest(path=path):
                 result = plan([path])
                 self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
                 self.assertEqual(result['cores'], [])
         # Markdown docs still select no lanes.
-        self.assertFalse(any(plan(['platform/embedded/tamago/README.md'])['lanes'].values()))
+        self.assertFalse(any(plan(['platform/embedded/fesos/README.md'])['lanes'].values()))
         self.assertFalse(any(plan(['sources/FogCast/README.md'])['lanes'].values()))
-        # Unrelated FPGA RTL, Linux runtime, or image edits do not select the tamago lane.
-        self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['tamago'])
-        self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['tamago'])
-        self.assertFalse(plan(['image/Makefile'])['lanes']['tamago'])
+        # Unrelated FPGA RTL, Linux runtime, or image edits do not select the fesos lane.
+        self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['fesos'])
+        self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['fesos'])
+        self.assertFalse(plan(['image/Makefile'])['lanes']['fesos'])
 
-    def test_tamago_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
+    def test_fesos_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
         for path, expected_lanes in (
             # Host-only binaries and packages not imported by tamago or fogcast-embedded-host.
             ('sources/FogCast/cmd/mister-agent/main.go', {'parent', 'host'}),
@@ -1284,20 +1291,20 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             ('sources/FogCast/ui/tenfoot/app_test.go', {'parent', 'host'}),
             ('sources/FogCast/corepackage/archive_test.go', {'parent', 'host'}),
             ('sources/FogCast/fogcast/service_test.go', {'parent', 'host'}),
-            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select tamago.
-            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/go.mod', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/go.sum', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/Makefile', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'tamago'}),
+            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select fesos.
+            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/go.mod', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/go.sum', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/Makefile', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'fesos'}),
         ):
             with self.subTest(path=path):
                 result = plan([path])
@@ -1307,10 +1314,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
 
-    def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
+    def test_fesos_fogcast_closure_parses_go_import_literals_and_specs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)
@@ -1336,7 +1343,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 package_dir.mkdir(parents=True)
                 (package_dir / 'fixture.go').write_text('package fixture\n')
 
-            closure = tamago_fogcast_packages(root)
+            closure = fesos_fogcast_packages(root)
             self.assertIsNotNone(closure)
             imported, _ = closure
             self.assertTrue({'cmd/fogcast-embedded-host', 'rawpkg', 'escapedPkg',
@@ -1345,23 +1352,23 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertNotIn('block-commented', imported)
             self.assertNotIn('quoted-text', imported)
 
-    def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
+    def test_fesos_fogcast_import_parse_errors_widen_to_fesos(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'bad_import.go').write_text(
                 'package main\nimport (\n alias "github.com/fes-system/fes/sources/software/known"\n broken\n)\n')
-            self.assertIsNone(tamago_fogcast_packages(root))
+            self.assertIsNone(fesos_fogcast_packages(root))
 
-        with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
-            self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
+        with patch('scripts.affected.fesos_fogcast_packages', return_value=None):
+            self.assertTrue(fesos_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
-        """Every captured input of the receipt must select the fpga lane.
+        """Every captured input of the receipt must reach a check of it.
 
         `boards/de25nano/link-proof/build_test.py` hashes a set of sources into
         `tests/fixtures/de25-combined-proof.json` and asserts the receipt still
@@ -1370,37 +1377,41 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         unrelated pull request's regression -- DeanoC/fes#1842, caused by #1804
         changing five captured runtime headers.
 
-        The capture set is derived here the way the proof test derives it, not
-        copied, so adding a captured file that `affected.plan` does not route to
-        the fpga lane fails this test rather than going unnoticed.
+        The capture set comes from `scripts/test_policy.py`, the declaration the
+        proof and its test read, so adding a captured file that `affected.plan`
+        does not route to the fpga lane fails this test rather than going
+        unnoticed.
         """
         root = Path(__file__).resolve().parents[1]
-        board = root/'sources/misteross/boards/de25nano/link-proof'
-        combined = board/'zx81-computer'
-        runtime = root/MODULE_ROOTS['runtime']
-        captured = list(combined.glob('*.cpp')) + list(combined.glob('*.hpp'))
-        captured += [combined/'sim_top.v', combined/'proof.py']
-        captured += list((runtime/'src/native').rglob('*.hpp'))
-        captured += list((board.parent/'zx81-hps/cosim').glob('*.hpp'))
-        captured += [runtime/'include/libmister-runtime/runtime.h',
-                     runtime/'src/native/de25_computer.cpp',
-                     runtime/'src/native/de25_pr_control.cpp',
-                     board.parent/'zx81-hps/client_proof.py']
+        captured = de25_combined_proof_paths(root)
         self.assertTrue(captured, 'the capture set must not be empty')
         for path in captured:
             relative = path.relative_to(root).as_posix()
             with self.subTest(path=relative):
                 self.assertTrue(path.is_file(), f'{relative} is captured but missing')
-                self.assertTrue(plan([relative])['lanes']['fpga'],
-                                f'{relative} is hashed into the DE25 combined proof '
-                                'receipt but does not select the fpga lane that '
-                                'checks it')
+                result = plan([relative])
+                if relative.startswith(MODULE_ROOTS['runtime'] + '/'):
+                    # Runtime inputs run the proof itself; the nightly checks
+                    # the receipt against them.
+                    self.assertIn('de25-combined', result['cores'],
+                                  f'{relative} is compiled by the DE25 combined proof '
+                                  'but does not run it')
+                    self.assertFalse(result['lanes']['fpga'])
+                else:
+                    self.assertTrue(result['lanes']['fpga'],
+                                    f'{relative} is hashed into the DE25 combined proof '
+                                    'receipt but does not select the fpga lane that '
+                                    'checks it')
 
     def test_runtime_sources_outside_the_de25_capture_do_not_select_fpga(self):
         """The capture predicate must not widen the runtime module wholesale."""
         for relative in ('sources/libmister-runtime/src/daemon/controller.cpp',
                          'sources/libmister-runtime/src/daemon/protocol.cpp',
-                         'sources/libmister-runtime/src/native/de25_computer.cpp.orig'):
+                         'sources/libmister-runtime/src/native/de25_computer.cpp.orig',
+                         # Headers the ZX81 client does not compile.
+                         'sources/libmister-runtime/src/native/mister_megacd.hpp',
+                         'sources/libmister-runtime/src/native/de25_mister_shell.hpp',
+                         'sources/libmister-runtime/src/native/de25_core_contract.hpp'):
             with self.subTest(path=relative):
                 self.assertFalse(plan([relative])['lanes']['fpga'])
 
@@ -1423,6 +1434,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
         for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
@@ -1441,7 +1454,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
         for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
-                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
                      'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
                      'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
             with self.subTest(path=path):
@@ -1498,7 +1511,7 @@ class PushSkewTests(unittest.TestCase):
     def test_shared_lanes_and_cores_rerun_with_the_merged_selection(self):
         merged = plan([self.ZX81, self.TENFOOT])
         result = skew_plan(merged, [self.ZX81.replace('top', 'video'), 'sources/FogCast/ui/tenfoot/app.go'], 'a' * 40)
-        self.assertEqual(result['lanes'], merged['lanes'] | {'tamago': False})
+        self.assertEqual(result['lanes'], merged['lanes'] | {'fesos': False})
         self.assertIn('zx81', result['cores'])
         self.assertEqual(result['paths'], merged['paths'])
 

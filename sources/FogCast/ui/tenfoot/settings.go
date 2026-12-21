@@ -12,33 +12,37 @@ import (
 // rooms holds the rows outside v1 and is listed with Show all cores.
 const (
 	settingsSectionList           = ""
-	settingsSectionFolders        = "folders"
-	settingsSectionFirmware       = "firmware"
 	settingsSectionDisplay        = "display"
+	settingsSectionEffects        = "effects"
 	settingsSectionControllers    = "controllers"
 	settingsSectionBluetooth      = "bluetooth"
+	settingsSectionFolders        = "folders"
+	settingsSectionFirmware       = "firmware"
+	settingsSectionStorage        = "storage"
 	settingsSectionNetwork        = "network"
 	settingsSectionUpdates        = "updates"
-	settingsSectionStorage        = "storage"
 	settingsSectionCatalogSources = "catalog-sources"
 	settingsSectionAbout          = "about"
 	settingsSectionDiagnostics    = "diagnostics"
 	settingsSectionBrowse         = "browse"
+	settingsSectionOverrides      = "overrides"
 )
 
 var settingsSectionTitles = map[string]string{
-	settingsSectionFolders:        "Games folders",
-	settingsSectionFirmware:       "Firmware",
-	settingsSectionDisplay:        "Display & sound",
+	settingsSectionDisplay:        "Display",
+	settingsSectionEffects:        "Screen FX",
 	settingsSectionControllers:    "Controllers",
 	settingsSectionBluetooth:      "Bluetooth",
+	settingsSectionFolders:        "Games folders",
+	settingsSectionFirmware:       "Firmware",
+	settingsSectionStorage:        "Storage",
 	settingsSectionNetwork:        "Network",
 	settingsSectionUpdates:        "Updates",
-	settingsSectionStorage:        "Storage",
 	settingsSectionCatalogSources: "Catalog sources",
 	settingsSectionAbout:          "About & help",
 	settingsSectionDiagnostics:    "Diagnostics",
 	settingsSectionBrowse:         "Library & rooms",
+	settingsSectionOverrides:      "Active overrides",
 }
 
 // settingsSectionParent is where Back goes from a section.
@@ -84,6 +88,9 @@ const (
 	settingsOSKDriveField
 	settingsOSKCatalogSourceLabel
 	settingsOSKCatalogSourceURL
+	settingsOSKNetAddress
+	settingsOSKNetGateway
+	settingsOSKNetDNS
 	settingsOSKCatalogSourceKey
 )
 
@@ -106,27 +113,52 @@ const (
 
 var settingsKnownRegions = []string{"usa", "world", "europe", "japan"}
 
-// SettingsRow is one sofa settings overlay line.
+// SettingsRow is one Control Panel tile or preference sheet line.
 type SettingsRow struct {
-	ID    string
-	Label string
-	Value string
+	ID            string
+	Label         string
+	Value         string
+	Badge         string
+	Description   string
+	Icon          string
+	Group         int
+	Overridable   bool
+	OverrideCount int
+	IsCustom      bool
+	InheritedFrom string
+	Alert         bool
 }
 
-// SettingsSnapshot is the settings overlay shown by the renderer.
+// SettingsSnapshot is the settings view shown by the renderer.
 type SettingsSnapshot struct {
 	Open bool
-	// Title is "Settings" on the section list, else the section's name.
-	Title        string
-	Index        int
-	Rows         []SettingsRow
-	Loading      bool
-	Busy         bool
-	Status       string
-	Hint         string
-	LibraryCount int
-	TargetCount  int
-	SystemCount  int
+	// Section is "" on the Control Panel icon grid, else the open section ID.
+	Section string
+	// Title is "Settings" on the Control Panel root, else the section's name.
+	Title               string
+	Index               int
+	Rows                []SettingsRow
+	Loading             bool
+	Busy                bool
+	Status              string
+	Hint                string
+	LibraryCount        int
+	TargetCount         int
+	SystemCount         int
+	ScopeKind           SettingsScopeKind
+	ScopeLabel          string
+	ScopeSystem         string
+	ScopeGame           string
+	OverrideCount       int
+	KitName             string
+	SafeAreaPct         float64
+	Surround            bool
+	DisplayModesEnabled bool
+	DisplayResolution   string
+	DisplayRefresh      string
+	CpuHdmiCRT          string
+	CpuHdmiScale        string
+	CpuHdmiMode         string
 }
 
 func (a *App) SettingsOpen() bool {
@@ -314,27 +346,129 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	case CmdBack:
 		a.settingsBackLocked()
 		return
+	case CmdFilterPrev:
+		if a.settingsSection == settingsSectionList || settingsSectionOverridable(a.settingsSection) {
+			a.settingsConfirm = ""
+			a.cycleSettingsScopeLocked(-1)
+			return
+		}
+	case CmdFilterNext:
+		if a.settingsSection == settingsSectionList || settingsSectionOverridable(a.settingsSection) {
+			a.settingsConfirm = ""
+			a.cycleSettingsScopeLocked(1)
+			return
+		}
 	}
 	rows := a.settingsRowsLocked()
 	if len(rows) == 0 {
 		return
 	}
-	switch cmd {
-	case CmdUp, CmdTabPrev:
-		a.settingsConfirm = ""
-		a.settingsIndex = (a.settingsIndex - 1 + len(rows)) % len(rows)
-		return
-	case CmdDown, CmdTab:
-		a.settingsConfirm = ""
-		a.settingsIndex = (a.settingsIndex + 1) % len(rows)
-		return
+	if a.settingsSection == settingsSectionList {
+		switch cmd {
+		case CmdLeft, CmdTabPrev:
+			a.settingsConfirm = ""
+			a.settingsIndex = (a.settingsIndex - 1 + len(rows)) % len(rows)
+			return
+		case CmdRight, CmdTab:
+			a.settingsConfirm = ""
+			a.settingsIndex = (a.settingsIndex + 1) % len(rows)
+			return
+		case CmdDown:
+			a.settingsConfirm = ""
+			a.settingsIndex = stepSettingsGridVertical(rows, a.settingsIndex, 1)
+			return
+		case CmdUp:
+			a.settingsConfirm = ""
+			a.settingsIndex = stepSettingsGridVertical(rows, a.settingsIndex, -1)
+			return
+		case CmdDetails:
+			a.openSettingsSectionLocked(settingsSectionOverrides)
+			return
+		}
+	} else {
+		switch cmd {
+		case CmdUp, CmdTabPrev:
+			a.settingsConfirm = ""
+			a.settingsIndex = (a.settingsIndex - 1 + len(rows)) % len(rows)
+			return
+		case CmdDown, CmdTab:
+			a.settingsConfirm = ""
+			a.settingsIndex = (a.settingsIndex + 1) % len(rows)
+			return
+		}
 	}
 	a.clampSettingsIndexLocked()
 	id := rows[a.settingsIndex].ID
 	if a.settingsBusy && settingsRowWaitsOnHost(id) {
 		return
 	}
+	if cmd == CmdSortCycle && settingsSectionOverridable(a.settingsSection) && a.settingsScopeKind != SettingsScopeDefault {
+		if a.resetSettingsFieldOverrideLocked(id) {
+			return
+		}
+	}
 	a.handleSettingsRowLocked(cmd, id)
+}
+
+// stepSettingsGridVertical moves vertically between the two Control Panel icon
+// groups (Hardware & Picture on row 0, Library & System on row 1) while
+// wrapping column-by-column so repeated Down/Up traverses every tile.
+func stepSettingsGridVertical(rows []SettingsRow, idx, delta int) int {
+	n := len(rows)
+	if n <= 1 {
+		return 0
+	}
+	var g0, g1 []int
+	for i, r := range rows {
+		if r.Group == 0 {
+			g0 = append(g0, i)
+		} else {
+			g1 = append(g1, i)
+		}
+	}
+	if len(g0) == 0 || len(g1) == 0 {
+		return (idx + delta + n) % n
+	}
+	// Build a 2-row visual grid (up to maxCols columns); wrap column-major so
+	// Up/Down jumps between rows AND repeated Down visits every tile.
+	cols := len(g0)
+	if len(g1) > cols {
+		cols = len(g1)
+	}
+	// Find current (row, col)
+	row, col := 0, 0
+	for c, i := range g0 {
+		if i == idx {
+			row, col = 0, c
+			break
+		}
+	}
+	for c, i := range g1 {
+		if i == idx {
+			row, col = 1, c
+			break
+		}
+	}
+	// Flatten in column-major order across the two rows.
+	order := make([]int, 0, n)
+	for c := 0; c < cols; c++ {
+		if c < len(g0) {
+			order = append(order, g0[c])
+		}
+		if c < len(g1) {
+			order = append(order, g1[c])
+		}
+	}
+	_ = row
+	_ = col
+	pos := 0
+	for i, v := range order {
+		if v == idx {
+			pos = i
+			break
+		}
+	}
+	return order[(pos+delta+len(order))%len(order)]
 }
 
 // settingsRowWaitsOnHost reports whether a row is held while a host settings
@@ -342,7 +476,7 @@ func (a *App) handleSettingsLocked(cmd Command) {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit":
+		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit", "local-shell":
 		return true
 	}
 	if _, ok := parseSettingsFamilyFolderRowID(id); ok {
@@ -365,15 +499,22 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if _, ok := settingsSectionTitles[id]; !ok {
 		return
 	}
+	if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && !settingsSectionOverridable(id) {
+		a.settingsScopeKind = SettingsScopeDefault
+		a.settingsStatus = settingsSectionTitles[id] + " is kit-wide — switched to All Systems"
+	} else {
+		a.settingsStatus = ""
+	}
 	a.settingsSection = id
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
-	a.settingsStatus = ""
 	if id == settingsSectionFolders && a.settingsHostRowsLocked() {
 		a.fetchSettingsFoldersExtrasLocked()
 	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()
+		a.network.editing = false
+		a.refreshKitNetworkLocked()
 	}
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)

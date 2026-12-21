@@ -18,8 +18,9 @@
 #define FES_DUALBOOT_CFG_PATH       "FES/BOOT.CFG"
 #define FES_DUALBOOT_TRIAL_PATH     "FES/TRIAL.CFG"
 #define FES_DUALBOOT_LINUX_PATH     "FES/LINUX.ITB"
-#define FES_DUALBOOT_TAMAGO_PATH    "FES/UPLOAD.BIN"
+#define FES_DUALBOOT_FESOS_PATH    "FES/UPLOAD.BIN"
 #define FES_DUALBOOT_BACKUP_PATH    "FES/UPLOAD.BAK"
+#define FES_DUALBOOT_SPLASH_PATH    "splash.rbf"
 
 static int fat_file_exists(const char *path)
 {
@@ -78,15 +79,15 @@ static int write_trial_file(const struct fes_dualboot_trial *trial)
 static char poll_uart_override(unsigned default_target, unsigned cold_ready)
 {
 	const char *def_name =
-		(default_target == FES_TARGET_TAMAGO && cold_ready == 1U) ?
-			"tamago" :
+		(default_target == FES_TARGET_FESOS && cold_ready == 1U) ?
+			"fesos" :
 			"linux";
-	printf("FES dual-boot: cold=%u default=%s — hit 'l' Linux / 't' TamaGo: ",
+	printf("FES dual-boot: cold=%u default=%s — hit 'l' Linux / 'f' FesOS: ",
 	       cold_ready, def_name);
 	for (unsigned i = 0; i < 200U; i++) {
 		if (tstc()) {
 			int ch = getchar();
-			if (ch == 'l' || ch == 'L' || ch == 't' || ch == 'T') {
+			if (ch == 'l' || ch == 'L' || ch == 'f' || ch == 'F') {
 				printf("%c\n", ch);
 				return (char)ch;
 			}
@@ -130,7 +131,7 @@ static int try_exec_fit(const char *path, unsigned mode)
 	return -1;
 }
 
-static void launch_tamago_with_trial(void)
+static void launch_fesos_with_trial(void)
 {
 	struct fes_dualboot_trial trial;
 	memset(&trial, 0, sizeof(trial));
@@ -154,12 +155,12 @@ static void launch_tamago_with_trial(void)
 	}
 
 	struct fes_dualboot_trial_plan plan;
-	fes_dualboot_plan_tamago_boot(trial_present, &trial, &plan);
+	fes_dualboot_plan_fesos_boot(trial_present, &trial, &plan);
 
 	if (plan.action == FES_TRIAL_ACT_NORMAL) {
-		printf("FES dual-boot: attempting tamago (%s)\n",
-		       FES_DUALBOOT_TAMAGO_PATH);
-		try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		printf("FES dual-boot: attempting fesos (%s)\n",
+		       FES_DUALBOOT_FESOS_PATH);
+		try_exec_fit(FES_DUALBOOT_FESOS_PATH, FES_DUALBOOT_MODE_FESOS);
 		return;
 	}
 
@@ -169,14 +170,14 @@ static void launch_tamago_with_trial(void)
 			       FES_DUALBOOT_TRIAL_PATH,
 			       FES_DUALBOOT_BACKUP_PATH);
 			try_exec_fit(FES_DUALBOOT_BACKUP_PATH,
-				     FES_DUALBOOT_MODE_TAMAGO);
+				     FES_DUALBOOT_MODE_FESOS);
 			return;
 		}
-		printf("FES dual-boot: arming tamago trial (attempts_left=%u)\n",
+		printf("FES dual-boot: arming fesos trial (attempts_left=%u)\n",
 		       plan.next_trial.attempts);
-		printf("FES dual-boot: attempting tamago (%s)\n",
-		       FES_DUALBOOT_TAMAGO_PATH);
-		try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		printf("FES dual-boot: attempting fesos (%s)\n",
+		       FES_DUALBOOT_FESOS_PATH);
+		try_exec_fit(FES_DUALBOOT_FESOS_PATH, FES_DUALBOOT_MODE_FESOS);
 		if (!fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
 			printf("FES dual-boot: trial payload rejected and rollback backup %s missing — falling back to linux\n",
 			       FES_DUALBOOT_BACKUP_PATH);
@@ -190,13 +191,13 @@ static void launch_tamago_with_trial(void)
 		}
 		printf("FES dual-boot: trial payload rejected — rolling back to %s\n",
 		       FES_DUALBOOT_BACKUP_PATH);
-		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_FESOS);
 		return;
 	}
 
 	if (plan.action == FES_TRIAL_ACT_ROLLBACK) {
 		if (!fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
-			printf("FES dual-boot: unconfirmed/invalid tamago trial and rollback backup %s missing — falling back to linux\n",
+			printf("FES dual-boot: unconfirmed/invalid fesos trial and rollback backup %s missing — falling back to linux\n",
 			       FES_DUALBOOT_BACKUP_PATH);
 			return;
 		}
@@ -204,21 +205,56 @@ static void launch_tamago_with_trial(void)
 			printf("FES dual-boot: warning: failed to write rollback state to %s\n",
 			       FES_DUALBOOT_TRIAL_PATH);
 		}
-		printf("FES dual-boot: unconfirmed/invalid tamago trial — rolling back to %s\n",
+		printf("FES dual-boot: unconfirmed/invalid fesos trial — rolling back to %s\n",
 		       FES_DUALBOOT_BACKUP_PATH);
-		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_FESOS);
 		return;
 	}
 
 	if (fat_file_exists(FES_DUALBOOT_BACKUP_PATH)) {
 		printf("FES dual-boot: trial already rolled back — booting %s\n",
 		       FES_DUALBOOT_BACKUP_PATH);
-		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_TAMAGO);
+		try_exec_fit(FES_DUALBOOT_BACKUP_PATH, FES_DUALBOOT_MODE_FESOS);
 		return;
 	}
 	printf("FES dual-boot: rollback backup already promoted — booting %s\n",
-	       FES_DUALBOOT_TAMAGO_PATH);
-	try_exec_fit(FES_DUALBOOT_TAMAGO_PATH, FES_DUALBOOT_MODE_TAMAGO);
+	       FES_DUALBOOT_FESOS_PATH);
+	try_exec_fit(FES_DUALBOOT_FESOS_PATH, FES_DUALBOOT_MODE_FESOS);
+}
+
+static void try_load_splash(void)
+{
+	if (!fat_file_exists(FES_DUALBOOT_SPLASH_PATH)) {
+		return;
+	}
+	loff_t splash_len = 0;
+	if (read_fat_file(FES_DUALBOOT_SPLASH_PATH,
+			  (void *)(uintptr_t)FES_DUALBOOT_STAGE_FIT_ADDR,
+			  FES_DUALBOOT_SPLASH_MAX_BYTES, &splash_len) != 0) {
+		printf("FES dual-boot: warning: failed to read %s from FAT mmc %s\n",
+		       FES_DUALBOOT_SPLASH_PATH, FES_DUALBOOT_MMC_PART);
+		return;
+	}
+	if (splash_len < 4 || (splash_len & 3) != 0) {
+		printf("FES dual-boot: warning: invalid %s size (%llu bytes)\n",
+		       FES_DUALBOOT_SPLASH_PATH,
+		       (unsigned long long)splash_len);
+		return;
+	}
+	flush_dcache_all();
+
+	struct arm_smccc_res res;
+	arm_smccc_smc(FES_DUALBOOT_SMC_SPLASH,
+		      (unsigned long)FES_DUALBOOT_STAGE_FIT_ADDR,
+		      (unsigned long)splash_len, 0, 0, 0, 0, 0, &res);
+	if (res.a0 == 0) {
+		printf("FES dual-boot: loaded %s (%llu bytes)\n",
+		       FES_DUALBOOT_SPLASH_PATH,
+		       (unsigned long long)splash_len);
+	} else {
+		printf("FES dual-boot: warning: %s load failed (err=%lu)\n",
+		       FES_DUALBOOT_SPLASH_PATH, res.a0);
+	}
 }
 
 static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
@@ -240,6 +276,8 @@ static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 	printf("FES dual-boot: query ok abi=%lu cold_ready=%u boot_kind=%u\n",
 	       (res.a1 >> 32) & 0xffffffffUL, cold_ready, boot_kind);
 
+	try_load_splash();
+
 	struct fes_dualboot_cfg cfg;
 	char cfg_buf[FES_DUALBOOT_CFG_MAX_BYTES + 1U];
 	loff_t cfg_len = 0;
@@ -257,11 +295,11 @@ static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 	unsigned initial_choice = fes_dualboot_choose_target(&cfg, cold_ready, '\0');
 	char key = poll_uart_override(initial_choice, cold_ready);
 	unsigned target = fes_dualboot_choose_target(&cfg, cold_ready, key);
-	int warm_tamago_requested =
+	int warm_fesos_requested =
 		cold_ready == 0 &&
-		((cfg.valid && (cfg.next_target == FES_TARGET_TAMAGO ||
-				cfg.default_target == FES_TARGET_TAMAGO)) ||
-		 key == 't' || key == 'T');
+		((cfg.valid && (cfg.next_target == FES_TARGET_FESOS ||
+				cfg.default_target == FES_TARGET_FESOS)) ||
+		 key == 'f' || key == 'F');
 
 	if (cfg.valid && cfg.next_target != FES_TARGET_NONE) {
 		struct fes_dualboot_cfg cleared = cfg;
@@ -280,10 +318,10 @@ static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 		}
 	}
 
-	if (target == FES_TARGET_TAMAGO) {
-		launch_tamago_with_trial();
+	if (target == FES_TARGET_FESOS) {
+		launch_fesos_with_trial();
 		printf("FES dual-boot: falling back to linux\n");
-	} else if (warm_tamago_requested) {
+	} else if (warm_fesos_requested) {
 		printf("FES dual-boot: non-cold reset, forcing linux fallback\n");
 	}
 
@@ -294,5 +332,5 @@ static int do_fesdualboot(struct cmd_tbl *cmdtp, int flag, int argc,
 }
 
 U_BOOT_CMD(fesdualboot, 1, 0, do_fesdualboot,
-	   "Select and launch FES Linux or TamaGo via EL3 dual-boot trampoline",
+	   "Select and launch FES Linux or FesOS via EL3 dual-boot trampoline",
 	   "");

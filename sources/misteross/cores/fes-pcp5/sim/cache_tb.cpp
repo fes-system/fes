@@ -198,6 +198,25 @@ static void group_refill() {
         check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"group line read more than once");
 }
 
+// An x87 store is acknowledged while its head still owns the fetched bytes.
+// One that rewrites the next instruction's immediate must have that
+// instruction fetched again.
+static void x87_store(bool self_modify) {
+    CachedMachine m;
+    m.word(0x800,0x47000000);                // 32768.0
+    m.fld(0x800);
+    m.fistp(0);
+    const uint32_t target=m.cursor+1;        // immediate of the MOV below
+    if (self_modify) m.word(m.cursor-4,target); else m.word(m.cursor-4,0x810);
+    m.mov(2,0x11111111);
+    m.bytes({0x89,0x15}); m.imm(0x840);      // MOV [840h], EDX
+    m.bytes({0x0f,0x0b});
+    m.run();
+    check(m.rtl.pc==m.cursor-2,"x87 store did not complete");
+    check(self_modify ? m.word(0x840)==32768 : m.word(0x810)==32768 && m.word(0x840)==0x11111111,
+          self_modify ? "stale immediate after x87 code write" : "x87 store wrote the wrong value");
+}
+
 int main(int argc, char** argv) {
     try {
         split_and_self_modify();
@@ -212,6 +231,8 @@ int main(int argc, char** argv) {
         retire_after_refill(3);
         resident_store();
         conflicting_store_miss();
+        x87_store(false);
+        x87_store(true);
         if (argc==2) benchmark<CachedMachine>(argv[1]);
         std::cout << "PASS PCP5 cached fetch/data, DMA and code coherence\n";
         return 0;

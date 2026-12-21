@@ -107,7 +107,7 @@ func newRemoteSourceFixture(t *testing.T, payload []byte, handler func(http.Resp
 		switch r.URL.Path {
 		case "/api/v1/library/core-entries":
 			fixture.listing.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"entries": []catalog.CoreEntry{{GameID: "remote-game", Title: "Guess Number", CoreID: "fes.zx81", PackageID: inspection.PackageID, MediaRole: "cassette", MediaID: fixture.mediaID, MediaName: "guess.p"}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"entries": []catalog.CoreEntry{{GameID: "remote-game", Title: "Guess Number", CoreID: "fes.zx81", PackageID: inspection.PackageID, Media: []catalog.SlotMedia{{Unit: 0, Role: "cassette", MediaID: fixture.mediaID, Name: "guess.p"}}}}})
 		case "/api/v1/mesh/content/object":
 			fixture.objects.Add(1)
 			if r.URL.Query().Get("id") != "sha256:"+fixture.mediaID {
@@ -175,7 +175,7 @@ func TestRemoteSourceIndexesThenLaunchesAndReplaysOffline(t *testing.T) {
 		t.Fatal("indexing downloaded tape")
 	}
 	entry, err := f.store.CoreEntry(ctx, f.entry.GameID)
-	if err != nil || entry.MediaID != "" || entry.Title != "Guess Number" {
+	if err != nil || entry.HasMedia() || entry.Title != "Guess Number" {
 		t.Fatalf("indexed entry = %+v, %v", entry, err)
 	}
 	origin, found, err := f.store.RemoteCoreEntry(ctx, entry.GameID)
@@ -197,7 +197,7 @@ func TestRemoteSourceIndexesThenLaunchesAndReplaysOffline(t *testing.T) {
 		t.Fatalf("first launch requests=%d cores=%d inserts=%d payload=%q", f.objects.Load(), f.target.coreCalls, f.target.insertions, f.target.inserted)
 	}
 	bound, err := f.store.CoreEntry(ctx, entry.GameID)
-	if err != nil || bound.MediaID != f.mediaID || bound.MediaRole != "cassette" || bound.MediaName != "guess.p" {
+	if slot, _ := bound.Slot(0); err != nil || slot.MediaID != f.mediaID || slot.Role != "cassette" || slot.Name != "guess.p" {
 		t.Fatalf("bound = %+v, %v", bound, err)
 	}
 	f.server.Close()
@@ -241,7 +241,7 @@ func TestRemoteSourceRejectedMediaPreservesRunningOwner(t *testing.T) {
 			}
 			entry, err := f.store.CoreEntry(context.Background(), f.entry.GameID)
 			origin, _, originErr := f.store.RemoteCoreEntry(context.Background(), f.entry.GameID)
-			if err != nil || originErr != nil || entry.MediaID != "" || !origin.Pending {
+			if err != nil || originErr != nil || entry.HasMedia() || !origin.Pending {
 				t.Fatalf("failed fetch selected media: %+v %+v %v %v", entry, origin, err, originErr)
 			}
 			if _, err := f.store.CoreMediaInfo(context.Background(), f.mediaID); !errors.Is(err, catalog.ErrCoreMediaNotFound) {
@@ -294,7 +294,7 @@ func TestRemoteSourceUserSelectionWinsWhileDownloadInFlight(t *testing.T) {
 	// Direct catalog mutation models an independent user selection committed
 	// while the remote transfer is in progress. Its no-op value alone would
 	// pass an ordinary package/media CAS; the pending marker must reject it.
-	_, err := f.store.SelectCoreEntryMedia(context.Background(), f.entry.GameID, f.entry.PackageID, "", "", "")
+	_, err := f.store.SelectCoreEntryMedia(context.Background(), f.entry.GameID, f.entry.PackageID, 0, "", "", "")
 	close(resume)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestRemoteSourceUserSelectionWinsWhileDownloadInFlight(t *testing.T) {
 	}
 	entry, err := f.store.CoreEntry(context.Background(), f.entry.GameID)
 	origin, _, originErr := f.store.RemoteCoreEntry(context.Background(), f.entry.GameID)
-	if err != nil || originErr != nil || entry.MediaID != "" || origin.Pending || f.target.coreCalls != 0 || f.target.insertions != 0 {
+	if err != nil || originErr != nil || entry.HasMedia() || origin.Pending || f.target.coreCalls != 0 || f.target.insertions != 0 {
 		t.Fatalf("intervening selection lost: entry=%+v origin=%+v core=%d insert=%d errs=%v/%v", entry, origin, f.target.coreCalls, f.target.insertions, err, originErr)
 	}
 }
@@ -341,7 +341,7 @@ func TestRemoteSourceCanceledDownloadDoesNotBindOrLaunch(t *testing.T) {
 	}
 	entry, err := f.store.CoreEntry(context.Background(), f.entry.GameID)
 	origin, _, originErr := f.store.RemoteCoreEntry(context.Background(), f.entry.GameID)
-	if err != nil || originErr != nil || entry.MediaID != "" || !origin.Pending || f.target.coreCalls != 0 || f.target.insertions != 0 {
+	if err != nil || originErr != nil || entry.HasMedia() || !origin.Pending || f.target.coreCalls != 0 || f.target.insertions != 0 {
 		t.Fatalf("canceled download changed state: entry=%+v origin=%+v core=%d insert=%d errs=%v/%v", entry, origin, f.target.coreCalls, f.target.insertions, err, originErr)
 	}
 }
@@ -436,7 +436,7 @@ func TestRemoteSourceFirmwareChangeDuringFetchFailsClosed(t *testing.T) {
 				t.Fatalf("firmware change = %v core=%d cassette=%d", err, f.target.coreCalls, f.target.insertions)
 			}
 			entry, err := f.store.CoreEntry(ctx, f.entry.GameID)
-			if err != nil || entry.MediaID != "" {
+			if err != nil || entry.HasMedia() {
 				t.Fatalf("firmware drift bound cassette: %+v %v", entry, err)
 			}
 		})
@@ -505,7 +505,7 @@ func TestRemoteSourcePackageAndExpansionChangeDuringFetchFailsClosed(t *testing.
 				t.Fatalf("%s changed: err=%v core=%d cassette=%d", kind, err, f.target.coreCalls, f.target.insertions)
 			}
 			entry, err := f.store.CoreEntry(ctx, f.entry.GameID)
-			if err != nil || entry.MediaID != "" {
+			if err != nil || entry.HasMedia() {
 				t.Fatalf("drift bound cassette: %+v %v", entry, err)
 			}
 		})

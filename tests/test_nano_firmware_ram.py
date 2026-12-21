@@ -47,7 +47,7 @@ class NanoFirmwareRamTests(unittest.TestCase):
         header = (FW / 'nano_firmware_ram.h').read_text()
         values = {name: int(value, 16) for name, value in re.findall(
             r'#define FES_NANO_FW_RAM_(BASE|LIMIT) (0x[0-9a-fA-F]+)ULL', header)}
-        native = ROOT / 'platform/embedded/tamago/board/arm64map'
+        native = ROOT / 'platform/embedded/fesos/board/arm64map'
         go = (native / 'inspect.go').read_text()
         base, size = (int(v, 16) for v in re.search(
             r'const FirmwareRAMBase, FirmwareRAMBytes = uint64\((0x[0-9a-f]+)\), uint64\((0x[0-9a-f]+)\)', go).groups())
@@ -56,10 +56,10 @@ class NanoFirmwareRamTests(unittest.TestCase):
         self.assertEqual(assembly.count('MOVD $'+hex(base)+', R13'), 2)
         self.assertIn('ADD $'+hex((base >> 12) * 8)+', R10, R8', assembly)
         self.assertIn('ADD $'+hex((size >> 12) * 8)+', R8, R9', assembly)
-        board = (ROOT / 'platform/embedded/tamago/board/de25nano/board.go').read_text()
+        board = (ROOT / 'platform/embedded/fesos/board/de25nano/board.go').read_text()
         self.assertLess(board.index('arm64map.ExcludeFirmwareRAM(profileRAMStart)'),
                         board.index('StartupCheckpoint("go_hwinit")'))
-        devices = (ROOT / 'platform/embedded/tamago/board/de25nano/devices.go').read_text()
+        devices = (ROOT / 'platform/embedded/fesos/board/de25nano/devices.go').read_text()
         self.assertLess(devices.index('arm64map.RequireFirmwareExclusion'),
                         devices.index('arm64map.NormalUncached'))
 

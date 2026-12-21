@@ -167,7 +167,7 @@ func newShelf(t *testing.T) shelfFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	game, err := s.CreateCoreMediaEntry(ctx, "Dungeon", inspection.PackageID, protocol.DiskRole, media.MediaID)
+	game, err := s.CreateCoreMediaEntry(ctx, "Dungeon", inspection.PackageID, []catalog.SlotMedia{{Unit: protocol.AtariStFloppyUnit, Role: protocol.DiskRole, MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,8 @@ func TestDiskShelfCopyRevertAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !copied.Made || copied.Kept != ShelfKeptNone || copied.MediaID == f.game.MediaID || !bytes.Equal(f.media(t, copied.MediaID), played) {
+	gameSlot, _ := f.game.Slot(protocol.AtariStFloppyUnit)
+	if !copied.Made || copied.Kept != ShelfKeptNone || copied.MediaID == gameSlot.MediaID || !bytes.Equal(f.media(t, copied.MediaID), played) {
 		t.Fatalf("copy %+v", copied)
 	}
 	if len(f.kit.saved) != 1 || len(f.kit.discarded) != 0 {
@@ -406,8 +407,10 @@ func TestDiskShelfCopyRevertAndDelete(t *testing.T) {
 	if err != nil || reverted.Kept != ShelfKeptNone || reverted.Made || len(f.kit.saved) != 0 {
 		t.Fatalf("revert %+v %v", reverted, err)
 	}
-	if entry, err := f.s.CoreEntry(ctx, f.game.GameID); err != nil || entry.MediaID != f.game.MediaID {
-		t.Fatalf("revert touched the library entry: %+v %v", entry, err)
+	if entry, err := f.s.CoreEntry(ctx, f.game.GameID); err != nil {
+		t.Fatalf("revert touched the library entry: %v", err)
+	} else if es, _ := entry.Slot(protocol.AtariStFloppyUnit); es.MediaID != gameSlot.MediaID {
+		t.Fatalf("revert touched the library entry: %+v", entry)
 	}
 
 	// Delete is for disks made here, and takes their saved changes with it.
@@ -503,7 +506,8 @@ func TestDiskShelfRenameKeepsTheDisk(t *testing.T) {
 	if err := f.s.RemoveCoreEntry(ctx, renamed.GameID); err != nil {
 		t.Fatal(err)
 	}
-	leftover := protocol.MediaRecordIdentity{CoreID: atariStCoreID, GameID: renamed.GameID, BaseMediaID: f.game.MediaID}
+	gameSlot, _ := f.game.Slot(protocol.AtariStFloppyUnit)
+	leftover := protocol.MediaRecordIdentity{CoreID: atariStCoreID, GameID: renamed.GameID, BaseMediaID: gameSlot.MediaID}
 	f.kit.saved[leftover] = written
 	again, err := f.s.CopyShelfDisk(ctx, atariStCoreID, f.game.GameID, "Letters")
 	if err != nil {
@@ -611,7 +615,7 @@ func (f shelfFixture) withPcxt(t *testing.T, boot []byte) string {
 	if boot != nil {
 		root := t.TempDir()
 		addBundledDisk(t, root, pcxtCoreID, boot)
-		f.s.LoadBundledFirmware(ctx, root)
+		f.s.LoadFirmware(ctx, root, "")
 	}
 	return inspection.PackageID
 }
@@ -791,7 +795,7 @@ func TestPcxtShelfListsTheDefaultFreeDOSDiskOnceChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if title.MediaID != "" {
+	if title.HasMedia() {
 		t.Fatalf("fixture title has a disk: %+v", title)
 	}
 	if shelf, _ := f.s.DiskShelf(ctx, pcxtCoreID); len(shelf.Disks) != 0 {
@@ -832,7 +836,7 @@ func TestPcxtShelfListsTheDefaultFreeDOSDiskOnceChanged(t *testing.T) {
 		t.Fatalf("after revert the shelf is %+v", shelf)
 	}
 	// The title itself still has no disk of its own.
-	if entry, _ := f.s.CoreEntry(ctx, title.GameID); entry.MediaID != "" {
+	if entry, _ := f.s.CoreEntry(ctx, title.GameID); entry.HasMedia() {
 		t.Fatalf("the default was saved as the title's disk: %+v", entry)
 	}
 }

@@ -147,7 +147,7 @@ closes at 53.22 MHz system, 84.80 MHz pixel and 165.13 MHz audio. Its 37,781
 non-ECC CRAM changes are inside the v2-only `(1769,32,2806,1800)` region;
 the Python and Go linkers produce byte-identical diagnostic RBFs. Those
 measurements precede the sealed build and kit check recorded above. The
-[placement investigation #203](https://github.com/DeanoC/fes/issues/203)
+placement investigation #203 (archive DeanoC/fes#203)
 explains why the previous 41-LAB socket could not hold the cart.
 
 External bus mastering, video/audio takeover and bank switching remain outside

@@ -131,7 +131,7 @@ def sources():
                             'nano_program.c','nano_program.h',
                             'nano_rom.c','nano_rom.h','nano_rom_platform.inc','generated/fes_embedded_rom.h',
                             'nano_tape.c','nano_tape.h','nano_tape_service.c','nano_tape_service.h','nano_tape_platform.inc',
-                            'generated/fes_embedded_tape.h','generated/fes_computer.h','generated/fes_de25_computer.h',
+                            'generated/fes_embedded_tape.h','generated/fes_computer.h','generated/fes_de25_computer.h','generated/fes_mister_shell.h',
                             'nano_boot.c','nano_bridges.h','nano_bridges.c','nano_bridge_platform.inc','nano_bridge_platform.h',
                             'nano_owned_sip.inc','nano_computer_control.inc','nano_window_control.inc','nano_program_control.inc','prepare_nano_owned.py','prepare_tfa.py','nano_digest.py',
                             'nano_mailbox.py','nano_start_trace.py','nano_secure_mmio.py','nano_secure_mmio.h','nano_mailbox_observe.inc','nano_mailbox_observe.h','nano_mailbox_status.inc',
@@ -207,7 +207,7 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
         if admission._json(receipt_path)!=record:
             raise ValueError('cold entry receipt changed during derivation')
         value=admission.source_snapshot(ROOT,projects,files,
-            extra_trees=(entry_build,ROOT/'platform/embedded/tamago'))
+            extra_trees=(entry_build,ROOT/'platform/embedded/fesos'))
         if admission._json(receipt_path)!=record:
             raise ValueError('cold entry receipt changed during derivation')
         return value

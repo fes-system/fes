@@ -25,7 +25,7 @@ import tomllib
 
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
-import ports
+import cores
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ OS_IMAGE_ENTRIES = "entries.json"
 # A kit follows its channel on its own only from an image the index still
 # lists, so the last few images of each platform stay published.
 OS_IMAGE_KEEP = 3
-OS_IMAGE_PLATFORMS = ("de10-nano.linux", "de25-nano.linux", "de25-nano.tamago")
+OS_IMAGE_PLATFORMS = ("de10-nano.linux", "de25-nano.linux", "de25-nano.fesos")
 
 
 def file_sha256(path):
@@ -193,6 +193,17 @@ def qualified_cells(store):
         nq.verify_evidence(store, qualification["receipt"])
         if qualification["receipt"].get("verdict") != "PASS":
             raise ValueError("qualified object without a PASS verdict: " + identity)
+        # Older DE10 pc386 objects were marked N/A without a kit run. They
+        # cannot become a new publication under the current tier-1 gate.
+        if board == "de10-nano" and core == "fes.pc386" and (
+                not nq.kit_matches(qualification["receipt"].get("kit"), [nq.DE10])
+                or qualification["receipt"].get("restored") is not True
+                or request.get("hil", {}).get("check") != nq.DE10_PC386_CHECK_PATH
+                or not isinstance(request.get("hil", {}).get("sha256"), str)
+                or len(request["hil"]["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in request["hil"]["sha256"])
+                or qualification["receipt"].get("hil_check_sha256") != request.get("hil", {}).get("sha256")):
+            raise ValueError("DE10 pc386 object needs FreeDOS kit acceptance and verified restore: " + identity)
         provenance = {}
         candidate_arguments(root / "prepared.json", provenance)
         if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
@@ -205,7 +216,7 @@ def qualified_cells(store):
     return cells
 
 
-def port_rows(cells, registry=ports.REGISTRY, cache_root=None):
+def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     """Catalog rows for the qualified MiSTer port cells, from each fork's fes/port.toml at its pin.
 
     A port's cell is qualified for the pin it was built at; a pin moved since
@@ -215,13 +226,13 @@ def port_rows(cells, registry=ports.REGISTRY, cache_root=None):
     import recipes
     if cache_root is None:
         cache_root = recipes.TOOLCHAIN_CACHE_ROOT
-    registered = recipes.load_recipes(board=ports.BOARD, ports_path=registry)
+    registered = recipes.load_recipes(board=cores.BOARD, cores_path=registry)
     rows = []
-    for port in ports.load(registry)[0]:
-        cell = cells.get((ports.PLATFORM, port.core_id))
+    for port in cores.load(registry):
+        cell = cells.get((cores.PLATFORM, port.core_id))
         if cell is None or cell.get("recipe") != core_ownership.recipe_digest(registered[port.core_id]):
             continue
-        rows.append(ports.fetch_catalog_row(port, cache_root))
+        rows.append(cores.fetch_catalog_row(port, cache_root))
     return rows
 
 

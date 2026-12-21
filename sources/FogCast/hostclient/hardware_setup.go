@@ -83,37 +83,43 @@ func (c *Client) PackageMediaCapabilities(ctx context.Context, pkg string) (prot
 	return result, nil
 }
 
-func (c *Client) SelectCoreEntryMedia(ctx context.Context, game, pkg, expected, role, id string) (CoreEntry, error) {
-	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || (expected != "" && protocol.ValidateDigest(expected) != nil) || (id != "" && protocol.ValidateDigest(id) != nil) {
+func (c *Client) SelectCoreEntryMedia(ctx context.Context, game, pkg string, unit uint8, expected, role, id string) (CoreEntry, error) {
+	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || !protocol.ValidMediaUnit(unit) || (expected != "" && protocol.ValidateDigest(expected) != nil) || (id != "" && protocol.ValidateDigest(id) != nil) {
 		return CoreEntry{}, fmt.Errorf("invalid media selection identity")
 	}
 	var result CoreEntry
-	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/media", map[string]string{"expected_package_id": pkg, "expected_media_id": expected, "media_role": role, "media_id": id}, &result)
-	if err == nil && (result.GameID != game || result.PackageID != pkg || result.MediaID != id || result.MediaRole != role) {
-		err = fmt.Errorf("host returned a different tape selection")
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/media", map[string]any{"unit": unit, "expected_package_id": pkg, "expected_media_id": expected, "media_role": role, "media_id": id}, &result)
+	if err == nil {
+		slot, has := result.Slot(unit)
+		if result.GameID != game || result.PackageID != pkg || (id == "" && has) || (id != "" && (!has || slot.MediaID != id || slot.Role != role)) {
+			err = fmt.Errorf("host returned a different tape selection")
+		}
 	}
 	return result, err
 }
 
-// SetCoreEntryMediaName records the basename the selected cassette was
+// SetCoreEntryMediaName records the basename one unit's selected medium was
 // imported under. A host without this route refuses it; the selection stands.
-func (c *Client) SetCoreEntryMediaName(ctx context.Context, game, pkg, id, name string) (CoreEntry, error) {
-	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || protocol.ValidateDigest(id) != nil {
+func (c *Client) SetCoreEntryMediaName(ctx context.Context, game, pkg string, unit uint8, id, name string) (CoreEntry, error) {
+	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || !protocol.ValidMediaUnit(unit) || protocol.ValidateDigest(id) != nil {
 		return CoreEntry{}, fmt.Errorf("invalid media name identity")
 	}
 	var result CoreEntry
-	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/media-name", map[string]string{"expected_package_id": pkg, "media_id": id, "media_name": name}, &result)
-	if err == nil && (result.GameID != game || result.PackageID != pkg || result.MediaID != id || result.MediaName != name) {
-		err = fmt.Errorf("host returned a different media name")
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/media-name", map[string]any{"unit": unit, "expected_package_id": pkg, "media_id": id, "media_name": name}, &result)
+	if err == nil {
+		slot, has := result.Slot(unit)
+		if result.GameID != game || result.PackageID != pkg || !has || slot.MediaID != id || slot.Name != name {
+			err = fmt.Errorf("host returned a different media name")
+		}
 	}
 	return result, err
 }
 
-// SetCoreEntryMediaSet replaces disks 2 to N of a title's disk set while
+// SetCoreEntryMediaSet replaces disks 2 to N of one unit's disk set while
 // its package, disk 1 and set are still the ones the caller read. An empty
-// list makes it a single disk again.
-func (c *Client) SetCoreEntryMediaSet(ctx context.Context, game, pkg, first string, expectedMore []string, more []SetMedia) (CoreEntry, error) {
-	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || protocol.ValidateDigest(first) != nil {
+// list makes the unit a single disk again.
+func (c *Client) SetCoreEntryMediaSet(ctx context.Context, game, pkg string, unit uint8, first string, expectedMore []string, more []SetMedia) (CoreEntry, error) {
+	if protocol.ValidateGameID(game) != nil || protocol.ValidateDigest(pkg) != nil || !protocol.ValidMediaUnit(unit) || protocol.ValidateDigest(first) != nil {
 		return CoreEntry{}, fmt.Errorf("invalid disk set identity")
 	}
 	if expectedMore == nil {
@@ -124,10 +130,13 @@ func (c *Client) SetCoreEntryMediaSet(ctx context.Context, game, pkg, first stri
 	}
 	var result CoreEntry
 	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/media-set", map[string]any{
-		"expected_package_id": pkg, "expected_media_id": first, "expected_more_media": expectedMore, "more_media": more,
+		"unit": unit, "expected_package_id": pkg, "expected_media_id": first, "expected_more_media": expectedMore, "more_media": more,
 	}, &result)
-	if err == nil && (result.GameID != game || result.PackageID != pkg || result.MediaID != first || !slices.Equal(result.MoreMedia, more)) {
-		err = fmt.Errorf("host returned a different disk set")
+	if err == nil {
+		slot, has := result.Slot(unit)
+		if result.GameID != game || result.PackageID != pkg || !has || slot.MediaID != first || !slices.Equal(slot.More, more) {
+			err = fmt.Errorf("host returned a different disk set")
+		}
 	}
 	return result, err
 }
@@ -302,12 +311,14 @@ func installedPlayableABI(abi corepackage.Contract) bool {
 
 // CreateInstalledCoreEntry preserves existing package, ROM and media choices.
 // A retry can finish an empty ROM binding but cannot replace a saved selection.
-func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, title string, roms map[string]string, mediaRole, mediaID string) (CoreEntry, error) {
+func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, title string, roms map[string]string, media []SlotMedia) (CoreEntry, error) {
 	if setup.CoreID == "" || setup.CoreID == "fes.menu" || !installedPlayableABI(setup.Descriptor.ABI) || protocol.ValidateDigest(setup.PackageID) != nil {
 		return CoreEntry{}, fmt.Errorf("invalid installed core setup")
 	}
-	if (mediaRole == "") != (mediaID == "") || mediaID != "" && protocol.ValidateDigest(mediaID) != nil {
-		return CoreEntry{}, fmt.Errorf("invalid media selection")
+	for _, slot := range media {
+		if !(protocol.MediaSlot{Unit: slot.Unit, Role: slot.Role}).Valid() || protocol.ValidateDigest(slot.MediaID) != nil {
+			return CoreEntry{}, fmt.Errorf("invalid media selection")
+		}
 	}
 	for _, rom := range setup.ROMs {
 		id := roms[rom.ID]
@@ -320,10 +331,33 @@ func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, 
 	if err != nil {
 		return CoreEntry{}, err
 	}
+	sameMedia := func(a, b []SlotMedia) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		sa, sb := slices.Clone(a), slices.Clone(b)
+		cmp := func(x, y SlotMedia) int {
+			if x.Unit < y.Unit {
+				return -1
+			}
+			if x.Unit > y.Unit {
+				return 1
+			}
+			return 0
+		}
+		slices.SortFunc(sa, cmp)
+		slices.SortFunc(sb, cmp)
+		for i := range sa {
+			if sa[i].Unit != sb[i].Unit || sa[i].Role != sb[i].Role || sa[i].MediaID != sb[i].MediaID {
+				return false
+			}
+		}
+		return true
+	}
 	var entry CoreEntry
 	for _, candidate := range library.Entries {
 		if candidate.CoreID == setup.CoreID && candidate.Title == strings.TrimSpace(title) {
-			if candidate.PackageID != setup.PackageID || candidate.MediaID != mediaID || candidate.MediaRole != mediaRole || candidate.FirmwareRequired != firmwareRequired {
+			if candidate.PackageID != setup.PackageID || !sameMedia(candidate.Media, media) || candidate.FirmwareRequired != firmwareRequired {
 				return entry, fmt.Errorf("this title already has different selections; choose another title")
 			}
 			entry = candidate
@@ -332,18 +366,17 @@ func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, 
 	}
 	if entry.GameID == "" {
 		request := struct {
-			Title            string `json:"title"`
-			PackageID        string `json:"package_id"`
-			MediaRole        string `json:"media_role,omitempty"`
-			MediaID          string `json:"media_id,omitempty"`
-			FirmwareRequired bool   `json:"firmware_required,omitempty"`
-		}{title, setup.PackageID, mediaRole, mediaID, firmwareRequired}
+			Title            string      `json:"title"`
+			PackageID        string      `json:"package_id"`
+			Media            []SlotMedia `json:"media,omitempty"`
+			FirmwareRequired bool        `json:"firmware_required,omitempty"`
+		}{title, setup.PackageID, media, firmwareRequired}
 		err = c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/core-entries", request, &entry, http.StatusOK, http.StatusCreated)
 		if err != nil {
 			return entry, err
 		}
 	}
-	if protocol.ValidateGameID(entry.GameID) != nil || entry.PackageID != setup.PackageID || entry.CoreID != setup.CoreID || entry.MediaID != mediaID || entry.MediaRole != mediaRole || entry.FirmwareRequired != firmwareRequired {
+	if protocol.ValidateGameID(entry.GameID) != nil || entry.PackageID != setup.PackageID || entry.CoreID != setup.CoreID || !sameMedia(entry.Media, media) || entry.FirmwareRequired != firmwareRequired {
 		return entry, fmt.Errorf("created setup identity mismatch")
 	}
 	for _, rom := range setup.ROMs {

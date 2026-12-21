@@ -27,8 +27,8 @@ const (
 	OSImageDescriptorMinor = 0
 	MaxOSImageDescriptor   = 64 << 10
 
-	OSLinux  = "linux"
-	OSTamaGo = "tamago"
+	OSLinux = "linux"
+	OSFesOS = "fesos"
 
 	// PayloadApplianceRootfs is a raw ext4 appliance release image, staged
 	// through the agent's /v1/update routes.
@@ -190,8 +190,8 @@ func (d OSImageDescriptor) Validate() error {
 	switch d.OS {
 	case OSLinux:
 		return d.validateLinux()
-	case OSTamaGo:
-		return d.validateTamaGo()
+	case OSFesOS:
+		return d.validateFesOS()
 	default:
 		return fmt.Errorf("os image descriptor: unknown os %q", d.OS)
 	}
@@ -227,7 +227,7 @@ func (d OSImageDescriptor) validateLinux() error {
 	return nil
 }
 
-func (d OSImageDescriptor) validateTamaGo() error {
+func (d OSImageDescriptor) validateFesOS() error {
 	if d.Payload.Kind != PayloadDualBootFIT {
 		return errors.New("os image descriptor: tamago payload must be dualboot-fit")
 	}

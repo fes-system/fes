@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "trampoline_core.h"
+#include "trampoline_splash.h"
 #include "nano_firmware_ram.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -262,7 +263,7 @@ static unsigned handle_exec(uint64_t req_addr)
 				       0ULL, 0ULL, 0ULL, g_state.saved_sysregs);
 	}
 
-	if (req.mode == FES_DUALBOOT_MODE_TAMAGO) {
+	if (req.mode == FES_DUALBOOT_MODE_FESOS) {
 		if (!g_state.params_saved) {
 			return FES_DUALBOOT_ERR_INVALID;
 		}
@@ -271,7 +272,7 @@ static unsigned handle_exec(uint64_t req_addr)
 		struct fes_nano_cold_record *cold_out =
 			(struct fes_nano_cold_record *)(uintptr_t)
 				FES_DUALBOOT_COLD_RECORD_ADDR;
-		unsigned err = fes_dualboot_prepare_tamago(
+		unsigned err = fes_dualboot_prepare_fesos(
 			&req, g_state.cold_ready, fdt_magic,
 			(const uint8_t *)(uintptr_t)req.atf_src,
 			(const uint8_t *)(uintptr_t)req.entry_src,
@@ -319,7 +320,7 @@ static unsigned handle_exec(uint64_t req_addr)
 			uart_puts("FES_DUALBOOT_TRAMPOLINE REJECT entry_copy\n");
 			trampoline_park();
 		}
-		uart_puts("FES_DUALBOOT_TRAMPOLINE EXEC tamago\n");
+		uart_puts("FES_DUALBOOT_TRAMPOLINE EXEC fesos\n");
 		uint64_t ram_cookie = req.firmware_ocram ? FES_NANO_FW_RAM_COOKIE : 0ULL;
 		trampoline_branch_bl31(FES_DUALBOOT_ATF_ADDR,
 				       g_state.saved_x0, 0ULL,
@@ -330,6 +331,37 @@ static unsigned handle_exec(uint64_t req_addr)
 	}
 
 	return FES_DUALBOOT_ERR_INVALID;
+}
+
+static uint32_t splash_read32(void *ctx, uintptr_t addr)
+{
+	(void)ctx;
+	return mmio_read32(addr);
+}
+
+static void splash_write32(void *ctx, uintptr_t addr, uint32_t val)
+{
+	(void)ctx;
+	mmio_write32(addr, val);
+}
+
+static void splash_barrier(void *ctx)
+{
+	(void)ctx;
+	FES_COLD_BARRIER();
+}
+
+static void splash_wait_10us(void *ctx)
+{
+	(void)ctx;
+	wait_10us();
+}
+
+static struct fes_dualboot_sdm_io fes_splash_hw_ops(void)
+{
+	return (struct fes_dualboot_sdm_io){
+		0, splash_read32, splash_write32, splash_barrier, splash_wait_10us,
+	};
 }
 
 void trampoline_smc_handler(struct trap_frame *tf)
@@ -351,6 +383,21 @@ void trampoline_smc_handler(struct trap_frame *tf)
 		return;
 	case FES_DUALBOOT_SMC_EXEC: {
 		unsigned err = handle_exec(tf->x[1]);
+		tf->x[0] = (uint64_t)err;
+		tf->x[1] = 0ULL;
+		tf->x[2] = 0ULL;
+		tf->x[3] = 0ULL;
+		return;
+	}
+	case FES_DUALBOOT_SMC_SPLASH: {
+		struct fes_dualboot_sdm_io sdm_io = fes_splash_hw_ops();
+		unsigned err = fes_dualboot_load_splash(tf->x[1], tf->x[2], &sdm_io);
+		if (err == 0U) {
+			uart_puts("FES_DUALBOOT_TRAMPOLINE SPLASH ok\n");
+		} else {
+			uart_putkv("FES_DUALBOOT_TRAMPOLINE SPLASH err=", err);
+			uart_puts("\n");
+		}
 		tf->x[0] = (uint64_t)err;
 		tf->x[1] = 0ULL;
 		tf->x[2] = 0ULL;

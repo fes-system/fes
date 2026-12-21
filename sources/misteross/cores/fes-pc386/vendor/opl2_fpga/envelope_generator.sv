@@ -189,7 +189,7 @@ module envelope_generator
 
     mem_single_bank #(
         .DATA_WIDTH(4),                 // $bits(state_t)
-        .DEPTH(NUM_OPERATORS_PER_BANK),
+        .DEPTH(NUM_OPERATORS),
         .OUTPUT_DELAY(0),
         .DEFAULT_VALUE(RELEASE),
         .RAMSTYLE_MLAB(1)
@@ -237,7 +237,7 @@ module envelope_generator
 
     mem_single_bank #(
         .DATA_WIDTH(ENV_WIDTH),
-        .DEPTH(NUM_OPERATORS_PER_BANK),
+        .DEPTH(NUM_OPERATORS),
         .OUTPUT_DELAY(0),
         .DEFAULT_VALUE(SILENCE)
     ) env_int_mem (

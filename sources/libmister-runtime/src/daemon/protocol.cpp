@@ -41,12 +41,14 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 		!StringMember(root, "gdi_path", &gdi, &error) ||
 		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
 		return error;
-	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+	const DreamcastLaunchFiles files{*bios, *gdi, flash ? *flash : ""};
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) ||
+		(!files.no_disc() && !Path(*gdi)) || (flash && !Path(*flash)))
 		return Invalid("invalid local Dreamcast launch request");
 	parsed->operation = Operation::load_dreamcast_core;
 	parsed->package_path = *path;
 	parsed->package_id = *id;
-	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	parsed->dreamcast = files;
 	return {};
 }
 
@@ -135,6 +137,70 @@ Error ParseMenuFrameCommit(const json::Value& root, Request* parsed)
 		if (!error.ok()) return error;
 	}
 	parsed->operation = Operation::menu_frame_commit;
+	return {};
+}
+
+int MenuAudioBase64Value(unsigned char c)
+{
+	if (c >= 'A' && c <= 'Z') return static_cast<int>(c - 'A');
+	if (c >= 'a' && c <= 'z') return static_cast<int>(c - 'a' + 26);
+	if (c >= '0' && c <= '9') return static_cast<int>(c - '0' + 52);
+	if (c == '+') return 62;
+	if (c == '/') return 63;
+	return -1;
+}
+
+bool DecodeMenuAudioBase64(const std::string& input, std::vector<std::uint8_t>* out)
+{
+	if (!out || input.empty() || (input.size() % 4u) != 0u) return false;
+	out->clear();
+	out->reserve((input.size() / 4u) * 3u);
+	for (std::size_t i = 0; i < input.size(); i += 4u) {
+		const unsigned char c0 = static_cast<unsigned char>(input[i]);
+		const unsigned char c1 = static_cast<unsigned char>(input[i + 1u]);
+		const unsigned char c2 = static_cast<unsigned char>(input[i + 2u]);
+		const unsigned char c3 = static_cast<unsigned char>(input[i + 3u]);
+		const int a = MenuAudioBase64Value(c0);
+		const int b = MenuAudioBase64Value(c1);
+		if (a < 0 || b < 0) return false;
+		const bool pad2 = (c2 == '=');
+		const bool pad3 = (c3 == '=');
+		if (pad2 && !pad3) return false;
+		if ((pad2 || pad3) && (i + 4u) != input.size()) return false;
+		const int c = pad2 ? 0 : MenuAudioBase64Value(c2);
+		const int d = pad3 ? 0 : MenuAudioBase64Value(c3);
+		if (c < 0 || d < 0) return false;
+		const std::uint32_t triple = (static_cast<std::uint32_t>(a) << 18) |
+			(static_cast<std::uint32_t>(b) << 12) |
+			(static_cast<std::uint32_t>(c) << 6) |
+			static_cast<std::uint32_t>(d);
+		out->push_back(static_cast<std::uint8_t>((triple >> 16) & 0xffu));
+		if (!pad2) out->push_back(static_cast<std::uint8_t>((triple >> 8) & 0xffu));
+		if (!pad3) out->push_back(static_cast<std::uint8_t>(triple & 0xffu));
+	}
+	return true;
+}
+
+Error ParseMenuAudio(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "pcm_b64"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	const std::string* b64 = nullptr;
+	if (!StringMember(root, "pcm_b64", &b64, &error)) return error;
+	std::vector<std::uint8_t> bytes;
+	if (!DecodeMenuAudioBase64(*b64, &bytes))
+		return Invalid("menu_audio pcm_b64 is not valid base64");
+	if (bytes.size() < 4u || bytes.size() > 8192u || (bytes.size() % 4u) != 0u)
+		return Invalid("menu_audio pcm_b64 must contain 1..2048 stereo 16-bit frames");
+	parsed->menu_audio_pcm.clear();
+	parsed->menu_audio_pcm.reserve(bytes.size() / 2u);
+	for (std::size_t i = 0; i < bytes.size(); i += 2u) {
+		const std::uint16_t raw = static_cast<std::uint16_t>(bytes[i]) |
+			(static_cast<std::uint16_t>(bytes[i + 1u]) << 8);
+		parsed->menu_audio_pcm.push_back(static_cast<std::int16_t>(raw));
+	}
+	parsed->operation = Operation::menu_audio;
 	return {};
 }
 
@@ -361,8 +427,12 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		const std::string* path = nullptr;
 		if (!StringMember(root, "path", &path, &error)) return error;
 		const auto* size = Find(root, "size");
+		const std::int64_t min_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMinBytes : FesComputerMediaMinBytes;
+		const std::int64_t max_bytes = unit->integer_value == FesComputerAtapiCdUnit
+			? FesComputerAtapiCdMaxBytes : FesComputerMediaMaxBytes;
 		if (!Path(*path) ||
-			!BoundedInteger(size, FesComputerMediaMinBytes, FesComputerMediaMaxBytes))
+			!BoundedInteger(size, min_bytes, max_bytes))
 			return Invalid("invalid media unit path or size");
 		parsed->media_path = *path;
 		parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
@@ -668,6 +738,39 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "capture_audio") {
+		const char* const fields[] = {"protocol", "operation", "after_seq"};
+		Error e;
+		if (!HasOnly(root, fields, 3, &e)) return e;
+		parsed->audio_after_seq = 0;
+		if (const json::Value* after = Find(root, "after_seq")) {
+			if (after->type == json::Type::unsigned_integer && after->unsigned_value <= 0xffffffffull)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->unsigned_value);
+			else if (after->type == json::Type::integer && after->integer_value >= 0 &&
+				after->integer_value <= 0xffffffffll)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->integer_value);
+			else
+				return Invalid("capture_audio after_seq must be a uint32");
+		}
+		parsed->operation = Operation::capture_audio;
+		return {};
+	}
+	if (operation == "capture_frame") {
+		const char* const fields[] = {"protocol", "operation", "source"};
+		Error e;
+		if (!HasOnly(root, fields, 3, &e)) return e;
+		parsed->capture_source = FrameCaptureSource::auto_select;
+		if (const json::Value* source = Find(root, "source")) {
+			if (source->type != json::Type::string)
+				return Invalid("capture_frame source must be auto, raw, or display");
+			if (source->string_value == "auto") parsed->capture_source = FrameCaptureSource::auto_select;
+			else if (source->string_value == "raw") parsed->capture_source = FrameCaptureSource::raw;
+			else if (source->string_value == "display") parsed->capture_source = FrameCaptureSource::display;
+			else return Invalid("capture_frame source must be auto, raw, or display");
+		}
+		parsed->operation = Operation::capture_frame;
+		return {};
+	}
 	if (operation == "dreamcast_framebuffer") {
 		const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id", "expected_generation"};
 		const std::string *instance, *package;
@@ -702,6 +805,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "menu_audio")
+		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
 	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||

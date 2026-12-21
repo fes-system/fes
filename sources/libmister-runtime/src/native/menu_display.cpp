@@ -140,4 +140,29 @@ Error MenuDisplayDriver::Quiesce(std::uint64_t deadline,const CoreDescriptor* id
  if(output)*output=info;
  return {};
 }
+Error MenuDisplayDriver::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames,std::uint64_t deadline)
+{
+ if(!pcm48k_stereo||frames==0u)return {};
+ if(frames>FesApplicationMenuAudioDepth)frames=FesApplicationMenuAudioDepth;
+ if(gp_.Poisoned())
+  return {ErrorCode::unsupported_interface,"menu audio mailbox poisoned","menu"};
+ std::uint16_t magic=0;
+ Error error=gp_.Exchange(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioInfoIndex,0,deadline,&magic);
+ if(!error.ok()||magic!=FesApplicationMenuAudioMagic)
+  return {ErrorCode::unsupported_interface,"menu lacks audio FIFO","menu"};
+ error=Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioClearIndex,0,deadline);
+ if(!error.ok())return error;
+ for(std::size_t i=0;i<frames;++i){
+  const std::uint16_t left=static_cast<std::uint16_t>(pcm48k_stereo[i*2u]);
+  const std::uint16_t right=static_cast<std::uint16_t>(pcm48k_stereo[i*2u+1u]);
+  if(left==right){
+   error=Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioPushMonoIndex,left,deadline);
+  }else{
+   error=Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioLeftIndex,left,deadline);
+   if(error.ok())error=Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioPushRightIndex,right,deadline);
+  }
+  if(!error.ok())return error;
+ }
+ return Command(FesApplicationOpcodeMenuAudio,FesApplicationMenuAudioCommitIndex,0,deadline);
+}
 } }

@@ -19,10 +19,13 @@ type HardwareSnapshot struct {
 	Computers []ShelfComputer   `json:"computers,omitempty"`
 	// Packages says what each computer package's media keeps. A host from
 	// before it sends none, and nothing is known then.
-	Packages           []ComputerPackage `json:"packages,omitempty"`
-	Session            *SessionResult    `json:"session,omitempty"`
-	SessionError       string            `json:"session_error,omitempty"`
-	ExpansionSelection *bool             `json:"expansion_selection,omitempty"`
+	Packages []ComputerPackage `json:"packages,omitempty"`
+	// BuiltInFirmware lists cores whose installed package's firmware the
+	// host fills by default, so they need no firmware from the user.
+	BuiltInFirmware    []string       `json:"built_in_firmware,omitempty"`
+	Session            *SessionResult `json:"session,omitempty"`
+	SessionError       string         `json:"session_error,omitempty"`
+	ExpansionSelection *bool          `json:"expansion_selection,omitempty"`
 }
 
 // ShelfComputer is a host catalog computer Home can launch with session.launch.
@@ -99,6 +102,7 @@ func (c *Client) Hardware(ctx context.Context) (HardwareSnapshot, error) {
 		Machines           []HardwareMachine `json:"machines"`
 		Computers          []ShelfComputer   `json:"computers"`
 		Packages           []ComputerPackage `json:"packages"`
+		BuiltInFirmware    []string          `json:"built_in_firmware"`
 		Session            json.RawMessage   `json:"session"`
 		SessionError       string            `json:"session_error"`
 		ExpansionSelection *bool             `json:"expansion_selection"`
@@ -106,7 +110,7 @@ func (c *Client) Hardware(ctx context.Context) (HardwareSnapshot, error) {
 	if err := c.getJSON(ctx, "/api/v1/library/hardware", &wire); err != nil {
 		return HardwareSnapshot{}, err
 	}
-	result := HardwareSnapshot{Machines: wire.Machines, Computers: wire.Computers, Packages: wire.Packages, SessionError: wire.SessionError, ExpansionSelection: wire.ExpansionSelection}
+	result := HardwareSnapshot{Machines: wire.Machines, Computers: wire.Computers, Packages: wire.Packages, BuiltInFirmware: wire.BuiltInFirmware, SessionError: wire.SessionError, ExpansionSelection: wire.ExpansionSelection}
 	if result.Machines == nil {
 		result.Machines = []HardwareMachine{}
 	}

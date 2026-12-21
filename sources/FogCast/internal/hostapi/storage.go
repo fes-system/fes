@@ -113,10 +113,17 @@ func registerStorage(mux *http.ServeMux, m *storage.Manager) {
 		var size int64
 		var err error
 		if value, present := query["purpose"]; present {
-			if value[0] != "hard-disk" || len(query["max_bytes"]) != 0 {
+			if len(query["max_bytes"]) != 0 {
 				return errors.New("invalid file purpose")
 			}
-			file, size, err = m.OpenHardDisk(r.Context(), r.PathValue("id"), query.Get("path"))
+			switch value[0] {
+			case "hard-disk":
+				file, size, err = m.OpenHardDisk(r.Context(), r.PathValue("id"), query.Get("path"))
+			case "cd":
+				file, size, err = m.OpenCd(r.Context(), r.PathValue("id"), query.Get("path"))
+			default:
+				return errors.New("invalid file purpose")
+			}
 		} else {
 			limit := storage.MaxFileBytes
 			if value, present := query["max_bytes"]; present {
@@ -132,7 +139,7 @@ func registerStorage(mux *http.ServeMux, m *storage.Manager) {
 			return err
 		}
 		defer file.Close()
-		if query.Get("purpose") == "hard-disk" {
+		if p := query.Get("purpose"); p == "hard-disk" || p == "cd" {
 			// A request context does not interrupt a blocked ResponseWriter.Write.
 			// Bound the network write as well, including a shorter parent deadline.
 			if deadline, ok := r.Context().Deadline(); ok {
@@ -151,11 +158,15 @@ func registerStorage(mux *http.ServeMux, m *storage.Manager) {
 	}
 	regularRead := run(readFile)
 	hardDiskRead := runFor(fogcast.HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes), readFile)
+	cdRead := runFor(fogcast.HardDiskImportBudget(protocol.AtapiCdMaxBytes), readFile)
 	mux.HandleFunc("GET /api/v1/storage/drives/{id}/file", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("purpose") == "hard-disk" {
+		switch r.URL.Query().Get("purpose") {
+		case "hard-disk":
 			hardDiskRead(w, r)
-			return
+		case "cd":
+			cdRead(w, r)
+		default:
+			regularRead(w, r)
 		}
-		regularRead(w, r)
 	})
 }

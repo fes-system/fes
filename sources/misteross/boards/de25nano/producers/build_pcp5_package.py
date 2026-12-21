@@ -33,10 +33,10 @@ MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
     descriptions={'pcp5': 'DE25 Pentium-class PC: the P5 CPU (U/V integer pipes, x87, L1 caches and paging) on the '
-                          'lean pc386 AT motherboard (no EMS board or floppy controller) at a 65.28 MHz '
+                          'pc386 AT motherboard without its EMS board, with the A: and B: floppy drives and ATAPI CD-ROM, at a 61.44 MHz '
                           'machine clock, the Bochs BIOS and LGPL VGABios, all memory in a window in HPS DDR. '
                           'Development only.'},
-    interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
+    interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
 # One package: the seal plan names it by its core ID alone (fes.pcp5, the slug

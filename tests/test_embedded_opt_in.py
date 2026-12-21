@@ -37,7 +37,7 @@ class EmbeddedOptInTests(unittest.TestCase):
             )
             compiler.chmod(0o700)
             result = subprocess.run(
-                [sys.executable, str(ROOT / "platform/embedded/tamago/run.py"),
+                [sys.executable, str(ROOT / "platform/embedded/fesos/run.py"),
                  "probe", "--board", board, "--compiler", str(compiler),
                  "--output", str(output),
                  *(["--qemu", str(compiler)] if board == "qemu" else []), *options],
@@ -97,8 +97,8 @@ class EmbeddedOptInTests(unittest.TestCase):
 
     def test_dualboot_make_targets_forward_the_same_inputs_and_output(self):
         inputs = ["--linux-image", "/linux.img", "--selector-uboot-build", "/selector",
-                  "--tamago-uboot-build", "/tamago", "--tamago-staging", "/staging files",
-                  "--default-os", "tamago"]
+                  "--fesos-uboot-build", "/tamago", "--fesos-staging", "/staging files",
+                  "--default-os", "fesos"]
         for output in ("out/de25-nano-dualboot", "out/custom dualboot"):
             for target, script in (("de25-dualboot-image", "dualboot_image.py"),
                                    ("verify-de25-dualboot-image", "dualboot_image_verify.py")):

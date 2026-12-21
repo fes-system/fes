@@ -17,6 +17,11 @@ type sessionFloppyEjector interface {
 	EjectPcFloppy(context.Context, protocol.MediaUnitBinding) (protocol.Status, error)
 }
 
+type sessionCdController interface {
+	InsertPcCd(context.Context, protocol.MediaUnitBinding, string, string) (protocol.Status, error)
+	EjectPcCd(context.Context, protocol.MediaUnitBinding) (protocol.Status, error)
+}
+
 func registerMediaDataSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 	for _, save := range []bool{false, true} {
 		path := "/api/v1/session/disk/insert"
@@ -90,6 +95,115 @@ func registerMediaDataSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 		}
 		writeJSON(w, 200, result)
 	})
+	mux.HandleFunc("POST /api/v1/session/cd/insert", func(w http.ResponseWriter, r *http.Request) {
+		b, valid := protocol.MediaUnitHeaders(r.Header)
+		ids := r.Header.Values(protocol.HostSessionIDHeader)
+		if !valid || len(ids) != 1 || ids[0] == "" || b.Target == "" || len(r.TransferEncoding) != 0 || b.Unit != protocol.AtapiCdUnit || !exactMediaJSON(r) {
+			writeError(w, 400, "BAD_REQUEST", protocol.MediaUnitRequestError().Message)
+			return
+		}
+		var req struct {
+			GameID  string `json:"game_id"`
+			MediaID string `json:"media_id"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+			!protocol.ValidMediaGameID(req.GameID) || protocol.ValidateDigest(req.MediaID) != nil {
+			writeError(w, 400, "BAD_REQUEST", protocol.MediaUnitRequestError().Message)
+			return
+		}
+		result, err := s.forSessionID(ids[0]).cdInsert(r.Context(), ids[0], b, req.GameID, req.MediaID)
+		if err != nil {
+			writeSessionError(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+	})
+	mux.HandleFunc("POST /api/v1/session/cd/eject", func(w http.ResponseWriter, r *http.Request) {
+		b, valid := protocol.MediaUnitHeaders(r.Header)
+		ids := r.Header.Values(protocol.HostSessionIDHeader)
+		r.Body = http.MaxBytesReader(w, r.Body, 1)
+		body, err := io.ReadAll(r.Body)
+		if !valid || err != nil || len(body) != 0 || len(ids) != 1 || ids[0] == "" || b.Target == "" ||
+			len(r.TransferEncoding) != 0 || b.Unit != protocol.AtapiCdUnit {
+			writeError(w, 400, "BAD_REQUEST", protocol.MediaUnitRequestError().Message)
+			return
+		}
+		result, err := s.forSessionID(ids[0]).cdEject(r.Context(), ids[0], b)
+		if err != nil {
+			writeSessionError(w, err)
+			return
+		}
+		writeJSON(w, 200, result)
+	})
+}
+
+func (s *sessionCoordinator) cdInsert(ctx context.Context, id string, b protocol.MediaUnitBinding, gameID, mediaID string) (sessionResult, error) {
+	dev := protocol.DevelopmentMediaBinding{PackageID: b.PackageID, Generation: b.Generation, Target: b.Target, TargetID: b.TargetID}
+	if !s.matchesSessionTargetBinding(ctx, dev) {
+		return sessionResult{}, protocol.MediaUnitIdentityError()
+	}
+	ctx = s.scoped(ctx)
+	if !s.begin() {
+		return sessionResult{}, busyError()
+	}
+	defer s.end()
+	s.observationMu.Lock()
+	defer s.observationMu.Unlock()
+	if id != s.id {
+		return sessionResult{}, protocol.MediaUnitIdentityError()
+	}
+	ctrl, ok := s.service.(sessionCdController)
+	if !ok {
+		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	status, err := ctrl.InsertPcCd(ctx, b, gameID, mediaID)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
+	if err != nil {
+		return sessionResult{}, err
+	}
+	result := s.publicCurrentSession(status)
+	s.recordStamp("session.cd", result, nil, clientStamp{})
+	return result, nil
+}
+
+func (s *sessionCoordinator) cdEject(ctx context.Context, id string, b protocol.MediaUnitBinding) (sessionResult, error) {
+	dev := protocol.DevelopmentMediaBinding{PackageID: b.PackageID, Generation: b.Generation, Target: b.Target, TargetID: b.TargetID}
+	if !s.matchesSessionTargetBinding(ctx, dev) {
+		return sessionResult{}, protocol.MediaUnitIdentityError()
+	}
+	ctx = s.scoped(ctx)
+	if !s.begin() {
+		return sessionResult{}, busyError()
+	}
+	defer s.end()
+	s.observationMu.Lock()
+	defer s.observationMu.Unlock()
+	if id != s.id {
+		return sessionResult{}, protocol.MediaUnitIdentityError()
+	}
+	ctrl, ok := s.service.(sessionCdController)
+	if !ok {
+		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	status, err := ctrl.EjectPcCd(ctx, b)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
+	if err != nil {
+		return sessionResult{}, err
+	}
+	result := s.publicCurrentSession(status)
+	s.recordStamp("session.cd", result, nil, clientStamp{})
+	return result, nil
 }
 
 func (s *sessionCoordinator) floppyEject(ctx context.Context, id string, b protocol.MediaUnitBinding) (sessionResult, error) {
@@ -112,6 +226,11 @@ func (s *sessionCoordinator) floppyEject(ctx context.Context, id string, b proto
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	status, err := ejector.EjectPcFloppy(ctx, b)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
 	if err != nil {
 		return sessionResult{}, err
 	}
@@ -147,12 +266,11 @@ func (s *sessionCoordinator) mediaData(ctx context.Context, id string, b protoco
 		status, err = loader.SaveMedia(ctx, b.MediaUnitBinding)
 	} else {
 		status, err = loader.InsertLibraryDisk(ctx, b)
-		// Insertion can replace unit 0. Keep the confirmed name when the
-		// loader guarantees that a rejected operation made no change. A
-		// pc386 drive is not the unit the live-media name describes.
-		if b.Unit == 0 && (err == nil || !protocol.LiveMediaNoChange(err)) {
+		// Clear only the mutated unit's confirmed name when the loader does not
+		// guarantee that a rejected operation left the unit unchanged.
+		if err == nil || !protocol.LiveMediaNoChange(err) {
 			s.mu.Lock()
-			s.clearLiveMediaNameLocked()
+			s.clearLiveMediaUnitNameLocked(b.Unit)
 			s.mu.Unlock()
 		}
 	}

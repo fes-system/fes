@@ -98,7 +98,7 @@ func buildTestFDT(t *testing.T, root fdtNodeSpec) []byte {
 	return out.Bytes()
 }
 
-func validTamagoFITBytes(t *testing.T) []byte {
+func validFesOSFITBytes(t *testing.T) []byte {
 	t.Helper()
 	chain := bytes.Repeat([]byte{0x33}, 32)
 	atfSHA := bytes.Repeat([]byte{0x11}, 32)
@@ -171,12 +171,12 @@ func selectorFITBytes(t *testing.T) []byte {
 }
 
 func TestBootConfigParseEncodeAndAtomicWrite(t *testing.T) {
-	cfg, err := Parse([]byte("# header comment\r\n\r\nformat=1\r\ndefault = tamago\r\nnext = linux\r\n"))
-	if err != nil || cfg != (Config{Default: OSTamago, Next: OSLinux}) {
+	cfg, err := Parse([]byte("# header comment\r\n\r\nformat=1\r\ndefault = fesos\r\nnext = linux\r\n"))
+	if err != nil || cfg != (Config{Default: OSFesOS, Next: OSLinux}) {
 		t.Fatalf("Parse CRLF = (%+v, %v)", cfg, err)
 	}
 	encoded, err := Encode(cfg)
-	if err != nil || string(encoded) != "format=1\ndefault=tamago\nnext=linux\n" {
+	if err != nil || string(encoded) != "format=1\ndefault=fesos\nnext=linux\n" {
 		t.Fatalf("Encode = (%q, %v)", encoded, err)
 	}
 	for _, tc := range []struct {
@@ -200,20 +200,20 @@ func TestBootConfigParseEncodeAndAtomicWrite(t *testing.T) {
 	if err != nil || src != "default" || cfg != (Config{Default: OSLinux}) {
 		t.Fatalf("missing ReadFile = (%+v, %q, %v)", cfg, src, err)
 	}
-	if err := WriteFileAtomic(dir, Config{Default: OSTamago, Next: OSLinux}); err != nil {
+	if err := WriteFileAtomic(dir, Config{Default: OSFesOS, Next: OSLinux}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, src, err = ReadFile(dir)
-	if err != nil || src != "file" || cfg != (Config{Default: OSTamago, Next: OSLinux}) {
+	if err != nil || src != "file" || cfg != (Config{Default: OSFesOS, Next: OSLinux}) {
 		t.Fatalf("roundtrip ReadFile = (%+v, %q, %v)", cfg, src, err)
 	}
 }
 
 func TestFITValidationAndSelectRefusals(t *testing.T) {
-	tamago := validTamagoFITBytes(t)
-	info, err := ValidateTamagoFIT(tamago)
+	tamago := validFesOSFITBytes(t)
+	info, err := ValidateFesOSFIT(tamago)
 	if err != nil {
-		t.Fatalf("ValidateTamagoFIT: %v", err)
+		t.Fatalf("ValidateFesOSFIT: %v", err)
 	}
 	wantChain := bytes.Repeat([]byte{0x33}, 32)
 	if !bytes.Equal(info.ColdChain[:], wantChain) || info.ATFSize != 4096 || info.EntrySize != 8192 || info.FirmwareOCRAM != 1 {
@@ -225,15 +225,15 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 	if err := ValidateLinuxFIT(selectorFITBytes(t)); !errors.Is(err, ErrPayloadUnavailable) {
 		t.Fatalf("selector FIT accepted as Linux FIT: %v", err)
 	}
-	if _, err := ValidateTamagoFIT(tamago[:len(tamago)/2]); !errors.Is(err, ErrPayloadUnavailable) {
+	if _, err := ValidateFesOSFIT(tamago[:len(tamago)/2]); !errors.Is(err, ErrPayloadUnavailable) {
 		t.Fatalf("truncated FIT accepted: %v", err)
 	}
 	// TamaGo FIT missing fes,cold-chain fails.
-	badTamago := buildTestFDT(t, fdtNodeSpec{
+	badFesOS := buildTestFDT(t, fdtNodeSpec{
 		name:     "",
 		children: []fdtNodeSpec{{name: "images"}, {name: "configurations", children: []fdtNodeSpec{{name: "board-0"}}}},
 	})
-	if _, err := ValidateTamagoFIT(badTamago); !errors.Is(err, ErrPayloadUnavailable) {
+	if _, err := ValidateFesOSFIT(badFesOS); !errors.Is(err, ErrPayloadUnavailable) {
 		t.Fatalf("incomplete TamaGo FIT accepted: %v", err)
 	}
 
@@ -248,7 +248,7 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bootDir, "FES", "LINUX.ITB"), validLinuxFITBytes(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Select(bootDir, OSTamago, false); !errors.Is(err, ErrPayloadUnavailable) {
+	if _, err := Select(bootDir, OSFesOS, false); !errors.Is(err, ErrPayloadUnavailable) {
 		t.Fatalf("missing UPLOAD.BIN allowed switch: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(bootDir, "FES", "BOOT.CFG")); !errors.Is(err, os.ErrNotExist) {
@@ -259,15 +259,15 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN"), tamago, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Select(bootDir, OSTamago, false)
-	if err != nil || !res.LinuxAvailable || !res.TamagoAvailable || !res.SelectorPresent {
+	res, err := Select(bootDir, OSFesOS, false)
+	if err != nil || !res.LinuxAvailable || !res.FesOSAvailable || !res.SelectorPresent {
 		t.Fatalf("Select tamago failed: res=%+v err=%v", res, err)
 	}
-	if res.Default != OSLinux || res.Next != OSTamago || res.Persist {
+	if res.Default != OSLinux || res.Next != OSFesOS || res.Persist {
 		t.Fatalf("unexpected one-shot result: %+v", res)
 	}
-	res, err = Select(bootDir, OSTamago, true)
-	if err != nil || res.Default != OSTamago || res.Next != "" || !res.Persist {
+	res, err = Select(bootDir, OSFesOS, true)
+	if err != nil || res.Default != OSFesOS || res.Next != "" || !res.Persist {
 		t.Fatalf("unexpected persist result: %+v err=%v", res, err)
 	}
 	if _, err := Select(bootDir, "bsd", false); !errors.Is(err, ErrInvalidTarget) {
@@ -276,9 +276,9 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 }
 
 func TestClearNextIfTarget(t *testing.T) {
-	// 1. Matching next=linux with default=tamago is cleared while keeping default=tamago.
+	// 1. Matching next=linux with default=fesos is cleared while keeping default=fesos.
 	bootDir := t.TempDir()
-	if err := WriteFileAtomic(bootDir, Config{Default: OSTamago, Next: OSLinux}); err != nil {
+	if err := WriteFileAtomic(bootDir, Config{Default: OSFesOS, Next: OSLinux}); err != nil {
 		t.Fatal(err)
 	}
 	cleared, err := ClearNextIfTarget(bootDir, OSLinux)
@@ -286,7 +286,7 @@ func TestClearNextIfTarget(t *testing.T) {
 		t.Fatalf("ClearNextIfTarget matching override: cleared=%v err=%v", cleared, err)
 	}
 	cfg, source, err := ReadFile(bootDir)
-	if err != nil || source != "file" || cfg.Default != OSTamago || cfg.Next != "" {
+	if err != nil || source != "file" || cfg.Default != OSFesOS || cfg.Next != "" {
 		t.Fatalf("unexpected config after clear: cfg=%+v source=%q err=%v", cfg, source, err)
 	}
 	cleared, err = ClearNextIfTarget(bootDir, OSLinux)
@@ -294,8 +294,8 @@ func TestClearNextIfTarget(t *testing.T) {
 		t.Fatalf("second ClearNextIfTarget should be a no-op: cleared=%v err=%v", cleared, err)
 	}
 
-	// 2. Non-matching next=tamago is preserved when acking linux.
-	if err := WriteFileAtomic(bootDir, Config{Default: OSLinux, Next: OSTamago}); err != nil {
+	// 2. Non-matching next=fesos is preserved when acking linux.
+	if err := WriteFileAtomic(bootDir, Config{Default: OSLinux, Next: OSFesOS}); err != nil {
 		t.Fatal(err)
 	}
 	cleared, err = ClearNextIfTarget(bootDir, OSLinux)
@@ -303,7 +303,7 @@ func TestClearNextIfTarget(t *testing.T) {
 		t.Fatalf("ClearNextIfTarget must not clear other target: cleared=%v err=%v", cleared, err)
 	}
 	cfg, source, err = ReadFile(bootDir)
-	if err != nil || source != "file" || cfg.Default != OSLinux || cfg.Next != OSTamago {
+	if err != nil || source != "file" || cfg.Default != OSLinux || cfg.Next != OSFesOS {
 		t.Fatalf("non-matching config mutated: cfg=%+v source=%q err=%v", cfg, source, err)
 	}
 
@@ -359,7 +359,7 @@ func TestTrialStatusAndRollback(t *testing.T) {
 		t.Fatalf("Rollback without backup = %v, want ErrPayloadUnavailable", err)
 	}
 
-	tamago := validTamagoFITBytes(t)
+	tamago := validFesOSFITBytes(t)
 	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BIN"), []byte("corrupt-trial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestTrialStatusAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if !st.BackupAvailable || st.TamagoAvailable || st.Trial == nil || st.Trial.State != TrialStateRolledBack || st.Trial.SHA256 != sha {
+	if !st.BackupAvailable || st.FesOSAvailable || st.Trial == nil || st.Trial.State != TrialStateRolledBack || st.Trial.SHA256 != sha {
 		t.Fatalf("unexpected pre-rollback status: %+v", st)
 	}
 
@@ -384,7 +384,7 @@ func TestTrialStatusAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rollback failed: %v", err)
 	}
-	if !rbSt.TamagoAvailable || !rbSt.BackupAvailable || rbSt.Trial != nil {
+	if !rbSt.FesOSAvailable || !rbSt.BackupAvailable || rbSt.Trial != nil {
 		t.Fatalf("unexpected post-rollback status: %+v", rbSt)
 	}
 	gotUpload, err := os.ReadFile(filepath.Join(fesDir, "UPLOAD.BIN"))

@@ -116,24 +116,13 @@ class I486dxDeriveTest(unittest.TestCase):
         data, record = board.retarget_system_cpu(sx)
         self.assertIn(b'    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', data)
         self.assertNotIn(b'fes_i386_cpu #(', data)
-        cache = b"fes_i486dx_read_cache #(.INDEX_BITS(13), .MAX_BURST(2), .BANK_HIGH_INDEX(1'b1)) read_cache ("
+        cache = b"fes_i486dx_read_cache #(.INDEX_BITS(13), .RAM_MIB(RAM_MIB), .MAX_BURST(2), .BANK_HIGH_INDEX(1'b1)) read_cache ("
         self.assertEqual(data.count(cache), 1)
         self.assertEqual(data.count(b'.idle(read_cache_idle)'), 1)
         self.assertEqual(data.count(b'.idle(rom_port_idle)'), 1)
         for change in reversed(record["changes"]):
             data = data.replace(change["after"].encode(), change["before"].encode(), 1)
         self.assertEqual(data, sx)
-
-    def test_loaded_rearm_matches_the_qualified_presenter(self):
-        source = (ROOT / board.PRESENTER_UPSTREAM).read_bytes()
-        data, record = board.retarget_presenter_loaded(source)
-        self.assertEqual(record["source_sha256"], board.sha(source))
-        self.assertEqual(record["derived_sha256"], board.sha(data))
-        self.assertEqual(record["derived_sha256"], "f1c45292a12fb5be96dfdd93728e546c7a2e7c92f11de6dcdfd82fc0979ab8fa")
-        self.assertEqual(record["loaded_rearm_cycles"], 8)
-        self.assertIn(b"input wire suppress_ddr,", data)
-        with self.assertRaisesRegex(ValueError, "presenter upstream changed"):
-            board.retarget_presenter_loaded(source + b"\n")
 
 
 class DE25ModelsTest(unittest.TestCase):
@@ -145,7 +134,7 @@ class DE25ModelsTest(unittest.TestCase):
         cls.sources = cls.build.board.capture(cls.build, model='486dx')
 
     def model(self, model):
-        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=True)
+        files, cpu, _ = self.build.elaboration(self.sources, model)
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):
@@ -319,7 +308,7 @@ class De25SystemBenchClockTest(unittest.TestCase):
                                        side_effect=lambda args, **kwargs: seen.setdefault(
                                            model, pc386_quartus.SYSTEM_CLOCK_HZ)) as run_system:
                     bench.run_at_model_clock(args)
-                run_system.assert_called_once_with(args, expect_floppy=False, expect_crc=False)
+                run_system.assert_called_once_with(args, expect_floppy=True, expect_crc=False)
                 self.assertEqual(seen[model], producer.model_clock(model)['hz'])
                 self.assertEqual(pc386_quartus.SYSTEM_CLOCK_HZ, shared)  # restored
 

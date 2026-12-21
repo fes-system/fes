@@ -36,7 +36,7 @@ module fes_dreamcast_video_read (
     assign memory_response_ready = !reset && state == RESPONSE && (video_owner || guest_response_ready);
     assign guest_ready = memory_valid && memory_ready && !video_owner;
     assign guest_response_valid = !reset && state == RESPONSE && !video_owner && memory_response_valid;
-    assign video_ready = !reset && state == RESPONSE && video_owner &&
+    assign video_ready = !reset && state == RESPONSE && video_owner && video_read &&
                          memory_response_valid && !draining;
     assign video_fault = video_ready && (memory_response != 0 || memory_last != (response_left == 0));
 
@@ -56,6 +56,11 @@ module fes_dreamcast_video_read (
             draining <= 0;
             address <= 0;
         end else begin
+            // A withdrawn video request can leave an offered address or an
+            // accepted burst in flight. Drain that turn before exposing pixels
+            // to a later request, even if video_read has risen again.
+            if (state != SELECT && video_owner && !video_read)
+                draining <= 1;
             case (state)
                 SELECT: if (video_read || guest_valid) begin
                     video_owner <= select_video;

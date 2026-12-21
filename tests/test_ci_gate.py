@@ -147,14 +147,14 @@ class GateTests(unittest.TestCase):
         all_modes = {'video': True, 'media': True, 'full_race': True}
         for selected, cores, modes in [((), (), None), (('parent', 'fpga'), (), None),
                                        (('host', 'parent'), (), None),
-                                       (('parent', 'tamago'), (), None),
+                                       (('parent', 'fesos'), (), None),
                                        (LANES, CORES, all_modes)]:
             with self.subTest(selected=selected):
                 require_success(results_for(selected, cores, modes))
-        skipped_tamago = results_for(('parent', 'tamago'))
-        skipped_tamago['tamago']['result'] = 'skipped'
+        skipped_fesos = results_for(('parent', 'fesos'))
+        skipped_fesos['fesos']['result'] = 'skipped'
         with self.assertRaises(ValueError):
-            require_success(skipped_tamago)
+            require_success(skipped_fesos)
 
     def test_selected_modes_must_be_valid_and_lane_consistent(self):
         baseline = results_for(LANES, CORES,
@@ -226,6 +226,15 @@ class GateTests(unittest.TestCase):
                     {**lanes, 'fpga': False}):
             with self.assertRaises(ValueError):
                 validate_plan(bad, ['coleco'])
+
+    def test_runtime_simulations_need_no_fpga_lane(self):
+        lanes = {lane: lane in ('parent', 'host', 'runtime') for lane in LANES}
+        validate_plan(lanes, ['de25-combined'])
+        require_success(results_for(('parent', 'host', 'runtime'), ('de25-combined',),
+                                    tier='smoke'), 'pull_request')
+        for cores in (['zx81'], ['de25-combined', 'zx81']):
+            with self.subTest(cores=cores), self.assertRaises(ValueError):
+                validate_plan(lanes, cores)
 
 
 class SimulationMatrixTests(unittest.TestCase):

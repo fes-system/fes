@@ -9,9 +9,10 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// PrepareLocalCoreEntry resolves a local package and optional catalog cartridge to a host entry.
+// PrepareLocalCoreEntry resolves a local package and an optional scanned
+// cartridge for it to a host entry.
 func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageID, gameID string) (CoreEntry, error) {
-	if (packageID == "" && gameID == "") || (packageID != "" && protocol.ValidateDigest(packageID) != nil) || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
+	if protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return CoreEntry{}, fmt.Errorf("invalid package or game identity")
 	}
 	var entry CoreEntry
@@ -22,7 +23,7 @@ func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageID, gameID st
 	if err := c.libraryOperation().doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/local-core-entry", request, &entry, http.StatusOK); err != nil {
 		return CoreEntry{}, err
 	}
-	if protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil || (packageID != "" && entry.PackageID != packageID) || entry.CoreID == "" || (packageID == "" && entry.CoreID != "fes.sms") {
+	if protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil || entry.PackageID != packageID || entry.CoreID == "" {
 		return CoreEntry{}, fmt.Errorf("kit host entry identity mismatch")
 	}
 	return entry, nil

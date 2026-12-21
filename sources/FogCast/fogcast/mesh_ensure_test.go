@@ -582,7 +582,7 @@ func TestProjectedExpansionLinksSlotBytesOnTheExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if title.Core.MediaID != source {
+	if slot, _ := title.Core.Slot(0); slot.MediaID != source {
 		t.Fatal("primary fixture is not the source MediaID")
 	}
 	var sawPrimary, sawExpansion bool

@@ -5,6 +5,8 @@ package menudisplay
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,4 +241,55 @@ func startupRuntimePeer(conn *net.UnixConn) (int, string, error) {
 		return 0, "", errors.New("runtime process is not live")
 	}
 	return int(cred.Pid), fields[19], nil
+}
+
+// MaxMenuAudioFrames caps a single menu_audio PCM burst to the hardware FIFO depth.
+const MaxMenuAudioFrames = 2048
+
+// PlayMenuAudio sends a short non-blocking 48 kHz interleaved stereo signed
+// 16-bit PCM burst to the local runtime's menu_audio endpoint.
+func (c *Client) PlayMenuAudio(ctx context.Context, pcm48kStereo []int16) error {
+	if c == nil || len(pcm48kStereo) < 2 {
+		return nil
+	}
+	frames := len(pcm48kStereo) / 2
+	if frames > MaxMenuAudioFrames {
+		frames = MaxMenuAudioFrames
+	}
+	raw := make([]byte, frames*4)
+	for i := 0; i < frames*2; i++ {
+		binary.LittleEndian.PutUint16(raw[i*2:], uint16(pcm48kStereo[i]))
+	}
+	b64 := base64.StdEncoding.EncodeToString(raw)
+
+	reqCtx := ctx
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(reqCtx, 150*time.Millisecond)
+	defer cancel()
+
+	conn, err := c.dial(reqCtx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{
+		"protocol":  2,
+		"operation": "menu_audio",
+		"pcm_b64":   b64,
+	}, -1); err != nil {
+		return err
+	}
+	_, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return err
+	}
+	if len(fds) != 0 {
+		return errors.New("menu_audio returned a descriptor")
+	}
+	return nil
 }

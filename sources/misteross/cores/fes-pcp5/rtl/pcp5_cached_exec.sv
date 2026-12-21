@@ -26,10 +26,13 @@ module pcp5_cached_exec (
     logic data_valid, data_write, data_ready;
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic [3:0] data_be;
-    logic fp_owner;
+    logic fp_owner, window_locked;
     // A completing store may have changed the bytes now offered to decode.
     // Withhold them on that clock; the invalidated lines are fetched again.
-    wire [4:0] issue_count = store_pulse ? 5'd0 : window_count;
+    // A locked window is the frozen group of the x87 head that owns the
+    // data port, which decodes its own store from those bytes as it is
+    // acknowledged. Every store waits a clock first, so it is locked by then.
+    wire [4:0] issue_count = store_pulse && !window_locked ? 5'd0 : window_count;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
@@ -38,9 +41,9 @@ module pcp5_cached_exec (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
-        .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
-        .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_head_line(),.insn_ahead_line(),.insn_extent(),
+        .insn_any(),.insn_full(),.insn_locked(window_locked),.insn_held_count(),
+        .arriving_head(),.arriving_ahead(),.arriving_line(),.ahead_held(),.held_lines()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -48,14 +51,16 @@ module pcp5_cached_exec (
         .clk,.reset,.pair_enable,.integer_busy(),.fp_owner,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
-        .scalar_x87_active(1'b0),.scalar_x87('0),.scalar_x87_span(),
+        .scalar_x87_active(1'b0),.scalar_x87('0),.scalar_x87_span(),.scalar_x87_tword(),
         .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
         .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),.fetch_target_valid(),.fetch_target(),
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
-        .mem_ready(data_ready),.mem_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
+        .mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early_enable(1'b0),.mem_early(),.mem_early_dual(),.mem_early_addr(),
+        .mem_early_be(),.mem_early_second(),.mem_early_hit(1'b0),.mem_early_pair(1'b0),.mem_early_void(1'b0),
+        .mem_ready(data_ready),.mem_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),.fp_limit_fault(1'b0),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );
@@ -64,9 +69,9 @@ module pcp5_cached_exec (
         .clk,.reset,.flush(1'b0),.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
         .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.store_room(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
-        .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_second_wdata(32'd0),
+        .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_store_second(4'd0),.d_second_wdata(32'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
@@ -74,7 +79,9 @@ endmodule
 
 // Tag both lookahead lines by physical address. The selected execution
 // owner supplies the translated address for each side of a line boundary.
-module pcp5_fetch_window (
+module pcp5_fetch_window #(
+    parameter bit LOCK_BYTES = 1
+) (
     input logic clk, reset,
     input logic [31:0] pc,
     input logic [27:0] head, ahead,
@@ -107,7 +114,8 @@ module pcp5_fetch_window (
     output logic [4:0] insn_count,
     // The bytes at pc as the lines stand now, held operand or not, and
     // how many of them are fetched.
-    output logic [247:0] insn_window,
+    output logic [127:0] insn_head_line,
+    output logic [127:0] insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -115,6 +123,8 @@ module pcp5_fetch_window (
     // after it. The packet register can take it from here on the same edge.
     output logic arriving_head, arriving_ahead,
     output logic [127:0] arriving_line,
+    // The line after pc's is held as well as pc's own.
+    output logic ahead_held,
     output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
@@ -138,22 +148,35 @@ module pcp5_fetch_window (
                          !have_ahead ? ahead : after_ahead;
     always_ff @(posedge clk) looked_line <= lookup_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
-    wire [247:0] window = 248'(stream >> {pc[3:0],3'b000});
+    wire [127:0] window = 128'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :
                                (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
     wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
     wire window_full = have_head && (have_ahead || pc[3:0] == 0);
     logic locked;
-    logic [127:0] locked_bytes;
     logic [4:0] locked_count;
-    assign insn_bytes = locked ? locked_bytes : window[127:0];
 `ifdef PCP5_HIGH_CLOCK
     // The physical banks form a circular 32-byte sequence. A nine-byte
     // metadata tap starting in bank 1 may wrap into the low bytes of bank 0.
     wire [319:0] scalar_ring = {line_buf[0][63:0],line_buf[1],line_buf[0]};
     wire [71:0] scalar_meta_window = 72'(scalar_ring >> {scalar_fetch_low,3'b000});
-    assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
 `endif
+    if (LOCK_BYTES) begin : hold_bytes
+        logic [127:0] locked_bytes;
+        assign insn_bytes = locked ? locked_bytes : window;
+`ifdef PCP5_HIGH_CLOCK
+        assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
+`endif
+        always_ff @(posedge clk) begin
+            if (!reset && !locked && data_valid && !data_ready)
+                locked_bytes <= window;
+        end
+    end else begin : no_hold_bytes
+        assign insn_bytes = window;
+`ifdef PCP5_HIGH_CLOCK
+        assign scalar_meta_bytes = scalar_meta_window;
+`endif
+    end
     assign insn_count = locked ? locked_count : window_count;
     // Live window predicates. A held packet uses the exact saved count
     // instead, even if the currently addressed lines are different.
@@ -161,7 +184,8 @@ module pcp5_fetch_window (
     assign insn_full = window_full;
     assign insn_locked = locked;
     assign insn_held_count = locked_count;
-    assign insn_window = window;
+    assign insn_head_line = line_buf[bank];
+    assign insn_ahead_line = line_buf[!bank];
     assign insn_extent = window_extent;
     // A store or snoop of the requested line drops it as it arrives, so it
     // is offered to no one.
@@ -171,6 +195,7 @@ module pcp5_fetch_window (
     assign arriving_head = arriving && !have_head;
     assign arriving_ahead = arriving && have_head;
     assign arriving_line = if_early_data;
+    assign ahead_held = have_ahead;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
@@ -189,7 +214,6 @@ module pcp5_fetch_window (
             // Freeze the decoded instruction group across waits, even if
             // the lookahead completes or the store modifies its own code.
             if (!locked && data_valid && !data_ready) begin
-                locked_bytes <= window[127:0];
                 locked_count <= window_count;
                 locked <= 1;
             end else if (data_ready) locked <= 0;

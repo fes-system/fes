@@ -1046,7 +1046,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		if (descriptor.abi.minor > FesApplicationABIMinor || !descriptor.core.system.empty())
 			return CompatibilityError(ErrorCode::unsupported_abi,
 				"unsupported FES application ABI or system declaration");
-		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false;
+		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false, audio = false;
 		bool gamepad = false, ports = false, keypad = false, display = false, plane = false;
 		bool video_socket = false, coleco_bus = false;
 		for (const auto& interface : descriptor.interfaces) {
@@ -1090,6 +1090,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (interface.id == FesApplicationInterfaceVideoFixed720p60ID)
 				video = interface.required;
 			if (interface.id == FesApplicationInterfaceMemoryHpsDdrID) ddr = true;
+			if (interface.id == FesApplicationInterfaceAudioPcmS16Stereo48kID) audio = true;
 			if (interface.id == FesApplicationInterfaceVideoMenuDisplayID) menu = true;
 			if (interface.id == FesApplicationInterfaceVideoMenuBlitterID) blitter = true;
 			if (interface.id == FesApplicationInterfaceVideoSessionDisplayID) display = true;
@@ -1110,9 +1111,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				"session display requires HPS DDR and excludes the menu display");
 		Error pairing = CheckDisplayPlanePairing(display, plane);
 		if (!pairing.ok()) return pairing;
-		if (menu && (!ddr || descriptor.interfaces.size() != (blitter ? 4u : 3u)))
+		if (menu && (!ddr || descriptor.interfaces.size() != (3u + (blitter ? 1u : 0u) + (audio ? 1u : 0u))))
 			return CompatibilityError(ErrorCode::unsupported_interface,
-				"menu display requires exactly fixed video, HPS DDR, menu display and optionally the menu blitter");
+				"menu display requires exactly fixed video, HPS DDR, menu display and optionally the menu blitter and audio");
 		if ((gamepad && ports) || (keypad && !ports))
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"controller ports exclude single gamepad and keypad requires ports");
@@ -1141,7 +1142,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool spectrum_tape = false;
 		bool spectrum_disk = false;
 		bool second_word = false;
-		bool ata_disk = false, pc_floppy = false;
+		bool ata_disk = false, pc_floppy = false, atapi_cd = false;
 		int keyboards = 0;
 		int media_units = 0;
 		int buses = 0;
@@ -1176,6 +1177,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePcxtMachineID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
+				interface.id == FesComputerInterfaceMediaAtapiCdID ||
 				media;
 			const bool supported = (known || bus) && ComputerInterfaceCurrent(interface);
 			if (!supported && interface.required)
@@ -1210,11 +1212,13 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePcxtMachineID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID ||
-				interface.id == FesComputerInterfaceMediaPcFloppyID) second_word = true;
+				interface.id == FesComputerInterfaceMediaPcFloppyID ||
+				interface.id == FesComputerInterfaceMediaAtapiCdID) second_word = true;
 			if (interface.id == FesComputerInterfaceKeyboardHidID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID) keyboards++;
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy = true;
+			if (interface.id == FesComputerInterfaceMediaAtapiCdID) atapi_cd = true;
 		}
 		if (second_word && descriptor.abi.minor < 1)
 			return CompatibilityError(ErrorCode::unsupported_abi,
@@ -1254,6 +1258,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		if (pc_floppy && (!ata_disk || !ddr))
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"PC floppy requires the ATA disk and HPS DDR");
+		if (atapi_cd && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"ATAPI CD-ROM requires HPS DDR");
 		if (media_units > 1 || buses > 1)
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"computer declares more than one unit-0 medium or expansion bus");

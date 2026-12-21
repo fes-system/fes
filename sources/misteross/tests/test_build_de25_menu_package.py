@@ -336,7 +336,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         # These mocks isolate the admission decision. Actual fit/source/tool
         # verification is exercised separately and remains required in builds.
         with mock.patch.object(producer.async_inputs, 'verify', return_value={'vendor_hdmi_reference': {}}), \
-                mock.patch.object(audio, 'verify', return_value={'policy': audio.POLICY}):
+                mock.patch.object(audio, 'verify', return_value={'policy': audio.MINIMAL_POLICY}):
             with self.assertRaises(producer.BuildError):
                 producer.timing_evidence(self.root, async_review='unit-input')
             with self.assertRaises(producer.BuildError):
@@ -533,7 +533,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             revision, identities, execution, captured)
         capture_calls = []
 
-        def fake_capture(selected, *, minimal_scanout=False):
+        def fake_capture(selected, *, minimal_scanout=True):
             capture_calls.append(minimal_scanout)
             return captured if selected == revision else None
 

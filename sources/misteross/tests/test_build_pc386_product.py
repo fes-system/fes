@@ -231,6 +231,7 @@ class ManifestTest(unittest.TestCase):
         "SESSION_DISPLAY": "fes.video.session-display", "ATA_DISK": "fes.media.ata-disk",
         "PERSISTENCE": "fes.persistence.words", "PC386_MACHINE": "fes.pc386.machine",
         "WALL_CLOCK": "fes.rtc.wall-clock", "PC_FLOPPY": "fes.media.pc-floppy",
+        "ATAPI_CD": "fes.media.atapi-cd",
     }
 
     def test_every_enabled_mailbox_interface_is_declared(self):
@@ -246,12 +247,25 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_manifest_is_the_system_labelled_quartus(self):
-        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40, IDENTITIES, 1, execution=EXECUTION)
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40, IDENTITIES, seed, execution=EXECUTION)
         evidence = {"rbf": {"sha256": "3" * 64, "size": 4096}}
         fields = tomllib.loads(quartus.manifest(ROOT, record, evidence, "https://github.com/fes-system/fes", "a" * 40,
                                                 IDENTITIES).decode())
         self.assertEqual(fields["core"]["id"], "fes.pc386")
         self.assertEqual(fields["core"]["name"], "FES pc386 (Quartus)")
+        self.assertIn("FES AT BIOS and Super VGA BIOS", fields["core"]["description"])
+        self.assertNotIn("Bochs BIOS", fields["core"]["description"])
+        source = fields["source"]
+        self.assertEqual((source["license"], source["repository"], source["revision"]),
+                         ("GPL-3.0-only", "https://github.com/fes-system/fes", "a" * 40))
+        self.assertIn(f"https://github.com/fes-system/fes/archive/{'a' * 40}.tar.gz", source["notice"])
+        for label, path in quartus.LICENCES:
+            self.assertIn(f"https://github.com/fes-system/fes/blob/{'a' * 40}/sources/misteross/{path}",
+                          source["notice"])
+        for label, path in quartus.INLINE_LICENCES:
+            self.assertIn((ROOT / path).read_text(), source["notice"])
+        self.assertLessEqual(len(json.dumps(source["notice"], ensure_ascii=False).encode()) - 2, 16384)
         self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
         self.assertEqual([item["id"] for item in fields["interfaces"] if item["required"]],
                          list(quartus.INTERFACES))
@@ -263,40 +277,61 @@ class ManifestTest(unittest.TestCase):
         parameters = json.loads(record)["parameters"]
         self.assertEqual(parameters["compiler"], "quartus-17.0.2")
         self.assertEqual(json.loads(parameters["guest_rates"]), quartus.guest_rates())
+        self.assertEqual(parameters["firmware_profile"], "fes-at")
         self.assertEqual(json.loads(parameters["firmware"]),
-                         {**quartus.firmware_digests(ROOT), "rom_hex": quartus.pinned_rom_digest(ROOT)})
+                         {**quartus.fes_firmware_digests(ROOT), "rom_hex": quartus.fes_pinned_rom_digest(ROOT)})
         self.assertEqual(parameters["front_end"], "yosys")
         self.assertEqual(len(parameters["front_end_program_sha256"]), 64)
         self.assertEqual(len(parameters["machine_sources_sha256"]), 64)
 
+    def test_manifest_rejects_mismatched_source_and_licence_records(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
+                                             IDENTITIES, seed, execution=EXECUTION)
+        evidence = {"rbf": {"sha256": "3" * 64, "size": 4096}}
+        with self.assertRaisesRegex(board.BuildError, "source revision differs"):
+            quartus.manifest(ROOT, record, evidence, "https://github.com/fes-system/fes", "b" * 40, IDENTITIES)
+        altered = json.loads(record)
+        altered["source_inputs"][quartus.GPL_TEXT[1]] = "0" * 64
+        with self.assertRaisesRegex(board.BuildError, "licence text differs"):
+            quartus.manifest(ROOT, json.dumps(altered).encode(), evidence,
+                             "https://github.com/fes-system/fes", "a" * 40, IDENTITIES)
+
     def test_the_record_names_its_files_from_the_repository_root(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         fields = json.loads(quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                        IDENTITIES, 1, execution=EXECUTION))
+                                                        IDENTITIES, seed, execution=EXECUTION))
         self.assertEqual(fields["source_path"], "sources/misteross")
         self.assertEqual(fields["recipe"], "cores/fes-pc386/tools/build_pc386_product.py")
         self.assertEqual(fields["abi_definition"], "cores/fes-common/generated/fes_computer.vh")
 
     def test_format2_build_id_enters_the_actual_quartus_project(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                            IDENTITIES, 1, execution=EXECUTION)
+                                            IDENTITIES, seed, execution=EXECUTION)
         build_id = build_identity(record)
         with tempfile.TemporaryDirectory() as temporary:
-            project = quartus.write_project(ROOT, Path(temporary), build_id, 1, threads=2)
+            project = quartus.write_project(ROOT, Path(temporary), build_id, seed, threads=2)
             qsf = (project / 'top.qsf').read_text()
         self.assertIn('FES_PC386_BUILD_ID=128\'h' + build_id, qsf)
         self.assertIn('NUM_PARALLEL_PROCESSORS 2', qsf)
 
     def test_the_product_seed_is_selected_by_the_recipe(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        other = seed + 1
         first = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                            IDENTITIES, 1, execution=EXECUTION)
+                                            IDENTITIES, seed, execution=EXECUTION)
+        defaulted = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
+                                                IDENTITIES, execution=EXECUTION)
+        self.assertEqual(defaulted, first)
         with self.assertRaisesRegex(board.BuildError, "seed differs"):
             quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                        IDENTITIES, 2, execution=EXECUTION)
+                                        IDENTITIES, other, execution=EXECUTION)
         changed = quartus.selected_recipe(ROOT)
-        changed["quartus"]["seeds"] = [2]
+        changed["quartus"]["seeds"] = [other]
         with mock.patch.object(quartus, "selected_recipe", return_value=changed):
             second = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                 IDENTITIES, 2, execution=EXECUTION)
+                                                 IDENTITIES, other, execution=EXECUTION)
         self.assertNotEqual(build_identity(first), build_identity(second))
 
 
@@ -306,7 +341,8 @@ class GpuRouterTest(unittest.TestCase):
     REPOSITORY = "https://github.com/fes-system/fes"
 
     def record(self, *args):
-        return quartus.create_build_record(ROOT, self.REPOSITORY, "a" * 40, IDENTITIES, 1, *args, execution=EXECUTION)
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
+        return quartus.create_build_record(ROOT, self.REPOSITORY, "a" * 40, IDENTITIES, seed, *args, execution=EXECUTION)
 
     def test_hip_is_the_default_slot(self):
         self.assertEqual(self.record(), self.record("HIP"))
@@ -422,8 +458,17 @@ class GpuRouterTest(unittest.TestCase):
                     changed = toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
                     self.assertNotEqual(keys['nextpnr'], toolchain_cache.tool_keys(changed)['nextpnr'])
                     selected.unlink()
-                    with self.assertRaisesRegex(toolchain_cache.CacheError, 'required host command is missing'):
-                        toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
+                    # The cache also probes well-known host GPU paths. Hide
+                    # those for this missing-compiler case so an installed
+                    # ROCm or CUDA compiler cannot replace the fake one.
+                    isfile = os.path.isfile
+                    def fixture_isfile(path):
+                        if str(path) in ('/opt/rocm/bin/hipcc', '/usr/local/cuda/bin/nvcc'):
+                            return False
+                        return isfile(path)
+                    with mock.patch.object(toolchain_cache.os.path, 'isfile', side_effect=fixture_isfile):
+                        with self.assertRaisesRegex(toolchain_cache.CacheError, 'required host command is missing'):
+                            toolchain_cache.request_from_environment(ROOT, ROOT / quartus.TOOLCHAIN_LOCK, **kwargs)
                     selected.write_text(body)
                     selected.chmod(0o755)
                     (fake / 'cmake').unlink()
@@ -518,7 +563,8 @@ class GpuRouterTest(unittest.TestCase):
             def observe(*_):
                 environments.append(dict(os.environ))
             order = []
-            def elaborate(*_):
+            def elaborate(*_, **kwargs):
+                self.assertIs(kwargs.get('fes_bios'), True)
                 order.append('yosys')
                 observe()
             from contextlib import ExitStack
@@ -537,11 +583,11 @@ class GpuRouterTest(unittest.TestCase):
                 patch(quartus.board, '_prepare_output', return_value=root)
                 write = patch(quartus.board, '_write_atomic')
                 patch(quartus, 'write_project', side_effect=write_project)
-                patch(quartus, 'check_rom', side_effect=lambda checked: order.append(('rom', checked)))
+                patch(quartus, 'check_fes_rom', side_effect=lambda checked: order.append(('rom', checked)))
                 patch(quartus, 'elaborate_machine', side_effect=elaborate)
                 patch(quartus, 'run_quartus', side_effect=observe)
                 patch(quartus, 'validate_build_evidence', return_value={'rbf': {'sha256': '0' * 64, 'size': 1}})
-                patch(quartus, 'firmware_digests', return_value={})
+                patch(quartus, 'fes_firmware_digests', return_value={})
                 patch(quartus.board, '_sha256', return_value='0' * 64)
                 patch(quartus.yosys_netlist, 'cpu_source_sha256', return_value='c' * 64)
                 patch(quartus.yosys_netlist, 'lock_record', return_value={})
@@ -803,8 +849,9 @@ class QuartusLockGoldenTest(unittest.TestCase):
     is byte-identical to the literals the producer wrote before the lock."""
 
     def test_locks_are_source_bound_and_described_in_the_record(self):
+        seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         fields = json.loads(quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
-                                                        IDENTITIES, 1, execution=EXECUTION))
+                                                        IDENTITIES, seed, execution=EXECUTION))
         self.assertEqual(fields["format"], 2)
         self.assertEqual(fields["parameters"]["identity_policy"], "design-v2")
         self.assertIn(quartus.TOOLCHAIN_LOCK, fields["source_inputs"])

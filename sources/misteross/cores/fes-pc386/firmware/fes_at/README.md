@@ -1,9 +1,11 @@
 # FES AT and Super VGA BIOS 1.00
 
-These two experimental ISA ROMs target the FES DE25 486SX, 486DX and
-Pentium-class machines. The reset vector enters the system ROM, which
-initializes the AT, checks the option ROM header and checksum, calls
-`C000:0003`, selects colour text mode and boots the primary IDE disk.
+These two ISA ROMs are the default firmware for the DE10 `fes.pc386` and
+DE25 486SX/486DX packages and optional for Pentium-class machines. The reset
+vector enters the system ROM, which initializes the AT, checks the option ROM
+header and checksum, calls `C000:0003`, selects colour text mode and boots
+floppy, primary IDE disk or ATAPI CD-ROM (El Torito no-emulation and floppy
+emulation) according to CMOS `3Dh`/`38h`.
 The option ROM installs INT 10h, supplies the fonts and programs VGA
 and the FES DISPI extension. POST reports VESA support from the controller
 query and Setup uses an 80 × 25 text display.
@@ -96,13 +98,17 @@ FES launches depends on the existing machine record save and restore path.
   for protected-mode drivers. INT 1Ah handles
   BIOS ticks and BCD date/time. A CPU reset with the 8042 system flag set
   and CMOS shutdown code 0Ah resumes at the far pointer in 0040h:0067h.
-* INT 19h loads sector zero at 0000h:7C00h, checks for 55h AAh and enters
-  with DL=80h. INT 18h handles a boot failure. Port 80h emits POST progress
+* INT 19h boots floppy drive A: when CMOS 3Dh selects A:-first boot and drive A:
+  is fitted, falling back to IDE drive 80h if absent or unbootable, and enters
+  with DL=00h or DL=80h respectively. INT 13h also handles AT floppy drives
+  00h–01h (reset, status, read/write/verify sectors, format track, parameters,
+  disk type, change line, media type) via DMA channel 2 and IRQ6. INT 18h
+  handles a boot failure. Port 80h emits POST progress
   including 51h for the Setup key window, 52h for Setup, 60h for boot,
   7Ch for handoff, E1h–E4h for video, boot, keyboard or RAM errors and
   E5h for an unhandled divide, opcode or coprocessor fault.
 
-This is a DOS-oriented subset. It has no floppy or CD boot, PCI, PnP, APM,
+This is a DOS-oriented subset. It has no CD boot, PCI, PnP, APM,
 serial or printer hardware support. Only the fixed VGA option ROM runs.
 The US keyboard layout and the tested Windows configuration are the
 current compatibility targets.

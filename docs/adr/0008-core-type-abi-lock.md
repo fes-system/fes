@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
-- **Links:** `sources/mister-packages/packages/abi/`, DeanoC/fes#988, [Kit software releases](../kit-software-releases.md), [ADR 0007](0007-core-release-is-a-signed-catalog-entry.md)
+- **Links:** `sources/mister-packages/packages/abi/`, archive DeanoC/fes#988, [Kit software releases](../kit-software-releases.md), [ADR 0007](0007-core-release-is-a-signed-catalog-entry.md)
 
 ## Context
 

@@ -130,12 +130,17 @@ func TestHardwareCassetteSelectsNextLaunchAndKeepsExpectedBinding(t *testing.T) 
 				"interface": map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
 			}}})
 		case "/api/v1/library/core-entries/test-zx81/media":
-			var body map[string]string
+			var body struct {
+				ExpectedPackageID string `json:"expected_package_id"`
+				ExpectedMediaID   string `json:"expected_media_id"`
+				MediaRole         string `json:"media_role"`
+				MediaID           string `json:"media_id"`
+			}
 			json.NewDecoder(r.Body).Decode(&body)
 			mu.Lock()
-			selection = body
+			selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 		default:
 			t.Errorf("unexpected lifecycle/catalog request: %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
@@ -199,23 +204,32 @@ func TestHardwareTapeRoleFollowsDeclaredPackage(t *testing.T) {
 					body, _ := io.ReadAll(r.Body)
 					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: mediaID, Size: int64(len(body))})
 				case "/api/v1/library/core-entries/test-zx81/media":
-					var body map[string]string
+					var body struct {
+						ExpectedPackageID string `json:"expected_package_id"`
+						ExpectedMediaID   string `json:"expected_media_id"`
+						MediaRole         string `json:"media_role"`
+						MediaID           string `json:"media_id"`
+					}
 					json.NewDecoder(r.Body).Decode(&body)
 					mu.Lock()
-					selection = body
+					selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 					mu.Unlock()
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 				case "/api/v1/library/core-entries/test-zx81/media-name":
 					if tc.oldHost {
 						http.NotFound(w, r)
 						return
 					}
-					var body map[string]string
+					var body struct {
+						ExpectedPackageID string `json:"expected_package_id"`
+						MediaID           string `json:"media_id"`
+						MediaName         string `json:"media_name"`
+					}
 					json.NewDecoder(r.Body).Decode(&body)
 					mu.Lock()
-					named = body
+					named = map[string]string{"expected_package_id": body.ExpectedPackageID, "media_id": body.MediaID, "media_name": body.MediaName}
 					mu.Unlock()
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaName: body["media_name"]})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: body.MediaID, Name: body.MediaName}}})
 				default:
 					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 					http.Error(w, "unexpected", 500)
@@ -362,23 +376,31 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 				"interface": map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
 			}}})
 		case "/api/v1/library/core-entries/test-zx80/media":
-			var body map[string]string
+			var body struct {
+				ExpectedPackageID string `json:"expected_package_id"`
+				ExpectedMediaID   string `json:"expected_media_id"`
+				MediaRole         string `json:"media_role"`
+				MediaID           string `json:"media_id"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode cassette selection: %v", err)
 			}
 			mu.Lock()
-			selection = body
+			selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 		case "/api/v1/library/core-entries/test-zx80/media-name":
-			var body map[string]string
+			var body struct {
+				MediaID   string `json:"media_id"`
+				MediaName string `json:"media_name"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode cassette name: %v", err)
 			}
 			mu.Lock()
-			named = body["media_name"]
+			named = body.MediaName
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, MediaID: body["media_id"], MediaName: body["media_name"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: body.MediaID, Name: body.MediaName}}})
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			http.Error(w, "unexpected", http.StatusInternalServerError)

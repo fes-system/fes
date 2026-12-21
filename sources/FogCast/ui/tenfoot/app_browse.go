@@ -80,12 +80,24 @@ func (a *App) typeTextLocked(text string, now time.Time) {
 	if a.consumeAttractLocked(CmdNone, now) {
 		return
 	}
+	if a.console.open {
+		if a.console.io != nil {
+			a.console.scrollOffset = 0
+			a.console.io.feed([]byte(text))
+		}
+		return
+	}
 	if a.settingsOSKOpenLocked() {
 		a.settingsOSKField.Insert(text)
 		return
 	}
 	if a.nameEntryOpenLocked() {
 		a.nameField.Insert(text)
+		return
+	}
+	if a.roomTextInputLocked() {
+		a.room.Text(text)
+		a.applyRoomActionsLocked()
 		return
 	}
 	if !a.searchOpen {
@@ -121,6 +133,11 @@ func (a *App) searchBackspaceLocked(now time.Time) {
 		a.nameField.Backspace()
 		return
 	}
+	if a.roomTextInputLocked() {
+		a.room.Input("backspace")
+		a.applyRoomActionsLocked()
+		return
+	}
 	if !a.searchOpen || a.searchField.Buffer == "" {
 		return
 	}
@@ -148,10 +165,24 @@ func (a *App) confirmSearchLocked(now time.Time) {
 		a.submitNameEntryLocked()
 		return
 	}
+	if a.roomTextInputLocked() {
+		// Enter ends the room's entry.
+		a.room.Input("text_done")
+		a.applyRoomActionsLocked()
+		return
+	}
 	if !a.searchOpen {
 		return
 	}
 	a.closeSearchApplyLocked()
+}
+
+// roomTextInputLocked reports whether the open room takes typed text
+// (room.text_input) and has the input: no launcher overlay is above it.
+func (a *App) roomTextInputLocked() bool {
+	return a.room != nil && a.room.TextInput() && !a.roomPickerOpen && !a.settingsOpen &&
+		!a.settingsOSKOpenLocked() && !a.firmwarePickerOpen && !a.tapePickerOpen &&
+		!a.firmwareCard.Open && !a.detailOpen && !a.roomChoiceOpen && !a.console.open
 }
 
 func (a *App) markSearchLocked(now time.Time) {

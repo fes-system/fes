@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate fes.mister-shell 1.2 with an upstream MiSTer core (Template_MiSTer).
+"""Simulate fes.mister-shell 1.6 with an upstream MiSTer core (Template_MiSTer).
 
 The core's tree is an input, never part of FES: pass the checkout of the fork
 (or of upstream at the commit under test) with --core. Its own sys/ is not
@@ -8,6 +8,14 @@ does. The bench is sim/shell_tb.cpp.
 
 --sdram runs sim/sdram_tb.cpp instead, with the shell's own fixture core
 (sim/sdram_probe) on a model of the board's SDRAM chip.
+
+--file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.6)
+and HPS link in front of the shell's hps_io, sending files word by word and
+by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random.
+
+--ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
+fes_mister_window) between a randomised core and a model of the HPS window,
+then sim/ddram_probe_tb.cpp: the DDRAM probe fixture's work on the same path.
 """
 from pathlib import Path
 import argparse
@@ -24,11 +32,12 @@ SHARED = BOARD / "shared-rtl"
 COMMON = ROOT / "cores/fes-common"
 WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOVERLAP", "WIDTHTRUNC",
            "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC",
-           "VARHIDDEN", "CASEX", "BLKSEQ", "MULTITOP", "IMPLICIT", "PINMISSING", "WIDTH",
+           "VARHIDDEN", "CASEX", "BLKSEQ", "BLKANDNBLK", "MULTITOP", "IMPLICIT", "PINMISSING", "WIDTH",
            "UNDRIVEN", "LATCH", "MULTIDRIVEN", "COMBDLY", "INITIALDLY", "SELRANGE", "TIMESCALEMOD",
-           "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSINIT", "PROCASSWIRE", "SIMILARNAME")
+           "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
+OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_scaler.v")
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 
 
 def load(path, name):
@@ -45,28 +54,78 @@ def core_sources(core):
     return shell.core_sources(core)
 
 
-def run(core, bench="shell_tb.cpp"):
+def run(core, bench="shell_tb.cpp", sdram_chips=1):
     parent = ROOT / "build/sim/de25-mister-shell"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=core.name.lower() + "-", dir=parent))
     print(f"DE25 MiSTer shell simulation directory: {output}", flush=True)
-    display = load(BOARD / "display/build.py", "de25_mister_shell_display_ram")
-    reader = output / "fes_menu_reader_de25.v"
-    reader.write_bytes(display.retarget_menu_ram((SHARED / "fes_menu_reader.v").read_bytes())[0])
     (output / "build_id.v").write_text('`define BUILD_DATE "000000"\n')
     sources = [*(HERE / name for name in SHELL_RTL), HERE / "sim/models.v", HERE / "sys/hps_io.sv",
                HERE / "sys/altddio_out.v",
-               SHARED / "fes_display_plane.v", SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v",
-               reader, BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
+               SHARED / "fes_menu_control.v", SHARED / "fes_de25_hps_window_capture.v",
+               SHARED / "fes_de25_raw_capture_dyn.v",
+               BOARD / "shared-rtl/fes_de25_hps_window_control.v",
+               COMMON / "rtl/fes_hps_ddr_guard.v",
+               BOARD / "scanout/fes_de25_min_session_display.v",
+               BOARD / "scanout/fes_de25_min_scanout.v",
                COMMON / "rtl/fes_display_cdc.v", *core_sources(core)]
-    includes = [output, HERE, HERE / "sys", core, COMMON / "generated", COMMON / "rtl", SHARED / "generated",
+    includes = [output, HERE, HERE / "sys", core, COMMON, COMMON / "generated", COMMON / "rtl",
+                SHARED, SHARED / "generated", BOARD / "pc386", BOARD / "pc386/generated",
                 BOARD / "scanout", BOARD / "scanout/generated"]
+    extra = [w for w in OPTIONAL_WAIVERS
+             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
-                    *["-Wno-" + name for name in WAIVERS],
-                    "--top-module", "fes_de25_mister_shell", "--Mdir", str(output),
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "fes_de25_mister_shell", f"-GSDRAM_CHIPS={sdram_chips}", "--Mdir", str(output),
                     *["-I" + str(path) for path in includes], "-CFLAGS", "-O2",
+                    "-CFLAGS", f"-DFES_SDRAM_CHIPS={sdram_chips}",
                     *map(str, sources), str(HERE / "sim" / bench)], cwd=ROOT, check=True)
     subprocess.run([str(output / "Vfes_de25_mister_shell")], cwd=output, check=True)
+
+
+def run_ddram():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="ddram-", dir=parent))
+    print(f"DE25 MiSTer shell DDRAM simulation directory: {output}", flush=True)
+    sources = [HERE / "sim/ddram_bench.v", HERE / "fes_mister_ddram.v", HERE / "fes_mister_window.v",
+               COMMON / "rtl/fes_hps_ddr_guard.v"]
+    extra = [w for w in OPTIONAL_WAIVERS
+             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall",
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "ddram_bench", "--Mdir", str(output), "-CFLAGS", "-O2",
+                    *map(str, sources), str(HERE / "sim/ddram_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "Vddram_bench")], cwd=output, check=True)
+    probe = output / "probe"
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall",
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "ddram_probe_bench", "--Mdir", str(probe), "-CFLAGS", "-O2",
+                    "-CFLAGS", "-I" + str(HERE / "sim"),
+                    str(HERE / "sim/ddram_probe_bench.v"), str(HERE / "sim/ddram_probe/rtl/probe.sv"),
+                    *map(str, sources[1:]), str(HERE / "sim/ddram_probe_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(probe / "Vddram_probe_bench")], cwd=probe, check=True)
+
+
+def run_file():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    extra = [w for w in OPTIONAL_WAIVERS
+             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+    sources = [HERE / "sim/file_bench.v", HERE / "fes_mister_transport.v", HERE / "fes_mister_gp_crossing.v",
+               HERE / "fes_mister_file_burst.v", HERE / "fes_mister_hps_link.v", HERE / "sys/hps_io.sv"]
+    for wide in (1, 0):
+        output = Path(tempfile.mkdtemp(prefix=f"file-{'wide' if wide else 'narrow'}-", dir=parent))
+        print(f"DE25 MiSTer shell file simulation directory: {output}", flush=True)
+        subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
+                        *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                        "--top-module", "file_bench", f"-GWIDE={wide}", "--Mdir", str(output),
+                        "-I" + str(HERE), "-I" + str(HERE / "sys"), "-CFLAGS", "-O2",
+                        *map(str, sources), str(HERE / "sim/file_tb.cpp")], cwd=ROOT, check=True)
+        subprocess.run([str(output / "Vfile_bench"), *([] if wide else ["--narrow"])], cwd=output, check=True)
 
 
 def main():
@@ -74,10 +133,17 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--core", type=Path, help="checkout of Template_MiSTer (or a fork of it)")
     choice.add_argument("--sdram", action="store_true",
-                        help="the SDRAM bench, with the shell's own fixture core")
+                        help="the SDRAM bench, with the shell's own fixture core, one chip then two")
+    choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
+    choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
     args = parser.parse_args()
-    if args.sdram:
-        run(HERE / "sim/sdram_probe", "sdram_tb.cpp")
+    if args.ddram:
+        run_ddram()
+    elif args.file:
+        run_file()
+    elif args.sdram:
+        for chips in (1, 2):
+            run(HERE / "sim/sdram_probe", "sdram_tb.cpp", sdram_chips=chips)
     else:
         run(args.core.resolve())
 

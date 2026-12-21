@@ -25,6 +25,8 @@ module top #(
     parameter integer DOT2_N = 625, DOT2_D = 1088,
     parameter integer OPL2_N = 4375, OPL2_D = 6127616,
     parameter integer AUDIO_N = 3, AUDIO_D = 4352,
+    parameter integer CD_RATE_N = 75, CD_RATE_D = 8704,
+    parameter integer CDDA_N = 441, CDDA_D = 696320,
     parameter integer GOV_N = 25, GOV_D = 17408,
     parameter integer ATA_RESET_CLOCKS = 697
 ) (
@@ -81,7 +83,7 @@ module top #(
     wire [7:0] p2_burstcount, p2_byteenable;
     wire [63:0] p2_writedata, p2_readdata;
     wire [27:0] video;
-    wire signed [15:0] sample;
+    wire signed [15:0] sample_left, sample_right;
     // The Quartus seal reads the machine as the netlist Yosys elaborates with
     // these rates (scripts/pc386_quartus.py), so there it takes no
     // parameters.
@@ -92,7 +94,9 @@ module top #(
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
         .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
-        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
+        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D),
+        .CDDA_N(CDDA_N), .CDDA_D(CDDA_D),
+        .GOV_N(GOV_N), .GOV_D(GOV_D),
         .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .I486(1'b1), .VBE(1'b1), .L2_INDEX_BITS(12), .L2_WAYS(2)
     )
 `endif
@@ -102,7 +106,7 @@ module top #(
         .gpo(hps_to_fpga), .build_id(BUILD_ID), .gpi(fpga_to_hps),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
-        .video(video), .sample(sample), .status(), .debug_valid(), .debug_byte(),
+        .video(video), .sample(), .sample_left(sample_left), .sample_right(sample_right), .status(), .debug_valid(), .debug_byte(),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
@@ -143,7 +147,7 @@ module top #(
 
     fes_audio_output audio (
         .source_clk(clk_sys), .audio_clk(audio_clk), .locked(audio_locked), .hold(exec_reset),
-        .left_sample(sample), .right_sample(sample),
+        .left_sample(sample_left), .right_sample(sample_right),
         .sclk(HDMI_SCLK), .lrclk(HDMI_LRCLK), .sdata(HDMI_I2S)
     );
     assign HDMI_MCLK = audio_clk;

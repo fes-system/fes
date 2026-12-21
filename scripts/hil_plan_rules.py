@@ -46,7 +46,7 @@ RULES = [
     *[(path, 'none', None) for path in (
         'scripts/affected.py', 'scripts/test_changed.py', 'scripts/ci_gate.py',
         'scripts/ci_simulations.py', 'scripts/ci_verilator.sh',
-        'scripts/ci_tamago.sh', 'scripts/tamago_ci.py',
+        'scripts/ci_tamago.sh', 'scripts/fesos_ci.py',
         'scripts/test_policy.py', 'scripts/parent_tests.py', 'scripts/host_tests.py',
         'scripts/check_deadcode.py', 'scripts/check_govet.py', 'scripts/check_diff.py', 'scripts/changed_paths.py',
         'scripts/check_doc_links.py', 'scripts/coordination.py', 'scripts/de25_runtime.py',
@@ -77,7 +77,7 @@ RULES = [
     # despite their original off-board/test-oriented names.
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
-        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
+        'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py', 'scripts/de25_boot_script.py',
         'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
         'scripts/de25_sdm_diagnostic.py',
     )],
@@ -105,7 +105,7 @@ RULES = [
     ('platform/embedded/**/*_test.cpp', 'none', None),
     ('platform/embedded/**/tests/**', 'none', None),
     ('platform/embedded/**/testdata/**', 'none', None),
-    ('platform/embedded/**', 'overlay', 'tamago'),
+    ('platform/embedded/**', 'overlay', 'fesos'),
     ('scripts/media*.py', 'full', 'boot-media'), ('platform/**', 'full', 'platform'),
     ('sources/FogCast/build/**', 'full', 'image'),
     ('sources/FogCast/Makefile', 'full', 'build-system'),
@@ -166,6 +166,8 @@ RULES = [
         'Makefile', 'test_build.py', 'test_de25nano.py', 'sim/**',
         'ramtest/**', 'link-proof/**', 'zx81/**',
     )],
+    ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
+    ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.
@@ -198,10 +200,10 @@ RULES = [
     # disks in fogcast-api.
     ('sources/FogCast/cmd/fes-spectrum-restore/**', 'none', None),
     ('sources/FogCast/cmd/fes-spectrum-disk/**', 'none', None),
-    # RetainArchive and Archive ship on the TamaGo kit path. The callsite
+    # RetainArchive and Archive ship on the FesOS kit path. The callsite
     # boundary is guarded in test_hil_plan.py. Import reachability must not
     # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
-    ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),
+    ('sources/FogCast/corepackage/archive.go', 'overlay', 'fesos'),
     ('sources/FogCast/cmd/*/**', 'full', 'fogcast-unmapped-command'),
     # ui/** is compiled into fogcast-kit, fogcast-tenfoot and fogcast-api, so it
     # falls through to kit-go+host below.
@@ -257,6 +259,7 @@ RULES = [
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v', 'overlay', 'core:ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v', 'overlay', 'core:de25-ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_sweep.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),
@@ -272,11 +275,15 @@ RULES = [
     ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_zx81_bus_validation_cart.py', 'full', 'expansion-archive'),
+    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so
+    # its deployed RTL routes to core:de25-pcp5 rather than a DE10 core.
+    ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),
     ('sources/misteross/boards/**', 'overlay', 'core:ALL'),
     # The sealed splash is the boot /idle.rbf, owned by the image, not a core package.
+    ('sources/misteross/sealed/fes-de25-splash*', 'full', 'de25-nano-linux'),
     ('sources/misteross/sealed/**', 'full', 'image-splash'),
     ('sources/misteross/Makefile', 'overlay', 'core:ALL'),
 ]
@@ -316,12 +323,8 @@ def classify_path(path):
             ('core:de25-menu', ('core:de25-zx81',)),
         'sources/misteross/boards/de25nano/producers/build_zx81_package.py':
             ('core:de25-zx81', ()),
-        'sources/misteross/boards/de25nano/producers/build_zx81_static_package.py':
-            ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
             ('core:de25-hdmi-pr-shell', ()),
-        'sources/misteross/boards/de25nano/producers/export_static_persona.py':
-            ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/package/core_package.py':
@@ -344,7 +347,8 @@ def classify_path(path):
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
     if (local is None
-            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+                 or re.match(r'sources/misteross/boards/de25nano/[^/]+/hdmi_pr_persona/', path))
             and not path.endswith('.md')):
         local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:

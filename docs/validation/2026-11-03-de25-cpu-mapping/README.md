@@ -34,7 +34,7 @@ existing shared `/tmp/lander-quartus-3090.lock` for its entire job.
 
 ## What changed
 
-The [shared mapper](../../../platform/embedded/tamago/board/arm64map/README.md)
+The [shared mapper](../../../platform/embedded/fesos/board/arm64map/README.md)
 now checks live EL1 CPU state, exact page-table descriptors and CPU read/write
 translations. It verifies reserved table pages before dereferencing them,
 checks two consistent samples, owns its DMA attribute slot and uses

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -56,9 +57,10 @@ enum class CpuHdmiCaptureFormat : std::uint8_t {
 	bgrx8888 = 0, // FVC1: 32-bit BGRX pixels, 800-word row stride
 	rgb565 = 1,   // FV56: 16-bit packed RGB565 pixels, 400-word (1600-byte) row stride
 	index8 = 2,   // FVI1: 8-bit VGA DAC indices, 200-word (800-byte) stride + 1 KiB LUT
+	bgr888 = 3,  // FV24: packed BGR triples, 600-word (2400-byte) row stride
 };
 
-// L1-line-buffered nearest/bilinear scaler from pc386 FVC1/FV56/FVI1 capture
+// L1-line-buffered nearest/bilinear scaler from FVC1/FV56/FVI1/FV24 capture
 // slots (up to 800x600) into centered 960x720 inside a 1280x720 BGRA8888 slot
 // with opaque alpha (0xFF), opaque-black sidebars, optional CRT effects, and
 // optional single-pass premultiplied-alpha UI overlay compositing.
@@ -68,6 +70,7 @@ public:
 	static constexpr unsigned kMaxSourceHeight = 600;
 	static constexpr unsigned kCaptureStrideWords = 800;
 	static constexpr unsigned kCaptureRgb565StrideWords = 400;
+	static constexpr unsigned kCaptureBgr888StrideWords = 600;
 	static constexpr unsigned kCaptureIndex8StrideWords = 200;
 	static constexpr std::size_t kCapturePaletteByteOffset = 0x1FF800u;
 	static constexpr std::size_t kCapturePaletteWordOffset = kCapturePaletteByteOffset / 4u;
@@ -147,7 +150,7 @@ private:
 		unsigned sy, unsigned h_slot_sy[2], CpuHdmiCaptureFormat format,
 		const std::uint32_t* palette);
 
-	alignas(64) std::uint32_t compact_row_[kCaptureRgb565StrideWords]{};
+	alignas(64) std::uint32_t compact_row_[kCaptureBgr888StrideWords]{};
 	alignas(64) std::uint32_t src_row_[kMaxSourceWidth];
 	alignas(64) std::uint32_t h_row_[2][kPictureWidth];
 	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kPictureWidth];
@@ -265,6 +268,8 @@ public:
 	CpuHdmiStatus Status() const;
 	CpuHdmiStatus Stop();
 	bool Running() const;
+	Error QueuePresentedFrame(std::future<DreamcastFrame>* result);
+	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
 	Error DupOverlayFd(int* fd) const;
 	Error OverlayBackSlot(std::uint8_t* slot) const;
 	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
@@ -290,6 +295,10 @@ private:
 	std::uint64_t start_ns_ = 0;
 	std::uint64_t end_ns_ = 0;
 	CpuHdmiStatus status_;
+	std::unique_ptr<std::promise<DreamcastFrame>> screenshot_;
+	std::vector<std::promise<CapturedFrame>> raw_waiters_;
+	std::vector<std::promise<CapturedFrame>> display_waiters_;
+	std::vector<std::promise<CapturedFrame>> auto_waiters_;
 
 	mutable std::mutex publish_mutex_;
 	mutable std::mutex overlay_mutex_;

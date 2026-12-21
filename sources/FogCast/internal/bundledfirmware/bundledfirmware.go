@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/internal/objectarchive"
 )
 
 // Format is the only manifest format this host reads.
@@ -43,7 +45,7 @@ const (
 
 var (
 	idRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
-	fileRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	fileRE   = objectarchive.NameRE
 	digestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 

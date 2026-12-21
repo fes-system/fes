@@ -78,22 +78,37 @@ module fes_holly_texture_cache_tb;
         request_address = 22'd15;
         request_adjacent = {4'd0, 4'd4, 4'd6};
         @(negedge clk);
-        assert (!request_ready && !response_valid);
+        assert (request_ready && response_valid && !read_valid && response_data == 16'h1243);
+        assert (response_adjacent == {16'h1234, 16'h1238, 16'h123a});
         request_address = 22'd3;
         request_adjacent = {4'd8, 4'd12, 4'd11};
-        @(negedge clk);
-        assert (request_ready && !response_valid && !read_valid);
         @(negedge clk);
         request_valid = 0;
         request_quad = 0;
         request_adjacent = '0;
-        assert (response_valid && response_data == 16'h1243);
-        assert (response_adjacent == {16'h1234, 16'h1238, 16'h123a});
-        @(negedge clk);
-        assert (!response_valid && !read_valid);
-        @(negedge clk);
-        assert (response_valid && response_data == 16'h1237);
+        assert (request_ready && response_valid && !read_valid && response_data == 16'h1237);
         assert (response_adjacent == {16'h123c, 16'h1240, 16'h123f});
+        @(negedge clk);
+    endtask
+
+    task automatic hit_then_miss();
+        request_valid = 1;
+        request_address = 22'd5;
+        @(negedge clk);
+        assert (request_ready && response_valid && response_data == 16'h1239);
+        request_address = 22'h1201;
+        @(negedge clk);
+        assert (!response_valid && !request_ready);
+        request_valid = 0;
+        @(negedge clk);
+        assert (read_valid && !response_valid && read_address == 29'h04002400);
+        read_ready = 1;
+        read_data[31:16] = 16'h89ab;
+        @(negedge clk);
+        read_ready = 0;
+        read_data = '0;
+        @(negedge clk);
+        assert (response_valid && response_data == 16'h89ab);
         @(negedge clk);
     endtask
 
@@ -120,6 +135,7 @@ module fes_holly_texture_cache_tb;
         gather(1);
         gather(0);
         consecutive_gathers();
+        hit_then_miss();
         fetch(8, 'h5678, 1);
         fetch('h100, 'h1111, 1);
         fetch(7, 'h1234, 0);
@@ -168,12 +184,11 @@ module fes_holly_texture_cache_tb;
         for (int line = 1; line < 6; ++line)
             fetch(21'(8*line), 16'hc000 + 16'(line), 1);
 
-        // A row completion in CHECK_HIT must not return the old texel.
+        // A row completion during hit evaluation must not return the old texel.
         request_address = 22'd80;
         request_valid = 1;
         @(negedge clk);
         request_valid = 0;
-        @(negedge clk);
         write_word = 23'(25'h100001e >> 2);
         write_span = 4;
         write_valid = 1;
@@ -306,7 +321,6 @@ module fes_holly_texture_cache_tb;
         request_valid = 1;
         @(negedge clk);
         request_valid = 0;
-        @(negedge clk);
         write_valid = 1;
         write_word = 'h1ffff8;
         write_span = 1;

@@ -3165,6 +3165,237 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
+
+	// A Dreamcast package using the shared capture interface takes its screenshot
+	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
+	rig.closed = false;
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	hardware.core_info.descriptor.core.system = "dc";
+	hardware.core_result.observed_core = "fes.dreamcast";
+	hardware.on_dreamcast_frame = [](std::future<mister::DreamcastFrame>*) {
+		assert(false && "active CPU HDMI must bypass the native screenshot mailbox");
+	};
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	assert(runtime.LoadDreamcastCore("/fixture", pkg, files).ok());
+	const auto dreamcast = runtime.status();
+	rig.Publish(1, 2, 0x00112233u);
+	std::string ppm;
+	assert(runtime.CaptureDreamcastFrame(dreamcast.runtime_instance, pkg, dreamcast.generation, &ppm).ok());
+	const std::string header = "P6\n1280 720\n255\n";
+	assert(ppm.compare(0, header.size(), header) == 0);
+	assert(ppm.compare(header.size() + 160 * 3, 3, "\x11\x22\x33", 3) == 0);
+	assert(runtime.StopDreamcast().ok());
+
+	// DE25 MiSTer shell 1.3 (mister.nes) + fes.fabric.de25-hps-window + optional
+	// fes.capture.de25-native negotiates active fes.capture.de25-native 1.0 and
+	// auto-starts CPU HDMI cleanly.
+	rig.closed = false;
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "mister.nes";
+	hardware.core_info.descriptor.core.system.clear();
+	hardware.core_result.observed_core.clear();
+	hardware.on_dreamcast_frame = nullptr;
+	hardware.core_info.descriptor.target.programming_profile = "de25-mister-shell-v1";
+	hardware.core_info.descriptor.abi = {"fes.mister-shell", 1, 3};
+	hardware.core_info.descriptor.interfaces = {
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.fabric.video.display-plane", 1, 0, true},
+		{"fes.gamepad", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.video.fixed-720p60", 1, 0, true},
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hardware.supported.programming_profiles.push_back("de25-mister-shell-v1");
+	hardware.supported.abis = {{"fes.mister-shell", 1, 3, {
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.fabric.video.display-plane", 1, 0},
+		{"fes.gamepad", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.video.fixed-720p60", 1, 0},
+		{"fes.video.session-display", 1, 0},
+	}}};
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	const auto& shell_active = runtime.status().capabilities.active_interfaces;
+	assert(std::any_of(shell_active.begin(), shell_active.end(), [](const mister::SupportedInterface& item) {
+		return item.id == "fes.capture.de25-native" && item.major == 1 && item.minor == 0;
+	}));
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.Stop().ok());
+}
+
+static void TestHdmiPrShellCpuHdmiLifecycle()
+{
+	using mister::ErrorCode;
+	struct BackendState {
+		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * (800u * 600u + 16u), 0);
+		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * (1280u * 720u), 0);
+		std::atomic<int> opens{0};
+		std::atomic<int> closes{0};
+	};
+	class MinimalBackend final : public mister::CpuHdmiBackend {
+	public:
+		MinimalBackend(mister::Hardware& hw, BackendState& st) : hw_(hw), st_(st) {}
+		mister::Error Open(mister::CpuHdmiMapping* mapping) override
+		{
+			for (unsigned i = 0; i < 3; ++i) {
+				auto* base = st_.cap.data() + i * (800u * 600u + 16u);
+				mapping->capture_slots[i] = base;
+				mapping->capture_trailers[i] = base + (800u * 600u);
+			}
+			for (unsigned i = 0; i < 2; ++i)
+				mapping->scanout_slots[i] = st_.scan.data() + i * (1280u * 720u);
+			open_ = true;
+			++st_.opens;
+			return {};
+		}
+		void Close() override
+		{
+			if (open_) {
+				open_ = false;
+				++st_.closes;
+			}
+		}
+		mister::Error BackSlot(std::uint8_t* slot) override { return hw_.MenuBackSlot(slot); }
+		mister::Error Present(std::uint8_t slot, std::uint32_t poll_us, mister::MenuDisplayInfo* info) override
+		{
+			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
+		}
+	private:
+		mister::Hardware& hw_;
+		BackendState& st_;
+		bool open_ = false;
+	};
+	mister_test::FakeHardware hw;
+	mister::CoreDescriptor next_desc;
+	hw.on_hdmi_pr_shell_switch = [&](std::uint64_t generation) {
+		hw.hdmi_pr_shell_status.has_active_descriptor = true;
+		hw.hdmi_pr_shell_status.active_descriptor = next_desc;
+		hw.hdmi_pr_shell_status.active_core_id = next_desc.core.id;
+		hw.menu_status.available = true;
+		hw.menu_status.session = true;
+		hw.menu_status.core_generation = generation;
+		hw.menu_status.package_id = hw.hdmi_pr_shell_status.package_id;
+	};
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hw, log, std::string(32, 'e'), "/proc/self/exe");
+	BackendState state;
+	runtime.SetCpuHdmiBackendFactory([&] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new MinimalBackend(hw, state));
+	});
+
+	assert(runtime.Start().ok());
+	mister::HdmiPrShellRequest req;
+	mister::HdmiPrShellStatus shell;
+	req.action = mister::HdmiPrShellAction::start;
+	req.bundle_path = "/tmp/pr-shell";
+	req.package_id = std::string(64, 'c');
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+
+	auto has_iface = [](const std::vector<mister::SupportedInterface>& ifaces, const char* id) {
+		return std::any_of(ifaces.begin(), ifaces.end(), [&](const mister::SupportedInterface& item) {
+			return item.id == id && item.major == 1 && item.minor == 0;
+		});
+	};
+
+	// 1. Switch to fes.simple-game (pong) with de25-native capture -> negotiates & auto-starts CPU-HDMI.
+	next_desc = {};
+	next_desc.format = 2;
+	next_desc.core.id = "fes.pong";
+	next_desc.core.system = "pong";
+	next_desc.target.platform = "de25_nano";
+	next_desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	next_desc.abi = {"fes.simple-game", 1, 0};
+	next_desc.build.id = "000000000000000000000000c0030004";
+	next_desc.interfaces = {
+		{"fes.gamepad", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hw.supported.abis = {{"fes.simple-game", 1, 0, {
+		{"fes.gamepad", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.video.session-display", 1, 0},
+	}}};
+
+	req = {};
+	req.action = mister::HdmiPrShellAction::switch_persona;
+	req.persona = "pong";
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+	assert(has_iface(runtime.status().capabilities.active_interfaces, "fes.capture.de25-native"));
+	assert(has_iface(runtime.status().capabilities.active_interfaces, "fes.video.session-display"));
+	mister::CpuHdmiStatus st;
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running" && state.opens.load() == 1);
+
+	// 2. Live overlay toggle works while CPU-HDMI runs on the persistent shell.
+	const std::uint64_t pong_gen = runtime.status().generation;
+	assert(runtime.SetSessionDisplay(shell.package_id, pong_gen, true, true).ok());
+	assert(runtime.status().menu_display.available && runtime.status().menu_display.launcher_focus);
+	assert(runtime.SetSessionDisplay(shell.package_id, pong_gen, false, false).ok());
+	assert(!runtime.status().menu_display.available && !runtime.status().menu_display.launcher_focus);
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+
+	// 3. Failed precheck switch (!mutation_attempted) restores CPU-HDMI on still-running persona.
+	hw.hdmi_pr_shell_switch_result = {{ErrorCode::invalid_request, "bad persona", "admission"}, false, ""};
+	req.persona = "missing";
+	assert(runtime.HdmiPrShell(req, &shell).code == ErrorCode::invalid_request);
+	assert(runtime.status().generation == pong_gen);
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running" && state.opens.load() == 2 && state.closes.load() == 1);
+	hw.hdmi_pr_shell_switch_result = {};
+
+	// 4. Switch to fes.computer 1.1 (486sx) with pc386-native stops previous worker and auto-starts new one.
+	next_desc = {};
+	next_desc.format = 2;
+	next_desc.core.id = "fes.pc386";
+	next_desc.core.system = "pc386";
+	next_desc.target.platform = "de25_nano";
+	next_desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	next_desc.abi = {"fes.computer", 1, 1};
+	next_desc.build.id = "000000000000000000000000c0030003";
+	next_desc.interfaces = {
+		{"fes.pc386.machine", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.video.session-display", 1, 0, true},
+		{capture_interface, 1, 0, false},
+	};
+	hw.supported.abis = {{"fes.computer", 1, 1, {
+		{"fes.pc386.machine", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.video.session-display", 1, 0},
+	}}};
+	req.persona = "486sx";
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+	assert(has_iface(runtime.status().capabilities.active_interfaces, capture_interface));
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running" && state.opens.load() == 3 && state.closes.load() == 2);
+
+	// 5. stop_to_idle stops CPU-HDMI cleanly; shutdown succeeds.
+	req = {};
+	req.action = mister::HdmiPrShellAction::stop_to_idle;
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "stopped" && state.closes.load() == 3);
+
+	req = {};
+	req.action = mister::HdmiPrShellAction::shutdown;
+	assert(runtime.HdmiPrShell(req, &shell).ok());
 }
 #endif
 
@@ -3264,6 +3495,7 @@ int main(int argc, char** argv)
 	TestInspectionAndProtocol2IdentityShareTheLifecycleGeneration();
 #if defined(__linux__)
 	TestCpuHdmiRuntimeLifecycle();
+	TestHdmiPrShellCpuHdmiLifecycle();
 #endif
 	{
 		Fixture f;
@@ -3377,6 +3609,25 @@ int main(int argc, char** argv)
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "c64";
+		req.firmware_path = "/tmp/c64-pal.bin";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "c64" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/c64-pal.bin");
+		assert(f.runtime.status().core == "fes.c64");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pcxt";
+		req.requires_hps_window = true;
+		req.firmware_path = "/tmp/pcxt.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "pcxt" && shell.core_running && shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/pcxt.rom");
+		assert(f.runtime.status().core == "fes.pcxt-dos");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
@@ -3445,6 +3696,25 @@ int main(int argc, char** argv)
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "c64";
+		req.firmware_path = "/tmp/c64-pal.bin";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "c64" && shell.core_running && !shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/c64-pal.bin");
+		assert(f.runtime.status().core == "fes.c64");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pcxt";
+		req.requires_hps_window = true;
+		req.firmware_path = "/tmp/pcxt.rom";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "pcxt" && shell.core_running && shell.window_open);
+		assert(f.hardware.hdmi_pr_shell_last_firmware_path == "/tmp/pcxt.rom");
+		assert(f.runtime.status().core == "fes.pcxt-dos");
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
@@ -3510,6 +3780,229 @@ int main(int argc, char** argv)
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(!shell.poisoned && !shell.active);
 	}
+	{
+		// Unified CaptureFrame: idle MENU supports auto/display, rejects raw;
+		// non-capture running core is rejected cleanly.
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::CapturedFrame out;
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).code == ErrorCode::unsupported_target);
+		f.hardware.menu_status.available = true;
+		f.hardware.menu_status.displayed_sequence = 5;
+		f.hardware.menu_status.geometry = {1280, 720, 5120, 3686400, 4194304};
+		f.hardware.capture_menu_frame = [](mister::CapturedFrame* dst) -> mister::Error {
+			dst->source = "menu";
+			dst->capture_format = "bgrx8888";
+			dst->width = 2;
+			dst->height = 1;
+			dst->stride = 6;
+			dst->sequence = 5;
+			dst->rgb24.assign("\x11\x22\x33\x44\x55\x66", 6);
+			return {};
+		};
+		assert(f.runtime.ConfigureMenuPackage("/tmp/menu", std::string(64, 'a')).ok());
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::raw, &out).code == ErrorCode::unsupported_target);
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).ok());
+		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5);
+		assert(out.rgb24 == std::string("\x11\x22\x33\x44\x55\x66", 6));
+		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::display, &out).ok());
+		assert(out.source == "menu");
+	}
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		assert(chunk.sample_rate == 48000 && chunk.channels == 2 && chunk.frames > 0);
+		assert(chunk.pcm.size() == static_cast<std::size_t>(chunk.frames) * 4u);
+		assert(chunk.sequence != 0 && chunk.monotonic_ns != 0);
+		mister::CapturedAudioChunk next;
+		assert(f.runtime.CaptureAudio(chunk.sequence, &next).ok());
+		assert(next.sequence != chunk.sequence);
+	}
+#if defined(__linux__)
+	{
+		Fixture f;
+		const int fd = memfd_create("runtime-audio-window", MFD_CLOEXEC);
+		assert(fd >= 0);
+		assert(ftruncate(fd, 0x01005000 + 64 * 1024 + 4096) == 0);
+		std::atomic<int> dups{0};
+		f.hardware.duplicate_native_capture_window = [&](int* out) {
+			*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+			if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+			dups.fetch_add(1);
+			return mister::Error{};
+		};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		const auto mapped_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() == 0 && std::chrono::steady_clock::now() < mapped_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() >= 1);
+		const int mapped = dups.load();
+		assert(f.runtime.Stop().ok());
+		mister::CapturedAudioChunk after;
+		assert(f.runtime.CaptureAudio(0, &after).ok());
+		const auto remap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() <= mapped && std::chrono::steady_clock::now() < remap_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() > mapped);
+		close(fd);
+	}
+	{
+		Fixture f;
+		const int fd = memfd_create("runtime-audio-stop-window", MFD_CLOEXEC);
+		assert(fd >= 0);
+		assert(ftruncate(fd, 0x01005000 + 64 * 1024 + 4096) == 0);
+		std::atomic<int> dups{0};
+		f.hardware.duplicate_native_capture_window = [&](int* out) {
+			*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+			if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+			dups.fetch_add(1);
+			return mister::Error{};
+		};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		const auto mapped_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() == 0 && std::chrono::steady_clock::now() < mapped_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() >= 1);
+		const int mapped = dups.load();
+		f.hardware.BlockNextIdle();
+		std::thread stopper([&] { assert(f.runtime.Stop().ok()); });
+		f.hardware.WaitUntilIdleEntered();
+		mister::CapturedAudioChunk blocked;
+		assert(f.runtime.CaptureAudio(0, &blocked).code == ErrorCode::busy);
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		assert(dups.load() == mapped);
+		f.hardware.ReleaseIdle();
+		stopper.join();
+		mister::CapturedAudioChunk after;
+		assert(f.runtime.CaptureAudio(0, &after).ok());
+		const auto remap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() <= mapped && std::chrono::steady_clock::now() < remap_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() > mapped);
+		close(fd);
+	}
+	{
+		struct AudioWindowProbe {
+			int memfd = -1;
+			std::atomic<int> dups{0};
+			std::atomic<int> last_dup_fd{-1};
+
+			explicit AudioWindowProbe(const char* name, mister_test::FakeHardware* hardware)
+			{
+				memfd = memfd_create(name, MFD_CLOEXEC);
+				assert(memfd >= 0);
+				assert(ftruncate(memfd, 0x01005000 + 64 * 1024 + 4096) == 0);
+				hardware->duplicate_native_capture_window = [this](int* out) {
+					*out = fcntl(memfd, F_DUPFD_CLOEXEC, 0);
+					if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+					last_dup_fd.store(*out);
+					dups.fetch_add(1);
+					return mister::Error{};
+				};
+			}
+
+			~AudioWindowProbe()
+			{
+				if (memfd >= 0) close(memfd);
+			}
+
+			std::pair<int, int> CaptureAndWaitForMap(mister::Runtime* runtime, int prev_dups)
+			{
+				mister::CapturedAudioChunk chunk;
+				assert(runtime->CaptureAudio(0, &chunk).ok());
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+				while (dups.load() <= prev_dups && std::chrono::steady_clock::now() < deadline)
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				const int mapped = dups.load();
+				const int dup_fd = last_dup_fd.load();
+				assert(mapped > prev_dups);
+				assert(dup_fd >= 0 && fcntl(dup_fd, F_GETFD) != -1);
+				return {mapped, dup_fd};
+			}
+
+			void AssertRetiredDuringTransition(mister::Runtime* runtime, int prev_mapped, int retired_fd)
+			{
+				assert(fcntl(retired_fd, F_GETFD) == -1 && errno == EBADF);
+				mister::CapturedAudioChunk blocked;
+				assert(runtime->CaptureAudio(0, &blocked).code == ErrorCode::busy);
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+				assert(dups.load() == prev_mapped);
+			}
+		};
+
+		// Idle -> core launch, then stop -> restarted idle -> core launch.
+		Fixture f;
+		AudioWindowProbe probe("runtime-audio-idle-to-core-window", &f.hardware);
+		assert(f.runtime.Start().ok());
+
+		const auto idle_map = probe.CaptureAndWaitForMap(&f.runtime, 0);
+		f.hardware.BlockLaunch();
+		std::thread first_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, idle_map.first, idle_map.second);
+		f.hardware.ReleaseLaunch();
+		first_launch.join();
+
+		const auto core_map = probe.CaptureAndWaitForMap(&f.runtime, idle_map.first);
+		assert(f.runtime.Stop().ok());
+
+		const auto restarted_map = probe.CaptureAndWaitForMap(&f.runtime, core_map.first);
+		f.hardware.BlockLaunch();
+		std::thread second_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, restarted_map.first, restarted_map.second);
+		f.hardware.ReleaseLaunch();
+		second_launch.join();
+
+		(void)probe.CaptureAndWaitForMap(&f.runtime, restarted_map.first);
+
+		// Idle -> persistent HDMI+PR shell start -> idle -> persona switch.
+		Fixture pr;
+		AudioWindowProbe pr_probe("runtime-audio-pr-shell-idle-window", &pr.hardware);
+		assert(pr.runtime.Start().ok());
+
+		const auto pr_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, 0);
+		bool start_checked = false;
+		pr.hardware.on_hdmi_pr_shell_start = [&] {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, pr_idle_map.first, pr_idle_map.second);
+			start_checked = true;
+		};
+		mister::HdmiPrShellRequest start_req;
+		start_req.action = mister::HdmiPrShellAction::start;
+		start_req.bundle_path = "/tmp/pr-shell";
+		start_req.package_id = std::string(64, 'c');
+		mister::HdmiPrShellStatus shell_status;
+		assert(pr.runtime.HdmiPrShell(start_req, &shell_status).ok());
+		assert(start_checked);
+
+		const auto shell_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, pr_idle_map.first);
+		bool switch_checked = false;
+		pr.hardware.on_hdmi_pr_shell_switch = [&](std::uint64_t) {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, shell_idle_map.first, shell_idle_map.second);
+			switch_checked = true;
+		};
+		mister::HdmiPrShellRequest switch_req;
+		switch_req.action = mister::HdmiPrShellAction::switch_persona;
+		switch_req.persona = "486sx";
+		switch_req.requires_hps_window = true;
+		assert(pr.runtime.HdmiPrShell(switch_req, &shell_status).ok());
+		assert(switch_checked);
+
+		(void)pr_probe.CaptureAndWaitForMap(&pr.runtime, shell_idle_map.first);
+	}
+#endif
 	puts("runtime_test: all groups passed");
 	return 0;
 }

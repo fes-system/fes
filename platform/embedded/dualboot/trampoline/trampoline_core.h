@@ -15,7 +15,7 @@ unsigned fes_dualboot_validate_exec_req(const struct fes_dualboot_exec_req *req,
 					unsigned cold_ready,
 					uint32_t fdt_magic_be);
 
-unsigned fes_dualboot_prepare_tamago(
+unsigned fes_dualboot_prepare_fesos(
 	const struct fes_dualboot_exec_req *req,
 	unsigned cold_ready,
 	uint32_t fdt_magic_be,

@@ -9,7 +9,7 @@ the 486DX CPU and its 32 KiB physical read cache.
 | Arm | Hardware under measurement |
 | --- | --- |
 | `shell` | A 512-bit shift register drives distinct CPU-side signals and samples the dynamic responses to keep the shell interfaces live. |
-| `lean` | The same shift register and endpoint ID as `shell`. Removes the EMS board, floppy controller and floppy image verifier. CMOS advertises ATA-only boot and zero EMS pages. |
+| `lean` | The same shift register and endpoint ID as `shell`. Removes the EMS board. CMOS advertises zero EMS pages. The floppy drives (A: 1.44M, B: 1.2M, boot from A: then C:) and ATAPI CD-ROM stay, as on the DE25 pc386 board. |
 | `scalar` | The cached execution engine owns the 128-bit Avalon ROM/RAM path, with the second integer slot tied low at synthesis. |
 | `boot` | The executable scalar/P5 CPU exclusively drives the lean AT motherboard. Uses the same reset ROM, memory, byte I/O, IRQ boundary and DMA connections as the whole-machine boot simulation. |
 | `paired` | The scalar arm's hardware and endpoint ID with the second slot tied high. The comparison checks that the tie accounts for the entire machine-netlist difference. |

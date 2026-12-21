@@ -2,7 +2,7 @@
 // triangle until all nine words have entered setup. Coverage may then run
 // while setup computes the gradients and the TA reader fetches the next draw.
 module holly_depth_raster (
-    input logic clk, reset, request, submit, clipped,
+    input logic clk, reset, request, submit, clipped, lookahead,
     output logic loaded,
     output logic [3:0] raw_address,
     input logic [31:0] raw_data,
@@ -29,10 +29,26 @@ module holly_depth_raster (
     wire [31:0] clip_float = clip_zero ? 32'd0 :
         {1'b0,clip_exponent,clip_significand[30:8]} + 32'(clip_rounded);
     wire load_word = state == FEED || (state == CLIP_SHIFT && clip_complete);
-    // A held request may replace the plane only after every pixel retires.
-    // A concurrent transfer from the current plane also owns this edge.
-    wire start = request && state == IDLE && can_start && !busy &&
-                 !(plane_valid && !bypass && walk_valid);
+    // The pending visibility triangle uses setup while the active
+    // triangle keeps its exact plane through the last sampling transfer.
+    wire start = request && state == IDLE && can_start &&
+                 (lookahead || (!busy && !(plane_valid && !bypass && walk_valid)));
+    logic use_saved, saved_valid, saved_failed;
+    logic [159:0] saved_plane;
+    wire active_valid = use_saved ? saved_valid : plane_valid;
+    wire active_failed = use_saved ? saved_failed : failed;
+    wire [31:0] active_x0, active_y0, active_q0, active_gradient_x, active_gradient_y;
+    assign {active_x0,active_y0,active_q0,active_gradient_x,active_gradient_y} =
+        use_saved ? saved_plane : {x0,y0,q0,gradient_x,gradient_y};
+    always_ff @(posedge clk) begin
+        if (reset || submit) use_saved <= 0;
+        else if (start) begin
+            use_saved <= 1;
+            saved_valid <= plane_valid;
+            saved_failed <= failed;
+            saved_plane <= {x0,y0,q0,gradient_x,gradient_y};
+        end
+    end
     assign raw_address = state == IDLE ? 4'd0 : prefetch;
     assign loaded = state == LOADED;
     always_ff @(posedge clk) begin
@@ -99,7 +115,7 @@ module holly_depth_raster (
     logic lane_ready, lane_valid, lane_busy;
     logic [15:0] tag;
     logic [31:0] first_value, second_value;
-    wire in_valid = !bypass && plane_valid && walk_valid;
+    wire in_valid = !bypass && active_valid && walk_valid;
     wire enqueue = in_valid && lane_ready;
     wire dequeue = lane_valid && out_ready;
     wire [31:0] sample_x = center({tile_x,walk_x});
@@ -107,11 +123,13 @@ module holly_depth_raster (
     wire [31:0] pair_x = center({tile_x,walk_x[4:1],1'b1});
     wire [15:0] sample_tag = {5'd0,walk_pair,walk_y,walk_x};
     holly_depth_sample_stream first(.clk,.reset,.cancel(1'b0),.in_valid,.in_ready(lane_ready),
-        .pixel_x(sample_x),.pixel_y(sample_y),.x0,.y0,.q0,.gradient_x,.gradient_y,
+        .pixel_x(sample_x),.pixel_y(sample_y),.x0(active_x0),.y0(active_y0),.q0(active_q0),
+        .gradient_x(active_gradient_x),.gradient_y(active_gradient_y),
         .tag(sample_tag),.out_valid(lane_valid),.out_ready,.depth(first_value),.out_tag(tag),.busy(lane_busy));
     // Both lanes share the vertical delta, vertical product and pipeline enable.
     holly_depth_sample_stream second(.clk,.reset,.cancel(1'b0),.in_valid,.in_ready(),
-        .pixel_x(pair_x),.pixel_y(sample_y),.x0,.y0,.q0,.gradient_x,.gradient_y,
+        .pixel_x(pair_x),.pixel_y(sample_y),.x0(active_x0),.y0(active_y0),.q0(active_q0),
+        .gradient_x(active_gradient_x),.gradient_y(active_gradient_y),
         .tag('0),.out_valid(),.out_ready,.depth(second_value),.out_tag(),.busy());
     assign busy = lane_busy;
 
@@ -132,15 +150,20 @@ module holly_depth_raster (
         if (&value[30:23]) return (|value[22:0]) ? 0 : 32'h7f7fffff;
         return value;
     endfunction
-    assign walk_ready = bypass ? out_ready : failed || (plane_valid && lane_ready);
+    assign walk_ready = bypass ? out_ready : active_failed || (active_valid && lane_ready);
     assign out_valid = bypass ? walk_valid : lane_valid;
     assign {pair,y,x} = bypass ? {walk_pair,walk_y,walk_x} : tag[10:0];
     assign depth = bypass ? constant_depth : positive_depth(first_value);
     assign second_depth = bypass ? constant_depth : positive_depth(second_value);
     assign weights = bypass ? walk_weights : weight_head;
 `ifdef VERILATOR
-    assert property (@(posedge clk) disable iff (reset) start |-> !lane_busy && !enqueue);
-    assert property (@(posedge clk) disable iff (reset) lane_busy |-> plane_valid);
+    assert property (@(posedge clk) disable iff (reset) start && !lookahead |-> !lane_busy && !enqueue);
+    assert property (@(posedge clk) disable iff (reset) lane_busy |-> active_valid);
+    assert property (@(posedge clk) disable iff (reset) start |-> !use_saved && !submit);
+    assert property (@(posedge clk) disable iff (reset)
+        start && (walk_valid && !bypass || lane_busy) |=>
+        use_saved && {saved_valid,saved_failed,saved_plane} ==
+                     $past({plane_valid,failed,x0,y0,q0,gradient_x,gradient_y}));
     assert property (@(posedge clk) disable iff (reset) state==FEED |-> load_ready);
     assert property (@(posedge clk) disable iff (reset) dequeue |-> weight_head==weight_data[reader]);
     assert property (@(posedge clk) disable iff (reset) bypass |-> !lane_busy);

@@ -49,6 +49,61 @@ void ExpectError(const std::string& text, ErrorCode code)
 	assert(Parse(text, &request).code == code);
 }
 
+void TestCaptureFrameProtocol()
+{
+	Request parsed;
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame"})", &parsed).ok());
+	assert(parsed.operation == Operation::capture_frame &&
+		parsed.capture_source == mister::FrameCaptureSource::auto_select);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"raw"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::raw);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"display"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::display);
+	assert(Parse(R"({"protocol":2,"operation":"capture_frame","source":"auto"})", &parsed).ok());
+	assert(parsed.capture_source == mister::FrameCaptureSource::auto_select);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","source":"menu"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","source":1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_frame","extra":true})", ErrorCode::invalid_request);
+
+	Status current;
+	mister::daemon::FrameCaptureReply reply;
+	reply.source = "raw";
+	reply.capture_format = "fvi1";
+	reply.width = 320;
+	reply.height = 200;
+	reply.stride = 960;
+	reply.byte_count = 192000;
+	reply.sequence = 42;
+	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+	assert(encoded.find(R"("frame_capture":{"source":"raw","capture_format":"fvi1","pixel_format":"rgb24","width":320,"height":200,"stride":960,"byte_count":192000,"sequence":42})") != std::string::npos);
+}
+
+void TestCaptureAudioProtocol()
+{
+	Request parsed;
+	assert(Parse(R"({"protocol":2,"operation":"capture_audio"})", &parsed).ok());
+	assert(parsed.operation == Operation::capture_audio && parsed.audio_after_seq == 0);
+	assert(Parse(R"({"protocol":2,"operation":"capture_audio","after_seq":17})", &parsed).ok());
+	assert(parsed.audio_after_seq == 17);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","after_seq":-1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","after_seq":"1"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"capture_audio","extra":true})", ErrorCode::invalid_request);
+
+	Status current;
+	mister::daemon::AudioCaptureReply reply;
+	reply.source = "silence";
+	reply.sample_rate = 48000;
+	reply.channels = 2;
+	reply.frames = 960;
+	reply.byte_count = 3840;
+	reply.sequence = 9;
+	reply.monotonic_ns = 123456789ull;
+	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
+}
+
 void TestNativeCaptureProtocol()
 {
 	const std::string id(64,'a'), package(64,'b'), ticket(64,'c');
@@ -474,6 +529,31 @@ void TestPc386CoreDataProtocol()
 	// A launch field only.
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game + ",\"floppies\":[" +
 		Floppy(1, 1474560, "") + "]}", &request).ok());
+
+	// load_library_core optional MIDI synth configuration.
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":true,\"soundfont_path\":\"/media/fat/fogcast/soundfonts/default.sf2\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled &&
+		request.midi.soundfont_path == "/media/fat/fogcast/soundfonts/default.sf2");
+	assert(Parse(load + game + ",\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(request.has_midi && !request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	assert(Parse(load + game + ",\"midi\":{\"soundfont_path\":\"\"}}", &request).ok());
+	assert(request.has_midi && request.midi.enabled && request.midi.soundfont_path.empty());
+	for (const std::string& bad : {
+		std::string("\"midi\":true"),
+		std::string("\"midi\":{\"enabled\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":1}"),
+		std::string("\"midi\":{\"soundfont_path\":\"relative.sf2\"}"),
+		std::string("\"midi\":{\"extra\":true}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"midi\":{\"enabled\":false}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"midi\":{\"enabled\":false}}", &request).ok());
 
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
@@ -901,6 +981,11 @@ void TestDreamcastWipProtocol()
 	assert(Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
 		{"/boot.bin", "/disc.gdi", "/flash.bin"}), &request).ok());
 	assert(request.dreamcast.flash_path == "/flash.bin");
+	assert(Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/boot.bin", "--no-disc", "/flash.bin"}), &request).ok());
+	assert(request.dreamcast.no_disc() && request.dreamcast.flash_path == "/flash.bin");
+	assert(!Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/boot.bin", "", "/flash.bin"}), &request).ok());
 	assert(!Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
 		{"boot.bin", "/disc.gdi", ""}), &request).ok());
 	assert(!Parse(launch.substr(0, launch.size()-1) + ",\"writable\":true}", &request).ok());
@@ -2035,6 +2120,8 @@ int main(int argc, char** argv)
 {
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
+ TestCaptureFrameProtocol();
+ TestCaptureAudioProtocol();
  TestCpuHdmiProtocolParsingAndEncoding();
  TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
@@ -2099,5 +2186,22 @@ int main(int argc, char** argv)
 	TestSyntaxAndShapeFailures();
 	TestErrorCodeNames();
 	TestStatusErrorIsIndependentOfResponseOk();
+	// menu_audio base64 decoding & bounds validation.
+	{
+		Request req;
+		// LE int16 pairs: (-32768, 32767) = 00 80 ff 7f -> "AID/fw=="
+		assert(Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":"AID/fw=="})", &req).ok());
+		assert(req.operation == Operation::menu_audio);
+		assert(req.menu_audio_pcm.size() == 2u);
+		assert(req.menu_audio_pcm[0] == -32768);
+		assert(req.menu_audio_pcm[1] == 32767);
+		// Invalid base64, extra field, wrong alignment (2 bytes), empty, oversized (>8192 bytes).
+		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":"not!b64"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":"AID/fw==","extra":1})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":"AAA="})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":""})", &req).ok());
+		const std::string too_big((8196u / 3u) * 4u, 'A');
+		assert(!Parse(std::string(R"({"protocol":2,"operation":"menu_audio","pcm_b64":")") + too_big + R"("})", &req).ok());
+	}
 	std::cout << "protocol_test: all groups passed\n";
 }

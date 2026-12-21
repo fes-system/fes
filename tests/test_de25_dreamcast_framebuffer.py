@@ -21,7 +21,7 @@ class DiagnosticChecks(unittest.TestCase):
                                     reader=root / 'reader', package='a' * 64)
         self.args.reader.write_bytes(b'reader')
         self.image = b'P6\n1280 720\n255\n' + bytes([1, 2, 3]) * (1280 * 720)
-        self.caption = "Welcome to FES"
+        self.caption = "FES SETUP 1 CONTROLS 2 NETWORK"
         self.package = 'a' * 64
         self.build = [1, 2, 3, 4]
         self.selectors = []
@@ -105,26 +105,40 @@ class DiagnosticChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'size'):
             self.check('guest')
 
-    def test_retro_welcome_needs_multiple_distinguishing_lines(self):
-        text = 'Some computers have their built-in software\nNext: your controller, then where your games are.'
-        self.assertIsNone(fb.menu_screen(text))
-        self.assertEqual(fb.menu_screen(text + '\nA continue'), 'welcome')
+    def test_setup_needs_the_header_and_two_step_tabs(self):
+        header = 'FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE 4 START 5 READY'
+        self.assertEqual(fb.menu_screen(header + '\nPICK UP A CONTROLLER'), 'setup')
+        self.assertEqual(fb.menu_screen('SETUP\n1 CONTROLS\n2 NETWORK'), 'setup')
+        self.assertIsNone(fb.menu_screen('SETUP\n1 CONTROLS'))
+        self.assertIsNone(fb.menu_screen('1 CONTROLS 2 NETWORK'))
         self.assertEqual(fb.menu_screen('FES | Library\nHome'), 'home')
         self.assertIsNone(fb.menu_screen('Continue\nSettings\nHome'))
         with self.assertRaises(ValueError):
-            fb.menu_screen('Welcome to FES\nscript exceeded deadline')
+            fb.menu_screen(header + '\nscript exceeded deadline')
 
-    def test_first_run_welcome_normal_menu_and_room_failed(self):
-        welcome = 'Step 1 of 4\nSome computers have their built-in software'
-        self.assertEqual(fb.menu_screen('Welcome to FES'), 'welcome')
-        self.assertEqual(fb.menu_screen(welcome), 'welcome')
-        self.assertEqual(fb.menu_label(welcome), 'welcome')
-        self.assertIsNone(fb.menu_screen('Step 1 of 4'))
-        self.assertIsNone(fb.menu_screen('Some computers have their built-in software'))
+    def test_first_run_setup_normal_menu_and_room_failed(self):
+        setup = 'FES SETUP 1 CONTROLS 2 NETWORK 3 UPDATE'
+        self.assertEqual(fb.menu_screen(setup), 'setup')
+        self.assertEqual(fb.menu_label(setup), 'setup')
         self.assertEqual(fb.menu_screen('Home\n\n= FES'), 'home')
         self.assertEqual(fb.menu_screen('FES | Library\nB home GUIDE settings'), 'home')
-        self.assertEqual(fb.menu_label('Room failed: Welcome'), 'room_failed')
+        self.assertEqual(fb.menu_label('Room failed: Controllers'), 'room_failed')
         self.assertEqual(fb.menu_label('Home\n= FES\nRoom\nfailed: Home'), 'room_failed')
         with self.assertRaisesRegex(ValueError, 'room error'):
-            fb.menu_screen('Room failed: Welcome\nWelcome to FES')
+            fb.menu_screen('Room failed: Controllers\n' + setup)
         self.assertEqual(fb.menu_label(''), 'absent')
+
+    def test_unready_allocation_is_not_retried(self):
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd[0])
+            if cmd[0] == fb.KSSH:
+                err = b'DE25 MENU cannot share an unready allocation\n'
+                return subprocess.CompletedProcess(cmd, 1, b'', err)
+            raise AssertionError(cmd)
+
+        with patch.object(fb.subprocess, 'run', side_effect=fake), \
+                self.assertRaisesRegex(ValueError, 'unready allocation'):
+            fb.capture_menu(self.serial, b'reader', self.args.out)
+        self.assertEqual(calls, [fb.KSSH])

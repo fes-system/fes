@@ -24,7 +24,7 @@ const fixtureRev = "0123456789abcdef0123456789abcdef01234567"
 func writeOSImageFixture(t *testing.T, dir, osName, name string) corecatalog.OSImageDescriptor {
 	t.Helper()
 	payload := []byte("payload for " + name + " " + strings.Repeat("x", 4096))
-	if osName == corecatalog.OSTamaGo {
+	if osName == corecatalog.OSFesOS {
 		payload = testFIT(4096 + len(name))
 	}
 	sum := sha256.Sum256(payload)
@@ -51,8 +51,8 @@ func writeOSImageFixture(t *testing.T, dir, osName, name string) corecatalog.OSI
 		d.Linux = &corecatalog.LinuxImage{ReleaseManifest: manifest, SoftwareBase: corecatalog.SoftwareBase{
 			Board: "de10-nano", Architecture: "armv7", BaseContract: "de10-base-1", Interfaces: map[string]string{"kit-host": "1.0"},
 		}}
-	case corecatalog.OSTamaGo:
-		d.Board, d.OS, d.Platform = "de25-nano", corecatalog.OSTamaGo, "de25-nano.tamago"
+	case corecatalog.OSFesOS:
+		d.Board, d.OS, d.Platform = "de25-nano", corecatalog.OSFesOS, "de25-nano.fesos"
 		d.Payload.Kind = corecatalog.PayloadDualBootFIT
 		d.Requires = corecatalog.OSImageRequires{DualBootABI: corecatalog.DualBootABIV1}
 	default:
@@ -89,7 +89,7 @@ func publishOSImages(t *testing.T, dir, osImages string) (PublishResult, ed25519
 func TestPublishOSImagesThroughDescriptors(t *testing.T) {
 	dir := t.TempDir()
 	linux := writeOSImageFixture(t, dir, corecatalog.OSLinux, "de10")
-	tamago := writeOSImageFixture(t, dir, corecatalog.OSTamaGo, "de25")
+	tamago := writeOSImageFixture(t, dir, corecatalog.OSFesOS, "de25")
 	res, pub, err := publishOSImages(t, dir, `[[os_images]]
 descriptor = "de10.descriptor.json"
 payload = "de10.payload"
@@ -152,7 +152,7 @@ payload = "de25.payload"
 
 func TestPublishOSImageRefusesMismatchedPayload(t *testing.T) {
 	dir := t.TempDir()
-	writeOSImageFixture(t, dir, corecatalog.OSTamaGo, "de25")
+	writeOSImageFixture(t, dir, corecatalog.OSFesOS, "de25")
 	if err := os.WriteFile(filepath.Join(dir, "other.payload"), []byte("not the image"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -242,17 +242,17 @@ func TestTamaGoImageDescriptorChecksFIT(t *testing.T) {
 	if err := os.WriteFile(path, fit, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d, err := TamaGoImageDescriptor(path, "2026.12.15-bc9054e", fixtureRev)
+	d, err := FesOSImageDescriptor(path, "2026.12.15-bc9054e", fixtureRev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Platform != "de25-nano.tamago" || d.Payload.Size != 4096 || d.Requires.DualBootABI != corecatalog.DualBootABIV1 {
+	if d.Platform != "de25-nano.fesos" || d.Payload.Size != 4096 || d.Requires.DualBootABI != corecatalog.DualBootABIV1 {
 		t.Fatalf("descriptor = %+v", d)
 	}
-	if _, err := TamaGoImageDescriptor(path, "", fixtureRev); err == nil {
+	if _, err := FesOSImageDescriptor(path, "", fixtureRev); err == nil {
 		t.Fatal("missing version accepted")
 	}
-	if _, err := TamaGoImageDescriptor(path, "v", "abc"); err == nil {
+	if _, err := FesOSImageDescriptor(path, "v", "abc"); err == nil {
 		t.Fatal("short revision accepted")
 	}
 	// The kit's upload check refuses each of these, so the publisher does too.
@@ -268,7 +268,7 @@ func TestTamaGoImageDescriptorChecksFIT(t *testing.T) {
 		if err := os.WriteFile(path, bad, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := TamaGoImageDescriptor(path, "v", fixtureRev); err == nil {
+		if _, err := FesOSImageDescriptor(path, "v", fixtureRev); err == nil {
 			t.Fatalf("%s: malformed FIT accepted", name)
 		}
 	}

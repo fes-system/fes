@@ -173,102 +173,6 @@ int main(int argc, char** argv) {
 }
 """
 
-PRESENTER_TB_CPP = r"""
-#include "Vpc386_presenter.h"
-#include "verilated.h"
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-
-static void require(bool cond, const char* msg) {
-    if (!cond) {
-        std::fprintf(stderr, "FAIL presenter_tb: %s\n", msg);
-        std::exit(1);
-    }
-}
-
-int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
-    Vpc386_presenter dut;
-    dut.clk = 0; dut.reset = 1;
-    dut.pixel_clk = 0; dut.pixel_reset = 1; dut.timing_reset = 1;
-    dut.frame_buffer = 0; dut.frame_width = 320; dut.frame_height = 200; dut.frame_sequence = 1;
-    dut.ddr_waitrequest = 0; dut.ddr_readdata = 0x0010203000405060ull; dut.ddr_readdatavalid = 0;
-    dut.suppress_ddr = 0;
-
-    int pending_beats = 0;
-    auto tick = [&](int pclk_div) {
-        dut.clk = 1;
-        if (pclk_div == 0) dut.pixel_clk = 1;
-        dut.eval();
-        if (dut.ddr_read && !dut.ddr_waitrequest) {
-            pending_beats += dut.ddr_burstcount;
-        }
-        if (pending_beats > 0) {
-            dut.ddr_readdatavalid = 1;
-            --pending_beats;
-        } else {
-            dut.ddr_readdatavalid = 0;
-        }
-        dut.clk = 0;
-        if (pclk_div == 0) dut.pixel_clk = 0;
-        dut.eval();
-    };
-
-    for (int i = 0; i < 16; ++i) tick(i & 1);
-    dut.reset = 0; dut.pixel_reset = 0; dut.timing_reset = 0;
-
-    // Frame 1: suppress_ddr = 0 -> presenter must issue DDR reads.
-    uint64_t reads_active = 0;
-    for (int i = 0; i < 2 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_active;
-        tick(i & 1);
-    }
-    require(reads_active > 0, "presenter failed to read DDR when suppress_ddr=0");
-
-    // Suppress DDR before frame_setup -> settle current frame, then verify
-    // an entire 720p60 frame performs 0 DDR reads while HDMI sync continues.
-    dut.suppress_ddr = 1;
-    // Also check 300 lines with valid capture; after frame_setup, reads stop.
-    for (int i = 0; i < 2 * 1650 * 750; ++i) tick(i & 1);
-    require(pending_beats == 0, "presenter left pending DDR beats before suppressed frame");
-
-    uint64_t reads_suppressed = 0, vs_edges = 0, de_edges = 0;
-    bool prev_vs = false, prev_de = false;
-    for (int i = 0; i < 2 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_suppressed;
-        if ((i & 1) == 0) {
-            bool vs = (dut.video >> 26) & 1u;
-            bool de = (dut.video >> 24) & 1u;
-            if (vs && !prev_vs) ++vs_edges;
-            if (de && !prev_de) ++de_edges;
-            prev_vs = vs; prev_de = de;
-        }
-        tick(i & 1);
-    }
-    if (reads_suppressed != 0) {
-        std::fprintf(stderr, "reads_suppressed=%llu\n", (unsigned long long)reads_suppressed);
-        return 1;
-    }
-    require(vs_edges >= 1 && de_edges >= 700, "HDMI timing dropped while suppress_ddr=1");
-
-    // Re-enable -> presenter resumes DDR reads (need 2 frames for frame_setup).
-    dut.suppress_ddr = 0;
-    dut.frame_sequence = 2;
-    uint64_t reads_resumed = 0;
-    for (int i = 0; i < 4 * 1650 * 750; ++i) {
-        if (dut.ddr_read) ++reads_resumed;
-        tick(i & 1);
-    }
-    require(reads_resumed > 0, "presenter failed to resume DDR reads after suppress_ddr=0");
-    std::printf("PASS presenter suppress_ddr (active=%llu, suppressed=%llu, resumed=%llu)\n",
-                (unsigned long long)reads_active, (unsigned long long)reads_suppressed,
-                (unsigned long long)reads_resumed);
-    return 0;
-}
-"""
-
-
 # A 1-beat BEACON write held by cap_waitrequest across the source start-of-frame must not stop
 # that frame from being captured (review k72-r1 P2): every SOF where the writer is idle and no
 # frame is open begins capture, and the frame commits with a consecutive token.
@@ -413,26 +317,6 @@ class De25Pc386LowLatencyTests(unittest.TestCase):
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS scanout SOF during BEACON', res.stdout)
-
-    def test_presenter_suppress_ddr_stops_reads_and_keeps_sync(self):
-        derive = load(PC386 / 'derive.py', 'test_low_latency_derive_presenter')
-        with tempfile.TemporaryDirectory(prefix='de25-ll-presenter-') as tmp:
-            work = Path(tmp)
-            derived = work / 'pc386_presenter.sv'
-            derived.write_bytes(derive.retarget_presenter_loaded(
-                (ROOT / 'cores/fes-pc386/rtl/pc386_presenter.sv').read_bytes())[0])
-            cpp = work / 'presenter_tb.cpp'
-            cpp.write_text(PRESENTER_TB_CPP)
-            mdir = work / 'obj'
-            subprocess.run([
-                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
-                '-Wno-UNUSEDSIGNAL', '--top-module', 'pc386_presenter',
-                '--Mdir', str(mdir),
-                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
-                str(derived), str(cpp),
-            ], check=True)
-            res = subprocess.run([str(mdir / 'Vpc386_presenter')], check=True, capture_output=True, text=True)
-            self.assertIn('PASS presenter suppress_ddr', res.stdout)
 
     def test_vga_text_font_shadow_and_burst_fetch(self):
         derive = load(PC386 / 'derive.py', 'test_low_latency_derive_vga_burst')
@@ -770,7 +654,7 @@ module pc386_system(
     input wire clk, pixel_clk, pixel_locked, input wire [31:0] gpo,
     input wire [127:0] build_id, output wire [31:0] gpi,
     output reg exec_reset = 0, input wire ddr_hold, p0_reset, p1_reset, p2_reset,
-    output wire [27:0] video, output wire signed [15:0] sample,
+    output wire [27:0] video, output wire signed [15:0] sample, sample_left, sample_right,
     output wire [31:0] status, output wire debug_valid, output wire [7:0] debug_byte,
     output reg display_request = 0, output reg [6:0] display_opcode = 0,
     output reg [7:0] display_index = 0, output reg [15:0] display_argument = 0,
@@ -787,7 +671,7 @@ module pc386_system(
     output wire [63:0] p2_writedata, output wire [7:0] p2_byteenable,
     input wire p2_waitrequest, input wire [63:0] p2_readdata, input wire p2_readdatavalid
 );
-    assign gpi = 0; assign video = 0; assign sample = 0; assign status = 0;
+    assign gpi = 0; assign video = 0; assign sample = 16'sh0000; assign sample_left = 16'sh1234; assign sample_right = -16'sh5678; assign status = 0;
     assign debug_valid = 0; assign debug_byte = 0;
     assign p0_address = 0; assign p0_burstcount = 0; assign p0_read = 0; assign p0_write = 0;
     assign p0_writedata = 0; assign p0_byteenable = 0;
@@ -1003,6 +887,8 @@ int main(int argc, char** argv) {
         }
     }
     require(saw_line16, "hdmi_line16_toggle did not reset beacon_v=0");
+    require(static_cast<uint16_t>(dut.audio_left) == 0x1234u, "audio_left did not pass through sample_left");
+    require(static_cast<uint16_t>(dut.audio_right) == 0xa988u, "audio_right did not pass through sample_right");
 
     std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
     return 0;
@@ -1043,6 +929,23 @@ static void require(bool cond, const char* msg) {
         std::fprintf(stderr, "FAIL compact_index8_tb: %s\n", msg);
         std::exit(1);
     }
+}
+
+static uint32_t fvi1_expanded_crc(const std::vector<uint64_t>& words, uint32_t width, uint32_t height) {
+    uint32_t crc = 0xffffffffu;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            uint64_t fvi_word = words[y * 100u + (x >> 3)];
+            uint8_t idx = uint8_t((fvi_word >> (8u * (x & 7u))) & 0xffu);
+            uint64_t pal_word = words[0x3ff00u + (idx >> 1)];
+            uint32_t px = uint32_t((pal_word >> (32u * (idx & 1u))) & 0xffffffffu);
+            for (int b = 0; b < 4; ++b) {
+                crc ^= (px >> (8 * b)) & 0xffu;
+                for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+            }
+        }
+    }
+    return ~crc;
 }
 
 struct CapturedFrame {
@@ -1216,7 +1119,8 @@ int main(int argc, char** argv) {
     }
     require(nonzero_px > 0, "all captured pixels were zero");
 
-    // 3. Inject scanline-0 dac_write -> in-flight FVI1 aborts cleanly (frame_valid=0), and next commit is FVC1!
+    // 3. Inject scanline-0 dac_write -> in-flight FVI1 MUST commit cleanly with frozen SOF palette
+    //    and bit-exact CRC32, and the next frame commits as FVC1 (63-frame cooldown).
     inject_midframe_dac_write = true;
     prev_commits = committed_frames;
     while (committed_frames == prev_commits && cyc < 900000) {
@@ -1234,20 +1138,34 @@ int main(int argc, char** argv) {
     dut.dac_write = 0;
     inject_midframe_dac_write = false;
     require(midframe_dac_pulsed, "line-0 dac_write was not injected");
+    require(committed_frames == prev_commits + 1, "in-flight FVI1 frame did not commit after line-0 dac_write");
+    SlotMem inflight_dac = slots[last_committed_slot];
+    require(inflight_dac.format_magic == kMagicFvi1, "in-flight frame aborted instead of staying FVI1 on dac_write");
+    require(inflight_dac.sig_magic == kMagicFvi1, "in-flight frame SIGNATURE magic != FVI1 on dac_write");
+    require(inflight_dac.sig_crc == fvc1.sig_crc, "in-flight FVI1 CRC32 drifted from frozen SOF palette");
+    require(inflight_dac.sig_crc == fvi1_expanded_crc(inflight_dac.words, width, height),
+            "in-flight FVI1 DDR pixels/palette CRC32 mismatch");
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 1100000) tick(cyc++);
     require(committed_frames == prev_commits + 1, "fallback FVC1 frame did not commit");
     SlotMem fallback = slots[last_committed_slot];
-    require(fallback.format_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 FORMAT");
-    require(fallback.sig_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 SIGNATURE");
+    require(fallback.format_magic == kMagicFvc1, "frame after line-0 dac_write did not fall back to FVC1 FORMAT");
+    require(fallback.sig_magic == kMagicFvc1, "frame after line-0 dac_write did not fall back to FVC1 SIGNATURE");
+    require(fallback.sig_crc != inflight_dac.sig_crc, "post-dac FVC1 did not reflect updated DAC entry");
 
-    // 4. After the 63-frame midframe_fallback cooldown expires, clean frames return to FVI1;
-    //    setting compact_index8=0 reverts to FVC1.
-    for (int f = 0; f < 64; ++f) {
+    // 4. After the 63-frame midframe_fallback cooldown expires, clean frames return to FVI1
+    //    with the synced updated palette and bit-exact CRC32; setting compact_index8=0 reverts to FVC1.
+    for (int f = 0; f < 66; ++f) {
         prev_commits = committed_frames;
         while (committed_frames == prev_commits && cyc < 3000000) tick(cyc++);
         require(committed_frames == prev_commits + 1, "cooldown frame did not commit");
         if (slots[last_committed_slot].format_magic == kMagicFvi1) break;
     }
-    require(slots[last_committed_slot].format_magic == kMagicFvi1, "clean frame did not recover FVI1");
+    SlotMem recovered = slots[last_committed_slot];
+    require(recovered.format_magic == kMagicFvi1, "clean frame did not recover FVI1");
+    require(recovered.sig_crc == fallback.sig_crc, "recovered FVI1 did not sync updated palette");
+    require(recovered.sig_crc == fvi1_expanded_crc(recovered.words, width, height),
+            "recovered FVI1 DDR pixels/palette CRC32 mismatch");
 
     dut.compact_index8 = 0;
     // Allow at most one in-flight frame already opened with compact_index8=1 to settle.
@@ -1261,10 +1179,11 @@ int main(int argc, char** argv) {
     // 5. Re-enable compact_index8=1, blank at COMMIT so next frame opens with sof_black=1,
     //    then unblank mid-frame (b_black=0 != sof_black): in-flight FVI1 aborts and next commit is non-black FVC1.
     dut.compact_index8 = 1;
-    for (int f = 0; f < 2; ++f) {
+    for (int f = 0; f < 3; ++f) {
         prev_commits = committed_frames;
         while (committed_frames == prev_commits && cyc < 3400000) tick(cyc++);
         require(committed_frames == prev_commits + 1, "re-enable FVI1 frame did not commit");
+        if (slots[last_committed_slot].format_magic == kMagicFvi1) break;
     }
     require(slots[last_committed_slot].format_magic == kMagicFvi1, "re-enabled frame did not return to FVI1");
 
@@ -1283,10 +1202,17 @@ int main(int argc, char** argv) {
     while (committed_frames == prev_commits && cyc < 4100000) tick(cyc++);
     inject_midframe_unblank = false;
     require(midframe_unblank_done, "mid-frame unblank was not injected");
+    require(committed_frames == prev_commits + 1, "in-flight blank FVI1 frame did not commit");
+    SlotMem inflight_blank = slots[last_committed_slot];
+    require(inflight_blank.format_magic == kMagicFvi1, "mid-frame unblank aborted in-flight blank FVI1");
+    require(inflight_blank.sig_crc == fvi1_expanded_crc(inflight_blank.words, width, height),
+            "in-flight blank FVI1 CRC32 mismatch");
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 4300000) tick(cyc++);
     require(committed_frames == prev_commits + 1, "unblank fallback FVC1 frame did not commit");
     SlotMem unblank_fb = slots[last_committed_slot];
-    require(unblank_fb.format_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 FORMAT");
-    require(unblank_fb.sig_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 SIGNATURE");
+    require(unblank_fb.format_magic == kMagicFvc1, "frame after mid-frame unblank did not fall back to FVC1 FORMAT");
+    require(unblank_fb.sig_magic == kMagicFvc1, "frame after mid-frame unblank did not fall back to FVC1 SIGNATURE");
     uint32_t unblank_nz = 0;
     for (uint32_t y = 0; y < height; ++y) {
         for (uint32_t x = 0; x < width; ++x) {
@@ -1596,14 +1522,14 @@ int main(int argc, char** argv) {
             self.assertIn('PASS fes_menu_video crop_960=1 active-box', res.stdout)
 
     def test_de25_machine_pure_black_720p60_and_present_buffer_rotation(self):
-        """When drop_presenter=True (DE25 486SX), pc386_machine removes pc386_presenter, embeds PRESENTER_AFTER pure-black CEA-861 720p60 timing, and rotates 3-slot present_buffer behind frame_buffer."""
+        """retarget_machine removes pc386_presenter, embeds PRESENTER_AFTER pure-black CEA-861 720p60 timing, and rotates 3-slot present_buffer behind frame_buffer."""
         derive = load(PC386 / 'derive.py', 'pc386_derive')
         machine_sv, _ = derive.retarget_machine(
-            (ROOT / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes(), drop_presenter=True)
+            (ROOT / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes())
         self.assertNotIn(b'pc386_presenter ', machine_sv)
         self.assertIn(derive.PRESENTER_AFTER, machine_sv)
         system_sv, _ = derive.retarget_system(
-            (ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes(), drop_presenter=True)
+            (ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes())
         self.assertNotIn(b'pc386_presenter ', system_sv)
         self.assertNotIn(b'pc386_snapshot #', system_sv)
 
@@ -2042,7 +1968,8 @@ int main(int argc, char** argv) {
     const uint32_t kMagicFvc1 = 0x31435646u;
     const uint32_t kMagicFvi1 = 0x31495646u;
     std::array<uint32_t, 3> slot_fmt_magic = {0, 0, 0};
-    struct CommitRec { uint32_t token; uint32_t magic; };
+    std::array<uint64_t, 3> slot_stamp = {0, 0, 0};
+    struct CommitRec { uint32_t token; uint32_t magic; uint64_t stamp; };
     std::vector<CommitRec> commits;
 
     uint32_t burst_left = 0, burst_addr = 0;
@@ -2087,9 +2014,11 @@ int main(int argc, char** argv) {
                 }
                 if (word == 0x3fffdu) {
                     slot_fmt_magic[slot] = uint32_t(dut.cap_writedata >> 32);
+                } else if (word == 0x3fff9u) {
+                    slot_stamp[slot] = dut.cap_writedata;
                 } else if (word == 0x3fff8u && (dut.cap_writedata & 0xffffffffu) != 0u) {
                     uint32_t tok = uint32_t(dut.cap_writedata & 0xffffffffu);
-                    commits.push_back({tok, slot_fmt_magic[slot]});
+                    commits.push_back({tok, slot_fmt_magic[slot], slot_stamp[slot]});
                     if (blank_next) {
                         dut.video_enable = 0;
                         blank_next = false;
@@ -2118,34 +2047,45 @@ int main(int argc, char** argv) {
     dut.reset = 0;
 
     // Warmup + 2 clean FVI1 commits.
-    while (commits.size() < 3 && cyc < 500000) tick(cyc++);
-    require(commits.size() == 3, "missing warmup FVI1 commits");
-    require(commits[1].token == commits[0].token + 1 && commits[2].token == commits[1].token + 1,
+    while (commits.size() < 4 && cyc < 500000) tick(cyc++);
+    require(commits.size() == 4, "missing warmup FVI1 commits");
+    require(commits[2].token == commits[1].token + 1 && commits[3].token == commits[2].token + 1,
             "initial FVI1 tokens not contiguous");
-    require(commits[2].magic == kMagicFvi1, "expected FVI1 before fallback test");
+    require(commits[3].magic == kMagicFvi1, "expected FVI1 before fallback test");
+    const uint64_t frame_period = commits[3].stamp - commits[2].stamp;
+    require(frame_period > 0, "invalid frame period");
 
-    // 1. Mid-frame dac_write aborts in-flight FVI1; next FVC1 must reclaim its token (advance == 1)!
+    // 1. Mid-frame dac_write keeps in-flight FVI1 intact (no dropped frame, exact period),
+    //    and the next frame commits as FVC1 with token+1 and exact period.
     arm_dac_abort = true;
     size_t n_before = commits.size();
     while (commits.size() == n_before && cyc < 800000) tick(cyc++);
     arm_dac_abort = false;
-    require(dac_pulsed && commits.size() == n_before + 1, "dac_write fallback frame did not commit");
+    require(dac_pulsed && commits.size() == n_before + 1, "in-flight FVI1 frame did not commit on dac_write");
+    require(commits.back().magic == kMagicFvi1, "in-flight frame must stay FVI1 on dac_write");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "dac_write dropped a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "dac_write dropped a frame period");
+    n_before = commits.size();
+    while (commits.size() == n_before && cyc < 1000000) tick(cyc++);
+    require(commits.size() == n_before + 1, "dac_write fallback FVC1 frame did not commit");
     require(commits.back().magic == kMagicFvc1, "post-dac frame must be FVC1");
-    require(commits.back().token == commits[n_before - 1].token + 1u,
-            "INDEX8 dac_write fallback burned a token (gap != 1)");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "post-dac FVC1 burned a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "post-dac FVC1 dropped a frame period");
 
-    // 2. Run through 63-frame cooldown back to FVI1; every single commit must be strictly +1.
+    // 2. Run through 63-frame cooldown back to FVI1; every single commit must be strictly +1 and exact period.
     for (int f = 0; f < 66; ++f) {
         n_before = commits.size();
         uint64_t f_limit = cyc + 200000u;
         while (commits.size() == n_before && cyc < f_limit) tick(cyc++);
         require(commits.size() == n_before + 1, "cooldown frame missing");
         require(commits.back().token == commits[n_before - 1].token + 1u, "gap during cooldown");
+        require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "period gap during cooldown");
         if (commits.back().magic == kMagicFvi1) break;
     }
     require(commits.back().magic == kMagicFvi1, "did not recover FVI1 after cooldown");
 
-    // 3. Inject mid-frame unblank (b_black != sof_black); next FVC1 must STILL advance by 1!
+    // 3. Inject mid-frame unblank (b_black != sof_black); in-flight blank FVI1 commits cleanly,
+    //    then next FVC1 commits with token+1 and exact frame period (zero dropped frames).
     blank_next = true;
     n_before = commits.size();
     uint64_t c3_limit = cyc + 400000u;
@@ -2158,10 +2098,17 @@ int main(int argc, char** argv) {
     c3_limit = cyc + 600000u;
     while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
     arm_unblank_abort = false;
-    require(unblank_pulsed && commits.size() == n_before + 1, "unblank fallback did not commit");
+    require(unblank_pulsed && commits.size() == n_before + 1, "in-flight blank FVI1 did not commit on unblank");
+    require(commits.back().magic == kMagicFvi1, "in-flight frame must stay FVI1 on unblank");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "unblank dropped a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "unblank dropped a frame period");
+    n_before = commits.size();
+    c3_limit = cyc + 600000u;
+    while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
+    require(commits.size() == n_before + 1, "unblank fallback FVC1 did not commit");
     require(commits.back().magic == kMagicFvc1, "post-unblank frame must be FVC1");
-    require(commits.back().token == commits[n_before - 1].token + 1u,
-            "INDEX8 unblank fallback burned a token (gap != 1)");
+    require(commits.back().token == commits[n_before - 1].token + 1u, "post-unblank FVC1 burned a token");
+    require(commits.back().stamp - commits[n_before - 1].stamp == frame_period, "post-unblank FVC1 dropped a frame period");
 
     // 4. Genuine beat_dropped stall must NOT reclaim its token (real loss still leaves token gap >= 2).
     arm_drop = true;

@@ -10,16 +10,11 @@ type Game struct {
 	ID                 string `json:"id"`
 	Title              string `json:"title"`
 	System             string `json:"system"`
-	CoreID             string `json:"core_id,omitempty"`
-	PackageID          string `json:"package_id,omitempty"`
-	PackageUnavailable bool   `json:"package_unavailable,omitempty"`
-	MediaID            string `json:"media_id,omitempty"`
-	MediaRole          string `json:"media_role,omitempty"`
-	// MediaName and MoreMedia name disk 1 and list disks 2 to N of a disk
-	// set. A host that predates disk sets sends neither.
-	MediaName    string     `json:"media_name,omitempty"`
-	MoreMedia    []SetMedia `json:"more_media,omitempty"`
-	Cover        string     `json:"cover,omitempty"`
+	CoreID             string      `json:"core_id,omitempty"`
+	PackageID          string      `json:"package_id,omitempty"`
+	PackageUnavailable bool        `json:"package_unavailable,omitempty"`
+	Media              []SlotMedia `json:"media,omitempty"`
+	Cover              string      `json:"cover,omitempty"`
 	Genre        string     `json:"genre,omitempty"`
 	Year         string     `json:"year,omitempty"`
 	Region       string     `json:"region,omitempty"`
@@ -183,26 +178,73 @@ func (g Game) LaunchEligible() bool {
 	return g.LaunchBlock() == ""
 }
 
-// KitHostCartridgeEligible admits a present SMS cartridge for kit-host entry preparation.
-// Host-eligible rows keep their ordinary session route.
+// KitHostCartridgeEligible admits a present scanned cartridge for kit-host
+// entry preparation; the launcher still needs an installed core for its
+// system. Host-eligible rows keep their ordinary session route.
 func (g Game) KitHostCartridgeEligible() bool {
 	return !g.LaunchEligible() && g.LaunchBlock() == LaunchBrowseOnly &&
-		g.RootOnline && g.State == "available" && strings.EqualFold(strings.TrimSpace(g.System), "sms")
+		g.RootOnline && g.State == "available" && strings.TrimSpace(g.System) != ""
+}
+
+// Slot returns the game's media bound to unit, if any.
+func (g Game) Slot(unit uint8) (SlotMedia, bool) {
+	for _, m := range g.Media {
+		if m.Unit == unit {
+			return m, true
+		}
+	}
+	return SlotMedia{}, false
+}
+
+// PrimaryMedia returns the game's lowest-unit media slot, if any.
+func (g Game) PrimaryMedia() (SlotMedia, bool) {
+	if len(g.Media) == 0 {
+		return SlotMedia{}, false
+	}
+	return g.Media[0], true
 }
 
 // CoreEntry is the stable library mapping for one FPGA-core game.
 type CoreEntry struct {
-	MediaID          string `json:"media_id,omitempty"`
-	MediaRole        string `json:"media_role,omitempty"`
-	MediaName        string `json:"media_name,omitempty"`
-	FirmwareRequired bool   `json:"firmware_required,omitempty"`
-	// MoreMedia is disks 2 to N of a disk set, in MediaID's role. A host that
-	// predates disk sets sends none.
-	MoreMedia []SetMedia `json:"more_media,omitempty"`
-	GameID    string     `json:"game_id"`
-	Title     string     `json:"title"`
-	CoreID    string     `json:"core_id"`
-	PackageID string     `json:"package_id"`
+	Media            []SlotMedia `json:"media,omitempty"`
+	FirmwareRequired bool        `json:"firmware_required,omitempty"`
+	GameID           string      `json:"game_id"`
+	Title            string      `json:"title"`
+	CoreID           string      `json:"core_id"`
+	PackageID        string      `json:"package_id"`
+}
+
+// SlotMedia binds one media unit of a library entry to its role, primary media
+// digest, optional basename, and optional disk set.
+type SlotMedia struct {
+	Unit    uint8      `json:"unit"`
+	Role    string     `json:"role"`
+	MediaID string     `json:"media_id"`
+	Name    string     `json:"name,omitempty"`
+	More    []SetMedia `json:"more,omitempty"`
+}
+
+// Slot returns the entry's media bound to unit, if any.
+func (e CoreEntry) Slot(unit uint8) (SlotMedia, bool) {
+	for _, m := range e.Media {
+		if m.Unit == unit {
+			return m, true
+		}
+	}
+	return SlotMedia{}, false
+}
+
+// PrimaryMedia returns the entry's lowest-unit media slot, if any.
+func (e CoreEntry) PrimaryMedia() (SlotMedia, bool) {
+	if len(e.Media) == 0 {
+		return SlotMedia{}, false
+	}
+	return e.Media[0], true
+}
+
+// HasMedia reports whether at least one media slot is populated.
+func (e CoreEntry) HasMedia() bool {
+	return len(e.Media) > 0
 }
 
 // SetMedia is one further disk of a title's set and the basename it was

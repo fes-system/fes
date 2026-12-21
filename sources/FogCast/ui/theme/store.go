@@ -6,7 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -107,8 +110,25 @@ func ListInstalled(dir string) ([]InstalledTheme, error) {
 	if strings.TrimSpace(dir) == "" {
 		return []InstalledTheme{}, nil
 	}
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	return listInstalledFromFS(os.DirFS(dir), func(name string) string {
+		return filepath.Join(dir, name)
+	})
+}
+
+// ListInstalledFS returns valid installed theme packs in fsys sorted by ID.
+// A nil or missing filesystem yields an empty slice and nil error.
+func ListInstalledFS(fsys fs.FS) ([]InstalledTheme, error) {
+	if fsys == nil {
+		return []InstalledTheme{}, nil
+	}
+	return listInstalledFromFS(fsys, func(name string) string {
+		return path.Clean(name)
+	})
+}
+
+func listInstalledFromFS(fsys fs.FS, pathFor func(name string) string) ([]InstalledTheme, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if errors.Is(err, fs.ErrNotExist) {
 		return []InstalledTheme{}, nil
 	}
 	if err != nil {
@@ -120,17 +140,21 @@ func ListInstalled(dir string) ([]InstalledTheme, error) {
 		if entry.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".tmp") {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(name))
+		ext := strings.ToLower(path.Ext(name))
 		if ext != ".toml" && ext != ".json" {
 			continue
 		}
-		id := strings.TrimSuffix(name, filepath.Ext(name))
+		id := strings.TrimSuffix(name, path.Ext(name))
 		if !themeIDRE.MatchString(id) {
 			continue
 		}
-		fullPath := filepath.Join(dir, name)
-		data, err := os.ReadFile(fullPath)
-		if err != nil || len(data) < 1 || len(data) > maxThemeBytes {
+		f, err := fsys.Open(name)
+		if err != nil {
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxThemeBytes+1))
+		_ = f.Close()
+		if readErr != nil || len(data) < 1 || len(data) > maxThemeBytes {
 			continue
 		}
 		parsed, err := Decode(bytes.NewReader(data), ext)
@@ -144,7 +168,7 @@ func ListInstalled(dir string) ([]InstalledTheme, error) {
 		items = append(items, InstalledTheme{
 			ID:     id,
 			Name:   parsed.Name,
-			Path:   fullPath,
+			Path:   pathFor(name),
 			SHA256: hex.EncodeToString(sum[:]),
 			Theme:  parsed.Complete(),
 		})

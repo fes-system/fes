@@ -17,11 +17,10 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 BOARD = "sources/misteross/boards/de25nano/"
-LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", "integrate.tcl", "clocks.sdc", "fes_de25_scanout.v",
-         "fes_de25_scanout_hw.tcl", "fes_de25_scanout_board.v",
-         "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
-         "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
 MINIMAL_LOCAL = ("fes_de25_min_scanout.v", "fes_de25_min_scanout_hw.tcl", "integrate_min.tcl", "clocks_min.sdc")
+LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", *MINIMAL_LOCAL,
+         "fes_de25_scanout_board.v", "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
+         "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
 DREAMCAST_MINIMAL_SDC = "clocks_min_dreamcast.sdc"
 TIMED_RESET_RELEASE = "timed-system-reset-release-v3"
 MANAGED_FABRIC = "managed-scanout-initiators-v4"
@@ -48,9 +47,9 @@ def load(path, name):
     return module
 
 
-def capture(revision=None, *, minimal_scanout=False, dreamcast_minimal_sdc=False):
-    if dreamcast_minimal_sdc and not minimal_scanout:
-        raise ValueError("Dreamcast minimal timing requires minimal scanout")
+def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False):
+    if minimal_scanout is not True:
+        raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
@@ -64,9 +63,7 @@ def capture(revision=None, *, minimal_scanout=False, dreamcast_minimal_sdc=False
     sources = helper.capture(revision)
     if sources[path] != source:
         raise ValueError("combined producer changed during capture")
-    names = LOCAL + (MINIMAL_LOCAL if minimal_scanout else ())
-    if dreamcast_minimal_sdc:
-        names += (DREAMCAST_MINIMAL_SDC,)
+    names = LOCAL + ((DREAMCAST_MINIMAL_SDC,) if dreamcast_minimal_sdc else ())
     sources.update({BOARD + "scanout/" + name: read(BOARD + "scanout/" + name) for name in names})
     return sources
 
@@ -80,18 +77,18 @@ def replace_once(source, before, after):
 def timed_reset_release(inputs):
     scanout = inputs["scanout"]
     canonical = scanout["build_identity_scheme"] == "canonical-functional-record-v2"
-    mode = ((scanout["build_identity_scheme"] in ("standard-board-integration-source-profile", "canonical-standard-computer-v2") and
-             inputs.get("standard_zx81", {}).get("expansion_socket") is False) or
-            (scanout["build_identity_scheme"] == "standard-pr-computer-v1" and
-             inputs.get("standard_zx81", {}).get("expansion_socket") is True))
+    mode = (scanout["build_identity_scheme"] == "canonical-standard-computer-v2" and
+            inputs.get("standard_zx81", {}).get("expansion_socket") is False)
     standard = (mode and
                 inputs.get("standard_zx81", {}).get("scope") == "standard-core-board-integration" and
                 inputs["standard_zx81"].get("runtime_admission") == "not-qualified")
+    dreamcast_capture = (scanout.get("minimal_scanout") is True
+                         and inputs.get("dreamcast", {}).get("dreamcast_cpu_capture") == "fixed-slot-cpu-hdmi-v1")
     policy = scanout.get("reset_timing")
     if canonical or standard:
         if (policy != TIMED_RESET_RELEASE or scanout["hps_initialization"] != "HPS FIRST" or
                 inputs.get("f2sdram_master_profile") not in
-                    (("scanout-only",) if canonical else ("scanout-only", "scanout+window")) or
+                    (("scanout-only",) if canonical and not dreamcast_capture else ("scanout-only", "scanout+window")) or
                 scanout.get("managed_fabric") != MANAGED_FABRIC):
             raise ValueError("managed display requires the selected same-clock reset timing profile")
     elif policy is not None or scanout.get("managed_fabric") is not None:
@@ -100,41 +97,7 @@ def timed_reset_release(inputs):
 
 
 def needs_shared_fifo_resets(inputs):
-    return (not bool(inputs.get("scanout", {}).get("minimal_scanout")) or
-            "gdrom_integration_sha256" in inputs.get("dreamcast", {}))
-
-
-def timed_scanout_reset_ingress(source):
-    # The system reset source and receiver both use the 100 MHz system PLL.
-    # Keep the independent reference configuration and pixel bridge ingress cut.
-    for pin in ("aclr", "clrn"):
-        for stage in (0, 1):
-            source = replace_once(source, "soc_inst|rst_controller_002|alt_rst_sync_uq1|"
-                "altera_reset_synchronizer_int_chain[" + str(stage) + "]|" + pin, "")
-    source = replace_once(source, "$scanout_clear_count != 6", "$scanout_clear_count != 4")
-    source = replace_once(source, "(expected 6)", "(expected 4)")
-    source = replace_once(source, "exactly six configuration", "exactly four configuration")
-    return source
-
-
-def timed_scanout_sdc(source):
-    return timed_scanout_reset_ingress(source) + FIFO_RESET_SDC
-
-
-# Canonical MENU only: the two peer reset levels enter the first delay D.
-# Local parent release and every interstage/functional consumer remain timed.
-FIFO_RESET_SDC = """
-# FIFO release data crossings: only peer source to first D.
-foreach {source head} {
- {soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out} {soc_inst|subsys_periph|write_reset_sync|release_pipe[0]|d}
- {soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out} {soc_inst|subsys_periph|read_reset_sync|release_pipe[0]|d}
-} {
- set fifo_peer_source [get_registers $source]
- set fifo_peer_head [get_pins -compatibility_mode -nocase -nowarn $head]
- if {[get_collection_size $fifo_peer_source]!=1 || [get_collection_size $fifo_peer_head]!=1} {error "FIFO peer reset ingress changed"}
- set_false_path -from $fifo_peer_source -to $fifo_peer_head
-}
-"""
+    return "gdrom_integration_sha256" in inputs.get("dreamcast", {})
 
 
 def timed_vendor_reset_sdc(original, *, timed_instances=TIMED_RESET_INSTANCES):
@@ -202,23 +165,16 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     inputs = json.loads((directory / "inputs.json").read_text())
     if not timed_reset_release(inputs):
         raise ValueError("same-clock reset verification requires canonical MENU")
+    if inputs.get("scanout", {}).get("minimal_scanout") is not True:
+        raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     project = directory / "project"
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
-    if inputs["scanout"].get("dreamcast_minimal_sdc") is True:
-        if not is_minimal:
-            raise ValueError("Dreamcast minimal clock selection differs")
-        sdc_name = "scanout/" + DREAMCAST_MINIMAL_SDC
-    else:
-        sdc_name = "scanout/clocks_min.sdc" if is_minimal else "scanout/clocks.sdc"
+    sdc_name = "scanout/" + (DREAMCAST_MINIMAL_SDC if inputs["scanout"].get("dreamcast_minimal_sdc") is True else "clocks_min.sdc")
     raw = directory.parents[1] / "functional-source" / BOARD / sdc_name
-    expected_sdc = raw.read_bytes() if is_minimal else timed_scanout_sdc(raw.read_text()).encode()
+    expected_sdc = raw.read_bytes()
     if ((project / "fes_mailbox/clocks.sdc").read_bytes() != expected_sdc or
             inputs["scanout"]["source_sha256"]["clocks.sdc"] != sha(expected_sdc)):
         raise ValueError("canonical MENU same-clock reset SDC differs from captured source")
-    if is_minimal:
-        _verify_minimal_clocks_sdc(project)
-    else:
-        verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
+    _verify_minimal_clocks_sdc(project)
     return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
@@ -252,13 +208,13 @@ def build_identity(sources, hps_first, linux_dma):
 
 
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False, minimal_scanout=False, dreamcast_minimal_sdc=False):
+            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
     if type(dreamcast_minimal_sdc) is not bool:
         raise ValueError("Dreamcast minimal clock selection must be boolean")
-    if type(minimal_scanout) is not bool:
-        raise ValueError("minimal_scanout selection must be boolean")
+    if minimal_scanout is not True:
+        raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     if type(window) is not bool or (window and not linux_dma):
         raise ValueError("a window in HPS DDR needs the Linux DMA profile")
     if type(linux_dma) is not bool or (linux_dma and not hps_first):
@@ -269,9 +225,9 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
     if dreamcast_minimal_sdc:
-        sources = capture(revision, minimal_scanout=minimal_scanout, dreamcast_minimal_sdc=True)
+        sources = capture(revision, minimal_scanout=True, dreamcast_minimal_sdc=True)
     else:
-        sources = capture(revision, minimal_scanout=True) if minimal_scanout else capture(revision)
+        sources = capture(revision, minimal_scanout=True)
     build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -288,23 +244,20 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         target = snapshot / name; target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(data)
     combined = load(snapshot / BOARD / "combined/build.py", "scanout_retained_combined")
     combined.identity = lambda: selected.copy()
-    upstream, hps, display = combined.prepare(archive, "menu-pattern", output / "combined")
+    upstream, hps, display = combined.prepare(archive, "idle", output / "combined")
     directory = upstream / "hps"; project = directory / "project"
     original_inputs = (directory / "inputs.json").read_bytes()
     (output / "upstream-preparation-inputs.json").write_bytes(original_inputs)
     local = project / "fes_mailbox"
-    active_local = LOCAL + (MINIMAL_LOCAL if minimal_scanout else ())
-    staged_names = {name: "scanout_" + name if name in ("build.py", "integrate.tcl") else name for name in active_local}
-    for name in active_local:
+    staged_names = {name: ("scanout_build.py" if name == "build.py" else
+                           "scanout_integrate.tcl" if name == "integrate_min.tcl" else
+                           "clocks.sdc" if name == "clocks_min.sdc" else name)
+                    for name in LOCAL}
+    for name in LOCAL:
         target = local / staged_names[name]; target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(sources[BOARD + "scanout/" + name])
-    if minimal_scanout:
-        (local / "scanout_integrate.tcl").write_bytes(sources[BOARD + "scanout/integrate_min.tcl"])
-        sdc_name = DREAMCAST_MINIMAL_SDC if dreamcast_minimal_sdc else "clocks_min.sdc"
-        (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/" + sdc_name])
-    elif package_build_id is not None:
-        path = local / "clocks.sdc"
-        path.write_text(timed_scanout_sdc(path.read_text()))
+    if dreamcast_minimal_sdc:
+        (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/" + DREAMCAST_MINIMAL_SDC])
     hdmi = load(snapshot / BOARD / "scanout/hdmi_inputs.py", "scanout_retained_hdmi_inputs")
     vendor_hdmi = {name: (project / "fes_combined" / name).read_bytes()
                    for name in ("I2C_HDMI_Config.v", "I2C_Controller.v")}
@@ -315,10 +268,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     hdmi_files, hdmi_inputs = hdmi.derive(vendor_hdmi["I2C_HDMI_Config.v"], vendor_hdmi["I2C_Controller.v"])
     for name, data in hdmi_files.items():
         (local / name).write_bytes(data)
-    # The endpoint's Qsys fileset owns the actual generic reader/video RTL.
-    for name in ("fes_menu_reader_de25.v", "fes_menu_video.v"):
-        (local / name).write_bytes((project / "fes_combined" / name).read_bytes())
-    for name in ("video.v", "fes_menu_reader_de25.v", "fes_menu_video.v", "fes_menu_pattern_memory.v"):
+    for name in ("video.v", "fes_splash_core.v"):
         (project / "fes_combined" / name).unlink()
     qsf = (project / "golden_top.qsf").read_text()
     for before, after in (("I2C_HDMI_Config.v", "fes_de25_scanout_hdmi_config.v"),
@@ -326,7 +276,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + before + "\n",
                            "set_global_assignment -name VERILOG_FILE fes_mailbox/" + after + "\n")
         (project / "fes_combined" / before).unlink()
-    for name in ("video.v", "fes_menu_reader_de25.v", "fes_menu_video.v", "fes_menu_pattern_memory.v"):
+    for name in ("video.v", "fes_splash_core.v"):
         qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + name + "\n", "")
     qsf = replace_once(qsf, "set_global_assignment -name SDC_FILE fes_combined/clocks.sdc\n",
                        "set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n")
@@ -341,7 +291,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         qsf += "set_global_assignment -name SEED 1\n"
     (project / "golden_top.qsf").write_text(qsf)
     top = (project / "golden_top.v").read_text()
-    top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b1)) fes_video_inst (",
+    top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b0)) fes_video_inst (",
         "fes_de25_scanout_board fes_video_inst (\n"
         "  .system_clk(system_clk_100_internal), .top_reset_n(top_reset_n),\n"
         "  .pixel_clk(scanout_pixel_clk), .scanout_reset_n(scanout_reset_n), .clock_fault(scanout_clock_fault), .display_ready(scanout_display_ready), .stream_ready(scanout_stream_ready),\n"
@@ -359,8 +309,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     definition = sources[BOARD + "scanout/generated/fes_de25_scanout.vh"].decode()
     offset = re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)
     if not offset: raise ValueError("missing generated scanout register offset")
-    integrate_key = "integrate_min.tcl" if minimal_scanout else "integrate.tcl"
-    addition = sources[BOARD + "scanout/" + integrate_key].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
+    addition = sources[BOARD + "scanout/integrate_min.tcl"].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
     addition = addition.replace("@SCANOUT_BUILD_ID@", "0x" + build_id)
     script = (project / "integrate-mailbox.tcl").read_text()
     script = replace_once(script, "save_system $peripheral_system\n\n# Refresh", addition + "\nsave_system $peripheral_system\n\n# Refresh")
@@ -404,7 +353,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     inputs.pop("base_revision", None); inputs.update(selected)
     inputs["functional_snapshot_sha256"] = {name: sha(data) for name, data in sources.items()}
     inputs["combined_display"] = {name: value for name, value in inputs["combined_display"].items()
-        if name in ("vendor_source_sha256", "reviewed_pll_device_repair", "reviewed_menu_ram_hint_repair",
+        if name in ("vendor_source_sha256", "reviewed_pll_device_repair",
                     "pixel_pll_parameters", "pixel_clock_hz", "i2c_internal_clock", "configuration_release",
                     "warm_reset_ack_n", "debug_paths")}
     inputs["combined_display"].update(mode="allocated-buffer-scanout", ddr_scanout=True, runtime_menu=False)
@@ -414,16 +363,13 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
         "pixel_hz": 74250000, "system_hz": 100000000,
         **({"dreamcast_minimal_sdc": True} if dreamcast_minimal_sdc else {}),
-        **({"minimal_scanout": True,
-            "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
-            "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter"} if minimal_scanout else
-           {"control_bridge": "system100 bounded guard -> mm_ccb19.4.1 DATA32 RESPONSE1",
-            "memory_bridge": "mm_ccb19.4.1 DATA128 RESPONSE1 MAX16"}),
+        "minimal_scanout": True,
+        "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
+        "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter",
         "allocation_bytes": 8388608,
         "reset_release": {"assertion": "asynchronous",
             "deassertion": {"pixel": "synchronous to 74250000 Hz", "peripheral": "synchronous to 100000000 Hz"}},
-        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in active_local} |
-                         {name: hps.digest(local / name) for name in ("fes_menu_reader_de25.v", "fes_menu_video.v")},
+        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in LOCAL},
         "compiled_top_sha256": hps.digest(project / "golden_top.v"), "rendered_integration_sha256": hps.digest(project / "integrate-mailbox.tcl"),
         "clock_loss": "sticky fault/blank/drain when pixel resumes; never reset live bridges",
         "global_reset_ownership": "not-qualified; active-low warm acknowledgement remains inactive1",
@@ -431,11 +377,8 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     if package_build_id is not None:
         inputs["scanout"]["reset_timing"] = TIMED_RESET_RELEASE
         inputs["scanout"]["managed_fabric"] = MANAGED_FABRIC
-        if not minimal_scanout:
-            inputs["scanout"]["shared_fifo_resets"] = SHARED_FIFO_RESETS
     if dma_profile is not None:
-        if minimal_scanout:
-            dma_profile["minimal_scanout"] = True
+        dma_profile["minimal_scanout"] = True
         inputs["scanout"]["linux_dma"] = dma_profile
         inputs["allowed_hps_parameter_changes"] = parameter_changes
         inputs["f2sdram_master_profile"] = dma_profile["master_ownership"]
@@ -468,23 +411,6 @@ def require_parameters(actual, expected, name):
     return {key: actual[key] for key in expected}
 
 
-def verify_clock_crossings(project, modules, hps):
-    """Require the selected command and response capacities in generated IP."""
-    bridge_parameters = {}
-    for name, width, address_bits, burst, depth in (("fes_ctrl_cdc", 32, 7, 1, 4), ("fes_mem_cdc", 128, 32, 64, 512)):
-        module = modules.get("subsys_periph." + name)
-        if module is None or module.get("kind") != "mm_ccb" or module.get("version") != "19.4.1":
-            raise ValueError("generated clock crossing component differs: " + name)
-        expected = {"DATA_WIDTH": width, "SYMBOL_WIDTH": 8, "ADDRESS_WIDTH": address_bits,
-                    "MAX_BURST_SIZE": burst, "COMMAND_FIFO_DEPTH": 4, "RESPONSE_FIFO_DEPTH": depth,
-                    "MASTER_SYNC_DEPTH": 2, "SLAVE_SYNC_DEPTH": 2, "ENABLE_RESPONSE": 1,
-                    "USE_AUTO_ADDRESS_WIDTH": 0, "SYNC_RESET": 0, "PIPELINE_ENABLE": 0}
-        actual, source = referenced_parameters(project, module, hps)
-        checked = require_parameters(actual, expected, name)
-        bridge_parameters[name] = {"parameters": checked, "logical_view": source}
-    return bridge_parameters
-
-
 def verify_reset_bridge(project, module, hps, synchronous_edges="NONE"):
     if module is None or module.get("kind") != "altera_reset_bridge" or module.get("version") != "19.2.0":
         raise ValueError("generated scanout reset bridge version/kind differs")
@@ -505,138 +431,6 @@ def verify_reset_bridge(project, module, hps, synchronous_edges="NONE"):
     checked["O_SYNCHRONOUS_EDGES"] = synchronous_edges.lower() + \
         " (elaborated output synchronousEdges=" + synchronous_edges + ")"
     return {"parameters": checked, "logical_view": source}
-
-
-def verify_reset_synchronizers(project, *, split_first_lock=False):
-    """Bind retained fault/visibility state to exact first-D CDC constraints."""
-    def compact(text):
-        return re.sub(r"\s+", "", re.sub(r"//[^\n]*|#[^\n]*", "", text))
-
-    board_path = project / "fes_mailbox/fes_de25_scanout_board.v"
-    source = board_path.read_text()
-    if split_first_lock:
-        from boards.de25nano.scanout.output_reset import separate_scanout_reset
-        reference = (HERE / board_path.name).read_text()
-        if source != separate_scanout_reset(reference):
-            raise ValueError("scanout split first-lock register differs from the checked projection")
-        source = reference
-    board = compact(source)
-    protocol = (
-        "fes_de25_top_resetconfig_reset(.clk(CLOCK0_50),.ninit_done(ninit_done||!top_reset_n),"
-        ".pll_locked(pixel_locked),.reset_n(config_reset_n));",
-        "if(!config_reset_n)beginvisible_allow<=0;if(!pending)beginepoch<=!epoch;pending<=1;end"
-        "endelseif(pending)beginvisible_allow<=0;"
-        "if(system_ack_sync[1]==epoch&&pixel_ack_sync[1]==epoch&&!pixel_active_sync[1])pending<=0;"
-        "endelsevisible_allow<=1;",
-        "always@(posedgesystem_clk)beginsystem_epoch_sync<={system_epoch_sync[0],epoch};"
-        "if(!first_lock_seen)system_ack<=system_epoch_sync[1];end",
-        "if(!first_lock_seen)beginif(monitor_ready_sync[1]&&system_ack==system_epoch_sync[1])"
-        "first_lock_seen<=1;endelseif(!monitor_ready_sync[1]||system_epoch_sync[1]!=system_ack)fault<=1;",
-        "always@(posedgeCLOCK0_50ornegedgeconfig_reset_n)if(!config_reset_n)monitor_ready_source<=0;"
-        "elsemonitor_ready_source<=system_ack_sync[1]==epoch;",
-        "if(!qualified_sync[1]||!visible_sync[1]||!allow_sync[1]||pixel_epoch_sync[1]!=pixel_ack)begin"
-        "video_active<=0;if(!allow_sync[1]&&!visible_line)pixel_ack<=pixel_epoch_sync[1];"
-        "if(boundary)beginvisible_line<=0;if(!allow_sync[1])pixel_ack<=pixel_epoch_sync[1];end"
-        "endelseif(boundary)beginvisible_line<=1;video_active<=1;end",
-        "always@(posedgesystem_clkornegedgetop_reset_n)if(!top_reset_n)visible_request<=1'b0;"
-        "elsevisible_request<=first_lock_seen&&monitor_ready_sync[1]&&!fault&&hdmi_ready_sync[1];",
-        "assigndisplay_ready=hdmi_active;",
-        "assignstream_ready=qualified_sync[1]&&allow_sync[1]&&pixel_epoch_sync[1]==pixel_ack;",
-        "assignscanout_reset_n=first_lock_seen;", "assignclock_fault=fault;",
-    )
-    if any(token not in board for token in protocol) or re.search(r"system_ack<=\d|system_ack<=1'b", board):
-        raise ValueError("scanout needs a retained fault token, cold-only ACK and unchanged live bridge reset")
-    if ("always@(posedgepixel_clk)begin" not in board or
-            [event for event in re.findall(r"always@\(([^)]+)\)", board) if "pixel_clk" in event] != ["posedgepixel_clk", "posedgepixel_clkornegedgepin_allow", "posedgepixel_clkornegedgeoutput_release[1]", "posedgepixel_clk"] or
-            "visible_release" in board or "lock_qualifier" in board):
-        raise ValueError("scanout visibility must retain ordinary pixel data registers without another reset chain")
-    if ("wirepin_allow=config_reset_n&&visible_allow;" not in board or
-            "always@(posedgepixel_clkornegedgeoutput_release[1])beginif(!output_release[1])begin"
-            "hdmi_active<=0;HDMI_TX_D<=24'd0;HDMI_TX_DE<=1'b0;endelsebegin"
-            "hdmi_active<=video_active&&visible_line;HDMI_TX_D<=video_active&&visible_line?video_rgb:24'd0;"
-            "HDMI_TX_DE<=video_active&&visible_line&&video_de;endend" not in board or
-            "always@(posedgepixel_clk)beginHDMI_TX_HS<=visible_line&&video_hs;"
-            "HDMI_TX_VS<=visible_line&&video_vs;end" not in board or
-            "wireboundary=previous_hs&&!video_hs&&!video_vs;" not in board):
-        raise ValueError("scanout HDMI pin blanking and complete-sync visibility boundary changed")
-    if ("always@(posedgepixel_clkornegedgepin_allow)beginif(!pin_allow)output_release<=0;"
-            "elseoutput_release<={output_release[0],1'b1};end" not in board):
-        raise ValueError("scanout output reset must release through exactly two pixel registers")
-    if "(*dont_replicate*)reghdmi_active=0;" not in board:
-        raise ValueError("scanout needs one nonreplicated readiness acknowledgement")
-    crossings = (
-        ("system_ack", "fes_video_inst|system_ack", "system_ack_sync", "system_ack"),
-        ("pixel_ack", "fes_video_inst|pixel_ack", "pixel_ack_sync", "pixel_ack"),
-        ("pixel_active", "fes_video_inst|video_active", "pixel_active_sync", "video_active"),
-        ("system_epoch", "fes_video_inst|epoch", "system_epoch_sync", "epoch"),
-        ("monitor_ready", "fes_video_inst|monitor_ready_source", "monitor_ready_sync", "monitor_ready_source"),
-        ("visible_allow", "fes_video_inst|visible_allow", "allow_sync", "visible_allow"),
-        ("pixel_epoch", "fes_video_inst|epoch", "pixel_epoch_sync", "epoch"),
-        ("pixel_qualified", "fes_video_inst|config_reset|sync_regs[1]", "qualified_sync", "config_reset_n"),
-    )
-    for _, _, head, source in crossings:
-        if f"{head}<={{{head}[0],{source}}};" not in board:
-            raise ValueError("scanout retained synchronizer data connection changed: " + head)
-    raw = re.sub(r"#[^\n]*", "", (project / "fes_mailbox/clocks.sdc").read_text())
-    sdc = compact(raw)
-    table = re.findall(r"foreach\s+\{name source head\}\s+\{(.*?)\}\s*\{", raw, re.S)
-    if len(table) != 1:
-        raise ValueError("scanout retained CDC ingress table missing/ambiguous")
-    parsed = [re.fullmatch(r"\s*(\w+)\s+\{([^{}]+)\}\s+(\w+)\s*", line) for line in table[0].splitlines() if line.strip()]
-    if not all(parsed) or [m.groups() for m in parsed] != [row[:3] for row in crossings]:
-        raise ValueError("scanout retained CDC ingress table must bind exactly eight registered sources to stage0")
-    required = (
-        "setretained_source[get_registers$source]",
-        "setretained_head[get_pins-compatibility_mode-nocase-nowarn[format{fes_video_inst|%s[0]|d}$head]]",
-        "if{[get_collection_size$retained_source]!=1||[get_collection_size$retained_head]!=1}",
-        "if{[get_collection_size$scanout_visible_clear]!=0}",
-    )
-    if any(token not in sdc for token in required):
-        raise ValueError("scanout retained CDC requires unique source/stage0 D and no pixel-data asynchronous clears")
-    for name, source, target in (
-        ("visible", "fes_video_inst|visible_request", "fes_video_inst|visible_sync[0]|d"),
-        ("ready", "fes_video_inst|hdmi_ready_source", "fes_video_inst|hdmi_ready_sync[0]|d"),
-        ("fault", "fes_video_inst|fault", "soc_inst|subsys_periph|fes_scanout|fes_scanout|clock_fault_meta|d"),
-    ):
-        if (f"setscanout_{name}_source[get_registers{{{source}}}]" not in sdc or
-                target not in sdc or
-                f"if{{[get_collection_size$scanout_{name}_source]!=1||[get_collection_size$scanout_{name}_head]!=1}}" not in sdc):
-            raise ValueError("scanout registered " + name + " source to stage0 D changed")
-    output_ingress = compact('''set hdmi_output_release [get_pins -compatibility_mode -nocase -nowarn
-        {fes_video_inst|output_release[*]|aclr fes_video_inst|output_release[*]|clrn}]''')
-    if (output_ingress not in sdc or
-            'if{[get_collection_size$hdmi_output_release]!=2}' not in sdc):
-        raise ValueError("scanout output reset cuts must cover only two raw ingress pins")
-    timed_system = timed_reset_release(json.loads((project.parent / "inputs.json").read_text()))
-    fifo_sdc = compact(re.sub(r"#[^\n]*", "", FIFO_RESET_SDC))
-    if (sdc.count(fifo_sdc) != (1 if timed_system else 0)):
-        raise ValueError("scanout shared FIFO reset requires exactly two peer-to-first-D crossings")
-    allowed_cuts = ["set_false_path -to $hdmi_output_release", "set_false_path -to $scanout_aclr", "set_false_path -to $scanout_clrn",
-                    "set_false_path -from $hdmi_input -to $hdmi_input_head",
-                    "set_false_path -from $retained_source -to $retained_head"] + [
-        f"set_false_path -from $scanout_{name}_source -to $scanout_{name}_head" for name in ("fault", "visible", "ready")]
-    if timed_system:
-        allowed_cuts.append("set_false_path -from $fifo_peer_source -to $fifo_peer_head")
-    cuts = [" ".join(v.split()) for v in re.findall(r"set_false_path[^;\n}]*", raw)]
-    if sorted(cuts) != sorted(allowed_cuts) or any(cmd in sdc for cmd in ("set_clock_groups", "set_disable_timing", "set_multicycle_path")):
-        raise ValueError("scanout SDC must cut only reviewed ingress; interstage/consumer paths stay timed")
-    controllers = ("rst_controller_001",) if timed_system else ("rst_controller_001", "rst_controller_002")
-    for pin in ("aclr", "clrn"):
-        targets = {f"fes_video_inst|config_reset|sync_regs*|{pin}"} | {
-            f"soc_inst|{controller}|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[{stage}]|{pin}"
-            for controller in controllers for stage in (0, 1)}
-        found = re.findall(r"set\s+scanout_" + pin + r"\s+\[get_pins[^{]*\{([^}]+)\}\]", raw)
-        if len(found) != 1 or set(found[0].split()) != targets or len(found[0].split()) != len(targets):
-            raise ValueError("scanout SDC configuration/pixel-bridge clear targets changed: " + pin)
-    clear_pins = 4 if timed_system else 6
-    if "if{$scanout_clear_count!=" + str(clear_pins) + "}" not in sdc:
-        raise ValueError("scanout SDC clear-pin cardinality changed")
-    return {"pixel_clock": "74250000 Hz", "system_clock": "100000000 Hz",
-            "assertion": "asynchronous", "deassertion": "synchronous per domain",
-            "hdmi_data_de_gate": "retained pixel data; immediate qualification blanking and complete-sync rearm",
-            "visibility_protocol": "retained-fault-token-v1", "fault_latency_system_edges": 3,
-            "readiness_loss_pixel_edges": 3, "retained_cdc_ingresses": len(crossings),
-            "fifo_peer_cdc_ingresses": 2 if timed_system else 0, "sdc_clear_pins": clear_pins}
 
 
 def endpoint_build_identity(project, endpoint, hps, expected):
@@ -673,18 +467,15 @@ def _verify_minimal_clocks_sdc(project):
 
 def verify_handoff(project, hps, *, split_first_lock=False):
     inputs = json.loads((project.parent / "inputs.json").read_text())
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
-    if is_minimal:
-        _verify_minimal_clocks_sdc(project)
-        reset_synchronizers = {"pixel_clock": "74250000 Hz", "system_clock": "100000000 Hz",
-                               "mode": "minimal-dual-clock-m20k-fifo"}
-    else:
-        reset_synchronizers = verify_reset_synchronizers(project, split_first_lock=split_first_lock)
+    if inputs.get("scanout", {}).get("minimal_scanout") is not True:
+        raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
+    _verify_minimal_clocks_sdc(project)
+    reset_synchronizers = {"pixel_clock": "74250000 Hz", "system_clock": "100000000 Hz",
+                           "mode": "minimal-dual-clock-m20k-fifo"}
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = {m.get("path"): m for m in tree.findall("module")}
     endpoint = modules.get("subsys_periph.fes_scanout")
-    expected_kind = "fes_de25_min_scanout" if is_minimal else "fes_de25_scanout"
-    if endpoint is None or endpoint.get("kind") != expected_kind or endpoint.get("version") != "1.0":
+    if endpoint is None or endpoint.get("kind") != "fes_de25_min_scanout" or endpoint.get("version") != "1.0":
         raise ValueError("generated scanout endpoint differs")
     if hps.component_ports(endpoint, "ready") != {"export": ("Input", 1), "stream_ready": ("Input", 1)}:
         raise ValueError("generated scanout display readiness conduit differs")
@@ -700,19 +491,12 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             control_ports.get("writeresponsevalid") != ("Output", 1) or control_ports.get("response") != ("Output", 2)):
         raise ValueError("generated scanout CSR completion/width differs")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
-    if is_minimal:
-        for cdc_name in ("subsys_periph.fes_ctrl_cdc", "subsys_periph.fes_mem_cdc"):
-            if cdc_name in modules:
-                raise ValueError("minimal scanout retains removed CDC bridge: " + cdc_name)
-        routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
-                  ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_scanout.avs"),
-                  ("subsys_periph_fes_scanout.avm", "subsys_hps_f2sdram_adapter.axi4_sub"))
-    else:
-        routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
-                  ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_ctrl_cdc.s0"),
-                  ("subsys_periph_fes_ctrl_cdc.m0", "subsys_periph_fes_scanout.avs"),
-                  ("subsys_periph_fes_scanout.avm", "subsys_periph_fes_mem_cdc.s0"),
-                  ("subsys_periph_fes_mem_cdc.m0", "subsys_hps_f2sdram_adapter.axi4_sub"))
+    for cdc_name in ("subsys_periph.fes_ctrl_cdc", "subsys_periph.fes_mem_cdc"):
+        if cdc_name in modules:
+            raise ValueError("minimal scanout retains removed CDC bridge: " + cdc_name)
+    routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
+              ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_scanout.avs"),
+              ("subsys_periph_fes_scanout.avm", "subsys_hps_f2sdram_adapter.axi4_sub"))
     definition = (project / "fes_mailbox/generated/fes_de25_scanout.vh").read_text()
     offset = int(re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)[1], 16)
     for index, (start, end) in enumerate(routes):
@@ -723,38 +507,19 @@ def verify_handoff(project, hps, *, split_first_lock=False):
     if (pixel_clock_bridge is None or pixel_clock_bridge.get("kind") != "altera_clock_bridge" or
             ("clock", "fes_scanout_pixel_clock.out_clk", "subsys_periph_fes_pixel_clk.in_clk") not in connections):
         raise ValueError("generated top-level scanout clock bridge differs")
-    if is_minimal:
-        clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
-                  ("subsys_periph_periph_clk.out_clk", "fes_scanout.clk_sys", 100000000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.pixel_clk", 74250000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
-                  ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
-    else:
-        clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
-                  ("subsys_periph_periph_clk.out_clk", "fes_ctrl_cdc.s0_clk", 100000000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_ctrl_cdc.m0_clk", 74250000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_mem_cdc.s0_clk", 74250000),
-                  ("subsys_periph_periph_clk.out_clk", "fes_mem_cdc.m0_clk", 100000000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.clk", 74250000),
-                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
-                  ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
+    clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
+              ("subsys_periph_periph_clk.out_clk", "fes_scanout.clk_sys", 100000000),
+              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.pixel_clk", 74250000),
+              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
+              ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
     for start, end, rate in clocks:
         item = connections.get(("clock", start, "subsys_periph_" + end))
         if item is None or item.findtext("parameter[@name='clockRateSysInfo']/value") != str(rate):
             raise ValueError("generated scanout clock differs: " + end)
-    if is_minimal:
-        reset_routes = (
-            ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
-            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_scanout.reset"),
-            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.pixel_reset"))
-    else:
-        reset_routes = (
-            ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
-            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_ctrl_cdc.s0_reset"),
-            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_ctrl_cdc.m0_reset"),
-            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_mem_cdc.s0_reset"),
-            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_mem_cdc.m0_reset"),
-            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.reset"))
+    reset_routes = (
+        ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
+        ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_scanout.reset"),
+        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.pixel_reset"))
     for start, end in reset_routes:
         if ("reset", start, end) not in connections:
             raise ValueError("generated scanout domain reset differs: " + end)
@@ -771,7 +536,7 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             project, modules.get("subsys_periph.fes_scanout_pixel_reset"), hps, "DEASSERT"),
         "subsys_periph.fes_scanout_system_reset": verify_reset_bridge(
             project, modules.get("subsys_periph.fes_scanout_system_reset"), hps, "DEASSERT")}
-    bridge_parameters = {} if is_minimal else verify_clock_crossings(project, modules, hps)
+    bridge_parameters = {}
     guard = modules.get("subsys_periph.fes_scanout_guard")
     if guard is None or guard.get("kind") != "fes_de25_scanout_guard" or guard.get("version") != "1.0":
         raise ValueError("generated scanout system-clock guard differs")
@@ -854,16 +619,18 @@ def managed_fabric_helper(directory):
     return helper
 
 
-def verify_managed_fabric(directory, hps, *, wet_audio_ref=False):
-    inputs = json.loads((directory / "inputs.json").read_text())
+def verify_managed_fabric(project, hps, *, wet_audio_ref=False):
+    inputs = json.loads((project / "inputs.json").read_text())
+    if inputs.get("scanout", {}).get("minimal_scanout") is not True:
+        raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     selected = inputs["scanout"].get("linux_dma") or {}
     options = {"window": selected.get("master_ownership") == "scanout+window",
-               "minimal_scanout": bool(inputs["scanout"].get("minimal_scanout"))}
+               "minimal_scanout": True}
     if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
         options["gdrom"] = True
     if wet_audio_ref:
         options["wet_audio_ref"] = True
-    return managed_fabric_helper(directory).verify_managed_fabric(directory / "project", hps, **options)
+    return managed_fabric_helper(project).verify_managed_fabric(project / "project", hps, **options)
 
 
 def shared_reset_helper(directory):
@@ -966,15 +733,13 @@ def main(argv=None):
                         help="select the unadmitted fixed-SMMU-stream profile; requires --hps-first")
     parser.add_argument("--hps-first", action="store_true",
                         help="capture HPS-first startup and produce explicit Linux phase artifacts")
-    parser.add_argument("--minimal-scanout", action="store_true",
-                        help="select the clk_sys fes_de25_min_scanout IP without Qsys Avalon CDC bridges")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     args = parser.parse_args(argv)
     try:
         selected = identity(); revision = selected.get("fes_revision") if args.action != "project" else None
         if args.action != "project" and not revision: raise ValueError("scanout generation/build requires clean committed source")
         output, combined, hps, display = prepare(args.vendor_archive, args.output, revision, hps_first=args.hps_first,
-                                                 linux_dma=args.linux_dma, minimal_scanout=args.minimal_scanout)
+                                                 linux_dma=args.linux_dma, minimal_scanout=True)
         print("Scanout diagnostic: " + str(output), flush=True)
         if args.action != "project":
             if identity() != selected: raise ValueError("source identity changed before generation")

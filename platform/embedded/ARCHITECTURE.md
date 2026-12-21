@@ -14,7 +14,7 @@ lifecycle, and QEMU vs DE25-Nano board split.
 
 On DE25-Nano, no Linux kernel, libc, or dynamic loader runs on the target.
 Four components hand off control down the ARMv8 exception levels until a single
-static AArch64 TamaGo ELF owns EL1 while contained TF-A (BL31) owns EL3
+static AArch64 FesOS ELF owns EL1 while contained TF-A (BL31) owns EL3
 hardware containment:
 
 ```mermaid
@@ -23,7 +23,7 @@ flowchart TD
   QSPI["HPS-first SOF + SPL\n(nano/hps_boot.py, spl_cold.c)"]
   UBOOT["Dedicated U-Boot\n(fesboot, uboot.c, --native-autoboot)"]
   ENTRY["AArch64 Entry Stub at EL2\n(entry/: 22-page ID map, gzip ELF decode -> EL1)"]
-  EL1["TamaGo Static ELF at EL1\n(cmd/fpgaload on DE25-Nano | cmd/tenfoot on QEMU)"]
+  EL1["FesOS Static ELF at EL1\n(cmd/fpgaload on DE25-Nano | cmd/tenfoot on QEMU)"]
   EL3["Contained TF-A BL31 at EL3\n(firmware/: SDM, bridges, SD/USB/MAC/tape SMCs)"]
   FPGA["Agilex 5 FPGA Fabric\n(MENU scanout shell <-> Core shell)"]
 
@@ -42,9 +42,9 @@ flowchart TD
   mutates bridge resets, SMMU rules, SDM mailboxes, or peripheral clock/reset
   grants directly. Every transition crosses a synchronous SMC boundary.
 - **EL2 (`entry/`) is a disposable, allocation-free loader.** It checks EL2
-  preconditions, inflates the gzip-compressed TamaGo ELF into verified Go RAM,
+  preconditions, inflates the gzip-compressed FesOS ELF into verified Go RAM,
   restores EL2 controls, and enters EL1 with MMU off and caches clean.
-- **EL1 (`tamago/`) runs the entire appliance runtime in one Go binary** on a
+- **EL1 (`fesos/`) runs the entire appliance runtime in one Go binary** on a
   single core with cooperative scheduling, ARM GICv3 interrupts, and `WFI` idle.
 
 ---
@@ -164,7 +164,7 @@ flowchart LR
 | Core mailbox & display | `computer`, `scanout` | `CPUHooks` (Avalon CSRs), `dmaops` / pinned DDR menu slots | `ProgramService`, `MenuSession` |
 | HDMI TX & I2C | `adv7513` (HDMI TX, 720p60/audio bring-up, EDID 1.4/CEA-861, hotplug `HDMIController`) → `i2c` (`DW_apb_i2c`) | Agilex 5 HPS I2C MMIO (`0x10c02800..0x10c02c00`), `PER1MODRST` reset release | `board/de25nano.OpenI2C`/`OpenHDMI`, `board.OpenHDMI`, `agentapi` `/v1/diagnostics`, opt-in `cmd/tenfoot`, `cmd/fpgaload`, `cmd/display` |
 | USB & Bluetooth input | `usbcontrol` → `dwc2` (Nano) / `usb` (QEMU) → `input/usbhub` + `input/controllers` (DualSense, DS4, XInput, Xbox GIP, Switch Pro, generic HID) + `bt` (`hci`/`l2cap`/`hidp`, e.g. RTL8761BU) | `gic`, EL3 SMC `0xc2000303` | `cmd/fpgaload`, `ProgramInputPlatform`, `ProgramMultiInputPlatform`, `ProgramKeyboard` |
-| Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `FATPackageStore`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`, plus `SNTPSyncer` on `cmd/fpgaload`) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4, periodic `SNTPSyncer`) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
+| Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `FATPackageStore`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`, plus `SNTPSyncer` on `cmd/fpgaload`) + `shell`/`sshd` (opt-in SSH server, simple shell, SCP & SFTP v3, `FES/SSH.JSON`, hardware RNG required on Nano) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4, periodic `SNTPSyncer`) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`/`ssh_port`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
 | Board & core services | `board` (`de25nano` / `qemuvirt`), `arm64map`, `gic`, `dmaops`, `fpgairq`, `wdt`, `rtc`, `psci`, `serial` | ARMv8 sysregs, GIC-600/GICv3, MMIO, EL3 PSCI/SMCs | All packages above |
 
 ---
@@ -271,7 +271,7 @@ flowchart LR
 
 All EL1-to-EL3 hardware ownership calls live under `0xc2000300..0xc2000305`,
 generated from `sources/mister-packages/packages/fabric/fes_fabric_embedded_*.yaml`
-into both `firmware/generated/` (C) and `tamago/embeddedcontrol/generated/` (Go):
+into both `firmware/generated/` (C) and `fesos/embeddedcontrol/generated/` (Go):
 
 | SMC Function ID | Contract | EL1 Client | EL3 Handler (`firmware/`) | Responsibility |
 | --- | --- | --- | --- | --- |
@@ -287,7 +287,7 @@ into both `firmware/generated/` (C) and `tamago/embeddedcontrol/generated/` (Go)
 
 ## 6. Interrupt & Idle Model
 
-TamaGo runs single-core cooperative Go with no asynchronous goroutine
+FesOS runs single-core cooperative Go with no asynchronous goroutine
 preemption. Programs can run polled, or call `GIC().Init()` + `EnableIdle()`
 to sleep in `WFI` between timer ticks (EL1 physical timer PPI 30) and device
 SPI wakeups. Both `cmd/tenfoot` and DE25-Nano `cmd/fpgaload` enable GICv3 +
@@ -337,5 +337,5 @@ Every subsystem in `platform/embedded/` obeys four consistent rules:
 | `platform/embedded/entry/` | Freestanding AArch64 EL2→EL1 gzip ELF loader | [entry/README.md](entry/README.md) |
 | `platform/embedded/firmware/` | Contained EL3 TF-A BL31 patches, SiP services, master stop/drain, C/RTL verifiers | [firmware/README.md](firmware/README.md) |
 | `platform/embedded/nano/` | Host-side matched boot-chain builders, SD/QSPI image assemblers, recovery, JTAG gate & trace observers | [nano/README.md](nano/README.md), [nano/launcher.md](nano/launcher.md) |
-| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [tamago/runtimeadmission/README.md](tamago/runtimeadmission/README.md) |
-| `platform/embedded/tamago/` | TamaGo Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [tamago/README.md](tamago/README.md) |
+| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [fesos/runtimeadmission/README.md](fesos/runtimeadmission/README.md) |
+| `platform/embedded/fesos/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [fesos/README.md](fesos/README.md) |

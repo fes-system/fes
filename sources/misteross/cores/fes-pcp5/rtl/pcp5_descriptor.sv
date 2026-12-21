@@ -34,8 +34,9 @@ module pcp5_descriptor (
     logic [1:0] privilege;
     logic [15:0] sel;
     logic [31:0] entry, low_q, high_q;
+    logic [15:0] fault_error_q;
     logic table_ok, check_target;
-    logic [31:0] target;
+    assign fault_error = {16'd0, fault_error_q};
     wire [15:0] offset={selector[15:3],3'b000};
     wire [31:0] table_limit=selector[2] ? ldtr_limit : {16'b0,gdtr_limit};
     wire [7:0] access_byte=high_q[15:8];
@@ -50,6 +51,10 @@ module pcp5_descriptor (
     wire [31:0] selector_error={16'd0,sel[15:2],2'b0};
     wire set_accessed=op<=DIRECT_CS && !access_byte[0];
     wire [7:0] updated_access=access_byte|(ltr ? 8'h02 : set_accessed ? 8'h01 : 8'h00);
+    assign cache_selector = (cache_valid && op == DIRECT_CS) ? {sel[15:2], privilege} : sel;
+    assign cache_base     = cache_valid ? {high_q[31:24], high_q[7:0], low_q[31:16]} : 32'd0;
+    assign cache_limit    = cache_valid ? expanded_limit : 32'd0;
+    assign cache_ar       = cache_valid ? {high_q[23:22], 1'b0, high_q[20], 4'd0, updated_access} : 16'd0;
     logic allowed;
     always_comb begin
         case (op)
@@ -78,7 +83,7 @@ module pcp5_descriptor (
 
     task automatic finish_fault(input logic [4:0] vector,input logic [31:0] error_code);
         begin
-            fault<=1; fault_vector<=vector; fault_error<=error_code;
+            fault<=1; fault_vector<=vector; fault_error_q<=error_code[15:0];
             cache_valid<=0; done<=1; phase<=IDLE;
         end
     endtask
@@ -90,17 +95,17 @@ module pcp5_descriptor (
             IDLE: if (start) begin
                 // A same-ring direct far CALL pushes its return frame between
                 // checking the descriptor and checking EIP / marking it accessed.
-                op<=operation==FINISH_CALL ? DIRECT_CS : operation; sel<=selector; privilege<=cpl; check_target<=check_offset; target<=target_offset;
+                op<=operation==FINISH_CALL ? DIRECT_CS : operation; sel<=selector; privilege<=cpl; check_target<=check_offset;
                 entry<=(selector[2] ? ldtr_base : gdtr_base)+{16'd0,offset};
                 table_ok<=(!selector[2] || ldtr_valid) && {16'd0,offset[15:3],3'b111}<=table_limit;
-                fault<=0; fault_vector<=0; fault_error<=0;
-                cache_valid<=0; cache_selector<=selector;
+                fault<=0; fault_vector<=0; fault_error_q<=0;
+                cache_valid<=0;
                 phase<=operation==FINISH_CALL ? CHECK_TYPE : CHECK_TABLE;
             end
             CHECK_TABLE: begin
                 if ((op==LOAD_LDT || op==LOAD_TR) && privilege!=0) finish_fault(13,0);
                 else if (null_selector && (op==LOAD_DATA || op==LOAD_LDT)) begin
-                    cache_base<=0; cache_limit<=0; cache_ar<=0; done<=1; phase<=IDLE;
+                    done<=1; phase<=IDLE;
                 end else if (null_selector || !table_ok || ((op==LOAD_LDT || op==LOAD_TR) && sel[2])) finish_fault(13,selector_error);
                 else phase<=READ_LOW;
             end
@@ -109,12 +114,8 @@ module pcp5_descriptor (
             CHECK_TYPE: begin
                 if (!allowed) finish_fault(13,selector_error);
                 else if (op!=READ_RAW && !(op==CALL_TARGET && system_descriptor) && !access_byte[7]) finish_fault(op==LOAD_SS ? 12 : 11,selector_error);
-                else if (op==DIRECT_CS && check_target && target>expanded_limit) finish_fault(13,0);
+                else if (op==DIRECT_CS && check_target && target_offset>expanded_limit) finish_fault(13,0);
                 else begin
-                    cache_selector<=op==DIRECT_CS ? {sel[15:2],privilege} : sel;
-                    cache_base<={high_q[31:24],high_q[7:0],low_q[31:16]};
-                    cache_limit<=expanded_limit;
-                    cache_ar<={high_q[23:22],1'b0,high_q[20],4'd0,updated_access};
                     if (ltr || set_accessed) phase<=UPDATE;
                     else begin cache_valid<=op!=READ_RAW; done<=1; phase<=IDLE; end
                 end

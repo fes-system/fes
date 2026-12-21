@@ -59,6 +59,9 @@ module fes_de25_hps_window_capture #(
 
     fes_hps_ddr_guard #(.DATA_W(128), .ADDR_W(28)) port0 (
         .clk(p0_clk),
+`ifdef FES_HPS_DDR_GUARD_RESET
+        .reset(p0_local_reset),
+`endif
         .hold(p0_reset),
         .drained(p0_drained),
         .address(p0_address),

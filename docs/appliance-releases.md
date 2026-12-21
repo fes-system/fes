@@ -347,7 +347,11 @@ bootstrap ABI and kernel). Write it from the release directory with
 `fes-catalog-publish os-image --linux-release` and list it with the image in
 the publisher spec ([publish spec](../config/catalog-v2/README.md#os-images)).
 Nightly lists kit-tested images from `main`; stable lists promoted nightly
-images. Kits do not yet read the list; until they do, use `fes-update` below.
+images. Managed Linux kits follow the list: Tenfoot downloads and stages a
+newer image of the kit's channel, applies it after 15 minutes with no input
+and no game, and confirms the trial from the new image. Settings > System
+image does the same on request ([kit side](../sources/FogCast/docs/ARCHITECTURE.md)).
+Use `fes-update` below for images outside a channel and for recovery.
 
 ## Update and recover
 

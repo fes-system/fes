@@ -72,6 +72,7 @@ type sessionResult struct {
 	Execution          string                         `json:"execution,omitempty"`
 	Media              string                         `json:"media,omitempty"`
 	MediaName          string                         `json:"media_name,omitempty"`
+	MediaNames         map[uint8]string               `json:"media_names,omitempty"`
 	MediaEjected       bool                           `json:"media_ejected,omitempty"`
 	Progress           *sessionProgress               `json:"progress,omitempty"`
 	Input              *host.RemoteInputStatus        `json:"input,omitempty"`
@@ -113,7 +114,7 @@ type sessionCoordinator struct {
 	packageOwned      bool
 	nativeStoppedIdle bool // Soft-stopped non-package fpga_native label left set after idle cleanup
 	mediaState        string
-	liveMediaName     string
+	liveMediaNames    map[uint8]string
 	liveMediaBinding  protocol.DevelopmentMediaBinding
 	liveMediaFlightID string
 	liveMediaEjected  bool
@@ -357,7 +358,14 @@ func (s *sessionCoordinator) publicSession(st protocol.Status, progress *session
 	s.mu.Lock()
 	result.ID = s.id
 	result.FlightID = s.flightID
-	name, binding, mediaFlightID, mediaEjected := s.liveMediaName, s.liveMediaBinding, s.liveMediaFlightID, s.liveMediaEjected
+	var liveNames map[uint8]string
+	if len(s.liveMediaNames) > 0 {
+		liveNames = make(map[uint8]string, len(s.liveMediaNames))
+		for u, n := range s.liveMediaNames {
+			liveNames[u] = n
+		}
+	}
+	binding, mediaFlightID, mediaEjected := s.liveMediaBinding, s.liveMediaFlightID, s.liveMediaEjected
 	s.mu.Unlock()
 	if s.target != "" {
 		result.Target = s.target
@@ -372,18 +380,33 @@ func (s *sessionCoordinator) publicSession(st protocol.Status, progress *session
 		st.State == protocol.StateActive && st.CorePackage != nil &&
 		st.CorePackage.PackageID == binding.PackageID && st.CorePackage.Generation == binding.Generation
 	if mediaBindingMatches {
-		unit, observed := protocol.MediaUnit(st.CorePackage, 0)
-		if !observed {
-			result.MediaName = name
+		var names map[uint8]string
+		for u, n := range liveNames {
+			if n == "" {
+				continue
+			}
+			unit, observed := protocol.MediaUnit(st.CorePackage, u)
+			if (!observed && u == 0) || (observed && unit.State == protocol.MediaUnitReady) {
+				if names == nil {
+					names = make(map[uint8]string)
+				}
+				names[u] = n
+			}
+		}
+		if len(names) > 0 {
+			result.MediaNames = names
+		}
+		if _, observed := protocol.MediaUnit(st.CorePackage, 0); !observed {
+			result.MediaName = names[0]
 			result.MediaEjected = mediaEjected
-		} else if unit.State == protocol.MediaUnitReady {
-			result.MediaName = name
+		} else {
+			result.MediaName = names[0]
 		}
 	} else if st.State != "" {
 		// A confirmed filename belongs only to the observed session flight and
 		// package binding, so a relaunch that reuses a generation cannot revive it.
 		s.mu.Lock()
-		if s.liveMediaName == name && s.liveMediaBinding == binding && s.liveMediaFlightID == mediaFlightID {
+		if s.liveMediaBinding == binding && s.liveMediaFlightID == mediaFlightID {
 			s.clearLiveMediaNameLocked()
 		}
 		s.mu.Unlock()
@@ -450,8 +473,31 @@ func (s *sessionCoordinator) bindExecutionPackageLocked(st protocol.Status) {
 
 // clearLiveMediaNameLocked retires the complete identity of a cached filename.
 // The caller must hold s.mu.
+func (s *sessionCoordinator) setLiveMediaUnitNameLocked(unit uint8, name string, b protocol.DevelopmentMediaBinding, flightID string) {
+	if s.liveMediaBinding != b || s.liveMediaFlightID != flightID {
+		s.liveMediaNames = nil
+		s.liveMediaBinding = b
+		s.liveMediaFlightID = flightID
+		s.liveMediaEjected = false
+	}
+	if s.liveMediaNames == nil {
+		s.liveMediaNames = make(map[uint8]string)
+	}
+	s.liveMediaNames[unit] = name
+	if unit == 0 {
+		s.liveMediaEjected = false
+	}
+}
+
+func (s *sessionCoordinator) clearLiveMediaUnitNameLocked(unit uint8) {
+	delete(s.liveMediaNames, unit)
+	if unit == 0 {
+		s.liveMediaEjected = false
+	}
+}
+
 func (s *sessionCoordinator) clearLiveMediaNameLocked() {
-	s.liveMediaName = ""
+	s.liveMediaNames = nil
 	s.liveMediaBinding = protocol.DevelopmentMediaBinding{}
 	s.liveMediaFlightID = ""
 	s.liveMediaEjected = false

@@ -1,7 +1,9 @@
 # Shared Kits and Powerboat
 
 Policy root: [AGENTS.md](../../AGENTS.md). This is the only copy of these
-rules. Decided by Deano, 10 Dec 2026.
+rules. Decided by Deano, 10 Dec 2026. Adding a kit, writing or replacing
+its SD card, updating Linux or FesOS, promoting a baseline and rolling
+back: [kit provisioning](kit-provisioning.md).
 
 Outside agent sessions have ignored these rules. Obey them.
 
@@ -9,21 +11,24 @@ Kits of the same type are equivalent. Any core is fine on any kit of that
 type, whichever one is free.
 
 - DE10-Nano: Kit A and Kit B.
-- DE25-Nano: J8G (serial `TRWU8J8G`, kit id `de25-j8g`) and CBL (serial
-  `TRWU8CBL`, kit id `de25-cbl`). CBL is a normal DE25 kit. It is not on
-  recovery hold.
+- DE25-Nano: discovered dynamically from `~/kit-status/de25-<SERIAL>-STATUS.md`
+  (short serial names, e.g. J8G `TRWU8J8G` / `de25-j8g` and CBL `TRWU8CBL` /
+  `de25-cbl`). CBL is a normal DE25 kit. It is not on recovery hold.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
 check, card-write guard and restore baseline. One job per kit at a time.
 
-Both DE25 kits share one physical HDMI capture switch. CBL is the kit
-normally routed to capture. J8G is captured only when the owner flips the
-switch by hand on request. DE25 jobs that need video default to CBL. A J8G
-video job waits for that switch. The capture node is
-`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+Both DE25 kits share one physical HDMI capture switch. Capture defaults to
+J8G (`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so its HDMI capture is
+unusable and non-video jobs (`--needs-video no`) prefer CBL (or another
+non-capture kit), while video jobs (and jobs that do not declare video)
+default to J8G and wait for it. Moving capture to another capture-capable
+kit requires the owner to flip the switch by hand and set
+`DE25_HDMI_SWITCH`. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
+Do not open the raw MS2109 device.
 
-Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL, the
+Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL, the
 same as Linux. A flaky result is investigated and rerun, not waived. QEMU,
 host tests and DE25-Nano cross-builds stay the CI lane. SD boot trials need
 no separate human approval beyond the kit claim. Flash, JTAG and QSPI writes
@@ -32,10 +37,21 @@ still need the owner's direct message as approval (`source` =
 CBL-specific; giving it a kit argument is a follow-up.
 
 1. MUST claim the kit before you touch it, and log the result when you
-   finish. There is no separate Powerboat host claim. Record owner, PR,
-   and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`,
-   `de25-TRWU8J8G-STATUS.md` (J8G), or `de25-TRWU8CBL-STATUS.md` (CBL).
+   finish. There is no separate Powerboat host claim.
+   - DE10 kits: record owner, PR, and start time in
+     `~/kit-status/kitA-STATUS.md` or `kitB-STATUS.md`.
+   - DE25 kits (`~/kit-status/de25-<SERIAL>-STATUS.md`, e.g.
+     `de25-TRWU8J8G-STATUS.md` (J8G), `de25-TRWU8CBL-STATUS.md` (CBL)): every
+     DE25 claim MUST go through `scripts/powerboat/de25_pool.py` (Powerboat
+     copy `~/lander-hilq/de25_pool.py`) with `--wait --run`, for example:
+     `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`.
+     Waiters are served in FIFO ticket order; a hand-rolled `flock` claim on
+     the `STATUS` locks or a `de25_pool.py` call without `--wait` jumps the
+     queue and starves other waiters, including `hilq` HIL runs. Inspect the
+     queue read-only with `--queue`. Only the pool's `--run` child
+     (`DE25_POOL_HELD=1`) writes the ledger claim itself; the pool holds the
+     locks and records the enclosing `de25-pool-run` claim and `FREE` /
+     `RESTORE_INCOMPLETE` release.
    That log is the single source of truth. NEVER take a kit that is leased
    or claimed by someone else. NEVER use a Slack reservation, and NEVER
    require a person to be present.

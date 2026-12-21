@@ -1,6 +1,84 @@
 package protocol
 
-import "github.com/fes-system/fes/sources/software/corepackage"
+import (
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
+)
+
+// MediaSlot identifies one declared media slot on a core package by its
+// runtime media unit and library role.
+type MediaSlot struct {
+	Unit uint8  `json:"unit"`
+	Role string `json:"role"`
+}
+
+// ValidMediaUnit reports whether unit is within the fes.computer unit index range.
+func ValidMediaUnit(unit uint8) bool {
+	return unit < uint8(generated.FesComputerMediaUnitCount)
+}
+
+// Valid reports whether the slot has a valid unit index and known library role.
+func (s MediaSlot) Valid() bool {
+	if !ValidMediaUnit(s.Unit) {
+		return false
+	}
+	switch s.Role {
+	case "blob", DiskRole, CassetteRole, HardDiskRole, FloppyRole, CDRole:
+		return true
+	default:
+		return false
+	}
+}
+
+// Slot returns the capability's explicit (unit, role) key when it maps to a
+// fes.computer media unit.
+func (c CoreMediaCapability) Slot() (MediaSlot, bool) {
+	if c.Unit == nil {
+		return MediaSlot{}, false
+	}
+	slot := MediaSlot{Unit: *c.Unit, Role: c.Role}
+	if !slot.Valid() {
+		return MediaSlot{}, false
+	}
+	return slot, true
+}
+
+// DeclaredMediaSlots projects the explicit (unit, role) slots declared by a
+// core package descriptor.
+func DeclaredMediaSlots(descriptor corepackage.Descriptor) []MediaSlot {
+	capabilities := DeclaredCoreMediaCapabilities(descriptor)
+	slots := make([]MediaSlot, 0, len(capabilities))
+	for _, cap := range capabilities {
+		if slot, ok := cap.Slot(); ok {
+			slots = append(slots, slot)
+		}
+	}
+	return slots
+}
+
+// MediaSlotForUnit returns the (unit, role) slot key for an observed runtime
+// media unit.
+func MediaSlotForUnit(u MediaUnitStatus) (MediaSlot, bool) {
+	if !u.Valid() {
+		return MediaSlot{}, false
+	}
+	var role string
+	switch u.Interface {
+	case AtaDiskInterface():
+		role = HardDiskRole
+	case PcFloppyInterface():
+		role = FloppyRole
+	case AtapiCdInterface():
+		role = CDRole
+	case Apple2FloppyInterface(), C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface(), SpectrumDiskInterface():
+		role = DiskRole
+	case SpectrumTapeInterface(), Zx81TapeInterface():
+		role = CassetteRole
+	default:
+		return MediaSlot{}, false
+	}
+	return MediaSlot{Unit: u.Unit, Role: role}, true
+}
 
 // CoreMediaCapabilities describes the host's supported interpretation of an
 // installed package's declared contract. It is not a live target observation.
@@ -44,6 +122,9 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 	if descriptor.ABI.ID == "fes.application" {
 		transport = "fes-application-mailbox"
 	}
+	if descriptor.ABI.ID == "fes.mister-shell" {
+		transport = "fes-mister-shell-file-io"
+	}
 	legacyRequired, streamRequired := false, false
 	for _, contract := range descriptor.Interfaces {
 		if contract.Required && contract.Major == 1 && contract.Minor == 0 {
@@ -84,7 +165,10 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 }
 
 func supportsBlobABI(id string, major, minor int64) bool {
-	return (id == "fes.simple-computer" || id == "fes.application") && major == 1 && minor == 0
+	// A MiSTer port behind fes.mister-shell 1.x takes a file as upstream's
+	// Main_MiSTer sends it, at any minor of the shell.
+	return (id == "fes.simple-computer" || id == "fes.application") && major == 1 && minor == 0 ||
+		id == "fes.mister-shell" && major == 1
 }
 
 // RequiresCoreMedia applies the application's explicit startup contract. Legacy

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -65,6 +64,7 @@ func (s *Service) mediaUnitTargetLocked(b protocol.MediaUnitBinding) (serviceCli
 func (s *Service) insertMediaUnitLocked(ctx context.Context, size int64, body io.Reader, b protocol.MediaUnitBinding) (protocol.Status, error) {
 	return s.insertBoundMediaUnitLocked(ctx, size, body, b, nil)
 }
+
 func (s *Service) insertBoundMediaUnitLocked(ctx context.Context, size int64, body io.Reader, b protocol.MediaUnitBinding, library *protocol.LibraryMediaBinding, owners ...context.Context) (protocol.Status, error) {
 	return s.insertBoundMediaUnitWithInterface(ctx, size, body, b, library, nil, owners...)
 }
@@ -150,251 +150,132 @@ func (s *Service) retainMediaUnitSessionIdentity(status protocol.Status, b proto
 	return status
 }
 
-// diskUnitBinding binds a supported disk image to its declared media unit.
-func diskUnitBinding(name string, b protocol.DevelopmentMediaBinding) protocol.MediaUnitBinding {
-	unit := protocol.Apple2FloppyUnit
-	if protocol.AdmitC64DiskName(name) {
-		unit = protocol.C64DiskUnit
-	} else if protocol.AdmitAtariStFloppyName(name) {
-		unit = protocol.AtariStFloppyUnit
-	} else if protocol.AdmitPcxtFloppyName(name) {
-		unit = protocol.PcxtFloppyUnit
-	}
-	return protocol.MediaUnitBinding{PackageID: b.PackageID, Generation: b.Generation, Unit: unit, Target: b.Target, TargetID: b.TargetID}
-}
-
-func diskImageBytes(name string) (int64, bool) {
-	switch {
-	case protocol.AdmitDiskMediaName(name):
-		return protocol.Apple2FloppyBytes, true
-	case protocol.AdmitC64DiskName(name):
-		return protocol.C64DiskBytes, true
-	case protocol.AdmitAtariStFloppyName(name):
-		return protocol.AtariStFloppyBytes, true
-	case protocol.AdmitPcxtFloppyName(name):
-		return protocol.PcxtFloppyBytes, true
-	default:
-		return 0, false
-	}
-}
-
-func diskImageInterface(name string) (protocol.RuntimeContract, bool) {
-	switch {
-	case protocol.AdmitDiskMediaName(name):
-		return protocol.Apple2FloppyInterface(), true
-	case protocol.AdmitC64DiskName(name):
-		return protocol.C64DiskInterface(), true
-	case protocol.AdmitAtariStFloppyName(name):
-		return protocol.AtariStFloppyInterface(), true
-	case protocol.AdmitPcxtFloppyName(name):
-		return protocol.PcxtFloppyInterface(), true
-	default:
-		return protocol.RuntimeContract{}, false
-	}
-}
-
-func cassetteUnitBinding(b protocol.DevelopmentMediaBinding) protocol.MediaUnitBinding {
-	return protocol.MediaUnitBinding{PackageID: b.PackageID, Generation: b.Generation, Unit: protocol.SpectrumTapeUnit, Target: b.Target, TargetID: b.TargetID}
-}
-
-func spectrumDiskUnitBinding(b protocol.DevelopmentMediaBinding) protocol.MediaUnitBinding {
-	return protocol.MediaUnitBinding{PackageID: b.PackageID, Generation: b.Generation, Unit: protocol.SpectrumDiskUnit, Target: b.Target, TargetID: b.TargetID}
-}
-
-func zx81TapeUnitBinding(b protocol.DevelopmentMediaBinding) protocol.MediaUnitBinding {
-	return protocol.MediaUnitBinding{PackageID: b.PackageID, Generation: b.Generation, Unit: protocol.Zx81TapeUnit, Target: b.Target, TargetID: b.TargetID}
-}
-
-// replaceLiveDisk inserts a household disk image into the running machine.
-func (s *Service) replaceLiveDisk(parent context.Context, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	size, named := diskImageBytes(name)
-	want, known := diskImageInterface(name)
-	if !b.Valid() || b.Target == "" || protocol.ValidateDigest(mediaID) != nil || !named || !known {
-		return protocol.Status{}, protocol.DiskMediaRequestError()
-	}
-	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, 150*time.Second))
-	defer cancel()
-	release, err := s.acquireLifecycle(ctx)
-	if err != nil {
-		return protocol.Status{}, err
-	}
-	defer release()
-	store, ok := s.catalog.(coreMediaCatalog)
-	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
-	}
-	info, err := store.CoreMediaInfo(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	if info.Size != size && !(protocol.AdmitAtariStFloppyName(name) && protocol.AdmitAtariStFloppySize(info.Size)) {
-		return protocol.Status{}, protocol.DiskMediaRequestError()
-	}
-	opened, reader, err := store.OpenCoreMedia(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	defer reader.Close()
-	if opened != info {
-		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
-	}
-	unit := diskUnitBinding(name, b)
-	status, err := s.insertBoundMediaUnitWithInterface(ctx, info.Size, reader, unit, nil, &want, parent)
-	if err != nil {
-		return status, err
-	}
-	return s.retainMediaUnitSessionIdentity(status, unit), nil
-}
-
-// zx81TapeUnitActive reports an active fes.media.zx81-tape unit. Other .p
-// sessions stay on the legacy blob mailbox.
-func (s *Service) zx81TapeUnitActive(ctx context.Context, b protocol.DevelopmentMediaBinding) (bool, error) {
-	ctx = WithSessionTarget(ctx, b.Target)
-	if err := s.prepareLiveMediaClient(ctx, b); err != nil {
-		return false, err
-	}
-	s.targetMu.RLock()
-	defer s.targetMu.RUnlock()
-	client, ok := s.clientForSessionContextLocked(ctx)
-	if !ok {
-		return false, canonicalError(protocol.CodeMiSTerUnavailable, nil)
-	}
-	prior, err := client.Status(ctx)
-	if err != nil {
-		return false, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
-	}
-	unit, ok := protocol.MediaUnit(prior.CorePackage, protocol.Zx81TapeUnit)
-	return ok && unit.Interface == protocol.Zx81TapeInterface(), nil
-}
-
-// replaceLiveZx81TapeLocked inserts a .p image into the running ZX81 unit.
+// replaceComputerUnitLocked dispatches a live media insert strictly by the
+// runtime's observed interface for observed.Unit. The file extension only
+// selects the admitted image format or converter within that interface.
 // Caller holds lifecycle admission.
-func (s *Service) replaceLiveZx81TapeLocked(ctx context.Context, mediaID string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *Service) replaceComputerUnitLocked(ctx, owner context.Context, prior protocol.Status, observed protocol.MediaUnitStatus, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+	unit := protocol.MediaUnitBinding{
+		PackageID: b.PackageID, Generation: b.Generation, Unit: observed.Unit,
+		Target: b.Target, TargetID: b.TargetID,
+	}
+	if !unit.Matches(prior) {
+		return prior, mediaUnchanged(protocol.MediaUnitIdentityError())
+	}
+	var (
+		want      protocol.RuntimeContract
+		expected  *protocol.RuntimeContract
+		admitName func(string) bool
+		admitSize func(int64) bool
+		reqErr    func() *protocol.APIError
+		convert   func(corepackage.Descriptor, io.ReadCloser, int64) (int64, io.Reader, error)
+	)
+	switch observed.Interface {
+	case protocol.Apple2FloppyInterface():
+		want = protocol.Apple2FloppyInterface()
+		expected = &want
+		admitName = protocol.AdmitDiskMediaName
+		admitSize = func(sz int64) bool { return sz == protocol.Apple2FloppyBytes }
+		reqErr = protocol.DiskMediaRequestError
+	case protocol.C64DiskInterface():
+		want = protocol.C64DiskInterface()
+		expected = &want
+		admitName = protocol.AdmitC64DiskName
+		admitSize = func(sz int64) bool { return sz == protocol.C64DiskBytes }
+		reqErr = protocol.DiskMediaRequestError
+	case protocol.AtariStFloppyInterface():
+		want = protocol.AtariStFloppyInterface()
+		expected = &want
+		admitName = protocol.AdmitAtariStFloppyName
+		admitSize = protocol.AdmitAtariStFloppySize
+		reqErr = protocol.DiskMediaRequestError
+	case protocol.PcxtFloppyInterface():
+		want = protocol.PcxtFloppyInterface()
+		expected = &want
+		admitName = protocol.AdmitPcxtFloppyName
+		admitSize = func(sz int64) bool { return sz == protocol.PcxtFloppyBytes }
+		reqErr = protocol.DiskMediaRequestError
+	case protocol.Zx81TapeInterface():
+		want = protocol.Zx81TapeInterface()
+		expected = &want
+		admitName = protocol.AdmitTapeMediaName
+		admitSize = protocol.AdmitZx81TapeSize
+		reqErr = protocol.LiveMediaRequestError
+	case protocol.SpectrumTapeInterface():
+		want = protocol.SpectrumTapeInterface()
+		expected = &want
+		admitName = func(n string) bool { return n == "" || protocol.AdmitSpectrumCassetteName(n) }
+		admitSize = protocol.AdmitSpectrumTapeSize
+		reqErr = protocol.CassetteMediaRequestError
+		convert = func(desc corepackage.Descriptor, reader io.ReadCloser, sz int64) (int64, io.Reader, error) {
+			stream, err := spectrumCassetteStream(desc, name, reader, sz)
+			if err != nil {
+				return 0, nil, err
+			}
+			return int64(len(stream)), bytes.NewReader(stream), nil
+		}
+	case protocol.SpectrumDiskInterface():
+		want = protocol.SpectrumDiskInterface()
+		expected = &want
+		admitName = protocol.AdmitSpectrumDiskName
+		admitSize = protocol.AdmitSpectrumDiskSize
+		reqErr = protocol.SpectrumDiskRequestError
+		convert = func(desc corepackage.Descriptor, reader io.ReadCloser, sz int64) (int64, io.Reader, error) {
+			system, ok := protocol.SpectrumDiskSystem(desc)
+			if !ok || !system.Admit(name) {
+				_ = reader.Close()
+				return 0, nil, mediaUnchanged(protocol.SpectrumDiskRequestError())
+			}
+			image, err := spectrumDiskImage(reader, sz, system, false)
+			if err != nil {
+				return 0, nil, err
+			}
+			return int64(len(image)), bytes.NewReader(image), nil
+		}
+	default:
+		return prior, mediaUnchanged(protocol.MediaUnitRequestError())
+	}
+	if !admitName(name) {
+		return prior, mediaUnchanged(reqErr())
+	}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+		return prior, mediaUnchanged(canonicalError(protocol.CodeUnsupportedOperation, nil))
 	}
 	info, err := store.CoreMediaInfo(ctx, mediaID)
 	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
+		return prior, mediaUnchanged(mapCoreMediaError(err))
 	}
-	if !protocol.AdmitZx81TapeSize(info.Size) {
-		return protocol.Status{}, protocol.LiveMediaRequestError()
+	if !admitSize(info.Size) {
+		return prior, mediaUnchanged(reqErr())
 	}
-	opened, reader, err := store.OpenCoreMedia(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	defer reader.Close()
-	if opened != info {
-		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
-	}
-	unit := zx81TapeUnitBinding(b)
-	status, err := s.insertMediaUnitLocked(ctx, info.Size, reader, unit)
-	if err != nil {
-		return status, err
-	}
-	return s.retainMediaUnitSessionIdentity(status, unit), nil
-}
-
-// replaceLiveSpectrumDisk inserts a .trd or .scl image into the running
-// machine's TR-DOS drive, or a .dsk into its +3 drive, converted to the
-// unit's raw track image without the boot flag, so the running software sees
-// a changed disk.
-func (s *Service) replaceLiveSpectrumDisk(parent context.Context, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	if !b.Valid() || b.Target == "" || protocol.ValidateDigest(mediaID) != nil || !protocol.AdmitSpectrumDiskName(name) {
-		return protocol.Status{}, protocol.SpectrumDiskRequestError()
-	}
-	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, 150*time.Second))
-	defer cancel()
-	release, err := s.acquireLifecycle(ctx)
-	if err != nil {
-		return protocol.Status{}, err
-	}
-	defer release()
-	store, ok := s.catalog.(coreMediaCatalog)
-	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
-	}
-	info, err := store.CoreMediaInfo(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	if !protocol.AdmitSpectrumDiskSize(info.Size) {
-		return protocol.Status{}, protocol.SpectrumDiskRequestError()
-	}
-	inspection, err := s.installedCoreInspection(ctx, b.PackageID)
-	if err != nil {
-		return protocol.Status{}, err
-	}
-	system, ok := protocol.SpectrumDiskSystem(inspection.Descriptor)
-	if !ok || !system.Admit(name) {
-		return protocol.Status{}, protocol.SpectrumDiskRequestError()
+	var desc corepackage.Descriptor
+	if convert != nil {
+		inspection, err := s.installedCoreInspection(ctx, b.PackageID)
+		if err != nil {
+			return prior, mediaUnchanged(err)
+		}
+		desc = inspection.Descriptor
 	}
 	opened, reader, err := store.OpenCoreMedia(ctx, mediaID)
 	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
+		return prior, mediaUnchanged(mapCoreMediaError(err))
 	}
 	if opened != info {
-		reader.Close()
-		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
+		_ = reader.Close()
+		return prior, mediaUnchanged(canonicalError(protocol.CodeInternal, nil))
 	}
-	image, err := spectrumDiskImage(reader, info.Size, system, false)
-	if err != nil {
-		return protocol.Status{}, err
+	payloadSize := info.Size
+	var payload io.Reader = reader
+	if convert != nil {
+		payloadSize, payload, err = convert(desc, reader, info.Size)
+		if err != nil {
+			return prior, mediaUnchanged(err)
+		}
+	} else {
+		defer reader.Close()
 	}
-	unit := spectrumDiskUnitBinding(b)
-	status, err := s.insertMediaUnitLocked(ctx, int64(len(image)), bytes.NewReader(image), unit)
-	if err != nil {
-		return status, err
-	}
-	return s.retainMediaUnitSessionIdentity(status, unit), nil
-}
-
-// replaceLiveCassette inserts a Spectrum tape image into the running
-// Spectrum, converted to the unit's PZX stream, or a snapshot the package
-// runs, converted to its restore stream.
-func (s *Service) replaceLiveCassette(parent context.Context, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
-	if !b.Valid() || b.Target == "" || protocol.ValidateDigest(mediaID) != nil || name != "" && !protocol.AdmitSpectrumCassetteName(name) {
-		return protocol.Status{}, protocol.CassetteMediaRequestError()
-	}
-	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, 150*time.Second))
-	defer cancel()
-	release, err := s.acquireLifecycle(ctx)
-	if err != nil {
-		return protocol.Status{}, err
-	}
-	defer release()
-	store, ok := s.catalog.(coreMediaCatalog)
-	if !ok {
-		return protocol.Status{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
-	}
-	info, err := store.CoreMediaInfo(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	if !protocol.AdmitSpectrumTapeSize(info.Size) {
-		return protocol.Status{}, protocol.CassetteMediaRequestError()
-	}
-	opened, reader, err := store.OpenCoreMedia(ctx, mediaID)
-	if err != nil {
-		return protocol.Status{}, mapCoreMediaError(err)
-	}
-	if opened != info {
-		reader.Close()
-		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
-	}
-	inspection, err := s.installedCoreInspection(ctx, b.PackageID)
-	if err != nil {
-		reader.Close()
-		return protocol.Status{}, err
-	}
-	stream, err := spectrumCassetteStream(inspection.Descriptor, name, reader, info.Size)
-	if err != nil {
-		return protocol.Status{}, err
-	}
-	unit := cassetteUnitBinding(b)
-	status, err := s.insertMediaUnitLocked(ctx, int64(len(stream)), bytes.NewReader(stream), unit)
+	status, err := s.insertBoundMediaUnitWithInterface(ctx, payloadSize, payload, unit, nil, expected, owner)
 	if err != nil {
 		return status, err
 	}

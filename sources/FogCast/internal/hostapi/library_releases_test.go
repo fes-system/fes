@@ -1,12 +1,15 @@
 package hostapi_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -95,5 +98,102 @@ func TestGamesByGameWindowAndReleases(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("%s = %d, want 400", raw, resp.StatusCode)
 		}
+	}
+}
+
+func TestGamesByGameWindowAndReleasesBareMachine(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgTOML := "selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='private-secret'\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(dir, "library.sqlite3")
+	svc, err := fogcast.Open(ctx, fogcast.Paths{
+		Config:       cfgPath,
+		Index:        indexPath,
+		Staging:      filepath.Join(dir, "staging"),
+		CorePackages: filepath.Join(dir, "installed"),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	payload := []byte("zx81-bitstrm")
+	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(payload))
+	text := strings.ReplaceAll(string(manifest), "fes.pong", "fes.zx81")
+	text = strings.ReplaceAll(text, "size = 12", fmt.Sprintf("size = %d", len(payload)))
+	text = strings.ReplaceAll(text, "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", sha)
+	var archive bytes.Buffer
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{"manifest.toml", []byte(text)}, {"core.rbf", payload}} {
+		header := make([]byte, 512)
+		copy(header, file.name)
+		copy(header[100:], "0000644\x00")
+		copy(header[108:], "0000000\x00")
+		copy(header[116:], "0000000\x00")
+		copy(header[124:], fmt.Sprintf("%011o\x00", len(file.data)))
+		copy(header[136:], "00000000000\x00")
+		copy(header[148:], "        ")
+		header[156] = '0'
+		copy(header[257:], "ustar\x00")
+		copy(header[263:], "00")
+		sum := 0
+		for _, value := range header {
+			sum += int(value)
+		}
+		copy(header[148:], fmt.Sprintf("%06o\x00 ", sum))
+		archive.Write(header)
+		archive.Write(file.data)
+		archive.Write(make([]byte, (512-len(file.data)%512)%512))
+	}
+	archive.Write(make([]byte, 1024))
+	inspection, _, err := svc.ImportCorePackage(ctx, int64(archive.Len()), bytes.NewReader(archive.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.OpenContext(ctx, indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cat.Close()
+	if _, err := cat.CreateCoreEntry(ctx, "Sinclair ZX81", inspection.Descriptor.Core.ID, inspection.PackageID); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(hostapi.New(svc))
+	defer srv.Close()
+	client := hostclient.NewClient(srv.URL, srv.Client())
+	page, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+		Query:  hostclient.GameListQuery{Availability: "all", Limit: 24},
+		ByGame: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || len(page.Games) != 1 {
+		t.Fatalf("by-game window = %d %+v", page.Total, page.Games)
+	}
+	row := page.Games[0]
+	if !row.LaunchEligible() {
+		t.Fatalf("window row not launchable: %+v (block=%q)", row, row.LaunchBlock())
+	}
+	releases, err := client.GameReleases(ctx, row.GameKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(releases) != 1 || releases[0].ID != row.ID || releases[0].CoreID != "fes.zx81" || releases[0].State != "available" {
+		t.Fatalf("releases = %+v", releases)
+	}
+	if releases[0].LaunchEligible() != row.LaunchEligible() || !releases[0].LaunchEligible() {
+		t.Fatalf("release launchable = %v, window launchable = %v", releases[0].LaunchEligible(), row.LaunchEligible())
 	}
 }

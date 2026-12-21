@@ -159,8 +159,7 @@ type launchInvalidMediaCatalog struct{ *catalog.Store }
 
 func (s *launchInvalidMediaCatalog) CoreEntry(ctx context.Context, id string) (catalog.CoreEntry, error) {
 	entry, err := s.Store.CoreEntry(ctx, id)
-	entry.MediaRole = "invalid-role"
-	entry.MediaID = strings.Repeat("a", 64)
+	entry.Media = []catalog.SlotMedia{{Unit: 0, Role: "invalid-role", MediaID: strings.Repeat("a", 64)}}
 	return entry, err
 }
 

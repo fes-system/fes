@@ -1,8 +1,16 @@
 package corecatalog
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,11 +44,11 @@ func linuxDescriptor(t *testing.T) OSImageDescriptor {
 	}
 }
 
-func tamagoDescriptor() OSImageDescriptor {
+func fesosDescriptor() OSImageDescriptor {
 	fit := strings.Repeat("c", 64)
 	return OSImageDescriptor{
 		Format: OSImageDescriptorFormat, FormatVersion: "1.0",
-		Platform: "de25-nano.tamago", Board: "de25-nano", OS: OSTamaGo,
+		Platform: "de25-nano.fesos", Board: "de25-nano", OS: OSFesOS,
 		Version: "2026.12.15-1", FESRevision: testRev,
 		Payload:  OSImagePayload{Kind: PayloadDualBootFIT, URL: "blobs/sha256/cc/" + fit + ".itb", SHA256: fit, Size: 9 << 20},
 		Requires: OSImageRequires{DualBootABI: DualBootABIV1},
@@ -57,7 +65,7 @@ func roundTrip(t *testing.T, d OSImageDescriptor) (OSImageDescriptor, error) {
 }
 
 func TestOSImageDescriptorRoundTrip(t *testing.T) {
-	for _, d := range []OSImageDescriptor{linuxDescriptor(t), tamagoDescriptor()} {
+	for _, d := range []OSImageDescriptor{linuxDescriptor(t), fesosDescriptor()} {
 		got, err := roundTrip(t, d)
 		if err != nil {
 			t.Fatalf("%s: %v", d.Platform, err)
@@ -99,10 +107,10 @@ func TestOSImageDescriptorRefusesInconsistentRecords(t *testing.T) {
 		"linux on tamago":   func(d *OSImageDescriptor) { d.Linux = linuxDescriptor(t).Linux },
 		"rootfs on tamago":  func(d *OSImageDescriptor) { d.Payload.Kind = PayloadApplianceRootfs },
 		"unknown os":        func(d *OSImageDescriptor) { d.OS, d.Platform = "zephyr", "de25-nano.zephyr" },
-		"dotted board name": func(d *OSImageDescriptor) { d.Board, d.Platform = "de25.nano", "de25.nano.tamago" },
+		"dotted board name": func(d *OSImageDescriptor) { d.Board, d.Platform = "de25.nano", "de25.nano.fesos" },
 	}
 	for name, mutate := range tamago {
-		d := tamagoDescriptor()
+		d := fesosDescriptor()
 		mutate(&d)
 		if _, err := roundTrip(t, d); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -111,7 +119,7 @@ func TestOSImageDescriptorRefusesInconsistentRecords(t *testing.T) {
 }
 
 func TestOSImageDescriptorFormatVersions(t *testing.T) {
-	raw, err := json.Marshal(tamagoDescriptor())
+	raw, err := json.Marshal(fesosDescriptor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +144,7 @@ func TestOSImageDescriptorFormatVersions(t *testing.T) {
 }
 
 func TestOSImageDescriptorMatchesEntry(t *testing.T) {
-	d := tamagoDescriptor()
+	d := fesosDescriptor()
 	entry := OSImageV2{Platform: d.Platform, Version: d.Version}
 	if err := d.MatchesEntry(entry); err != nil {
 		t.Fatal(err)
@@ -144,5 +152,113 @@ func TestOSImageDescriptorMatchesEntry(t *testing.T) {
 	entry.Platform = "de25-nano.linux"
 	if err := d.MatchesEntry(entry); err == nil {
 		t.Fatal("descriptor for another platform matched")
+	}
+}
+
+func TestFetchOSImageIntoMemory(t *testing.T) {
+	fit := []byte(strings.Repeat("fit", 1000))
+	sum := sha256.Sum256(fit)
+	d := fesosDescriptor()
+	d.Payload.SHA256, d.Payload.Size, d.Payload.URL = hex.EncodeToString(sum[:]), int64(len(fit)), "blobs/fit.itb"
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsum := sha256.Sum256(raw)
+	entry := OSImageV2{ID: "de25-nano.fesos-1", Version: d.Version, Platform: d.Platform, PublishedAt: "2026-12-15T00:00:00Z",
+		URL: "blobs/d.json", SHA256: hex.EncodeToString(dsum[:]), Size: int64(len(raw))}
+	payload := fit
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/blobs/d.json":
+			_, _ = w.Write(raw)
+		case "/blobs/fit.itb":
+			_, _ = w.Write(payload)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &RemoteClient{HTTPClient: srv.Client()}
+	src := Source{ID: "official", BaseURL: srv.URL, Official: true, Enabled: true}
+	ctx := context.Background()
+	got, err := client.FetchOSImageDescriptor(ctx, src, entry)
+	if err != nil || got.Payload.SHA256 != d.Payload.SHA256 {
+		t.Fatalf("descriptor = %+v, %v", got, err)
+	}
+	data, err := client.FetchOSImagePayload(ctx, src, got, MaxDualBootFITSize)
+	if err != nil || string(data) != string(fit) {
+		t.Fatalf("payload = %d bytes, %v", len(data), err)
+	}
+	if _, err := client.FetchOSImagePayload(ctx, src, got, 10); err == nil {
+		t.Fatal("payload over the limit fetched")
+	}
+	payload = []byte(strings.Repeat("bad", 1000))
+	if _, err := client.FetchOSImagePayload(ctx, src, got, MaxDualBootFITSize); err == nil {
+		t.Fatal("tampered payload accepted")
+	}
+	entry.Version = "other"
+	if _, err := client.FetchOSImageDescriptor(ctx, src, entry); err == nil {
+		t.Fatal("descriptor for another entry accepted")
+	}
+
+	older := entry
+	older.ID, older.PublishedAt = "de25-nano.fesos-0", "2026-12-01T00:00:00Z"
+	other := entry
+	other.Platform = "de10-nano.linux"
+	list := OSImagesFor(IndexV2{OSImages: []OSImageV2{older, other, entry}}, d.Platform)
+	if len(list) != 2 || list[0].ID != entry.ID {
+		t.Fatalf("OSImagesFor = %+v", list)
+	}
+}
+
+func TestOpenOSImagePayloadChecksAsTheLastByteArrives(t *testing.T) {
+	dir := t.TempDir()
+	image := []byte(strings.Repeat("rootfs", 4000))
+	sum := sha256.Sum256(image)
+	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data []byte) {
+		if err := os.WriteFile(filepath.Join(dir, "blobs", "img"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := OSImageDescriptor{Payload: OSImagePayload{URL: "blobs/img", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(image))}}
+	src := Source{ID: "official", BaseURL: dir, Official: true, Enabled: true}
+	client := &RemoteClient{}
+	// readExact reads only Size bytes, as an upload with a fixed
+	// Content-Length does, so the digest must be checked by then.
+	readExact := func() error {
+		r, err := client.OpenOSImagePayload(context.Background(), src, d)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.ReadFull(r, make([]byte, d.Payload.Size))
+		return err
+	}
+	write(image)
+	if err := readExact(); err != nil {
+		t.Fatalf("good image: %v", err)
+	}
+	bad := append([]byte(nil), image...)
+	bad[len(bad)-1] ^= 1
+	write(bad)
+	if err := readExact(); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("tampered image: %v", err)
+	}
+	write(image[:len(image)-1])
+	if err := readExact(); err == nil {
+		t.Fatal("short image accepted")
+	}
+	write(append(append([]byte(nil), image...), 'x'))
+	r, err := client.OpenOSImagePayload(context.Background(), src, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := io.ReadAll(r); err == nil || !strings.Contains(err.Error(), "longer") {
+		t.Fatalf("long image: %v", err)
 	}
 }

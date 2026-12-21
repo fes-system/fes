@@ -2,7 +2,7 @@
 
 ## Shared kits and Powerboat (READ FIRST)
 
-The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, DE25 kits J8G and CBL. One job per kit. Never substitute across types.
+The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, and DE25 kits discovered from `~/kit-status/de25-<SERIAL>-STATUS.md` (short serial names, e.g. J8G and CBL). One job per kit. Never substitute across types.
 
 ## Development host protocol
 
@@ -66,11 +66,10 @@ activation. The stable supervisor owns the complete service group.
 
 Each DE25 kit follows the same claim, lock, exact-head HIL, restore and recovery rules
 as A/B, with its own serial-bound ledger and restore baseline in
-[the DE25 kit HIL guide](de25-kit-hil.md). Claim that kit's
-`~/kit-status/de25-<SERIAL>-STATUS.lock` and
-`~/kit-status/de25-<SERIAL>-STATUS.md.lock`, append the in-use record,
-and hold the locks through restore verification. HDMI capture uses the shared
-switch, normally routed to CBL, through `/dev/v4l/by-id/fes-ms2109-hil`. The
+[the DE25 kit HIL guide](de25-kit-hil.md). Every DE25 claim goes through
+`de25_pool.py --wait --run` ([kit provisioning](ops/kit-provisioning.md)).
+HDMI capture uses the shared switch, normally routed to J8G, through
+`/dev/v4l/by-id/fes-ms2109-hil`. CBL has no usable HDMI capture. The
 raw MS2109 device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff
 all pass. On restore failure, use that kit's own serial-by-id console and the

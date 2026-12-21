@@ -38,17 +38,23 @@ func (a *App) applyRoomActionsLocked() {
 			a.openFirmwareCardLocked(act)
 		case rooms.ActionLaunch:
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
+		case rooms.ActionLaunchCartridge:
+			a.launchCartridgeFromRoomLocked(act.GameID, act.CoreID)
 		case rooms.ActionStop:
 			if a.roomSessionMatchesLocked(act) {
 				a.startStopLocked()
 			}
 		case rooms.ActionOpenTape:
 			if a.roomSessionMatchesLocked(act) {
-				a.openTapePickerLocked()
+				if act.HasMediaUnit {
+					a.openTapePickerForUnitLocked(act.MediaUnit)
+				} else {
+					a.openTapePickerLocked()
+				}
 			}
 		case rooms.ActionChangeDisk:
 			if a.roomSessionMatchesLocked(act) {
-				a.changeSessionDiskLocked(act.MediaID, act.MediaName)
+				a.changeSessionDiskLocked(act.MediaUnit, act.MediaID, act.MediaName)
 			}
 		case rooms.ActionResumeSession:
 			a.resumeRoomSessionLocked()
@@ -146,6 +152,36 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 		ctx = context.Background()
 	}
 	go a.resolveRoomLaunch(ctx, gameID, packageID, expectedPackageID)
+}
+
+// launchCartridgeFromRoomLocked starts a scanned cartridge from a room
+// (session.launch_cartridge) on the installed core the room names, through
+// the kit host's entry preparation, as Play on a kit cartridge destination
+// does with the system's default core.
+func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
+	if a.leaseReleaseBusy {
+		a.status = "Releasing the kit"
+		return
+	}
+	if a.sessionStopOfferedLocked() {
+		a.status = "Stop the running machine before starting a new hardware setup."
+		return
+	}
+	game, ok := a.room.CachedGame(strings.TrimSpace(gameID))
+	if !ok || !game.KitHostCartridgeEligible() {
+		a.status = "This game can't start yet."
+		return
+	}
+	if !a.kitHost {
+		a.status = "The kit host is required to start this cartridge."
+		return
+	}
+	packageID, ok := a.cartridgePackageLocked(strings.TrimSpace(coreID), game.System)
+	if !ok {
+		a.status = "No " + systemLabel(game.System) + " core is installed."
+		return
+	}
+	a.startKitHostEntryLocked(packageID, game.ID, game.Title)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {

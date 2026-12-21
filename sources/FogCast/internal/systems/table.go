@@ -78,7 +78,7 @@ var table = []Row{
 		Tags: []string{"discrete-logic"}, Capability: CapabilityCatalog,
 	},
 	{PlatformID: "n64", Label: "Nintendo 64", Extensions: []string{".n64", ".z64", ".v64"}, Capability: CapabilityCatalog},
-	{PlatformID: "psx", Label: "PlayStation", Extensions: []string{".cue", ".chd", ".pbp", ".iso", ".img"}, Capability: CapabilityCatalog},
+	{FolderAlias: "PSX", PlatformID: protocol.PsxPlatform, Label: "PlayStation", Extensions: []string{".cue", ".chd", ".pbp", ".iso", ".img"}, Capability: CapabilityCatalog},
 	{
 		FolderAlias: "SMS", PlatformID: protocol.SystemSMS, LaunchSystem: protocol.SystemSMS, Label: "Sega Master System",
 		Tags:       []string{"cpu:z80", "vdp:sega-315-5124", "vdp:tms9918-family", "audio:sn76489"},
@@ -99,6 +99,7 @@ var table = []Row{
 	},
 	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Sega CD", PlatformID: protocol.MegaCDPlatform, Label: "Sega CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
+	{FolderAlias: "NeoGeo", PlatformID: protocol.NeoGeoPlatform, Label: "Neo Geo", Extensions: []string{".neo"}, Capability: CapabilityCatalog},
 	{PlatformID: "32x", Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
 	{PlatformID: "saturn", Label: "Saturn", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{PlatformID: "dc", Label: "Dreamcast", Extensions: []string{".gdi", ".cdi", ".chd"}, Capability: CapabilityCatalog},

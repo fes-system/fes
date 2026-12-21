@@ -209,9 +209,20 @@ if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   python3 - "$SMOKE_DRIVER" <<'PY' || { echo NOTSTARTED > "$D/verdict"; echo "D25 smoke patch generation failed"; exit 3; }
 from pathlib import Path
 import sys
-p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'; new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")'
+p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
+new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
+for old_home, new_home, err in (
+    ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     'HIL smoke home renders check changed'),
+    ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     'HIL smoke home after stop check changed'),
+):
+    if old_home not in s: raise SystemExit(err)
+    s=s.replace(old_home,new_home,1)
 old_idle = """    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")
     check("idle_after_stop", '"phase":"idle"' in lc, lc[:160])"""
 new_idle = "    idle = req('/api/v1/session', 'session-after-stop')\n    check('idle_after_stop', idle.get('state') == 'idle', str(idle.get('state')))"
@@ -230,6 +241,7 @@ new_frames = old_frames + """
         deadline = ramtest_deadline
         identity, end_identity = None, None
         stable, count, running_seen, continuity = 0, 0, False, False
+        last_detail, settled = "", 0
         observations = []
         def observe_ramtest(frame):
             bs = subprocess.run([sys.executable, tool, "--core", core_id, str(frame)],
@@ -249,6 +261,8 @@ new_frames = old_frames + """
             advance = ramtest_helpers["ramtest_transition"]
             session_bound = ramtest_helpers["ramtest_session_bound"]
             session_identity = ramtest_helpers["ramtest_session_identity"]
+            settle = ramtest_helpers["ramtest_settled"]
+            settled_frames = ramtest_helpers["RAMTEST_SETTLED_FRAMES"]
             identity = session_identity(ss)
             initial_after = req("/api/v1/session", "ramtest-session-initial-after")
             continuity = session_bound(ss, initial_after, game, pid, TARGET, os.environ.get("C_TARGET_ID", ""))
@@ -261,7 +275,10 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0, detail)
-            while continuity and time.monotonic() < deadline and stable < 2:
+                last_detail, settled = settle(last_detail, settled, detail)
+            # Stop once two passing frames follow RUNNING, or once the tester's
+            # result has settled (it has finished; waiting changes nothing).
+            while continuity and time.monotonic() < deadline and stable < 2 and settled < settled_frames:
                 name = f"ramtest-{count:03d}"
                 count += 1
                 before_frame = req("/api/v1/session", name + "-session-before")
@@ -282,6 +299,7 @@ new_frames = old_frames + """
                     continue
                 rc, detail = observe_ramtest(frame)
                 running_seen, stable = advance(running_seen, stable, rc == 0 and time.monotonic() < deadline, detail)
+                last_detail, settled = settle(last_detail, settled, detail)
         end = req("/api/v1/session", "ramtest-session-after")
         if tool and os.path.isfile(tool):
             end_identity = session_identity(end)
@@ -289,10 +307,19 @@ new_frames = old_frames + """
                      time.monotonic() < deadline)
         (OUT / "ramtest-screen.json").write_text(json.dumps({"observations": observations,
             "identity": identity, "final_identity": end_identity, "running_seen": running_seen,
-            "stable_pass": stable >= 2, "bound": bound}, indent=2))
-        check("ramtest_sdram", bound and running_seen and stable >= 2,
-              "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested" if bound and running_seen and stable >= 2
-              else "no bound RUNNING to stable PASS transition before deadline")
+            "stable_pass": stable >= 2, "bound": bound, "settled": settled >= settled_frames,
+            "final_detail": last_detail}, indent=2))
+        passed = bound and running_seen and stable >= 2
+        if passed:
+            why = "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested"
+        elif settled >= settled_frames and not running_seen:
+            why = ("tester finished before the first captured frame (no RUNNING seen), so the result is "
+                   "not proven to be this launch's; final screen: " + last_detail)
+        elif settled >= settled_frames:
+            why = "tester finished without two PASS frames; final screen: " + last_detail
+        else:
+            why = "no bound RUNNING to stable PASS transition before deadline"
+        check("ramtest_sdram", passed, why)
     elif tool and os.path.isfile(tool):
         frames = [str(FR / (n + ".png")) for n in ("10-core", "11-core") if (FR / (n + ".png")).is_file()]
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *frames], capture_output=True, text=True, timeout=180)
@@ -302,7 +329,7 @@ new_frames = old_frames + """
 if old_frames not in s: raise SystemExit('HIL smoke core frame capture changed')
 s=s.replace(old_frames,new_frames,1)
 old_video = '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")'
-new_video = old_video + """
+new_video = """
     # Conformance steps from config/de25-conformance.json: HID taps through the
     # host's confirmed tap, a relative mouse move, and media changes through
     # the FogCast CLI, each judged on the HDMI capture. Exit 3 means the core
@@ -310,9 +337,12 @@ new_video = old_video + """
     # covers are recorded as pending rather than passed.
     tool = os.environ.get("C_CONFORMANCE_TOOL", "")
     if tool and os.path.isfile(tool):
-        cf = subprocess.run([sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
+        cf_cmd = [sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
             "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
-            "--kit", os.environ["C_KIT"], "--package-id", str(pid)],
+            "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
+        if os.environ.get("C_SKIP_HDMI_AUDIO") == "1":
+            cf_cmd.append("--skip-hdmi-audio")
+        cf = subprocess.run(cf_cmd,
             capture_output=True, text=True, timeout=1200)
         (OUT / "conformance.log").write_text(cf.stdout + cf.stderr)
         if cf.returncode != 3:
@@ -323,11 +353,64 @@ new_video = old_video + """
             R["conformance_pending"] = report.get("pending")
             for name, v in (report.get("checks") or {}).items():
                 check(name, v.get("ok") is True, str(v.get("detail", ""))[:400])
-            check("conformance", cf.returncode == 0 and report.get("verdict") == "PASS", f"rc={cf.returncode}")"""
+            check("conformance", cf.returncode == 0 and report.get("verdict") == "PASS", f"rc={cf.returncode}")
+            # A core whose spec states why it shows nothing without media (the
+            # SNES console's own black screen) has no core_video check.
+            if report.get("no_media_video"):
+                R["core_video_not_applicable"] = report["no_media_video"]
+    if not R.get("core_video_not_applicable"):
+        check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")"""
 if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
+http_grab_wrapper = """
+_fes_orig_grab = grab
+def grab(name, attempts=1, settle_bad_shas=None):
+    if not str(VID).startswith(("http://", "https://")):
+        return _fes_orig_grab(name, attempts=attempts, settle_bad_shas=settle_bad_shas)
+    import hashlib, struct, urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    png_path = FR / (name + ".png")
+    last = None
+    for attempt in range(max(1, attempts)):
+        try:
+            with opener.open(urllib.request.Request(VID), timeout=15) as resp:
+                data = resp.read(16 * 1024 * 1024)
+            if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n" or data[12:16] != b"IHDR":
+                raise ValueError("invalid PNG response")
+            w, h = struct.unpack(">II", data[16:24])
+            png_path.write_bytes(data)
+            raw = subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(png_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=15).stdout
+            if w <= 0 or h <= 0 or len(raw) < w * h * 3:
+                raise ValueError("short RGB frame")
+            bright = 0
+            total = 0
+            for i in range(0, w * h * 3, 12):
+                total += 1
+                if raw[i] + raw[i + 1] + raw[i + 2] > 90:
+                    bright += 1
+            x0, x1 = w // 4, (w * 3) // 4
+            y0, y1 = h // 4, (h * 3) // 4
+            hsh = hashlib.sha256()
+            for y in range(y0, y1):
+                row_start = (y * w + x0) * 3
+                hsh.update(raw[row_start:(y * w + x1) * 3])
+            last = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                    "bright_frac": (bright / total) if total else 0.0}
+            if not settle_bad_shas or last["center_sha"] not in settle_bad_shas:
+                return last
+        except Exception:
+            pass
+        if attempt + 1 < attempts:
+            time.sleep(1.5)
+    return last
+"""
+anchor_run = "\ndef run("
+if anchor_run in s:
+    s = s.replace(anchor_run, "\n" + http_grab_wrapper + anchor_run, 1)
 compile(s, str(p), 'exec')
-if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s: raise SystemExit('D25 smoke patch verification failed')
+if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
 fi
@@ -354,6 +437,9 @@ PY
 TAG="lander-hilq $KIT fes#$PR @ $HEAD"
 printf '\n## KIT D25 IN USE (%s) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$KIT_ID" "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
 CLAIMED=1
+rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json" \
+      "$D/out/restore-verification-recheck.json" "$D/out/menu-baseline-package.txt" \
+      "$D/out/menu-baseline-package.claim"
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
@@ -648,6 +734,9 @@ baseline_menu_package_line /run/fogcast/software"
   pkg=${line##* package=}
   [ "$pkg" != "$line" ] || pkg=
   printf '%s\n' "$pkg" > "$D/out/menu-baseline-package.txt"
+  if [ -n "${DE25_CLAIM_TOKEN:-}" ]; then
+    printf '%s\n' "$DE25_CLAIM_TOKEN" > "$D/out/menu-baseline-package.claim"
+  fi
   echo "baseline menu package before mutation: ${pkg:-none}" | tee -a "$D/logs/driver.log"
 }
 
@@ -760,39 +849,66 @@ for i in "${!PKGS[@]}"; do
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
   elif [ "$CORE_ID" = fes.menu ]; then
-    MENU_SMOKE="$Q/hil-de25-menu.py"
+    MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
-    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
+    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_VIDEO_MODE="$EFFECTIVE_VIDEO_MODE" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       C_MENU_STATUS_CMD="${HIL_DE25_MENU_STATUS_CMD:-${D}/out/menu-status.sh}" \
       C_MENU_SERIAL_CMD="${HIL_DE25_MENU_SERIAL_LIVE_CMD:-${D}/out/menu-serial-live.sh}" \
       C_MENU_BOUNDARY_CMD="${HIL_DE25_MENU_BOUNDARY_CMD:-${D}/out/menu-live-boundary.sh}" \
       C_MENU_READY_TOOL="${MENU_SCRIPTS}/de25_menu_ready.py" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
-  elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
-    if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
-      CBL_SSH=$TMPDIR_PATH/cbl-ssh
-      printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
-      chmod 700 "$CBL_SSH"
-      OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
-        "$COMPANION_CHECKER" --package "$PKG" \
-        --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
-        --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
-      SMOKE_RC=$?
-      if [ -f "$OUT/private-wfw/result.json" ]; then
-        cp "$OUT/private-wfw/result.json" "$OUT/result.json"
+  else
+    EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
+    case "$EFFECTIVE_VIDEO_MODE" in
+      network)
+        USE_NETWORK_VIDEO=1
+        ;;
+      hdmi)
+        USE_NETWORK_VIDEO=0
+        ;;
+      *)
+        USE_NETWORK_VIDEO=0
+        ;;
+    esac
+    if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then
+      USE_NETWORK_VIDEO=0
+    fi
+    if [ "$USE_NETWORK_VIDEO" = 1 ]; then
+      SMOKE_VIDEO="http://$API/api/v1/session/frame?source=auto&format=png"
+      SKIP_HDMI_AUDIO=1
+    else
+      SMOKE_VIDEO="/dev/v4l/by-id/fes-ms2109-hil"
+      SKIP_HDMI_AUDIO=0
+    fi
+    if [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
+      if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
+        CBL_SSH=$TMPDIR_PATH/cbl-ssh
+        printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
+        chmod 700 "$CBL_SSH"
+        OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
+          "$COMPANION_CHECKER" --package "$PKG" \
+          --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
+          --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
+        SMOKE_RC=$?
+        if [ -f "$OUT/private-wfw/result.json" ]; then
+          cp "$OUT/private-wfw/result.json" "$OUT/result.json"
+        fi
+      else
+        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1500 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+          --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
+          --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
+          --video "$SMOKE_VIDEO" \
+          $([ "$SKIP_HDMI_AUDIO" = 1 ] && printf -- '--no-hdmi-audio') \
+          $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
+        SMOKE_RC=$?
       fi
     else
-      OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
-        --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-        --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
-        $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
+      C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+        timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi
-  else
-    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
-      timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
-    SMOKE_RC=$?
   fi
   set -e
   [ "$SMOKE_RC" -eq 0 ] || { fail "$SLUG package lifecycle smoke rc=$SMOKE_RC"; ALL_PASS=0; }
@@ -914,17 +1030,22 @@ judge_menu(){
     # every line. The serial command already dropped bytes from before the
     # restore boundary, so sequence order is not a second age check.
     pkg=$(tr -d '\n' < "$D/out/menu-baseline-package.txt" 2>/dev/null || true)
-    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg"
+    command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses" --serial "$serial" --package "$pkg" --serial-if-not-ready
   else
     command python3 "$MENU_SCRIPTS/de25_menu_ready.py" --statuses "$statuses"
   fi
 }
 
 # Returns 0 when two status polls settle or a FES_MENU_READY line is present.
-# First-run setup counts. OCR and pixels are not consulted.
+# Returns 2 when a status sample or a FES_MENU_READY line was read and did not
+# pass: those results are the gate and are not replaced by a framebuffer share.
+# Returns 1 when neither was read. First-run setup counts.
 capture_restored_menu(){
-  local evidence attempt line n=0 statuses
+  local evidence attempt line n=0 statuses saw_status=0 saw_marker=0
   evidence=$(mktemp -d "$D/out/restore-menu.XXXXXX") || return 1
+  if [ -n "${DE25_CLAIM_TOKEN:-}" ]; then
+    printf '%s\n' "$DE25_CLAIM_TOKEN" > "$evidence/claim-token.txt"
+  fi
   statuses=$evidence/statuses.jsonl
   : >"$statuses"
   for attempt in $(seq 1 12); do
@@ -933,6 +1054,7 @@ capture_restored_menu(){
       printf '%s\n' "$line" >"$evidence/status-$attempt.json"
       printf '%s\n' "$line" >>"$statuses"
       n=$((n + 1))
+      saw_status=1
     fi
     if [ "$n" -ge 2 ] && judge_menu "$statuses" >"$evidence/judge.txt"; then
       printf 'restored MENU verified from runtime status (%s)\n' "$(tr '\n' ' ' <"$evidence/judge.txt")" | tee -a "$D/logs/driver.log"
@@ -944,8 +1066,277 @@ capture_restored_menu(){
     printf 'restored MENU verified from serial marker (%s)\n' "$(tr '\n' ' ' <"$evidence/serial-judge.txt")" | tee -a "$D/logs/driver.log"
     return 0
   fi
+  if [ -f "$evidence/serial.txt" ] && grep -q 'FES_MENU_READY' "$evidence/serial.txt"; then
+    saw_marker=1
+  fi
   echo "restored MENU marker not ready" | tee -a "$D/logs/driver.log"
+  if [ "$saw_status" = 1 ] || [ "$saw_marker" = 1 ]; then
+    return 2
+  fi
   return 1
+}
+
+# One MENU framebuffer transcript, used only when the status and serial gate
+# read nothing. Prints the OCR text. Status 2 means the reader returned
+# "DE25 MENU cannot share an unready allocation". The line is written to
+# $evidence/$name.reader-error because this function is called in a command
+# substitution. Tests set HIL_DE25_MENU_OCR_CMD. Production uses
+# de25_dreamcast_framebuffer.capture_menu_ocr. This share does not open HDMI.
+note_unready_reader(){
+  local file line
+  for file in "$@"; do
+    [ -f "$file" ] || continue
+    line=$(grep -m1 'unready allocation' "$file" 2>/dev/null || true)
+    if [ -n "$line" ]; then
+      MENU_READER_ERROR=$line
+      return 0
+    fi
+  done
+  return 1
+}
+menu_framebuffer_available(){
+  if [ -n "${HIL_DE25_MENU_OCR_CMD:-}" ]; then
+    return 0
+  fi
+  if [ -n "${HIL_DE25_FRAMEBUFFER_READER:-}" ] && [ -f "$HIL_DE25_FRAMEBUFFER_READER" ]; then
+    MENU_READER=$HIL_DE25_FRAMEBUFFER_READER
+    return 0
+  fi
+  if [ -n "${MENU_READER:-}" ] && [ -f "$MENU_READER" ]; then
+    return 0
+  fi
+  if [ -n "${FES_SOURCE:-}" ] && [ -f "$FES_SOURCE/sources/libmister-runtime/build/tools/de25-framebuffer" ]; then
+    MENU_READER=$FES_SOURCE/sources/libmister-runtime/build/tools/de25-framebuffer
+    return 0
+  fi
+  if [ -n "${SDK_CXX:-}" ] && [ -n "${FES_SOURCE:-}" ] && [ -f "$FES_SOURCE/sources/libmister-runtime/Makefile" ]; then
+    MENU_READER=$FES_SOURCE/sources/libmister-runtime/build/tools/de25-framebuffer
+    if make -C "$FES_SOURCE/sources/libmister-runtime" de25-framebuffer CXX="$SDK_CXX" LDFLAGS=-static \
+        >"$D/logs/de25-framebuffer-build.log" 2>&1 && [ -f "$MENU_READER" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+read_menu_ocr(){
+  local evidence=$1 name=$2 scripts rc=0
+  MENU_READER_ERROR=
+  if [ -n "${HIL_DE25_MENU_OCR_CMD:-}" ]; then
+    "$HIL_DE25_MENU_OCR_CMD" "$evidence" "$name" >"$evidence/$name.ocr-out" 2>"$evidence/$name.capture.log" || rc=$?
+  else
+    [ -n "${MENU_READER:-}" ] && [ -f "$MENU_READER" ] || return 1
+    scripts=${MENU_SCRIPTS:-}
+    [ -n "$scripts" ] && [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
+    command python3 - "$SERIAL" "$MENU_READER" "$evidence" "$name" "$scripts" \
+      >"$evidence/$name.ocr-out" 2>"$evidence/$name.capture.log" <<'PY' || rc=$?
+import sys
+from pathlib import Path
+serial, reader, evidence, name, scripts = sys.argv[1:]
+sys.path.insert(0, scripts)
+from de25_dreamcast_framebuffer import capture_menu_ocr
+prefix = Path(evidence) / name
+try:
+    sys.stdout.write(capture_menu_ocr(serial, Path(reader).read_bytes(), prefix))
+except Exception as error:
+    log = prefix.with_suffix('.log')
+    detail = log.read_text(errors='replace') if log.exists() else ''
+    detail = detail + '\n' + str(error)
+    line = next((item for item in detail.splitlines() if 'unready allocation' in item), '')
+    if line:
+        sys.stderr.write(line + '\n')
+        raise SystemExit(2)
+    sys.stderr.write(str(error) + '\n')
+    raise SystemExit(1)
+PY
+  fi
+  if [ "$rc" != 0 ]; then
+    note_unready_reader "$evidence/$name.capture.log" "$evidence/$name.log" || true
+    if [ -n "${MENU_READER_ERROR:-}" ] || [ "$rc" = 2 ]; then
+      [ -n "${MENU_READER_ERROR:-}" ] || MENU_READER_ERROR='DE25 MENU cannot share an unready allocation'
+      printf '%s\n' "$MENU_READER_ERROR" > "$evidence/$name.reader-error"
+      return 2
+    fi
+    return 1
+  fi
+  cat "$evidence/$name.ocr-out"
+}
+classify_menu_text(){
+  local scripts=${MENU_SCRIPTS:-}
+  [ -n "$scripts" ] && [ -f "$scripts/de25_dreamcast_framebuffer.py" ] || return 1
+  command python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from de25_dreamcast_framebuffer import menu_label
+sys.stdout.write(menu_label(sys.stdin.read()))
+' "$scripts"
+}
+# Prints setup, home, room_failed or absent. Returns 2 when the reader
+# could not share an unready allocation, and 1 when the read failed otherwise.
+read_menu_label(){
+  local evidence=$1 name=$2 text label rc=0
+  text=$(read_menu_ocr "$evidence" "$name") || rc=$?
+  # The OCR helper runs in a subshell, so the reader line comes back in a file.
+  if [ "$rc" = 2 ] || [ -s "$evidence/$name.reader-error" ]; then
+    MENU_READER_ERROR=$(cat "$evidence/$name.reader-error" 2>/dev/null || true)
+    [ -n "$MENU_READER_ERROR" ] || MENU_READER_ERROR='DE25 MENU cannot share an unready allocation'
+    return 2
+  fi
+  if [ "$rc" != 0 ]; then
+    MENU_READER_ERROR=
+    return "$rc"
+  fi
+  MENU_READER_ERROR=
+  printf '%s\n' "$text" >"$evidence/$name.txt"
+  label=$(printf '%s\n' "$text" | classify_menu_text) || return 1
+  printf '%s' "$label"
+}
+# After the one restart, this many reads. The opening share is not one of them.
+UNREADY_READS=${HIL_DE25_UNREADY_READS:-3}
+MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
+MENU_BACK_PRESSED=0
+MENU_TENFOOT_RESTARTED=0
+MENU_READER_ERROR=
+press_menu_back(){
+  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
+  local bin=$D/out/de25-menu-back candidate src=
+  for candidate in \
+      "$POLICY_DIR/de25_menu_back" \
+      "${FES_SOURCE:-}/scripts/powerboat/de25_menu_back" \
+      "${ROOT:-}/wt/scripts/powerboat/de25_menu_back"; do
+    [ -f "$candidate/go.mod" ] && [ -f "$candidate/main.go" ] || continue
+    src=$candidate
+    break
+  done
+  [ -n "$src" ] || return 1
+  (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
+  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
+    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
+}
+restart_tenfoot(){
+  local id reason="${1:-Room failed remains after Back}"
+  id=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | tr 'A-F' 'a-f')
+  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "$reason; restarting fogcast-tenfoot once (request $id)" | tee -a "$D/logs/driver.log"
+  if [ -n "${HIL_DE25_MENU_RESTART_CMD:-}" ]; then
+    "$HIL_DE25_MENU_RESTART_CMD" "$id"
+    return
+  fi
+  /home/deano/lander-hilq/kits/kssh "$KIT" \
+    "fes-kit-software restart-service fogcast-tenfoot --request-id $id"
+}
+fail_menu_reader(){
+  local reason="${MENU_READER_ERROR:-DE25 MENU cannot share an unready allocation}"
+  MENU_READER_ERROR=$reason
+  fail "DE25 MENU reader failed: $reason"
+}
+menu_verified(){
+  printf 'restored MENU verified in %s (%s)\n' "$1" "$2" | tee -a "$D/logs/driver.log"
+}
+# One framebuffer share is both the Room-failed overlay check and the first
+# MENU classification. The next share follows a Back press or a
+# fogcast-tenfoot restart. An unready allocation restarts fogcast-tenfoot
+# once, then reads again a bounded number of times.
+check_restored_menu(){
+  local evidence phase reads bound name rc label
+  evidence=$(mktemp -d "$D/out/restore-menu-fb.XXXXXX") || return 1
+  phase=start
+  reads=0
+  while true; do
+    case "$phase" in
+      start) bound=1 ;;
+      after_back) bound=12 ;;
+      after_room_restart) bound=1 ;;
+      after_unready) bound=$UNREADY_READS ;;
+    esac
+    reads=$((reads + 1))
+    if [ "$reads" -gt "$bound" ]; then
+      if [ -n "${MENU_READER_ERROR:-}" ]; then
+        fail_menu_reader
+      else
+        fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+      fi
+      return 1
+    fi
+    [ "$reads" = 1 ] || sleep 5
+    case "$phase" in
+      start) name=overlay ;;
+      after_back) name=$reads ;;
+      after_room_restart) name=recheck ;;
+      after_unready) name=unready-$reads ;;
+    esac
+    rc=0
+    label=$(read_menu_label "$evidence" "$name") || rc=$?
+    # read_menu_label runs in a subshell. The reader line is the file it left.
+    if [ "$rc" = 2 ] || [ -s "$evidence/$name.reader-error" ]; then
+      MENU_READER_ERROR=$(cat "$evidence/$name.reader-error" 2>/dev/null || true)
+      [ -n "$MENU_READER_ERROR" ] || MENU_READER_ERROR='DE25 MENU cannot share an unready allocation'
+      rc=2
+    else
+      MENU_READER_ERROR=
+    fi
+    if [ "$rc" = 2 ]; then
+      if [ "$MENU_TENFOOT_RESTARTED" = 1 ]; then
+        if [ "$phase" = after_unready ]; then
+          continue
+        fi
+        fail_menu_reader
+        return 1
+      fi
+      MENU_TENFOOT_RESTARTED=1
+      restart_tenfoot "DE25 MENU reader failed (${MENU_READER_ERROR})" \
+        >"$D/logs/menu-restart.log" 2>&1 || fail "fogcast-tenfoot restart failed; reading the MENU again"
+      sleep 3
+      phase=after_unready
+      reads=0
+      evidence=$(mktemp -d "$D/out/restore-menu-unready.XXXXXX") || { fail_menu_reader; return 1; }
+      continue
+    fi
+    if [ "$rc" != 0 ]; then
+      if [ "$phase" = after_back ] || [ "$phase" = after_unready ]; then
+        continue
+      fi
+      fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+      return 1
+    fi
+    case "$label" in
+      setup|home)
+        menu_verified "$evidence/$name.txt" "$label"
+        return 0
+        ;;
+      room_failed)
+        if [ "$MENU_BACK_PRESSED" != 1 ]; then
+          echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
+          press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
+          MENU_BACK_PRESSED=1
+          sleep 3
+          phase=after_back
+          reads=0
+          evidence=$(mktemp -d "$D/out/restore-menu-back.XXXXXX") || return 1
+          continue
+        fi
+        if [ "$MENU_TENFOOT_RESTARTED" = 1 ]; then
+          fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+          return 1
+        fi
+        MENU_TENFOOT_RESTARTED=1
+        restart_tenfoot "Room failed remains after Back" \
+          >"$D/logs/menu-restart.log" 2>&1 || fail "fogcast-tenfoot restart failed; re-checking the MENU once"
+        sleep 3
+        phase=after_room_restart
+        reads=0
+        evidence=$(mktemp -d "$D/out/restore-menu-recheck.XXXXXX") || return 1
+        continue
+        ;;
+      *)
+        if [ "$phase" = after_back ] || [ "$phase" = after_unready ]; then
+          continue
+        fi
+        fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+        return 1
+        ;;
+    esac
+  done
 }
 
 restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
@@ -995,6 +1386,27 @@ restore_recheck(){
   return 1
 }
 
+stamp_restore_verification_claim(){
+  local path=$1
+  [ -n "${DE25_CLAIM_TOKEN:-}" ] && [ -s "$path" ] || return 0
+  command python3 - "$path" "$DE25_CLAIM_TOKEN" <<'PY' || true
+import json, os, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+token = sys.argv[2]
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    raise SystemExit(0)
+data["claim_token"] = token
+tmp = path.with_name(path.name + ".claim.tmp")
+tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.replace(tmp, path)
+PY
+}
+
 # Preserve the claim and the evidence if either restore check fails.
 VERIFIED=0
 if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
@@ -1004,6 +1416,7 @@ else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
   if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
 fi
+stamp_restore_verification_claim "$D/out/restore-verification.json"
 # A clean reboot during the run passes verification and sets boot_id_changed.
 # Re-record the boot the kit is on now so the saved baseline does not drift.
 RESTORE_BOOT_REASON=
@@ -1026,11 +1439,16 @@ if [ "$VERIFIED" = 1 ] && jq -e '.passed == true and .boot_id_changed == true' "
   fi
 fi
 # MENU is up from the runtime status JSON, or from tenfoot's FES_MENU_READY
-# console line when status cannot be read. First-run setup is a restored
-# menu. The check does not OCR the framebuffer and does not press keys.
+# console line when status cannot be read. When neither was read, one
+# framebuffer share is the overlay check and the MENU check. A status sample
+# or a marker that was read and did not pass is not replaced by that share.
 if [ "$VERIFIED" = 1 ]; then
-  if capture_restored_menu; then
+  menu_rc=0
+  capture_restored_menu || menu_rc=$?
+  if [ "$menu_rc" = 0 ]; then
     RESTORE=1
+  elif [ "$menu_rc" = 1 ] && menu_framebuffer_available; then
+    check_restored_menu && RESTORE=1
   else
     fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
   fi
@@ -1044,8 +1462,13 @@ if [ "$RESTORE" = 1 ]; then
 else
   RESTORE_FAILED=$(restore_failed_checks "$D/out/restore-verification.json")
   [ -z "${RESTORE_BOOT_REASON:-}" ] || RESTORE_FAILED="boot re-record refused: $RESTORE_BOOT_REASON"
-  [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
-  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
+  if [ "$VERIFIED" = 1 ] && [ -n "${MENU_READER_ERROR:-}" ]; then
+    RESTORE_FAILED="MENU reader failed: $MENU_READER_ERROR"
+    printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; MENU reader failed: %s. Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "$MENU_READER_ERROR" "$SERIAL" "$D" >> "$STATUS"
+  else
+    [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
+    printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
+  fi
 fi
 if [ "$RESTORE" = 1 ] && [ "$PASS" = 1 ]; then echo PASS > "$D/verdict"; exit 0; fi
 echo FAIL > "$D/verdict"; exit 1

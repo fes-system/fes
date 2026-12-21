@@ -1,5 +1,7 @@
 package rooms
 
+import lua "github.com/yuin/gopher-lua"
+
 // Destination panel placements a room manifest may choose.
 const (
 	// PanelStrip is the compact selected-destination strip along the
@@ -21,4 +23,17 @@ func (r *Instance) NoPanel() bool {
 // the room instead of acting on them, so the menu closes in place.
 func (r *Instance) Modal() bool {
 	return r != nil && r.modal
+}
+
+// TextInput reports whether the room takes typed text (room.text_input).
+func (r *Instance) TextInput() bool {
+	return r != nil && r.textInput && r.fatal == nil && r.loaded
+}
+
+// Text delivers typed characters to the room's on_text callback.
+func (r *Instance) Text(s string) {
+	if r == nil || r.fatal != nil || !r.loaded || s == "" {
+		return
+	}
+	r.callOptionalInput("on_text", lua.LString(s))
 }

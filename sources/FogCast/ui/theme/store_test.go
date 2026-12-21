@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
@@ -82,5 +84,28 @@ func TestThemeStoreInstallListResolveAndRemove(t *testing.T) {
 	}
 	if _, err := ResolveWithDir(dir, "crt-amber"); err == nil {
 		t.Fatal("expected removed theme resolution to fail")
+	}
+}
+
+func TestListInstalledFS(t *testing.T) {
+	empty, err := ListInstalledFS(nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListInstalledFS(nil) = %#v, %v", empty, err)
+	}
+	fsys := fstest.MapFS{
+		"amber.toml":          {Data: []byte("name = \"Amber\"\nbackground = \"#1a1004\"\nhighlight = \"#ffb000\"\n")},
+		"slate.json":          {Data: []byte(`{"name":"Slate","background":"#101418","highlight":"#66ccff"}`)},
+		".hidden.toml":        {Data: []byte("name = \"Hidden\"\n")},
+		"draft.tmp":           {Data: []byte("name = \"Draft\"\n")},
+		"bad.toml":            {Data: []byte("unknown_field = true\n")},
+		"oversized.toml":      {Data: []byte(strings.Repeat("x", maxThemeBytes+2))},
+		"dir-only/child.toml": {Data: []byte("name = \"Dir\"\n")},
+	}
+	items, err := ListInstalledFS(fsys)
+	if err != nil {
+		t.Fatalf("ListInstalledFS: %v", err)
+	}
+	if len(items) != 2 || items[0].ID != "amber" || items[1].ID != "slate" {
+		t.Fatalf("ListInstalledFS items = %#v", items)
 	}
 }

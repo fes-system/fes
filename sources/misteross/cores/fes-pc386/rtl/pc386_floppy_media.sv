@@ -90,8 +90,9 @@ module pc386_floppy_media (
     reg [1:0] frozen, saved, dirty, error;
     reg [1:0][15:0] epoch;
     reg [1:0][3:0] staged_count;
-    reg [1:0][15:0] staged_size_lo;
-    reg [1:0][1:0] staged_heads;
+    reg [1:0][12:0] staged_size_lo;
+    reg [1:0] staged_size_bad;
+    reg [1:0][1:0] staged_heads, staged_cyl_kind;
     assign present[0] = state[0] == READY;
     assign present[1] = state[1] == READY;
     assign verify[0] = state[0] == VERIFYING;
@@ -100,23 +101,41 @@ module pc386_floppy_media (
     assign two_sided = heads2;
     assign fdc_frozen = |frozen;
 
-    // The formats a PC controller reads: (cylinders, heads, sectors per track),
-    // each with its size in sectors, or 0 for a geometry outside the table. A
-    // table, not cylinders x heads x sectors: the product was two chained DSP
-    // multiplies in the DiskCommit cycle and failed the seal's setup timing.
-    function automatic [15:0] format_sectors(input [15:0] c, input [1:0] h, input [15:0] s);
-        format_sectors = c == 16'd40 && h == 2'd1 && s == 16'd8  ? 16'd320  :
-                         c == 16'd40 && h == 2'd1 && s == 16'd9  ? 16'd360  :
-                         c == 16'd40 && h == 2'd2 && s == 16'd8  ? 16'd640  :
-                         c == 16'd40 && h == 2'd2 && s == 16'd9  ? 16'd720  :
-                         c == 16'd80 && h == 2'd2 && s == 16'd9  ? 16'd1440 :
-                         c == 16'd80 && h == 2'd2 && s == 16'd15 ? 16'd2400 :
-                         c == 16'd80 && h == 2'd2 && s == 16'd18 ? 16'd2880 :
-                         c == 16'd80 && h == 2'd2 && s == 16'd21 ? 16'd3360 :
-                         c == 16'd80 && h == 2'd2 && s == 16'd36 ? 16'd5760 : 16'd0;
+    // Explicit 2:1 selects on constant slices [1]/[0]: variable indexing [k]
+    // across non-power-of-two packed arrays makes Yosys infer k*width multipliers.
+    wire [2:0] state_k = k ? state[1] : state[0];
+    wire       frozen_k = k ? frozen[1] : frozen[0];
+    wire       saved_k = k ? saved[1] : saved[0];
+    wire       dirty_k = k ? dirty[1] : dirty[0];
+    wire       error_k = k ? error[1] : error[0];
+    wire [15:0] epoch_k = k ? epoch[1] : epoch[0];
+    wire [3:0] staged_count_k = k ? staged_count[1] : staged_count[0];
+    wire [12:0] staged_size_lo_k = k ? staged_size_lo[1] : staged_size_lo[0];
+    wire       staged_size_bad_k = k ? staged_size_bad[1] : staged_size_bad[0];
+    wire [1:0] staged_heads_k = k ? staged_heads[1] : staged_heads[0];
+    wire [1:0] staged_cyl_kind_k = k ? staged_cyl_kind[1] : staged_cyl_kind[0];
+
+    // The formats a PC controller reads: (cylinders kind: 1=40, 2=80, heads,
+    // sectors per track), each with its size in sectors, or 0 for a geometry
+    // outside the table. A table, not cylinders x heads x sectors: the product
+    // was two chained DSP multiplies in the DiskCommit cycle and failed the
+    // seal's setup timing.
+    function automatic [12:0] format_sectors(input [1:0] c_kind, input [1:0] h, input [15:0] s);
+        if (s[15:6] != 10'd0) format_sectors = 13'd0;
+        else case ({c_kind, h, s[5:0]})
+            {2'd1, 2'd1, 6'd8}:  format_sectors = 13'd320;
+            {2'd1, 2'd1, 6'd9}:  format_sectors = 13'd360;
+            {2'd1, 2'd2, 6'd8}:  format_sectors = 13'd640;
+            {2'd1, 2'd2, 6'd9}:  format_sectors = 13'd720;
+            {2'd2, 2'd2, 6'd9}:  format_sectors = 13'd1440;
+            {2'd2, 2'd2, 6'd15}: format_sectors = 13'd2400;
+            {2'd2, 2'd2, 6'd18}: format_sectors = 13'd2880;
+            {2'd2, 2'd2, 6'd21}: format_sectors = 13'd3360;
+            {2'd2, 2'd2, 6'd36}: format_sectors = 13'd5760;
+            default:             format_sectors = 13'd0;
+        endcase
     endfunction
-    reg [1:0][15:0] staged_cylinders;
-    wire [15:0] staged_format = format_sectors(staged_cylinders[k], staged_heads[k], argument);
+    wire [12:0] staged_format = format_sectors(staged_cyl_kind_k, staged_heads_k, argument);
 
     task reply(input err, input [15:0] data);
         begin
@@ -131,7 +150,7 @@ module pc386_floppy_media (
     initial begin
         local_valid = 0; local_error = 0; local_data = 0; waiting = W_NONE; replied = 0;
         state = {EMPTY, EMPTY}; frozen = 0; saved = 0; dirty = 0; error = 0; epoch = 0; staged_count = 0;
-        staged_size_lo = 0; staged_heads = 0; staged_cylinders = 0; heads2 = 0;
+        staged_size_lo = 0; staged_size_bad = 0; staged_heads = 0; staged_cyl_kind = 0; heads2 = 0;
         write_protect = 0; cylinders = 0; spt = 0; sectors = 0; crc = 0;
     end
 
@@ -163,93 +182,160 @@ module pc386_floppy_media (
                             3'd2: reply(1'b0, MAX_BYTES[15:0]);
                             3'd3: reply(1'b0, MAX_BYTES[31:16]);
                             3'd4: reply(1'b0, 16'd0);
-                            3'd5: reply(1'b0, {13'd0, state[k]});
-                            3'd6: reply(1'b0, {12'd0, error[k], 1'b0, frozen[k], dirty[k]});
-                            default: reply(1'b0, epoch[k]);
+                            3'd5: reply(1'b0, {13'd0, state_k});
+                            3'd6: reply(1'b0, {12'd0, error_k, 1'b0, frozen_k, dirty_k});
+                            default: reply(1'b0, epoch_k);
                         endcase
                     end
                     OP_CONTROL: begin
                         if (argument > 16'(`FES_COMPUTER_DISK_CONTROL_SAVED)) reply(1'b1, E_ARGUMENT);
                         else case (argument[2:0])
                             3'(`FES_COMPUTER_DISK_CONTROL_PREPARE), 3'(`FES_COMPUTER_DISK_CONTROL_EJECT): begin
-                                if (frozen[k] && !saved[k]) reply(1'b1, E_STATE);
+                                if (frozen_k && !saved_k) reply(1'b1, E_STATE);
                                 else begin
                                     // The disk leaves the drive at once; the
                                     // reply waits for a store in flight.
-                                    state[k] <= argument[1] ? EMPTY : LOADING;
-                                    frozen[k] <= 1'b0; saved[k] <= 1'b0; error[k] <= 1'b0; dirty[k] <= 1'b0;
-                                    staged_count[k] <= 4'd0;
+                                    if (k) begin
+                                        state[1] <= argument[1] ? EMPTY : LOADING;
+                                        frozen[1] <= 1'b0; saved[1] <= 1'b0; error[1] <= 1'b0; dirty[1] <= 1'b0;
+                                        staged_count[1] <= 4'd0;
+                                    end else begin
+                                        state[0] <= argument[1] ? EMPTY : LOADING;
+                                        frozen[0] <= 1'b0; saved[0] <= 1'b0; error[0] <= 1'b0; dirty[0] <= 1'b0;
+                                        staged_count[0] <= 4'd0;
+                                    end
                                     waiting <= W_DRAIN;
                                 end
                             end
                             3'(`FES_COMPUTER_DISK_CONTROL_COMMIT): begin
-                                if (state[k] != LOADING || staged_count[k] != 4'd8) reply(1'b1, E_STATE);
+                                if (state_k != LOADING || staged_count_k != 4'd8) reply(1'b1, E_STATE);
                                 else begin
-                                    state[k] <= VERIFYING;
-                                    error[k] <= 1'b0;
-                                    staged_count[k] <= 4'd0;
+                                    if (k) begin
+                                        state[1] <= VERIFYING;
+                                        error[1] <= 1'b0;
+                                        staged_count[1] <= 4'd0;
+                                    end else begin
+                                        state[0] <= VERIFYING;
+                                        error[0] <= 1'b0;
+                                        staged_count[0] <= 4'd0;
+                                    end
                                     reply(1'b0, 16'd0);
                                 end
                             end
                             3'(`FES_COMPUTER_DISK_CONTROL_FREEZE): begin
-                                if (state[k] != READY) reply(1'b1, E_STATE);
+                                if (state_k != READY) reply(1'b1, E_STATE);
                                 else begin
-                                    frozen[k] <= 1'b1;
-                                    saved[k] <= 1'b0;
+                                    if (k) begin frozen[1] <= 1'b1; saved[1] <= 1'b0; end
+                                    else begin frozen[0] <= 1'b1; saved[0] <= 1'b0; end
                                     waiting <= W_FENCE;
                                 end
                             end
                             3'(`FES_COMPUTER_DISK_CONTROL_RESUME): begin
-                                frozen[k] <= 1'b0;
-                                saved[k] <= 1'b0;
+                                if (k) begin frozen[1] <= 1'b0; saved[1] <= 1'b0; end
+                                else begin frozen[0] <= 1'b0; saved[0] <= 1'b0; end
                                 reply(1'b0, 16'd0);
                             end
                             default: begin  // Saved
-                                if (!frozen[k]) reply(1'b1, E_STATE);
+                                if (!frozen_k) reply(1'b1, E_STATE);
                                 else begin
-                                    dirty[k] <= 1'b0;
-                                    saved[k] <= 1'b1;
+                                    if (k) begin dirty[1] <= 1'b0; saved[1] <= 1'b1; end
+                                    else begin dirty[0] <= 1'b0; saved[0] <= 1'b1; end
                                     reply(1'b0, 16'd0);
                                 end
                             end
                         endcase
                     end
                     default: begin  // DiskCommit: index = unit*8 + word
-                        if (state[k] != LOADING) reply(1'b1, E_STATE);
-                        else if ({1'b0, index[2:0]} != staged_count[k]) reply(1'b1, E_INDEX);
+                        if (state_k != LOADING) reply(1'b1, E_STATE);
+                        else if ({1'b0, index[2:0]} != staged_count_k) reply(1'b1, E_INDEX);
                         else case (index[2:0])
-                            3'd0: begin staged_size_lo[k] <= argument; staged_count[k] <= 4'd1; reply(1'b0, 16'd0); end
+                            3'd0: begin
+                                if (k) begin
+                                    staged_size_lo[1] <= argument[12:0];
+                                    staged_size_bad[1] <= argument[15:13] != 3'd0;
+                                    staged_count[1] <= 4'd1;
+                                end else begin
+                                    staged_size_lo[0] <= argument[12:0];
+                                    staged_size_bad[0] <= argument[15:13] != 3'd0;
+                                    staged_count[0] <= 4'd1;
+                                end
+                                reply(1'b0, 16'd0);
+                            end
                             3'd1: begin
                                 // Size in sectors within 163,840..2,949,120 bytes.
-                                if (argument != 16'd0 || staged_size_lo[k] < 16'(MIN_BYTES / 512) ||
-                                    staged_size_lo[k] > 16'(MAX_BYTES / 512))
-                                    reply(1'b1, E_ARGUMENT);
-                                else begin staged_count[k] <= 4'd2; reply(1'b0, 16'd0); end
-                            end
-                            3'd2: begin staged_cylinders[k] <= argument; staged_count[k] <= 4'd3; reply(1'b0, 16'd0); end
-                            3'd3: begin staged_heads[k] <= argument[1:0] == 2'd2 && argument[15:2] == 14'd0 ? 2'd2 :
-                                                            argument == 16'd1 ? 2'd1 : 2'd0;
-                                        staged_count[k] <= 4'd4; reply(1'b0, 16'd0); end
-                            3'd4: begin
-                                if (staged_format == 16'd0 || staged_format != staged_size_lo[k])
+                                if (argument != 16'd0 || staged_size_bad_k ||
+                                    staged_size_lo_k < 13'(MIN_BYTES / 512) ||
+                                    staged_size_lo_k > 13'(MAX_BYTES / 512))
                                     reply(1'b1, E_ARGUMENT);
                                 else begin
-                                    cylinders[k] <= staged_cylinders[k][6:0];
-                                    heads2[k] <= staged_heads[k] == 2'd2;
-                                    spt[k] <= argument[5:0];
-                                    sectors[k] <= staged_size_lo[k][12:0];
-                                    staged_count[k] <= 4'd5;
+                                    if (k) staged_count[1] <= 4'd2;
+                                    else staged_count[0] <= 4'd2;
                                     reply(1'b0, 16'd0);
                                 end
                             end
-                            3'd5: begin crc[k][15:0] <= argument; staged_count[k] <= 4'd6; reply(1'b0, 16'd0); end
-                            3'd6: begin crc[k][31:16] <= argument; staged_count[k] <= 4'd7; reply(1'b0, 16'd0); end
+                            3'd2: begin
+                                if (k) begin
+                                    staged_cyl_kind[1] <= argument == 16'd40 ? 2'd1 : argument == 16'd80 ? 2'd2 : 2'd0;
+                                    staged_count[1] <= 4'd3;
+                                end else begin
+                                    staged_cyl_kind[0] <= argument == 16'd40 ? 2'd1 : argument == 16'd80 ? 2'd2 : 2'd0;
+                                    staged_count[0] <= 4'd3;
+                                end
+                                reply(1'b0, 16'd0);
+                            end
+                            3'd3: begin
+                                if (k) begin
+                                    staged_heads[1] <= argument[1:0] == 2'd2 && argument[15:2] == 14'd0 ? 2'd2 :
+                                                       argument == 16'd1 ? 2'd1 : 2'd0;
+                                    staged_count[1] <= 4'd4;
+                                end else begin
+                                    staged_heads[0] <= argument[1:0] == 2'd2 && argument[15:2] == 14'd0 ? 2'd2 :
+                                                       argument == 16'd1 ? 2'd1 : 2'd0;
+                                    staged_count[0] <= 4'd4;
+                                end
+                                reply(1'b0, 16'd0);
+                            end
+                            3'd4: begin
+                                if (staged_format == 13'd0 || staged_format != staged_size_lo_k)
+                                    reply(1'b1, E_ARGUMENT);
+                                else begin
+                                    if (k) begin
+                                        cylinders[1] <= staged_cyl_kind_k == 2'd1 ? 7'd40 : 7'd80;
+                                        heads2[1] <= staged_heads_k == 2'd2;
+                                        spt[1] <= argument[5:0];
+                                        sectors[1] <= staged_size_lo_k;
+                                        staged_count[1] <= 4'd5;
+                                    end else begin
+                                        cylinders[0] <= staged_cyl_kind_k == 2'd1 ? 7'd40 : 7'd80;
+                                        heads2[0] <= staged_heads_k == 2'd2;
+                                        spt[0] <= argument[5:0];
+                                        sectors[0] <= staged_size_lo_k;
+                                        staged_count[0] <= 4'd5;
+                                    end
+                                    reply(1'b0, 16'd0);
+                                end
+                            end
+                            3'd5: begin
+                                if (k) begin crc[1][15:0] <= argument; staged_count[1] <= 4'd6; end
+                                else begin crc[0][15:0] <= argument; staged_count[0] <= 4'd6; end
+                                reply(1'b0, 16'd0);
+                            end
+                            3'd6: begin
+                                if (k) begin crc[1][31:16] <= argument; staged_count[1] <= 4'd7; end
+                                else begin crc[0][31:16] <= argument; staged_count[0] <= 4'd7; end
+                                reply(1'b0, 16'd0);
+                            end
                             default: begin
                                 // Word 7: flags, only bit 0 (write-protect).
                                 if (argument[15:1] != 15'd0) reply(1'b1, E_ARGUMENT);
                                 else begin
-                                    write_protect[k] <= argument[0];
-                                    staged_count[k] <= 4'd8;
+                                    if (k) begin
+                                        write_protect[1] <= argument[0];
+                                        staged_count[1] <= 4'd8;
+                                    end else begin
+                                        write_protect[0] <= argument[0];
+                                        staged_count[0] <= 4'd8;
+                                    end
                                     reply(1'b0, 16'd0);
                                 end
                             end

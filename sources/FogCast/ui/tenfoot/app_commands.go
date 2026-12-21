@@ -13,11 +13,25 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.handleCommandLocked(cmd, now)
+	kind, player := a.takePendingMenuSoundLocked()
+	a.mu.Unlock()
+	playMenuSound(player, kind)
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
+	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
+	wasAttract := a.attractActive
+	wasMenuActive := a.menuAudioActiveLocked()
+	a.applyCommandLocked(cmd, now)
+	if !blocked && !wasAttract && (wasMenuActive || a.menuAudioActiveLocked()) && a.menuSounds && a.menuAudio != nil {
+		if kind := menuSoundForCommand(cmd); kind != MenuSoundNone {
+			a.pendingMenuSound = kind
+		}
+	}
+}
+
+func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	a.lastTickAt = now
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return
@@ -67,7 +81,18 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	if a.consumeAttractLocked(cmd, now) {
 		return
 	}
-	if a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() {
+	if a.console.open {
+		switch cmd {
+		case CmdBack:
+			a.closeConsoleLocked()
+		case CmdUp:
+			a.scrollConsoleLocked(3)
+		case CmdDown:
+			a.scrollConsoleLocked(-3)
+		}
+		return
+	}
+	if a.textEntryOpenLocked() {
 		switch cmd {
 		case CmdSafeAreaIn, CmdSafeAreaOut, CmdLayoutCycle:
 			return
@@ -271,8 +296,9 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	case CmdBack:
 		if a.launch.Phase == "launching" {
 			a.status = "launch in progress"
-		} else {
-			a.returnFromLibraryLocked()
+		} else if !a.returnFromLibraryLocked() {
+			// A Library with no room to return to goes Home.
+			a.goHomeNowLocked()
 		}
 	case CmdFilterPrev:
 		a.cyclePlatformLocked(-1)
@@ -325,10 +351,12 @@ func (a *App) Tick(now time.Time) Command {
 	a.mu.Lock()
 	a.lastTickAt = now
 	a.tickThemeRevertLocked(now)
+	a.tickSetupLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.flushSearchLocked(now)
 	a.tickAttractLocked(now)
+	a.noteOSImageActivityLocked(now)
 	a.syncPreviewLocked()
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)

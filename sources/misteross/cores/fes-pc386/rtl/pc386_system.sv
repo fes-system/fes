@@ -59,7 +59,10 @@ module pc386_system #(
     // Optional independent recording cadence. Zero publishes the mixer samples unchanged.
     parameter integer CAPTURE_AUDIO_N = 0, CAPTURE_AUDIO_D = 1,
     parameter integer GOV_N = 1, GOV_D = 1000,  // 100 kHz, the governor's frequency unit
-    parameter integer ATA_RESET_CLOCKS = 1000, X87_PRESENT = 0,  // the board's 387: see the CPU
+    parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter integer CD_RATE_N = 3, CD_RATE_D = 500,
+    parameter integer CDDA_N = 441, CDDA_D = 1000000,
+    parameter integer X87_PRESENT = 0,  // the board's 387: see the CPU
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
     // The CPU identity (fes_i386_cpu I486, #1962): 0 the 386DX every package
     // builds; 1 a 486SX (CPUID, no VME). A build parameter, no record word.
@@ -69,7 +72,9 @@ module pc386_system #(
     parameter bit VBE = 1'b0,
     // Optional set-associative DDR port 0 read cache (2^L2_INDEX_BITS sets * L2_WAYS * 32 bytes; 0 = off).
     parameter integer L2_INDEX_BITS = 0,
-    parameter integer L2_WAYS = 1
+    parameter integer L2_WAYS = 1,
+    // Guest physical RAM size in MiB (power of two: 16, 32, or 64 MiB).
+    parameter integer RAM_MIB = 32
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -82,8 +87,9 @@ module pc386_system #(
     input wire p0_reset, p1_reset, p2_reset,
     // The plane's output, in pixel_clk
     output wire [27:0] video,
-    // Mixer output at 48 kHz
+    // Mixer output at 48 kHz (mono downmix and true stereo L/R)
     output wire signed [15:0] sample,
+    output wire signed [15:0] sample_left, sample_right,
     // What the system does, for system_tb, and in the status ring
     // (pc386_status, when STATUS_RING) for the HPS.
     //   0  flags [7:0] (halted, stopped, A20M, INTR, running, governor held D
@@ -163,7 +169,7 @@ module pc386_system #(
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_PORTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_ATA_DISK(1), .ENABLE_PERSISTENCE(1), .ENABLE_PC386_MACHINE(1), .ENABLE_WALL_CLOCK(1),
-        .ENABLE_PC_FLOPPY(1)
+        .ENABLE_PC_FLOPPY(1), .ENABLE_ATAPI_CD(1)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(controller_buttons),
@@ -210,6 +216,8 @@ module pc386_system #(
     // fes_computer_storage.
     wire ata_request, ata_response_valid, ata_response_error;
     wire [15:0] ata_response_data;
+    wire cd_storage_request, cd_storage_response_valid, cd_storage_response_error;
+    wire [15:0] cd_storage_response_data;
     wire [1:0] floppy_present, floppy_write_protect, floppy_two_sided, floppy_verify;
     wire [1:0] floppy_verify_done, fdc_written;
     wire floppy_verify_match, fdc_frozen, fdc_busy, fdc_fenced;
@@ -217,17 +225,28 @@ module pc386_system #(
     wire [1:0][5:0] floppy_spt;
     wire [1:0][12:0] floppy_sectors;
     wire [1:0][31:0] floppy_crc;
+    // Place floppy_media ahead of cd_media so the floppy staging/geometry paths
+    // sit directly on storage_request without combinational chaining through cd_media.
     pc386_floppy_media floppy_media (
         .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),
         .argument(storage_argument), .response_valid(storage_response_valid),
         .response_error(storage_response_error), .response_data(storage_response_data),
-        .storage_request(ata_request), .storage_response_valid(ata_response_valid),
-        .storage_response_error(ata_response_error), .storage_response_data(ata_response_data),
+        .storage_request(cd_storage_request), .storage_response_valid(cd_storage_response_valid),
+        .storage_response_error(cd_storage_response_error), .storage_response_data(cd_storage_response_data),
         .present(floppy_present), .write_protect(floppy_write_protect), .two_sided(floppy_two_sided),
         .cylinders(floppy_cylinders), .spt(floppy_spt),
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .written(fdc_written),
         .verify(floppy_verify), .sectors(floppy_sectors), .crc(floppy_crc),
         .verify_done(floppy_verify_done), .verify_match(floppy_verify_match)
+    );
+    wire cd_present, cd_busy;
+    pc386_atapi_media cd_media (
+        .clk(clk), .request(cd_storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(cd_storage_response_valid),
+        .response_error(cd_storage_response_error), .response_data(cd_storage_response_data),
+        .storage_request(ata_request), .storage_response_valid(ata_response_valid),
+        .storage_response_error(ata_response_error), .storage_response_data(ata_response_data),
+        .cd_present(cd_present), .cd_busy(cd_busy)
     );
     fes_computer_storage #(.ENABLE_ATA_DISK(1), .ENABLE_DATA(1), .ENABLE_WALL_CLOCK(1)) storage (
         .clk(clk), .request(ata_request), .opcode(storage_opcode), .index(storage_index),
@@ -278,7 +297,7 @@ module pc386_system #(
     always @(posedge clk) begin
         quiet <= !exec_reset ? 3'd0 : quiet == 3'd4 ? 3'd4 : quiet + 3'd1;
         drained <= exec_reset && (drained || (quiet == 3'd4 && cpu_mem_idle && rom_idle && !disk_writer_busy &&
-                                              !fdc_busy));
+                                              !fdc_busy && !cd_busy && !midi_busy));
         machine_held <= drained && (machine_held || p0_reset);
         ddr_hold <= drained && !verifying && !(|floppy_verify);
     end
@@ -337,11 +356,13 @@ module pc386_system #(
     wire [63:0] aux_writedata;
     wire [7:0] aux_byteenable;
 
-    // Channel 1 is the Sound Blaster's and channel 2 the floppy controller's,
-    // inside the AT core; 0 and 3 have no device, so their acknowledges
+    // Channel 1 is the Sound Blaster's 8-bit DMA, channel 5 is its 16-bit DMA,
+    // and channel 2 is the floppy controller's inside the AT core; 0 and 3
     // complete with FFh, as on an empty ISA bus.
     wire drq1, dsp_done;
     wire [7:0] dsp_rdata;
+    wire drq5, dma_ack16_valid, dma_ack16_write, dma_ack16_tc, dsp16_done;
+    wire [15:0] dma_ack16_wdata, dsp16_rdata;
     wire [15:0] sound_irq;
     wire channel1 = dma_ack_valid && dma_ack_channel == 2'd1;
     reg other_done;
@@ -352,12 +373,16 @@ module pc386_system #(
     // The CPU's shutdown (a fault in a double fault's delivery), which the
     // AT core turns into a CPU reset, as an AT does.
     wire cpu_shutdown;
+    wire signed [15:0] cdda_left, cdda_right, midi_left, midi_right;
+    wire [31:0] cdda_underruns;
+    wire midi_busy, request;
     pc386_machine #(
         .NATIVE_CAPTURE(NATIVE_CAPTURE),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
-        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .VBE(VBE)
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .CD_RATE_N(CD_RATE_N), .CD_RATE_D(CD_RATE_D),
+        .CDDA_N(CDDA_N), .CDDA_D(CDDA_D), .VBE(VBE)
     ) machine (
         .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
@@ -376,7 +401,11 @@ module pc386_system #(
         // IRQ 13 is the coprocessor's error, which the CPU's x87 unit
         // raises through the board's latch (fes_i386_x87); the handler
         // clears the latch by writing port F0h.
-        .dma_ack_rdata(dma_ack_rdata), .device_irq(sound_irq | {2'b00, x87_irq13, 13'd0}),
+        .dma_ack_rdata(dma_ack_rdata),
+        .dma_drq5(drq5),
+        .dma_ack16_valid(dma_ack16_valid), .dma_ack16_write(dma_ack16_write), .dma_ack16_tc(dma_ack16_tc),
+        .dma_ack16_wdata(dma_ack16_wdata), .dma_ack16_done(dsp16_done), .dma_ack16_rdata(dsp16_rdata),
+        .device_irq(sound_irq | {2'b00, x87_irq13, 13'd0}),
         .speaker(speaker), .nmi_mask(nmi_mask),
         .sound_access(sound_access), .sound_write(sound_write), .sound_adlib(sound_adlib),
         .sound_address(sound_address), .sound_wdata(sound_wdata), .sound_rdata(sound_rdata),
@@ -390,8 +419,8 @@ module pc386_system #(
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
         .mouse_dy(mouse_dy[7:0]), .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),
         .controller_buttons(controller_buttons),
-        // 640 KiB and 15 MiB of extended memory: 16 MiB of RAM, ram_top below.
-        .base_kib(16'd640), .extended_kib(16'd15360), .above16m_64k(16'd0),
+        // 640 KiB base memory, extended memory up to 16 MiB, and 64 KiB blocks above 16 MiB.
+        .base_kib(16'd640), .extended_kib(EXTENDED_KIB), .above16m_64k(ABOVE16M_64K),
         .sb_base_high(sb_base_high), .sb_irq(sb_irq), .sb_dma(sb_dma), .ems_pages(EMS_PAGES), .cmos_busy(cmos_busy),
         // The i386dx+387 identity, off in the package until slice 5 of the
         // x87 phase (#1768): with it clear the CPU is a 386 with an empty
@@ -412,6 +441,10 @@ module pc386_system #(
         .fdc_frozen(fdc_frozen), .fdc_busy(fdc_busy), .fdc_fenced(fdc_fenced), .fdc_written(fdc_written),
         .floppy_verify(floppy_verify), .floppy_sectors(floppy_sectors), .floppy_crc(floppy_crc),
         .floppy_verify_done(floppy_verify_done), .floppy_verify_match(floppy_verify_match),
+        .cd_present(cd_present), .cd_hold(exec_reset), .cd_busy(cd_busy),
+        .cdda_left(cdda_left), .cdda_right(cdda_right), .cdda_underruns(cdda_underruns),
+        .audio_request(request), .midi_busy(midi_busy),
+        .midi_left(midi_left), .midi_right(midi_right),
         .record_write(record_write), .record_index(record_index), .record_byte(record_byte),
         .record_load(record_load), .record_pair(record_pair), .record_word(record_word),
         .record_clock_index(record_clock_index), .record_clock_pair(record_clock_pair),
@@ -437,24 +470,32 @@ module pc386_system #(
 
     // The 48 kHz frame request is a rational enable of clk; fes_audio_output
     // carries the newest sample into the I2S clock.
-    wire request, sample_valid, opl2_valid;
-    wire signed [15:0] mixed, opl2_sample;
+    wire sample_valid, opl2_valid;
+    wire signed [15:0] mixed, mixed_left, mixed_right, opl2_sample, opl2_sample_left, opl2_sample_right;
     wire [7:0] dsp_dac;
     pc386_rate #(.N(AUDIO_N), .D(AUDIO_D)) audio_rate (.clk(clk), .reset(reset), .tick(request));
     pc386_audio #(.US_N(US_N), .US_D(US_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D)) audio (
         .clk(clk), .reset(reset),
         .access(sound_access), .write(sound_write), .adlib(sound_adlib), .address(sound_address),
-        .wdata(sound_wdata), .rdata(sound_rdata), .sb_irq(sb_irq), .irq(sound_irq),
+        .wdata(sound_wdata), .rdata(sound_rdata), .sb_irq(sb_irq), .sb_dma(sb_dma), .irq(sound_irq),
         .drq1(drq1), .dack_valid(channel1), .dack_write(dma_ack_write), .dack_wdata(dma_ack_wdata),
         .dack_done(dsp_done), .dack_rdata(dsp_rdata),
-        .speaker(speaker), .request(request), .sample_valid(sample_valid), .sample(mixed),
-        .opl2_valid(opl2_valid), .opl2_sample(opl2_sample), .dsp_dac(dsp_dac)
+        .drq5(drq5), .dack16_valid(dma_ack16_valid), .dack16_write(dma_ack16_write), .dack16_wdata(dma_ack16_wdata),
+        .dack16_done(dsp16_done), .dack16_rdata(dsp16_rdata),
+        .cdda_left(cdda_left), .cdda_right(cdda_right),
+        .midi_left(midi_left), .midi_right(midi_right),
+        .speaker(speaker), .request(request), .sample_valid(sample_valid),
+        .sample(mixed), .sample_left(mixed_left), .sample_right(mixed_right),
+        .opl2_valid(opl2_valid), .opl2_sample(opl2_sample),
+        .opl2_sample_left(opl2_sample_left), .opl2_sample_right(opl2_sample_right), .dsp_dac(dsp_dac)
     );
-    reg signed [15:0] held;
+    reg signed [15:0] held, held_left, held_right;
     always @(posedge clk)
-        if (reset) held <= 0;
-        else if (sample_valid) held <= mixed;
+        if (reset) begin held <= 0; held_left <= 0; held_right <= 0; end
+        else if (sample_valid) begin held <= mixed; held_left <= mixed_left; held_right <= mixed_right; end
     assign sample = held;
+    assign sample_left = held_left;
+    assign sample_right = held_right;
 
     // ---- The CPU
     // It leaves reset once the machine has, the RTC's CMOS setup is done and
@@ -521,7 +562,9 @@ module pc386_system #(
 
     // The attribute map, 640 KiB to 1 MiB in 16 KiB slots: VGA memory MMIO,
     // the VGA and system BIOS read-only, upper RAM on, and the EMS board's
-    // frame (E0000h-EFFFFh) MMIO when it is fitted; 16 MiB of RAM.
+    // frame (E0000h-EFFFFh) MMIO when it is fitted; RAM_MIB of guest RAM.
+    localparam [15:0] EXTENDED_KIB = RAM_MIB > 16 ? 16'd15360 : 16'((RAM_MIB - 1) * 1024);
+    localparam [15:0] ABOVE16M_64K = RAM_MIB > 16 ? 16'((RAM_MIB - 16) * 16) : 16'd0;
     localparam [47:0] ATTR_UPPER = {{4{2'd1}}, {4{EMS_PAGES != 8'd0 ? 2'd2 : 2'd0}}, {6{2'd0}}, {2{2'd1}},
                                     {8{2'd2}}};
     wire [27:0] cpu_ddr_address;
@@ -571,7 +614,7 @@ module pc386_system #(
         .init_ldtr_sel(16'h0), .init_ldtr_base(32'h0), .init_ldtr_limit(32'hffff), .init_ldtr_ar(16'h0082),
         .init_ldtr_valid(1'b1), .init_tr_sel(16'h0), .init_tr_base(32'h0), .init_tr_limit(32'hffff),
         .init_tr_ar(16'h008b),
-        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'd16), .lfb(VBE), .queue16(queue16),
+        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'(RAM_MIB)), .lfb(VBE), .queue16(queue16),
         .gov_preset(gov_preset), .gov_frequency(gov_frequency), .gov_turbo(gov_turbo),
         .ddr_address(cpu_ddr_address), .ddr_burstcount(cpu_ddr_burstcount), .ddr_read(cpu_ddr_read),
         .ddr_write(cpu_ddr_write), .ddr_writedata(cpu_ddr_writedata), .ddr_byteenable(cpu_ddr_byteenable),
@@ -631,6 +674,7 @@ module pc386_system #(
         pc386_read_cache #(
             .INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10),
             .WAYS(L2_WAYS),
+            .RAM_MIB(RAM_MIB),
             .MAX_BURST(2),
             .BANK_HIGH_INDEX(L2_WAYS > 1 ? 1'b1 : 1'b0)
         ) read_cache (
@@ -748,7 +792,7 @@ module pc386_system #(
         assign disk_aux_readdatavalid = aux_readdatavalid;
     end endgenerate
 
-    wire unused = ^{fdc_fenced, dma_ack_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
+    wire unused = ^{cdda_underruns, fdc_fenced, dma_ack_tc, dma_ack16_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample, opl2_sample_left, opl2_sample_right,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,
                     nmi_mask, cpu_mmio_address[fes_i386_pkg::PA-3:15], cpu_sel[5:2], cpu_sel[0],
                     settings[15:3], settings[31:26], settings[63:49], settings[127:104], settings[47:33], settings[79:76],

@@ -155,7 +155,7 @@ RTL_SOURCES = (
     "cores/fes-spectrum/rtl/spectrum_keyboard.v",
     "cores/fes-spectrum/rtl/spectrum_audio.v",
     "cores/fes-spectrum/rtl/spectrum_slot_sockets.v",
-    "cores/fes-zx81/expansions/zonx_ay.v",
+    "cores/fes-common/rtl/ay/zonx_ay.v",
     "cores/fes-common/rtl/z80/fes_z80_alu.sv",
     "cores/fes-common/rtl/z80/fes_z80_engine.sv",
     "cores/fes-common/rtl/z80/fes_z80_bus.sv",

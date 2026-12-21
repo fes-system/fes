@@ -30,7 +30,7 @@ protected readback pass without power cycling. The failed procedure is consumed;
 complete repeated-cycle qualification remains open. The preceding physical
 failure remains separately retained; neither run isolates function latency.
 
-This is the Linux-free, opt-in experiment tracked by [#1867](https://github.com/DeanoC/fes/issues/1867).
+This is the Linux-free, opt-in experiment tracked by archive DeanoC/fes#1867.
 It describes the current implementation and the remaining qualification work.
 It is not authenticated secure boot, a completed security review or permission
 to resume a stopped board. Production Linux defaults are unchanged.
@@ -73,7 +73,7 @@ is restored without power cycling; the full cycle/Park remains open.
 | BootROM and SDM | Vendor boot/configuration processing and mailbox DATA consumption | Our package hashes do not establish a fused authentication policy or vendor reset guarantees |
 | Vendor SPL / U-Boot | DDR setup, matched BL31 handoff, FIT selection and native entry | A healthy loader prompt does not retire a predecessor's DMA/source lease |
 | Patched TF-A at EL3 | Serialized SiP calls; boot epoch/owner, bridge/device containment, retained source, SMMU command/retirement and role checks | A successful mailbox reply alone grants no native source overwrite |
-| Native entry / TamaGo at EL1 | Checked load/layout, pinned mappings, store/admission, retained configuration/ROM, independent tape and frontend lifecycle | EL1 observations or increasing generation numbers cannot manufacture secure completion |
+| Native entry / FesOS at EL1 | Checked load/layout, pinned mappings, store/admission, retained configuration/ROM, independent tape and frontend lifecycle | EL1 observations or increasing generation numbers cannot manufacture secure completion |
 | FPGA endpoints | Build identity, CPU Hold/Run, ROM/tape delivery and master-stop/drain handshake | Build identity is not a cryptographic trust root; a stopped emulated CPU alone does not prove every fabric master idle |
 | USB, SD and MAC masters | Device-specific DMA/IRQ and ownership state | A software pause/closed handle is not physical DMA containment |
 | Host programming/restoration tools | Exact artifact/cable/session binding, one-use procedure and captured observations | Host process exit, USB re-enumeration and JTAG availability are not target retirement |
@@ -174,8 +174,8 @@ Relevant implementations: [source supplier](../../platform/embedded/firmware/nan
 [release supplier](../../platform/embedded/firmware/nano_sdm_release_platform.inc),
 [transfer service](../../platform/embedded/firmware/input_transfer_service.c),
 [role dispatcher](../../platform/embedded/firmware/nano_program_control.inc),
-[native reservation](../../platform/embedded/tamago/nativefabric/source_reservation.go),
-[arena](../../platform/embedded/tamago/nativefabric/configuration_arena.go).
+[native reservation](../../platform/embedded/fesos/nativefabric/source_reservation.go),
+[arena](../../platform/embedded/fesos/nativefabric/configuration_arena.go).
 
 ## Physical memory and reuse contract
 
@@ -225,7 +225,7 @@ OCRAM usage and stack frames; host tests do not qualify that image.
 
 Sources: [firmware RAM](../../platform/embedded/firmware/nano_firmware_ram.py),
 [EL3 tables](../../platform/embedded/firmware/nano_firmware_mmu.py),
-[board resources](../../platform/embedded/tamago/board/de25nano/resources.go),
+[board resources](../../platform/embedded/fesos/board/de25nano/resources.go),
 [tape layout](../../platform/embedded/nano/initial_tape.py),
 [FIT layout](../../platform/embedded/nano/fit_layout.py),
 [entry contract](../../platform/embedded/entry/README.md).
@@ -298,7 +298,7 @@ validation. A nonzero mismatch address identifies the first already-read
 register/table value; zero means none was recorded. These are observations,
 not an alternate success or retry interface.
 
-The [native test](../../platform/embedded/tamago/nativefabric/secure_lifecycle_test.go)
+The [native test](../../platform/embedded/fesos/nativefabric/secure_lifecycle_test.go)
 connects actual `ProgramService`, store/loader, retained arena, ROM handling,
 independent tape publisher and MENU/computer sessions to the
 [C fixture](../../platform/embedded/firmware/tests/sdm_retire/lifecycle_rpc.c).
@@ -360,7 +360,7 @@ remains unqualified after the next MENU preparation failure.
 | Qualified fresh recovery boot | New boot/session authority permits only the recovery gate's explicit readback/restoration class |
 | JTAG/SDM reset unproven or recovery gate fails | Stop, close owned host handles and preserve trace; physical intervention may remain necessary |
 
-[PR #1938](https://github.com/DeanoC/fes/pull/1938) separately qualifies a
+PR #1938 (archive DeanoC/fes#1938) separately qualifies a
 program-bound fresh SPL witness and original-FIT restoration/readback without
 power cycling. It does not prove SDM reset, retire the old source for runtime
 reuse or resume the old native session. USB reset only repairs host transport;

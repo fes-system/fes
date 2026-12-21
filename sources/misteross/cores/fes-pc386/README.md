@@ -5,7 +5,7 @@ built around [`fes_i386_cpu`](../fes-common/rtl/i386/). This directory holds
 phases M1 to M5: the AT core, the firmware build, the register-level VGA with
 its capture writer, the 720p presenter, the display plane on DDR port 2, and a
 simulation of the machine with the Bochs oracle standing in for the CPU. The
-speaker, OPL2, Sound Blaster 2.0 DSP and mixer are checked beside the AT core.
+speaker, OPL2, Sound Blaster 16 DSP (4.05), CT1745 mixer and stereo L/R mixer are checked beside the AT core.
 Phase M5 (CPU Phase 3) is the [system](#m5-system): the machine with
 `fes_i386_cpu` on DDR port 0 in a DE10-Nano package, `fes.pc386`, sealed with
 Quartus 17.0.2.
@@ -22,6 +22,9 @@ Quartus 17.0.2.
 | [`rtl/pc386_rtc.sv`](rtl/pc386_rtc.sv) | MC146818A clock with 128 bytes of CMOS and the configuration bytes |
 | [`rtl/pc386_ata.sv`](rtl/pc386_ata.sv) | ATA disk with a two-sector buffer on a 64-bit image port, the dirty map and the save fence |
 | [`rtl/pc386_gameport.sv`](rtl/pc386_gameport.sv) | IBM PC Gameport (`200h–207h`), two 2-axis sticks or 4-button pad driven by `fes.gamepad.ports` |
+| [`rtl/pc386_uart.sv`](rtl/pc386_uart.sv) | NS16550A COM1 UART (`3F8h–3FFh`, IRQ 4) with logic-only 16-byte FIFOs and loopback |
+| [`rtl/pc386_mpu401.sv`](rtl/pc386_mpu401.sv) | MPU-401 MIDI controller (UART mode, `330h–331h`, IRQ 2/9) with MLAB-backed 16-byte TX/RX FIFOs |
+| [`rtl/pc386_mpu401_bridge.sv`](rtl/pc386_mpu401_bridge.sv) | HPS DDR bridge for MPU-401 MIDI TX/RX byte rings and 48 kHz stereo PCM audio return (`0x02500000`, 2 M10Ks) |
 | [`rtl/pc386_rate.sv`](rtl/pc386_rate.sv) | Rational clock enable for every guest time base |
 | [`rtl/pc386_vga.sv`](rtl/pc386_vga.sv) | VGA registers, the port and MMIO FIFO, planar read and write logic, the write coalescer, the port 1 arbiter |
 | [`rtl/pc386_vga_scanout.sv`](rtl/pc386_vga_scanout.sv) | CRTC raster at the guest dot clock, line prefetch, attribute controller, DAC, capture writer |
@@ -33,8 +36,8 @@ Quartus 17.0.2.
 | [`rtl/pc386_ram.sv`](rtl/pc386_ram.sv) | Inferred RAMs and FIFOs: one clock, two clocks, show-ahead |
 | [`rtl/pc386_audio.sv`](rtl/pc386_audio.sv) | Audio beside the AT core: the OPL2 and DSP on its sound port, IRQ routing, the mixer |
 | [`rtl/pc386_opl2.sv`](rtl/pc386_opl2.sv) | OPL2: the [opl2_fpga import](vendor/opl2_fpga/README.md) behind the AdLib port, with status, timers and the 49,715.9 Hz enable |
-| [`rtl/pc386_sb.sv`](rtl/pc386_sb.sv) | Sound Blaster 2.0 DSP, version 2.01: commands, DMA on channel 1, IRQ |
-| [`rtl/pc386_mixer.sv`](rtl/pc386_mixer.sv) | Box-filter resampler of speaker, OPL2 and DSP to 48 kHz, gains, DC blocker |
+| [`rtl/pc386_sb.sv`](rtl/pc386_sb.sv) | Sound Blaster 16 DSP (version 4.05) and CT1745 mixer: SB 2.01 / ADPCM backwards compatibility, 8-bit ch1 and 16-bit ch5 DMA, split 8/16-bit IRQ acks |
+| [`rtl/pc386_mixer.sv`](rtl/pc386_mixer.sv) | Stereo L/R 48 kHz box-filter resampler for speaker, OPL2 and SB16 DSP with zero-DSP CT1745 attenuation, DC blocker and unity-exact mono downmix for DE25 |
 | [`rtl/top.sv`](rtl/top.sv) | The board shell: PLLs, the HPS GP interface, HDMI I2C, `fes_hps_ddr`, 720p HDMI and I2S |
 | [`rtl/pc386_system.sv`](rtl/pc386_system.sv) | The `fes.computer` 1.1 mailbox and [storage endpoint](../fes-common/rtl/fes_computer_storage.v), the machine, its audio and `fes_i386_cpu`: Hold and the DDR ports' hold, the record's settings, the CPU's resets, I/O and INTA handshake, attribute map, the status words |
 | [`rtl/pc386_rom.sv`](rtl/pc386_rom.sv) | The BIOS and VGA BIOS in M10K, answering the CPU's port 0 reads of their ranges |
@@ -80,10 +83,11 @@ Quartus 17.0.2.
 | [`sim/mousedef.asm`](sim/mousedef.asm) | MOUSEDEF.COM: the games disk's default CuteMouse event handler, run after `LH CTMOUSE` |
 | [`sim/game-drives.toml`](sim/game-drives.toml) | The game drives' titles: source zips and their SHA-256, folders, launch commands and keys |
 
-The 8254 is the shared KF8253 with `READ_BACK = 1`. DMA controller 1 is the
-shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT parameters;
-controller 2 is [`rtl/pc386_dma2_registers.sv`](rtl/pc386_dma2_registers.sv),
-its register file with no transfer engine.
+The 8254 is the shared KF8253 with `READ_BACK = 1`. Both DMA controllers use
+the shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT
+parameters; controller 2 runs `WORD_ADDRESS = 1` for 16-bit transfers on
+channel 5 (used by SB16). Audio uses Sound Blaster 16 DSP 4.05 + CT1745 mixer
+with true L/R stereo HDMI I2S output on DE10.
 
 ## Running
 
@@ -106,7 +110,7 @@ python3 scripts/sim_fes_pc386.py --suite benches        # presenter, capture ove
 python3 scripts/sim_fes_pc386.py --suite boot --download  # BIOS POST to the FreeDOS prompt and its VGA replay
 python3 scripts/sim_fes_pc386.py --suite boot --cpu rtl   # the RTL must reach the prompt without stops, stalls or oracle steps
 python3 scripts/sim_fes_pc386.py --suite boot --image games --cpu rtl --type 'mem|' --expect 'high memory area'  # the games image
-python3 scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' --expect 'BLASTER=A220 I7 D1 T3'  # FESENV from CMOS
+python3 scripts/sim_fes_pc386.py --suite boot --image games --type 'set|' --expect 'BLASTER=A220 I7 D1 H5 T6'  # FESENV from CMOS
 python3 scripts/sim_fes_pc386.py --suite rtl-stops        # the RTL's stop path on the stop test disk, against the oracle
 python3 scripts/sim_fes_pc386.py --suite fdc --download    # pc386_fdc against Bochs's floppy controller, case by case
 python3 scripts/sim_fes_pc386.py --suite floppy --download     # FLOPTEST.COM: the drives, their CMOS bytes and the BIOS change line across four swaps
@@ -236,7 +240,7 @@ outside the repository.
   order, writes posted, reads blocking. Above 16 MiB is a hole.
 - **DDR.** Ports 1 and 2 are `sim/pc386_ddr_model.h` ports on one 256 MiB
   window: reads answer 17-18 clocks after the command, 32-51 for 1.5% and
-  54-79 for 0.1% (Kit B, [#1076](https://github.com/DeanoC/fes/pull/1076)),
+  54-79 for 0.1% (Kit B, archive DeanoC/fes#1076),
   commands are refused at random and while 14 reads wait, all from a seeded
   generator so a replay sees the same timing. The screen text is read from
   VRAM in the window. With `--cpu rtl`, port 0 is the 128-bit `Port0`, with
@@ -531,7 +535,7 @@ the configuration bytes and checksum), and makes the record's round trip
 through the RTC. Last it sweeps holds across port 2's write bursts, the
 capture's: trials release the machine and hold it again a clock later each
 time until four holds have cut a burst, and port 2 must take write bursts
-again after each ([#1372](https://github.com/DeanoC/fes/issues/1372)). A held port is its
+again after each (archive DeanoC/fes#1372). A held port is its
 guard's, as on a kit: the rest of a cut burst goes with byte enables clear and
 read data is hidden (`hold()` in [`sim/pc386_ddr_model.h`](sim/pc386_ddr_model.h)).
 The storage suite replays every scenario of the 1.1 golden
@@ -545,7 +549,7 @@ has this slice's seal and its Kit B run with a remote keyboard and mouse.
 package with Quartus 17.0.2 from the definitions in
 [`scripts/pc386_quartus.py`](../../scripts/pc386_quartus.py), labelled as a Quartus build
 ([Quartus-built cores](../../../../docs/design/quartus-cores.md)). nextpnr
-builds of pc386 are parked with [#1235](https://github.com/DeanoC/fes/issues/1235).
+builds of pc386 are parked with archive DeanoC/fes#1235.
 - Quartus 17.0.2 rejects some of the machine's and the CPU's SystemVerilog,
   so the core's locked Yosys elaborates `pc386_system` at the guest rates,
   with the ROM's contents, and writes it as Verilog. Memories with more than
@@ -718,5 +722,5 @@ typematic repeat or `fes.mouse.relative` wiring. The M5 Kit B runs recorded in
 the [games record](../../../../docs/validation/2026-11-01-pc386-m5-games/summary.md)
 used the separate sealed package from #1335, which includes those inputs. Those
 runs are historical and do not qualify this RTL update. Turbo while running
-([#1358](https://github.com/DeanoC/fes/issues/1358)) and the CPU's L2 also
+(archive DeanoC/fes#1358) and the CPU's L2 also
 remain unbuilt.

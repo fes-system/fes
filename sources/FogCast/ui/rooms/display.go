@@ -91,8 +91,10 @@ type Action struct {
 	FlightID          string
 	MediaBinding      protocol.DevelopmentMediaBinding
 	// MediaID and MediaName name the library medium ActionChangeDisk puts in.
-	MediaID   string
-	MediaName string
+	MediaID      string
+	MediaName    string
+	MediaUnit    uint8
+	HasMediaUnit bool
 }
 
 // ActionKind names a launcher request.
@@ -122,4 +124,7 @@ const (
 	// ActionChangeDisk puts one library medium, by ID and file name, in the
 	// running machine's drive: the next disk of a set.
 	ActionChangeDisk
+	// ActionLaunchCartridge starts a scanned cartridge (GameID) on one
+	// installed kit core (CoreID) that boots a cartridge image.
+	ActionLaunchCartridge
 )

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from boards.de25nano.producers import build_menu_package as menu, build_zx81_package as zx81, build_zx81_static_package as static
+from boards.de25nano.producers import build_menu_package as menu, build_zx81_package as zx81
 from boards.de25nano.package.export_core_package import build_identity, verify_record_source_at_revision
 from scripts.source_closure import imports
 
@@ -21,7 +21,6 @@ class ProductionIdentityTests(unittest.TestCase):
     def repository(self, producer, directory):
         root = directory / 'sources/misteross'
         captured = (menu.scanout(ROOT).capture(minimal_scanout=True) if producer is menu else
-                    zx81.static_computer(ROOT).capture_standard_board() if producer is static else
                     zx81.computer(ROOT).capture_standard_board())
         files = {Path(name).relative_to('sources/misteross').as_posix(): data
                  for name, data in captured.items()}
@@ -39,7 +38,6 @@ class ProductionIdentityTests(unittest.TestCase):
         helpers |= {path.relative_to(ROOT).as_posix()
                     for directory in ('producers', 'package')
                     for path in (ROOT / 'boards/de25nano' / directory).glob('*.py')}
-        helpers.update(static.REVIEW_INPUTS)
         helpers.update(menu.REVIEW_INPUTS)
         helpers |= {'boards/de25nano/scanout/' + name for name in (
             'async_inputs.py', 'async_inputs.tcl', 'vendor_reference.py',
@@ -107,8 +105,7 @@ class ProductionIdentityTests(unittest.TestCase):
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
                 original = self.record(producer, root, captured)
-                name = ('boards/de25nano/scanout/fes_de25_min_scanout.v' if producer is menu else
-                        'boards/de25nano/scanout/fes_de25_scanout.v')
+                name = 'boards/de25nano/scanout/fes_de25_min_scanout.v'
                 path = root / name
                 path.write_bytes(path.read_bytes() + b'\n// Changed production input.\n')
                 self.commit(directory)
@@ -168,27 +165,8 @@ class ProductionIdentityTests(unittest.TestCase):
             changed = self.record(zx81, root, captured)
             self.assertNotEqual(build_identity(original), build_identity(changed))
 
-    def test_static_producer_helper_changes_static_identity(self):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            root, captured = self.repository(static, directory)
-            def record():
-                return static.create_build_record(root, 'https://github.com/fes-system/fes',
-                    self.git(root, 'rev-parse', 'HEAD'),
-                    {name: 'explicit identity fixture ' + name for name in ('quartus', 'qsys', 'ipgenerate', 'pfg')},
-                    {'toolchain': 'quartus', 'identity_fixture': True}, captured,
-                    control_build_id='a' * 32, placement='X2 Y7 X26 Y12', routing='X1 Y6 X27 Y13')
-            original = record()
-            name = 'boards/de25nano/producers/build_zx81_static_package.py'
-            self.assertIn(name, verify_record_source_at_revision(root, original)['source_inputs'])
-            helper = root / name
-            helper.write_bytes(helper.read_bytes() + b'\n# Changed static producer helper.\n')
-            self.commit(directory)
-            self.assertNotEqual(build_identity(original), build_identity(record()))
-
     def test_sibling_producers_and_unrelated_generated_files_move_no_de25_identity(self):
         sibling_producer = 'boards/de25nano/producers/build_pcxt_package.py'
-        static_helper = 'boards/de25nano/producers/build_zx81_static_package.py'
         unrelated_generated = (
             'cores/fes-common/generated/computer-exchanges-1.1.json',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
@@ -205,10 +183,9 @@ class ProductionIdentityTests(unittest.TestCase):
                 original = self.record(producer, root, captured)
                 inputs = verify_record_source_at_revision(root, original)['source_inputs']
                 self.assertNotIn(sibling_producer, inputs)
-                self.assertNotIn(static_helper, inputs)
                 for path_str in unrelated_generated:
                     self.assertNotIn(path_str, inputs)
-                for path_str in (sibling_producer, static_helper, *unrelated_generated):
+                for path_str in (sibling_producer, *unrelated_generated):
                     (root / path_str).write_bytes((ROOT / path_str).read_bytes() + b'\n// Changed unrelated file.\n')
                 self.commit(directory)
                 changed = self.record(producer, root, captured)

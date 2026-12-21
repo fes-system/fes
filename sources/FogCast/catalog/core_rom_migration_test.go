@@ -19,14 +19,50 @@ func TestNamedROMMigrationPreservesSelectionsAndKitHostTriggers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateKitHostEntry(ctx, "Test", "fes.coleco", pkg, "", "", KitHostEntryIdentity{
+	entry, err := s.CreateKitHostEntry(ctx, "Test", "fes.coleco", pkg, nil, KitHostEntryIdentity{
 		Identity: identity, ROMID: "named-cart", ROMMediaID: media.MediaID, ROMSourceSize: 10,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reconstruct schema 22's single-ROM table without firing the edit triggers.
-	_, err = s.db.ExecContext(ctx, dropRemoteCacheSchemaForTest+`
+	// Reconstruct schema 22's single-ROM and single-slot core_entries tables without firing edit triggers.
+	_, err = s.db.ExecContext(ctx, `PRAGMA foreign_keys = OFF;`+dropRemoteCacheSchemaForTest+`
+DROP TRIGGER IF EXISTS kit_host_media_insert;
+DROP TRIGGER IF EXISTS kit_host_media_update;
+DROP TRIGGER IF EXISTS kit_host_media_delete;
+DROP TRIGGER IF EXISTS remote_core_entry_media_insert;
+DROP TRIGGER IF EXISTS remote_core_entry_media_update;
+DROP TRIGGER IF EXISTS remote_core_entry_media_delete;
+DROP TRIGGER IF EXISTS core_entry_media_set_ends;
+DROP TRIGGER IF EXISTS core_entry_media_set_removed;
+DROP TRIGGER IF EXISTS core_entry_media_set_cache_adopt;
+DROP TRIGGER IF EXISTS kit_host_media_set_insert;
+DROP TRIGGER IF EXISTS kit_host_media_set_delete;
+DROP TABLE IF EXISTS core_entry_media_set;
+DROP TABLE IF EXISTS core_entry_media;
+CREATE TABLE core_entries_v22 (
+  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
+  core_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  media_role TEXT NOT NULL DEFAULT '',
+  media_id TEXT NOT NULL DEFAULT '',
+  firmware_required INTEGER NOT NULL DEFAULT 0,
+  disk_cylinders INTEGER NOT NULL DEFAULT 0,
+  disk_heads INTEGER NOT NULL DEFAULT 0,
+  disk_sectors INTEGER NOT NULL DEFAULT 0,
+  media_name TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO core_entries_v22(game_id, core_id, package_id, firmware_required, disk_cylinders, disk_heads, disk_sectors)
+  SELECT game_id, core_id, package_id, firmware_required, disk_cylinders, disk_heads, disk_sectors FROM core_entries;
+DROP TABLE core_entries;
+ALTER TABLE core_entries_v22 RENAME TO core_entries;
+CREATE INDEX core_entries_core_id ON core_entries(core_id);
+CREATE TRIGGER kit_host_entry_edit AFTER UPDATE ON core_entries BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_selected AFTER UPDATE OF package_id, media_role, media_id ON core_entries BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
 DROP TRIGGER kit_host_rom_insert;
 DROP TRIGGER kit_host_rom_update;
 DROP TRIGGER kit_host_rom_delete;
@@ -94,7 +130,7 @@ PRAGMA user_version = 22;`)
 func TestFirmwareRequirementPersistsOnEntry(t *testing.T) {
 	ctx := context.Background()
 	s, _ := mediaTestStore(t)
-	entry, err := s.CreateFirmwareRequiredEntry(ctx, "Frogger", "fes.coleco", strings.Repeat("a", 64), "", "")
+	entry, err := s.CreateFirmwareRequiredEntry(ctx, "Frogger", "fes.coleco", strings.Repeat("a", 64), nil)
 	if err != nil || !entry.FirmwareRequired {
 		t.Fatalf("create firmware-required entry: %+v %v", entry, err)
 	}

@@ -263,8 +263,41 @@ class RomPinTest(unittest.TestCase):
         for reader in quartus.ROM_HEX_READERS:
             self.assertEqual(quartus.ROM_HEX_PARAMETER_RE.findall((ROOT / reader).read_text()), [quartus.ROM_HEX])
         # The seal's Yosys program leaves the path at the RTL default.
+        self.assertIn("cores/fes-pc386/rtl/pc386_rom.sv", ROOT.joinpath("scripts/pc386_quartus.py").read_text())
         self.assertNotIn("ROM_HEX", quartus.guest_rates())
         self.assertNotIn("ROM_HEX", quartus.machine_program(Path(quartus.MACHINE_NETLIST)))
+
+    def test_check_fes_rom_validates_pinned_fes_at_hex(self):
+        digests = quartus.fes_firmware_digests(ROOT)
+        rom_digest = quartus.fes_pinned_rom_digest(ROOT)
+        self.assertEqual(set(digests), {"bios", "vgabios"})
+        self.assertEqual(len(rom_digest), 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relative in quartus.ROM_HEX_READERS:
+                dest = root / relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / relative, dest)
+            synthetic = {
+                "bios": b"synthetic bios\n",
+                "vgabios": b"synthetic vgabios\n",
+                "rom_hex": b"@0000 00\n",
+            }
+            lock_lines = []
+            for name, basename in quartus.FES_BIOS_IMAGES.items():
+                dest = root / quartus.FES_BIOS_OUTPUT / basename
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(synthetic[name])
+                digest = hashlib.sha256(synthetic[name]).hexdigest()
+                lock_lines.append(f'{name} = "{digest}"')
+            lock_path = root / quartus.FES_BIOS_LOCK
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text("\n".join(lock_lines) + "\n", encoding="utf-8")
+            expected = quartus.check_fes_rom(root)
+            self.assertEqual(expected, root / quartus.FES_BIOS_HEX)
+            expected.write_bytes(b"wrong\n")
+            with self.assertRaisesRegex(board.BuildError, "roms.lock pins"):
+                quartus.check_fes_rom(root)
 
 
 class FirmwareRomPinTest(unittest.TestCase):

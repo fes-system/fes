@@ -244,7 +244,7 @@ def prepare(archive, output, revision=None):
         {"sources": {name: sha(data) for name, data in sorted(sources.items())}},
         sort_keys=True,
     ).encode())[:32]
-    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=True: sources.copy()
     selected_revision = revision or identity().get("base_revision", identity().get("fes_revision"))
     output, combined, hps, _ = scanout.prepare(
         archive, output, selected_revision,
@@ -263,7 +263,6 @@ def prepare(archive, output, revision=None):
     (local / "clktest_pll_casc1.ip").write_bytes(sources[BOARD + "clktest/clktest_pll_casc1.ip"])
     (local / "clktest_pll2.ip").write_bytes(sources[BOARD + "clktest/clktest_pll2.ip"])
     (local / "clktest-clocks.sdc").write_bytes(sources[BOARD + "clktest/clktest-clocks.sdc"])
-    (local / "fes_de25_scanout_hw.tcl").unlink()
     (local / "fes_de25_min_scanout_hw.tcl").unlink()
     out_reset = load(BOARD_DIR / "scanout/output_reset.py", "de25_clktest_output_reset")
     board_v = local / "fes_de25_scanout_board.v"

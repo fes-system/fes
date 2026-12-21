@@ -15,7 +15,7 @@ Path convention: `M/` means `sources/misteross/`.
 (`M/cores/fes-zx81/toolchain.lock`). At the 52.224 MHz system clock their routes
 are marginal. A `BUILD_ID` change reshuffles placement, and then one model
 misses timing. TS1500 missed on `1eecf877`, ZX80 on `bd7a1c0d` and ZX81 on
-`bec82e36`. DeanoC/fes#1848's sealed winners reach 55.80, 52.26, 53.80 and
+`bec82e36`. archive DeanoC/fes#1848's sealed winners reach 55.80, 52.26, 53.80 and
 54.42 MHz, after a search in which roughly one trial in 12–15 passes. This
 note asks whether the family can instead be sealed with Quartus Lite, which
 reaches higher Fmax on this device.
@@ -270,7 +270,7 @@ would add weeks and might not converge.
 
 ## Decisions
 
-Deano decided these on 15 November 2026, recorded on DeanoC/fes#1873.
+Deano decided these on 15 November 2026, recorded on archive DeanoC/fes#1873.
 
 - **Policy.** Use Quartus wherever nextpnr timing closure is hard. An OSS lane
   for this family is a later goal; moving forward easily matters more now. This
@@ -289,31 +289,31 @@ Deano decided these on 15 November 2026, recorded on DeanoC/fes#1873.
 - **D6. MLAB.** The OSS ban on MLAB stays in the Quartus lane.
 
 Still open: whether the QS Character Board, the third bus cart and the one
-DeanoC/fes#1807 changes, is also built in or leaves the product path with the
-nextpnr cart flow. DeanoC/fes#1875 asks that question.
+archive DeanoC/fes#1807 changes, is also built in or leaves the product path with the
+nextpnr cart flow. archive DeanoC/fes#1875 asks that question.
 
 ## Implementation plan
 
 Three PRs, one scope each, in this order:
 
-1. **Producer** (DeanoC/fes#1874). The Quartus branch of `zx81_rom_link.v`, the
+1. **Producer** (archive DeanoC/fes#1874). The Quartus branch of `zx81_rom_link.v`, the
    Quartus Lite producer for the four models with every-seed timing, a repeat
    RBF, the ROM map and its self-test, the `.vo` evidence adapter, the shared
    `Model` table, and deletion of `build_fes_zx81.py`. The registry is
    unchanged.
-2. **Carts in the shell** (DeanoC/fes#1875). The 16K and Zon X RTL behind the
+2. **Carts in the shell** (archive DeanoC/fes#1875). The 16K and Zon X RTL behind the
    bus with a launch-time select, the host interface to set it, and the
    library and FogCast mapping from the existing expansion choice.
-3. **Registry switch, reseal and HIL** (DeanoC/fes#1876). The four rows move to
+3. **Registry switch, reseal and HIL** (archive DeanoC/fes#1876). The four rows move to
    the Quartus producer, docs follow, and the four models are resealed and
    HIL-tested with the built-in carts.
 
 Part 3 comes after part 2, because switching first would remove the carts from
 the registered packages until part 2 lands. If Deano would rather unblock
-DeanoC/fes#1807 sooner, part 3 can go before part 2, with carts unavailable in
+archive DeanoC/fes#1807 sooner, part 3 can go before part 2, with carts unavailable in
 between.
 
-DeanoC/fes#1807 moves the family's `BUILD_ID`, and nextpnr could not reseal it.
+archive DeanoC/fes#1807 moves the family's `BUILD_ID`, and nextpnr could not reseal it.
 It lands after part 3: merge main, reseal on the registered Quartus producer,
 then HIL. If QS is built in, its `qs_chrs.v` changes become shell RTL, and part
 2 should merge #1807's QS behaviour first or carry it.

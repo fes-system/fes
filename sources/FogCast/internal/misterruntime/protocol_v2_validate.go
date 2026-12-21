@@ -100,7 +100,7 @@ func validProtocol2Error(remote Protocol2Error) bool {
 		return false
 	}
 	switch remote.Phase {
-	case "core_data", "media_data", "request", "admission", "compatibility", "save", "quiesce", "programming", "transport", "identity", "video", "input", "recovery", "lifecycle", "menu", "menu_window":
+	case "core_data", "media_data", "request", "admission", "compatibility", "save", "quiesce", "programming", "transport", "identity", "video", "capture", "input", "recovery", "lifecycle", "menu", "menu_window":
 		return true
 	default:
 		return false
@@ -173,7 +173,7 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskMaxBytesFor(active.Descriptor) {
 			return false
 		}
-		if unit.Interface == protocol.PcxtFloppyInterface() && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
+		if (unit.Interface == protocol.PcxtFloppyInterface() || unit.Interface == protocol.AtapiCdInterface()) && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
 		found := false
@@ -396,6 +396,7 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 	case "de25-hdmi-pr-shell-v1":
 		abiOK := corepackage.SupportedComputerABI(active.Descriptor.ABI) ||
 			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) ||
+			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.simple-computer", Major: 1, Minor: 0}) ||
 			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.simple-game", Major: 1, Minor: 0})
 		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
 			return false
@@ -451,6 +452,10 @@ func matchingABI(capabilities Protocol2Capabilities, descriptor corepackage.Desc
 				return candidate
 			}
 			continue
+		}
+		if protocol.MisterShellABIServes(candidate.ID, int64(candidate.Major), int64(candidate.Minor),
+			descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+			return candidate
 		}
 		if candidate.ID == descriptor.ABI.ID && int64(candidate.Major) == descriptor.ABI.Major &&
 			int64(candidate.Minor) == descriptor.ABI.Minor {

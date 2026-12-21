@@ -19,7 +19,7 @@ const (
 	maxFITBytes  = 64 << 20
 )
 
-type TamagoFITInfo struct {
+type FesOSFITInfo struct {
 	ColdChain     [32]byte
 	ATFSHA256     [32]byte
 	ATFSize       uint32
@@ -180,16 +180,16 @@ func (f parsedFDT) hasRootImages() bool {
 	return false
 }
 
-// ValidateTamagoFIT checks that raw is a valid FIT FDT carrying the complete
+// ValidateFesOSFIT checks that raw is a valid FIT FDT carrying the complete
 // TamaGo cold-chain handoff metadata on /configurations/board-0.
-func ValidateTamagoFIT(raw []byte) (TamagoFITInfo, error) {
+func ValidateFesOSFIT(raw []byte) (FesOSFITInfo, error) {
 	fdt, err := parseFDT(raw)
 	if err != nil {
-		return TamagoFITInfo{}, err
+		return FesOSFITInfo{}, err
 	}
 	props, ok := fdt.nodes["/configurations/board-0"]
 	if !ok {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing /configurations/board-0 handoff node", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing /configurations/board-0 handoff node", ErrPayloadUnavailable)
 	}
 	readU32 := func(key string) (uint32, bool) {
 		val, present := props[key]
@@ -200,29 +200,29 @@ func ValidateTamagoFIT(raw []byte) (TamagoFITInfo, error) {
 	}
 	chain, ok := props["fes,cold-chain"]
 	if !ok || len(chain) != 32 {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,cold-chain property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,cold-chain property", ErrPayloadUnavailable)
 	}
 	atfSHA, ok := props["fes,atf-sha256"]
 	if !ok || len(atfSHA) != 32 {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,atf-sha256 property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,atf-sha256 property", ErrPayloadUnavailable)
 	}
 	atfSize, ok := readU32("fes,atf-size")
 	if !ok || atfSize == 0 {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,atf-size property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,atf-size property", ErrPayloadUnavailable)
 	}
 	entrySHA, ok := props["fes,entry-sha256"]
 	if !ok || len(entrySHA) != 32 {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,entry-sha256 property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,entry-sha256 property", ErrPayloadUnavailable)
 	}
 	entrySize, ok := readU32("fes,entry-size")
 	if !ok || entrySize == 0 {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,entry-size property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,entry-size property", ErrPayloadUnavailable)
 	}
 	ocramFlag, ok := readU32("fes,firmware-ocram")
 	if !ok {
-		return TamagoFITInfo{}, fmt.Errorf("%w: missing or invalid fes,firmware-ocram property", ErrPayloadUnavailable)
+		return FesOSFITInfo{}, fmt.Errorf("%w: missing or invalid fes,firmware-ocram property", ErrPayloadUnavailable)
 	}
-	info := TamagoFITInfo{
+	info := FesOSFITInfo{
 		ATFSize:       atfSize,
 		EntrySize:     entrySize,
 		FirmwareOCRAM: ocramFlag,

@@ -2,7 +2,7 @@
 """Build a MiSTer port for the DE25 against the FES MiSTer shell (ADR 0011).
 
 One producer serves every port. Its recipe comes from the port's row in
-config/ports.toml and carries the fork and pinned commit as producer options,
+config/cores.toml and carries the fork and pinned commit as producer options,
 so a moved pin is a new recipe and a new build. This module:
 
 1. fetches the fork into the shared cache and checks the pin is on its `fes`
@@ -128,8 +128,10 @@ def prepare(port_core_id, port_repo, port_commit, workdir, *, cache_root=None):
 
 
 def check(source):
-    """Refuse a port the shell would refuse, or whose reviewed signoff table does not parse."""
+    """Refuse a port the shell would refuse, or whose reviewed tables do not parse or fit it."""
     problems = shell().check_port(source.tree)
+    if not problems:
+        problems += shell().check_reviewed(source.tree, source.core_id)
     from boards.de25nano.scanout import machine_findings
     if machine_findings.port_table_sha256(source.core_id) is not None:
         try:

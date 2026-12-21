@@ -56,10 +56,10 @@ def require_private_audit_cache(env=None):
 
 try:
     from kit_types import kit_type
-    import ports
+    import cores
 except ImportError:  # loaded as scripts.recipes
     from scripts.kit_types import kit_type
-    from scripts import ports
+    from scripts import cores
 
 HIP_ROUTER = "HIP"
 CUDA_ROUTER = "CUDA"
@@ -167,26 +167,31 @@ def _relative_path(value):
                and part not in (".", "..") for part in value.split("/"))
 
 
-def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, ports_path=ports.REGISTRY):
+def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, cores_path=cores.REGISTRY, fes_root=cores.ROOT):
     """Load the closed version-1 data schema; never import or execute producers.
 
-    MiSTer ports (config/ports.toml) add one generic producer recipe each on
-    their board; they pass the same checks as the registry's own rows.
+    MiSTer ports (config/cores.toml) add one generic producer recipe each on
+    their board; they pass the same checks as the registry's own rows. So do
+    the rows of the in-tree native family files the registry lists in
+    ``families`` (paths from ``fes_root``, ADR 0013).
     """
     if board not in BOARDS:
         raise ValueError("unknown recipe board: " + str(board))
     with Path(path).open("rb") as source:
         document = tomllib.load(source)
-    if set(document) != {"version", "recipes"}:
-        raise ValueError("recipe registry requires exactly version and recipes")
+    if not {"version", "recipes"} <= set(document) <= {"version", "recipes", "families"}:
+        raise ValueError("recipe registry requires version and recipes, and may list families")
     if type(document["version"]) is not int or document["version"] != 1:
         raise ValueError("unsupported recipe registry version")
     entries = document["recipes"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("recipes must be a nonempty array of tables")
-    if ports_path is not None:
-        port_rows, quartus = ports.load(ports_path)
-        entries = [*entries, *(ports.recipe_entry(port, quartus) for port in port_rows)]
+    entries = [*entries, *cores.core_family.recipes(document, fes_root)]
+    if cores_path is not None:
+        port_rows = cores.load(cores_path)
+        if port_rows:
+            quartus = cores.port_producer()
+            entries = [*entries, *(cores.recipe_entry(port, quartus) for port in port_rows)]
     result = {name: {} for name in BOARDS}
     selections = {name: set() for name in BOARDS}
     environment_names = {name: set() for name in BOARDS}
@@ -321,9 +326,9 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, ports_path=ports.RE
         entry.update(producer_arguments=tuple(arguments), producer_options=tuple(sorted(options.items())),
                      video_profiles=tuple(profiles), hil_kits=tuple(hil_kits))
         core_id = entry["core_id"]
-        port_recipe = entry["producer_module"] == ports.PRODUCER_MODULE
+        port_recipe = entry["producer_module"] == cores.PRODUCER_MODULE
         if not (re.fullmatch(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*", core_id) if not port_recipe
-                else ports.mister_port.CORE_ID.fullmatch(core_id) and selected_board == ports.BOARD):
+                else cores.mister_port.CORE_ID.fullmatch(core_id) and selected_board == cores.BOARD):
             raise ValueError("invalid recipe core_id")
         for field in ("producer_script", "lock_path"):
             if not _relative_path(entry[field]):

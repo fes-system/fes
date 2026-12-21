@@ -56,6 +56,14 @@ func (r *Instance) installRoom() *lua.LTable {
 		r.modal = L.ToBool(1)
 		return 0
 	}))
+	// room.text_input(on) asks the launcher for typed text: while on, a
+	// physical keyboard's characters reach on_text(str) instead of acting
+	// as shortcuts, and Backspace reaches on_input as "backspace". The
+	// room draws its own field and on-screen keys.
+	t.RawSetString("text_input", L.NewFunction(func(L *lua.LState) int {
+		r.textInput = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -91,6 +99,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	setup := L.NewTable()
 	setup.RawSetString("step", lua.LNumber(r.opts.Setup.Step))
 	setup.RawSetString("steps", lua.LNumber(r.opts.Setup.Steps))
+	setup.RawSetString("id", lua.LString(r.opts.Setup.ID))
+	setup.RawSetString("guided", lua.LBool(r.opts.Setup.Guided))
 	setup.RawSetString("unfinished", lua.LBool(r.opts.Setup.Unfinished))
 	skipped := L.NewTable()
 	for _, id := range r.opts.Setup.Skipped {
@@ -98,10 +108,14 @@ func (r *Instance) installRoom() *lua.LTable {
 	}
 	setup.RawSetString("skipped", skipped)
 	t.RawSetString("setup", setup)
+	// room.setup_status() is the live state the network and update steps
+	// show (see SetupStatus); an empty table off setup.
+	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
 	t.RawSetString("has_catalog", lua.LBool(r.opts.Catalog != nil))
+	t.RawSetString("has_local_shell", lua.LBool(r.opts.LocalShell))
 	t.RawSetString("live_controls", lua.LBool(!r.opts.SessionDisplayRequired))
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
@@ -354,7 +368,16 @@ func (r *Instance) installSession() *lua.LTable {
 			return 0
 		},
 		"open_tape": func(L *lua.LState) int {
-			r.actions = append(r.actions, roomSessionAction(L, ActionOpenTape))
+			act := roomSessionAction(L, ActionOpenTape)
+			if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
+				n := L.CheckInt(2)
+				if n < 0 || n > 255 || !protocol.ValidMediaUnit(uint8(n)) {
+					L.ArgError(2, "invalid media unit")
+				}
+				act.MediaUnit = uint8(n)
+				act.HasMediaUnit = true
+			}
+			r.actions = append(r.actions, act)
 			return 0
 		},
 		"change_disk": func(L *lua.LState) int {
@@ -365,6 +388,14 @@ func (r *Instance) installSession() *lua.LTable {
 			}
 			if !protocol.AdmitLiveMediaName(act.MediaName) {
 				L.ArgError(3, "media name is not a disk or tape name")
+			}
+			if L.GetTop() >= 4 && L.Get(4) != lua.LNil {
+				n := L.CheckInt(4)
+				if n < 0 || n > 255 || !protocol.ValidMediaUnit(uint8(n)) {
+					L.ArgError(4, "invalid media unit")
+				}
+				act.MediaUnit = uint8(n)
+				act.HasMediaUnit = true
 			}
 			r.actions = append(r.actions, act)
 			return 0
@@ -383,6 +414,17 @@ func (r *Instance) installSession() *lua.LTable {
 				L.ArgError(2, "package and expected package IDs must both be valid digests")
 			}
 			r.actions = append(r.actions, Action{Kind: ActionLaunch, GameID: id, PackageID: packageID, ExpectedPackageID: expectedPackageID})
+			return 0
+		},
+		"launch_cartridge": func(L *lua.LState) int {
+			id, coreID := strings.TrimSpace(L.CheckString(1)), strings.TrimSpace(L.CheckString(2))
+			if id == "" {
+				L.ArgError(1, "game id required")
+			}
+			if coreID == "" {
+				L.ArgError(2, "core id required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
 			return 0
 		},
 		"state": func(L *lua.LState) int {
@@ -532,5 +574,30 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		out.Append(row)
 	}
 	L.Push(out)
+	return 1
+}
+
+func (r *Instance) luaSetupStatus(L *lua.LState) int {
+	t := L.NewTable()
+	if r.opts.SetupStatus == nil {
+		L.Push(t)
+		return 1
+	}
+	st := r.opts.SetupStatus()
+	for k, v := range map[string]string{
+		"network": st.Network, "address": st.Address,
+		"storage": st.Storage, "storage_text": st.StorageText,
+		"channel":      st.Channel,
+		"kit_software": st.KitSoftware, "kit_software_text": st.KitSoftwareText,
+		"os_image": st.OSImage, "os_image_text": st.OSImageText,
+		"cores": st.Cores, "cores_text": st.CoresText,
+		"next": st.Next, "next_label": st.NextLabel,
+		"note": st.Note,
+	} {
+		t.RawSetString(k, lua.LString(v))
+	}
+	t.RawSetString("offline", lua.LBool(st.Offline))
+	t.RawSetString("static_address", lua.LBool(st.StaticAddress))
+	L.Push(t)
 	return 1
 }

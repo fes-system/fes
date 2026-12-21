@@ -23,12 +23,21 @@ whose first-use firmware card was continued past.
 
 On the kit (`-gfx menu-display` with a rooms Home), tenfoot opens first-run
 setup instead of Home until `tenfoot.json` has `setup_done` (#1345). The
-steps are rooms: Welcome (`example.welcome`), Controllers
-(`example.setup-controllers`), Games folders (`example.setup-folders`), then
-Ready (`example.setup-ready`). Finish and Skip setup both write `setup_done`; Skip
-also records the steps it left in `setup_skipped`, and Home shows a Get
-started banner whose Finish setup resumes at the first of them. Settings ›
-About & help › Run setup again starts from Welcome without clearing anything.
+steps are rooms (ui/tenfoot/setup.go): Controls (`example.setup-controllers`),
+Network (`example.setup-network`, shown only while the kit has no wired
+address; Continue offline skips Update), Update (`example.setup-update`: the
+Stable or Nightly lane, then kit software, the system image and the installed
+cores, one press at a time), Start (`example.setup-start`: Get me playing
+goes on to Games folders, `example.setup-folders`; Set up myself goes
+straight to Ready), then Ready (`example.setup-ready`). While a setup step is
+open, tenfoot reads the card once and grows the data partition to fill it
+without asking, so storage grows before any update blocks it. An unfinished
+first run saves its step in `setup_step` (and the Start choice in
+`setup_guided`), so a restart for an update reopens that step. Finish and
+Skip setup (on Controls) both write `setup_done`; Skip also records the steps
+it left in `setup_skipped`, and Home shows a Finish setup banner that resumes
+at the first of them. Settings › About & help › Run setup again starts from
+Controls without clearing anything.
 Other launchers and backends start Home directly.
 
 Settings (GUIDE or `o`) opens on its sections, in the v1 order (#1349). A
@@ -83,7 +92,7 @@ section is listed only when it has rows; Controllers appears while at least one 
   `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
   their defaults: safe area, layout, motion,
   surround, attract, Show all cores, pinned rooms, firmware cards seen, pad
-  profiles and the first-run marker. On the kit it then opens Welcome.
+  profiles and the first-run marker. On the kit it then opens setup.
   Images, software, cores, the library and the user's files are untouched. A
   pad keeps its remap until it is plugged in again.
 - **Library & rooms** (listed with Show all cores): Layout, Home, Attract, and
@@ -99,7 +108,7 @@ data: each installed core's saved catalog entry (`internal/coreinfo`) carries
 `release_scope`, set by the official catalog spec
 (`config/catalog-v2/official.toml`). A core with no saved entry (sideloaded, or
 installed while the catalog was unreachable) is held back. A build with no
-catalog store, such as TamaGo, lists every installed core. PC 386 remains in
+catalog store, such as FesOS, lists every installed core. PC 386 remains in
 development. Settings › About & help › Diagnostics › Show all cores,
 `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1` lists every core for development and HIL.

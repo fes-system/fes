@@ -3,9 +3,10 @@
 
 `scripts/powerboat/hil-de25-core.sh` runs this on the two core frames of every
 D25 package smoke and adds a `boot_screen` check when the core has one. Each
-check recognises the screen a core shows after reset by its layout, not by a
-stored image or OCR, so it holds for any position or scale of the machine's
-picture:
+check but the RAM Tester's recognises the screen a core shows after reset by
+its layout, not by a stored image or OCR, so it holds for any position or
+scale of the machine's picture. The RAM Tester draws its text at a fixed
+place with its own font, so its check reads that text:
 
 - `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`: white paper, empty but
   for the inverse K cursor at the bottom left. The DE25 Timex packages run the
@@ -18,7 +19,8 @@ picture:
 - `fes.pcxt-dos`: the GLaBIOS POST, a block of grey and coloured text on a
   black screen.
 - `fes.atari-st`: the GEM desktop.
-- `fes.ramtest`: the board SDRAM PASS markers. The runner also checks the
+- `fes.ramtest`: the board SDRAM PASS line and both LPDDR NOT TESTED lines,
+  read at 720p with the tester's own 8x8 font. The runner also checks the
   RUNNING-to-PASS sequence against the active session.
 
 Cores without a check (Spectrum +2A/+3, Pentagon and pc386) exit 3 and add
@@ -46,6 +48,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
 
 WIDTH, HEIGHT = 480, 270
 
@@ -145,36 +148,84 @@ def gem_desktop(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tuple[b
                   f"rule at row {rule}, menu strip {light:.2f} light {ink:.2f} ink")
 
 
-def ramtest_screen(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tuple[bool, str]:
-    """Check the exact managed SDRAM result and both untested-bank markers.
+RAM_FONT = Path(__file__).resolve().parents[1] / "sources/misteross/cores/fes-ramtest/rtl/ram_font.v"
+# The managed DE25 RAM Tester's text screen (boards/de25nano/ramtest/managed/
+# status_video.v): 8x8 glyphs in 36 columns from playfield x = 16, the
+# 320x240 playfield shown 3x from x = 160 in 720p. Its frames are read at 720p.
+RAMTEST_SIZE = (1280, 720)
+RAMTEST_RESULTS = {"waiting": "SDRAM 128M WAIT", "running": "SDRAM 128M RUNNING",
+                   "pass": "SDRAM 128M PASS", "fail": "SDRAM 128M FAIL", "stopped": "SDRAM 128M STOPPED"}
+RAMTEST_LINES = {1: "DE25 RAM TEST", 18: "FPGA LPDDR NOT TESTED", 19: "HPS LPDDR NOT TESTED"}
+RAMTEST_MISMATCH = 0.03
 
-    Coordinates are in its 320x240 playfield, centred and scaled 3x in 720p.
-    A median over each flat marker tolerates capture scaling and colour drift.
-    A blank, stale, running, stopped or failed frame is never a pass.
+
+def ram_font(path: Path = RAM_FONT) -> dict[str, int]:
+    """The RAM Tester's glyphs, as ram_font.v defines them: one 64-bit row-major bitmap per character."""
+    glyphs = {ch: int(bits, 16) for ch, bits in
+              re.findall(r'"(.)": bitmap = 64\'h([0-9A-Fa-f]{16});', path.read_text())}
+    glyphs.setdefault(" ", 0)
+    return glyphs
+
+
+def ramtest_cells(raw: bytes, row: int, columns: int, width: int = RAMTEST_SIZE[0],
+                  height: int = RAMTEST_SIZE[1]) -> list[tuple[int, tuple[int, int, int] | None]]:
+    """Each text cell of one row as a 64-bit ink bitmap, with the brightest ink colour seen."""
+    if len(raw) != width * height * 3:
+        raise ValueError("frame size does not match its dimensions")
+    cells = []
+    for column in range(columns):
+        bits, ink = 0, None
+        for by in range(8):
+            for bx in range(8):
+                # The centre of the glyph pixel's 3x3 block in 720p, scaled to the frame.
+                x = (160 + 3 * (16 + column * 8 + bx) + 1) * width // 1280
+                y = (3 * (row * 8 + by) + 1) * height // 720
+                p = raw[(y * width + x) * 3:(y * width + x) * 3 + 3]
+                bits <<= 1
+                if max(p) >= 128:
+                    bits |= 1
+                    if ink is None or sum(p) > sum(ink):
+                        ink = tuple(p)
+        cells.append((bits, ink))
+    return cells
+
+
+def _mismatch(cells, text: str, font: dict[str, int]) -> float:
+    text = text.ljust(len(cells))
+    wrong = sum(bin(bits ^ font[ch]).count("1") if ch in font else 64
+                for (bits, _), ch in zip(cells, text))
+    return wrong / (64 * len(cells))
+
+
+def _read_hex(cells, font: dict[str, int]) -> str:
+    digits = {ch: font[ch] for ch in "0123456789ABCDEF" if ch in font}
+    return "".join(min(digits, key=lambda ch: bin(bits ^ digits[ch]).count("1")) for bits, _ in cells)
+
+
+def ramtest_screen(raw: bytes, width: int = RAMTEST_SIZE[0], height: int = RAMTEST_SIZE[1],
+                   font: dict[str, int] | None = None) -> tuple[bool, str]:
+    """Read the managed SDRAM result line and both untested-bank lines with the tester's own font.
+
+    Each glyph pixel is sampled at the centre of its 3x3 block; a line matches
+    when at most 3% of its sampled pixels differ from the font's. The result
+    is the one candidate line that matches, so a blank, stale, running,
+    stopped or failed frame is never a pass.
     """
-    px = _pixels(raw, width, height)
-
-    def marker(x, y):
-        cx = round((160 + 3*x) * width / 1280)
-        cy = round(3*y * height / 720)
-        samples = [px[yy][xx] for yy in range(cy-2, cy+3) for xx in range(cx-2, cx+3)]
-        return tuple(sorted(p[c] for p in samples)[len(samples)//2] for c in range(3))
-
-    def close(actual, expected, tolerance=60):
-        return all(abs(a-b) <= tolerance for a, b in zip(actual, expected))
-
-    samples = [marker(276, y) for y in (28, 36, 76, 116, 156)]
-    identity = ((208, 32, 208), (32, 208, 208))
-    if not all(close(samples[i], identity[i]) for i in range(2)):
-        return False, f"diagnostic identity marker missing: {samples[:2]}"
-    if not close(samples[3], (96, 96, 96)) or not close(samples[4], (96, 96, 96)):
-        return False, f"LPDDR untested markers missing: {samples[3:]}"
-    states = {"waiting": (32, 32, 224), "running": (224, 160, 0),
-              "pass": (0, 224, 0), "fail": (224, 0, 0), "stopped": (224, 224, 224)}
-    matches = [name for name, color in states.items() if close(samples[2], color)]
-    if len(matches) != 1:
-        return False, f"ambiguous SDRAM result: {samples[2]}"
-    return matches[0] == "pass", f"SDRAM 128 MiB {matches[0]}; FPGA LPDDR and HPS LPDDR not tested"
+    font = font or ram_font()
+    for row, text in RAMTEST_LINES.items():
+        if _mismatch(ramtest_cells(raw, row, len(text) + 1, width, height), text, font) > RAMTEST_MISMATCH:
+            return False, f"line {row} is not {text!r}"
+    cells = ramtest_cells(raw, 5, 19, width, height)
+    scores = sorted((_mismatch(cells, text, font), name) for name, text in RAMTEST_RESULTS.items())
+    if scores[0][0] > RAMTEST_MISMATCH:
+        return False, f"no SDRAM result line ({scores[0][1]} differs by {scores[0][0]:.0%})"
+    state = scores[0][1]
+    inks = [ink for _, ink in cells if ink]
+    if state == "pass" and not all(ink[1] > max(ink[0], ink[2]) for ink in inks):
+        return False, "SDRAM PASS line is not green"
+    errors = _read_hex(ramtest_cells(raw, 9, 17, width, height)[9:17], font)
+    return state == "pass", (f"SDRAM 128 MiB {state}; FPGA LPDDR and HPS LPDDR not tested; "
+                             f"errors {errors}")
 
 
 def ramtest_transition(running_seen, stable, ok, detail):
@@ -182,6 +233,24 @@ def ramtest_transition(running_seen, stable, ok, detail):
     if detail.startswith("SDRAM 128 MiB running;"):
         return True, 0
     return running_seen, stable + 1 if running_seen and ok else 0
+
+
+# Consecutive identical final frames (pass, fail or stopped; never waiting or running) after
+# which the tester has finished and its screen will not change again.
+RAMTEST_SETTLED_FRAMES = 6
+
+
+def ramtest_settled(previous, streak, detail):
+    """Count consecutive identical final results: (detail, streak) after this frame.
+
+    The tester's result never changes once it has finished, so the harness can
+    stop waiting. A settled screen is still no pass without a RUNNING frame:
+    only the transition proves the result is this launch's.
+    """
+    final = detail.startswith(("SDRAM 128 MiB pass;", "SDRAM 128 MiB fail;", "SDRAM 128 MiB stopped;"))
+    if not final:
+        return detail, 0
+    return detail, streak + 1 if detail == previous else 1
 
 
 def ramtest_session_identity(status):
@@ -442,6 +511,10 @@ CHECKS = {
 }
 
 
+# Checks that read their frame at a size other than WIDTH x HEIGHT.
+SIZES = {"fes.ramtest": RAMTEST_SIZE}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--core", required=True)
@@ -454,7 +527,7 @@ def main(argv=None) -> int:
     results = {}
     try:
         for frame in args.frames:
-            ok, detail = check(decode(frame))
+            ok, detail = check(decode(frame, *SIZES.get(args.core, (WIDTH, HEIGHT))))
             results[frame] = {"ok": ok, "detail": detail}
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"core": args.core, "checked": False, "error": str(error)[:300]}))

@@ -57,7 +57,7 @@ static void boot_write(uintptr_t a,uint32_t v) {assert(!board_write(&model,a,v))
 #include "nano_usb_boot.inc"
 int main(int argc,char **argv)
 {
- assert(argc==2);unsigned mode=(unsigned)strtoul(argv[1],0,0);assert(mode<=5);
+ assert(argc==2);unsigned mode=(unsigned)strtoul(argv[1],0,0);assert(mode<=6);
  setup(&model);model.base.h.usb_owner=&usb_platform;
  memset(&model.base.bridges,0,sizeof(model.base.bridges));
  model.base.h.producer_bits=FES_NANO_PRODUCERS_HPS;
@@ -80,6 +80,21 @@ int main(int argc,char **argv)
  }
  assert(status==1 && usb_composition.initialized && usb_master.initialized && model.base.master_boot.retained_bound);
  if(mode==5) {assert(fes_nano_platform_usb_setup()<0 && provider.failed);return 0;}
+ if(mode==6) {
+  model.base.h.usb[0x40/4]=0;
+  fes_nano_usb_service_sip(&fes_nano_owned_usb,FES_EMBEDDED_USB_ACQUIRE,17,0,0,r);
+  assert(r[0]==FES_EMBEDDED_USB_NOT_READY);
+  assert(r[1]==((uint64_t)FES_EMBEDDED_USB_TAG<<32) && !r[2] && !r[3]);
+  assert(!fes_nano_owned_usb.failed && !usb_platform.failed && !fes_nano_owned_bridges.failed && !provider.failed);
+  assert(!usb_platform.active && !fes_nano_owned_usb.reservation && usb_platform.generation==0);
+  fes_nano_usb_service_sip(&fes_nano_owned_usb,FES_EMBEDDED_USB_QUERY,0,0,0,r);
+  assert(r[0]==FES_EMBEDDED_USB_OK && (r[1]&FES_EMBEDDED_USB_CONTAINED) && r[3]==0);
+  assert(!call(&model.base,FES_EMBEDDED_SD_RESUME));native_prepare(&model.base);
+  assert(!call(&model.base,FES_EMBEDDED_SD_PREPARE));model.base.h.srs[0x234/4]=0;
+  assert(!call(&model.base,FES_EMBEDDED_SD_STOP));
+  puts("PASS absent USB controller returns NOT_READY without poisoning EL3 containment");
+  return 0;
+ }
  for(unsigned n=0;n<3;n++) {
   uint64_t g=usb_platform.generation;
   fes_nano_usb_service_sip(&fes_nano_owned_usb,FES_EMBEDDED_USB_ACQUIRE,17,g,0,r);assert(!r[0]);

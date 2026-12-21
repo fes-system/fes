@@ -171,9 +171,7 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 	}
 	service := newService(config, paths, store, scanner, preparer, client, options...)
 	service.coreCatalogPath = config.CoreCatalogPath
-	if config.Firmware.BundledDir != "" {
-		service.LoadBundledFirmware(ctx, config.Firmware.BundledDir)
-	}
+	service.LoadFirmware(ctx, config.Firmware.BundledDir, config.Firmware.CatalogDir)
 	service.coreLibrarySourceID = config.CoreLibrarySourceID
 	service.meshEnsureConfig = config.MeshEnsure
 	service.meshPlacementConfig = config.MeshPlacement
@@ -237,6 +235,11 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		kitHost:                  config.CorePackages.Kit,
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
+		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
+		psxBIOS:                  config.Firmware.PsxBIOS,
+		misterBootROMs:           config.Firmware.Mister,
+		midiEnabled:              config.Midi.Enabled,
+		midiSoundFont:            config.Midi.SoundFont,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {

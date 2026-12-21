@@ -74,13 +74,11 @@ boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
 boards/de25nano/producers/build_spectrum_package.py
 boards/de25nano/producers/build_zx81_package.py
-boards/de25nano/producers/build_zx81_static_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
 boards/de25nano/spectrum/build.py
-boards/de25nano/spectrum/native_hps.py
 boards/de25nano/zx81-hps/build.py
 boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
@@ -237,9 +235,6 @@ PINNED = {
     # (tests/fixtures/de25-combined-proof.json); editing it voids that proof.
     # Run it under quartus_jobs.py run --edition pro.
     "sources/misteross/boards/de25nano/link-proof/build.py": "receipt",
-    # A link-proof profile, loaded only by link-proof/build.py above (and run
-    # under quartus_jobs.py run with it); it hands quartus_sh to a helper.
-    "sources/misteross/boards/de25nano/link-proof/zx81-standard/profile.py": "link-proof",
     # Names quartus_sh and the rest only to hash them; the only program it
     # starts is quartus_pfg, which takes no slot.
     "sources/misteross/prototypes/de25_board_control/seal.py": "hash-only",
@@ -2799,7 +2794,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 28)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 26)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()

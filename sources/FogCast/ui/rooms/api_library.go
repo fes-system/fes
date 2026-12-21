@@ -39,6 +39,11 @@ type GameWindowPage struct {
 	LetterOffsets map[string]int
 }
 
+// FavoriteServices marks or clears a game as a favourite.
+type FavoriteServices interface {
+	SetFavorite(ctx context.Context, gameID string, favorite bool) error
+}
+
 // ReleaseServices lists one game's releases across systems for a GameKey a
 // ByGame window returned.
 type ReleaseServices interface {
@@ -66,6 +71,8 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"collections": r.libraryCollections,
 		"game":        r.libraryGame,
 		"releases":    r.libraryReleases,
+		// set_favorite(game_id, on, cb(ok, err)) marks or clears a favourite.
+		"set_favorite": r.librarySetFavorite,
 	})
 	r.installFolderLibraryAPI(t)
 	return t
@@ -499,6 +506,25 @@ func (r *Instance) libraryReleases(L *lua.LState) int {
 	return 0
 }
 
+func (r *Instance) librarySetFavorite(L *lua.LState) int {
+	id := strings.TrimSpace(L.CheckString(1))
+	on := L.ToBool(2)
+	cb := L.OptFunction(3, nil)
+	if id == "" {
+		L.ArgError(1, "game id required")
+	}
+	setter, ok := r.opts.Services.(FavoriteServices)
+	if !ok {
+		r.deliver(asyncResult{api: "library.set_favorite", cb: cb, err: errNoServices})
+		return 0
+	}
+	go func() {
+		err := setter.SetFavorite(r.ctx, id, on)
+		r.deliver(asyncResult{api: "library.set_favorite", cb: cb, catalogAck: err == nil, err: err})
+	}()
+	return 0
+}
+
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
 	t := r.L.NewTable()
 	for _, g := range games {
@@ -528,23 +554,29 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	if packageID := strings.TrimSpace(g.PackageID); packageID != "" {
 		t.RawSetString("package_id", lua.LString(packageID))
 	}
-	if mediaID := strings.TrimSpace(g.MediaID); mediaID != "" {
-		t.RawSetString("media_id", lua.LString(mediaID))
-		t.RawSetString("media_role", lua.LString(strings.TrimSpace(g.MediaRole)))
-		if g.MediaName != "" {
-			t.RawSetString("media_name", lua.LString(g.MediaName))
-		}
-		// Disks 2 to N of a disk set, each {media_id, media_name}.
-		if len(g.MoreMedia) > 0 {
-			more := L.NewTable()
-			for _, m := range g.MoreMedia {
-				item := L.NewTable()
-				item.RawSetString("media_id", lua.LString(m.MediaID))
-				item.RawSetString("media_name", lua.LString(m.MediaName))
-				more.Append(item)
+	if len(g.Media) > 0 {
+		media := L.NewTable()
+		for _, slot := range g.Media {
+			entry := L.NewTable()
+			entry.RawSetString("unit", lua.LNumber(slot.Unit))
+			entry.RawSetString("role", lua.LString(strings.TrimSpace(slot.Role)))
+			entry.RawSetString("media_id", lua.LString(strings.TrimSpace(slot.MediaID)))
+			if slot.Name != "" {
+				entry.RawSetString("name", lua.LString(slot.Name))
 			}
-			t.RawSetString("more_media", more)
+			if len(slot.More) > 0 {
+				more := L.NewTable()
+				for _, m := range slot.More {
+					item := L.NewTable()
+					item.RawSetString("media_id", lua.LString(m.MediaID))
+					item.RawSetString("media_name", lua.LString(m.MediaName))
+					more.Append(item)
+				}
+				entry.RawSetString("more", more)
+			}
+			media.Append(entry)
 		}
+		t.RawSetString("media", media)
 	}
 	t.RawSetString("genre", lua.LString(g.Genre))
 	t.RawSetString("year", lua.LString(g.Year))
@@ -560,6 +592,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	// eligibility scripts consume, but a republished row may need its exact
 	// missing-content reason after the cached Game is no longer available.
 	t.RawSetString("catalog_launchable", lua.LBool(g.Launchable))
+	// kit_cartridge marks a scanned cartridge the kit can play by preparing
+	// it for its system's installed core at Play (only on a kit).
+	t.RawSetString("kit_cartridge", lua.LBool(r.opts.Local != nil && g.KitHostCartridgeEligible()))
 	t.RawSetString("firmware_required", lua.LBool(g.FirmwareRequired))
 	t.RawSetString("firmware_ready", lua.LBool(g.FirmwareReady))
 	t.RawSetString("rom_required", lua.LBool(g.ROMRequired))

@@ -39,24 +39,51 @@ CORE = 'fes.pc386'
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
           'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
           'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
-          'fes.spectrum': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum128': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum-plus3': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.pentagon': 'boards/de25nano/spectrum/signoff_bases.py',
           'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py'}
+# A native family names its own table in its fes/core.toml [de25] (ADR 0015:
+# fes keeps tables only for the cores it holds).
+
+
+def table_path(core):
+    """The core's basis table, from fes's TABLES or its family's fes/core.toml; None if it has none."""
+    if core in TABLES:
+        return TABLES[core]
+    from scripts import core_family
+    from scripts.functional_execution import read_execution_data
+    try:
+        family = core_family.de25_cores(REPOSITORY, reader=read_execution_data).get(core)
+    except core_family.FamilyError as error:
+        raise BuildError('DE25 signoff findings: ' + str(error)) from error
+    return family and family['signoff_bases']
+
+
+def reviewed(core):
+    """Whether the core's records select the reviewed findings policy."""
+    return table_path(core) is not None
+
+
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
 # findings, those inside its core (emu), by a reviewed table per port in fes,
-# beside its config/ports.toml row and reviewed in the PR that pins the port.
+# beside its config/cores.toml row and reviewed in the PR that pins the port.
 # The shell's own findings, the upstream hps_io it supplies included, are in
 # the shell's table. Every row of a port table's basis names nodes only inside
-# emu, and each basis's row count is exact.
+# emu, and each basis's row count is exact. A bus a rule names (FLP-40006's
+# Bus Name) is a node column too (Deano, 16 Dec 2026).
 PORT_POLICY = 'de25-mister-port-reviewed-signoff-findings-v1'
 PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 PORT_TABLES = 'config/port-signoff'
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
-NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes'}
+# A port basis may leave out its count only for these rules, whose rows change
+# from fit to fit. Endpoint tension (TMC-20602) and recoverable pipelining
+# (FLP-40006) are placement and area advisories; timing is gated separately.
+# Their bases name registers or buses inside emu (Deano, 16 Dec 2026).
+UNCOUNTED = {'TMC-20602', 'FLP-40006'}
+# A port basis names its rows inside emu in every one of these columns its rule's table has;
+# 'Logical RAM Name' is FLP-10000's (a block RAM the fitter reports as mostly empty).
+NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes', 'Bus Name',
+                'Register Name', 'Logical RAM Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
@@ -135,20 +162,29 @@ def port_bases(core_id):
     emu = E + re.escape('emu|')
     result, names = [], set()
     for item in data.get('basis', []):
-        require(isinstance(item, dict) and set(item) == {'rule', 'name', 'count', 'match', 'qualifier'},
-                core_id + ' basis fields are rule, name, count, match and qualifier')
+        fields = {'rule', 'name', 'count', 'match', 'qualifier'}
+        require(isinstance(item, dict) and (set(item) - {'minimum'} == fields or
+                                            (set(item) == fields - {'count'} and item.get('rule') in UNCOUNTED)),
+                core_id + ' basis fields are rule, name, count, match and qualifier (and minimum)')
         require(isinstance(item['rule'], str) and re.fullmatch(r'[A-Z]+-\d+', item['rule']) is not None,
                 core_id + ' basis rule')
         require(isinstance(item['name'], str) and re.fullmatch(r'[a-z0-9][a-z0-9-]*', item['name']) is not None and
                 item['name'] not in names, core_id + ' basis names are unique lowercase words')
         names.add(item['name'])
-        require(type(item['count']) is int and item['count'] > 0, core_id + ' basis count is exact and positive')
+        require('count' not in item or (type(item['count']) is int and item['count'] > 0),
+                core_id + ' basis count is exact and positive')
+        # As in the shell's table: a crossing some fits report and others do
+        # not (a bounded bus Quartus forms in one fit and not the next) may
+        # name the fewest rows it covers. It never covers more than its count.
+        require('minimum' not in item or (type(item['minimum']) is int and 0 < item['minimum'] < item['count']),
+                core_id + ' basis minimum is positive and below its count')
         require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
         require(isinstance(item['match'], dict) and item['match'] and
                 all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),
                 core_id + ' basis match maps column numbers to patterns')
         inside = {int(k) for k, v in item['match'].items() if v.startswith(EMU_TOKEN)}
-        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item['count'], 'sdc': (),
+        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item.get('count'),
+                       **({'minimum': item['minimum']} if 'minimum' in item else {}), 'sdc': (),
                        'qualifier': item['qualifier'], 'emu_columns': inside,
                        'match': {int(k): (emu + v[len(EMU_TOKEN):] if v.startswith(EMU_TOKEN) else v)
                                  for k, v in item['match'].items()}})
@@ -157,8 +193,9 @@ def port_bases(core_id):
 
 def bases(core=CORE):
     """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
-    require(core in TABLES, 'no reviewed basis table for ' + str(core))
-    path = HERE.parents[2] / TABLES[core]
+    table = table_path(core)
+    require(table is not None, 'no reviewed basis table for ' + str(core))
+    path = HERE.parents[2] / table
     spec = importlib.util.spec_from_file_location('de25_%s_signoff_bases' % core.removeprefix('fes.'), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -177,7 +214,7 @@ def selected(directory):
     if policy == PORT_POLICY:
         require(port_core(record['parameters']['core_id']), 'port policy selected for another core')
         return True
-    require(policy is None or record['parameters']['core_id'] in TABLES, 'policy selected for another core')
+    require(policy is None or reviewed(record['parameters']['core_id']), 'policy selected for another core')
     return policy == POLICY
 
 
@@ -218,9 +255,13 @@ def review(drc, sdc_text, bases, policy=POLICY):
         groups = []
         for basis in selected_bases:
             found = matched[basis['name']]
+            # A basis may name a minimum below its count where the fitter reports a reviewed
+            # crossing in some fits and not in others; it never covers more than its count.
             if basis['count'] is not None:
-                require(len(found) == basis['count'],
-                        '%s %s covers %d rows, reviewed %d' % (rule, basis['name'], len(found), basis['count']))
+                low = basis.get('minimum', basis['count'])
+                require(low <= len(found) <= basis['count'],
+                        '%s %s covers %d rows, reviewed %s' % (rule, basis['name'], len(found),
+                        basis['count'] if low == basis['count'] else '%d..%d' % (low, basis['count'])))
             missing = [line for line in basis['sdc'] if line not in sdc_lines]
             require(not missing, '%s %s constraint not in the compiled SDC: %s' % (rule, basis['name'], missing))
             groups.append({'name': basis['name'], 'rows': len(found), 'constraint': list(basis['sdc']),

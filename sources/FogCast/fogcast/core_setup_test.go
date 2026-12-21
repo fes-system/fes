@@ -48,7 +48,7 @@ func TestCoreSetupKeepsBundledFirmwareAsDerivedDefault(t *testing.T) {
 	s, _ := catalogServiceFixture(t)
 	ctx := context.Background()
 	image := bytes.Repeat([]byte{0x42}, 1024)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", "spectrum-firmware", image))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", "spectrum-firmware", image), "")
 	archive := libraryROMPackageFixture(t, "firmware",
 		func(data []byte) []byte {
 			return bytes.Replace(data, []byte(`id = "fes.zx81"`), []byte(`id = "fes.spectrum"`), 1)
@@ -269,7 +269,7 @@ func TestCoreSetupExactCartridgeSizesAndRetry(t *testing.T) {
 			}
 
 			// A removable disk/blob keeps the primary content identity even with a linked ROM.
-			_, err = s.catalog.(*catalog.Store).SelectCoreEntryMedia(ctx, entry.GameID, pid, "", "disk", other.MediaID)
+			_, err = s.catalog.(*catalog.Store).SelectCoreEntryMedia(ctx, entry.GameID, pid, 0, "", "disk", other.MediaID)
 			if err != nil {
 				t.Fatal(err)
 			}

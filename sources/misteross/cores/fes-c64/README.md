@@ -25,7 +25,7 @@ the per-core lock. The earlier 0.4.0 seal was CUDA package
 `1d599353eaef5502…` (build `6f865fddebe62184…`), seed 5, system 54.29/52.224.
 A CUDA seal is valid on its own (Deano, 2026-10-13); HIP only adds GPUs.
 Kit acceptance of those bytes is still open. The keyboard transposition in
-[#750](https://github.com/DeanoC/fes/issues/750) is unrelated.
+archive DeanoC/fes#750 is unrelated.
 
 The core lane is [docs/cores.md](../../docs/cores.md). The mailbox contract is
 [home-computer I/O](../../../mister-packages/docs/computer-io.md).
@@ -650,13 +650,13 @@ seed runs. `--gpu-router CUDA` with
 `--toolchain-root` is a separate package; slot cards take those same flags.
 The 6 Oct kit diagnostic used
 nextpnr `0c5ed400` and does not accept this pin. Supporting evidence from a
-HIP build of [#749](https://github.com/DeanoC/fes/pull/749) head
+HIP build of archive DeanoC/fes#749 head
 `8b713d5d5716f47bfbc58582957e77ade4878565` on this lock, on Powerboat's
 RX 7900 XTX: package
 `22ecf46827b3f57b55f7b5e5187167c7177bf29dc931870721aba629639a9dbf`, build
 `4c90ff27c072d8fbfa81366f2bd7d9a1`, timing system 54.51/52.22, pixel
 82.79/74.25, audio 215.33/12.29. The
-[kit B HIL](https://github.com/DeanoC/fes/pull/749#issuecomment-6229821313)
+kit B HIL (archive DeanoC/fes#749)
 showed BASIC READY and clean video. The recorded seal is the CUDA package
 above. That evidence belongs to the earlier core; this 0.4.0 native-drive
 shell and both card profiles need fresh shell/card timing and hardware

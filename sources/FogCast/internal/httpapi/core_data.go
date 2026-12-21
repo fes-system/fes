@@ -144,4 +144,5 @@ func registerCoreDataRoutes(mux *http.ServeMux, token string, controller Develop
 		}))))
 	}
 	registerDiskImageRoutes(mux, token, controller)
+	registerSoundFontRoutes(mux, token, controller)
 }

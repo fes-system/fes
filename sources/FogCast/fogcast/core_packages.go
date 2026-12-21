@@ -40,7 +40,7 @@ type coreEntryCatalog interface {
 
 type coreFirmwareCatalog interface {
 	coreMediaCatalog
-	CreateFirmwareRequiredEntry(context.Context, string, string, string, string, string) (catalog.CoreEntry, error)
+	CreateFirmwareRequiredEntry(context.Context, string, string, string, []catalog.SlotMedia) (catalog.CoreEntry, error)
 }
 
 // corePackageStore holds the installed core packages. A desktop host uses its

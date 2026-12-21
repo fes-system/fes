@@ -1,7 +1,10 @@
 # Bundled firmware
 
-**Status:** implemented for [#1344](https://github.com/DeanoC/fes/issues/1344).
-No kit check has been run on it yet; see [Kit check](#kit-check).
+**Status:** implemented. Kit software still stages the bundled set.
+[ADR 0014](adr/0014-firmware-from-the-catalog.md) moves firmware and disks
+to the catalog; bundled objects stay until kits on every channel read the
+catalog's. No kit check has been run on the original bundle; see
+[Kit check](#kit-check).
 
 FES v1 ships the firmware it may redistribute as separate, replaceable files
 beside the cores, and one disk: the PC/XT's FreeDOS boot disk ([below](#the-pcxt-freedos-disk)). The host imports each one into its core-media store and
@@ -12,9 +15,7 @@ below is in Git or in a sealed core package.
 ## What ships
 
 Deano chose the set on 1 November 2026, from the
-[firmware licensing research](https://github.com/DeanoC/fes/pull/1376)
-(`docs/plans/v1-firmware-licensing.md`, decisions in
-[this comment](https://github.com/DeanoC/fes/pull/1376#issuecomment-6558814543)).
+[firmware licensing research](plans/v1-firmware-licensing.md).
 
 | Object | Core and ROM | Image | SHA-256 | Licence |
 | --- | --- | --- | --- | --- |
@@ -35,7 +36,7 @@ Caldera GEM files it contains do not. Its object carries the GPL text from the
 binary archive (`LICENSE.txt`) and names the corresponding source,
 `emutos-src-1.4.tar.gz` (SHA-256 `98977ab2…9702`, tag `VERSION_1_4`). GPL v2
 §3 needs that tarball to be offered from the same place as the binary, so the
-release page must carry it ([#1356](https://github.com/DeanoC/fes/issues/1356));
+release page must carry it;
 `scripts/bundled_firmware.py --sources DIR` fetches it.
 
 ## The PC/XT FreeDOS disk
@@ -60,7 +61,7 @@ FreeDOS 1.4 [`kernel.zip`](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/fi
 binaries are in it byte for byte. Each package also carries its complete
 source (`SOURCE/*/SOURCES.ZIP`), so the same two zips are its corresponding
 source, and they go on the release page beside the bundle as EmuTOS's
-tarball does ([#1356](https://github.com/DeanoC/fes/issues/1356)). The object
+tarball does. The object
 carries the GPL v2 text from `kernel.zip` (`DOC/KERNEL/COPYING`).
 
 Not bundled, and user-supplied in v1: the ZX81, ZX80, TS1000 and TS1500 ROMs,
@@ -112,6 +113,40 @@ only while their digest matches. `FES_CACHE_ROOT` relocates the shared cache;
 the standalone downloader and `make kit-software` use the same firmware
 subdirectory.
 
+### Catalog-only objects
+
+FES's own clean-room ROMs reach kits only through the catalog (ADR 0014),
+never kit software. `--catalog` stages them instead of the bundled set:
+
+```sh
+python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
+```
+
+It assembles the open ZX81 ROM (as `fes-open-zx81` for `fes.zx81` and
+`fes-open-ts1000` for `fes.ts1000`) and the work-in-progress open ZX80 ROM
+(`fes-open-zx80` for `fes.zx80`) with
+[`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
+which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
+text beside the image; `origins` and `sources` are the commit's assembler
+files, font and build scripts on GitHub, each with its SHA-256. The commit
+must be pushed, and the tree must match it, or nothing is staged. Publish the
+directories with `[[firmware]] dir = "..."` in the catalog spec.
+
+### Starter games
+
+[`scripts/starter_games.py`](../scripts/starter_games.py) stages the
+catalog's starter games the same way (format 1 objects for
+[`internal/startergame`](../sources/FogCast/internal/startergame/startergame.go)):
+the game, `LICENSE.txt` and `manifest.json`, each taken from the author's
+release archive pinned by SHA-256, which is listed as both origin and source.
+The set is Thwaite 0.03 and Concentration Room 0.02 for the NES, both by
+Damian Yerrick under GPL-3.0-or-later. Publish them with
+`[[starter_games]] dir = "..."`.
+
+```sh
+python3 scripts/starter_games.py --output /tmp/fes-starter-games
+```
+
 ## Where it ships
 
 `make kit-software` stages the objects into the bundle at
@@ -134,6 +169,19 @@ The setting ships with the firmware-aware host in its software bundle because
 older host binaries reject unknown config keys. Roll back the whole software
 bundle, including its config, when selecting an older host; remove the section
 if managing that config separately.
+
+### From the catalog
+
+Catalog v2 can also list each object as a `firmware` entry ([ADR 0014](adr/0014-firmware-from-the-catalog.md)), so kits fetch a core's firmware with the core instead of every kit carrying all of it. A publisher spec names each staged directory:
+
+```toml
+[[firmware]]
+dir = "staged-firmware/emutos-192us"
+```
+
+`fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. FesOS has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
+
+On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 
 ## Host behaviour
 
@@ -188,12 +236,11 @@ the empty ID as no saved choice and can select a user ROM; newer clients use
 the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
-Settings › Firmware ([#1349](https://github.com/DeanoC/fes/issues/1349),
-closed) lists each v1 family as Built in or Needs your files and opens the
-family's card. Home family tiles ([#1347](https://github.com/DeanoC/fes/issues/1347),
-closed) route into each family's core screen, which also opens the first-use
-card on arrival and provides a **Firmware** button to reopen it. Returning an
-explicitly overridden title to the built-in image remains open.
+Settings › Firmware lists each v1 family as Built in or Needs your files
+and opens the family's card. Home family tiles route into each family's
+core screen, which also opens the first-use card on arrival and provides a
+**Firmware** button to reopen it. Returning an explicitly overridden title
+to the built-in image remains open.
 
 ## Kit check
 

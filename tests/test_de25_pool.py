@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -137,6 +138,8 @@ class De25PoolQueueTests(unittest.TestCase):
         env = patch.dict(os.environ, {}, clear=False)
         env.start()
         os.environ.pop("DE25_HDMI_SWITCH", None)
+        os.environ.pop("DE25_NO_CAPTURE_KITS", None)
+        os.environ.pop("DE25_CAPTURE_KITS", None)
         self.addCleanup(env.stop)
         switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
         switch.start()
@@ -321,6 +324,8 @@ class De25PoolQueueTests(unittest.TestCase):
             refused = pool.run_job(True, [sys.executable, "-c", "pass"], only="CBL")
         self.assertEqual(refused, 4)
         self.assertIn("refused: CBL", err.getvalue())
+        self.assertNotIn("flip the shared", err.getvalue())
+        self.assertNotIn("DE25_HDMI_SWITCH", err.getvalue())
         with redirect_stderr(err):
             undeclared = pool.run_job(None, [sys.executable, "-c", "pass"], only="CBL")
         self.assertEqual(undeclared, 4)
@@ -328,15 +333,79 @@ class De25PoolQueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             switch = Path(tmp) / "DE25_HDMI_SWITCH"
             switch.write_text("cbl\n")
+            # CBL is capture-incapable by default: switch file and env naming CBL fall back to J8G.
             with patch.object(pool, "SWITCH_FILE", switch):
-                self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
-            with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}), patch.object(pool, "SWITCH_FILE", switch):
                 self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
-        with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
-            self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
-            self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
+            with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
+                self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
+            # Once CBL is marked capture-capable (DE25_NO_CAPTURE_KITS=""), CBL can take the switch.
+            with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": ""}):
+                with patch.object(pool, "SWITCH_FILE", switch):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}), patch.object(pool, "SWITCH_FILE", switch):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "TRWU8CBL"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8CBL")
+                    self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
         with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "J8G"}):
             self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+
+    def test_capture_capability_refusal_and_env_precedence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-capflag-") as tmp:
+            sdir = Path(tmp)
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+
+            with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}):
+                boards = pool.discover_boards()
+                self.assertTrue(boards["TRWU8J8G"]["capture_capable"])
+                self.assertFalse(boards["TRWU8CBL"]["capture_capable"])
+                self.assertTrue(boards["TRWU8NEW"]["capture_capable"])
+
+                # (a) J8G busy + CBL free (CBL incapable) -> no flip advice, waits for J8G.
+                note_cbl = pool.refusal(True, ("TRWU8CBL",))
+                self.assertIn("J8G", note_cbl)
+                self.assertIn("CBL", note_cbl)
+                self.assertIn("Waiting for J8G", note_cbl)
+                self.assertNotIn("flip the shared HDMI switch", note_cbl)
+                self.assertNotIn("DE25_HDMI_SWITCH", note_cbl)
+
+                # (b) J8G busy + CBL free with DE25_NO_CAPTURE_KITS="" -> flip advice returns.
+                with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": ""}):
+                    self.assertTrue(pool.discover_boards()["TRWU8CBL"]["capture_capable"])
+                    note_cbl_cap = pool.refusal(True, ("TRWU8CBL",))
+                    self.assertIn("flip the shared HDMI switch to CBL", note_cbl_cap)
+                    self.assertIn("DE25_HDMI_SWITCH=CBL", note_cbl_cap)
+
+                # (c) J8G busy + NEW free (alone or alongside incapable CBL) -> flip advice names NEW.
+                note_new_only = pool.refusal(True, ("TRWU8NEW",))
+                self.assertIn("flip the shared HDMI switch to NEW", note_new_only)
+                self.assertIn("DE25_HDMI_SWITCH=NEW", note_new_only)
+                note_both = pool.refusal(True, ("TRWU8CBL", "TRWU8NEW"))
+                self.assertIn("flip the shared HDMI switch to NEW", note_both)
+                self.assertIn("DE25_HDMI_SWITCH=NEW", note_both)
+
+                # (d) hdmi_switch ignores an incapable kit named by DE25_HDMI_SWITCH.
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                with patch.dict(os.environ, {"DE25_NO_CAPTURE_KITS": "CBL,NEW", "DE25_HDMI_SWITCH": "NEW"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
+                    note_both_incap = pool.refusal(True, ("TRWU8CBL", "TRWU8NEW"))
+                    self.assertIn("Waiting for J8G", note_both_incap)
+                    self.assertNotIn("flip the shared HDMI switch", note_both_incap)
+                    self.assertNotIn("DE25_HDMI_SWITCH", note_both_incap)
+
+                # DE25_CAPTURE_KITS overrides DE25_NO_CAPTURE_KITS and DEFAULT_NO_CAPTURE_SERIALS.
+                with patch.dict(os.environ, {
+                    "DE25_NO_CAPTURE_KITS": "CBL,NEW",
+                    "DE25_CAPTURE_KITS": "NEW",
+                    "DE25_HDMI_SWITCH": "J8G",
+                }):
+                    self.assertFalse(pool.is_capture_capable("TRWU8J8G"))
+                    self.assertFalse(pool.is_capture_capable("TRWU8CBL"))
+                    self.assertTrue(pool.is_capture_capable("TRWU8NEW"))
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8NEW")
 
     def test_release_text_trusts_verified_restore_and_untouched_preflight(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-release-verdict-") as tmp:
@@ -375,6 +444,14 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
             self.assertNotIn("job_rc=", text)
 
+            # Harnesses write the kit as "NAME (SERIAL)"; both halves must name this kit.
+            text = release(1, {"mutated": True}, {"restore_verified": True, "kit": "CBL (TRWU8CBL)"})
+            self.assertIn("KIT D25 FREE (baseline verified)", text)
+
+            for kit in ("J8G (TRWU8CBL)", "CBL (TRWU8J8G)", "CBL (TRWU8CBL) x", "CBL ()"):
+                text = release(1, {"mutated": True}, {"restore_verified": True, "kit": kit})
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", text, kit)
+
             text = release(1, {"mutated": True}, {"restore_verified": True})
             self.assertIn("KIT D25 RESTORE_INCOMPLETE", text)
 
@@ -401,6 +478,653 @@ class De25PoolQueueTests(unittest.TestCase):
                 text = pool._release_text(board, "TRWU8CBL", 3, "now")
             self.assertIn("preflight rc=3 before claim or mutation", text)
             self.assertIn("KIT D25 FREE (baseline verified)", text)
+
+    def test_failed_job_restore_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            (run / "kit").mkdir(parents=True)
+            (run / "out/restore-menu.1").mkdir(parents=True)
+            token = "TRWU8CBL-claim-1"
+            verification = {"passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": token}
+            verify = run / "kit/restore-after.json"
+            verify.write_text(json.dumps(verification))
+            (run / "out/menu-baseline-package.txt").write_text("baseline")
+            (run / "out/menu-baseline-package.claim").write_text(token + "\n")
+            (run / "out/restore-menu.1/claim-token.txt").write_text(token + "\n")
+            statuses = run / "out/restore-menu.1/statuses.jsonl"
+            healthy = {"protocol": 2, "ok": True, "menu_display": {"available": True,
+                "live": {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                         "scanout_frame": "matching", "displayed_sequence": 2}}}
+            statuses.write_text(json.dumps(healthy) + "\n")
+            marker = run / "out/restore-menu.1/serial.txt"
+            marker.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            command = ["python3", "verifier", "--run-dir", str(run)]
+            def release():
+                board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("DE25_RUN_DIR", None)
+                    return pool._release_text(board, "TRWU8CBL", 1, "now", command, claim_token=token)
+            self.assertIn("KIT D25 FREE", release())
+            marker.unlink()
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            receipt = {"kind": "de25_pool restore receipt", "restore_verified": True,
+                       "kit": "de25-cbl", "head_match": True, "claim_token": token}
+            verdict = run / "verdict.json"
+            verdict.write_text(json.dumps(receipt))
+            self.assertIn("KIT D25 FREE", release())
+            for change in ({"restore_verified": False}, {"restore_verified": None},
+                           {"kit": "de25-j8g"}, {"head_match": False}):
+                verdict.write_text(json.dumps(receipt | change))
+                self.assertIn("RESTORE_INCOMPLETE", release())
+            verdict.write_text(json.dumps(receipt))
+            verify.write_text(json.dumps(verification | {"passed": False}))
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            verify.write_text(json.dumps(verification))
+            (run / "state.json").write_text(json.dumps({"mutated": True, "claim_token": token}))
+            verdict.write_text(json.dumps({"kind": "de25_pool restore receipt", "kit": "de25-cbl", "claim_token": token}))
+            self.assertIn("RESTORE_INCOMPLETE", release())
+
+    def test_restore_evidence_rejects_menu_status_hard_failures(self) -> None:
+        def status_line(**live_overrides) -> str:
+            live = {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                    "scanout_frame": "matching", "displayed_sequence": 2}
+            live.update(live_overrides)
+            return json.dumps({"protocol": 2, "ok": True,
+                               "menu_display": {"available": True, "live": live}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            (run / "kit").mkdir(parents=True)
+            evidence_dir = run / "out/restore-menu.1"
+            evidence_dir.mkdir(parents=True)
+            token = "TRWU8CBL-claim-2"
+            verification = {"passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": token}
+            (run / "kit/restore-after.json").write_text(json.dumps(verification))
+            (run / "out/menu-baseline-package.txt").write_text("baseline")
+            (run / "out/menu-baseline-package.claim").write_text(token + "\n")
+            (evidence_dir / "claim-token.txt").write_text(token + "\n")
+            marker = evidence_dir / "serial.txt"
+            marker.write_text("FES_MENU_READY seq=1 package=baseline\n")
+            statuses = evidence_dir / "statuses.jsonl"
+            command = ["python3", "verifier", "--run-dir", str(run)]
+
+            def release(heading: str = "## KIT D25 IN USE (TRWU8CBL)\n") -> str:
+                board["status"].write_text(heading)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("DE25_RUN_DIR", None)
+                    return pool._release_text(board, "TRWU8CBL", 1, "now", command, claim_token=token)
+
+            # Healthy statuses + matching marker -> accepted (no regression).
+            statuses.write_text(status_line() + "\n" + status_line(displayed_sequence=3) + "\n")
+            self.assertTrue(pool._restore_evidence(board, run, claim_token=token)[0])
+            self.assertIn("KIT D25 FREE", release())
+            self.assertIn("KIT D25 FREE", release("## KIT D25 RESTORE_INCOMPLETE — runner\n"))
+
+            # Hard failures with matching marker -> rejected, release stays RESTORE_INCOMPLETE.
+            for label, override in (
+                ("faulted", {"faulted": True}),
+                ("scanout_mismatched", {"scanout_frame": "mismatched"}),
+                ("recovery_abandoned", {"recovery_abandoned": True}),
+            ):
+                with self.subTest(case=label):
+                    statuses.write_text(status_line() + "\n" + status_line(**override) + "\n")
+                    ok, _detail = pool._restore_evidence(board, run, claim_token=token)
+                    self.assertFalse(ok)
+                    self.assertIn("RESTORE_INCOMPLETE", release())
+                    self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            # Missing or unreadable statuses.jsonl -> fail-closed rejection.
+            statuses.unlink()
+            self.assertFalse(pool._restore_evidence(board, run, claim_token=token)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            statuses.write_text("{not valid json\n")
+            self.assertFalse(pool._restore_evidence(board, run, claim_token=token)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+
+            # Faulted status + valid receipt verdict -> rejected.
+            receipt = {"kind": "de25_pool restore receipt", "restore_verified": True,
+                       "kit": "de25-cbl", "head_match": True, "claim_token": token}
+            (run / "verdict.json").write_text(json.dumps(receipt))
+            statuses.write_text(status_line(faulted=True) + "\n")
+            self.assertFalse(pool._restore_evidence(board, run, claim_token=token)[0])
+            self.assertIn("RESTORE_INCOMPLETE", release())
+            self.assertEqual(release("## KIT D25 RESTORE_INCOMPLETE — runner\n"), "")
+
+            # Valid receipt verdict with no restore-menu.* dir (TamaGo run) -> accepted.
+            statuses.unlink()
+            marker.unlink()
+            (evidence_dir / "claim-token.txt").unlink()
+            evidence_dir.rmdir()
+            self.assertTrue(pool._restore_evidence(board, run, claim_token=token)[0])
+            self.assertIn("KIT D25 FREE", release())
+
+    def test_invocation_bound_claim_token_rejects_stale_reused_run_dir_proof(self) -> None:
+        def status_line(**live_overrides) -> str:
+            live = {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                    "scanout_frame": "matching", "displayed_sequence": 2}
+            live.update(live_overrides)
+            return json.dumps({"protocol": 2, "ok": True,
+                               "menu_display": {"available": True, "live": live}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            old_dir = run / "out/restore-menu.old"
+            old_dir.mkdir(parents=True)
+            t1, t2 = "TRWU8CBL-run1", "TRWU8CBL-run2"
+            verification = {"passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": t1}
+            (run / "out/restore-verification.json").write_text(json.dumps(verification))
+            (run / "out/menu-baseline-package.txt").write_text("baseline")
+            (run / "out/menu-baseline-package.claim").write_text(t1 + "\n")
+            (old_dir / "claim-token.txt").write_text(t1 + "\n")
+            (old_dir / "statuses.jsonl").write_text(status_line() + "\n")
+            (old_dir / "serial.txt").write_text("FES_MENU_READY seq=1 package=baseline\n")
+            command = ["python3", "runner", "--run-dir", str(run)]
+
+            # 1. Run-1 proof (T1) is rejected for Run-2 (T2).
+            ok, detail = pool._restore_evidence(board, run, claim_token=t2)
+            self.assertFalse(ok)
+            self.assertIn("claim_token", detail)
+            board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertIn("RESTORE_INCOMPLETE",
+                              pool._release_text(board, "TRWU8CBL", 1, "now", command, claim_token=t2))
+
+            # 2. Run-2 has fresh verification + baseline claim + new restore-menu without marker ->
+            #    Run-1's FES_MENU_READY in restore-menu.old must not satisfy Run-2.
+            (run / "out/restore-verification.json").write_text(json.dumps(verification | {"claim_token": t2}))
+            (run / "out/menu-baseline-package.claim").write_text(t2 + "\n")
+            new_dir = run / "out/restore-menu.new"
+            new_dir.mkdir()
+            (new_dir / "claim-token.txt").write_text(t2 + "\n")
+            (new_dir / "statuses.jsonl").write_text(status_line() + "\n")
+            ok, detail = pool._restore_evidence(board, run, claim_token=t2)
+            self.assertFalse(ok)
+            self.assertIn("no FES_MENU_READY", detail)
+
+            # 3. Run-1's failed restore-menu.old (T1) does not poison Run-2 (T2) when Run-2's
+            #    own restore-menu.new (T2) is healthy with a marker.
+            (old_dir / "statuses.jsonl").write_text(status_line(faulted=True) + "\n")
+            (new_dir / "serial.txt").write_text("FES_MENU_READY seq=2 package=baseline\n")
+            self.assertTrue(pool._restore_evidence(board, run, claim_token=t2)[0])
+            board["status"].write_text("## KIT D25 RESTORE_INCOMPLETE — runner\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertIn("KIT D25 FREE",
+                              pool._release_text(board, "TRWU8CBL", 1, "now", command, claim_token=t2))
+
+            # 4. An untagged restore-menu.old (no claim-token.txt) is rejected as proof for T2
+            #    and still vetoes if faulted.
+            (old_dir / "claim-token.txt").unlink()
+            self.assertFalse(pool._restore_evidence(board, run, claim_token=t2)[0])
+            (old_dir / "statuses.jsonl").write_text(status_line() + "\n")
+            (new_dir / "serial.txt").unlink()
+            ok, detail = pool._restore_evidence(board, run, claim_token=t2)
+            self.assertFalse(ok)
+            self.assertIn("no FES_MENU_READY", detail)
+
+    def test_run_job_exports_claim_token_and_blocks_stale_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            boards = _make_boards(root)
+            board = boards["TRWU8CBL"]
+            qdir = root / "queue"
+            reused = root / "reused-run"
+            reused.mkdir()
+            (reused / "verdict.json").write_text(json.dumps({
+                "restore_verified": True, "serial": "TRWU8CBL", "kit_id": "de25-cbl",
+            }))
+            (reused / "state.json").write_text(json.dumps({"mutated": True}))
+
+            with patch.object(pool, "BOARDS", boards):
+                # Stale untagged verdict.json in reused dir fails to release rc=1.
+                rc = pool.run_job(
+                    False,
+                    [sys.executable, "-c",
+                     "import os, sys; assert os.environ.get('DE25_CLAIM_TOKEN'); sys.exit(1)"],
+                    queue_dir_override=qdir,
+                )
+                self.assertEqual(rc, 1)
+                board["status"].write_text("## KIT D25 FREE (baseline verified)\n")
+
+                # Same stale verdict.json with DE25_RUN_DIR set -> rejected as stale.
+                with patch.dict(os.environ, {"DE25_RUN_DIR": str(reused)}):
+                    rc = pool.run_job(
+                        False,
+                        [sys.executable, "-c", "import sys; sys.exit(1)"],
+                        queue_dir_override=qdir,
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("RESTORE_INCOMPLETE", pool._last_heading(board["status"]))
+
+                # Reset ledger: fresh dir with untagged verdict.json written during job -> accepted.
+                board["status"].write_text("## KIT D25 FREE (baseline verified)\n")
+                fresh = root / "fresh-run"
+                fresh.mkdir()
+                child = (
+                    "import json, pathlib, sys; "
+                    "d = pathlib.Path(sys.argv[1]); "
+                    "(d / 'state.json').write_text(json.dumps({'mutated': True})); "
+                    "(d / 'verdict.json').write_text(json.dumps({'restore_verified': True, 'serial': 'TRWU8CBL'})); "
+                    "sys.exit(1)"
+                )
+                rc = pool.run_job(
+                    False,
+                    [sys.executable, "-c", child, str(fresh), "--run-dir", str(fresh)],
+                    queue_dir_override=qdir,
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn("KIT D25 FREE", pool._last_heading(board["status"]))
+
+                # Child writes RESTORE_INCOMPLETE, then stamps token-bound evidence -> overrides FREE.
+                stamped = root / "stamped-run"
+                child_stamped = (
+                    "import json, os, pathlib, sys; "
+                    "d = pathlib.Path(sys.argv[1]); "
+                    "tok = os.environ['DE25_CLAIM_TOKEN']; "
+                    "(d / 'out/restore-menu.1').mkdir(parents=True); "
+                    "(d / 'out/restore-verification.json').write_text(json.dumps({"
+                    "'passed': True, 'checks': {'baseline': True}, 'boot_id_changed': False, "
+                    "'boot_ids': {'baseline': 'b', 'before': 'b', 'after': 'b'}, "
+                    "'serial': 'TRWU8CBL', 'claim_token': tok})); "
+                    "(d / 'out/menu-baseline-package.txt').write_text('baseline'); "
+                    "(d / 'out/menu-baseline-package.claim').write_text(tok); "
+                    "(d / 'out/restore-menu.1/claim-token.txt').write_text(tok); "
+                    "(d / 'out/restore-menu.1/statuses.jsonl').write_text(''); "
+                    "(d / 'out/restore-menu.1/serial.txt').write_text('FES_MENU_READY seq=1 package=baseline\\n'); "
+                    "pathlib.Path(sys.argv[2]).write_text('## KIT D25 RESTORE_INCOMPLETE — runner\\n'); "
+                    "sys.exit(1)"
+                )
+                rc = pool.run_job(
+                    False,
+                    [sys.executable, "-c", child_stamped, str(stamped), str(board["status"]),
+                     "--run-dir", str(stamped)],
+                    queue_dir_override=qdir,
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn("KIT D25 FREE", pool._last_heading(board["status"]))
+
+    def test_resolve_job_run_dirs_dedupe_and_ambiguity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            existing = root / "existing"
+            existing.mkdir()
+            other = root / "other"
+            other.mkdir()
+            link = root / "existing-link"
+            link.symlink_to(existing)
+            alias_through_missing = root / "missing" / ".." / "existing"
+
+            # missing/../existing must NOT normalize onto existing -> fails closed as ambiguous.
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(existing)}):
+                resolved, err = pool._resolve_job_run_dirs(["cmd", "--run-dir", str(alias_through_missing)])
+            self.assertIsNone(resolved)
+            self.assertIn("ambiguous", err)
+
+            # Two distinct existing dirs -> fails closed as ambiguous.
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(existing)}):
+                resolved, err = pool._resolve_job_run_dirs(["cmd", "--run-dir", str(other)])
+            self.assertIsNone(resolved)
+            self.assertIn("ambiguous", err)
+
+            # Malformed --run-dir / --run-dir= -> fails closed.
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertIn("malformed", pool._resolve_job_run_dirs(["cmd", "--run-dir"])[1])
+                self.assertIn("malformed", pool._resolve_job_run_dirs(["cmd", "--run-dir="])[1])
+                self.assertIn("malformed", pool._resolve_job_run_dirs(["cmd", "--run-dir", "   "])[1])
+
+            # Symlink to same existing dir dedupes cleanly.
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(existing)}):
+                resolved, err = pool._resolve_job_run_dirs(["cmd", f"--run-dir={link}"])
+            self.assertEqual(err, "")
+            self.assertEqual(resolved, existing.resolve())
+
+    def test_legacy_and_child_free_vetoed_by_hard_failures_and_unreadable_out(self) -> None:
+        def status_line(**live_overrides) -> str:
+            live = {"enabled": True, "faulted": False, "recovery_abandoned": False,
+                    "scanout_frame": "matching", "displayed_sequence": 2}
+            live.update(live_overrides)
+            return json.dumps({"protocol": 2, "ok": True,
+                               "menu_display": {"available": True, "live": live}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            ev = run / "out/restore-menu.1"
+            ev.mkdir(parents=True)
+            verdict = {"restore_verified": True, "serial": "TRWU8CBL", "kit_id": "de25-cbl"}
+            (run / "verdict.json").write_text(json.dumps(verdict))
+            statuses = ev / "statuses.jsonl"
+
+            # Second Opinion P1: IN USE + DE25_RUN_DIR + valid verdict.json + bad statuses -> RESTORE_INCOMPLETE.
+            for label, content in (
+                ("faulted", status_line(faulted=True) + "\n"),
+                ("mismatched", status_line(scanout_frame="mismatched") + "\n"),
+                ("abandoned", status_line(recovery_abandoned=True) + "\n"),
+                ("malformed", "{bad json\n"),
+                ("missing", None),
+            ):
+                with self.subTest(p1=label):
+                    if content is None:
+                        statuses.unlink(missing_ok=True)
+                    else:
+                        statuses.write_text(content)
+                    board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+                    with patch.dict(os.environ, {"DE25_RUN_DIR": str(run)}):
+                        text = pool._release_text(board, "TRWU8CBL", 1, "now")
+                    self.assertIn("RESTORE_INCOMPLETE", text)
+
+            # Second Opinion P1 (#484): rc=3 + DE25_RUN_DIR unset + --run-dir with mutated=true -> RESTORE_INCOMPLETE.
+            statuses.write_text(status_line() + "\n")
+            (run / "verdict.json").unlink()
+            (run / "state.json").write_text(json.dumps({"mutated": True}))
+            board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                text = pool._release_text(board, "TRWU8CBL", 3, "now", ["runner", "--run-dir", str(run)])
+            self.assertIn("RESTORE_INCOMPLETE", text)
+
+            # #485: child-written FREE with faulted/unreadable statuses or failed verification -> RESTORE_INCOMPLETE.
+            (run / "state.json").unlink()
+            statuses.write_text(status_line(faulted=True) + "\n")
+            board["status"].write_text("## KIT D25 FREE (baseline verified)\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                text = pool._release_text(board, "TRWU8CBL", 0, "now", ["runner", "--run-dir", str(run)])
+            self.assertIn("RESTORE_INCOMPLETE", text)
+            self.assertIn("child wrote FREE", text)
+
+            # Healthy statuses + child-written FREE -> returns "".
+            statuses.write_text(status_line() + "\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertEqual(pool._release_text(board, "TRWU8CBL", 0, "now", ["runner", "--run-dir", str(run)]), "")
+
+            # Failed restore-verification.json + child-written FREE -> RESTORE_INCOMPLETE.
+            (run / "out/restore-verification.json").write_text(json.dumps({
+                "passed": False, "checks": {"baseline": False}, "serial": "TRWU8CBL",
+            }))
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertIn("RESTORE_INCOMPLETE",
+                              pool._release_text(board, "TRWU8CBL", 0, "now", ["runner", "--run-dir", str(run)]))
+            (run / "out/restore-verification.json").unlink()
+
+            # Second Opinion P2: unreadable out/ (os.scandir PermissionError, chmod 0o111 if non-root,
+            # out as regular file, broken symlink) + valid receipt -> RESTORE_INCOMPLETE.
+            receipt = {"kind": "de25_pool restore receipt", "restore_verified": True,
+                       "kit": "de25-cbl", "head_match": True, "claim_token": "tok"}
+            (run / "verdict.json").write_text(json.dumps(receipt))
+            (run / "kit").mkdir(exist_ok=True)
+            (run / "kit/restore-after.json").write_text(json.dumps({
+                "passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": "tok",
+            }))
+            board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+            with patch("de25_pool.os.scandir", side_effect=PermissionError("denied")):
+                self.assertFalse(pool._restore_evidence(board, run, claim_token="tok")[0])
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("DE25_RUN_DIR", None)
+                    self.assertIn("RESTORE_INCOMPLETE",
+                                  pool._release_text(board, "TRWU8CBL", 1, "now",
+                                                     ["runner", "--run-dir", str(run)], claim_token="tok"))
+            if os.geteuid() != 0:
+                (run / "out").chmod(0o111)
+                try:
+                    self.assertFalse(pool._restore_evidence(board, run, claim_token="tok")[0])
+                finally:
+                    (run / "out").chmod(0o755)
+            # Broken symlink / regular file for out/.
+            shutil.rmtree(run / "out")
+            (run / "out").write_text("not a dir")
+            self.assertFalse(pool._restore_evidence(board, run, claim_token="tok")[0])
+            (run / "out").unlink()
+            (run / "out").symlink_to(run / "missing-target")
+            self.assertFalse(pool._restore_evidence(board, run, claim_token="tok")[0])
+
+    def test_488_rc0_failed_verification_and_kindless_verdict_kit_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            run = root / "run"
+            (run / "out").mkdir(parents=True)
+            (run / "kit").mkdir()
+
+            # #488 item 1: rc=0 + IN USE + no state.json + failed out/restore-verification.json -> RESTORE_INCOMPLETE.
+            (run / "out/restore-verification.json").write_text(json.dumps({
+                "passed": False, "checks": {"baseline": False}, "serial": "TRWU8CBL",
+            }))
+            board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                text = pool._release_text(board, "TRWU8CBL", 0, "now", ["runner", "--run-dir", str(run)])
+            self.assertIn("RESTORE_INCOMPLETE", text)
+            (run / "out/restore-verification.json").unlink()
+
+            # #488 item 2: rc=0 + IN USE + mutated=true + kindless verdict.json naming wrong kit -> RESTORE_INCOMPLETE.
+            (run / "state.json").write_text(json.dumps({"mutated": True}))
+            (run / "verdict.json").write_text(json.dumps({"restore_verified": True, "serial": "TRWU8J8G"}))
+            board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                text = pool._release_text(board, "TRWU8CBL", 0, "now", ["runner", "--run-dir", str(run)])
+            self.assertIn("RESTORE_INCOMPLETE", text)
+
+            # _restore_evidence with mutated=true + kindless verdict.json naming wrong kit -> rejected.
+            tok = "TRWU8CBL-488"
+            (run / "kit/restore-after.json").write_text(json.dumps({
+                "passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": tok,
+            }))
+            (run / "verdict.json").write_text(json.dumps({
+                "restore_verified": True, "serial": "TRWU8J8G", "claim_token": tok,
+            }))
+            ok, detail = pool._restore_evidence(board, run, claim_token=tok)
+            self.assertFalse(ok)
+            self.assertIn("another kit", detail)
+
+    def test_489_positional_arguments_are_not_inferred_as_run_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = _make_boards(root)["TRWU8CBL"]
+            old_good = root / "old-good"
+            (old_good / "kit").mkdir(parents=True)
+            (old_good / "verdict.json").write_text(json.dumps({
+                "kind": "de25_pool restore receipt", "restore_verified": True,
+                "kit": "de25-cbl", "head_match": True, "claim_token": "tok",
+            }))
+            (old_good / "kit/restore-after.json").write_text(json.dumps({
+                "passed": True, "checks": {"baseline": True},
+                "boot_id_changed": False, "boot_ids": {"baseline": "b", "before": "b", "after": "b"},
+                "serial": "TRWU8CBL", "claim_token": "tok",
+            }))
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                resolved, err = pool._resolve_job_run_dirs(["runner", "--baseline-dir", str(old_good), str(old_good)])
+                self.assertIsNone(resolved)
+                self.assertEqual(err, "")
+                board["status"].write_text("## KIT D25 IN USE (TRWU8CBL)\n")
+                text = pool._release_text(board, "TRWU8CBL", 1, "now",
+                                          ["runner", "--baseline-dir", str(old_good), str(old_good)],
+                                          claim_token="tok")
+            self.assertIn("RESTORE_INCOMPLETE", text)
+
+    def test_discover_boards_from_status_dir_with_three_kits(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-discover-") as tmp:
+            root = Path(tmp)
+            sdir = root / "kit-status"
+            ldir = root / "locks"
+            bdir = root / "baselines"
+            sdir.mkdir()
+            bdir.mkdir()
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            # Non-DE25 or lock files must be ignored by discovery.
+            (sdir / "kitA-STATUS.md").write_text("## KIT A FREE\n")
+            (sdir / "de25-TRWU8J8G-STATUS.lock").write_text("")
+            (sdir / "notes.txt").write_text("ignore")
+
+            with patch.dict(os.environ, {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+            }):
+                boards = pool.discover_boards()
+                self.assertEqual(set(boards), {"TRWU8J8G", "TRWU8CBL", "TRWU8NEW"})
+                self.assertEqual(set(pool.BOARDS), {"TRWU8J8G", "TRWU8CBL", "TRWU8NEW"})
+                self.assertEqual(dict(pool.SHORT), {
+                    "TRWU8CBL": "CBL",
+                    "TRWU8J8G": "J8G",
+                    "TRWU8NEW": "NEW",
+                })
+                self.assertEqual(pool.short_name("TRWU8XYZ"), "XYZ")
+
+                new_board = pool.BOARDS["TRWU8NEW"]
+                self.assertEqual(new_board["kit_id"], "de25-new")
+                self.assertEqual(new_board["status"], sdir / "de25-TRWU8NEW-STATUS.md")
+                self.assertEqual(new_board["locks"], (
+                    sdir / "de25-TRWU8NEW-STATUS.lock",
+                    sdir / "de25-TRWU8NEW-STATUS.md.lock",
+                    sdir / "de25-TRWU8NEW-UART.lock",
+                    ldir / "de25-new.lock",
+                ))
+                self.assertEqual(
+                    new_board["restore_baseline"],
+                    str(bdir / "current-restore-de25-TRWU8NEW.json"),
+                )
+                self.assertEqual(
+                    pool.BOARDS["TRWU8CBL"]["restore_baseline"],
+                    str(bdir / "current-restore-de25-TRWU8CBL.json"),
+                )
+
+                # Legacy J8G filename fallback applies only when serial-named file is absent.
+                (bdir / "current-restore-de25.json").write_text("{}")
+                self.assertEqual(
+                    pool.BOARDS["TRWU8J8G"]["restore_baseline"],
+                    str(bdir / "current-restore-de25.json"),
+                )
+                (bdir / "current-restore-de25-TRWU8J8G.json").write_text("{}")
+                self.assertEqual(
+                    pool.BOARDS["TRWU8J8G"]["restore_baseline"],
+                    str(bdir / "current-restore-de25-TRWU8J8G.json"),
+                )
+
+    def test_third_discovered_kit_selectable_and_runnable_for_non_video_job(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-three-") as tmp:
+            root = Path(tmp)
+            sdir = root / "kit-status"
+            ldir = root / "locks"
+            bdir = root / "baselines"
+            qdir = root / "queue"
+            sdir.mkdir()
+            bdir.mkdir()
+            for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            # Mark J8G busy in ledger, hold lock on CBL, leave NEW free.
+            (sdir / "de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 IN USE (TRWU8J8G) — owner other\n")
+
+            with patch.dict(os.environ, {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_QUEUE_DIR": str(qdir),
+            }):
+                with _lock_board(pool.BOARDS["TRWU8CBL"]):
+                    avail = pool.available_boards()
+                    self.assertEqual(avail, ("TRWU8NEW",))
+                    self.assertEqual(pool.choose_board(False, avail), "TRWU8NEW")
+                    self.assertIsNone(pool.choose_board(True, avail))
+                    note = pool.refusal(True, avail)
+                    self.assertIn("J8G", note)
+                    self.assertIn("NEW", note)
+                    self.assertNotIn("D25", note)
+
+                    out_file = root / "picked.txt"
+                    child = (
+                        "import os, pathlib; "
+                        f"pathlib.Path({str(out_file)!r}).write_text("
+                        "f\"{os.environ['DE25_SERIAL']}:{os.environ['DE25_KIT_ID']}:{os.environ['DE25_RESTORE_BASELINE']}\")"
+                    )
+                    rc = pool.run_job(False, [sys.executable, "-c", child], queue_dir_override=qdir)
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(
+                        out_file.read_text(),
+                        f"TRWU8NEW:de25-new:{bdir / 'current-restore-de25-TRWU8NEW.json'}",
+                    )
+
+                    # --kit NEW works via CLI for non-video and refuses video with real short names.
+                    rc_cli = pool.main(["--needs-video", "no", "--kit", "NEW", "--run", "--", sys.executable, "-c", "pass"])
+                    self.assertEqual(rc_cli, 0)
+
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        rc_vid = pool.main(["--needs-video", "yes", "--kit", "NEW", "--run", "--", sys.executable, "-c", "pass"])
+                    self.assertEqual(rc_vid, 4)
+                    self.assertIn("J8G", err.getvalue())
+                    self.assertIn("NEW", err.getvalue())
+                    self.assertNotIn("D25", err.getvalue())
+
+                # Moving HDMI switch to NEW enables video selection on TRWU8NEW.
+                with patch.dict(os.environ, {"DE25_HDMI_SWITCH": "NEW"}):
+                    self.assertEqual(pool.hdmi_switch(), "TRWU8NEW")
+                    self.assertEqual(pool.choose_board(True, ("TRWU8CBL", "TRWU8NEW")), "TRWU8NEW")
+                    self.assertEqual(pool.choose_board(False, ("TRWU8CBL", "TRWU8NEW")), "TRWU8CBL")
+                    self.assertEqual(pool.queue_status(qdir)["hdmi_switch"], "NEW")
+
+    def test_empty_discovery_dir_returns_no_boards(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-empty-") as tmp:
+            with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": tmp}):
+                self.assertEqual(pool.discover_boards(), {})
+                self.assertEqual(dict(pool.BOARDS), {})
+                self.assertEqual(pool.available_boards(), ())
+                self.assertIsNone(pool.choose_board(False))
+
+    def test_network_video_uses_any_kit_and_exports_mode(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-net-") as tmp:
+            root = Path(tmp)
+            sdir, ldir, bdir, qdir = root / "status", root / "locks", root / "base", root / "queue"
+            for d in (sdir, ldir, bdir, qdir):
+                d.mkdir()
+            for serial in ("TRWU8J8G", "TRWU8CBL"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            picked = root / "mode.txt"
+            env = {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_QUEUE_DIR": str(qdir),
+            }
+            with patch.dict(os.environ, env):
+                self.assertEqual(pool.choose_board("network", ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
+                self.assertEqual(pool.choose_board("network", ("TRWU8J8G",), "TRWU8J8G"), "TRWU8J8G")
+                self.assertEqual(pool.refusal("network", ("TRWU8CBL",), "TRWU8J8G"), "")
+                self.assertEqual(pool._ticket_candidates("network", "CBL", "TRWU8J8G"), ("TRWU8CBL",))
+                self.assertIsNone(pool.choose_board("hdmi", ("TRWU8CBL",), "TRWU8J8G"))
+                rc = pool.main([
+                    "--needs-video", "network", "--run", "--",
+                    sys.executable, "-c",
+                    f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + ':' + os.environ['DE25_VIDEO_MODE'])",
+                ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(picked.read_text(), "TRWU8CBL:network")
 
 
 if __name__ == "__main__":

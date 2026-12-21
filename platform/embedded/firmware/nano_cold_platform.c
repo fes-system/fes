@@ -377,11 +377,14 @@ static int spectrum_scanout_write(void *context,uint32_t offset,uint32_t value)
 static int pr_scanout_owns(void *context)
 {
     return context==&provider &&
-        active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL &&
-        fabric_stop.abi==FES_NANO_PROGRAM_PR_SHELL_ABI &&
+        ((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL &&
+          fabric_stop.abi==FES_NANO_PROGRAM_PR_SHELL_ABI) ||
+         (active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD &&
+          fabric_stop.abi==FES_NANO_PROGRAM_STANDARD_ABI)) &&
         identity_probe.reader==FES_NANO_READER_WINDOW &&
         ((identity_probe.stage==FES_ID_DDR_PREPARE && !provider.ddr_expected) ||
-         (identity_probe.stage==FES_ID_CLOSE && provider.ddr_expected)) &&
+         (identity_probe.stage==FES_ID_CLOSE &&
+          (provider.ddr_expected || active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD))) &&
         fabric_owns(context)==1;
 }
 static int pr_scanout_read(void *context,uint32_t offset,uint32_t *value)
@@ -538,7 +541,7 @@ static struct fes_nano_fabric_stop new_fabric_stop(unsigned qualified)
             }
 #endif
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-            if(role==FES_NANO_PROGRAM_ROLE_PR_SHELL) {
+            if(role==FES_NANO_PROGRAM_ROLE_PR_SHELL || role==FES_NANO_PROGRAM_ROLE_STANDARD) {
                 out.bytes=8U<<20;
                 out.io=(struct fes_nano_fabric_stop_io){
                     &provider,pr_scanout_owns,pr_scanout_read,pr_scanout_write,fabric_wait};
@@ -598,8 +601,10 @@ int fes_nano_platform_window_return(uint64_t *generation)
        !fabric_stop.qualified || !fabric_stop.attempted || !fabric_stop.done || fabric_stop.failed ||
        fabric_stop.first_error || !fabric_stop.probe.done || fabric_stop.probe.failed ||
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-       (active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ?
-           fabric_stop.abi!=FES_NANO_PROGRAM_PR_SHELL_ABI :
+       ((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+         active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
+           fabric_stop.abi!=(active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD ?
+                             FES_NANO_PROGRAM_STANDARD_ABI : FES_NANO_PROGRAM_PR_SHELL_ABI) :
            (!last->generation || last->generation!=last->request_generation || last->generation!=last->ack_generation ||
             !last->cookie || last->cookie!=last->ack_cookie || last->status!=FES_EMBEDDED_STATUS_DRAINED || last->pending)) ||
 #else
@@ -672,7 +677,8 @@ int fes_nano_platform_window_prepare(void)
     struct fes_nano_fabric_stop idle=fabric_stop;
     /* No preparation callback may stop a busy producer to manufacture IDLE. */
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
-    if((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ?
+    if(((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+         active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
         fes_nano_fabric_scanout_ready(&idle) :
         (fes_nano_fabric_stop(&idle) || idle.disable_issued || idle.probe.cancel_issued)) || window_gate())return -1;
 #else
@@ -1050,6 +1056,7 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
     if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
        || active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL
+       || active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD
 #endif
        ) {
 #endif
@@ -1244,7 +1251,11 @@ static int window_sd_return(void *context,const struct fes_nano_bridges *b,uint6
 {
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(fes_nano_program_is_upload_shell_role(active_program_role))
+    if(fes_nano_program_is_upload_shell_role(active_program_role)
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+       && active_program_role!=FES_NANO_PROGRAM_ROLE_STANDARD
+#endif
+       )
         return context==&sd_platform ? spectrum48_held_return(b,generation) : 0;
 #endif
     if(active_program_role==FES_NANO_PROGRAM_ROLE_COMPUTER)

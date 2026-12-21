@@ -124,8 +124,11 @@ and records it in the closed build inputs. Failed routes publish no RBF.
 `make build-fes-menu-package` builds separate format-2 `fes.menu` 1.0.0
 firmware under `build/oss/fes-menu-package`, exporting the closed package to
 `build/packages`. It requires application fixed video, HPS DDR, menu-display
-1.0 and menu-blitter 1.1. It has no playable system identity and does not
-change factory selection.
+1.0, menu-blitter 1.1, and `fes.audio.pcm-s16-stereo-48k` 1.0 (using
+`cores/fes-menu/constraints.qsf` for the ADV7513 I2S pins, `fes_audio_pll` at
+12.288 MHz, `fes_menu_audio_fifo` paced at exact 48 kHz from 74.25 MHz, and
+`fes_menu_audio` on `OpcodeMenuAudio` 23). It has no playable system identity
+and does not change factory selection.
 The qualified RAM-test lock now includes the congestion fix from FES #266.
 GPU 0 and bounded explicit seeds retain the normal provenance/evidence gates.
 The described package tries seed 5 first, then 1, 2, 3, 4, 6, 7, 8, and keeps

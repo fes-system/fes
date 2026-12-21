@@ -10,7 +10,8 @@ DE25 selects the explicit profiles below. Protocol 2 is the only local socket pr
 
 The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
-BIOS and read-only GDI inputs. It must be selected explicitly and is not
+BIOS and read-only GDI inputs. Use `--no-disc` in the GDI position to boot the
+BIOS with an empty drive. The profile must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
 During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms
@@ -114,16 +115,73 @@ The `de25-mister-shell-v1` profile runs an upstream-shaped MiSTer core (ADR
 by the interfaces the shell declares, not by core id. `De25MisterShellCoreDriver`
 is a generic `hps_io` driver over the shell's registers at
 `De25MisterShellCpuBase`: Identify proves the shell (its VERSION offering at
-least the minor the package declares, so a 1.0 package still runs on a newer
+least the minor the package declares, so a 1.0–1.2 package still runs on a newer
 runtime), the core magic and a
 configuration string read over user I/O, Start releases the core from reset and
 Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
-It selects the allocated scanout overlay like the computer profile, and its
-session display binds through the shell's own DISPLAY/REPLY command channel
-(`De25MisterShellDisplay`, one display-plane command in flight). Host tests
-cover the driver, the display channel and admission; the hardware evidence is a
-lifecycle smoke only (support matrix), not conformance of any port or of its
-OSD, file or input paths.
+A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
+I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
+that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
+names when there is no `jn` line).
+A file goes to the core's first file entry as Main_MiSTer sends it. For a core
+whose configuration string names SNES, `MisterSnesImage` first does what Main's
+`support/snes/snes.cpp` does for a ROM file: a 512-byte block naming the map,
+chip, ROM and RAM sizes and region, then the ROM without a copier header,
+mirrored up to a power of two. Like Main, it leaves the block empty for a
+Sufami Turbo cartridge loaded on its own at offset zero.
+The PSX core (`mister.psx`) takes a bound library disc instead: a raw
+`FESPSX1` stream (the shared raw-CD track table, the user's 512 KiB BIOS, then
+2352-byte sectors) of up to 900 MiB, checked against the bound media digest.
+`MisterPsxDisc` does what Main's `support/psx/psx.cpp` does when a disc is
+mounted: the BIOS as `cd_bios.rom` (file index 0xC0, so the core boots it for
+every region), the track table as Main's `disk_t` (file index 251, region from
+the disc's licence sector or game id prefix, reset requested), memory card 1
+mounted on SD slot 2, and the disc on SD slot 1. A worker then answers the
+core's SD requests (2352-byte CD sectors from LBA 150, 1 KiB card blocks) and
+sends the `hps_ext` heartbeat (user I/O 0x34) Main sends on every poll. The card
+is the game's persistent record (a formatted blank one the first time); a save
+pulses Main's "Save Memory Cards" (status bit 13) and waits for the core's
+menu mask to report the save done before reading the card back.
+Packages on `fes.mister-shell` 1.0–1.2 select the `allocated_scanout` overlay,
+and session display binds through the shell's own DISPLAY/REPLY command channel
+(`De25MisterShellDisplay`, one display-plane command in flight). Packages on
+`fes.mister-shell` 1.3+ add required `fes.fabric.de25-hps-window` 1.0 and
+`fes.memory.hps-ddr` 1.0 alongside optional `fes.capture.de25-native` 1.0: when
+`HpsDdrAvailable()` holds, runtime advertises `fes.mister-shell` 1.3 (capping to
+1.2 otherwise), selects `allocated_scanout_window` via `ProgramWindowMachine`,
+grants the kernel HPS DDR capture window (`RequiresHpsDdr`), negotiates
+`fes.capture.de25-native` 1.0 (`IsDe25NativeCaptureTarget`,
+`OfferDe25NativeCapture`, `NegotiateActiveInterfaces`), and auto-starts
+`CpuHdmiWorker` (`MaybeAutoStartCpuHdmi`: `beam`/`bilinear`/`none`/`stripes=8`)
+to decode raw `FV56` RGB565 frames (`fes_mister_capture` ->
+`fes_de25_raw_capture_dyn`) into `fes_de25_min_session_display` under
+`MENU_CONTROL` index 1 scanout ownership and CPU overlay compositing. A port
+whose
+`fes/port.toml` names file types also declares `fes.media.blob` and
+`fes.media.blob-stream`, both required. The driver then takes a file as
+Main_MiSTer sends one picked from the core's first file entry: it reads the
+core's OSD mask (user I/O 0x2E), finds that entry in the configuration string
+(its slot digit, else its place among its page's visible entries), and sends
+the index, the entry's first extension, and the bytes over file I/O 0x55, 0x56,
+0x53 and 0x54, as words when the core's `hps_io` is WIDE. The core decides what
+it accepts, as upstream. On a shell image of `fes.mister-shell` 1.6 or later
+(its VERSION minor), the data words of each 0x54 command (up to 1 MiB) go
+through the shell's file burst: the driver writes them in pairs to FILE_DATA,
+commits each 1024-word bank with FILE_COMMIT, waits for FILE_READY and for
+FILE_BUSY to clear, and fails the transfer on FAULT's file bit. The shell
+strobes them into `hps_io` itself, holding for the core's `ioctl_wait` as the
+host would. An older image takes the words one GP handshake each. Host tests
+cover the driver, the display channel, the file path and admission. The 1.6
+burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
+Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
+10 to 15 s.
+
+A shell image of 1.7 or later built for a port whose SDRAM table asks for
+both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives
+P and the sprites 128 MiB instead of one chip's 64 MiB, and, with the core
+held in reset for the load, sends Main's `UIO_SET_MEMSZ` (0x31) word for a
+128 MB module, 0x8003. On an older image or a one-chip build it sends none and
+refuses a set whose sprites end past 64 MiB.
 
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
@@ -179,8 +237,11 @@ an unordered capability list leaves the agent unavailable even when MENU is idle
 `LinuxDe25FpgaManager` selects the overlay from the described programming
 profile: `de25-hps-first-v1` is the BRAM computer, and `de25-linux-menu-v1` is the
 allocated MENU application. `de25-linux-computer-v1` and `de25-mister-shell-v1`
-also select that allocated scanout overlay; the computer then uses the shared
-computer control path and the MiSTer shell its own driver. It retains the actual outgoing overlay bytes before
+select `allocated_scanout` by default, or `allocated_scanout_window` via
+`ProgramWindowMachine` when the admitted descriptor `RequiresHpsDdr` (for
+example `fes.mister-shell` 1.3+ with `fes.fabric.de25-hps-window` 1.0); the
+computer then uses the shared computer control path and the MiSTer shell its own
+driver. It retains the actual outgoing overlay bytes before
 MENU/computer replacement; an unverified or modified overlay is refused. Firmware
 comes from the retained Artifact and is closed before the kernel reads it.
 Staging uses the root-only `/run/fes-de25-firmware` directory so the factory
@@ -249,7 +310,20 @@ and `mister-runtime` (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
 `hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`,
 plus `hdmi-pr-shell-*` CLI subcommands) expose this opt-in session over protocol
 2 with automatic Tier-1 teardown before Tier-2 full-FPGA transitions and idle
-MENU restoration on `shutdown` / `stop`.
+MENU restoration on `shutdown` / `stop`. Protocol-2 `menu_audio` accepts
+strict base64-encoded 48 kHz interleaved stereo signed-16 PCM bursts (1–2048
+frames, up to 8192 bytes) and forwards them best-effort via
+`Runtime::PlayMenuAudio`: on DE25 PR-shell builds through
+`De25HdmiPrShellSession::PlayMenuAudio` -> `FesGp::PlayMenuAudio`
+(`try_to_lock`, non-poisoning) over `De25PrBridgeMmio` (`0x0c` magic `0x4d41`
+probe + packed `{L, R}` push, `0x08` W1S bit 0 clear), and on DE10 idle
+`fes.menu` packages declaring `fes.audio.pcm-s16-stereo-48k` through
+`NativeHardware::PlayMenuAudio` -> `MenuDisplayDriver::PlayMenuAudio` using
+`OpcodeMenuAudio` (23: `INFO` `0x4d41` probe, `CLEAR`, 1-exchange mono push
+or 2-exchange stereo push, then `COMMIT` to start 48 kHz drain). `menu_audio`
+leaves `status_.error` unchanged;
+legacy 4-interface DE10 `fes.menu`, active game sessions, and `de25_computer`
+return `unsupported_interface` (#211).
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,
@@ -611,3 +685,17 @@ worker thread to CPU `N` with no helper thread even for CRT presets. This
 software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
+
+For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
+(backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
+plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,
+32-voice cap, channel 10 drum bank 128, GM/GS/XG SysEx resets). `load_library_core`
+accepts an optional `"midi": {"enabled": bool, "soundfont_path": string}` object.
+An explicit `soundfont_path` is parsed and retained inside `PreparePc386Midi`
+during admission, so malformed `.sf2` files fail closed before quiescing or
+reprogramming a running core. When `soundfont_path` is omitted, the runtime
+auto-discovers `/media/fat/fogcast/soundfonts/default.sf2` (or the first
+lexicographical `*.sf2`), logging and falling back to a silent sink if absent
+or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
+`native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
+the merged PR #692 MPU-401 `.fcore` packages.

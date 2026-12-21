@@ -62,7 +62,7 @@ func TestLoadBundledFirmwareImportsAndListsValidObjects(t *testing.T) {
 	bundledFirmwareLogf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 	t.Cleanup(func() { bundledFirmwareLogf = previous })
 
-	s.LoadBundledFirmware(ctx, root)
+	s.LoadFirmware(ctx, root, "")
 	list, err := s.BundledFirmware(ctx)
 	if err != nil || len(list.Firmware) != 1 {
 		t.Fatalf("list %+v err=%v", list, err)
@@ -117,7 +117,7 @@ func TestLoadBundledFirmwareKeepsDisksApartFromFirmware(t *testing.T) {
 	root := bundledFirmwareFixture(t, "fes.zx81", "machine-rom", firmware)
 	addBundledDisk(t, root, "fes.pcxt-dos", disk)
 
-	s.LoadBundledFirmware(ctx, root)
+	s.LoadFirmware(ctx, root, "")
 	list, err := s.BundledFirmware(ctx)
 	if err != nil || len(list.Firmware) != 1 || list.Firmware[0].CoreID != "fes.zx81" || len(list.Disks) != 1 {
 		t.Fatalf("list %+v err=%v", list, err)
@@ -141,7 +141,7 @@ func TestLoadBundledFirmwareKeepsDisksApartFromFirmware(t *testing.T) {
 func TestBundledFirmwareListIsEmptyWithoutDirectory(t *testing.T) {
 	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
 	s, _, _, _ := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
-	s.LoadBundledFirmware(context.Background(), filepath.Join(t.TempDir(), "absent"))
+	s.LoadFirmware(context.Background(), filepath.Join(t.TempDir(), "absent"), "")
 	list, err := s.BundledFirmware(context.Background())
 	if err != nil || list.Firmware == nil || len(list.Firmware) != 0 {
 		t.Fatalf("list %+v err=%v", list, err)
@@ -153,12 +153,12 @@ func TestBundledFirmwareIgnoresOtherROMContracts(t *testing.T) {
 	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
 	s, _, entry, _ := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
 	// Wrong size for the package's machine-rom, and another core's ROM.
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{1}, 4096)))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{1}, 4096)), "")
 	compositions, err := s.CoreCompositions(ctx, []string{entry.GameID})
 	if err != nil || compositions[entry.GameID].FirmwareReady {
 		t.Fatalf("a different-size image was selected: %+v %v", compositions[entry.GameID], err)
 	}
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.ts1000", "machine-rom", bytes.Repeat([]byte{1}, 8192)))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.ts1000", "machine-rom", bytes.Repeat([]byte{1}, 8192)), "")
 	compositions, err = s.CoreCompositions(ctx, []string{entry.GameID})
 	if err != nil || compositions[entry.GameID].FirmwareReady {
 		t.Fatalf("another core's image was selected: %+v %v", compositions[entry.GameID], err)
@@ -170,7 +170,7 @@ func TestBundledFirmwareIgnoresOtherROMContracts(t *testing.T) {
 		size int
 		fits bool
 	}{{"fes.zx81", 4096, false}, {"fes.ts1000", 8192, false}, {"fes.zx81", 8192, true}} {
-		s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, tc.core, "machine-rom", bytes.Repeat([]byte{1}, tc.size)))
+		s.LoadFirmware(ctx, bundledFirmwareFixture(t, tc.core, "machine-rom", bytes.Repeat([]byte{1}, tc.size)), "")
 		list, err := s.BundledFirmware(ctx)
 		if err != nil || len(list.Firmware) != 1 || list.Firmware[0].FitsInstalled != tc.fits {
 			t.Fatalf("%s %d bytes: fits_installed want %v: %+v %v", tc.core, tc.size, tc.fits, list.Firmware, err)
@@ -183,7 +183,7 @@ func TestBundledFirmwareDefaultTracksBundleUpdatesWithoutSavingSelection(t *test
 	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
 	s, _, entry, _ := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
 	first := bytes.Repeat([]byte{0x42}, zx81MachineROMBytes)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", first))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", first), "")
 	firstID := fmt.Sprintf("%x", sha256.Sum256(first))
 	compositions, err := s.CoreCompositions(ctx, []string{entry.GameID})
 	if err != nil || !compositions[entry.GameID].FirmwareReady || compositions[entry.GameID].ROMMediaID != firstID {
@@ -195,7 +195,7 @@ func TestBundledFirmwareDefaultTracksBundleUpdatesWithoutSavingSelection(t *test
 	}
 
 	next := bytes.Repeat([]byte{0x43}, zx81MachineROMBytes)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", next))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", next), "")
 	compositions, err = s.CoreCompositions(ctx, []string{entry.GameID})
 	nextID := fmt.Sprintf("%x", sha256.Sum256(next))
 	if err != nil || !compositions[entry.GameID].FirmwareReady || compositions[entry.GameID].ROMMediaID != nextID {
@@ -222,7 +222,7 @@ func TestBundledFirmwareLibraryReadinessDoesNotRehashImagePerTitle(t *testing.T)
 	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
 	s, _, entry, inspection := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
 	image := bytes.Repeat([]byte{0x42}, zx81MachineROMBytes)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", image))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", image), "")
 	counted := &countingCoreMediaStore{Store: s.catalog.(*catalog.Store)}
 	s.catalog = counted
 

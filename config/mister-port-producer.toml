@@ -1,0 +1,5 @@
+# The Quartus settings every MiSTer port producer runs with: the DE25 MiSTer
+# shell's toolchain (Quartus Pro 26.3 for Agilex 5). This is fes's own: it
+# goes with the shell, not with the pins in config/cores.toml (ADR 0015).
+version = 1
+quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }

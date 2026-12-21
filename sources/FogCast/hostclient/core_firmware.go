@@ -1,11 +1,13 @@
 package hostclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -47,6 +49,16 @@ func (c *Client) ImportHardDiskMedia(ctx context.Context, size int64, content io
 	client := *c.LaunchHTTPClient()
 	client.Timeout = HardDiskImportBudget(size)
 	return c.importCoreMedia(ctx, "/api/v1/core-media/hard-disk", size, content, &client)
+}
+
+// ImportCdMedia uses the ATAPI CD-ROM route without widening ordinary imports.
+func (c *Client) ImportCdMedia(ctx context.Context, size int64, content io.Reader) (CoreMedia, error) {
+	if !protocol.AdmitAtapiCdSize(size) || content == nil {
+		return CoreMedia{}, fmt.Errorf("CD image must be 2048 bytes to %d MiB", protocol.AtapiCdMaxBytes>>20)
+	}
+	client := *c.LaunchHTTPClient()
+	client.Timeout = HardDiskImportBudget(size)
+	return c.importCoreMedia(ctx, "/api/v1/core-media/cd", size, content, &client)
 }
 
 func (c *Client) importCoreMedia(ctx context.Context, path string, size int64, content io.Reader, client *http.Client) (CoreMedia, error) {
@@ -111,6 +123,51 @@ func (c *Client) BundledDisks(ctx context.Context) ([]protocol.BundledDisk, erro
 		}
 	}
 	return out, nil
+}
+
+// CatalogFirmware lists the firmware and disks the host installed from the
+// catalog (ADR 0014), by id.
+func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error) {
+	list, err := c.bundledObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, fw := range list.Firmware {
+		if fw.Catalog {
+			out[fw.ID] = fw.Version
+		}
+	}
+	for _, d := range list.Disks {
+		if d.Catalog {
+			out[d.ID] = d.Version
+		}
+	}
+	return out, nil
+}
+
+// InstallCatalogFirmware hands the host one catalog firmware archive, which
+// the caller has checked against its entry's digest.
+func (c *Client) InstallCatalogFirmware(ctx context.Context, id string, archive []byte) error {
+	req, err := c.NewRequest(ctx, http.MethodPut, "/api/v1/library/firmware/catalog/"+url.PathEscape(id), bytes.NewReader(archive))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = int64(len(archive))
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := c.libraryOperation().httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := ReadResponseBody(resp, maxResponseBytes)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		return APIStatusError(resp.StatusCode, body)
+	}
+	return nil
 }
 
 func (c *Client) bundledObjects(ctx context.Context) (protocol.BundledFirmwareList, error) {

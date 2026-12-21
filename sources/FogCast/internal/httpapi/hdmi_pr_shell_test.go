@@ -141,12 +141,34 @@ func makeSyntheticHTTPArchive(t *testing.T, priv ed25519.PrivateKey) ([]byte, st
 		"cores/fes-common/generated/fes_computer.vh":               strings.Repeat("b", 64),
 		"boards/de25nano/hdmi_pr_shell/personas_realcore.v":        strings.Repeat("c", 64),
 	}
-	parameters := map[string]any{
-		"identity_policy": "design-v1",
-		"personas":        "idle,zx81",
-		"placement":       "X2 Y5 X100 Y49",
-		"routing":         "X1 Y4 X101 Y50",
-		"quartus_version": "26.3",
+	staticParams := func() map[string]any {
+		return map[string]any{
+			"clock_reset_sha256":    clkSHA,
+			"contract":              "de25-hdmi-pr-shell-v1",
+			"device":                "A5EB013BB23BE4SCS",
+			"hps_initialization":    "HPS FIRST",
+			"interface_sha256":      ifaceSHA,
+			"pixel_clock_hz":        74250000,
+			"placement":             "X2 Y5 X100 Y49",
+			"programming_profile":   "de25-linux-computer-v1",
+			"routing":               "X1 Y4 X101 Y50",
+			"source_closure_policy": "tracked-source-v1",
+			"system_clock_hz":       100000000,
+		}
+	}
+	parameters := staticParams()
+	parameters["identity_policy"] = "design-v1"
+	parameters["personas"] = "idle,zx81"
+	parameters["quartus_version"] = "26.3"
+	designParams := staticParams()
+	designParams["identity_policy"] = "design-v1"
+	designParams["personas"] = "idle,zx81"
+	staticShell := map[string]any{
+		"format":        1,
+		"kind":          "de25-hdmi-pr-static-shell",
+		"parameters":    staticParams(),
+		"source_inputs": sourceInputs,
+		"tools":         map[string]any{"quartus": "26.3"},
 	}
 	baseFields := map[string]any{
 		"format":        2,
@@ -163,18 +185,17 @@ func makeSyntheticHTTPArchive(t *testing.T, priv ed25519.PrivateKey) ([]byte, st
 	recDigest := httpSha256Hex(append(append([]byte{}, recCanon...), '\n'))
 	desObj := map[string]any{
 		"format": 2,
-		"parameters": map[string]any{
-			"identity_policy": "design-v1",
-			"personas":        "idle,zx81",
-			"placement":       "X2 Y5 X100 Y49",
-			"routing":         "X1 Y4 X101 Y50",
-		},
+		"parameters":    designParams,
 		"source_inputs": sourceInputs,
 	}
 	desCanon, _ := json.Marshal(desObj)
 	desDigest := httpDomainDigest("fes-design-v1", desCanon)
 	buildID := desDigest[:32]
-	ctrlID := httpDomainDigest("fes-de25-hdmi-pr-control-v1", []byte(buildID))[:32]
+	staticRaw, _ := json.Marshal(staticShell)
+	ctrlID, err := hdmiprshell.ControlBuildIDForStaticShell(staticRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	baseFields["identities"] = map[string]any{"design": desDigest, "record": recDigest}
 	biIndented, _ := json.MarshalIndent(baseFields, "", "  ")
 	biBytes := append(biIndented, '\n')
@@ -204,12 +225,13 @@ func makeSyntheticHTTPArchive(t *testing.T, priv ed25519.PrivateKey) ([]byte, st
 		"control_build_id":    ctrlID,
 		"csr_offsets":         map[string]any{"fes_pr_bridge_computer": "0x10300", "fes_pr_bridge_win_ctrl": "0x10400", "fes_pr_control": "0x10700"},
 		"device":              "A5EB013BB23BE4SCS",
-		"format":              1,
+		"format":              2,
 		"interface_sha256":    ifaceSHA,
 		"kind":                "de25-hdmi-pr-shell-bundle",
 		"pof0":                map[string]any{"hash": pofHash, "region_id": regionID},
 		"programming_profile": "de25-linux-computer-v1",
 		"root_qdb_sha256":     rootQDB,
+		"static_shell":        staticShell,
 		"shell":               map[string]any{"file": "shell.core.rbf", "sha256": shellSHA, "size": len(shellBytes)},
 		"personas": []map[string]any{
 			{"core_id": "fes.menu", "file": "persona_idle.rbf", "hardware_id": uint32(0xc0030001), "id": "idle", "selection": makeSel(httpSha256Hex(idleBytes), 0xc0030001), "sha256": httpSha256Hex(idleBytes), "size": len(idleBytes)},

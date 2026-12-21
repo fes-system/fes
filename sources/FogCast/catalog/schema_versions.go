@@ -345,3 +345,172 @@ const schemaV30 = `
 CREATE INDEX IF NOT EXISTS games_game_key ON games(game_key, game_id);
 PRAGMA user_version = 30;
 `
+
+// Schema 31 admits the cd role (ATAPI CD-ROM images up to 900 MiB), rebuilding
+// core_entries while keeping disk_translation and every trigger on core_entries.
+const schemaV31 = `
+CREATE TABLE core_entries_v31 (
+  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
+  core_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  media_role TEXT NOT NULL DEFAULT '',
+  media_id TEXT NOT NULL DEFAULT '',
+  firmware_required INTEGER NOT NULL DEFAULT 0,
+  disk_cylinders INTEGER NOT NULL DEFAULT 0,
+  disk_heads INTEGER NOT NULL DEFAULT 0,
+  disk_sectors INTEGER NOT NULL DEFAULT 0,
+  media_name TEXT NOT NULL DEFAULT '',
+  disk_translation INTEGER NOT NULL DEFAULT 0 CHECK (disk_translation BETWEEN 0 AND 3),
+  CHECK ((media_role = '' AND media_id = '') OR (media_role IN ('blob', 'disk', 'cassette', 'hard-disk', 'floppy', 'cd') AND length(media_id) = 64)),
+  CHECK ((disk_cylinders = 0 AND disk_heads = 0 AND disk_sectors = 0) OR
+    (media_role = 'hard-disk' AND disk_cylinders BETWEEN 1 AND 16383 AND disk_heads BETWEEN 1 AND 16 AND disk_sectors BETWEEN 1 AND 63))
+);
+INSERT INTO core_entries_v31(game_id, core_id, package_id, media_role, media_id, firmware_required,
+    disk_cylinders, disk_heads, disk_sectors, media_name, disk_translation)
+  SELECT game_id, core_id, package_id, media_role, media_id, firmware_required,
+    disk_cylinders, disk_heads, disk_sectors, media_name, disk_translation FROM core_entries;
+DROP TABLE core_entries;
+ALTER TABLE core_entries_v31 RENAME TO core_entries;
+CREATE INDEX core_entries_core_id ON core_entries(core_id);
+CREATE TRIGGER kit_host_entry_edit AFTER UPDATE ON core_entries BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_selected AFTER UPDATE OF package_id, media_role, media_id ON core_entries BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_insert AFTER INSERT ON core_entries
+WHEN NEW.media_id <> '' BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_update AFTER UPDATE OF media_id ON core_entries
+WHEN NEW.media_id <> '' BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER shelf_disks_entry_removed AFTER DELETE ON core_entries BEGIN
+  DELETE FROM shelf_disks WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER core_entry_media_set_ends AFTER UPDATE OF media_role, media_id ON core_entries
+WHEN NEW.media_id <> OLD.media_id OR NEW.media_role <> OLD.media_role BEGIN
+  DELETE FROM core_entry_media_set WHERE game_id = NEW.game_id;
+END;
+PRAGMA user_version = 31;
+`
+
+// Schema 32 moves per-entry media selections into core_entry_media keyed by
+// (game_id, unit) and scopes core_entry_media_set to (game_id, unit), dropping
+// the legacy single-slot media_role, media_id and media_name columns from
+// core_entries. Existing rows are migrated once to their explicit unit:
+// cd -> 3, floppy -> 1, Spectrum disk -> 1, all others -> 0.
+const schemaV32 = `
+DROP TRIGGER IF EXISTS core_entry_media_set_ends;
+DROP TRIGGER IF EXISTS kit_host_entry_edit;
+DROP TRIGGER IF EXISTS remote_core_entry_selected;
+DROP TRIGGER IF EXISTS local_entry_cache_adopt_insert;
+DROP TRIGGER IF EXISTS local_entry_cache_adopt_update;
+DROP TRIGGER IF EXISTS shelf_disks_entry_removed;
+CREATE TABLE core_entry_media (
+  game_id TEXT NOT NULL REFERENCES core_entries(game_id) ON DELETE CASCADE,
+  unit INTEGER NOT NULL CHECK (unit BETWEEN 0 AND 7),
+  media_role TEXT NOT NULL CHECK (media_role IN ('blob', 'disk', 'cassette', 'hard-disk', 'floppy', 'cd')),
+  media_id TEXT NOT NULL CHECK (length(media_id) = 64) REFERENCES core_media(media_id),
+  media_name TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (game_id, unit)
+);
+CREATE INDEX core_entry_media_media_id ON core_entry_media(media_id);
+INSERT INTO core_entry_media(game_id, unit, media_role, media_id, media_name)
+SELECT game_id,
+  CASE
+    WHEN media_role = 'cd' THEN 3
+    WHEN media_role = 'floppy' THEN 1
+    WHEN media_role = 'disk' AND core_id LIKE 'fes.spectrum%' THEN 1
+    ELSE 0
+  END,
+  media_role, media_id, media_name
+FROM core_entries
+WHERE media_id <> '';
+CREATE TABLE core_entry_media_set_v32 (
+  game_id TEXT NOT NULL,
+  unit INTEGER NOT NULL CHECK (unit BETWEEN 0 AND 7),
+  position INTEGER NOT NULL CHECK (position BETWEEN 2 AND 16),
+  media_id TEXT NOT NULL CHECK (length(media_id) = 64) REFERENCES core_media(media_id),
+  media_name TEXT NOT NULL CHECK (media_name <> ''),
+  PRIMARY KEY (game_id, unit, position),
+  UNIQUE (game_id, unit, media_id),
+  FOREIGN KEY (game_id, unit) REFERENCES core_entry_media(game_id, unit) ON DELETE CASCADE
+);
+INSERT INTO core_entry_media_set_v32(game_id, unit, position, media_id, media_name)
+  SELECT s.game_id, em.unit, s.position, s.media_id, s.media_name
+  FROM core_entry_media_set s
+  JOIN core_entry_media em ON em.game_id = s.game_id;
+DROP TABLE core_entry_media_set;
+ALTER TABLE core_entry_media_set_v32 RENAME TO core_entry_media_set;
+CREATE TABLE core_entries_v32 (
+  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
+  core_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  firmware_required INTEGER NOT NULL DEFAULT 0,
+  disk_cylinders INTEGER NOT NULL DEFAULT 0,
+  disk_heads INTEGER NOT NULL DEFAULT 0,
+  disk_sectors INTEGER NOT NULL DEFAULT 0,
+  disk_translation INTEGER NOT NULL DEFAULT 0 CHECK (disk_translation BETWEEN 0 AND 3),
+  CHECK ((disk_cylinders = 0 AND disk_heads = 0 AND disk_sectors = 0) OR
+    (disk_cylinders BETWEEN 1 AND 16383 AND disk_heads BETWEEN 1 AND 16 AND disk_sectors BETWEEN 1 AND 63))
+);
+INSERT INTO core_entries_v32(game_id, core_id, package_id, firmware_required,
+    disk_cylinders, disk_heads, disk_sectors, disk_translation)
+  SELECT game_id, core_id, package_id, firmware_required,
+    disk_cylinders, disk_heads, disk_sectors, disk_translation FROM core_entries;
+DROP TABLE core_entries;
+ALTER TABLE core_entries_v32 RENAME TO core_entries;
+CREATE INDEX core_entries_core_id ON core_entries(core_id);
+CREATE TRIGGER kit_host_entry_edit AFTER UPDATE ON core_entries BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_selected AFTER UPDATE OF package_id ON core_entries BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER shelf_disks_entry_removed AFTER DELETE ON core_entries BEGIN
+  DELETE FROM shelf_disks WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER kit_host_media_insert AFTER INSERT ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER kit_host_media_update AFTER UPDATE ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER kit_host_media_delete AFTER DELETE ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_insert AFTER INSERT ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_update AFTER UPDATE ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_delete AFTER DELETE ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_insert AFTER INSERT ON core_entry_media BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_update AFTER UPDATE OF media_id ON core_entry_media BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER core_entry_media_set_ends AFTER UPDATE OF media_role, media_id ON core_entry_media
+WHEN NEW.media_id <> OLD.media_id OR NEW.media_role <> OLD.media_role BEGIN
+  DELETE FROM core_entry_media_set WHERE game_id = NEW.game_id AND unit = NEW.unit;
+END;
+CREATE TRIGGER core_entry_media_set_removed AFTER DELETE ON core_entry_media BEGIN
+  DELETE FROM core_entry_media_set WHERE game_id = OLD.game_id AND unit = OLD.unit;
+END;
+CREATE TRIGGER core_entry_media_set_cache_adopt AFTER INSERT ON core_entry_media_set BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER kit_host_media_set_insert AFTER INSERT ON core_entry_media_set BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER kit_host_media_set_delete AFTER DELETE ON core_entry_media_set BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = OLD.game_id;
+END;
+PRAGMA user_version = 32;
+`

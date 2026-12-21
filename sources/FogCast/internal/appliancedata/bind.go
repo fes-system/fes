@@ -45,14 +45,13 @@ const gamesFallbackMarker = ".fes-games-fallback-v1"
 // bind. The game library tree is mounted separately from /media/fat/games.
 // Releases, agent.toml, launcher.json and target-id stay on FAT.
 //
-// disk-images belongs here with core-data: a staged drive is bulk data whose
-// base media already lives on p3, and each one is a sizeable fraction of the
-// 1 GiB FAT (pc386 hard-disk images run to 128 MiB). Left on FAT they crowd
-// out /fogcast/releases, which has no other home, until no image can be
-// staged at all. They are also reconstructible -- the host re-stages whenever
-// /v1/library/disk-images/probe reports a digest absent -- so unlike the game
-// tree they need no FAT fallback.
-var DefaultBindNames = []string{"cache", "saves", "core-data", "launcher-cache", "evidence", "disk-images"}
+// disk-images and soundfonts belong here with core-data: a staged drive or
+// SoundFont is bulk data (pc386 hard-disk images run to 128 MiB, GM SoundFonts
+// to tens or hundreds of MiB). Left on FAT they crowd out /fogcast/releases,
+// which has no other home, until no image can be staged at all. They are also
+// reconstructible -- the host re-stages whenever the probe endpoint reports a
+// digest absent -- so unlike the game tree they need no FAT fallback.
+var DefaultBindNames = []string{"cache", "saves", "core-data", "launcher-cache", "evidence", "disk-images", "soundfonts"}
 
 var forbiddenBindNames = map[string]struct{}{
 	"releases":      {},

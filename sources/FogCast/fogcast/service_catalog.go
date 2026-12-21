@@ -482,7 +482,9 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "")
+	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
+		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
+		(system == protocol.PsxPlatform && s.psxBIOS != "")
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

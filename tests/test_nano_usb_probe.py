@@ -22,7 +22,7 @@ cold=module('usb_probe_cold',NANO/'cold_profile.py')
 
 class ContainedUSBProbeTests(unittest.TestCase):
     def setUp(self):
-        data=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        data=ROOT/'platform/embedded/fesos/nativefabric/testdata'
         self.context=json.loads((data/'hps-context.json').read_bytes())
         self.context.update(programming_profile=hps.COMPUTER_PROFILE,core_id='fes.zx81',
                             abi='fes.computer',abi_major=1,abi_minor=0,control_abi=0x10203041)
@@ -64,7 +64,7 @@ class ContainedUSBProbeTests(unittest.TestCase):
             with self.subTest(program=program),self.assertRaises(ValueError):hps.checked_rom(record)
 
     def profile(self):
-        data=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        data=ROOT/'platform/embedded/fesos/nativefabric/testdata'
         io=json.loads((data/'hps-io.json').read_bytes())
         return dict(sd_pio=False,usb_pio=True,usb_probe=True,usb_input='gamepad',
                     chain_sha256='1'*64,owner_seed=17,entry_image_sha256='2'*64,entry_image_size=128,

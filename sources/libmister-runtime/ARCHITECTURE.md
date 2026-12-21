@@ -327,7 +327,23 @@ trusted-root confinement + `expected_package_id` enforcement when called via the
 daemon `ProductionHardware` overload across
 `/usr/share/mister-runtime/hdmi-pr-shells`,
 `/run/fogcast/fesdata3/hdmi-pr-shells`, and
-`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+`/tmp/fogcast-development/hdmi-pr-shells`).
+
+Bundle admission requires `manifest.json` `format` 2, the bundle schema version.
+The `de25-hdmi-pr-shell-v1` contract name is separate and unchanged. This is a
+breaking change: format 1 manifests are refused unconditionally with
+"bundle manifest format 1 is no longer accepted". Format 2 derives
+`control_build_id` from the static shell identity: it is the first 32 hex digits of SHA-256("fes-de25-hdmi-pr-static-control-v1" || 0x00 || canonical_json(static_shell)), where `static_shell` records the static shell inputs, Quartus tool identities and static build parameters, and leaves out persona-only files, persona tooling, the revision and the persona selection. Format 1 derived `control_build_id` from the full `build_id`, so a
+format 2 bundle is also refused when its `control_build_id` does not match its
+`static_shell`. The reader also checks that `static_shell` is a projection of
+`build-inputs.json`. Existing sealed format 1 bundles, including any format 1
+bundles cited as kit evidence in the support matrix, must be rebuilt with the
+current producer and re-signed before this runtime admits them. There is no
+migration or compatibility path for format 1. FogCast `internal/hdmiprshell` and
+FesOS `prshell` apply the same rule. See
+`sources/misteross/boards/de25nano/hdmi_pr_shell/README.md` for the schema.
+
+`De25HdmiPrShellSession`
 (`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
 descriptors and orchestrates:
 
@@ -351,7 +367,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), built-in M20K ROM personas such as `486sx` and `pc286`, plus media-staged Z80 console personas `sg1000` (`0xc003000c`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.application` `1.0` `caps=0x007e`), and `sms` (`0xc003000e`, `fes.simple-computer` `1.0` `caps=0x001f`) which defer `ExecutionRelease` until cartridge commit via `fes.media.blob`/`fes.media.blob-stream`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
 GP personas receive the button bits. The Dreamcast driver also consumes the
@@ -1240,6 +1256,11 @@ After eject, the runtime reads the incoming record again to pick up a save
 from a same-image replacement. An error in this second read reports a
 `media_data` failure so FogCast can reconcile the now-empty drive.
 
+`fes.media.atapi-cd` 1.0 is pc386's and pcp5's CD-ROM on unit 3. DE25
+admission takes it on `fes.computer` 1.1 only with the HPS window
+(`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
+refuses it optional or at another version.
+
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,
 with 512-byte chunks. A changed limit is rejected before MediaBegin. The same
@@ -1602,7 +1623,11 @@ This does not establish native factory or physical display acceptance.
 ## DE25 Dreamcast disc transport
 
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
-task file. A data transfer advances the reported head only after its last
+task file. The local launch option `--no-disc` leaves media unmounted while
+the WIP driver continues to service that task file. Generation-checked local
+controller snapshots route digital buttons to the Dreamcast Maple driver on
+port zero and respect the existing session-display focus gate. A data transfer advances
+the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
 and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
@@ -1974,3 +1999,89 @@ the overlay updates even while game capture is paused. Core `Stop`, faults,
 explicit `cpu_hdmi_stop`, or worker failures synchronously stop both threads,
 zero scanout slots before closing presenter suppression, and unmap both views
 before releasing kernel grants.
+
+### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
+
+Sealed `.fhshell` bundles may declare an optional per-persona `"capture"` string
+field in `manifest.json` (`personas[]`): `""` (or omitted) keeps the legacy
+fabric-video behavior, `"de25-native"` enables raw-capture CPU-HDMI for any
+supported PR ABI (`fes.computer` `1.0`/`1.1`, `fes.application` `1.0`,
+`fes.simple-computer` `1.0`, or `fes.simple-game` `1.0`), and `"pc386-native"`
+enables pc386 capture (requiring `fes.computer` `1.1` and `fes.pc386.machine`).
+Non-string values, unknown strings, and any non-empty value on `"idle"`
+(`0xc0030001`) fail closed during bundle admission.
+
+When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
+- It automatically opens the 256 MiB HPS DDR window before `PR_RESUME` even when
+  `requires_hps_window` is `false` (and rejects non-`fes.simple-game` capture
+  personas whose GP capability word lacks `fes.memory.hps-ddr`).
+- `DiscoverDe25PrPersonaDescriptor` emits `fes.fabric.de25-hps-window` `1.0`,
+  `fes.memory.hps-ddr` `1.0` (synthesized for `fes.simple-game`, which has no
+  HPS DDR GP capability bit), `fes.fabric.de25-scanout` `1.3`,
+  `fes.video.session-display` `1.0`, and the declared `fes.capture.*` `1.0`
+  interface. `FesGp::Identify()`/`Start()` receive a copy (`gp_desc`) with
+  `fes.video.session-display` stripped when the persona's own GP capability word
+  lacks that bit (because the static shell owns scanout), while the returned
+  active descriptor retains `fes.video.session-display` for capture personas
+  (legacy non-capture personas still have it stripped).
+- `NativeHardware::AttachPersistentShellDriver` reads the live persistent
+  scanout (`MenuDisplayInfo::displayed_slot`, `displayed_sequence`) into
+  `menu_status_`/`menu_slot_` and rolls back on failure. `HasSessionDisplay`
+  permits `fes.simple-game` only on `de25-hdmi-pr-shell-v1`. Because
+  `De25HdmiPrShellSession` owns the scanout allocation until `Shutdown`,
+  `SetSessionDisplay(false, false)`, `DetachPersistentShellDriver`, and
+  `FailMenuPresent` do not revoke or quiesce it.
+- `NativeHardware::capabilities()` merges required PR persona interfaces across
+  all four ABIs (including `fes.simple-computer` and bumping `target->minor`
+  when needed). `Runtime::HdmiPrShell` refreshes `status_.capabilities` before
+  `NegotiateActiveInterfaces`, admits `de25-hdmi-pr-shell-v1` in
+  `IsDe25PC386CaptureTarget` and `IsDe25NativeCaptureTarget`, stops any active
+  `CpuHdmiWorker` on switch/stop/shutdown even when `!prev_persona_running`,
+  auto-starts CPU-HDMI on switch without pre-setting
+  `status_.menu_display.available`, and restores CPU-HDMI after a failed
+  precheck switch (`!mutation_attempted && prev_persona_running`).
+
+*Evidence boundary*: this Linux runtime + FogCast path is currently host
+unit-tested only (`de25_hdmi_pr_shell_test`, `native_hardware_test`,
+`runtime_test`, and FogCast Go tests). Bare-metal FesOS PR-shell CPU-HDMI,
+capture-enabled `.fhshell` persona builds/seals, and live DE25 kit HIL remain
+pending.
+
+### Network frame capture (`Runtime::CaptureFrame` / `capture_frame`)
+
+`Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
+read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
+overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
+`display` (presented `960x720`/`1280x720` scanout slot or idle/active `MENU`
+display slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
+coalesces concurrent waiters (up to 16), serves static screens directly from
+`last_frame` when its trailer sequence still matches, and falls back from
+`auto` to `display` on repeated capture races. Daemon Protocol 2 operation
+`capture_frame` writes the RGB24 pixels into a sealed `memfd`
+(`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`) and returns it via
+`SCM_RIGHTS` with `"frame_capture"` metadata for `mister-agent`'s
+`/v1/display/frame` and `/v1/display/stream` endpoints.
+
+Idle DE25 MENU also exposes its validated, all-black initial scanout at logical
+sequence `0`; the adapter's two physical bootstrap frames are intentionally
+hidden from the logical sequence. Capture verifies scanout health and returns
+the corresponding black RGB24 image before the first presenter frame.
+
+### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
+
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
+48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
+non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
+IPC consumers, and a full ring drops the oldest chunk. Live samples are
+read from the pc386 native-capture `PCM1` ring at HPS window offset
+`0x01005000` when that ring is mapped (mono upmixed to stereo). Each
+PCM1 block is accepted only after publication fences and a matching
+IEEE CRC-32 of the mono payload. Core generation retirement stops and
+unmaps the tap before the HPS window is revoked; the next capture
+request remaps. When no live ring is present, including idle MENU, the
+tap emits timed 20 ms silence so stream clocks keep moving. Daemon Protocol 2 operation
+`capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
+`memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
+(`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
+`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`/v1/audio/stream` endpoint.

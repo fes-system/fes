@@ -1192,16 +1192,19 @@ class FdcReplayTest(unittest.TestCase):
     def test_read_cache_1way_and_2way_lru(self):
         rtl = sim.CORE / 'rtl/pc386_read_cache.sv'
         bench = sim.CORE / 'sim/read_cache_tb.cpp'
-        for index_bits, ways, max_burst, bank in ((4, 1, 2, 0), (4, 2, 2, 0), (4, 2, 255, 0), (4, 2, 2, 1)):
-            with self.subTest(index_bits=index_bits, ways=ways, max_burst=max_burst, bank=bank):
+        for index_bits, ways, max_burst, bank, ram_mib in (
+            (4, 1, 2, 0, 16), (4, 2, 2, 0, 16), (4, 2, 255, 0, 16), (4, 2, 2, 1, 16),
+            (4, 2, 2, 1, 32), (12, 2, 2, 1, 32),
+        ):
+            with self.subTest(index_bits=index_bits, ways=ways, max_burst=max_burst, bank=bank, ram_mib=ram_mib):
                 with tempfile.TemporaryDirectory() as work:
                     subprocess.run([
                         VERILATOR, '--cc', '--exe', '--build', '-O2', '-Wno-fatal',
                         '--top-module', 'pc386_read_cache', '--Mdir', work,
                         f'-GINDEX_BITS={index_bits}', f'-GWAYS={ways}', f'-GMAX_BURST={max_burst}',
-                        f"-GBANK_HIGH_INDEX=1'b{bank}",
+                        f"-GBANK_HIGH_INDEX=1'b{bank}", f'-GRAM_MIB={ram_mib}',
                         '-CFLAGS', f'-DREAD_CACHE_INDEX_BITS={index_bits} -DREAD_CACHE_WAYS={ways} '
-                                   f'-DREAD_CACHE_MAX_BURST={max_burst}',
+                                   f'-DREAD_CACHE_MAX_BURST={max_burst} -DREAD_CACHE_RAM_MIB={ram_mib}',
                         str(rtl), str(bench),
                     ], check=True, capture_output=True, text=True)
                     result = subprocess.run([str(Path(work) / 'Vpc386_read_cache')], capture_output=True,
@@ -1293,6 +1296,39 @@ class SystemTest(unittest.TestCase):
         self.assertEqual({sim.ROOT / path for path in producer.MACHINE_SOURCES}, set(sim.SYSTEM_RTL))
         for path in producer.PINNED_INPUTS:
             self.assertTrue((sim.ROOT / path).is_file(), path)
+
+
+class RunMachineBootDeviceTest(unittest.TestCase):
+    """HDD-only suites boot C: first; floppy and explicit boot-device runs stay unchanged (#749)."""
+
+    def capture_command(self, arguments):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            images = {'bios': output / 'bios.bin', 'vgabios': output / 'vgabios.bin'}
+            completed = mock.Mock(returncode=0, stdout='', stderr='')
+            with mock.patch.object(sim, 'OUTPUT', output), \
+                    mock.patch.object(sim.subprocess, 'run', return_value=completed) as run, \
+                    mock.patch.object(sim, 'parse_boot', return_value={
+                        'end': None, 'mouse': None, 'panic': [], 'opl2': None,
+                        'opl2_mismatch': None, 'vga': {}, 'debug': [],
+                    }), \
+                    mock.patch.object(sim, 'timing_failures', return_value=[]), \
+                    mock.patch.object(sim, 'store_failures', return_value=[]):
+                sim.run_machine(output / 'machine_tb', 'suite', arguments, images)
+        return run.call_args.args[0]
+
+    def test_hdd_only_defaults_to_boot_device_0(self):
+        command = self.capture_command(['--disk', 'dos.img'])
+        self.assertEqual(command[-2:], ['--boot-device', '0'])
+
+    def test_floppy_run_does_not_override_boot_device(self):
+        command = self.capture_command(['--disk', 'dos.img', '--floppy', 'A:a.img'])
+        self.assertNotIn('--boot-device', command)
+
+    def test_explicit_boot_device_is_preserved(self):
+        command = self.capture_command(['--disk', 'dos.img', '--boot-device', '2'])
+        self.assertEqual(command.count('--boot-device'), 1)
+        self.assertEqual(command[command.index('--boot-device') + 1], '2')
 
 
 if __name__ == '__main__':

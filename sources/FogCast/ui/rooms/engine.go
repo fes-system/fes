@@ -30,8 +30,43 @@ var stdlibFS embed.FS
 // Skipped lists the steps not yet done.
 type Setup struct {
 	Step, Steps int
-	Unfinished  bool
-	Skipped     []string
+	// ID is the open step's id; Guided is the path the Start step picked.
+	ID         string
+	Guided     bool
+	Unfinished bool
+	Skipped    []string
+}
+
+// SetupStatus is room.setup_status(): what the network, storage and update
+// steps of first-run setup show. Each state is a short word a room switches
+// on; each text is a line to show as it is.
+type SetupStatus struct {
+	// Network is connected, waiting (link up, no address yet), down (no
+	// link) or none (no wired port); Address is the kit's IPv4 address.
+	Network, Address string
+	// Offline is set once the person chose to carry on without a network.
+	Offline bool
+	// StaticAddress is set when the kit can take a static address
+	// (Settings › Network, which setup_static opens).
+	StaticAddress bool
+	// Storage is checking, growing, grown, restart (grown, used after a
+	// restart), later (waits for the update), full or unknown.
+	Storage, StorageText string
+	// Channel is the update channel: stable, experimental or nightly.
+	Channel string
+	// KitSoftware, OSImage and Cores are checking, current, available,
+	// pending (waits for the kit to go idle, or for newer kit software),
+	// staged (an OS image ready for a restart), busy, failed or none, each
+	// with its line.
+	KitSoftware, KitSoftwareText string
+	OSImage, OSImageText         string
+	Cores, CoresText             string
+	// Next is what the update action does next (kit-software, os-image,
+	// restart, cores, check, or wait while something runs), with its
+	// button label; "" when everything is up to date.
+	Next, NextLabel string
+	// Note is the last update action's outcome.
+	Note string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -152,6 +187,9 @@ type Options struct {
 	// KitName returns the kit's name for room.kit_name(); nil or empty when
 	// the launcher is not a kit's own display.
 	KitName func() string
+	// SetupStatus returns room.setup_status(); nil off first-run setup.
+	// Like KitName it is called from the room without the launcher's lock.
+	SetupStatus func() SetupStatus
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
@@ -163,11 +201,12 @@ type Options struct {
 	StorePath string
 	// Local is the kit-local control socket. Nil on a host launcher: kit
 	// is absent and inventory is unavailable.
-	Local   LocalCores
-	Catalog CatalogService
-	Budget  Budget
-	Now     func() time.Time
-	Stderr  io.Writer
+	LocalShell bool
+	Local      LocalCores
+	Catalog    CatalogService
+	Budget     Budget
+	Now        func() time.Time
+	Stderr     io.Writer
 }
 
 // Instance is one running room. It is not safe for concurrent use: the
@@ -176,13 +215,16 @@ type Options struct {
 type Instance struct {
 	// modal is set by room.modal while the room shows a menu of its own:
 	// the launcher then gives it Back and Details (see Modal).
-	modal  bool
-	pack   Pack
-	opts   Options
-	budget Budget
-	L      *lua.LState
-	ctx    context.Context
-	cancel context.CancelFunc
+	modal bool
+	// textInput is set by room.text_input while the room takes typed text:
+	// the launcher then sends key text to on_text (see TextInput).
+	textInput bool
+	pack      Pack
+	opts      Options
+	budget    Budget
+	L         *lua.LState
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:

@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +55,22 @@ class MenuReadyTests(unittest.TestCase):
             status(live_seq=5, top_seq=5), status(live_seq=4, top_seq=4)])
         self.assertFalse(ready)
         self.assertIn("went from 5 to 4", detail)
+
+    def test_unknown_advances_and_mismatch_is_a_hard_failure(self) -> None:
+        unknown = status(scanout="unknown")
+        advancing = status(scanout="unknown", live_seq=5, top_seq=5)
+        self.assertTrue(self.mod.statuses_settled([unknown, advancing])[0])
+        self.assertFalse(self.mod.statuses_settled([unknown, unknown])[0])
+        mismatch = status(scanout="mismatched")
+        self.assertFalse(self.mod.statuses_settled([status(), mismatch, status()])[0])
+        self.assertFalse(self.mod.judge([status(), mismatch, status()],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
+        faulted = status(faulted=True)
+        abandoned = status(abandoned=True)
+        self.assertFalse(self.mod.judge([status(), status(), faulted],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
+        self.assertFalse(self.mod.judge([status(), status(), abandoned],
+            "FES_MENU_READY seq=1 package=menu", serial_if_not_ready=True)[0])
 
     def test_unhealthy_display_is_not_ready(self) -> None:
         cases = (
@@ -338,6 +356,41 @@ class MenuSmokeSettleTests(unittest.TestCase):
         self.assertIsNone(ready)
         self.assertEqual(state["sleeps"], [])
 
+    def test_runtime_frame_reads_and_recognizes_the_720p_menu_slot(self) -> None:
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _kind, _value, _traceback):
+                return False
+
+            def read(self):
+                return b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", 1280, 720)
+
+        class Opener:
+            def __init__(self):
+                self.url = ""
+                self.timeout = 0
+
+            def open(self, request, timeout):
+                self.url = request.full_url
+                self.timeout = timeout
+                return Response()
+
+        with tempfile.TemporaryDirectory(prefix="fes-menu-runtime-frame-") as temporary:
+            self.menu.API = "http://private-host"
+            self.menu.FRAMES = Path(temporary)
+            self.menu.OPENER = Opener()
+            pixels = bytes(1280 * 720 * 3)
+            with mock.patch.object(self.menu.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    ["ffmpeg"], 0, stdout=pixels, stderr=b"")):
+                frame = self.menu.runtime_frame("10-menu-loaded")
+
+        self.assertEqual(self.menu.OPENER.url,
+                         "http://private-host/api/v1/session/frame?source=display&format=png")
+        self.assertEqual(self.menu.OPENER.timeout, 5)
+        self.assertTrue(self.menu.is_safe_black(frame), frame)
+
 
 class MenuSmokeMarkerTests(unittest.TestCase):
     def test_marker_decides_and_a_missing_command_keeps_the_picture_check(self) -> None:
@@ -352,6 +405,97 @@ class MenuSmokeMarkerTests(unittest.TestCase):
         self.assertFalse(menu.menu_up(dark, None))
         self.assertTrue(menu.menu_up(dark, True))
         self.assertFalse(menu.menu_up(bright, False))
+
+
+class MenuSmokeNetworkVideoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "hil_de25_menu", ROOT / "scripts/powerboat/hil-de25-menu.py")
+        self.menu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.menu)
+
+    def test_network_mode_uses_the_host_frame_endpoint(self) -> None:
+        self.assertEqual(
+            self.menu.selected_video_source("http://127.0.0.1:8787/", "network", "/dev/video0"),
+            "http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png",
+        )
+        for mode in ("none", "no"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    self.menu.selected_video_source("http://127.0.0.1:8787", mode, "/dev/video0"),
+                    "http://127.0.0.1:8787/api/v1/session/frame?source=auto&format=png",
+                )
+        self.assertEqual(
+            self.menu.selected_video_source("http://127.0.0.1:8787", "hdmi", "/dev/video0"),
+            "/dev/video0",
+        )
+
+    def test_network_frame_fetch_accepts_only_png_responses(self) -> None:
+        class Headers:
+            def __init__(self, content_type):
+                self.content_type = content_type
+
+            def get_content_type(self):
+                return self.content_type
+
+        class Response:
+            status = 200
+
+            def __init__(self, content_type, payload):
+                self.headers = Headers(content_type)
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return self.payload
+
+        class Opener:
+            def __init__(self, response):
+                self.response = response
+                self.calls = []
+
+            def open(self, url, timeout):
+                self.calls.append((url, timeout))
+                return self.response
+
+        png = b"\x89PNG\r\n\x1a\nfixture"
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "frame.png"
+            opener = Opener(Response("image/png", png))
+            self.assertTrue(self.menu.fetch_network_frame("http://host/frame", path, 2, opener))
+            self.assertEqual(path.read_bytes(), png)
+            self.assertEqual(opener.calls, [("http://host/frame", 2)])
+            wrong_type = Opener(Response("application/json", png))
+            self.assertFalse(self.menu.fetch_network_frame("http://host/frame", path, 2, wrong_type))
+
+    def test_wait_for_safe_black_uses_scanout_pixels_after_menu_sequence_advances(self) -> None:
+        state = {"now": 0.0, "sleeps": []}
+
+        def clock():
+            return state["now"]
+
+        def sleep(seconds):
+            state["sleeps"].append(seconds)
+            state["now"] += seconds
+
+        frames = iter([
+            {"width": 1280, "height": 720, "bright_fraction": 0.05,
+             "displayed_sequence": 26},
+            {"width": 1280, "height": 720, "bright_fraction": 0.0,
+             "displayed_sequence": 35},
+        ])
+        result = self.menu.wait_for_safe_black(
+            lambda: next(frames), clock, sleep, timeout=1, interval=0.25)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["frame"]["displayed_sequence"], 35)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,11 @@ GAMES lists one entry per game across systems. The info line carries the
 readiness word and one chip per system the game has a release for. X jumps
 the shelf to the next letter.
 
+![Home, GAMES Search: the search field, results and the on-screen keys](home/search-1280x720.png)
+
+Search sits at the top of the GAMES rail. A keyboard types straight in; on a
+pad the on-screen keys type, B deletes and DONE puts the keys away.
+
 ![Game info: Play on lists each release with the cores that run it](home/gameinfo-1280x720.png)
 
 ![Home, SYSTEMS: class rail with counts and the machine wall by maker](home/systems-1280x720.png)
@@ -42,7 +47,7 @@ the shelf to the next letter.
 ![System view menu: About, Firmware and the other setup items under Y](home/system-view-menu-1280x720.png)
 
 The same screens at 1024×600: [GAMES](home/games-1024x600.png),
-[Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
+[Search](home/search-1024x600.png), [Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
 [system view](home/system-view-1024x600.png) and
 [its menu](home/system-view-menu-1024x600.png).
 
@@ -60,32 +65,34 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
 
 | Reference | Test output |
 | --- | --- |
-| `home/games-*.png`, `home/gameinfo-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png` |
+| `home/games-*.png`, `home/gameinfo-*.png`, `home/search-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png`, `home-new-search-*.png` |
 | `home/systems-*.png` | `home-new-systems-*.png` |
 | `home/system-view-*.png`, `home/system-view-menu-*.png` | `home-system-view-*.png`, `home-system-view-menu-*.png` |
 
 ## First-run setup
 
-Source: the four first-run setup rooms (`example.welcome`,
-`example.setup-controllers`, `example.setup-folders`, `example.setup-ready`)
-in the `retro` theme, captured on 12 December 2026 by
-`TestFirstRunNativeRender` at 1280×720 and 1024×600. They share Home's grid,
-header bar, select bar and footer; the header's tabs track the step.
+Source: the first-run setup rooms (`example.setup-controllers`,
+`example.setup-network`, `example.setup-update`, `example.setup-start`,
+`example.setup-folders`, `example.setup-ready`) in the `retro` theme,
+captured on 18 December 2026 by `TestFirstRunNativeRender` at 1280×720 and
+1024×600. They share Home's grid, header bar, select bar and footer; the
+header's five tabs (Controls, Network, Update, Start, Ready) track the step,
+and the guided Games step sits under Start. Network shows only while the kit
+has no address, so the test run skips it.
 
-![Welcome: what FES is, counts per class and every machine on the kit](setup/welcome-1280x720.png)
+![Controls: players, the pad picture lighting held buttons, Swap A / B, Skip setup](setup/controllers-1280x720.png)
 
-Welcome lists what is installed, grouped by maker, with each machine's
-readiness, instead of a fixed set of families.
+![Update: storage, kit software, system image and installed systems, the lane](setup/update-1280x720.png)
 
-![Controller: players, the pad picture lighting held buttons, Swap A / B](setup/controllers-1280x720.png)
+![Start: Get me playing or Set up myself](setup/start-1280x720.png)
 
 ![Games: one folder row per system an installed machine plays](setup/folders-1280x720.png)
 
 ![Ready: games found, machines ready, machines needing firmware](setup/ready-1280x720.png)
 
-The same steps at 1024×600: [Welcome](setup/welcome-1024x600.png),
-[Controller](setup/controllers-1024x600.png), [Games](setup/folders-1024x600.png)
-and [Ready](setup/ready-1024x600.png).
+The same steps at 1024×600: [Controls](setup/controllers-1024x600.png),
+[Update](setup/update-1024x600.png), [Start](setup/start-1024x600.png),
+[Games](setup/folders-1024x600.png) and [Ready](setup/ready-1024x600.png).
 
 ```sh
 cd sources/FogCast
@@ -93,12 +100,13 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
   CGO_ENABLED=0 go test ./ui/tenfoot -run '^TestFirstRunNativeRender$' -count=1
 ```
 
-`home-welcome-*.png`, `home-controllers-found-*.png`, `home-folders-*.png` and
-`home-ready-*.png` in the output are these references.
+`home-controllers-found-*.png`, `home-update-*.png`, `home-start-*.png`,
+`home-folders-*.png` and `home-ready-*.png` in the output are these
+references.
 
 ## Reviewed native baseline
 
-Source: [`9b463dcee641e3622ace0fffe6f516d8e7848632`](https://github.com/DeanoC/fes/commit/9b463dcee641e3622ace0fffe6f516d8e7848632),
+Source: `9b463dcee641e3622ace0fffe6f516d8e7848632` (archive DeanoC/fes commit `9b463dcee641`),
 reviewed and captured on 18 October 2026. Each PNG is **1280×720**. The tests
 render production UI code into a software framebuffer, using committed fixture
 data. Rendering checks relax timing constraints; they do not qualify callback

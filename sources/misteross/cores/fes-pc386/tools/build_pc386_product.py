@@ -75,6 +75,15 @@ for module, filename in ((machine, scripts_dir / 'pc386_quartus.py'),
         raise ValueError('pc386 imported implementation differs from the selected source')
 
 RECIPE = "cores/fes-pc386/tools/build_pc386_product.py"
+SOURCE_REPOSITORY = "https://github.com/fes-system/fes"
+FIRMWARE_SOURCE = "cores/fes-pc386/firmware/fes_at"
+GPL_TEXT = ("GNU GPL version 3", f"{FIRMWARE_SOURCE}/COPYING")
+INLINE_LICENCES = (
+    ("opl2_fpga (LGPL-3.0-or-later)", "cores/fes-pc386/vendor/opl2_fpga/COPYING.LESSER"),
+    ("KF8253 (MIT)", "cores/fes-common/vendor/kf8253/LICENSE"),
+    ("KF8259 (MIT)", "cores/fes-common/vendor/kf8259/LICENSE"),
+)
+LICENCES = (GPL_TEXT, *INLINE_LICENCES)
 LOCK = machine.QUARTUS_LOCK
 TOOLCHAIN_LOCK = machine.LOCK
 _authenticate_tools = machine._authenticate_tools
@@ -89,6 +98,8 @@ PINNED_INPUTS = tuple(sorted(set(machine.PINNED_INPUTS) | {
     "cores/fes-pc386/tools/pc386_seal_evidence.py",
     "scripts/functional_execution.py", "scripts/input_identity.py",
     "scripts/export_core_package.py", "scripts/core_package.py", "scripts/run_logged.sh",
+    *machine.fes_bios_sources(ROOT),
+    *(path for _, path in LICENCES),
 }))
 
 def script_imports(root: Path) -> set[str]:
@@ -215,13 +226,14 @@ def _require_clean_source(root: Path, *, identity_version: int = 2):
 
 
 def create_build_record(root: Path, repository: str, revision: str, identities: dict[str, str],
-                        seed: int = 1, gpu_router: str = "HIP", *, identity_version: int = 2,
+                        seed: int | None = None, gpu_router: str = "HIP", *, identity_version: int = 2,
                         execution=None) -> bytes:
     if identity_version != 2 or execution is None or execution.get("toolchain") != "quartus":
         raise board.BuildError("pc386 requires controlled format-2 Quartus execution")
     root = require_running_root(root)
     top = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True).strip())
     q = selected_recipe(root)["quartus"]
+    seed = q["seeds"][0] if seed is None else seed
     if q["seeds"] != [_check_seed(seed)]:
         raise board.BuildError("selected pc386 seed differs from its recipe")
     backend, _, configuration = gpu_choice(gpu_router)
@@ -237,14 +249,15 @@ def create_build_record(root: Path, repository: str, revision: str, identities: 
         "compiler": quartus_lock(root).compiler, "quartus_version": q["version"], "quartus_threads": q["threads"],
         "quartus_recipe_sha256": hashlib.sha256(json.dumps(recipe_choices, sort_keys=True).encode()).hexdigest(),
         "execution_sha256": execution_digest(execution), "front_end": "yosys", "device_family": q["device_family"],
-        "front_end_program_sha256": hashlib.sha256(machine_program(Path(MACHINE_NETLIST), "$MACHINE_SOURCES").encode()).hexdigest(),
+        "front_end_program_sha256": hashlib.sha256(
+            machine_program(Path(MACHINE_NETLIST), "$MACHINE_SOURCES", fes_bios=True).encode()).hexdigest(),
         "quartus_qsf_sha256": hashlib.sha256(qsf.encode()).hexdigest(),
         "system_clock_hz": SYSTEM_CLOCK_HZ, "pixel_clock_hz": 74_250_000, "audio_clock_hz": 12_288_000,
         "reference_clock_hz": 50_000_000, "audio_sample_hz": 48_000,
         "guest_rates": json.dumps(guest_rates(), sort_keys=True, separators=(",", ":")),
-        # design-v2 binds the firmware by its output: the images and the ROM hex
-        # Yosys reads, as firmware.lock pins them (#1984 F2).
-        "firmware": json.dumps({**firmware_digests(root), "rom_hex": pinned_rom_digest(root)},
+        # DE10 fes.pc386 links the FES AT & Super VGA ROM pair pinned in fes_at/roms.lock.
+        "firmware_profile": "fes-at",
+        "firmware": json.dumps({**fes_firmware_digests(root), "rom_hex": fes_pinned_rom_digest(root)},
                                sort_keys=True, separators=(",", ":")),
         "machine_sources_sha256": hashlib.sha256("\n".join(MACHINE_SOURCES).encode()).hexdigest(),
     }
@@ -273,9 +286,35 @@ def run_quartus(quartus_sh: Path, quartus_root: Path, project: Path, log: Path) 
 
 def manifest(root: Path, record: bytes, evidence: dict, repository: str, revision: str,
              identities: dict[str, str]) -> bytes:
+    build = json.loads(record)
+    if build["revision"] != revision:
+        raise board.BuildError("pc386 source revision differs from the build record")
+    source_url = f"{SOURCE_REPOSITORY}/tree/{revision}"
+    file_url = f"{SOURCE_REPOSITORY}/blob/{revision}/sources/misteross"
+    sections = [
+        "FES pc386 RTL follows the licence notices in its source files.",
+        "FES AT BIOS, Super VGA BIOS and FES Console glyphs are GPL-3.0-only.",
+        f"Corresponding source for this build: {source_url}",
+        f"Download the exact source archive: {SOURCE_REPOSITORY}/archive/{revision}.tar.gz",
+        f"Firmware, font generator, ROM lock and build instructions: {source_url}/sources/misteross/{FIRMWARE_SOURCE}",
+        f"Package build recipe: {file_url}/{RECIPE}",
+    ]
+    texts = {}
+    for label, path in LICENCES:
+        data = (root / path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != build["source_inputs"].get(path):
+            raise board.BuildError(f"pc386 licence text differs from the build record: {path}")
+        texts[path] = data.decode("utf-8")
+        sections.append(f"Full {label} text: {file_url}/{path}")
+    for label, path in INLINE_LICENCES:
+        sections.append(f"{label}\n{texts[path]}")
     core = dict(CORE)
     core["name"] = f"{CORE['name']} (Quartus)"
-    core["description"] = f"Quartus bring-up build. {CORE['description']}"
+    core["description"] = (
+        "Quartus bring-up build. A 386 AT: fes_i386_cpu, the FES AT BIOS and Super VGA BIOS, "
+        "VGA at 720p, OPL2 and Sound Blaster 2.0, a PS/2 keyboard and mouse, and a hard disk "
+        "of up to 128 MiB with its saves. Development only."
+    )
     interfaces = [{"id": name, "major": 1, "minor": 0, "required": True} for name in INTERFACES]
     # This producer enables the native VGA and PCM DDR publications on DE10.
     interfaces.append({"id": "fes.capture.pc386-native", "major": 1, "minor": 0, "required": False})
@@ -287,8 +326,10 @@ def manifest(root: Path, record: bytes, evidence: dict, repository: str, revisio
         "abi": {"id": "fes.computer", "major": 1, "minor": 1},
         "interfaces": interfaces,
         "build": {"id": build_identity(record), "repository": repository, "revision": revision,
-                  "recipe_sha256": json.loads(record)["recipe_sha256"],
+                  "recipe_sha256": build["recipe_sha256"],
                   "toolchain": manifest_toolchain(record)},
+        "source": {"license": "GPL-3.0-only", "repository": SOURCE_REPOSITORY,
+                   "revision": revision, "notice": "\n\n".join(sections)},
     })
 
 
@@ -344,17 +385,18 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             actual_qsf = (project / "top.qsf").read_text(encoding="utf-8").replace(build_id, "0" * 32)
             if hashlib.sha256(actual_qsf.encode()).hexdigest() != json.loads(record)["parameters"]["quartus_qsf_sha256"]:
                 raise board.BuildError("Quartus project differs from the canonical record")
-            # build_pc386_with_lockstep runs the firmware recipe first, as its
-            # own process; the seal checks its output against the pin.
-            rom = check_rom(root)
-            elaborate_machine(root, output, project, tools["yosys"].path)
-            check_rom(root)
+            # build_pc386_with_lockstep builds the FES AT ROMs first, as its own
+            # process; the seal checks their output against fes_at/roms.lock.
+            rom = check_fes_rom(root)
+            elaborate_machine(root, output, project, tools["yosys"].path, fes_bios=True)
+            check_fes_rom(root)
             run_quartus(paths["quartus"], paths["quartus"].parent.parent, project, output / "quartus.log")
             board._write_atomic(output / "quartus-version.log", (quartus_lock(root).version + "\n").encode())
             evidence = validate_build_evidence(output, project)
             evidence.update({"build_id": build_id, "device": board.TARGET, "top": board.TOP, "seed": seed,
                              "gpu_backend": gpu_choice(router)[0],
-                             "firmware": {**firmware_digests(root), "rom_hex": board._sha256(rom)},
+                             "firmware_profile": "fes-at",
+                             "firmware": {**fes_firmware_digests(root), "rom_hex": board._sha256(rom)},
                              "inputs": {p: board._sha256(root / p) for p in sorted(PINNED_INPUTS)},
                              "tools": identities, "toolchain": manifest_toolchain(record),
                              "netlist": {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),

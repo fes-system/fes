@@ -40,6 +40,7 @@ module_param(window_size, ulong, 0444);
 MODULE_PARM_DESC(window_size, "Size in bytes of the reserved HPS DDR window");
 
 #define FES_WINDOW_FS_MAGIC 0x46455357 /* "FESW" */
+#define FES_WINDOW_GRANT_MODE_RW_NC 3u
 
 /* Each grant gets its own inode, so revoking one zaps only its mappings. */
 static struct vfsmount *fes_window_mnt;
@@ -50,11 +51,21 @@ struct fes_grant {
 	struct list_head entry;
 	struct rw_semaphore lock; /* write: revoke; read: mmap, fault, clean */
 	bool revoked;
-	u32 read_mode; /* 0 preserves the writable grant ABI */
+	u32 mode; /* 0 = RW cached, 1 = READ_NC, 2 = READ_CACHED, 3 = RW_NC */
 	phys_addr_t phys;
 	size_t size;
 	void *kva; /* kernel alias with the user mappings' memory type */
 };
+
+static bool fes_grant_is_read(const struct fes_grant *g)
+{
+	return g->mode == FES_WINDOW_READ_NC || g->mode == FES_WINDOW_READ_CACHED;
+}
+
+static bool fes_grant_is_nc(const struct fes_grant *g)
+{
+	return g->mode == FES_WINDOW_READ_NC || g->mode == FES_WINDOW_GRANT_MODE_RW_NC;
+}
 
 /* Write back and invalidate one span through L1, then the PL310. */
 static void fes_grant_writeback(struct fes_grant *g, size_t offset, size_t len)
@@ -86,7 +97,7 @@ static int fes_grant_reserve(struct fes_grant *g)
 
 	mutex_lock(&fes_grants_lock);
 	list_for_each_entry(other, &fes_grants, entry) {
-		if ((g->read_mode || other->read_mode) &&
+		if ((g->mode || other->mode) &&
 		    g->phys <= other->phys + (other->size - 1) &&
 		    other->phys <= g->phys + (g->size - 1)) {
 			ret = -EBUSY;
@@ -109,7 +120,7 @@ static void fes_grant_unreserve(struct fes_grant *g)
 static void fes_grant_finish(struct fes_grant *g)
 {
 	if (g->kva) {
-		if (g->read_mode) {
+		if (fes_grant_is_read(g)) {
 			fes_grant_invalidate(g, 0, g->size);
 		} else {
 			__cpuc_flush_dcache_area(g->kva, g->size);
@@ -147,14 +158,15 @@ static int fes_grant_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	struct fes_grant *g = file->private_data;
 	unsigned long limit = g->size >> PAGE_SHIFT;
+	bool ro = fes_grant_is_read(g);
 	int ret = 0;
 
 	/* do_mmap clears VM_SHARED for MAP_SHARED on an O_RDONLY file, but
 	 * preserves VM_MAYSHARE, unlike a private mapping. */
-	if (!(vma->vm_flags & (g->read_mode ? VM_MAYSHARE : VM_SHARED)) ||
+	if (!(vma->vm_flags & (ro ? VM_MAYSHARE : VM_SHARED)) ||
 	    (vma->vm_flags & VM_EXEC))
 		return -EINVAL;
-	if (g->read_mode && (vma->vm_flags & VM_WRITE))
+	if (ro && (vma->vm_flags & VM_WRITE))
 		return -EACCES;
 	if (vma->vm_pgoff > limit || vma_pages(vma) > limit - vma->vm_pgoff)
 		return -EINVAL;
@@ -167,9 +179,9 @@ static int fes_grant_mmap(struct file *file, struct vm_area_struct *vma)
 	/* Pages are inserted on fault, after the mapping is linked, so revoke sees it. */
 	vma->vm_flags |= VM_PFNMAP | VM_IO | VM_DONTEXPAND | VM_DONTDUMP | VM_DONTCOPY;
 	vma->vm_flags &= ~VM_MAYEXEC;
-	if (g->read_mode)
+	if (ro)
 		vma->vm_flags &= ~VM_MAYWRITE;
-	if (g->read_mode == FES_WINDOW_READ_NC)
+	if (fes_grant_is_nc(g))
 		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 	vma->vm_ops = &fes_grant_vm_ops;
 	vma->vm_private_data = g;
@@ -186,7 +198,7 @@ static long fes_grant_sync(struct fes_grant *g, struct fes_window_clean __user *
 	void (*sync)(struct fes_grant *, size_t, size_t) =
 		invalidate ? fes_grant_invalidate : fes_grant_writeback;
 
-	if (invalidate ? g->read_mode != FES_WINDOW_READ_CACHED : g->read_mode != 0)
+	if (invalidate ? g->mode != FES_WINDOW_READ_CACHED : g->mode != 0)
 		return -EACCES;
 	if (copy_from_user(&c, arg, sizeof(c)))
 		return -EFAULT;
@@ -256,13 +268,16 @@ static const struct file_operations fes_grant_fops = {
 	.llseek = noop_llseek,
 };
 
-static long fes_window_grant(struct fes_window_read_grant __user *arg, bool read_only)
+static long fes_window_grant(struct fes_window_read_grant __user *arg, unsigned int cmd)
 {
-	/* The legacy request uses the same layout and requires mode = 0. */
+	/* The legacy and RW-NC requests use the same layout and require mode/reserved == 0. */
 	struct fes_window_read_grant req;
 	struct fes_grant *g;
 	struct inode *inode;
 	struct file *file;
+	bool read_only = (cmd == FES_WINDOW_GRANT_READ);
+	bool rw_nc = (cmd == FES_WINDOW_GRANT_RW_NC);
+	u32 grant_mode;
 	int fd, ret;
 
 	static_assert(sizeof(req) == sizeof(struct fes_window_grant));
@@ -279,20 +294,22 @@ static long fes_window_grant(struct fes_window_read_grant __user *arg, bool read
 	if (req.offset > window_size || req.length > window_size - req.offset)
 		return -EINVAL;
 
+	grant_mode = rw_nc ? FES_WINDOW_GRANT_MODE_RW_NC : req.mode;
+
 	g = kzalloc(sizeof(*g), GFP_KERNEL);
 	if (!g)
 		return -ENOMEM;
 	init_rwsem(&g->lock);
 	g->phys = window_base + req.offset;
 	g->size = req.length;
-	g->read_mode = req.mode;
+	g->mode = grant_mode;
 	ret = fes_grant_reserve(g);
 	if (ret) {
 		kfree(g);
 		return ret;
 	}
 	/* Normal non-cacheable user pages must have no simultaneous WB alias. */
-	if (req.mode != FES_WINDOW_READ_NC) {
+	if (!fes_grant_is_nc(g)) {
 		g->kva = memremap(g->phys, g->size, MEMREMAP_WB);
 		if (!g->kva) {
 			ret = -ENOMEM;
@@ -352,10 +369,10 @@ static int fes_window_open(struct inode *inode, struct file *file)
 
 static long fes_window_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	if (cmd != FES_WINDOW_GRANT && cmd != FES_WINDOW_GRANT_READ)
+	if (cmd != FES_WINDOW_GRANT && cmd != FES_WINDOW_GRANT_READ &&
+	    cmd != FES_WINDOW_GRANT_RW_NC)
 		return -ENOTTY;
-	return fes_window_grant((struct fes_window_read_grant __user *)arg,
-				cmd == FES_WINDOW_GRANT_READ);
+	return fes_window_grant((struct fes_window_read_grant __user *)arg, cmd);
 }
 
 static const struct file_operations fes_window_fops = {

@@ -434,3 +434,26 @@ each pin:
   `ldd` on them.
 
 Run any of them standalone under `quartus_jobs.py run`.
+
+## DE25 seal scripts and the Pro lease
+
+The DE25 exact-head seal scripts live in this repository (#646):
+
+- [`scripts/powerboat/de25-seal-auto.sh`](../../scripts/powerboat/de25-seal-auto.sh)
+  runs the Quartus Pro 26.3 producers for one PR head and selection
+  (`de25:pr`, `de25:auto`, `de25:full`, `de25:all`, or a core list).
+- [`scripts/powerboat/de25-seal-remote.sh`](../../scripts/powerboat/de25-seal-remote.sh)
+  dispatches that seal to a listed host.
+
+The fit phase takes the host's Quartus Pro lease. `de25-seal-remote.sh`
+runs, from the exact head's `sources/misteross`:
+
+```bash
+python3 scripts/quartus_jobs.py run --edition pro --label de25-seal-<PR>-<sha8> \
+  --cap-minutes <cap> -- bash <seal-dir>/de25-seal-auto.sh <PR> <HEAD> <SELECTION> <KIND>
+```
+
+`FES_QUARTUS_RUN_DIR` points at that build's `quartus-lease` directory.
+Producers inherit the lease (ancestor slot). A head that lacks
+`sources/misteross/scripts/quartus_jobs.py` is refused. The plan for which
+cores a PR rebuilds is [`scripts/de25_seal_plan.py`](../../scripts/de25_seal_plan.py).

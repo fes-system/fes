@@ -91,12 +91,22 @@ type Options struct {
 	// tenfoot.json reduced_motion.
 	ReducedMotion    bool
 	ReducedMotionSet bool
+	// MenuSounds plays short move, confirm, and back blips through HDMI menu
+	// audio (off by default). Empty falls back to tenfoot.json menu_sounds.
+	MenuSounds    bool
+	MenuSoundsSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
-	Surround     bool
-	CpuHdmiMode  string
-	CpuHdmiCRT   string
-	CpuHdmiScale string
+	Surround            bool
+	PcMidiSynth         bool
+	PcMidiSynthExplicit bool
+	DisplayModes      bool
+	DisplayResolution string
+	DisplayRefresh    string
+	CpuHdmiMode       string
+	CpuHdmiCRT        string
+	CpuHdmiScale      string
+	Overrides         SettingsOverrides
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
@@ -256,17 +266,29 @@ func (o Options) normalized() Options {
 	if !o.ReducedMotionSet && prefsErr == nil {
 		o.ReducedMotion = prefs.ReducedMotion
 	}
+	if !o.MenuSoundsSet && prefsErr == nil {
+		o.MenuSounds = prefs.MenuSounds
+	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	o.PcMidiSynthExplicit = prefsErr == nil && prefs.PcMidiSynth != nil
+	o.PcMidiSynth = prefsErr != nil || prefs.PcMidiSynth == nil || *prefs.PcMidiSynth
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
+		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
+		o.DisplayRefresh = normalizeDisplayRefresh(prefs.DisplayRefresh)
 		o.CpuHdmiMode = normalizeCpuHdmiMode(prefs.CpuHdmiMode)
 		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
 		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
+		o.Overrides = prefs.Overrides.Clone()
 	} else {
+		o.DisplayResolution = "auto"
+		o.DisplayRefresh = "auto"
 		o.CpuHdmiMode = "beam"
 		o.CpuHdmiCRT = "none"
 		o.CpuHdmiScale = "bilinear"
 	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
+	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
 		o.KitName = normalizeKitName(prefs.KitName)
 	}
@@ -420,10 +442,21 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetLayout(parseLayout(opts.Layout))
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
+	app.SetMenuSounds(opts.MenuSounds)
 	app.SetSurround(opts.Surround)
+	app.SetPcMidiSynth(opts.PcMidiSynth)
+	app.mu.Lock()
+	app.pcMidiSynthExplicit = opts.PcMidiSynthExplicit
+	app.mu.Unlock()
+	app.SetDisplayModesEnabled(opts.DisplayModes)
+	app.SetDisplayResolution(opts.DisplayResolution)
+	app.SetDisplayRefresh(opts.DisplayRefresh)
 	app.SetCpuHdmiMode(opts.CpuHdmiMode)
 	app.SetCpuHdmiCRT(opts.CpuHdmiCRT)
 	app.SetCpuHdmiScale(opts.CpuHdmiScale)
+	app.mu.Lock()
+	app.settingsOverrides = opts.Overrides.Clone()
+	app.mu.Unlock()
 	app.SetAllCores(opts.AllCores)
 	if prefs := opts.prefsPath(); prefs != "" {
 		app.coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))

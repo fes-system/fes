@@ -32,7 +32,7 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 		body   string
 		status int
 	}{
-		{`{"package_id":"","game_id":"sms-game"}`, http.StatusOK},
+		{`{"package_id":"","game_id":"sms-game"}`, http.StatusBadRequest},
 		{`{"package_id":"` + pkg + `","game_id":"sms-game"}`, http.StatusOK},
 		{`{"package_id":"` + pkg + `","game_id":"../game"}`, http.StatusBadRequest},
 		{`{"package_id":"` + pkg + `","game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
@@ -84,7 +84,7 @@ func TestGeneratedKitEntryHiddenFromListButDetailAndLaunchWork(t *testing.T) {
 	}
 	defer store.Close()
 	pkg := strings.Repeat("a", 64)
-	entry, err := store.CreateKitHostEntry(ctx, "Machine", "fes.pong", pkg, "", "", catalog.KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
+	entry, err := store.CreateKitHostEntry(ctx, "Machine", "fes.pong", pkg, nil, catalog.KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
 	if err != nil {
 		t.Fatal(err)
 	}

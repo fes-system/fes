@@ -224,6 +224,12 @@ const (
 	FesComputerPcFloppyMaxHeads                         uint32 = 0x2
 	FesComputerPcFloppyMaxSectorsPerTrack               uint32 = 0x24
 	FesComputerDiskCommitWriteProtectMask               uint32 = 0x1
+	FesComputerAtapiCdUnit                              uint32 = 0x3
+	FesComputerAtapiCdWindowOffset                      uint32 = 0x2000000
+	FesComputerAtapiCdWindowBytes                       uint32 = 0x500000
+	FesComputerAtapiCdMinBytes                          uint32 = 0x800
+	FesComputerAtapiCdMaxBytes                          uint32 = 0x38400000
+	FesComputerAtapiCdSectorBytes                       uint32 = 0x800
 	FesComputerDataFreeze                               uint32 = 0x0
 	FesComputerDataBegin                                uint32 = 0x1
 	FesComputerDataCommit                               uint32 = 0x2
@@ -379,4 +385,8 @@ const (
 	FesComputerInterfaceKeyboardEventsMajor             uint16 = 1
 	FesComputerInterfaceKeyboardEventsMinor             uint16 = 0
 	FesComputerCapabilityKeyboardEvents                 uint32 = 0x1000000
+	FesComputerInterfaceMediaAtapiCdID                         = "fes.media.atapi-cd"
+	FesComputerInterfaceMediaAtapiCdMajor               uint16 = 1
+	FesComputerInterfaceMediaAtapiCdMinor               uint16 = 0
+	FesComputerCapabilityMediaAtapiCd                   uint32 = 0x2000000
 )

@@ -476,7 +476,7 @@ func TestLibraryROMLaunchSendsSourceInputs(t *testing.T) {
 				t.Fatalf("selected cartridge readiness %+v", selected)
 			}
 			if role == "cartridge" {
-				if _, err = store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", media.MediaID); err != nil {
+				if _, err = store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", media.MediaID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -631,7 +631,7 @@ func TestZX81FirmwareSelectionRebindsAcrossCompatiblePackageSwitch(t *testing.T)
 				mediaID = selected.MediaID
 			} else {
 				firmware = bytes.Repeat([]byte{0x42}, zx81MachineROMBytes)
-				s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", firmware))
+				s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", firmware), "")
 				compositions, err := s.CoreCompositions(ctx, []string{entry.GameID})
 				if err != nil || !compositions[entry.GameID].FirmwareReady {
 					t.Fatalf("initial bundled firmware readiness: %+v %v", compositions[entry.GameID], err)
@@ -717,7 +717,7 @@ func TestZX81DamagedFirmwareSelectionCanBeReplacedAfterPackageSwitch(t *testing.
 	root := t.TempDir()
 	firstArchive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, false, "fes.computer", "fes.media.zx81-tape", strings.Repeat("1", 40), nil, bytes.Repeat([]byte{0x21}, zx81MachineROMBytes))
 	s, _, entry, first := newCoreEntryLaunchFixtureAt(t, root, firstArchive, "Workshop ZX81", zx81PackageSwitchTestTimeout)
-	s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, zx81MachineROMBytes)))
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, zx81MachineROMBytes)), "")
 
 	initial, err := s.CoreCompositions(ctx, []string{entry.GameID})
 	if err != nil || !initial[entry.GameID].FirmwareReady || initial[entry.GameID].ROMMediaID == "" {
@@ -833,7 +833,7 @@ func TestCartridgeROMRejectsMediaStartupContractBeforeLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = s.CreateCoreMediaEntry(ctx, "Invalid creation", installed.PackageID, "cartridge", media.MediaID)
+			_, err = s.CreateCoreCartridgeEntry(ctx, "Invalid creation", installed.PackageID, media.MediaID, false)
 			var creationErr *protocol.APIError
 			if !errors.As(err, &creationErr) || creationErr.Code != protocol.CodeUnsupportedOperation || creationErr.Phase != "compatibility" {
 				t.Fatalf("incompatible cartridge creation: %v", err)

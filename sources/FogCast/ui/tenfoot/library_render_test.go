@@ -216,61 +216,6 @@ func TestRoomDetailsKeepsLongSummaryAndCuratorNoteInsidePane(t *testing.T) {
 	}
 }
 
-func TestLibraryBackReturnsToTheSameHomeAndSelection(t *testing.T) {
-	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720)
-	openKitHomeSystems(t, app)
-	// The SYSTEMS wall opens on its first tile, in the top row.
-	selected := waitFor(t, app, "SYSTEMS wall", kitHomeSystemsSettled).Room.Destination.Label
-	app.mu.Lock()
-	home := app.room
-	app.mu.Unlock()
-	upToHeader(t, app, CmdUp)
-	app.HandleCommand(CmdLeft, time.Now())
-	app.HandleCommand(CmdLeft, time.Now())
-	waitFor(t, app, "library route", func(s Snapshot) bool { return s.Room.Destination.Label == "Library" })
-	app.HandleCommand(CmdSelect, time.Now())
-	snap := app.Snapshot()
-	if snap.Room.Open || snap.LibraryBackTo != "Home" || !strings.Contains(snap.HeaderHint(), "back to Home") {
-		t.Fatalf("library from Home: room=%v backTo=%q hint=%q", snap.Room.Open, snap.LibraryBackTo, snap.HeaderHint())
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	snap = waitFor(t, app, "home again", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
-	app.mu.Lock()
-	same := app.room == home
-	app.mu.Unlock()
-	if !same || snap.LibraryBackTo != "" {
-		t.Fatalf("Back did not resume the same Home instance (same=%v backTo=%q)", same, snap.LibraryBackTo)
-	}
-	app.HandleCommand(CmdDown, time.Now())
-	if got := waitFor(t, app, "tiles", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily }); got.Room.Destination.Label != selected {
-		t.Fatalf("Home lost its selection: %+v", got.Room.Destination)
-	}
-}
-
-func TestLibraryHomeKeyReclaimsTheSuspendedHome(t *testing.T) {
-	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720)
-	waitFor(t, app, "Home", homeFamilySettled)
-	app.mu.Lock()
-	home := app.room
-	app.mu.Unlock()
-	upToHeader(t, app, CmdUp)
-	app.HandleCommand(CmdLeft, time.Now())
-	app.HandleCommand(CmdLeft, time.Now())
-	waitFor(t, app, "library route", func(s Snapshot) bool { return s.Room.Destination.Label == "Library" })
-	app.HandleCommand(CmdSelect, time.Now())
-	if app.Snapshot().Room.Open {
-		t.Fatal("Library did not open")
-	}
-	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
-	app.mu.Lock()
-	same, origin := app.room == home, app.libraryReturn
-	app.mu.Unlock()
-	if !same || origin != nil {
-		t.Fatalf("Home key loaded a new Home (same=%v) or kept an origin (%v)", same, origin != nil)
-	}
-}
-
 func TestLibraryBlockedConfirmOpensDetailsWithTheReason(t *testing.T) {
 	app := libraryRenderApp(t, 1280, 720, false)
 	for i := 0; i < 3; i++ {
@@ -414,7 +359,7 @@ func TestBlockedLibraryConfirmDoesNotFailTheResumedHome(t *testing.T) {
 func TestLibraryHomeKeyClosesLibraryOverlaysAndResumesHome(t *testing.T) {
 	app := libraryHomeApp(t)
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	app.HandleCommand(CmdDetails, time.Now())
 	if !app.Snapshot().Detail.Open {
 		t.Fatal("Library Details did not open")
@@ -692,7 +637,7 @@ func TestLibraryBackHintFitsAt1024(t *testing.T) {
 func TestLibraryHeaderListAndDetailsShareOneClassifier(t *testing.T) {
 	app := libraryHomeApp(t, true)
 	app.HandleCommand(CmdSelect, time.Now())
-	snap := waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	snap := waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	focus := snap.Games[snap.Grid.Focus]
 	app.mu.Lock()
 	app.kitLeaseHave = true
@@ -723,7 +668,7 @@ func TestReadyDetailsSaysWhereAPairedLaunchPlays(t *testing.T) {
 func TestOneBackFromTheLibraryNeverOpensTheHomePicker(t *testing.T) {
 	app := libraryHomeApp(t, true)
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && len(s.Games) > 0 })
+	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Room.Open && !s.Loading && len(s.Games) > 0 })
 	app.mu.Lock()
 	app.kitLeaseHave = true
 	app.kitLease = KitLeaseStatus{Unavailable: true}

@@ -34,7 +34,9 @@ LOG = ("execing config.cfg\nexecing mode0.cfg\nbenchready \n3 demo(s) in loop\n\
 CLOCK_A, CLOCK_B = b"Current time is  9:56:21.40 am\r\n", b"Current time is 10:01:58.40 am\r\n"
 CAPTURE_INTERFACE = '[[interfaces]]\nid = "fes.capture.pc386-native"\nmajor = 1\nminor = 0\nrequired = false\n'
 MANIFEST = ('format = 2\n[core]\nid = "{core}"\nname = "FES pcp5"\ndescription = "DE25 Pentium-class PC"\n'
-            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n')
+            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n'
+            '[[interfaces]]\nid = "fes.media.pc-floppy"\nmajor = 1\nminor = 0\nrequired = true\n'
+            '[[interfaces]]\nid = "fes.media.atapi-cd"\nmajor = 1\nminor = 0\nrequired = true\n')
 
 
 def quiet():
@@ -112,6 +114,27 @@ class Ledger(Fixture):
             self.assertEqual(self.execute(session), 3)
         self.assertEqual(self.status.read_bytes(), before)
         self.assertNotIn("start_host", session.calls)
+
+    def test_under_the_pool_its_claim_counts_as_free_and_its_locks_are_left_alone(self):
+        self.status.write_text(self.status.read_text() + "## " + run.pool_claim() + "; needs_video=False\n")
+        with run.LOCKS[0].open("a") as first, run.LOCKS[1].open("a") as second:
+            fcntl.flock(first, fcntl.LOCK_EX)
+            fcntl.flock(second, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+                session = self.session()
+                self.assertEqual(self.execute(session), 0)
+        self.assertIn(run.FREE, self.headings()[-1])
+
+    def test_under_the_pool_another_kit_or_owner_is_refused(self):
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": "TRWU0000"}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.status.write_text("## KIT D25 IN USE (de25-j8g) \u2014 owner someone\n")
+        before = self.status.read_bytes()
+        with mock.patch.dict(os.environ, {run.POOL_HELD: "1", "DE25_SERIAL": run.SERIAL}):
+            session = self.session()
+            self.assertEqual(self.execute(session), 3)
+        self.assertEqual(self.status.read_bytes(), before)
 
     def test_a_clean_session_claims_then_frees(self):
         run.OWNER = run.DEFAULT_OWNER
@@ -261,7 +284,7 @@ class Guard(Fixture):
     def test_forbidden_commands_are_refused_on_every_kit_facing_path(self):
         session = run.Session(self.args())
         commands = ("reboot", "echo b > /proc/sysrq-trigger", "fes-software --action install --bundle b.tar",
-                    "fes-software --action activate --candidate x", "fes-update stage image", "fes-os-select tamago",
+                    "fes-software --action activate --candidate x", "fes-update stage image", "fes-os-select fesos",
                     "dd if=/dev/zero of=/dev/mmcblk0", "quartus_pgm -c 1 -m jtag -o p;x.jic", "flashcp x /dev/mtd0",
                     "curl -X POST http://127.0.0.1:8182/v1/update/stage", "curl -X POST http://127.0.0.1:8182/v1/boot/os",
                     "POST http://127.0.0.1:19847/api/v1/kit/software/activate", "rm -rf /media/fat/fogcast",
@@ -413,6 +436,12 @@ class Preflight(Fixture):
         self.assertEqual(sum("'soundinfo'" in line for line in text), 1)
         self.assertEqual(sum("session/launch" in line for line in text), 2)
         self.assertEqual(sum(line.startswith("DELETE ") for line in text), 1)
+        blaster = [index for index, line in enumerate(text)
+                   if repr(run.benchmark.SB16_BLASTER_COMMAND) in line]
+        clock_a = [index for index, line in enumerate(text) if repr("time /t > clocka.log") in line]
+        self.assertEqual(len(blaster), 2)
+        self.assertEqual(len(clock_a), 2)
+        self.assertTrue(all(config < clock for config, clock in zip(blaster, clock_a)))
         tail = text[next(index for index, line in enumerate(text) if line.startswith("DELETE ")):]
         self.assertTrue(any("restore-verification.json" in line for line in tail))
         # Escape clears FreeCOM's line; inside Quake it would close the console.
@@ -809,11 +838,11 @@ class Keyboard(Fixture):
         self.assertGreaterEqual(taps[0][0] - 1000.0, 60)
         enter = run.conformance.key_tap("enter")[0]
         enters = [at for at, code in taps if code == enter]
-        self.assertEqual(len(enters), 8)                 # four DOS lines, the timedemo, the mode query, quit, clock b
-        demo = enters[4]
+        self.assertEqual(len(enters), 9)                 # five DOS lines, the timedemo, the mode query, quit, clock b
+        demo = enters[5]
         after = min(at for at, _ in taps if at > demo)
         self.assertGreaterEqual(after - demo, 300)
-        self.assertGreaterEqual(demo - enters[3], 120)
+        self.assertGreaterEqual(demo - enters[4], 120)
         record = session.arms["sound_off"]
         self.assertGreater(record["host_bracket_seconds"], 300 + 120)
         self.assertEqual(calls[-2][1], "/api/v1/session/stop")

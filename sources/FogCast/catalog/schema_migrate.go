@@ -41,7 +41,7 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 	if err := connection.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
 		return fmt.Errorf("read catalog schema version: %w", err)
 	}
-	if current < 27 {
+	if current < 32 {
 		if _, err := connection.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
 			return fmt.Errorf("prepare catalog migration: %w", err)
 		}
@@ -265,6 +265,24 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 	if version == 29 {
 		if err := migrateGameKeys(ctx, connection); err != nil {
 			return fmt.Errorf("apply catalog schema version 30: %w", err)
+		}
+		version = 30
+	}
+	if version == 30 {
+		if _, err := connection.ExecContext(ctx, schemaV31); err != nil {
+			return fmt.Errorf("apply catalog schema version 31: %w", err)
+		}
+		if err := foreignKeyCheck(ctx, connection); err != nil {
+			return fmt.Errorf("apply catalog schema version 31: %w", err)
+		}
+		version = 31
+	}
+	if version == 31 {
+		if _, err := connection.ExecContext(ctx, schemaV32); err != nil {
+			return fmt.Errorf("apply catalog schema version 32: %w", err)
+		}
+		if err := foreignKeyCheck(ctx, connection); err != nil {
+			return fmt.Errorf("apply catalog schema version 32: %w", err)
 		}
 	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {

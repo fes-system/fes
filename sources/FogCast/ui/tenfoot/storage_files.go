@@ -56,23 +56,25 @@ func (a *App) driveManagerLocked() *storage.Manager {
 }
 
 func (a *App) forgetLocalDrivesLocked() error {
-	path := a.prefsPath
-	if path == "" {
-		path = defaultPrefsPath()
-	}
-	drivesPath := ""
-	if path != "" {
-		drivesPath = filepath.Join(filepath.Dir(path), "drives.json")
-	}
 	manager := a.driveManager
 	if manager != nil {
 		if err := manager.ForgetAll(); err != nil {
 			return err
 		}
 	}
-	if drivesPath != "" && (manager == nil || manager.ConfigPath != drivesPath) {
-		if err := storage.NewMemorySMBCredentials(drivesPath).ForgetAll(); err != nil {
-			return err
+	if a.preferenceStore == nil {
+		path := a.prefsPath
+		if path == "" {
+			path = defaultPrefsPath()
+		}
+		drivesPath := ""
+		if path != "" {
+			drivesPath = filepath.Join(filepath.Dir(path), "drives.json")
+		}
+		if drivesPath != "" && (manager == nil || manager.ConfigPath != drivesPath) {
+			if err := storage.NewMemorySMBCredentials(drivesPath).ForgetAll(); err != nil {
+				return err
+			}
 		}
 	}
 	a.localDrives = nil
@@ -217,10 +219,10 @@ func listDriveDir(ctx context.Context, manager *storage.Manager, client *Client,
 	return rows, nil
 }
 
-func tapePickerDriveRows(p *hostclient.SessionCorePackage, rows []FirmwarePickerRow) []TapePickerRow {
+func tapePickerDriveRows(p *hostclient.SessionCorePackage, unit uint8, rows []FirmwarePickerRow) []TapePickerRow {
 	tapes := make([]TapePickerRow, 0, len(rows))
 	for _, row := range rows {
-		if row.Kind == tapePickerKindFile && !admitSessionMedia(p, row.Name, row.Size) {
+		if row.Kind == tapePickerKindFile && !admitSessionUnitMedia(p, unit, row.Name, row.Size) {
 			continue
 		}
 		tapes = append(tapes, TapePickerRow{Name: row.Name, Path: row.Path, Kind: row.Kind, Size: row.Size, Selectable: row.Kind == tapePickerKindFile})
@@ -284,9 +286,10 @@ func (a *App) loadDrivePickerDirLocked(path, destination string) {
 				a.tapePickerStatus = err.Error()
 				return
 			}
-			a.tapePickerRows = tapePickerDriveRows(a.tapePickerSession.CorePackage, rows)
+			a.tapePickerRows = tapePickerDriveRows(a.tapePickerSession.CorePackage, a.tapePickerUnit, rows)
 			a.tapePickerPath = path
 			a.tapePickerAtRoots = false
+			a.tapePickerAtSlots = false
 			a.tapePickerIndex = 0
 			a.tapePickerStatus = ""
 		case "core":
@@ -368,6 +371,28 @@ func openHardDiskPickerFile(ctx context.Context, manager *storage.Manager, clien
 	if err == nil && !protocol.AdmitHardDiskImportSize(size) {
 		file.Close()
 		return nil, 0, "", fmt.Errorf("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+	}
+	return file, size, name, err
+}
+
+// CD-ROM images use their dedicated storage allowance; ordinary and BIOS files
+// retain openPickerFile's existing limits.
+func openCdPickerFile(ctx context.Context, manager *storage.Manager, client *Client, path string) (io.ReadCloser, int64, string, error) {
+	if host, id, rel, ok := splitDrivePath(path); ok {
+		if host {
+			if client == nil {
+				return nil, 0, "", fmt.Errorf("FogCast host is unavailable")
+			}
+			file, size, err := client.OpenStorageCd(ctx, id, rel)
+			return file, size, filepath.Base(rel), err
+		}
+		file, size, err := manager.OpenCd(ctx, id, rel)
+		return file, size, filepath.Base(rel), err
+	}
+	file, size, name, err := openPickerFile(ctx, manager, client, path, protocol.AtapiCdMaxBytes)
+	if err == nil && !protocol.AdmitAtapiCdSize(size) {
+		file.Close()
+		return nil, 0, "", fmt.Errorf("CD image must be %d bytes to %d MiB", protocol.AtapiCdMinBytes, protocol.AtapiCdMaxBytes>>20)
 	}
 	return file, size, name, err
 }

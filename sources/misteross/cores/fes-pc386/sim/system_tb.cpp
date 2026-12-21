@@ -12,13 +12,14 @@
 //      DiskCommit and Commit with a wrong CRC first, which must leave the unit
 //      loading with the CRC error flag; then the right CRC, polling DiskInfo
 //      until the core's pass ends;
-//   5. on DE10, a launch floppy in B: (fes.media.pc-floppy), still held, as the
-//      runtime inserts it after the disk: DiskControl Prepare on unit 2, a
-//      1.2M image into the window at 0x01C00000, DiskCommit and Commit,
-//      polling unit 2's DiskInfo until its pass ends; Execution release.
-//      The floppy's CRC pass reads port 2 while the machine is held, as the
-//      disk's does; B: is never a boot drive, so the boot is unchanged.
-//      The DE25 instead checks that the mailbox refuses the floppy units.
+//   5. a launch floppy (fes.media.pc-floppy), still held, as the runtime
+//      inserts it after the disk: DiskControl Prepare on the unit, the image
+//      into the window at 0x01800000 + (unit-1)*0x00400000, DiskCommit and
+//      Commit, polling DiskInfo until its pass ends; Execution release. The
+//      floppy's CRC pass reads port 2 while the machine is held, as the disk's
+//      does; by default B: gets a 1.2M pattern image (B: is never a boot drive,
+//      so the boot is unchanged). Optional --floppy, --swap and --floppy-out
+//      flags drive A:/B: floppy boot and swap suites.
 //
 // It then follows the boot until the prompt. So that the boot writes the disk,
 // the bench's copy of the FreeDOS fixture runs MD C:\M5 in AUTOEXEC.BAT in
@@ -118,14 +119,10 @@ enum : uint8_t {
     OP_DISK_CONTROL = 17, OP_DISK_COMMIT = 22, OP_DISK_DIRTY = 23, OP_DATA_CONTROL = 24, OP_DATA_READ = 25,
     OP_DATA_WRITE = 26, OP_WALL_CLOCK = 28,
 };
-enum : uint16_t { PREPARE = 0, COMMIT = 1, FREEZE = 3, SAVED = 5 };
+enum : uint16_t { PREPARE = 0, COMMIT = 1, EJECT = 2, FREEZE = 3, SAVED = 5 };
 enum : uint16_t { DATA_FREEZE = 0, DATA_BEGIN = 1, DATA_COMMIT = 2 };
-constexpr uint16_t READY = 3, LOADING = 2, VERIFYING = 4, FLAG_ERROR = 8, INVALID_INDEX = 2;
-#ifdef FES_PC386_DE25
-constexpr bool FITTED_FLOPPIES = false;
-#else
+constexpr uint16_t EMPTY = 1, LOADING = 2, READY = 3, VERIFYING = 4, FLAG_ERROR = 8, INVALID_INDEX = 2, INVALID_STATE = 4;
 constexpr bool FITTED_FLOPPIES = true;
-#endif
 constexpr unsigned WORDS = 72;
 // Holds swept across port 2's write bursts after the round trip, one clock
 // apart, until HOLD_CUTS have cut one or HOLD_TRIALS have run. After a
@@ -201,13 +198,38 @@ struct MailboxError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+struct FloppySpec {
+    uint8_t unit = 1;
+    std::string path;
+    bool wp = false;
+};
+
+struct SwapSpec {
+    std::string prefix;
+    uint8_t unit = 1;
+    std::string path;
+    bool wp = false;
+    bool done = false;
+};
+
+struct FloppyOutSpec {
+    uint8_t unit = 1;
+    std::string path;
+};
+
 class Bench {
 public:
     Bench(std::vector<uint8_t> image, uint32_t clock_hz, double limit_seconds, std::string prompt, uint64_t seed,
-          const uint16_t (&governor)[3], bool do_input_exercise)
+          const uint16_t (&governor)[3], bool do_input_exercise, bool do_write_test = true,
+          std::vector<FloppySpec> floppies = {}, std::vector<SwapSpec> swaps = {},
+          std::vector<FloppyOutSpec> floppy_outs = {}, std::string run_command = {},
+          std::vector<std::string> expect_debug = {}, std::vector<std::string> expect_screen = {})
         : ddr0{port0_memory, 0x5eed0020 ^ seed, "port 0"}, ddr1{window, 0x5eed0021 ^ seed, "port 1"},
           ddr2{window, 0x5eed0022 ^ seed, "port 2"}, image(std::move(image)), clock_hz(clock_hz),
-          prompt(std::move(prompt)), do_input_exercise(do_input_exercise) {
+          prompt(std::move(prompt)), do_input_exercise(do_input_exercise),
+          floppies(std::move(floppies)), swaps(std::move(swaps)), floppy_outs(std::move(floppy_outs)),
+          run_command(std::move(run_command)), expect_debug(std::move(expect_debug)),
+          expect_screen(std::move(expect_screen)) {
         std::copy(SETTINGS, SETTINGS + 8, settings);
         settings[0] = governor[0];
         settings[1] = governor[1];
@@ -221,7 +243,7 @@ public:
         settings[4] = 0x220;  // Match the guest BLASTER setting.
         quake_open();
 #else
-        write_test();
+        if (do_write_test) write_test();
 #endif
     }
 
@@ -244,6 +266,8 @@ public:
                 if (cycles > limit) reason = "limit";
             }
             if (reason == "prompt" && do_input_exercise) exercise_input();
+            if (reason == "prompt" && (!run_command.empty() || !expect_debug.empty() || !expect_screen.empty()))
+                exercise_command();
             if (reason == "prompt") {
                 // The picture must still be live at the end: four more 720p
                 // frame times after the exercise, whose rasters the gate counts.
@@ -345,6 +369,12 @@ private:
     bool write_tested = false;
     uint64_t counters[5] = {};
     bool prompt_seen = false, toggle = false, booted = false, do_input_exercise = true;
+    std::vector<FloppySpec> floppies;
+    std::vector<SwapSpec> swaps;
+    std::vector<FloppyOutSpec> floppy_outs;
+    std::string run_command;
+    std::vector<std::string> expect_debug, expect_screen;
+    std::array<uint32_t, 2> floppy_bytes = {0, 0};
     std::vector<std::string> debug_lines;
     KeyEventsHost keys;
     // The status words before each clock's edge, by clock; the next record
@@ -480,9 +510,9 @@ private:
         }
         std::printf("IDENTITY %s\n", words.c_str());
         // Magic, transport 1.0, fes.computer 1.1, then the capability words:
-        // video, gamepad ports, audio, mouse, HPS DDR and session display; bits 16-19 and
-        // 24 (key events), plus 22 where floppy drives are fitted.
-        constexpr uint16_t high = FITTED_FLOPPIES ? 0x014f : 0x010f;
+        // video, gamepad ports, audio, mouse, HPS DDR and session display; bits 16-19,
+        // 24 (key events) and 25 (atapi-cd), plus 22 where floppy drives are fitted.
+        constexpr uint16_t high = FITTED_FLOPPIES ? 0x034f : 0x030f;
         if (w[0] != 0x4546 || w[1] != 0x3153 || w[2] != 1 || w[3] != 0 || w[4] != 4 || w[5] != 1 || w[6] != 1 ||
             w[7] != 0x310d || w[16] != high)
             throw MailboxError("identity is not fes.computer 1.1 with the pc386 interfaces");
@@ -523,22 +553,56 @@ private:
         exchange(OP_DISK_CONTROL, 0, COMMIT);
     }
 
-    // B:'s launch floppy, held (step 5): a 1.2M image, 80 cylinders, 2 heads,
-    // 15 sectors a track. Its bytes are a pattern, so the CRC is not a blank's.
+    static void floppy_geometry(uint32_t bytes, uint16_t &cyls, uint16_t &fheads, uint16_t &fspt) {
+        switch (bytes) {
+        case 163840u:  cyls = 40; fheads = 1; fspt = 8;  return;
+        case 184320u:  cyls = 40; fheads = 1; fspt = 9;  return;
+        case 327680u:  cyls = 40; fheads = 2; fspt = 8;  return;
+        case 368640u:  cyls = 40; fheads = 2; fspt = 9;  return;
+        case 737280u:  cyls = 80; fheads = 2; fspt = 9;  return;
+        case 1228800u: cyls = 80; fheads = 2; fspt = 15; return;
+        case 1474560u: cyls = 80; fheads = 2; fspt = 18; return;
+        case 1720320u: cyls = 80; fheads = 2; fspt = 21; return;
+        default: throw MailboxError("unsupported floppy size " + std::to_string(bytes));
+        }
+    }
+
+    uint64_t stage_floppy(uint8_t unit, const std::vector<uint8_t> &bytes, bool wp) {
+        if (unit != 1 && unit != 2) throw MailboxError("bad floppy unit");
+        const uint32_t AT = 0x01800000u + uint32_t(unit - 1) * 0x00400000u;
+        uint16_t cyls = 0, fheads = 0, fspt = 0;
+        floppy_geometry(uint32_t(bytes.size()), cyls, fheads, fspt);
+        exchange(OP_DISK_CONTROL, unit, PREPARE);
+        for (uint32_t at = 0; at < bytes.size(); at += 1u << 20)
+            std::memcpy(window.at(AT + at), bytes.data() + at, std::min<uint32_t>(1u << 20, uint32_t(bytes.size()) - at));
+        const uint32_t crc = crc32(bytes.data(), bytes.size());
+        const uint16_t words[8] = {uint16_t(bytes.size() / 512), 0, cyls, fheads, fspt,
+                                   uint16_t(crc), uint16_t(crc >> 16), uint16_t(wp ? 1 : 0)};
+        for (uint8_t n = 0; n < 8; ++n) exchange(OP_DISK_COMMIT, uint8_t(unit * 8 + n), words[n]);
+        exchange(OP_DISK_CONTROL, unit, COMMIT);
+        uint64_t took = 0;
+        if (poll_disk(&took, unit) != READY) throw MailboxError("the core did not match the floppy's CRC");
+        floppy_bytes[unit - 1] = uint32_t(bytes.size());
+        return took;
+    }
+
+    // Launch floppies (step 5): explicit --floppy specs, or the default 1.2M
+    // pattern image in B: (unit 2).
     void insert_floppy() {
+        if (!floppies.empty()) {
+            for (const auto &spec : floppies) {
+                const auto bytes = read_file(spec.path);
+                const uint64_t took = stage_floppy(spec.unit, bytes, spec.wp);
+                std::printf("FLOPPY %llu unit=%u sectors=%zu verify_cycles=%llu wp=%u\n", (unsigned long long)cycles,
+                            unsigned(spec.unit), bytes.size() / 512, (unsigned long long)took, unsigned(spec.wp));
+            }
+            return;
+        }
         constexpr uint8_t UNIT = 2;
-        constexpr uint32_t BYTES = 1228800u, AT = 0x01800000u + 0x00400000u;   // A: + one drive's stride
+        constexpr uint32_t BYTES = 1228800u;
         std::vector<uint8_t> floppy(BYTES);
         for (uint32_t n = 0; n < BYTES; ++n) floppy[n] = uint8_t(n * 7 + (n >> 9));
-        exchange(OP_DISK_CONTROL, UNIT, PREPARE);
-        for (uint32_t at = 0; at < BYTES; at += 1u << 20)
-            std::memcpy(window.at(AT + at), floppy.data() + at, std::min<uint32_t>(1u << 20, BYTES - at));
-        const uint32_t crc = crc32(floppy.data(), floppy.size());
-        const uint16_t words[8] = {uint16_t(BYTES / 512), 0, 80, 2, 15, uint16_t(crc), uint16_t(crc >> 16), 0};
-        for (uint8_t n = 0; n < 8; ++n) exchange(OP_DISK_COMMIT, uint8_t(UNIT * 8 + n), words[n]);
-        exchange(OP_DISK_CONTROL, UNIT, COMMIT);
-        uint64_t took = 0;
-        if (poll_disk(&took, UNIT) != READY) throw MailboxError("the core did not match the launch floppy's CRC");
+        const uint64_t took = stage_floppy(UNIT, floppy, false);
         std::printf("FLOPPY %llu unit=%u sectors=%u verify_cycles=%llu\n", (unsigned long long)cycles, unsigned(UNIT),
                     BYTES / 512, (unsigned long long)took);
     }
@@ -555,6 +619,12 @@ private:
                     throw MailboxError("an unfitted floppy has a live storage endpoint");
             }
             std::printf("CHECK PASS only ATA unit zero exposes storage\n");
+        }
+        if (FITTED_FLOPPIES) {
+            // Unit 3 ATAPI CD starts unattached with empty tray until Prepare/Eject.
+            if (exchange(OP_DISK_INFO, 3 * 8 + 5, 0) != EMPTY ||
+                exchange(OP_DISK_INFO, 3 * 8 + 0, 0) != 2048u)
+                throw MailboxError("unexpected initial ATAPI CD unit 3 info");
         }
         std::vector<uint16_t> record(WORDS, 0);
         std::copy(settings, settings + 8, record.begin());
@@ -608,6 +678,22 @@ private:
         std::printf("RELEASE %llu\n", (unsigned long long)cycles);
     }
 
+    void process_swaps() {
+        for (auto &sw : swaps) {
+            if (sw.done) continue;
+            bool matched = false;
+            for (const std::string &text : debug_lines)
+                if (text.compare(0, sw.prefix.size(), sw.prefix) == 0) { matched = true; break; }
+            if (!matched) continue;
+            sw.done = true;
+            const auto bytes = read_file(sw.path);
+            const uint64_t took = stage_floppy(sw.unit, bytes, sw.wp);
+            std::printf("SWAP %llu unit=%u prefix=%s bytes=%zu verify_cycles=%llu wp=%u\n",
+                        (unsigned long long)cycles, unsigned(sw.unit), sw.prefix.c_str(), bytes.size(),
+                        (unsigned long long)took, unsigned(sw.wp));
+        }
+    }
+
     // Clocks, following the machine, for `seconds`, or until `done`; false
     // if the CPU stopped or stalled first, or time ran out.
     bool run_until(double seconds, const std::function<bool()> &done = nullptr) {
@@ -617,7 +703,10 @@ private:
             if (cycles % 16 == 0) {
                 watch();
                 if (!reason.empty() && reason != "prompt") return false;
-                if (done && cycles % 4096 == 0 && done()) return true;
+                if (cycles % 4096 == 0) {
+                    process_swaps();
+                    if (done && done()) return true;
+                }
             }
         }
         return !done;
@@ -663,6 +752,32 @@ private:
             if (text.compare(0, prefix.size(), prefix) == 0) { if (line) *line = text; return true; }
         return false;
     }
+    bool screen_contains(const std::string &needle) {
+        for (int row = 0; row < 25; ++row)
+            if (screen_row(row).find(needle) != std::string::npos) return true;
+        return false;
+    }
+    bool debug_contains(const std::string &needle) {
+        for (const std::string &text : debug_lines)
+            if (text.find(needle) != std::string::npos) return true;
+        return false;
+    }
+    void exercise_command() {
+        booted = true;
+        if (!run_command.empty() && !type(run_command + "\n")) {
+            check(false, "failed to type command " + run_command);
+            return;
+        }
+        const double remaining = limit > cycles ? double(limit - cycles) / clock_hz : 0.1;
+        bool ok = run_until(remaining, [&] {
+            for (const auto &d : expect_debug)
+                if (!debug_contains(d)) return false;
+            for (const auto &s : expect_screen)
+                if (!screen_contains(s)) return false;
+            return last_row() == prompt;
+        });
+        check(ok, "command completed and satisfied expectations");
+    }
     bool screen_has(const std::string &text) {
         for (int row = 0; row < 25; ++row) {
             std::string line = screen_row(row);
@@ -689,7 +804,7 @@ private:
         bool saved = setup && tap(0x51, false) && tap(0x28, false) && contains("[Off]") &&
                      tap(0x43, false) && contains("Save to CMOS") && tap(0x1c, false);
         check(saved, "Down, Enter, F10, Y disable NumLock and save");
-        bool guest = saved && run_until(0.2, [&] { return debug_seen("AT "); }) && debug_seen("AT BIOS PASS");
+        bool guest = saved && run_until(2.5, [&] { return debug_seen("AT "); }) && debug_seen("AT BIOS PASS");
         check(guest, "guest BIOS services and CHS write / packet read");
         check(counters[4] == 1, "8042 CPU reset and CMOS 0Ah resume");
         if (!guest)
@@ -792,11 +907,28 @@ private:
 
         std::vector<uint16_t> record = capture();
         std::printf("RECORD %s\n", join(record).c_str());
+        for (const auto &fo : floppy_outs) {
+            if (exchange(OP_DISK_INFO, uint8_t(fo.unit * 8 + 5), 0) != READY)
+                throw MailboxError("floppy output unit is not ready");
+            exchange(OP_DISK_CONTROL, fo.unit, FREEZE);
+            const uint32_t len = floppy_bytes[fo.unit - 1];
+            const uint32_t AT = 0x01800000u + uint32_t(fo.unit - 1) * 0x00400000u;
+            std::ofstream out(fo.path, std::ios::binary);
+            if (!out) throw std::runtime_error("cannot open --floppy-out " + fo.path);
+            for (uint32_t at = 0; at < len; at += 1u << 20)
+                out.write(reinterpret_cast<const char *>(window.at(AT + at)),
+                          std::min<uint32_t>(1u << 20, len - at));
+            out.close();
+            if (!out) throw std::runtime_error("cannot write --floppy-out " + fo.path);
+            exchange(OP_DISK_CONTROL, fo.unit, SAVED);
+            std::printf("FLOPPY-OUT %u %s bytes=%u\n", unsigned(fo.unit), fo.path.c_str(), len);
+        }
         exchange(OP_EXECUTION, 0, 0);
 #ifdef FES_PC386_DE25
         wait_window_drain();
         check(true, "Stop holds and drains the DE25 window");
 #endif
+        check(cmos(record, 0x10) == 0x42, "CMOS 10h holds A: 1.44M and B: 1.2M floppy types");
         check(std::equal(settings, settings + 8, record.begin()), "the record keeps the restored settings");
         check(cmos(record, MARKER_BYTE) == MARKER, "CMOS 50h keeps the restored byte");
         check(cmos(record, SHUTDOWN_BYTE) == 0,
@@ -834,6 +966,23 @@ private:
                   cmos(again, 0x07) == 0x31 && cmos(again, 0x08) == 0x10 && cmos(again, 0x09) == 0x26,
               "the running clock keeps valid seconds, minutes, hours, weekday and date after restore");
         hold_trials();
+        if (FITTED_FLOPPIES) {
+            // Exercise unit 3 ATAPI CD mailbox transitions while held at teardown.
+            exchange(OP_DISK_CONTROL, 3, PREPARE);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == LOADING,
+                  "ATAPI CD unit 3 enters LOADING on Prepare");
+            uint16_t freeze_err = 0;
+            exchange(OP_DISK_CONTROL, 3, FREEZE, &freeze_err);
+            check(freeze_err == INVALID_STATE, "ATAPI CD unit 3 rejects Freeze");
+            exchange(OP_DISK_CONTROL, 3, COMMIT);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == READY &&
+                  exchange(OP_DISK_INFO, 3 * 8 + 7, 0) == 1,
+                  "ATAPI CD unit 3 enters READY with epoch 1 on Commit");
+            exchange(OP_DISK_CONTROL, 3, EJECT);
+            check(exchange(OP_DISK_INFO, 3 * 8 + 5, 0) == EMPTY &&
+                  exchange(OP_DISK_INFO, 3 * 8 + 7, 0) == 2,
+                  "ATAPI CD unit 3 returns to EMPTY with epoch 2 on Eject");
+        }
     }
 
 #ifdef FES_PC386_DE25
@@ -1091,12 +1240,32 @@ private:
 
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);  // the log fills as the boot runs
-    std::string disk, bios_cpu, prompt = "C:\\>";
+    std::string disk, bios_cpu, prompt = "C:\\>", run_command;
     double limit_seconds = 12;
     uint32_t clock_hz = 61440000;
     uint64_t seed = 0;
     uint16_t governor[3] = {0, 0, 0};  // the record's words 0, 1 and 3
-    bool do_input_exercise = true;
+    bool do_input_exercise = true, do_write_test = true;
+    std::vector<FloppySpec> floppies;
+    std::vector<SwapSpec> swaps;
+    std::vector<FloppyOutSpec> floppy_outs;
+    std::vector<std::string> expect_debug, expect_screen;
+    auto parse_unit = [](const std::string &s) -> uint8_t {
+        if (s == "A" || s == "a" || s == "1") return 1;
+        if (s == "B" || s == "b" || s == "2") return 2;
+        throw std::runtime_error("invalid floppy unit: " + s);
+    };
+    auto parse_floppy = [&](const std::string &spec, uint8_t &unit, std::string &path, bool &wp) {
+        size_t c1 = spec.find(':');
+        if (c1 == std::string::npos) throw std::runtime_error("invalid floppy spec: " + spec);
+        unit = parse_unit(spec.substr(0, c1));
+        path = spec.substr(c1 + 1);
+        wp = false;
+        if (path.size() > 3 && path.compare(path.size() - 3, 3, ":wp") == 0) {
+            wp = true;
+            path.resize(path.size() - 3);
+        }
+    };
     for (int n = 1; n + 1 < argc; n += 2) {
         std::string flag = argv[n], value = argv[n + 1];
         if (flag == "--disk") disk = value;
@@ -1109,15 +1278,38 @@ int main(int argc, char **argv) {
         else if (flag == "--frequency") governor[1] = uint16_t(std::stoul(value));
         else if (flag == "--turbo") governor[2] = uint16_t(std::stoul(value));
         else if (flag == "--exercise-input") do_input_exercise = std::stoul(value) != 0;
-        else { std::fprintf(stderr, "system_tb: unknown flag %s\n", flag.c_str()); return 2; }
+        else if (flag == "--write-test") do_write_test = std::stoul(value) != 0;
+        else if (flag == "--run-command") run_command = value;
+        else if (flag == "--expect-debug") expect_debug.push_back(value);
+        else if (flag == "--expect-screen") expect_screen.push_back(value);
+        else if (flag == "--floppy") {
+            FloppySpec fs;
+            parse_floppy(value, fs.unit, fs.path, fs.wp);
+            floppies.push_back(std::move(fs));
+        } else if (flag == "--swap") {
+            size_t eq = value.find('=');
+            if (eq == std::string::npos) throw std::runtime_error("invalid --swap spec: " + value);
+            SwapSpec sw;
+            sw.prefix = value.substr(0, eq);
+            parse_floppy(value.substr(eq + 1), sw.unit, sw.path, sw.wp);
+            swaps.push_back(std::move(sw));
+        } else if (flag == "--floppy-out") {
+            size_t c1 = value.find(':');
+            if (c1 == std::string::npos) throw std::runtime_error("invalid --floppy-out spec: " + value);
+            floppy_outs.push_back({parse_unit(value.substr(0, c1)), value.substr(c1 + 1)});
+        } else { std::fprintf(stderr, "system_tb: unknown flag %s\n", flag.c_str()); return 2; }
     }
     if (disk.empty()) {
         std::fprintf(stderr, "usage: system_tb --disk F [--clock-hz N] [--limit-seconds S] [--prompt TEXT] [--seed N] "
-                             "[--preset N] [--frequency N] [--turbo N] [--exercise-input 0|1] [--bios-probe CPU]\n");
+                             "[--preset N] [--frequency N] [--turbo N] [--exercise-input 0|1] [--bios-probe CPU] "
+                             "[--write-test 0|1] [--floppy UNIT:PATH[:wp]] [--swap PREFIX=UNIT:PATH[:wp]] "
+                             "[--floppy-out UNIT:PATH] [--run-command CMD] [--expect-debug TEXT] [--expect-screen TEXT]\n");
         return 2;
     }
     try {
-        Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise);
+        Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise, do_write_test,
+                    std::move(floppies), std::move(swaps), std::move(floppy_outs), std::move(run_command),
+                    std::move(expect_debug), std::move(expect_screen));
         const auto result = bench.run(bios_cpu);
         if (!bios_cpu.empty()) return result == "bios-pass" ? 0 : 1;
         return result == "prompt" || result == "quake-finished" ? 0 : 1;

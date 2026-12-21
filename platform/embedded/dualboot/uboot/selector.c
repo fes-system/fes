@@ -42,8 +42,8 @@ static int parse_target_value(const char *s, size_t len, unsigned *out,
 		*out = FES_TARGET_LINUX;
 		return 0;
 	}
-	if (len == 6U && memcmp(s, "tamago", 6U) == 0) {
-		*out = FES_TARGET_TAMAGO;
+	if (len == 5U && memcmp(s, "fesos", 5U) == 0) {
+		*out = FES_TARGET_FESOS;
 		return 0;
 	}
 	return -1;
@@ -176,8 +176,8 @@ static const char *target_name(unsigned target, int allow_none)
 	if (target == FES_TARGET_LINUX) {
 		return "linux";
 	}
-	if (target == FES_TARGET_TAMAGO) {
-		return "tamago";
+	if (target == FES_TARGET_FESOS) {
+		return "fesos";
 	}
 	if (target == FES_TARGET_NONE && allow_none) {
 		return "";
@@ -402,7 +402,7 @@ int fes_dualboot_encode_trial(const struct fes_dualboot_trial *trial,
 	return 0;
 }
 
-void fes_dualboot_plan_tamago_boot(unsigned trial_present,
+void fes_dualboot_plan_fesos_boot(unsigned trial_present,
 				   const struct fes_dualboot_trial *trial,
 				   struct fes_dualboot_trial_plan *plan)
 {
@@ -453,8 +453,8 @@ unsigned fes_dualboot_choose_target(const struct fes_dualboot_cfg *cfg,
 	if (uart_key == 'l' || uart_key == 'L') {
 		return FES_TARGET_LINUX;
 	}
-	if (uart_key == 't' || uart_key == 'T') {
-		return (cold_ready == 1U) ? FES_TARGET_TAMAGO :
+	if (uart_key == 'f' || uart_key == 'F') {
+		return (cold_ready == 1U) ? FES_TARGET_FESOS :
 					    FES_TARGET_LINUX;
 	}
 	if (cfg && cfg->valid) {
@@ -462,10 +462,10 @@ unsigned fes_dualboot_choose_target(const struct fes_dualboot_cfg *cfg,
 				 cfg->next_target :
 				 cfg->default_target;
 	}
-	if (chosen == FES_TARGET_TAMAGO && cold_ready != 1U) {
+	if (chosen == FES_TARGET_FESOS && cold_ready != 1U) {
 		return FES_TARGET_LINUX;
 	}
-	return (chosen == FES_TARGET_TAMAGO) ? FES_TARGET_TAMAGO :
+	return (chosen == FES_TARGET_FESOS) ? FES_TARGET_FESOS :
 					       FES_TARGET_LINUX;
 }
 
@@ -590,7 +590,7 @@ int fes_dualboot_parse_fit(const uint8_t *fit, size_t fit_len,
 		return -1;
 	}
 	if (mode != FES_DUALBOOT_MODE_LINUX &&
-	    mode != FES_DUALBOOT_MODE_TAMAGO) {
+	    mode != FES_DUALBOOT_MODE_FESOS) {
 		return -1;
 	}
 	memset(out, 0, sizeof(*out));
@@ -867,7 +867,7 @@ int fes_dualboot_parse_fit(const uint8_t *fit, size_t fit_len,
 	out->fdt_src = fit_phys + fdt_off;
 	out->fdt_size = fdt_sz;
 
-	if (mode == FES_DUALBOOT_MODE_TAMAGO) {
+	if (mode == FES_DUALBOOT_MODE_FESOS) {
 		uint64_t entry_off = 0, entry_sz = 0;
 		if (!cfg_loadables_entry || !has_chain || !has_atf_sha ||
 		    !has_atf_size || !has_entry_sha || !has_entry_size ||

@@ -148,9 +148,10 @@ func (a *App) syncCpuHdmiLocked() {
 		a.cpuHdmiFailed || a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy || a.displayOutbound {
 		return
 	}
-	mode := normalizeCpuHdmiMode(a.cpuHdmiMode)
-	scale := normalizeCpuHdmiScale(a.cpuHdmiScale)
-	crt := normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	eff := a.activeSessionEffectiveSettingsLocked()
+	mode := normalizeCpuHdmiMode(eff.CpuHdmiMode)
+	scale := normalizeCpuHdmiScale(eff.CpuHdmiScale)
+	crt := normalizeCpuHdmiCRT(eff.CpuHdmiCRT)
 	desiredKey := fmt.Sprintf("%s|%s|%s", mode, scale, crt)
 	if desiredKey == a.cpuHdmiAppliedKey {
 		return
@@ -176,7 +177,29 @@ func (a *App) syncCpuHdmiLocked() {
 		if mode == "beam" || mode == "stripe" {
 			req.Stripes = 8
 		}
-		_, err := client.CpuHdmi(ctx, prior, req)
+		var err error
+		for attempt := 0; ; attempt++ {
+			_, err = client.CpuHdmi(ctx, prior, req)
+			if err == nil || attempt >= maxTransientBusyRetries || !isTransientHostBusy(err) {
+				break
+			}
+			timer := time.NewTimer(transientBusyRetryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				err = ctx.Err()
+			case <-timer.C:
+			}
+			if err != nil && !isTransientHostBusy(err) {
+				break
+			}
+			a.mu.Lock()
+			stale := a.sessionDisplayEpoch != epoch
+			a.mu.Unlock()
+			if stale {
+				break
+			}
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.cpuHdmiBusy = false

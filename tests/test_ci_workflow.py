@@ -144,7 +144,7 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('dos-com/result-pending.json', job)
         self.assertIn('name: pcxt-com-evidence-', job)
         self.assertNotIn('sudo ', job)
-        self.assertIn('needs: [regression, pcxt-com, qualification]', report)
+        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation, qualification]', report)
         self.assertIn("needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure'", report)
         # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
         self.assertNotIn('lane:lander', report)
@@ -171,6 +171,25 @@ class ParentWorkflowTests(unittest.TestCase):
         for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
             self.assertIn(text, output)
         self.assertNotIn('fpga-simulation', output)
+
+    def test_pinned_native_families_simulate_on_their_assembled_trees(self):
+        nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
+        plan = nightly.split('  native-plan:\n', 1)[1].split('  native-simulation:\n', 1)[0]
+        sims = nightly.split('  native-simulation:\n', 1)[1].split('  pcxt-com:\n', 1)[0]
+        qualification = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
+        self.assertIn('python3 scripts/native_core.py simulations', plan)
+        self.assertIn('name: native-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', sims)
+        self.assertIn('needs: [regression, native-plan]', sims)
+        self.assertIn("!cancelled() && needs.native-plan.result == 'success'", sims)
+        self.assertIn('fetch-depth: 0', sims)
+        self.assertIn('name: fes-simulation-compiler', sims)
+        self.assertIn('python3 scripts/native_core.py assemble --repo "$FAMILY_REPO" --commit "$FAMILY_COMMIT"', sims)
+        self.assertIn('make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS', sims)
+        self.assertIn('persist-credentials: false', sims)
+        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation]', qualification)
+        self.assertIn('--native-matrix "$native"', qualification)
+        self.assertIn("needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]'",
+                      qualification)
 
     def test_pcxt_com_preflight_and_cleanup_are_scoped(self):
         nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
@@ -424,18 +443,18 @@ class ParentWorkflowTests(unittest.TestCase):
                 with self.subTest(dockerfile=name, setting=setting):
                     self.assertIn(setting, dockerfile)
 
-    def test_tamago_job_is_gated_installed_cached_and_wired_into_integration(self):
+    def test_fesos_job_is_gated_installed_cached_and_wired_into_integration(self):
         repository = Path(__file__).resolve().parents[1]
         workflow = (repository / '.github/workflows/check.yml').read_text()
-        job = workflow.split('  tamago:\n', 1)[1].split('  integration:\n', 1)[0]
+        job = workflow.split('  fesos:\n', 1)[1].split('  integration:\n', 1)[0]
         integration = workflow.split('  integration:\n', 1)[1]
-        self.assertIn('if: fromJSON(needs.plan.outputs.lanes).tamago', job)
-        self.assertIn('timeout-minutes: 30', job)
+        self.assertIn('if: fromJSON(needs.plan.outputs.lanes).fesos', job)
+        self.assertIn('timeout-minutes: 40', job)
         self.assertIn('qemu-system-arm mtools dosfstools', job)
         self.assertIn('bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"', job)
-        self.assertIn('python3 scripts/tamago_ci.py --output out/tamago-ci', job)
-        self.assertIn('hashFiles(\'platform/embedded/tamago/toolchain.lock.toml\')', job)
-        self.assertIn('needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]', integration)
+        self.assertIn('python3 scripts/fesos_ci.py --output out/fesos-ci', job)
+        self.assertIn('hashFiles(\'platform/embedded/fesos/toolchain.lock.toml\')', job)
+        self.assertIn('needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, fesos]', integration)
 
     def test_govet_step_forwards_paths_to_real_selector(self):
         repository = Path(__file__).resolve().parents[1]

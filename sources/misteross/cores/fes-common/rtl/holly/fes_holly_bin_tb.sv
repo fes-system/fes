@@ -59,7 +59,8 @@ module fes_holly_bin_tb;
         end
         if (edit) ram[edited_word] <= edit_data;
     end
-    fes_holly_bin dut (.*);
+    wire unused_parameter_tail;
+    fes_holly_bin dut (.parameter_tail(unused_parameter_tail), .*);
     task automatic submit;
         logic [22:0] record_start;
         record_start=itp[22:0];

@@ -2,9 +2,10 @@
 
 A port is an upstream-shaped core: its `emu` top in <name>.sv, its own HDL
 listed (recursively) in files.qip, its PLL as module `pll` in rtl/pll.v with
-the Altera PLL settings in rtl/pll/pll_0002.v. The shell compiles the core's
-own HDL and nothing of its sys/: the shell's pinned sys/ replaces it, and a
-generated Agilex 5 IOPLL replaces rtl/pll.v.
+the Altera PLL settings in rtl/pll/pll_0002.v, and at most one more as module
+`pll2` in rtl/pll2.v and rtl/pll2/. The shell compiles the core's own HDL and
+nothing of its sys/: the shell's pinned sys/ replaces it, and generated
+Agilex 5 IOPLLs replace the core's PLLs.
 
 Nothing here runs a tool or touches the network; every function reads files.
 """
@@ -17,8 +18,10 @@ import re
 HDL_KINDS = {"VERILOG_FILE": "verilog", "SYSTEMVERILOG_FILE": "systemverilog", "VHDL_FILE": "vhdl"}
 ASSIGNMENT = re.compile(r"^\s*set_global_assignment\s+(?:-library\s+\S+\s+)?-name\s+(\w+)\s+(.+?)\s*$")
 QIP_JOIN = re.compile(r"^\[\s*file\s+join\s+\$::quartus\(qip_path\)\s+(.+?)\s*\]$")
-# The PLL files a core carries for altera_pll; the shell generates their replacement.
-PLL_MODULE = "pll"
+# The PLL modules a core may carry for altera_pll, each in rtl/<name>.v with
+# its settings in rtl/<name>/; the shell generates their replacements. `pll`
+# is required, `pll2` (PSX's retunable video clock) is optional.
+PLL_MODULES = ("pll", "pll2")
 
 
 class PortError(ValueError):
@@ -58,12 +61,17 @@ def _in_sys(path: Path, tree: Path) -> bool:
 
 def _is_pll(path: Path, tree: Path) -> bool:
     relative = path.relative_to(tree).as_posix()
-    return relative == "rtl/pll.v" or relative.startswith("rtl/pll/")
+    return any(relative == f"rtl/{name}.v" or relative.startswith(f"rtl/{name}/") for name in PLL_MODULES)
 
 
 def _is_pll_cfg(path: Path, tree: Path) -> bool:
     relative = path.relative_to(tree).as_posix()
     return relative == "rtl/pll_cfg.v" or relative.startswith("rtl/pll_cfg/")
+
+
+def is_pll_file(path: Path, tree: Path) -> bool:
+    """A file of the core's PLL modules or of pll_cfg, which the shell generates in their place."""
+    return _is_pll(path, tree) or _is_pll_cfg(path, tree)
 
 
 def listed_files(tree: Path):
@@ -83,6 +91,29 @@ def listed_files(tree: Path):
 def core_sources(tree: Path) -> list[Path]:
     """The core's HDL files in files.qip order, without sys/ and without its PLL."""
     return [path for kind, path in listed_files(tree) if kind in HDL_KINDS]
+
+
+# The VHDL standards a core's project may name; Quartus reads VHDL-93 otherwise.
+VHDL_INPUT_VERSIONS = ("VHDL_1993", "VHDL_2008")
+# The value may be bare, double-quoted or braced: the same Tcl word.
+VHDL_INPUT_VERSION = re.compile(
+    r'^\s*set_global_assignment\s+-name\s+VHDL_INPUT_VERSION\s+(?:"([^"\s]*)"|\{([^}\s]*)\}|([^"{\s]\S*))\s*$', re.M)
+
+
+def vhdl_input_version(top: Path) -> str | None:
+    """The VHDL standard the core's project compiles its VHDL to, from the
+    project file beside its emu top (PSX.qsf beside PSX.sv); None when it names none."""
+    project = top.with_suffix(".qsf")
+    if not project.is_file():
+        return None
+    versions = {"".join(word) for word in VHDL_INPUT_VERSION.findall(project.read_text(errors="replace"))}
+    if len(versions) > 1:
+        raise PortError(f"{project.name} names more than one VHDL_INPUT_VERSION: {sorted(versions)}")
+    version = next(iter(versions), None)
+    if version is not None and version not in VHDL_INPUT_VERSIONS:
+        raise PortError(f"{project.name} names VHDL_INPUT_VERSION {version}; the shell compiles "
+                        + " or ".join(VHDL_INPUT_VERSIONS))
+    return version
 
 
 def core_constraints(tree: Path) -> list[Path]:
@@ -124,16 +155,29 @@ def _ps(text: str) -> float:
     return float(match.group(1))
 
 
-def core_pll(tree: Path) -> CorePll:
-    """The core's altera_pll settings: reference, every used output, and the ports of module pll."""
+def core_plls(tree: Path) -> dict[str, CorePll]:
+    """Every PLL module the core carries, by name: `pll`, and `pll2` when rtl/pll2.v is there.
+
+    At most one of them may be retuned (one pll_cfg instance drives it)."""
     tree = Path(tree).resolve()
-    wrapper = tree / "rtl/pll.v"
-    settings = sorted((tree / "rtl/pll").glob("*_0002.v"))
+    plls = {name: core_pll(tree, name) for name in PLL_MODULES
+            if name == PLL_MODULES[0] or (tree / f"rtl/{name}.v").is_file()}
+    retuned = [name for name, pll in plls.items() if pll.has_reconfig]
+    if len(retuned) > 1:
+        raise PortError("fes.mister-shell 1.5 retunes one PLL; " + " and ".join(retuned) + " both have reconfig ports")
+    return plls
+
+
+def core_pll(tree: Path, name: str = "pll") -> CorePll:
+    """One PLL module's altera_pll settings: reference, every used output, and its ports."""
+    tree = Path(tree).resolve()
+    wrapper = tree / f"rtl/{name}.v"
+    settings = sorted((tree / f"rtl/{name}").glob("*_0002.v"))
     if not wrapper.is_file() or len(settings) != 1:
-        raise PortError("core has no rtl/pll.v with one rtl/pll/*_0002.v")
-    header = re.search(r"\bmodule\s+pll\s*\((.*?)\);", wrapper.read_text(errors="replace"), re.S)
+        raise PortError(f"core has no rtl/{name}.v with one rtl/{name}/*_0002.v")
+    header = re.search(r"\bmodule\s+" + name + r"\s*\((.*?)\);", wrapper.read_text(errors="replace"), re.S)
     if not header:
-        raise PortError("rtl/pll.v does not declare module pll")
+        raise PortError(f"rtl/{name}.v does not declare module {name}")
     ports = tuple(re.findall(r"\b(?:input|output)\s+wire\s+(?:\[[^]]*\]\s*)?(\w+)", header.group(1)))
     allowed = re.compile(r"refclk|rst|locked|outclk_\d+|reconfig_to_pll|reconfig_from_pll")
     extra = [port for port in ports if not allowed.fullmatch(port)]
@@ -142,7 +186,7 @@ def core_pll(tree: Path) -> CorePll:
     has_reconfig_to = "reconfig_to_pll" in ports
     has_reconfig_from = "reconfig_from_pll" in ports
     if has_reconfig_to != has_reconfig_from:
-        raise PortError("module pll dynamic reconfiguration requires both reconfig_to_pll and reconfig_from_pll")
+        raise PortError(f"module {name} dynamic reconfiguration requires both reconfig_to_pll and reconfig_from_pll")
     parameters = dict(_PARAMETER.findall(settings[0].read_text(errors="replace")))
     if parameters.get("fractional_vco_multiplier", "false") not in ("false", "true"):
         raise PortError("unreadable fractional_vco_multiplier")
@@ -158,5 +202,5 @@ def core_pll(tree: Path) -> CorePll:
                                  int(parameters.get(f"duty_cycle{index}", "50"))))
     used = {int(port.split("_")[1]) for port in ports if port.startswith("outclk_")}
     if used != set(range(count)):
-        raise PortError("module pll's outclk ports do not match number_of_clocks")
+        raise PortError(f"module {name}'s outclk ports do not match number_of_clocks")
     return CorePll(reference, tuple(outputs), ports, has_reconfig_to, fractional_k, fractional_vco)

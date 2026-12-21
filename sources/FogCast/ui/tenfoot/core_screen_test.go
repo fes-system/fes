@@ -38,7 +38,7 @@ func coreScreenHost(t *testing.T, games []hostclient.Game) *roomHost {
 			h.mu.Unlock()
 			snap := hostclient.HardwareSnapshot{Session: &hostclient.SessionResult{State: state}}
 			for _, g := range games {
-				if g.MediaID == "" {
+				if len(g.Media) == 0 {
 					snap.Computers = append(snap.Computers, hostclient.ShelfComputer{GameID: g.ID, Title: g.Title, CoreID: g.CoreID, Ready: true})
 				}
 			}

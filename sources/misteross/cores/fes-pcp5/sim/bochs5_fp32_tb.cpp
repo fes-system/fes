@@ -71,7 +71,9 @@ class Comparison {
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
-    unsigned environments = 0, integer64_stores = 0;
+    unsigned environments = 0, integer64_stores = 0, integer_stores = 0, integer_invalid = 0, examined = 0;
+    unsigned integer_refused = 0, behind_cases = 0, behind_waited = 0, unmasked_stack_faults = 0, examined_pending = 0;
+    unsigned withheld = 0;
     unsigned mixed_masks = 0;
     unsigned trigonometric = 0;
 
@@ -126,8 +128,8 @@ class Comparison {
         require(event.retired && event.events.empty(), "oracle setup");
         present(d, op);
         tick(d);
-        // An integer instruction retires from execute one clock after issue.
-        if (d.integer_busy) {
+        // An integer instruction retires from execute, some clocks after issue.
+        for (unsigned clock=0; clock<8 && d.integer_busy && !d.retire_count; ++clock) {
             present(d, {});
             tick(d);
         }
@@ -386,14 +388,35 @@ class Comparison {
         ++trigonometric;
     }
 
+    static uint8_t operand_class_bits(X87Register v) {
+        const uint16_t exp = v.sign_exponent & 0x7fffu;
+        const bool sign = (v.sign_exponent >> 15) & 1u;
+        const bool zero = exp == 0 && v.significand == 0;
+        const bool normal = (v.significand >> 63) && exp != 0 && exp != 0x7fffu;
+        const bool denormal = exp == 0 && v.significand != 0;
+        const bool inf = exp == 0x7fffu && v.significand == 0x8000000000000000ull;
+        return uint8_t((sign << 4) | (zero << 3) | (normal << 2) | (denormal << 1) | inf);
+    }
+    const auto &read_reg(unsigned idx) const {
+        return ((d.rootp->pcp5_exec__DOT__floats__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_exec__DOT__floats__DOT__bank_b[idx]
+            : d.rootp->pcp5_exec__DOT__floats__DOT__bank_a[idx];
+    }
+    void write_reg(unsigned idx, X87Register value) {
+        auto &v = ((d.rootp->pcp5_exec__DOT__floats__DOT__reg_bank >> idx) & 1u)
+            ? d.rootp->pcp5_exec__DOT__floats__DOT__bank_b[idx]
+            : d.rootp->pcp5_exec__DOT__floats__DOT__bank_a[idx];
+        v[0] = uint32_t(value.significand);
+        v[1] = uint32_t(value.significand >> 32);
+        v[2] = value.sign_exponent;
+        d.rootp->pcp5_exec__DOT__floats__DOT__register_class[idx] = operand_class_bits(value);
+    }
+
     void extended_store(X87Register source, bool empty, bool fail_upper = false) {
         prepare(0x037f);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d);
         }
@@ -434,10 +457,7 @@ class Comparison {
     void double_store(X87Register source, unsigned cw, bool pop) {
         prepare(cw);
         both({0xd9,0xe8});
-        auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-        v[0] = uint32_t(source.significand);
-        v[1] = uint32_t(source.significand >> 32);
-        v[2] = source.sign_exponent;
+        write_reg(7, source);
         ref->set_x87_register(7, source);
         tick(d);
         constexpr uint16_t address=0x4ffd;
@@ -472,10 +492,7 @@ class Comparison {
         prepare(0x037f);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0]=uint32_t(source.significand);
-            v[1]=uint32_t(source.significand>>32);
-            v[2]=source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7,source);
             tick(d);
         }
@@ -533,18 +550,178 @@ class Comparison {
         ++integer64_stores;
     }
 
+    // FIST(P) m16int and m32int: the bytes, the status word and the pop.
+    // An unmasked invalid operation stores nothing and pops nothing.
+    void integer_store(X87Register source, unsigned cw, bool word, bool pop) {
+        prepare(cw);
+        both({0xd9,0xe8});
+        write_reg(7, source);
+        ref->set_x87_register(7,source);
+        tick(d);
+        const Bytes store={uint8_t(word ? 0xdf : 0xdb),uint8_t(pop ? 0x1d : 0x15),0,0x50,0,0};
+        const char *name=word ? "FIST m16int" : "FIST m32int";
+        mem.dword(destination,sentinel);
+        const auto pc=d.pc;
+        const auto event=step(store);
+        const auto state=ref->x87_state();
+        require(event.retired && event.events.empty(),"oracle FIST");
+        const bool stored=!event.writes.empty();
+        present(d,store);
+        uint32_t value=sentinel;
+        if (stored) {
+            if (!(d.mem_valid && d.mem_write && d.mem_addr==destination && d.mem_be==(word ? 3 : 15)))
+                error(source,cw,pop,name,d.mem_be,word ? 3 : 15);
+            value=word ? (sentinel&0xffff0000u)|(d.mem_wdata&0xffff) : uint32_t(d.mem_wdata);
+        } else if (d.mem_valid) error(source,cw,pop,name,1,0);
+        tick(d);
+        if (d.stopped || d.retire_count!=1 || d.pc!=pc+store.size())
+            error(source,cw,pop,name,d.stopped,0);
+        present(d,{});
+        tick(d);
+        if (value!=mem.dword(destination)) error(source,cw,pop,name,value,mem.dword(destination));
+        if (d.fp_status!=state.status) error(source,cw,pop,name,d.fp_status,state.status);
+        require(bool(d.fp_st0_valid)==!(pop && stored),"FIST pop");
+        if (d.fp_st0_valid)
+            require(d.fp_st0[0]==uint32_t(source.significand) && d.fp_st0[1]==uint32_t(source.significand>>32) &&
+                    d.fp_st0[2]==source.sign_exponent,"FIST changed ST0");
+        present(d,{0x9b});
+        require(bool(d.fp_error_wait)==bool(state.status&0x80),"FIST pending numeric exception");
+        ++integer_stores;
+        integer_invalid+=(state.status&1)!=0;
+        integer_refused+=!stored;
+    }
+
+    // FCOM or FCOMP that raises the invalid operation unmasked, on an empty
+    // register or a NaN: the oracle sets C3, C2 and C0, and the RTL leaves
+    // them as they were, as the Pentium's manual has FCOM do ("flags not
+    // set if unmasked invalid-arithmetic-operand (#IA) exception is
+    // generated") and as exec_tb.cpp pins it under Quake's masks ("FCOMP
+    // m32 quiet NaN", "FCOMP with an empty register", "FUCOMPP with an
+    // empty register"). The alias encodings are the same instructions.
+    // This is the status word the RTL must show after such a compare: the
+    // oracle's, with the three codes it had before. FTST has no such note
+    // in the manual and agrees with the oracle exactly.
+    static uint16_t withheld_codes(uint16_t before, uint16_t after) {
+        return (after&0x81)==0x81 ? uint16_t((after&~0x4500)|(before&0x4500)) : after;
+    }
+
+    // The control word and every register against the Pentium's, and the
+    // status word against the one given, once the unit is idle: a divide or
+    // a square root takes about 70 clocks.
+    void compare_stack(const char *what, int expected=-1) {
+        present(d,{});
+        for (unsigned i=0;i<256;++i) tick(d);
+        const auto state=ref->x87_state();
+        auto &root=*d.rootp;
+        bool same=d.fp_status==(expected<0 ? state.status : uint16_t(expected)) && d.fp_control==state.control;
+        for (unsigned n=0;n<8 && same;++n) {
+            const unsigned at=root.pcp5_exec__DOT__floats__DOT__names[n];
+            const bool valid=root.pcp5_exec__DOT__floats__DOT__valid>>at&1;
+            const auto &value=((root.pcp5_exec__DOT__floats__DOT__reg_bank>>at)&1u)
+                ? root.pcp5_exec__DOT__floats__DOT__bank_b[at]
+                : root.pcp5_exec__DOT__floats__DOT__bank_a[at];
+            same=valid==(((state.tag>>(2*n))&3)!=3) &&
+                 (!valid || (value[0]==uint32_t(state.r[n].significand) &&
+                             value[1]==uint32_t(state.r[n].significand>>32) &&
+                             (value[2]&0xffff)==state.r[n].sign_exponent));
+        }
+        if (!same) {
+            std::fprintf(stderr,"%s: status %04x, Pentium %04x, tags %04x\n",what,unsigned(d.fp_status),
+                         unsigned(state.status),unsigned(state.tag));
+            throw std::runtime_error("x87 state comparison");
+        }
+    }
+
+    void two_registers(unsigned cw, X87Register top, X87Register upper) {
+        prepare(cw);
+        both({0xd9,0xe8});
+        both({0xd9,0xe8});
+        for (auto [at,value] : {std::pair<unsigned,X87Register>{7,upper},{6,top}}) {
+            write_reg(at, value);
+            ref->set_x87_register(at,value);
+        }
+        tick(d);
+    }
+
+    // An instruction presented on the clock after an arithmetic one issues,
+    // whose result is still on its way to ST(0).
+    void behind(const Bytes &first, const Bytes &second, X87Register top={0xc000000000000000ull,0x4000},
+                X87Register upper={0xe000000000000000ull,0xc001}, unsigned cw=0x037f) {
+        two_registers(cw,top,upper);
+        for (const auto &op : {first,second}) {
+            const auto event=step(op);
+            require(event.retired && event.events.empty(),"oracle pair");
+        }
+        present(d,first);
+        tick(d);
+        require(d.retire_count==1 && !d.stopped,"the arithmetic did not issue");
+        unsigned clocks=0;
+        for (;;++clocks) {
+            present(d,second);
+            tick(d);
+            if (d.retire_count) break;
+            require(!d.stopped && clocks<200,"the instruction behind the arithmetic did not issue");
+        }
+        require(d.retire_count==1 && !d.stopped,"the instruction behind the arithmetic");
+        compare_stack("behind an arithmetic result");
+        ++behind_cases;
+        behind_waited+=clocks!=0;
+    }
+
+    // A compare that finds a register empty with the invalid operation
+    // unmasked: no pop, the exception pending, and the codes withheld.
+    void unmasked_stack_fault(const Bytes &op, unsigned loaded) {
+        prepare(0x037e);
+        for (unsigned n=0;n<loaded;++n) both({0xd9,0xe8});
+        const uint16_t before=ref->x87_state().status;
+        both(op);
+        const uint16_t after=ref->x87_state().status;
+        require((after&0x45c1)==0x45c1,"the oracle's unmasked stack fault");
+        compare_stack("an unmasked stack fault",op[0]==0xd9 ? after : withheld_codes(before,after));
+        withheld+=op[0]!=0xd9;
+        require((d.fp_status&0x80c1)==0x80c1,"the unmasked stack fault is not pending");
+        present(d,{0x9b});
+        require(d.fp_error_wait,"the unmasked stack fault does not hold WAIT");
+        ++unmasked_stack_faults;
+    }
+
+    // FXAM, FTST and the compares of ST(0) with itself: the class and sign
+    // of ST(0) in the condition codes, with the invalid operation masked
+    // and not. A freed ST(0) keeps its value, whose sign FXAM reports.
+    void examine(const Bytes &op, X87Register source, bool empty, unsigned cw) {
+        prepare(cw);
+        both({0xd9,0xe8});
+        write_reg(7, source);
+        ref->set_x87_register(7,source);
+        tick(d);
+        if (empty) both({0xdd,0xc0});
+        const uint16_t before=ref->x87_state().status;
+        both(op);
+        const auto state=ref->x87_state();
+        const uint16_t expected=op[0]==0xd9 ? state.status : withheld_codes(before,state.status);
+        for (unsigned i=0;i<12 && d.fp_status!=expected;++i) tick(d);
+        if (d.fp_status!=expected) error(source,cw,false,"examined ST(0)",d.fp_status,expected);
+        compare_stack("examined ST(0)",expected);
+        present(d,{0x9b});
+        require(bool(d.fp_error_wait)==bool(state.status&0x80),"examined register's pending exception");
+        present(d,{});
+        ++examined;
+        examined_pending+=(state.status&0x80)!=0;
+        withheld+=expected!=state.status;
+    }
+
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
         prepare(cw);
         if (!empty) {
             both({0xd9,0xe8});
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d);
         }
         both({0xd9,0xfc});
+        for (unsigned cycles = 0; d.fp_busy && cycles < 20000; ++cycles)
+            tick(d);
+        require(!d.fp_busy, "FRNDINT microsequence did not drain");
         const auto fpu = ref->x87_state();
         const auto st = fpu.r[(fpu.status >> 11) & 7];
         if (!d.fp_st0_valid || d.fp_status != fpu.status || d.fp_st0[0] != uint32_t(st.significand) ||
@@ -661,10 +838,7 @@ class Comparison {
         prepare(cw);
         if (!empty) {
             both({0xd9, 0xe8}); // FLD1 allocates physical register 7 at TOP.
-            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
-            v[0] = uint32_t(source.significand);
-            v[1] = uint32_t(source.significand >> 32);
-            v[2] = source.sign_exponent;
+            write_reg(7, source);
             ref->set_x87_register(7, source);
             tick(d); // settle the test-only deposit before presenting the store
         }
@@ -833,6 +1007,72 @@ int main() try {
                 for (auto sign : {0,0x8000})
                     test.round_to_integer({sig,uint16_t(exponent|sign)},cw);
     }
+    // Either side of the limits of a word and of a doubleword, in every
+    // rounding mode: 32767 and 32768 with a quarter, a half and three
+    // quarters above them, and the same about 2^31.
+    for (unsigned rc=0;rc<4;++rc) for (unsigned invalid_mask : {1u,0u}) {
+        const unsigned cw=0x037e|invalid_mask|(rc<<10);
+        for (auto exponent : {0, 0x3ffe, 0x3fff, 0x4000, 0x400b, 0x400c, 0x400d, 0x400e, 0x400f, 0x4010,
+                              0x401c, 0x401d, 0x401e, 0x401f, 0x4020, 0x403e, 0x7fff})
+            for (auto sig : {0ull, 0x4000000000000000ull,
+                             0x8000000000000000ull, 0x8000000000000001ull, 0x8000400000000000ull,
+                             0x8000800000000000ull, 0x8000800000000001ull, 0x8000c00000000000ull,
+                             0x8001000000000000ull, 0xfffe000000000000ull, 0xfffe000000000001ull,
+                             0xfffe800000000000ull, 0xffff000000000000ull, 0xffff000000000001ull,
+                             0xffff800000000000ull, 0xfffd000000000000ull, 0xfffd800000000000ull,
+                             0x8000000040000000ull, 0x8000000080000000ull, 0x8000000080000001ull,
+                             0x80000000c0000000ull, 0x8000000100000000ull, 0xfffffffe00000000ull,
+                             0xfffffffe00000001ull, 0xfffffffe80000000ull, 0xffffffff00000000ull,
+                             0xffffffff00000001ull, 0xffffffff80000000ull, 0xfffffffd00000000ull,
+                             0xfffffffd80000000ull, 0xffffffffffffffffull})
+                for (auto sign : {0,0x8000})
+                    for (bool word : {true,false})
+                        for (bool pop : {false,true})
+                            test.integer_store({sig,uint16_t(exponent|sign)},cw,word,pop);
+        for (unsigned i=0;i<400;++i) {
+            const bool word=i&1;
+            const uint16_t exponent=uint16_t((word ? 0x400a : 0x401a)+rng()%8) | uint16_t((rng()&1)<<15);
+            // Half of them are whole near the limit, so the fraction alone decides.
+            const uint64_t sig=(rng()|(1ull<<63)) & (i&2 ? ~0ull : ~0ull<<(word ? 44 : 28));
+            test.integer_store({sig,exponent},cw,word,rng()&1);
+        }
+    }
+    for (const Bytes &form : {Bytes{0xd9,0xe4},Bytes{0xd9,0xe5},Bytes{0xd8,0xd0},Bytes{0xd8,0xd8},
+                              Bytes{0xdc,0xd0},Bytes{0xdc,0xd8},Bytes{0xde,0xd0}}) {
+        for (auto value : {X87Register{0,0}, {1,0}, {0x8000000000000000ull,0}, {0xffffffffffffffffull,0},
+                           {0x8000000000000000ull,1}, {0x8000000000000000ull,0x3fff},
+                           {0xc000000000000000ull,0x4000}, {0xffffffffffffffffull,0x7ffe},
+                           {0x8000000000000000ull,0x7fff}, {0xc000000000000000ull,0x7fff},
+                           {0x8000000000000001ull,0x7fff}, {0xffffffffffffffffull,0x7fff},
+                           {0x4000000000000000ull,0x3fff}, {0,0x3fff}, {0,0x7fff},
+                           {0x4000000000000000ull,0x7fff}}) {
+            for (bool empty : {false,true})
+                for (unsigned cw : {0x037fu,0x037eu}) {
+                    test.examine(form,value,empty,cw);
+                    test.examine(form,{value.significand,uint16_t(value.sign_exponent|0x8000)},empty,cw);
+                }
+        }
+    }
+    // The compares that take ST(0) alone or by an alias encoding, on an
+    // empty register with the invalid operation unmasked.
+    for (unsigned loaded : {0u,1u})
+        for (const Bytes &op : {Bytes{0xd8,0xd1},Bytes{0xd8,0xd9},Bytes{0xdc,0xd1},Bytes{0xdc,0xd9},Bytes{0xde,0xd1}})
+            test.unmasked_stack_fault(op,loaded);
+    test.unmasked_stack_fault({0xd9,0xe4},0);
+    // The forms that need no datapath, each behind a divide, a multiply and
+    // a square root that have issued and not yet written ST(0).
+    for (const Bytes &first : {Bytes{0xd8,0xf1},Bytes{0xd8,0xc9},Bytes{0xd9,0xfa}})
+        for (const Bytes &second : {Bytes{0xd9,0xe5},Bytes{0xd9,0xe4},Bytes{0xd9,0xd0},Bytes{0xd9,0xf6},Bytes{0xd9,0xf7},
+                                    Bytes{0xdd,0xc0},Bytes{0xdd,0xc1},Bytes{0xdf,0xc0},Bytes{0xdf,0xc1},
+                                    Bytes{0xdc,0xd1},Bytes{0xdc,0xd9},Bytes{0xde,0xd1},
+                                    Bytes{0xd9,0xd9},Bytes{0xdf,0xd1},Bytes{0xdf,0xd9},
+                                    Bytes{0xdd,0xc9},Bytes{0xdf,0xc9},Bytes{0xdb,0xe0}})
+            test.behind(first,second);
+    // FTST behind a divide of zero by zero, whose NaN is still on its way
+    // to a ST(0) that holds a zero, and behind the divide of a quiet NaN,
+    // which raises nothing and leaves the unmasked exception to FTST.
+    test.behind({0xd8,0xf1},{0xd9,0xe4},{0,0},{0,0});
+    test.behind({0xd8,0xf1},{0xd9,0xe4},{0xc000000000000000ull,0x7fff},{0x8000000000000000ull,0x3fff},0x037e);
     for (unsigned rc=0;rc<4;rc++) {
         for (unsigned masks : {0x3fu,0x3eu,0x1fu,0u}) {
             const unsigned cw=0x0340|masks|(rc<<10);
@@ -873,7 +1113,8 @@ int main() try {
                         test.double_store({sig,uint16_t(exponent|sign)},cw,pop);
     }
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
-                test.faults,
+                test.faults && test.integer_invalid && test.integer_invalid<test.integer_stores &&
+                test.integer_refused && test.behind_waited && test.examined_pending && test.withheld,
             "missing flag or fault coverage");
     std::cout << "{\"cases\":" << test.cases << ",\"faults\":" << test.faults
               << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
@@ -881,7 +1122,13 @@ int main() try {
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
               << ",\"mixed_masks\":" << test.mixed_masks << ",\"trigonometric\":" << test.trigonometric
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << ",\"integer64_stores\":" << test.integer64_stores << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << ",\"integer64_stores\":" << test.integer64_stores
+              << ",\"integer_stores\":" << test.integer_stores << ",\"integer_invalid\":" << test.integer_invalid
+              << ",\"integer_refused\":" << test.integer_refused << ",\"examined\":" << test.examined
+              << ",\"examined_pending\":" << test.examined_pending
+              << ",\"compare_codes_withheld\":" << test.withheld
+              << ",\"behind_arithmetic\":" << test.behind_cases << ",\"behind_waited\":" << test.behind_waited
+              << ",\"unmasked_stack_faults\":" << test.unmasked_stack_faults << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

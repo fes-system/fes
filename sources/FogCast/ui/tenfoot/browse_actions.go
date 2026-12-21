@@ -29,7 +29,10 @@ type browseActionState struct {
 }
 
 func browseGameIdentity(g hostclient.Game) string {
-	parts := []string{g.ID, g.System, g.Execution, g.CoreID, g.PackageID, g.MediaID, g.MediaRole, g.ROMID, g.ROMMediaID, g.ROMRole, g.ExpansionID}
+	parts := []string{g.ID, g.System, g.Execution, g.CoreID, g.PackageID, g.ROMID, g.ROMMediaID, g.ROMRole, g.ExpansionID}
+	for _, m := range g.Media {
+		parts = append(parts, strconv.Itoa(int(m.Unit)), m.Role, m.MediaID)
+	}
 	for _, slot := range g.SlotExpansions {
 		parts = append(parts, strconv.Itoa(slot.Slot), slot.ExpansionID)
 	}

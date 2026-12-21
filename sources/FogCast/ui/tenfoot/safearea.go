@@ -118,15 +118,27 @@ type tenfootPrefs struct {
 	PinnedRooms []string `json:"pinned_rooms,omitempty"`
 	// ReducedMotion skips decorative room animation.
 	ReducedMotion bool `json:"reduced_motion,omitempty"`
+	// MenuSounds plays short move, confirm, and back blips on menu HDMI audio.
+	// Off by default.
+	MenuSounds bool `json:"menu_sounds,omitempty"`
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`
+	// PcMidiSynth enables the pc386 MPU-401 General MIDI software synth.
+	// Unset is on.
+	PcMidiSynth *bool `json:"pc_midi_synth,omitempty"`
+	// DisplayResolution selects the preferred HDMI output resolution ("auto", "720p", "1080p", "1440p").
+	DisplayResolution string `json:"display_resolution,omitempty"`
+	// DisplayRefresh selects the preferred HDMI refresh rate ("auto", "50hz", "60hz", "70hz").
+	DisplayRefresh string `json:"display_refresh,omitempty"`
 	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame"; default "beam").
 	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`
 	// CpuHdmiCRT selects the DE25 CPU HDMI CRT shader preset.
 	CpuHdmiCRT string `json:"cpu_hdmi_crt,omitempty"`
 	// CpuHdmiScale selects the DE25 CPU HDMI scaling filter.
 	CpuHdmiScale string `json:"cpu_hdmi_scale,omitempty"`
+	// Overrides holds sparse per-system and per-game Display and Screen FX overrides.
+	Overrides SettingsOverrides `json:"overrides,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
 	// KitName is the kit's own name, shown quietly in Home's header so
@@ -144,6 +156,11 @@ type tenfootPrefs struct {
 	// SetupSkipped lists the steps Skip setup left (#1345).
 	SetupDone    bool     `json:"setup_done,omitempty"`
 	SetupSkipped []string `json:"setup_skipped,omitempty"`
+	// SetupStep is the step an unfinished first run reopens at after a
+	// restart (an update can restart the kit mid-setup); SetupGuided is the
+	// path Start picked.
+	SetupStep   string `json:"setup_step,omitempty"`
+	SetupGuided bool   `json:"setup_guided,omitempty"`
 }
 
 func homePrefValue(rooms bool) string {
