@@ -1493,6 +1493,12 @@ class De25RestoreRecheckTests(unittest.TestCase):
             self.assertEqual(bad.returncode, 2)
             self.assertIn("DE25 runner refuses kit B", bad.stdout)
 
+            mismatch_env = {**env, "DE25_SERIAL": "TRWU8OTH", "DE25_RESTORE_BASELINE": str(baseline)}
+            mismatch = subprocess.run(["bash", "-euo", "pipefail", "-c", f'KIT=K03\n{kit_case}\n'],
+                                      env=mismatch_env, capture_output=True, text=True)
+            self.assertEqual(mismatch.returncode, 2)
+            self.assertIn("DE25 runner refuses kit K03", mismatch.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

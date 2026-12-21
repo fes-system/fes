@@ -52,6 +52,8 @@ port_raw = data.get("api_port")
 api_port = int(port_raw) if port_raw is not None else (19900 + zlib.crc32(serial.encode()) % 500)
 if not (re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", kit_id)
         and re.fullmatch(r"[A-Za-z0-9]{4,32}", serial)
+        and (not serial_env or serial == serial_env)
+        and (serial.upper() == kit or serial[-len(kit):].upper() == kit)
         and target_id and addr and re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac)
         and 1 <= api_port <= 65535):
     raise SystemExit(f"invalid restore baseline fields in {base}")
