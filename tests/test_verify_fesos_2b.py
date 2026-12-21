@@ -1,4 +1,4 @@
-"""Unit tests for scripts/powerboat/verify_tamago_2b.py."""
+"""Unit tests for scripts/powerboat/verify_fesos_2b.py."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +20,7 @@ POWERBOAT_DIR = ROOT / "scripts/powerboat"
 sys.path.insert(0, str(POWERBOAT_DIR))
 
 import de25_pool  # noqa: E402
-import verify_tamago_2b as v2b  # noqa: E402
+import verify_fesos_2b as v2b  # noqa: E402
 
 
 def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
@@ -162,19 +162,19 @@ def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, thread
     return srv, t, token, state
 
 
-class VerifyTamago2BTests(unittest.TestCase):
-    def test_match_boot_cfg_cleared_accepts_uboot_and_tamago_markers(self) -> None:
+class VerifyFesOS2BTests(unittest.TestCase):
+    def test_match_boot_cfg_cleared_accepts_uboot_and_fesos_markers(self) -> None:
         self.assertEqual(
             v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES dual-boot: cleared one-shot next in FES/BOOT.CFG\n"),
             "uboot",
         )
         self.assertEqual(
             v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES_NATIVE_BOOT_CFG_CLEARED next=fesos\n"),
-            "tamago",
+            "fesos",
         )
         self.assertIsNone(v2b.match_boot_cfg_cleared("FES dual-boot: attempting fesos\nFES_NATIVE_AGENT_READY\n"))
 
-    def test_boot_markers_accept_uboot_or_tamago_clear(self) -> None:
+    def test_boot_markers_accept_uboot_or_fesos_clear(self) -> None:
         markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("e2a51a4f-bae2-4041-a4e4-51f6774d4e45"))
         cfg_rx = re.compile(markers["cfg_cleared"])
         self.assertIsNotNone(cfg_rx.search("FES dual-boot: cleared one-shot next in FES/BOOT.CFG"))
@@ -217,7 +217,7 @@ class VerifyTamago2BTests(unittest.TestCase):
                 started_at="2026-12-18T20:00:00+02:00",
                 finished_at="2026-12-18T20:02:00+02:00",
                 passed=True,
-                harness_path=str(POWERBOAT_DIR / "verify_tamago_2b.py"),
+                harness_path=str(POWERBOAT_DIR / "verify_fesos_2b.py"),
                 live_head="a" * 40,
                 claim_token="tok-123",
                 score={"passed": True},
@@ -240,7 +240,7 @@ class VerifyTamago2BTests(unittest.TestCase):
                 started_at="2026-12-18T20:00:00+02:00",
                 finished_at="2026-12-18T20:02:00+02:00",
                 passed=True,
-                harness_path=str(POWERBOAT_DIR / "verify_tamago_2b.py"),
+                harness_path=str(POWERBOAT_DIR / "verify_fesos_2b.py"),
                 claim_token="tok-123",
             )
             self.assertNotIn("head_match", standalone)

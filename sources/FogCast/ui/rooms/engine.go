@@ -204,9 +204,9 @@ type Options struct {
 	LocalShell bool
 	Local      LocalCores
 	Catalog    CatalogService
-	Budget  Budget
-	Now     func() time.Time
-	Stderr  io.Writer
+	Budget     Budget
+	Now        func() time.Time
+	Stderr     io.Writer
 }
 
 // Instance is one running room. It is not safe for concurrent use: the
@@ -215,13 +215,16 @@ type Options struct {
 type Instance struct {
 	// modal is set by room.modal while the room shows a menu of its own:
 	// the launcher then gives it Back and Details (see Modal).
-	modal  bool
-	pack   Pack
-	opts   Options
-	budget Budget
-	L      *lua.LState
-	ctx    context.Context
-	cancel context.CancelFunc
+	modal bool
+	// textInput is set by room.text_input while the room takes typed text:
+	// the launcher then sends key text to on_text (see TextInput).
+	textInput bool
+	pack      Pack
+	opts      Options
+	budget    Budget
+	L         *lua.LState
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:

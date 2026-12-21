@@ -411,7 +411,7 @@ baseline promotion or kit release:
   ([DE25 kit HIL](../de25-kit-hil.md#restore-baseline)).
 - FesOS: exact-head DE25 kit HIL on the claimed kit. A flaky result is
   investigated and rerun, not waived. Dual-boot HTTP/UART smoke is
-  [`scripts/powerboat/verify_tamago_2b.py`](../../scripts/powerboat/verify_tamago_2b.py).
+  [`scripts/powerboat/verify_fesos_2b.py`](../../scripts/powerboat/verify_fesos_2b.py).
 - DE25 restore verifier:
 
 ```sh

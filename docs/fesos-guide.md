@@ -11,7 +11,7 @@ The System Shell command list is
 [platform/embedded/fesos/shell/README.md](../platform/embedded/fesos/shell/README.md).
 
 FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 stays the backup and recovery path.
 
 ## Build interlock
@@ -165,7 +165,7 @@ FesOS runs an in-process Catalog v2 client
 boot it starts with the official source
 `https://catalog.fes-system.org/v2/{channel}` (`stable`, `nightly` or
 `experimental`). Extra sources persist on writable FESDATA3 as
-`tamago/catalog-sources.json`. Installed rooms live under `rooms/`;
+`fesos/catalog-sources.json`. Installed rooms live under `rooms/`;
 themes under `themes/`.
 
 The client refuses to fetch until the wall clock is synchronized

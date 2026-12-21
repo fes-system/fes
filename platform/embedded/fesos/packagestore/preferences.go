@@ -18,7 +18,7 @@ import (
 
 const (
 	PreferencesPath             = "FES/PREFS.JSON"
-	FESData3PreferencesPath     = "fesdata3/tamago/prefs.json"
+	FESData3PreferencesPath     = "fesdata3/fesos/prefs.json"
 	LinuxTenfootPreferencesPath = "fogcast/state/FogCast/tenfoot.json"
 	MaxPreferencesBytes         = 65536
 )

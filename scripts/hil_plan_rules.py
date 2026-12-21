@@ -46,7 +46,7 @@ RULES = [
     *[(path, 'none', None) for path in (
         'scripts/affected.py', 'scripts/test_changed.py', 'scripts/ci_gate.py',
         'scripts/ci_simulations.py', 'scripts/ci_verilator.sh',
-        'scripts/ci_tamago.sh', 'scripts/tamago_ci.py',
+        'scripts/ci_tamago.sh', 'scripts/fesos_ci.py',
         'scripts/test_policy.py', 'scripts/parent_tests.py', 'scripts/host_tests.py',
         'scripts/check_deadcode.py', 'scripts/check_govet.py', 'scripts/check_diff.py', 'scripts/changed_paths.py',
         'scripts/check_doc_links.py', 'scripts/coordination.py', 'scripts/de25_runtime.py',
@@ -105,7 +105,7 @@ RULES = [
     ('platform/embedded/**/*_test.cpp', 'none', None),
     ('platform/embedded/**/tests/**', 'none', None),
     ('platform/embedded/**/testdata/**', 'none', None),
-    ('platform/embedded/**', 'overlay', 'tamago'),
+    ('platform/embedded/**', 'overlay', 'fesos'),
     ('scripts/media*.py', 'full', 'boot-media'), ('platform/**', 'full', 'platform'),
     ('sources/FogCast/build/**', 'full', 'image'),
     ('sources/FogCast/Makefile', 'full', 'build-system'),
@@ -203,7 +203,7 @@ RULES = [
     # RetainArchive and Archive ship on the FesOS kit path. The callsite
     # boundary is guarded in test_hil_plan.py. Import reachability must not
     # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
-    ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),
+    ('sources/FogCast/corepackage/archive.go', 'overlay', 'fesos'),
     ('sources/FogCast/cmd/*/**', 'full', 'fogcast-unmapped-command'),
     # ui/** is compiled into fogcast-kit, fogcast-tenfoot and fogcast-api, so it
     # falls through to kit-go+host below.

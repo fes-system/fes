@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run TamaGo host tests, dual-board bare-metal builds, and QEMU regressions."""
+"""Run FesOS host tests, dual-board bare-metal builds, and QEMU regressions."""
 import argparse
 import ipaddress
 import json
@@ -11,7 +11,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-TAMAGO_DIR = ROOT / 'platform/embedded/fesos'
+FESOS_DIR = ROOT / 'platform/embedded/fesos'
 DEFAULT_QEMU_PROGRAMS = (
     'probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',
     'packages', 'admission', 'network', 'network-dhcp', 'tenfoot', 'storage', 'play',
@@ -132,15 +132,15 @@ def run_host_tests(root, host_go='go'):
 
 
 def check_qemu_builds(root, compiler, env, output):
-    tamago_dir = Path(root) / 'platform/embedded/fesos'
-    packages = list_buildable_packages(compiler, tamago_dir, env)
+    fesos_dir = Path(root) / 'platform/embedded/fesos'
+    packages = list_buildable_packages(compiler, fesos_dir, env)
     bin_dir = Path(output) / 'bin-qemu'
     bin_dir.mkdir(parents=True, exist_ok=True)
     entry = run_step(
         'build-qemu-all',
         [compiler, 'build', '-mod=readonly', '-trimpath', '-ldflags', QEMU_LINK_FLAGS,
          '-o', str(bin_dir) + os.sep, *packages],
-        cwd=tamago_dir,
+        cwd=fesos_dir,
         env=env,
     )
     entry['package_count'] = len(packages)
@@ -149,14 +149,14 @@ def check_qemu_builds(root, compiler, env, output):
 
 def check_nano_builds(root, compiler, module_cache, env, output):
     root = Path(root)
-    tamago_dir = root / 'platform/embedded/fesos'
+    fesos_dir = root / 'platform/embedded/fesos'
     nano_out = Path(output) / 'nano-probe'
     exp_env = dict(os.environ, FES_EXPERIMENTAL_DE25_EMBEDDED='1')
     steps = []
     try:
         steps.append(run_step(
             'build-de25-nano-probe',
-            [sys.executable, str(tamago_dir / 'run.py'), 'probe',
+            [sys.executable, str(fesos_dir / 'run.py'), 'probe',
              '--board', 'de25-nano',
              '--profile', str(root / 'platform/embedded/nano/probe-profile.json'),
              '--compiler', str(compiler),
@@ -174,14 +174,14 @@ def check_nano_builds(root, compiler, module_cache, env, output):
         raise RuntimeError(f'de25-nano probe cross-build did not emit {overlay}')
 
     nano_flags = ['-tags=de25nano', f'-overlay={overlay}']
-    packages = list_buildable_packages(compiler, tamago_dir, env, extra_args=nano_flags)
+    packages = list_buildable_packages(compiler, fesos_dir, env, extra_args=nano_flags)
     bin_dir = Path(output) / 'bin-nano'
     bin_dir.mkdir(parents=True, exist_ok=True)
     build_all = run_step(
         'build-de25-nano-all',
         [compiler, 'build', '-mod=readonly', *nano_flags, '-trimpath',
          '-ldflags', NANO_LINK_FLAGS, '-o', str(bin_dir) + os.sep, *packages],
-        cwd=tamago_dir,
+        cwd=fesos_dir,
         env=env,
     )
     build_all['package_count'] = len(packages)
@@ -194,7 +194,7 @@ def check_nano_builds(root, compiler, module_cache, env, output):
         [compiler, 'build', '-mod=readonly', '-tags=de25nano,de25tenfootserial',
          f'-overlay={overlay}', '-trimpath', '-ldflags', NANO_LINK_FLAGS,
          '-o', str(serial_bin) + os.sep, './cmd/fpgaload'],
-        cwd=tamago_dir,
+        cwd=fesos_dir,
         env=env,
     ))
     return steps
@@ -222,7 +222,7 @@ def _prepare_storage_fixture_disk(disk_path, *, cwd):
 
 def run_qemu_programs(root, compiler, module_cache, qemu, host, output, programs, timeout):
     root = Path(root)
-    tamago_dir = root / 'platform/embedded/fesos'
+    fesos_dir = root / 'platform/embedded/fesos'
     # Share the already-populated module cache so offline host helper builds
     # inside run.py (e.g., play -> ./cmd/session-fixtures with GOPROXY=off)
     # require no separate download.
@@ -237,7 +237,7 @@ def run_qemu_programs(root, compiler, module_cache, qemu, host, output, programs
         program, extra = QEMU_PROGRAM_VARIANTS.get(name, (name, ()))
         prog_out = Path(output) / f'qemu-{name}'
         cmd = [
-            sys.executable, str(tamago_dir / 'run.py'), program, *extra,
+            sys.executable, str(fesos_dir / 'run.py'), program, *extra,
             '--board', 'qemu',
             '--compiler', str(compiler),
             '--module-cache', str(module_cache),
@@ -361,7 +361,7 @@ def parse_args(argv=None):
                         default=Path(shutil.which('qemu-system-aarch64') or '/usr/bin/qemu-system-aarch64'))
     parser.add_argument('--host', type=Path,
                         default=ROOT / 'out/embedded-base-tools/fogcast-host')
-    parser.add_argument('--output', type=Path, default=ROOT / 'out/tamago-ci')
+    parser.add_argument('--output', type=Path, default=ROOT / 'out/fesos-ci')
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--qemu-programs', default=','.join(DEFAULT_QEMU_PROGRAMS))
     parser.add_argument('--skip-host-tests', action='store_true')

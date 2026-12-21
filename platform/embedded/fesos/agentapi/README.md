@@ -51,7 +51,7 @@ decides whether an absent signature is acceptable.
   streams, per-frame `SetWriteDeadline(10s)`).
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
-  (`network: null`; `tests/test_tamago_build_agent.py` pins all dormancy routes).
+  (`network: null`; `tests/test_fesos_build_agent.py` pins all dormancy routes).
 
 ## Verification
 

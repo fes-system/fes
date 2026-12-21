@@ -473,7 +473,14 @@ func (a *App) closeCollectionOverlaysLocked() {
 func (a *App) OSKOpen() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked()
+	return a.textEntryOpenLocked()
+}
+
+// textEntryOpenLocked reports whether key characters are text, not
+// shortcuts: the Library search, a name entry, a Settings field, or a room
+// that takes typed text (room.text_input). Every keyboard path asks this.
+func (a *App) textEntryOpenLocked() bool {
+	return a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() || a.roomTextInputLocked()
 }
 
 func (a *App) CollectionMenuOpen() bool {

@@ -31,12 +31,11 @@
 #   origin = "native"
 #   repo = "https://github.com/fes-system/fes-spectrum"  # always fes-system/fes-<family>
 #   commit = "<40-hex commit on the repository's main branch>"
-version = 2
-
-# The Quartus settings every MiSTer port producer runs with: the DE25 MiSTer
-# shell's toolchain (Quartus Pro 26.3 for Agilex 5).
-[producer.mister-port]
-quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }
+#
+# The Quartus settings the port producer runs with are the shell's, in
+# config/mister-port-producer.toml. fes reads this file when it is present and
+# has no pinned cores without it (ADR 0015).
+version = 3
 
 [[cores]]
 core_id = "mister.template"
@@ -60,7 +59,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
 commit = "9710f1a6776158473f737e359965a8de924a30a7"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.gba"

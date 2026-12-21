@@ -34,7 +34,7 @@ git_commit = _rules.git_commit
 
 GO_INVENTORY = 'config/hil-go-consumers.json'
 GO_ROOTS = ('sources/FogCast/', 'sources/misteross/expansion/')
-# RetainArchive ships on the FesOS kit path (classified overlay/tamago by
+# RetainArchive ships on the FesOS kit path (classified overlay/fesos by
 # the path rule). Package-level Linux build consumers are broader than that
 # call graph, so import reachability must not also mark it as a Linux kit binary.
 EMBEDDED_ONLY_GO_INPUTS = frozenset({'sources/FogCast/corepackage/archive.go'})
