@@ -24,7 +24,7 @@ pinmux=module('test_nano_pinmux',NANO/'hps_io.py')
 context=module('test_io_hps_context',NANO/'hps_context.py')
 cold=module('test_io_cold',NANO/'cold_profile.py')
 FIXTURE=ROOT/'tests/fixtures/nano/hps-io-handoff.bin'
-NATIVE=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+NATIVE=ROOT/'platform/embedded/fesos/nativefabric/testdata'
 
 def io_trace(firmware=None):
     source=json.loads((NATIVE/'hps-context.json').read_bytes())

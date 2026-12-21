@@ -25,11 +25,11 @@ class InputActionTraceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='fes-input-action-producer-') as temp:
             temp = Path(temp)
             output, overlay = temp/'producer.txt', temp/'overlay.json'
-            virtual = ROOT/'platform/embedded/tamago/nativefabric/program_action_export_test.go'
+            virtual = ROOT/'platform/embedded/fesos/nativefabric/program_action_export_test.go'
             overlay.write_text(json.dumps({'Replace': {str(virtual): str(FIXTURE/'export_test.go')}}))
             import os
             env = dict(os.environ, FES_INPUT_ACTION_EXPORT_PATH=str(output), FES_INPUT_ACTION_EXPORT_OWNER=OWNER)
-            result = subprocess.run([compiler, '-C', str(ROOT/'platform/embedded/tamago'),
+            result = subprocess.run([compiler, '-C', str(ROOT/'platform/embedded/fesos'),
                 'test', '-overlay', str(overlay), '-count=1', '-timeout=90s',
                 '-run', '^TestExportActualProgramInputActions$', './nativefabric'],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)

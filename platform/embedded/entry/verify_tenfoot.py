@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 _codec_spec=importlib.util.spec_from_file_location('fes_play_entry_payload',HERE/'payload.py')
 entry_payload=importlib.util.module_from_spec(_codec_spec);_codec_spec.loader.exec_module(entry_payload)
-sys.path.insert(0, str(HERE.parent / "tamago"))
+sys.path.insert(0, str(HERE.parent / "fesos"))
 from host_support import Guest  # noqa: E402
 from play_support import exercise  # noqa: E402
 
@@ -72,7 +72,7 @@ def main():
     if sha(disk) != disk_hash:
         raise ValueError("private FAT32 image differs from the recorded play input")
     commands = []
-    sources = [HERE / "verify_tenfoot.py", HERE / "payload.py", HERE / "startup.py", HERE.parent / "tamago/host_support.py", HERE.parent / "tamago/play_support.py"]
+    sources = [HERE / "verify_tenfoot.py", HERE / "payload.py", HERE / "startup.py", HERE.parent / "fesos/host_support.py", HERE.parent / "fesos/play_support.py"]
     source_hashes = {str(path.relative_to(ROOT)): sha(path) for path in sources}
     result = {"status": "running", "classification": "QEMU U-Boot and tenfoot software model; no physical FPGA",
               "native_elf_sha256": native_hash, "input_disk_sha256": disk_hash,

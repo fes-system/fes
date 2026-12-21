@@ -39,12 +39,30 @@ CORE = 'fes.pc386'
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
           'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
           'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
-          'fes.spectrum': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum128': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum-plus3': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.pentagon': 'boards/de25nano/spectrum/signoff_bases.py',
           'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py'}
+# A native family names its own table in its fes/core.toml [de25] (ADR 0015:
+# fes keeps tables only for the cores it holds).
+
+
+def table_path(core):
+    """The core's basis table, from fes's TABLES or its family's fes/core.toml; None if it has none."""
+    if core in TABLES:
+        return TABLES[core]
+    from scripts import core_family
+    from scripts.functional_execution import read_execution_data
+    try:
+        family = core_family.de25_cores(REPOSITORY, reader=read_execution_data).get(core)
+    except core_family.FamilyError as error:
+        raise BuildError('DE25 signoff findings: ' + str(error)) from error
+    return family and family['signoff_bases']
+
+
+def reviewed(core):
+    """Whether the core's records select the reviewed findings policy."""
+    return table_path(core) is not None
+
+
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
 # findings, those inside its core (emu), by a reviewed table per port in fes,
 # beside its config/cores.toml row and reviewed in the PR that pins the port.
@@ -175,8 +193,9 @@ def port_bases(core_id):
 
 def bases(core=CORE):
     """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
-    require(core in TABLES, 'no reviewed basis table for ' + str(core))
-    path = HERE.parents[2] / TABLES[core]
+    table = table_path(core)
+    require(table is not None, 'no reviewed basis table for ' + str(core))
+    path = HERE.parents[2] / table
     spec = importlib.util.spec_from_file_location('de25_%s_signoff_bases' % core.removeprefix('fes.'), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -195,7 +214,7 @@ def selected(directory):
     if policy == PORT_POLICY:
         require(port_core(record['parameters']['core_id']), 'port policy selected for another core')
         return True
-    require(policy is None or record['parameters']['core_id'] in TABLES, 'policy selected for another core')
+    require(policy is None or reviewed(record['parameters']['core_id']), 'policy selected for another core')
     return policy == POLICY
 
 

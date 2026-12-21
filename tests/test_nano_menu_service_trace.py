@@ -19,7 +19,7 @@ class MenuServiceTraceTests(unittest.TestCase):
         cls.temporary = tempfile.TemporaryDirectory(prefix='nano-menu-service-wire-', dir=ROOT/'out')
         cls.addClassCleanup(cls.temporary.cleanup)
         directory = Path(cls.temporary.name)/'wire'
-        result = subprocess.run(['go', '-C', str(ROOT/'platform/embedded/tamago'), 'test', '-count=1',
+        result = subprocess.run(['go', '-C', str(ROOT/'platform/embedded/fesos'), 'test', '-count=1',
             '-timeout', '90s', '-run', '^TestMenuProgramObservationsFollowVerifiedLifecycle$', './nativefabric'],
             env=dict(os.environ, GOWORK='off', FES_NANO_MENU_OBSERVATIONS=str(directory)),
             capture_output=True, text=True, timeout=120)

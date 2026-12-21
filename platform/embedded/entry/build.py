@@ -189,7 +189,7 @@ def main():
         receipt_path = args.nano_build.resolve(strict=True) / "result.json"
         profile_bytes, receipt_bytes = profile_path.read_bytes(), receipt_path.read_bytes()
         profile, receipt = json.loads(profile_bytes), json.loads(receipt_bytes)
-        nano_builder = HERE.parent / "tamago/build.py"
+        nano_builder = HERE.parent / "fesos/build.py"
         spec = importlib.util.spec_from_file_location("fes_nano_build", nano_builder)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

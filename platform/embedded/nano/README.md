@@ -22,7 +22,7 @@ receipt before an SD or QSPI image is emitted:
 flowchart LR
   Export["Sealed core + menu\nexports (CORESEL.JSN)"]
   Stage["cmd/stage-installer\n(MENU.*, PREFS.JSON)"]
-  SDK["tamago/run.py fpgaload\n(EL1 FesOS ELF)"]
+  SDK["fesos/run.py fpgaload\n(EL1 FesOS ELF)"]
   Entry["entry/build.py\n(EL2->EL1 gzip stub)"]
   BL31["firmware/build_terasic.py\n(EL3 BL31 + cold profile)"]
   UBoot["build_terasic_uboot.py\n(SPL + U-Boot fesboot FIT)"]

@@ -543,7 +543,7 @@ class AffectedTests(unittest.TestCase):
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
             ('FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
-            ('FES', 'platform/embedded/tamago/computer/generated/fes_de25_scanout.go'),
+            ('FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
             ('libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
         })
         result = plan([definition])
@@ -1125,7 +1125,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual({(module, path) for _, item, module, path in ast.literal_eval(registry)
                           if item == definition}, {
             ('FES', 'platform/embedded/firmware/generated/fes_embedded_tape.h'),
-            ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_tape.go'),
+            ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_tape.go'),
         })
         for path in EMBEDDED_TAPE_INPUTS:
             with self.subTest(path=path):
@@ -1133,7 +1133,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_control_input(path))
                 self.assertTrue(native_fabric_input(path))
@@ -1159,7 +1159,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/tamago/')
+                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_board_control_check_input(path))
         self.assertEqual(set(plan([*EMBEDDED_ROM_INPUTS,
@@ -1167,8 +1167,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
     def test_native_computer_has_no_shipped_core_consumer(self):
-        for path in ('platform/embedded/tamago/computer/computer.go',
-                     'platform/embedded/tamago/computer/testdata/probe.cpp',
+        for path in ('platform/embedded/fesos/computer/computer.go',
+                     'platform/embedded/fesos/computer/testdata/probe.cpp',
                      'sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml',
                      'sources/mister-packages/testdata/oracles/fes-embedded-computer.json'):
             with self.subTest(path=path):
@@ -1226,7 +1226,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                          if item == definition}
             self.assertEqual(consumers, {
                 ('FES', 'platform/embedded/firmware/generated/fes_embedded_' + stem + '.h'),
-                ('FES', 'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
+                ('FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_' + stem + '.go'),
             })
             paths = ['sources/mister-packages/' + definition,
                      'sources/mister-packages/testdata/oracles/fes-embedded-' + stem + '.json']
@@ -1252,8 +1252,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
     def test_tamago_inputs_select_tamago_lane_without_broadening_unrelated_changes(self):
         for path, expected_lanes in (
-            ('platform/embedded/tamago/gic/gic.go', {'parent', 'tamago'}),
-            ('platform/embedded/tamago/toolchain.lock.toml', {'parent', 'tamago'}),
+            ('platform/embedded/fesos/gic/gic.go', {'parent', 'tamago'}),
+            ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'tamago'}),
             ('platform/embedded/experiment.py', {'parent', 'tamago'}),
             ('platform/embedded/nano/probe-profile.json', {'parent', 'tamago'}),
             ('platform/embedded/nano/hps_context.py', {'parent', 'tamago'}),
@@ -1272,7 +1272,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
                 self.assertEqual(result['cores'], [])
         # Markdown docs still select no lanes.
-        self.assertFalse(any(plan(['platform/embedded/tamago/README.md'])['lanes'].values()))
+        self.assertFalse(any(plan(['platform/embedded/fesos/README.md'])['lanes'].values()))
         self.assertFalse(any(plan(['sources/FogCast/README.md'])['lanes'].values()))
         # Unrelated FPGA RTL, Linux runtime, or image edits do not select the tamago lane.
         self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['tamago'])
@@ -1317,7 +1317,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
     def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)
@@ -1355,7 +1355,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
     def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tamago = root / 'platform/embedded/tamago'
+            tamago = root / 'platform/embedded/fesos'
             embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
             tamago.mkdir(parents=True)
             embedded_host.mkdir(parents=True)

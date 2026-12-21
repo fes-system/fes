@@ -703,7 +703,7 @@ class NativeContainedConfigurationTraceTests(unittest.TestCase):
         """
         build='778899aabbccddee0011223344556677'
         identity=dict(self.identity,control_abi=0x10203041,build_id=build)
-        memory=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-reader-memory.json').read_text())
+        memory=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-reader-memory.json').read_text())
         memory.update(package_id=identity['package_id'],build_id=build)
         configuration=dict(self.configuration,build_id=build)
         contract={'format':1,'scope':'sealed-cold-ddr-read-v1','package_id':identity['package_id'],'build_id':build,
@@ -765,7 +765,7 @@ class NativeContainedConfigurationTraceTests(unittest.TestCase):
 
     def check_ddr_trace(self):
         """The DDR source remains blocked after pinned-memory/idle-stop proof."""
-        memory=json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-reader-memory.json').read_text())
+        memory=json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-reader-memory.json').read_text())
         memory.update(package_id=self.identity['package_id'],build_id=self.identity['build_id'])
         identity=dict(self.identity,control_abi=0x10203041)
         raw=self.stored_capture().replace('10203040','10203041')
@@ -1064,7 +1064,7 @@ class NativeComputerTraceTests(unittest.TestCase):
     configuration=NativeContainedConfigurationTraceTests.configuration
 
     def setUp(self):
-        data=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        data=ROOT/'platform/embedded/fesos/nativefabric/testdata'
         self.memory=json.loads((data/'hps-reader-memory.json').read_text())
         self.computer=json.loads((data/'hps-computer.json').read_text())
         for mapping in (self.memory,self.computer):
@@ -1540,7 +1540,7 @@ class NativeSDWriteTraceTests(unittest.TestCase):
         # five records. The cold prefix remains an explicit synthetic vector.
         result=subprocess.run(['go','test','-race','-count=1','-timeout','90s','-run',
             '^TestScratchActualFirmwarePIOWriteReadbackAndContainResume$','-v','./sdcontrol'],
-            cwd=ROOT/'platform/embedded/tamago',env=dict(os.environ,GOWORK='off'),
+            cwd=ROOT/'platform/embedded/fesos',env=dict(os.environ,GOWORK='off'),
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
         self.assertEqual(result.returncode,0,result.stdout)
         lines=[x[x.index('FES_NANO_SDWRITE '):] for x in result.stdout.splitlines() if 'FES_NANO_SDWRITE ' in x]
@@ -1620,7 +1620,7 @@ class NativeFATFileTraceTests(unittest.TestCase):
         # prefix. This establishes interoperability, never physical boot.
         result=subprocess.run(['go','test','-race','-count=1','-timeout','90s','-run',
             '^TestFATFileActualFirmwarePIOCreateUpdateResumeAndIndependentReadback$','-v','./sdcontrol'],
-            cwd=ROOT/'platform/embedded/tamago',env=dict(os.environ,GOWORK='off'),
+            cwd=ROOT/'platform/embedded/fesos',env=dict(os.environ,GOWORK='off'),
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
         self.assertEqual(result.returncode,0,result.stdout)
         lines=[x[x.index('FES_NANO_FATFILE '):] for x in result.stdout.splitlines() if 'FES_NANO_FATFILE ' in x]
@@ -1665,7 +1665,7 @@ class NativeFastFATFileTraceTests(unittest.TestCase):
         import os,subprocess
         result=subprocess.run(['go','test','-race','-count=1','-timeout','90s','-run',
             '^TestFATFileActualFirmwarePIOAt25MHzAndIndependentReadback$','-v','./sdcontrol'],
-            cwd=ROOT/'platform/embedded/tamago',env=dict(os.environ,GOWORK='off'),
+            cwd=ROOT/'platform/embedded/fesos',env=dict(os.environ,GOWORK='off'),
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
         self.assertEqual(result.returncode,0,result.stdout)
         lines=[x[x.index('FES_NANO_'):] for x in result.stdout.splitlines()

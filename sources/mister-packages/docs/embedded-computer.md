@@ -6,7 +6,7 @@ existing `fes.computer` GP transport. Its original map comes from the selected
 board producer at FES revision `79d616e85e19d65f0d645b67a85ffe7e142dcdfc`.
 The current overlay extends its register version to 1.1 with independent
 read-only fetch observations. The FES native
-[computer driver](../../../platform/embedded/tamago/computer/README.md)
+[computer driver](../../../platform/embedded/fesos/computer/README.md)
 consumes generated Go constants alongside the shared GP ABI constants.
 
 Identity/version, status, GPO, GPI and sticky fault registers occupy offsets

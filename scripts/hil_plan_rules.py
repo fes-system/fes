@@ -200,7 +200,7 @@ RULES = [
     # disks in fogcast-api.
     ('sources/FogCast/cmd/fes-spectrum-restore/**', 'none', None),
     ('sources/FogCast/cmd/fes-spectrum-disk/**', 'none', None),
-    # RetainArchive and Archive ship on the TamaGo kit path. The callsite
+    # RetainArchive and Archive ship on the FesOS kit path. The callsite
     # boundary is guarded in test_hil_plan.py. Import reachability must not
     # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
     ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),

@@ -322,7 +322,7 @@ read-only network frame capture and streaming endpoints:
    - `GET /api/v1/session/stream?target=<name>&source=...&format=...&fps=...&quality=...`
    - `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`
      (`-` writes image bytes to stdout; `--json` emits captured frame metadata).
-4. **Bare-Metal FesOS DE25 (`platform/embedded/tamago/`)**:
+4. **Bare-Metal FesOS DE25 (`platform/embedded/fesos/`)**:
    - Mirrors the same wire contract on `agentapi`: Bearer-authenticated,
      no-kit-lease, non-`ReadOnly`-gated `GET /v1/display/frame` and
      `GET /v1/display/stream` (max 4 concurrent streams, per-frame

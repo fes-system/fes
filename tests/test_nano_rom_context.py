@@ -22,7 +22,7 @@ cold=module('rom_cold_under_test',NANO/'cold_profile.py')
 
 class ROMContextTests(unittest.TestCase):
     def setUp(self):
-        data=ROOT/'platform/embedded/tamago/nativefabric/testdata'
+        data=ROOT/'platform/embedded/fesos/nativefabric/testdata'
         self.context=json.loads((data/'hps-context.json').read_bytes())
         self.context.update(programming_profile=hps.ROM_PROFILE,control_abi=0x10203041)
         self.control=json.loads((data/'hps-control.json').read_bytes())
