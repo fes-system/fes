@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	tamagoBusUSB       uint16 = 3
-	tamagoBusBluetooth uint16 = 5
-	tamagoStickZone           = int16(16384)
+	fesosBusUSB       uint16 = 3
+	fesosBusBluetooth uint16 = 5
+	fesosStickZone           = int16(16384)
 )
 
 var menuPadEventNames = [11]string{"up", "down", "left", "right", "return", "escape", "x", "i", "[", "]", "o"}
@@ -114,10 +114,10 @@ type multiPadProfile struct {
 
 func padStickDirs(leftX, leftY int16) [4]bool {
 	return [4]bool{
-		leftY < -tamagoStickZone,
-		leftY > tamagoStickZone,
-		leftX < -tamagoStickZone,
-		leftX > tamagoStickZone,
+		leftY < -fesosStickZone,
+		leftY > fesosStickZone,
+		leftX < -fesosStickZone,
+		leftX > fesosStickZone,
 	}
 }
 
@@ -143,8 +143,8 @@ func padAxisDirs(st usbhub.GamepadPadState) [6][2]bool {
 	axes := effectiveRawAxes(st)
 	var dirs [6][2]bool
 	for i := range axes {
-		dirs[i][0] = axes[i] < -tamagoStickZone
-		dirs[i][1] = axes[i] > tamagoStickZone
+		dirs[i][0] = axes[i] < -fesosStickZone
+		dirs[i][1] = axes[i] > fesosStickZone
 	}
 	return dirs
 }
@@ -230,7 +230,7 @@ func (p *ProgramMultiInputPlatform) syncTenfootPadTopology(force bool) {
 	}
 	for i := 0; i < n; i++ {
 		dev := p.padCache[i]
-		info := tamagoPadInfo(dev)
+		info := fesosPadInfo(dev)
 		tracked, exists := p.pads[dev.ID]
 		if !exists {
 			tracked = &trackedMultiPad{
@@ -709,10 +709,10 @@ func computerMaskFromControls(c map[remoteinput.Code]bool) uint8 {
 	return mask
 }
 
-func tamagoPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
-	bus := tamagoBusUSB
+func fesosPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
+	bus := fesosBusUSB
 	if dev.Bluetooth {
-		bus = tamagoBusBluetooth
+		bus = fesosBusBluetooth
 	}
 	identityName := dev.IdentityName
 	if identityName == "" {
@@ -720,10 +720,10 @@ func tamagoPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
 	}
 	return tenfoot.PadInfo{
 		Name:       dev.Name,
-		GUID:       tamagoPadGUID(bus, identityName, dev.Vendor, dev.Product, dev.Version),
+		GUID:       fesosPadGUID(bus, identityName, dev.Vendor, dev.Product, dev.Version),
 		Vendor:     dev.Vendor,
 		Product:    dev.Product,
-		Family:     tamagoPromptFamily(dev.Kind, dev.Vendor),
+		Family:     fesosPromptFamily(dev.Kind, dev.Vendor),
 		Recognised: dev.Kind != controllers.KindGenericHID && dev.Kind != controllers.KindUnknown,
 		Bluetooth:  dev.Bluetooth,
 		NoGuide:    dev.Kind == controllers.KindGenericHID || dev.Kind == controllers.KindUnknown,
@@ -731,7 +731,7 @@ func tamagoPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
 	}
 }
 
-func tamagoPromptFamily(kind controllers.Kind, vendor uint16) gfx.PromptFamily {
+func fesosPromptFamily(kind controllers.Kind, vendor uint16) gfx.PromptFamily {
 	switch kind {
 	case controllers.KindDualSense, controllers.KindDualShock4:
 		return gfx.PromptPlayStation
@@ -752,7 +752,7 @@ func tamagoPromptFamily(kind controllers.Kind, vendor uint16) gfx.PromptFamily {
 	}
 }
 
-func tamagoPadGUID(bus uint16, name string, vendor, product, version uint16) string {
+func fesosPadGUID(bus uint16, name string, vendor, product, version uint16) string {
 	var g [16]byte
 	binary.LittleEndian.PutUint16(g[0:], bus)
 	binary.LittleEndian.PutUint16(g[2:], sdlCRC16(name))

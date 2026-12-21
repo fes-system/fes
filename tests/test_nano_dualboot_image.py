@@ -168,7 +168,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
             chain_hex = "33" * 32
             atf_hex = "11" * 32
             entry_hex = "22" * 32
-            tamago_fit = _compile_its(dtc, root, "tamago", f"""
+            fesos_fit = _compile_its(dtc, root, "tamago", f"""
 / {{
     images {{
         atf {{ data = /incbin/("/dev/null"); }};
@@ -203,12 +203,12 @@ class DualBootHostAndImageTests(unittest.TestCase):
 
             tamago_dir = root / "tamago-build"
             tamago_dir.mkdir()
-            (tamago_dir / "u-boot.itb").write_bytes(tamago_fit)
+            (tamago_dir / "u-boot.itb").write_bytes(fesos_fit)
             (tamago_dir / "result.json").write_text(json.dumps({
                 "native_handoff": {"startup": {"mode": "autoboot"}},
                 "bl31_sha256": atf_hex,
-                "fit_sha256": hashlib.sha256(tamago_fit).hexdigest(),
-                "fit_size": len(tamago_fit),
+                "fit_sha256": hashlib.sha256(fesos_fit).hexdigest(),
+                "fit_size": len(fesos_fit),
             }))
 
             staging_dir = root / "staging"
@@ -231,7 +231,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 out_dir = root / "out-dualboot"
                 manifest = builder.assemble(
                     linux_sd, selector_dir, tamago_dir, out_dir,
-                    tamago_staging=staging_dir, default_os="linux",
+                    fesos_staging=staging_dir, default_os="linux",
                 )
                 self.assertEqual(manifest["status"], "assembled")
                 self.assertEqual(manifest["default_os"], "linux")
@@ -248,7 +248,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
 
                 verified_sha = verifier.verify(
                     linux_sd, selector_dir, tamago_dir, out_dir,
-                    tamago_staging=staging_dir, default_os="linux",
+                    fesos_staging=staging_dir, default_os="linux",
                 )
                 self.assertEqual(verified_sha, manifest["image_sha256"])
 
@@ -256,13 +256,13 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 out_nosplash = root / "out-dualboot-nosplash"
                 m_nosplash = builder.assemble(
                     linux_sd, selector_dir, tamago_dir, out_nosplash,
-                    tamago_staging=staging_dir, default_os="linux", no_boot_splash=True,
+                    fesos_staging=staging_dir, default_os="linux", no_boot_splash=True,
                 )
                 self.assertNotIn("boot_splash_sha256", m_nosplash["inputs"])
                 self.assertNotIn("splash.rbf", m_nosplash["dualboot_files"])
                 verifier.verify(
                     linux_sd, selector_dir, tamago_dir, out_nosplash,
-                    tamago_staging=staging_dir, default_os="linux", no_boot_splash=True,
+                    fesos_staging=staging_dir, default_os="linux", no_boot_splash=True,
                 )
                 with self.assertRaisesRegex(ValueError, "mutually exclusive"):
                     builder.assemble(
@@ -277,7 +277,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 (selector_nested / "result.json").write_text((selector_dir / "result.json").read_text())
                 tamago_nested = root / "tamago-nested"
                 (tamago_nested / "build").mkdir(parents=True)
-                (tamago_nested / "build" / "u-boot.itb").write_bytes(tamago_fit)
+                (tamago_nested / "build" / "u-boot.itb").write_bytes(fesos_fit)
                 (tamago_nested / "result.json").write_text((tamago_dir / "result.json").read_text())
 
                 out_tamago = root / "out-dualboot-tamago"
@@ -303,7 +303,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 (bad_stage / "FES").mkdir(parents=True)
                 (bad_stage / "FES/LINUX.ITB").write_bytes(b"overwrite")
                 with self.assertRaisesRegex(ValueError, "protected dual-boot"):
-                    builder.assemble(linux_sd, selector_dir, tamago_dir, root / "bad-stage-out", tamago_staging=bad_stage)
+                    builder.assemble(linux_sd, selector_dir, tamago_dir, root / "bad-stage-out", fesos_staging=bad_stage)
 
                 # Tampering checks on copied output directories.
                 def check_tamper(label, mutator):
@@ -311,7 +311,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                     shutil.copytree(out_dir, tampered)
                     mutator(tampered)
                     with self.assertRaises(ValueError, msg=f"tamper {label} was not rejected"):
-                        verifier.verify(linux_sd, selector_dir, tamago_dir, tampered, tamago_staging=staging_dir, default_os="linux")
+                        verifier.verify(linux_sd, selector_dir, tamago_dir, tampered, fesos_staging=staging_dir, default_os="linux")
 
                 def tamper_p2(d):
                     img = d / builder.IMAGE_NAME
@@ -343,13 +343,13 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 out_splash = root / "out-dualboot-splash"
                 m_splash = builder.assemble(
                     linux_sd, selector_dir, tamago_dir, out_splash,
-                    tamago_staging=staging_dir, boot_splash=splash_path,
+                    fesos_staging=staging_dir, boot_splash=splash_path,
                 )
                 self.assertEqual(m_splash["inputs"]["boot_splash_sha256"], builder.sha256_file(splash_path))
                 self.assertIn("splash.rbf", m_splash["dualboot_files"])
                 verifier.verify(
                     linux_sd, selector_dir, tamago_dir, out_splash,
-                    tamago_staging=staging_dir, boot_splash=splash_path,
+                    fesos_staging=staging_dir, boot_splash=splash_path,
                 )
                 # Tampering /splash.rbf on FAT fails verification.
                 bad_splash_dir = root / "tamper-splash"
@@ -358,7 +358,7 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verifier.verify(
                         linux_sd, selector_dir, tamago_dir, bad_splash_dir,
-                        tamago_staging=staging_dir, boot_splash=splash_path,
+                        fesos_staging=staging_dir, boot_splash=splash_path,
                     )
 
                 # Invalid splash alignment / collision fails closed.

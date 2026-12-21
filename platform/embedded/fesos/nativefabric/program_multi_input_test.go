@@ -48,10 +48,10 @@ func TestTamagoPadGUIDMatchesFogCastControllerGUID(t *testing.T) {
 	for _, dev := range devices {
 		dev := dev
 		t.Run(dev.Name, func(t *testing.T) {
-			info := tamagoPadInfo(dev)
-			bus := uint16(tamagoBusUSB)
+			info := fesosPadInfo(dev)
+			bus := uint16(fesosBusUSB)
 			if dev.Bluetooth {
-				bus = tamagoBusBluetooth
+				bus = fesosBusBluetooth
 			}
 			want := (linuxcontroller.Device{
 				Name: dev.IdentityName, Bus: bus, Vendor: dev.Vendor, Product: dev.Product, Version: dev.Version,
@@ -181,10 +181,10 @@ func TestTamagoWiredXPadHubGUIDMatchesFogCast(t *testing.T) {
 		t.Fatalf("got %d attached pads, want %d", n, len(cases))
 	}
 	for i, tc := range cases {
-		info := tamagoPadInfo(buf[i])
+		info := fesosPadInfo(buf[i])
 		wantGUID := (linuxcontroller.Device{
 			Name:    tc.wantName,
-			Bus:     tamagoBusUSB,
+			Bus:     fesosBusUSB,
 			Vendor:  tc.vid,
 			Product: tc.pid,
 			Version: tc.version,
@@ -1710,9 +1710,9 @@ func TestProgramMultiInputPlatformRefreshesPadIdentityOnBluetoothGeneration(t *t
 		Bluetooth:    true,
 		Player:       1,
 	}
-	oldGUID := tamagoPadInfo(pad).GUID
+	oldGUID := fesosPadInfo(pad).GUID
 	pad.Version = 0x0100
-	newGUID := tamagoPadInfo(pad).GUID
+	newGUID := fesosPadInfo(pad).GUID
 	rawPrefs, err := json.Marshal(struct {
 		Controllers map[string]inputmap.Profile `json:"controllers"`
 	}{Controllers: map[string]inputmap.Profile{
@@ -1958,8 +1958,8 @@ func TestProgramMultiInputPlatformProfilesApplyToKeyboardEmulatedCore(t *testing
 		Controllers map[string]inputmap.Profile `json:"controllers"`
 	}{
 		Controllers: map[string]inputmap.Profile{
-			tamagoPadInfo(xboxPad).GUID: {Preset: inputmap.PresetSwapAB},
-			tamagoPadInfo(hidPad).GUID:  {Mapping: "a:b10,dpup:h0.1"},
+			fesosPadInfo(xboxPad).GUID: {Preset: inputmap.PresetSwapAB},
+			fesosPadInfo(hidPad).GUID:  {Mapping: "a:b10,dpup:h0.1"},
 		},
 	})
 	if err != nil {
@@ -2162,7 +2162,7 @@ func TestProgramMultiInputPlatformGenericHIDHighButtonsAndExtraAxes(t *testing.T
 	if err := json.Unmarshal(rawPrefs, &parsedPrefs); err != nil {
 		t.Fatalf("unmarshal prefs: %v", err)
 	}
-	savedMapping := parsedPrefs.Controllers[tamagoPadInfo(hidPad).GUID].Mapping
+	savedMapping := parsedPrefs.Controllers[fesosPadInfo(hidPad).GUID].Mapping
 	for _, want := range []string{"a:b20", "b:b31", "x:+a5", "leftx:a2", "lefty:a3"} {
 		if !strings.Contains(savedMapping, want) {
 			t.Fatalf("saved mapping %q missing %q", savedMapping, want)
@@ -2329,10 +2329,10 @@ func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
 		Player:       2,
 	}
 
-	if !tamagoPadInfo(genericPad).NoGuide {
+	if !fesosPadInfo(genericPad).NoGuide {
 		t.Fatal("expected KindGenericHID to set PadInfo.NoGuide=true")
 	}
-	if tamagoPadInfo(dualSense).NoGuide {
+	if fesosPadInfo(dualSense).NoGuide {
 		t.Fatal("expected KindDualSense to set PadInfo.NoGuide=false")
 	}
 

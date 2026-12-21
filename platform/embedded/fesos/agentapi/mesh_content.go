@@ -25,7 +25,7 @@ import (
 
 const (
 	// DefaultMeshContentRoot is the shared FESDATA3 directory used by both Linux
-	// (/media/fat/fogcast/mesh-content) and bare-metal TamaGo.
+	// (/media/fat/fogcast/mesh-content) and bare-metal FesOS.
 	DefaultMeshContentRoot = "fogcast/mesh-content"
 	// DefaultMeshLauncherConfigPath is the launcher credential path on FESDATA3.
 	DefaultMeshLauncherConfigPath = "fogcast/launcher.json"

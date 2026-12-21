@@ -22,7 +22,7 @@ import (
 
 const (
 	// DefaultContentCacheRoot is the shared FESDATA3 directory used by both Linux
-	// (/media/fat/fogcast/cache) and bare-metal TamaGo.
+	// (/media/fat/fogcast/cache) and bare-metal FesOS.
 	DefaultContentCacheRoot = "fogcast/cache"
 	// DefaultContentCacheMaxBytes bounds the total cached ROM size.
 	DefaultContentCacheMaxBytes int64 = 2 << 30

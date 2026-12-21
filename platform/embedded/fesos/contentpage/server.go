@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package contentpage serves the DE25 TamaGo LAN browser upload UI (:8080)
+// Package contentpage serves the DE25 FesOS LAN browser upload UI (:8080)
 // sharing the HTML page and API contract with FogCast while persisting user
 // games to writable FESDATA3 ext4 storage under the native SD lease.
 package contentpage

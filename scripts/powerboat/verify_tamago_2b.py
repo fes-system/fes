@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify DE25 TamaGo 2B HTTP/UART smoke cleanly across U-Boot and TamaGo boot paths."""
+"""Verify DE25 FesOS 2B HTTP/UART smoke cleanly across U-Boot and FesOS boot paths."""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +36,7 @@ UBOOT_PATH = "/media/fat/u-boot.itb"
 AGENT_JSON_PATH = "/media/fat/FES/AGENT.JSN"
 AGENT_TOML_PATH = "/media/fat/fogcast/agent.toml"
 
-BOOT_CFG_CLEARED_TAMAGO_RE = re.compile(r"FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
+BOOT_CFG_CLEARED_FESOS_RE = re.compile(r"FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
 BOOT_CFG_CLEARED_UBOOT_RE = re.compile(r"FES dual-boot: cleared one-shot next in FES/BOOT\.CFG")
 BOOT_CFG_CLEARED_ANY_PAT = (
     r"(?:FES_NATIVE_BOOT_CFG_CLEARED next=fesos|FES dual-boot: cleared one-shot next in FES/BOOT\.CFG)"
@@ -104,7 +104,7 @@ def match_boot_cfg_cleared(uart_text: str) -> str | None:
     """Identify which boot stage logged the one-shot BOOT.CFG clear."""
     if BOOT_CFG_CLEARED_UBOOT_RE.search(uart_text):
         return "uboot"
-    if BOOT_CFG_CLEARED_TAMAGO_RE.search(uart_text):
+    if BOOT_CFG_CLEARED_FESOS_RE.search(uart_text):
         return "tamago"
     return None
 
@@ -776,7 +776,7 @@ class Runner:
             self.stop_lease_renewal()
             self._lease_token = ""
 
-    def exercise_tamago_http(
+    def exercise_fesos_http(
         self,
         base_url: str,
         tok: str,
@@ -1114,9 +1114,9 @@ class Runner:
             assert os.path.exists(self.profile["uart_dev"]), f"missing UART {self.profile['uart_dev']}"
 
             agent_jsn = json.loads(self.kssh_text(f"cat {AGENT_JSON_PATH}", timeout=20))
-            tamago_tok = agent_jsn["token"]
+            fesos_tok = agent_jsn["token"]
             toml_tok = self.kssh_text(f'grep "^token" {AGENT_TOML_PATH} | cut -d= -f2 | xargs', timeout=30).strip()
-            if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", tamago_tok):
+            if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", fesos_tok):
                 raise RuntimeError("invalid AGENT.JSN token")
             if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", toml_tok):
                 raise RuntimeError("invalid agent.toml token")
@@ -1198,7 +1198,7 @@ class Runner:
         results: dict = {"passed": False}
         http_err: Exception | None = None
         boot_off = 0
-        tamago_base_url: str | None = None
+        fesos_base_url: str | None = None
         restore_ok = False
         try:
             self.uart_open()
@@ -1229,14 +1229,14 @@ class Runner:
             cleared_by = match_boot_cfg_cleared(utext)
             if cleared_by is None:
                 raise RuntimeError("missing one-shot BOOT.CFG clear evidence on UART")
-            tamago_base_url = parse_agent_base_url(utext)
-            if not tamago_base_url:
+            fesos_base_url = parse_agent_base_url(utext)
+            if not fesos_base_url:
                 raise RuntimeError("could not parse TamaGo agent addr from UART")
-            self.log(f"Discovered TamaGo base URL: {tamago_base_url} (boot_cfg_cleared_by={cleared_by})")
+            self.log(f"Discovered TamaGo base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
 
-            results = self.exercise_tamago_http(
-                tamago_base_url,
-                tamago_tok,
+            results = self.exercise_fesos_http(
+                fesos_base_url,
+                fesos_tok,
                 fcore_bytes,
                 self.fcore.stem,
                 audio_fcore_bytes=audio_fcore_bytes,
@@ -1275,10 +1275,10 @@ class Runner:
             try:
                 if not self.linux_boot_id():
                     reboot_sent = False
-                    if not tamago_base_url and self.uart is not None:
-                        tamago_base_url = parse_agent_base_url(self.uart_text(boot_off))
-                    if tamago_base_url:
-                        reboot_sent = self.cleanup_return_to_linux(tamago_base_url, tamago_tok)
+                    if not fesos_base_url and self.uart is not None:
+                        fesos_base_url = parse_agent_base_url(self.uart_text(boot_off))
+                    if fesos_base_url:
+                        reboot_sent = self.cleanup_return_to_linux(fesos_base_url, fesos_tok)
                     if not reboot_sent and self.uart is not None:
                         utext_now = self.uart_text(boot_off)
                         if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):

@@ -42,7 +42,7 @@ func InputAgentInstanceID(bootID string) string {
 	if bootID == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte("fes-tamago-input-agent:" + bootID))
+	sum := sha256.Sum256([]byte("fesos-input-agent:" + bootID))
 	return hex.EncodeToString(sum[:16])
 }
 

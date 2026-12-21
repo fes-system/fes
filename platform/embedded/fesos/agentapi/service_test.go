@@ -338,10 +338,10 @@ func TestServiceDefaultMDNSNamesDerivedFromTargetID(t *testing.T) {
 		t.Fatalf("mdns.Browse(from link2): %v", err)
 	}
 
-	if len(gotFrom1) != 1 || gotFrom1[0].Instance != "FES-TamaGo-111111112222" || gotFrom1[0].Host != "fes-tamago-111111112222.local" || mdns.ParseFogCastTXT(gotFrom1[0].TXT).TargetID != id1 {
+	if len(gotFrom1) != 1 || gotFrom1[0].Instance != "FesOS-111111112222" || gotFrom1[0].Host != "fesos-111111112222.local" || mdns.ParseFogCastTXT(gotFrom1[0].TXT).TargetID != id1 {
 		t.Fatalf("unexpected default mDNS service for %s: %+v", id1, gotFrom1)
 	}
-	if len(gotFrom2) != 1 || gotFrom2[0].Instance != "FES-TamaGo-aaaa1111bbbb" || gotFrom2[0].Host != "fes-tamago-aaaa1111bbbb.local" || mdns.ParseFogCastTXT(gotFrom2[0].TXT).TargetID != id2 {
+	if len(gotFrom2) != 1 || gotFrom2[0].Instance != "FesOS-aaaa1111bbbb" || gotFrom2[0].Host != "fesos-aaaa1111bbbb.local" || mdns.ParseFogCastTXT(gotFrom2[0].TXT).TargetID != id2 {
 		t.Fatalf("unexpected default mDNS service for %s: %+v", id2, gotFrom2)
 	}
 }

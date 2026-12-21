@@ -220,9 +220,9 @@ interlock applies. `make verify-de25-dualboot-image` calls
 
 ```sh
 FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
-  DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+  DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
 FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
-  DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+  DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
 ```
 
 The assembler default for `/FES/BOOT.CFG` is `--default-os linux`. Pass

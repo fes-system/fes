@@ -351,7 +351,7 @@ func TestControllableTargetServiceWithOptionsAndMenuOnlyLaunch(t *testing.T) {
 	}
 	ep := &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:03")}
 	sw := &targetBootSwitcherStub{
-		status: agentapi.BootOSStatus{Active: bootconfig.OSTamago, Default: bootconfig.OSLinux, Source: "file"},
+		status: agentapi.BootOSStatus{Active: bootconfig.OSFesOS, Default: bootconfig.OSLinux, Source: "file"},
 	}
 	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f9", Token: "controller-secret", Port: 8283}
 	agentSvc, err := backend.NewControllableTargetServiceWithOptions(ep, cfg, svc.Status().Owner, testProgramBootID, TargetServiceOptions{

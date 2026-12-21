@@ -376,7 +376,7 @@ func (s *programBootSwitcher) FinalizeStartupTrial(ctx context.Context) {
 		defer cancel()
 
 		var (
-			nextStatus *agentapi.BootTrialStatus
+			nextStatus  *agentapi.BootTrialStatus
 			backupAvail bool
 		)
 		err := s.runWithStorage(trialCtx, func(actionCtx context.Context) error {
@@ -517,7 +517,7 @@ func (s *programBootSwitcher) currentBootOSStatusLocked() agentapi.BootOSStatus 
 		}
 	}
 	st := agentapi.BootOSStatus{
-		Active:          bootconfig.OSTamago,
+		Active:          bootconfig.OSFesOS,
 		Default:         cfg.Default,
 		Next:            cfg.Next,
 		Source:          src,
@@ -551,7 +551,7 @@ func (s *programBootSwitcher) BootOSStatus(ctx context.Context) (agentapi.BootOS
 		}
 	}
 	st := agentapi.BootOSStatus{
-		Active:          bootconfig.OSTamago,
+		Active:          bootconfig.OSFesOS,
 		Default:         cfg.Default,
 		Next:            cfg.Next,
 		Source:          src,
@@ -600,7 +600,7 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 		s.hasCache = true
 		return agentapi.BootOSResult{
 			BootOSStatus: agentapi.BootOSStatus{
-				Active:          bootconfig.OSTamago,
+				Active:          bootconfig.OSFesOS,
 				Default:         cfg.Default,
 				Next:            cfg.Next,
 				Source:          "file",
@@ -634,7 +634,7 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	s.hasCache = true
 	return agentapi.BootOSResult{
 		BootOSStatus: agentapi.BootOSStatus{
-			Active:          bootconfig.OSTamago,
+			Active:          bootconfig.OSFesOS,
 			Default:         cfg.Default,
 			Next:            cfg.Next,
 			Source:          "file",
@@ -702,7 +702,7 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 			return rErr
 		}
 		if reboot {
-			cfg, rErr = bootconfig.SelectOS(actionCtx, s.vol, bootconfig.OSTamago, false)
+			cfg, rErr = bootconfig.SelectOS(actionCtx, s.vol, bootconfig.OSFesOS, false)
 			if rErr == nil {
 				rErr = s.vol.Flush()
 			}
@@ -734,7 +734,7 @@ func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks 
 		s.rebootPending = true
 		s.pendingUploadReboot = true
 		status = agentapi.BootOSStatus{
-			Active:          bootconfig.OSTamago,
+			Active:          bootconfig.OSFesOS,
 			Default:         cfg.Default,
 			Next:            cfg.Next,
 			Source:          "file",
