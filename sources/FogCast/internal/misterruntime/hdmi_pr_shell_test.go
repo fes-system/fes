@@ -1,12 +1,49 @@
 package misterruntime
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+func TestHdmiPrShellDispatchesStagedPC286Disk(t *testing.T) {
+	ctx := context.Background()
+	image := bytes.Repeat([]byte{0xf6}, 1<<20)
+	sum := sha256.Sum256(image)
+	sha := hex.EncodeToString(sum[:])
+	reply := `{"protocol":2,"ok":true,"state":"idle","execution":"none","system":null,"core":null,"error":null,"version":"test","capabilities":{"programming_profiles":[],"abis":[],"active_interfaces":[]},"active_package":null,"runtime_instance":"0123456789abcdef0123456789abcdef","generation":null,"inspected_package":null,"hdmi_pr_shell":{"supported":true,"active":true,"scanout_active":true,"window_open":true,"core_running":true,"active_persona":"pc286","personas":["idle","pc286"]}}` + "\n"
+	socket := newSequenceSocketFixture(t, []string{reply})
+	root := t.TempDir()
+	runtime := NewRuntime(NewClient(socket.path), "", 0, 0, WithDiskImageRoot(root))
+	if _, apiErr := runtime.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	req := protocol.HdmiPrShellRequest{Action: "switch", Persona: "pc286", GameID: "dos", ATADisk: &protocol.StagedDisk{
+		SHA256: sha, Size: int64(len(image)), Geometry: protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63},
+	}}
+	if _, apiErr := runtime.HdmiPrShell(ctx, req); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	frames := socket.wait(t)
+	var frame struct {
+		Operation string         `json:"operation"`
+		GameID    string         `json:"game_id"`
+		Disk      ataDiskRequest `json:"ata_disk"`
+	}
+	if err := json.Unmarshal([]byte(frames[0]), &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame.Operation != "hdmi_pr_shell_switch" || frame.GameID != "dos" || frame.Disk.Path != filepath.Join(root, sha+".img") ||
+		frame.Disk.DataRoot != MediaDataRoot || frame.Disk.BaseMediaID != sha || frame.Disk.Size != int64(len(image)) || frame.Disk.Heads != 16 {
+		t.Fatalf("unexpected disk dispatch: %+v", frame)
+	}
+}
 
 func TestHdmiPrShellClientAndRuntimeDispatch(t *testing.T) {
 	reply := func(ok bool, state string, shell map[string]any, errObj map[string]any) string {
@@ -196,8 +233,8 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 						"device":              "A5EB013BB23BE4SCS",
 						"programming_profile": "de25-hdmi-pr-shell-v1",
 					},
-					"payload": map[string]any{"file": "core.rbf", "size": 1024, "sha256": zeros64},
-					"abi":     map[string]any{"id": abiID, "major": abiMajor, "minor": abiMinor},
+					"payload":    map[string]any{"file": "core.rbf", "size": 1024, "sha256": zeros64},
+					"abi":        map[string]any{"id": abiID, "major": abiMajor, "minor": abiMinor},
 					"interfaces": ifaces,
 					"build": map[string]any{
 						"id":            buildID,
@@ -281,14 +318,14 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 				withShell[k] = v
 			}
 			withShell["hdmi_pr_shell"] = map[string]any{
-				"supported":         true,
-				"active":            true,
-				"scanout_active":    true,
-				"core_running":      true,
-				"active_persona":    tc.name,
-				"active_core_id":    tc.coreID,
-				"package_id":        pkgID,
-				"personas":          []string{"idle", "zx81", "486sx", "pong", "riscv"},
+				"supported":      true,
+				"active":         true,
+				"scanout_active": true,
+				"core_running":   true,
+				"active_persona": tc.name,
+				"active_core_id": tc.coreID,
+				"package_id":     pkgID,
+				"personas":       []string{"idle", "zx81", "486sx", "pong", "riscv"},
 			}
 			if _, shell, err := decodeHdmiPrShellResponse(req(withShell)); err != nil || !shell.CoreRunning {
 				t.Fatalf("decodeHdmiPrShellResponse failed: err=%v shell=%+v", err, shell)
@@ -303,6 +340,33 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 				t.Fatalf("reconcileActiveCore = %+v", st)
 			}
 		})
+	}
+	pc286Ifaces := []map[string]any{
+		{"id": "fes.audio.pcm-s16-stereo-48k", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-ata-paged", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.keyboard.events", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.media.ata-disk", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.memory.hps-ddr", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+	}
+	pc286Units := []map[string]any{{"unit": 0,
+		"interface": map[string]any{"id": "fes.media.ata-disk", "major": 1, "minor": 0},
+		"min_bytes": 1048576, "max_bytes": int64(2147483648), "chunk_bytes": 65536, "state": "ready", "saveable": false,
+		"persistence": map[string]any{"mode": "persistent", "game_id": "dos", "base_media_id": zeros64, "revision": "absent"}}}
+	pc286 := buildResponse("pc286", "fes.pc286", "pc286", 1, 1, "fes.computer", "000000000000000000000000c003000b", pc286Ifaces, pc286Units)
+	pc286["active_package"].(map[string]any)["persistence_mode"] = "persistent"
+	decoded, err := decodeProtocol2Response(req(pc286))
+	if err != nil {
+		t.Fatalf("persistent pc286 status rejected: %v", err)
+	}
+	status := NewRuntime(nil, "", 0, 0).reconcileActiveCore(decoded, false)
+	if status.CorePackage == nil || status.CorePackage.PersistenceMode != "persistent" || !protocol.PersistentMediaBound(status.CorePackage) {
+		t.Fatalf("pc286 disk binding lost during reconciliation: %+v", status)
+	}
+	pc286["active_package"].(map[string]any)["persistence_mode"] = "volatile"
+	if _, err := decodeProtocol2Response(req(pc286)); err == nil {
+		t.Fatal("persistent disk must not be reported as volatile")
 	}
 
 	// Negative cases: wrong platform or missing observed ABI must be rejected.

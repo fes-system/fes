@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace mister {
@@ -101,13 +102,15 @@ public:
 		std::uint16_t* observed_caps = nullptr,
 		CoreDescriptor* active_descriptor = nullptr,
 		std::uint32_t* observed_caps_32 = nullptr,
-		const std::string& firmware_path = "");
-	Error StopToIdle(std::uint64_t deadline);
+		const std::string& firmware_path = "",
+		const std::function<Error(FesGpCoreDriver&, const CoreDescriptor&, std::uint64_t)>& prepare_media = {},
+		const std::function<Error()>& retire_media = {});
+	Error StopToIdle(std::uint64_t deadline, const std::function<Error()>& retire_media = {});
 	Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info);
 	Error SubmitScanoutFrame(std::uint8_t slot, std::uint32_t sequence,
 		std::uint64_t deadline);
 	Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames);
-	Error Shutdown(std::uint64_t deadline);
+	Error Shutdown(std::uint64_t deadline, const std::function<Error()>& retire_media = {});
 	De25HdmiPrShellSessionStatus Status() const;
 	bool ActiveDescriptor(CoreDescriptor* out) const;
 

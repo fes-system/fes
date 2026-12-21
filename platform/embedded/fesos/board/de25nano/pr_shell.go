@@ -433,6 +433,21 @@ func (b *PRShellHPSWindowBackend) CpuHdmiCaptureSlice(offset, length uint64) ([]
 	return win.GrantSlice(offset, length)
 }
 
+// PagedAtaWindow returns the current grant for the persona's ATA server. The
+// session stops that server before it revokes or replaces the grant.
+func (b *PRShellHPSWindowBackend) PagedAtaWindow() (*hpswindow.Window, error) {
+	b.mu.Lock()
+	win := b.win
+	b.mu.Unlock()
+	if win == nil || !win.Ready() {
+		return nil, errors.New("de25-pr-shell: HPS window is not open")
+	}
+	if err := win.Check(); err != nil {
+		return nil, err
+	}
+	return win, nil
+}
+
 // ReleaseAfterQuiesce revokes the bounded HPS window after persona stop/quiesce.
 func (b *PRShellHPSWindowBackend) ReleaseAfterQuiesce(ctx context.Context) error {
 	b.mu.Lock()

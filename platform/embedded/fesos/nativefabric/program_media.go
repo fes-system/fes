@@ -90,6 +90,13 @@ func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
 	p := s.state
 	p.viewMu.Lock()
 	defer p.viewMu.Unlock()
+	if p.prShellActive && p.prShellRunning {
+		st := p.prShellAtaState
+		if !st.mounted {
+			return nil
+		}
+		return []ProgramMediaUnit{{Unit: protocol.AtaDiskUnit, Mounted: true, Format: st.format, Bytes: st.bytes, SHA256: st.sha256}}
+	}
 	if p.view.State != ProgramRunning {
 		return nil
 	}

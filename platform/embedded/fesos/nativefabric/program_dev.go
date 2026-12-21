@@ -141,6 +141,33 @@ func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, ge
 	}
 }
 
+func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bool) {
+	if s == nil || s.state == nil {
+		return nil, false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	if !p.prShellActive || !p.prShellRunning {
+		p.viewMu.Unlock()
+		return nil, false
+	}
+	desc, pkgID, gen, disk := p.prShellDesc, p.prShellPackageID, p.prShellGen, p.prShellAtaState
+	p.viewMu.Unlock()
+	cps := buildPRShellCorePackageStatus(desc, pkgID, gen)
+	var states [4]programMediaUnitState
+	states[protocol.AtaDiskUnit] = disk
+	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
+	for _, iface := range cps.ActiveInterfaces {
+		if iface.ID == cg.FesComputerInterfaceMediaAtaDiskID {
+			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, states)...)
+		}
+	}
+	if disk.persistent && protocol.PersistentMediaStatusValid(cps) {
+		cps.PersistenceMode = "persistent"
+	}
+	return cps, true
+}
+
 func hasPongPersistence(desc corepackage.Descriptor) bool {
 	return descriptorDeclaresInterface(desc, "fes.persistence.words") &&
 		descriptorDeclaresInterface(desc, "fes.pong.progress")
@@ -388,14 +415,14 @@ func buildMediaUnitStatuses(
 func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	seen := map[string]protocol.RuntimeInterface{
 		cg.FesComputerInterfaceVideoFixed720p60ID:     {ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1},
-		cg.FesComputerInterfaceKeyboardHidID:        {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
-		cg.FesComputerInterfaceGamepadPortsID:       {ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1},
+		cg.FesComputerInterfaceKeyboardHidID:          {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
+		cg.FesComputerInterfaceGamepadPortsID:         {ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1},
 		cg.FesComputerInterfaceAudioPcmS16Stereo48kID: {ID: cg.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1},
 		cg.FesComputerInterfaceVideoSessionDisplayID:  {ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1},
-		"fes.fabric.video.display-plane":             {ID: "fes.fabric.video.display-plane", Major: 1},
+		"fes.fabric.video.display-plane":              {ID: "fes.fabric.video.display-plane", Major: 1},
 		runtimeadmission.DE25ScanoutInterfaceID:       {ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
-		runtimeadmission.PC386NativeCaptureID:        {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
-		runtimeadmission.DE25NativeCaptureID:         {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
+		runtimeadmission.PC386NativeCaptureID:         {ID: runtimeadmission.PC386NativeCaptureID, Major: 1},
+		runtimeadmission.DE25NativeCaptureID:          {ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
 	}
 	for _, iface := range runtimeadmission.DE25MachineInterfaces() {
 		seen[iface.ID] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}

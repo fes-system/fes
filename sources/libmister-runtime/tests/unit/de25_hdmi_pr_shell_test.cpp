@@ -1844,7 +1844,16 @@ void PersonaDriverTests()
 	phys_gp.build_lo = 0xc003000bu;
 	phys_gp.ack = false;
 	phys_gp.firmware_bytes = 0;
-	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	bool media_prepared_held = false;
+	auto prepare_media = [&](FesGpCoreDriver& held_driver, const CoreDescriptor& desc, std::uint64_t) {
+		assert(&held_driver == &drv && desc.core.id == "fes.pc286");
+		assert(!phys_gp.running && window.IsOpen());
+		assert(held_driver.AtaDiskPagedCapable());
+		media_prepared_held = true;
+		return Error{};
+	};
+	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, "", prepare_media).ok());
+	assert(media_prepared_held);
 	assert(active_desc.core.id == "fes.pc286" && active_desc.core.system == "pc286");
 	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
 	assert(caps == 0x3009u && caps32 == 0x01013009u);
@@ -1866,7 +1875,14 @@ void PersonaDriverTests()
 		FesApplicationCapabilityGamepadPorts;
 	phys_gp.build_lo = 0xc003000cu;
 	phys_gp.ack = false;
-	assert(session.SwitchPersona("sg1000", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	bool media_retired_held = false;
+	auto retire_media = [&] {
+		assert(!phys_gp.running && window.IsOpen());
+		media_retired_held = true;
+		return Error{};
+	};
+	assert(session.SwitchPersona("sg1000", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, "", {}, retire_media).ok());
+	assert(media_retired_held);
 	assert(active_desc.core.id == "fes.sg1000" && active_desc.core.system == "sg1000");
 	assert(active_desc.abi.id == FesApplicationABIID && caps == 0x0036u);
 	assert(De25Declares(active_desc, FesApplicationInterfaceMediaBlobID));
@@ -2078,7 +2094,24 @@ void PersonaDriverTests()
 		assert(!csession.Status().window_open && !cwin.IsOpen());
 		assert(!De25Declares(desc, FesComputerInterfaceVideoSessionDisplayID));
 
-		assert(csession.Shutdown(clk.NowMs() + 500).ok());
+		// A failed media retirement after Hold must keep the window mapped and
+		// prevent the partial reconfiguration from discarding the old persona.
+		cops.expected_persona = cb.specs[1].bytes;
+		cops.loaded_hw_persona = cb.specs[1].hardware_id;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[1].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("zx81", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		const auto swaps_before_failed_save = csession.Status().hot_swap_count;
+		const Error save_failed = csession.StopToIdle(clk.NowMs() + 500, [&] {
+			assert(!cphys_gp.running && cwin.IsOpen());
+			return Error{ErrorCode::save_failed, "injected save failure", "media_data"};
+		});
+		assert(save_failed.code == ErrorCode::save_failed && csession.Status().poisoned);
+		assert(cwin.IsOpen() && csession.Status().hot_swap_count == swaps_before_failed_save);
+		assert(csession.Shutdown(clk.NowMs() + 500, [] { return Error{}; }).ok());
 	}
 
 	close(lease);

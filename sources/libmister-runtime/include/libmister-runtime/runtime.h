@@ -691,6 +691,9 @@ struct HdmiPrShellRequest {
 	std::string persona;
 	std::string firmware_path;
 	bool requires_hps_window = false;
+	std::string game_id;
+	bool has_ata_disk = false;
+	AtaDiskImage ata_disk;
 };
 
 struct HdmiPrShellStatus {
@@ -982,13 +985,16 @@ public:
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "")
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const AtaDiskImage* ata_disk = nullptr)
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
 		(void)generation;
 		(void)firmware_path;
+		(void)game_id;
+		(void)ata_disk;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}

@@ -101,6 +101,21 @@ FogCast host routes (bound to a target):
 A `switch` body names `persona` and may name `firmware_path` and
 `requires_hps_window`. `start` may name `bundle_path` or `package_id`.
 
+For `pc286` (or `fes.pc286`), the switch may also bind a staged hard disk.
+First stage the image on the target using the existing hard-disk image route.
+Then include both `game_id` and `ata_disk` in the switch body. The disk object
+contains its `sha256`, byte `size`, and `geometry` (`cylinders`, `heads`,
+`sectors_per_track`, and optional `translation`). The host route also needs
+`target`; the target route does not. The 286 is held while the paged disk
+service is started and its geometry is committed. A switch or shutdown saves
+the per-game disk changes and waits for accepted memory requests to drain
+before the service and HPS window are released.
+The saved record is on that kit; it is not automatically copied from a DE10.
+Linux and FesOS use their existing separate disk-save stores, so changing
+operating systems does not transfer a disk's changes automatically.
+Omitting the disk starts the persona with no hard disk. These paths require
+DE25 hardware qualification for the particular software and shell bundle used.
+
 ### FesOS
 
 A Nano `fpgaload` build needs `--pr-shell`, or `--de25-parity-profile`
@@ -115,18 +130,16 @@ on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
 
 FesOS build and boot are in [FesOS on DE25-Nano](fesos-guide.md).
 
-## Video today: FPGA mux
+## Video paths
 
-Current persona wrappers still drive `video_active` and a 720p pixel
-stream. The static `fes_hdmi_pr_video_mux` switches HDMI onto that slot
-video on a rising VSYNC once the slot is active and the region is not
-frozen, and returns to the static scanout stream while frozen. Idle
-MENU uses the same mux.
+The static `fes_hdmi_pr_video_mux` supports slot video and returns to
+the static scanout stream while the region is frozen. Idle MENU uses
+the same mux.
 
-Standalone DE25 packages (Option 2 in
-[de25-video-tiers.md](design/de25-video-tiers.md)) already capture raw
-frames for CPU HDMI. The PR-shell personas on `main` still present
-through the FPGA mux.
+The PC286 persona declares `de25-native` capture and leaves slot video
+inactive. Linux and FesOS use CPU HDMI to copy its captured guest frames
+into the persistent shell's scanout. Other personas select their video
+path through their producer and manifest.
 
 ## Raw-capture field
 
@@ -143,10 +156,9 @@ A capture persona needs an open HPS DDR window and the HPS DDR memory
 capability. `pc386-native` also requires `fes.computer` 1.1 with
 `fes.pc386.machine`.
 
-The HDMI+PR producer on `main` does not write `capture` into persona
-manifests. Bundles built from this tree therefore keep the FPGA mux
-path. Runtime and FesOS already run CPU-HDMI when a bundle does
-advertise capture.
+The HDMI+PR producer writes `capture` for personas that declare it,
+including PC286. Runtime and FesOS start CPU HDMI for those capture
+personas. A bundle without that field uses its slot video path.
 
 ## CPU-HDMI capture
 

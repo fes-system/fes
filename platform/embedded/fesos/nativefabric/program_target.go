@@ -182,12 +182,12 @@ func (t programTarget) Status() protocol.Status {
 	}
 	switch v.State {
 	case ProgramReady:
-		if desc, pkgID, _, gen, ok := t.service.prShellCoreStatus(); ok {
-			coreID := desc.Core.ID
+		if cps, ok := t.service.prShellPackageStatus(); ok {
+			coreID := cps.CoreID
 			return protocol.Status{
 				State:              protocol.StateActive,
 				ObservedCore:       &coreID,
-				CorePackage:        buildPRShellCorePackageStatus(desc, pkgID, gen),
+				CorePackage:        cps,
 				InputAgentInstance: InputAgentInstanceID(t.bootID),
 			}
 		}
