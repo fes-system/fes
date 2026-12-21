@@ -156,10 +156,12 @@ type arcadeBuild struct {
 	buttonNames, buttonDefaults string
 	nvramIndex, nvramSize       uint32
 
-	// problem is the last thing that kept a ROM from being whole. A valid
-	// index 0 ROM, or a second index 0 element, clears it.
-	problem   error
-	validROM0 bool
+	// rom0Problem is the last thing that kept an index 0 ROM from being
+	// whole. A valid index 0 ROM, or another index 0 element, clears it.
+	// Main_MiSTer drops the other ROMs' problems with it and starts the core
+	// without them; problem keeps the first of those.
+	rom0Problem, problem error
+	validROM0            bool
 
 	insideROM, insideInterleave, insideSwitches bool
 	rom                                         arcadeROM
@@ -209,7 +211,10 @@ func (b *arcadeBuild) run(decoder *xml.Decoder) error {
 			return err
 		}
 	}
-	if b.problem != nil && !b.validROM0 {
+	if b.rom0Problem != nil && !b.validROM0 {
+		return b.rom0Problem
+	}
+	if b.problem != nil {
 		return b.problem
 	}
 	if b.dips > 0 {
@@ -255,7 +260,7 @@ func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
 			return errors.New("this core takes its ROMs straight into DDR3, which FES does not support yet")
 		}
 		if b.romIndex == 0 && b.romZIP != "" {
-			b.problem = nil
+			b.rom0Problem = nil
 		}
 	case "interleave":
 		if !b.insideROM {
@@ -365,7 +370,7 @@ func (b *arcadeBuild) appendPart() error {
 			if b.ctx.Err() != nil {
 				return b.ctx.Err()
 			}
-			b.problem = err
+			b.fail(err)
 			return nil
 		}
 	}
@@ -378,6 +383,14 @@ func (b *arcadeBuild) appendPart() error {
 	return nil
 }
 
+func (b *arcadeBuild) fail(err error) {
+	if b.romIndex == 0 {
+		b.rom0Problem = err
+	} else if b.problem == nil {
+		b.problem = err
+	}
+}
+
 func (b *arcadeBuild) finishROM() error {
 	sum := md5.Sum(b.hash)
 	unchecked := b.romMD5 == "" || strings.EqualFold(b.romMD5, "none")
@@ -385,12 +398,12 @@ func (b *arcadeBuild) finishROM() error {
 	matches := b.romZIP == "" || strings.EqualFold(b.romMD5, hex.EncodeToString(sum[:]))
 	if !unchecked {
 		if !matches {
-			if b.problem == nil {
-				b.problem = fmt.Errorf("ROM %d from %s does not match the MRA's md5: the set is a different MAME version",
-					b.romIndex, strings.ReplaceAll(b.romZIP, "|", " or "))
+			if b.romIndex != 0 || b.rom0Problem == nil {
+				b.fail(fmt.Errorf("ROM %d from %s does not match the MRA's md5: the set is a different MAME version",
+					b.romIndex, strings.ReplaceAll(b.romZIP, "|", " or ")))
 			}
 		} else if b.romIndex == 0 {
-			b.validROM0, b.problem = true, nil
+			b.validROM0, b.rom0Problem = true, nil
 		}
 	}
 	if data := b.rom.bytes(); len(data) > 0 && (matches || unchecked) {

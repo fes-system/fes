@@ -146,14 +146,19 @@ func TestMRAUsesTheFirstWholeSet(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", name, stream, err)
 		}
 	}
+	sound := `<rom index="2" zip="old.zip" md5="none"><part name="a"/></rom>`
+	stale := `<rom index="2" zip="new.zip" md5="00112233445566778899aabbccddeeff"><part name="a"/></rom>`
 	for name, test := range map[string]struct{ text, want string }{
-		"no zip":        {old, "old.zip is not in the library's mame folder"},
-		"no member":     {`<rom index="0" zip="new.zip" md5="none"><part name="b"/></rom>`, "b is not in new.zip"},
-		"wrong version": {`<rom index="0" zip="new.zip" md5="00112233445566778899aabbccddeeff"><part name="a"/></rom>`, "different MAME version"},
-		"DDR load":      {`<rom index="0" zip="new.zip" address="0x30000000"><part name="a"/></rom>`, "DDR3"},
-		"short member":  {`<rom index="0" zip="new.zip"><part name="a" offset="4"/></rom>`, "shorter"},
-		"too large":     {`<rom index="0"><part repeat="0x2000001">00</part></rom>`, "32 MiB"},
-		"bad index":     {`<rom index="300"><part>00</part></rom>`, "invalid index"},
+		"no zip beside a valid ROM":  {current + sound, "old.zip is not in the library's mame folder"},
+		"no zip before a valid ROM":  {sound + current, "old.zip is not in the library's mame folder"},
+		"wrong ROM 2 beside a valid": {current + stale, "ROM 2 from new.zip does not match"},
+		"no zip":                     {old, "old.zip is not in the library's mame folder"},
+		"no member":                  {`<rom index="0" zip="new.zip" md5="none"><part name="b"/></rom>`, "b is not in new.zip"},
+		"wrong version":              {`<rom index="0" zip="new.zip" md5="00112233445566778899aabbccddeeff"><part name="a"/></rom>`, "different MAME version"},
+		"DDR load":                   {`<rom index="0" zip="new.zip" address="0x30000000"><part name="a"/></rom>`, "DDR3"},
+		"short member":               {`<rom index="0" zip="new.zip"><part name="a" offset="4"/></rom>`, "shorter"},
+		"too large":                  {`<rom index="0"><part repeat="0x2000001">00</part></rom>`, "32 MiB"},
+		"bad index":                  {`<rom index="300"><part>00</part></rom>`, "invalid index"},
 	} {
 		if _, err := openArcadeText(t, root, "<x>"+test.text+"</x>"); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v", name, err)
