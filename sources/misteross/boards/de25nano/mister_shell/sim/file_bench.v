@@ -44,7 +44,8 @@ module file_bench #(
         .video_ready(1'b1), .picture_valid(1'b0), .picture_width(12'd0), .picture_height(12'd0),
         .uart_valid(1'b0), .uart_overflow(1'b0), .uart_data(8'd0), .uart_pop(),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
-        .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault)
+        .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
+        .sdram_two_chips(1'b0)
     );
     wire [31:0] core_gpo, core_gpi;
     fes_mister_gp_crossing gp_crossing (

@@ -68,6 +68,9 @@ public:
 	Error Recover(const CoreDescriptor&, std::uint64_t absolute_deadline_ms) override;
 	Error Identify(const CoreDescriptor&, std::uint64_t absolute_deadline_ms,
 		bool* safe_to_quiesce = nullptr, std::uint32_t* observed_capabilities = nullptr);
+	// Non-blocking, non-poisoning 48 kHz interleaved stereo signed-16 PCM burst
+	// for the DE25 PR-shell MENU audio FIFO (0x1030c / 0x10308).
+	Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames);
 
 private:
 	// Caller holds mutex_. Read only; never reissues the outstanding request.

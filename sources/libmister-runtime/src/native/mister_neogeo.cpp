@@ -107,7 +107,8 @@ std::uint32_t NeoConfig(const std::vector<std::uint8_t>& neo, std::size_t base, 
 
 } // namespace
 
-Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoLoad* load)
+Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, std::uint32_t sdram_bytes,
+	MisterNeoGeoLoad* load)
 {
 	if (container.size() < kMisterNeoGeoHeaderBytes ||
 		std::memcmp(container.data(), kMisterNeoGeoMagic, sizeof kMisterNeoGeoMagic) != 0)
@@ -130,14 +131,15 @@ Error MisterNeoGeoPlan(const std::vector<std::uint8_t>& container, MisterNeoGeoL
 		v2size = Le32(container, neo_at + kNeoV2Size), csize = Le32(container, neo_at + kNeoCSize);
 	// The core's regions: S1 512 KiB, M1 512 KiB, the ADPCM-A ROM 16 MiB (32
 	// with no ADPCM-B ROM), the ADPCM-B ROM 16 MiB, and P then the sprites in
-	// the one SDRAM chip.
+	// SDRAM.
 	if (!psize || ssize > (512u << 10) || msize > (512u << 10) || v2size > kVromBytes ||
 		v1size > (v2size ? kVromBytes : 2 * kVromBytes))
 		return Refused("a cartridge section is larger than the core's region for it");
 	const std::size_t ppadded = (psize + kMiB - 1) & ~(kMiB - 1);
 	const std::size_t crom_start = std::max(kCromStartMin, kPBase + ppadded);
-	if (crom_start + csize > kMisterNeoGeoSdramBytes)
-		return Refused("the cartridge needs more than the 64 MiB SDRAM chip the DE25 shell drives");
+	if (crom_start + csize > sdram_bytes)
+		return Refused("the cartridge needs more than the " + std::to_string(sdram_bytes >> 20) +
+			" MiB of SDRAM this DE25 shell image drives");
 	const std::uint64_t sections = std::uint64_t(psize) + ssize + msize + v1size + v2size + csize;
 	if (kNeoHeaderBytes + sections > neo) return Refused("the .neo file is shorter than its header says");
 

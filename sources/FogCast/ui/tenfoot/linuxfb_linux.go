@@ -66,6 +66,13 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 			if err != nil {
 				return fmt.Errorf("launcher display startup: %w", err)
 			}
+			audioClient := menudisplay.New(opts.MenuSocket)
+			audioPlayer := newMenuDisplayAudioPlayer(ctx, audioClient.PlayMenuAudio)
+			app.SetMenuAudio(audioPlayer)
+			defer func() {
+				app.SetMenuAudio(nil)
+				audioPlayer.Close()
+			}()
 		}
 		app.logKitMenuReadiness()
 	}

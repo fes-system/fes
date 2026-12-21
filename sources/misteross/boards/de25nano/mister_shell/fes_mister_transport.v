@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.6 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.7 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -11,7 +11,8 @@
 //   0x10 GPI       ro  upstream gp_in (the core magic while gp_out[31] = 0)
 //   0x14 STATUS    ro  bit 0 GPO_BUSY, bit 1 VIDEO_READY, bit 2 DISPLAY_BUSY,
 //                      bit 3 PICTURE_VALID, bit 4 FAULT, bit 5 FILE_READY,
-//                      bit 6 FILE_BUSY (1.6)
+//                      bit 6 FILE_BUSY (1.6), bit 7 SDRAM_TWO_CHIPS: the
+//                      core addresses both board SDRAM chips (1.7)
 //   0x18 DISPLAY   rw  write {opcode[30:24], index[23:16], argument[15:0]}
 //                      to the session display; dropped while DISPLAY_BUSY
 //   0x1c REPLY     ro  bit 31 DISPLAY_BUSY, bit 30 the reply toggle, bit 16
@@ -74,7 +75,9 @@ module fes_mister_transport (
     output wire        file_commit_write,
     input  wire        file_ready,
     input  wire        file_busy,
-    input  wire        file_fault
+    input  wire        file_fault,
+    // The build's SDRAM_CHIPS is 2 (1.7): a constant of the image.
+    input  wire        sdram_two_chips
 );
     // Register offsets, from the contract's 32-bit values.
     localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
@@ -131,7 +134,7 @@ module fes_mister_transport (
     assign file_data_write = write && full && address == A_FILE_DATA;
     assign file_commit_write = write && full && address == A_FILE_COMMIT;
     wire display_accept = write && full && address == A_DISPLAY && !display_busy;
-    wire [31:0] status = {25'd0, file_busy, file_ready, faults != 5'd0, picture_valid_sync[1],
+    wire [31:0] status = {24'd0, sdram_two_chips, file_busy, file_ready, faults != 5'd0, picture_valid_sync[1],
                           display_busy, video_ready_sync[1], gpo_busy};
     reg [31:0] value;
     reg known;

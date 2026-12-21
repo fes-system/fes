@@ -51,6 +51,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.HdmiPrShell(request.hdmi_pr_shell, &shell);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &shell);
 	}
+ case Operation::menu_audio:
+  result=runtime_.PlayMenuAudio(request.menu_audio_pcm);break;
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:

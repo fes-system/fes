@@ -120,6 +120,32 @@ int main(int argc, char** argv) {
     assert(!top.tx_valid);
     assert(!top.irq);
 
+    // Simultaneous command ACK (3Fh) + bridge rx_push loses neither byte (FEh then 5Ah).
+    top.access = 1; top.write = 1; top.address = 1; top.wdata = 0x3f;
+    top.rx_push = 1; top.rx_data = 0x5a;
+    tick(top);
+    top.access = 0; top.write = 0; top.rx_push = 0;
+    assert(top.uart_mode_out);
+    assert(top.rx_full); // held until deferred rx byte drains
+    tick(top);
+    assert(!top.rx_full);
+    assert(read_reg(top, 0) == 0xfe);
+    assert(read_reg(top, 0) == 0x5a);
+    assert(!top.irq);
+
+    // Simultaneous version (ACh) + bridge rx_push preserves FEh, 15h, 77h in order.
+    write_reg(top, 1, 0xff);
+    top.access = 1; top.write = 1; top.address = 1; top.wdata = 0xac;
+    top.rx_push = 1; top.rx_data = 0x77;
+    tick(top);
+    top.access = 0; top.write = 0; top.rx_push = 0;
+    tick(top); // pend_byte (15h) pushes
+    tick(top); // ext_rx_byte (77h) drains
+    assert(read_reg(top, 0) == 0xfe);
+    assert(read_reg(top, 0) == 0x15);
+    assert(read_reg(top, 0) == 0x77);
+    assert(!top.irq);
+
     std::puts("PASS mpu401_tb");
     return 0;
 }

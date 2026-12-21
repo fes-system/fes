@@ -41,7 +41,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 6)
+INTERFACE = ("fes.mister-shell", 1, 7)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -123,8 +123,16 @@ PORT_SDC = "config/port-sdc"
 #                               the pins to the edge whose register takes the word;
 #                               a half (2.5) is a falling-edge register
 #   controller_clock = N        the core PLL output that clocks the controller
+#   chips = 1 or 2              optional, 1 if absent (1.7): with 2 the core's
+#                               SDRAM_nCS picks one of the board's two chips, as
+#                               on MiSTer's 128 MB module, and the runtime tells
+#                               the core it has 128 MB
 PORT_SDRAM = "config/port-sdram"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
+SDRAM_TABLE_OPTIONAL = {"chips"}
+SDRAM_CHIPS = (1, 2)
+# The component parameter build.py sets from a port's table (1.7).
+SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
 # The board's two ISSI IS42VM16320G-6BLI chips (data sheet Rev. 0A, Table 11;
 # the de25-board entry in the shared SDRAM part table, parts.toml, which
 # test_build.py keeps equal; docs/de25-sdram.md): by CAS latency, the shortest
@@ -1085,8 +1093,9 @@ def port_sdram(core_id):
         table = tomllib.loads(data.decode())
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise PortSpecError(f"{where}: {error}") from error
-    if set(table) != SDRAM_TABLE_KEYS:
-        raise PortSpecError(f"{where} has exactly the keys {', '.join(sorted(SDRAM_TABLE_KEYS))}")
+    if not SDRAM_TABLE_KEYS <= set(table) <= SDRAM_TABLE_KEYS | SDRAM_TABLE_OPTIONAL:
+        raise PortSpecError(f"{where} has the keys {', '.join(sorted(SDRAM_TABLE_KEYS))} and may have "
+                            f"{', '.join(sorted(SDRAM_TABLE_OPTIONAL))}")
     def whole(name):
         value = table[name]
         if isinstance(value, bool) or not isinstance(value, int):
@@ -1096,6 +1105,8 @@ def port_sdram(core_id):
         raise PortSpecError(f"{where}: version 1 is the only one")
     if whole("cas_latency") not in SDRAM_CAS:
         raise PortSpecError(f"{where}: cas_latency is one of {', '.join(map(str, SDRAM_CAS))}")
+    if "chips" in table and whole("chips") not in SDRAM_CHIPS:
+        raise PortSpecError(f"{where}: chips is 1 or 2, the board's SDRAM chips the core addresses")
     if whole("controller_clock") < 0:
         raise PortSpecError(f"{where}: controller_clock is a core PLL output index")
     read = table["read_clock"]
@@ -1103,6 +1114,11 @@ def port_sdram(core_id):
         raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
     sdram_read_multicycle(table, where)
     return data, table
+
+
+def sdram_chips(sdram):
+    """The board SDRAM chips a port's core addresses: its table's chips, 1 without one."""
+    return 1 if sdram is None else sdram[1].get("chips", 1)
 
 
 def sdram_read_multicycle(table, where):
@@ -1359,7 +1375,12 @@ def component_files(spec, sources):
     template = sources[SHELL + "fes_de25_mister_shell_hw.tcl"].decode()
     if template.count(PORT_FILES_MARKER) != 1:
         raise ValueError("MiSTer shell component template lost its port-file marker")
-    files["fes_de25_mister_shell_hw.tcl"] = template.replace(PORT_FILES_MARKER, fileset(port_files)).encode()
+    template = template.replace(PORT_FILES_MARKER, fileset(port_files))
+    if template.count(SDRAM_CHIPS_PARAMETER) != 1:
+        raise ValueError("MiSTer shell component template lost its SDRAM_CHIPS parameter")
+    template = template.replace(SDRAM_CHIPS_PARAMETER,
+                                f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
+    files["fes_de25_mister_shell_hw.tcl"] = template.encode()
     derived["fes_de25_mister_shell_hw.tcl"] = {
         "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
         "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),
