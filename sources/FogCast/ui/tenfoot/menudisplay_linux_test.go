@@ -134,6 +134,8 @@ func TestRunMenuDisplayChangeDrivenAndGridSize(t *testing.T) {
 			GFX: "menu-display", MenuSocket: menuSocket, Input: "none",
 			APIBase: server.URL, Width: 640, Height: 480, Smoke: true,
 			SmokeTimeout: 20 * time.Second, PrefsPath: prefs,
+			// The gated library is the only thing that changes the frame.
+			Home: "library", HomeSet: true,
 		})
 	}()
 	defer func() {

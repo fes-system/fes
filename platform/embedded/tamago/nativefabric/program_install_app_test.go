@@ -104,21 +104,16 @@ func (p *stagedInstallAppPlatform) Next(ctx context.Context) (tenfoot.PlatformIn
 			return in, fmt.Errorf("install did not restore Ready: %+v", p.fixture.s.Status())
 		}
 		p.installCompleted = true
-		found := false
-		for _, row := range v.Rows {
-			found = found || row.Kind == "library"
-		}
-		if !found {
-			return in, fmt.Errorf("installed setup has no route to its existing playable entry: %+v", v)
-		}
-		if v.Rows[v.Index].Kind == "library" {
-			command(tenfoot.CmdSelect)
-			p.stage++
-		} else {
-			command(tenfoot.CmdDown)
-		}
+		// Settings has no route into the library; leaving it shows the
+		// installed entry.
+		command(tenfoot.CmdBack)
+		p.stage++
 	case 5:
-		if !s.Loading && !s.CoreLibrary.Open && !s.Settings.Open && len(s.Games) == 1 {
+		if s.CoreLibrary.Open || s.Settings.Open {
+			command(tenfoot.CmdBack)
+			break
+		}
+		if !s.Loading && len(s.Games) == 1 {
 			if s.Games[0].ID != "staged" || s.Games[0].Title != "Staged core" {
 				return in, fmt.Errorf("installed catalogue changed: %+v", s.Games)
 			}

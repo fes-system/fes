@@ -180,7 +180,7 @@ func (a *App) confirmSearchLocked(now time.Time) {
 // roomTextInputLocked reports whether the open room takes typed text
 // (room.text_input) and has the input: no launcher overlay is above it.
 func (a *App) roomTextInputLocked() bool {
-	return a.room != nil && a.room.TextInput() && !a.roomPickerOpen && !a.settingsOpen &&
+	return a.room != nil && a.room.TextInput() && !a.settingsOpen &&
 		!a.settingsOSKOpenLocked() && !a.firmwarePickerOpen && !a.tapePickerOpen &&
 		!a.firmwareCard.Open && !a.detailOpen && !a.roomChoiceOpen && !a.console.open
 }
@@ -403,11 +403,6 @@ func (a *App) favoriteTargetLocked() (hostclient.Game, bool) {
 func (a *App) setGameFavoriteLocked(gameID string, favorite bool) {
 	if a.libraryDetail.ID == gameID {
 		a.libraryDetail.Favorite = favorite
-	}
-	for i := range a.homeRecents {
-		if a.homeRecents[i].ID == gameID {
-			a.homeRecents[i].Favorite = favorite
-		}
 	}
 	idx := -1
 	for i, game := range a.games {

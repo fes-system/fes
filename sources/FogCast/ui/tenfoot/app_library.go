@@ -149,7 +149,7 @@ func (a *App) loadLibraryResume(ctx context.Context, gen int, resumeHeld bool) {
 		if a.holdLibraryForRetry(gen, query, previous, keepID, keepIndex, &pinned, &lastFocus, &navID) {
 			held = true
 		}
-		if !a.libraryRetryWait(ctx, fails, gen, false) {
+		if !a.libraryRetryWait(ctx, fails, gen) {
 			return
 		}
 	}
@@ -225,7 +225,7 @@ func sameFilterSavedShelf(shelfSet bool, shelfQuery hostclient.GameListQuery, sh
 	return saved, true
 }
 
-func (a *App) libraryRetryWait(ctx context.Context, fails, gen int, recents bool) bool {
+func (a *App) libraryRetryWait(ctx context.Context, fails, gen int) bool {
 	timer := time.NewTimer(presentationRetryDelay(fails))
 	defer timer.Stop()
 	select {
@@ -237,9 +237,6 @@ func (a *App) libraryRetryWait(ctx context.Context, fails, gen int, recents bool
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
 		return false
-	}
-	if recents {
-		return gen == a.homeRecentsGen
 	}
 	return gen == a.loadGen
 }

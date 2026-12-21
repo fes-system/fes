@@ -54,9 +54,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	if a.attractDisabled {
 		a.hideAttractLocked()
 	}
-	a.homeRooms, _ = parseHomePref(prefs.Home)
 	a.homeRoom = strings.TrimSpace(prefs.HomeRoom)
-	a.pinnedRooms = normalizePinnedRooms(prefs.PinnedRooms)
 	status := a.status
 	a.setReducedMotionLocked(prefs.ReducedMotion, false)
 	a.setMenuSoundsLocked(prefs.MenuSounds, false)

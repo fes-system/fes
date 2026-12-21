@@ -174,11 +174,6 @@ func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 	if app.Snapshot().SafeAreaPct < 0.054 {
 		t.Fatalf("safe-area = %v", app.Snapshot().SafeAreaPct)
 	}
-	focusSettingsRow(t, app, "layout", now)
-	app.HandleCommand(CmdRight, now)
-	if app.Snapshot().Grid.Mode != LayoutShelf {
-		t.Fatalf("layout = %s", app.Snapshot().Grid.Mode)
-	}
 	focusSettingsRow(t, app, "attract", now)
 	app.HandleCommand(CmdSelect, now)
 	if app.Snapshot().Attract.Active {
@@ -188,7 +183,7 @@ func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Layout != "shelf" || prefsAttractEnabled(got) {
+	if prefsAttractEnabled(got) {
 		t.Fatalf("prefs = %#v", got)
 	}
 	if got.SafeAreaPct < 0.054 {
@@ -1272,7 +1267,7 @@ func focusSettingsRow(t *testing.T, app *App, id string, now time.Time) {
 		path = append([]string{s}, path...)
 	}
 	if section == settingsSectionBrowse {
-		// Library & rooms is listed with Show all cores.
+		// Attract is listed with Show all cores.
 		app.SetAllCores(true)
 	}
 	for _, s := range path {

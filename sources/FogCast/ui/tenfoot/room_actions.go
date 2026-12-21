@@ -59,9 +59,7 @@ func (a *App) applyRoomActionsLocked() {
 		case rooms.ActionResumeSession:
 			a.resumeRoomSessionLocked()
 		case rooms.ActionHome:
-			if !a.openHomeRoomAsRootLocked() {
-				a.openRoomPickerLocked()
-			}
+			a.openHomeRoomAsRootLocked()
 			return
 		case rooms.ActionOpenRoom:
 			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, act.InitialCoreID)
@@ -72,9 +70,6 @@ func (a *App) applyRoomActionsLocked() {
 				return
 			}
 			a.leaveRoomLocked()
-			return
-		case rooms.ActionOpenLibrary:
-			a.openLibraryFromRoomLocked(act)
 			return
 		}
 		if a.room == nil {
@@ -91,26 +86,6 @@ func (a *App) dropRoomNavActionsLocked() {
 		return
 	}
 	_ = a.room.TakeActions()
-}
-
-func (a *App) openLibraryFromRoomLocked(act rooms.Action) {
-	if a.sessionStopOfferedLocked() {
-		a.status = runningMachineLibraryBlockedStatus
-		return
-	}
-	a.suspendRoomsForLibraryLocked()
-	a.roomDuringPlay = false
-	a.syncGPUParkLocked()
-	a.roomPickerOpen = false
-	a.platformID = strings.TrimSpace(act.Platform)
-	a.libraryCoreIDs = append([]string(nil), act.CoreIDs...)
-	a.collectionID = strings.TrimSpace(act.Collection)
-	a.normalizeSortForCollectionLocked()
-	if layout := strings.TrimSpace(act.Layout); layout != "" {
-		a.setLayoutLocked(parseLayout(layout), false)
-	}
-	a.stampNavLocked("room-library")
-	a.reloadLocked()
 }
 
 func (a *App) launchFromRoomLocked(gameID string) {

@@ -23,10 +23,8 @@ func TestRoomScriptCannotSuppressBackOrSettings(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, true)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "swallow")
-	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open && !s.RoomPicker.Open })
+	openTestRoom(t, app, "swallow")
+	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open })
 
 	snap := app.Snapshot()
 	hint := snap.HeaderHint()
@@ -48,11 +46,8 @@ func TestRoomScriptCannotSuppressBackOrSettings(t *testing.T) {
 
 	app.HandleCommand(CmdBack, now)
 	snap = app.Snapshot()
-	if snap.Room.Open && !snap.RoomPicker.Open {
+	if snap.Room.ID == "swallow" {
 		t.Fatal("Back must leave the room even if the script returns true")
-	}
-	if !snap.RoomPicker.Open {
-		t.Fatal("Back from a root room must return Home")
 	}
 }
 
@@ -65,10 +60,8 @@ func TestRoomReducedMotionPrefAppliesToOpenRoom(t *testing.T) {
 	app := newRoomApp(t, h, index, true)
 	app.SetPrefsPath(path)
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "swallow")
-	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open && !s.RoomPicker.Open })
+	openTestRoom(t, app, "swallow")
+	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open })
 	if app.Snapshot().ReducedMotion || app.Snapshot().Room.ReducedMotion {
 		t.Fatal("reduced motion defaults off")
 	}

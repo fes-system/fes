@@ -35,7 +35,7 @@ func TestReleaseHomeDirectionalSettingsAndReturn(t *testing.T) {
 				waitFor(t, app, "Settings", func(s Snapshot) bool { return s.Settings.Open })
 				app.HandleCommand(input.back, time.Now())
 				waitFor(t, app, "back to release Home", func(s Snapshot) bool {
-					return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open && !s.RoomPicker.Open
+					return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open
 				})
 			})
 		}
@@ -47,7 +47,7 @@ func upToHeader(t *testing.T, app *App, up Command) {
 	t.Helper()
 	for i := 0; i < 16; i++ {
 		switch app.Snapshot().Room.Destination.Kind {
-		case rooms.KindLibrary, rooms.KindRoom, rooms.KindAction:
+		case rooms.KindRoom, rooms.KindAction:
 			return
 		}
 		app.HandleCommand(up, time.Now())

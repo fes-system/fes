@@ -90,10 +90,6 @@ func (d *Destination) FillCopy() {
 			d.Status = CheckingStatus
 		}
 		return
-	case KindLibrary:
-		d.Status = "Browse the full library."
-		d.Action = "Open library."
-		return
 	case KindAction:
 		switch d.LauncherAction {
 		case "settings":
@@ -161,7 +157,7 @@ func (d *Destination) FillCopy() {
 		} else {
 			d.Status = "Not in this household's library."
 		}
-		d.Action = "Open the library to add it."
+		d.Action = "Add it to a games folder in Settings."
 	case AvailNeedsChoice:
 		d.Choice = PlayChoiceKind(d.Matches)
 		if d.Choice == ChoiceBackend {

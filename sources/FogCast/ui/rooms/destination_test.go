@@ -85,8 +85,8 @@ func TestDestinationCopyAndConfirmNeverNoOp(t *testing.T) {
 			name:    "missing",
 			dest:    Destination{Kind: KindGame, Availability: AvailMissing, Query: "Picross"},
 			status:  "Not in this household's library (Picross).",
-			action:  "Open the library to add it.",
-			confirm: ConfirmOpenLibrary,
+			action:  "Add it to a games folder in Settings.",
+			confirm: ConfirmExplain,
 		},
 		{
 			name:    "needs choice",
@@ -147,13 +147,6 @@ func TestDestinationCopyAndConfirmNeverNoOp(t *testing.T) {
 			status:  CheckingStatus,
 			action:  CheckingAction,
 			confirm: ConfirmWait,
-		},
-		{
-			name:    "library",
-			dest:    Destination{Kind: KindLibrary, Label: "Library"},
-			status:  "Browse the full library.",
-			action:  "Open library.",
-			confirm: ConfirmOpenLibraryBrowse,
 		},
 		{
 			name:    "settings action",

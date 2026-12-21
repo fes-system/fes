@@ -58,7 +58,7 @@ func newHomeRecoverFixture(t *testing.T, mode string) *homeRecoverFixture {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitFor(t, app, "home room root", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == "main-menu" && s.Room.Err == "" && !s.RoomPicker.Open
+		return s.Room.Open && s.Room.ID == "main-menu" && s.Room.Err == ""
 	})
 	return &homeRecoverFixture{t: t, app: app, now: time.Now()}
 }
@@ -103,8 +103,8 @@ func (f *homeRecoverFixture) wantFresh(old *rooms.Instance, what string) *rooms.
 		f.t.Fatalf("%s: want a fresh healthy Home, got %v (old %v)", what, got, old)
 	}
 	snap := f.app.Snapshot()
-	if snap.Room.Err != "" || snap.RoomPicker.Open || len(snap.Room.Parents) != 0 {
-		f.t.Fatalf("%s: snapshot err=%q picker=%v parents=%v", what, snap.Room.Err, snap.RoomPicker.Open, snap.Room.Parents)
+	if snap.Room.Err != "" || len(snap.Room.Parents) != 0 {
+		f.t.Fatalf("%s: snapshot err=%q parents=%v", what, snap.Room.Err, snap.Room.Parents)
 	}
 	return got
 }
@@ -164,21 +164,6 @@ func TestFailedHomeReopensAfterBackoffUpToCap(t *testing.T) {
 	}
 	f.tick(homeReopenBackoff[0])
 	f.wantFresh(failed, "reopen after reset")
-}
-
-func TestFailedHomeWaitsForPickerToClose(t *testing.T) {
-	f := newHomeRecoverFixture(t, "")
-	failed := f.fail()
-	f.app.mu.Lock()
-	f.app.openRoomPickerLocked()
-	f.app.mu.Unlock()
-	f.tick(homeReopenBackoff[0])
-	f.wantSame(failed, "picker open")
-	f.app.mu.Lock()
-	f.app.closeRoomPickerLocked()
-	f.app.mu.Unlock()
-	f.tick(0)
-	f.wantFresh(failed, "picker closed")
 }
 
 func TestHomeScriptErrorIsNeverRetried(t *testing.T) {
@@ -347,9 +332,8 @@ func TestFailedNonRootRoomsAreNotRecovered(t *testing.T) {
 		f.tick(time.Hour)
 		f.wantSame(other, "other room failure")
 		f.app.HandleCommand(CmdBack, f.now)
-		snap := f.app.Snapshot()
-		if snap.Room.Open || !snap.RoomPicker.Open {
-			t.Fatalf("back on failed root room should open the picker: room=%v picker=%v", snap.Room.Open, snap.RoomPicker.Open)
+		if snap := f.app.Snapshot(); !snap.Room.Open || snap.Room.ID != "main-menu" {
+			t.Fatalf("back on failed root room should go Home: %+v", snap.Room)
 		}
 	})
 }

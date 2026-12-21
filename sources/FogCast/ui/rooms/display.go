@@ -104,7 +104,6 @@ const (
 	ActionLaunch ActionKind = iota + 1
 	ActionOpenRoom
 	ActionBack
-	ActionOpenLibrary
 	ActionStop
 	ActionOpenTape
 	ActionResumeSession
