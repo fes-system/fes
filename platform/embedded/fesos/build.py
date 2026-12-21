@@ -954,6 +954,7 @@ def build(args):
     if type(tenfoot_serial) is not bool or tenfoot_serial and not selected_programs:
         raise ValueError('--tenfoot-serial requires the selected native program service')
     c64_disk_swap = getattr(args, 'c64_disk_swap', False)
+    display_modes = getattr(args, 'display_modes', False)
     if c64_disk_swap and not (getattr(args, 'shared_core_shell', False) and getattr(args, 'c64_d64', None) and tenfoot_serial):
         raise ValueError('--c64-disk-swap requires shared-shell serial Tenfoot with an initial C64 D64')
     lifecycle_trace = getattr(args, 'lifecycle_trace', False)
@@ -1343,6 +1344,7 @@ def build(args):
         link_flags+=' -X main.expectedMenuReadMap='+base64.b64encode(hps.encode(menu_read_map)).decode()
     if tenfoot_serial:link_flags+=' -X main.expectedTenfootSerial=1'
     if c64_disk_swap:link_flags+=' -X main.expectedC64DiskSwap=1'
+    if display_modes:link_flags+=' -X main.expectedDisplayModes=1'
     if lifecycle_trace:link_flags+=' -X main.expectedLifecycleTrace=1'
     if verify_menu_arena:link_flags+=' -X main.expectedVerifyMenuArena=1'
     if watchdog_timeout:
@@ -1541,6 +1543,7 @@ def build(args):
               "computer_storage_return":computer_storage_return,
               "selected_programs":selected_programs,"tenfoot_serial":tenfoot_serial,"initial_tape":initial_tape,
               "c64_disk_swap":c64_disk_swap,
+              "display_modes":display_modes,
               "initial_tape_memory":tape_memory,"initial_tape_memory_sha256":tape_memory_sha,
               **({"spectrum48_program": spectrum_program, "spectrum48_program_sha256": hps.digest(spectrum_program)}
                  if spectrum_program is not None and not shared_shell else {}),

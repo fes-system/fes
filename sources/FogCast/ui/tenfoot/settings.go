@@ -154,7 +154,6 @@ type SettingsSnapshot struct {
 	SafeAreaPct         float64
 	Surround            bool
 	DisplayModesEnabled bool
-	DisplayResolution   string
 	DisplayRefresh      string
 	CpuHdmiCRT          string
 	CpuHdmiScale        string

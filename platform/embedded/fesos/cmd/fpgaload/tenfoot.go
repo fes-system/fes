@@ -54,6 +54,10 @@ var nativeProgramPlatform tenfoot.Platform
 const tenfootSerialLinked = true
 
 var expectedC64DiskSwap string
+
+// expectedDisplayModes is "1" in a build that offers the 50 Hz output setting
+// (run.py --display-modes), as FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES is on Linux.
+var expectedDisplayModes string
 var expectedLifecycleTrace string
 
 func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore.Store, lease *sdcontrol.Session) {
@@ -491,6 +495,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if firmwarePRSession != nil {
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
+	app.SetDisplayRefreshSetter(setDisplayRefresh)
+	app.SetDisplayModesEnabled(expectedDisplayModes == "1")
 	if paired && expectedTenfootUARTOnly != "1" {
 		if len(startup.Themes) > 0 {
 			app.SetInstalledThemes(startup.Themes)
@@ -976,6 +982,14 @@ func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObserva
 	}
 	_, err = fmt.Printf("FES_NATIVE_MENU_STATE %s\n", raw)
 	e.lastEmit = time.Now()
+	return err
+}
+
+func setDisplayRefresh(_ context.Context, hz int) error {
+	err := scanout.HDMIOutput.Set(hz)
+	if errors.Is(err, scanout.ErrRefreshUnsupported) {
+		return tenfoot.ErrDisplayRefreshUnsupported
+	}
 	return err
 }
 

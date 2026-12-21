@@ -79,6 +79,8 @@ def build_parser(root, doc):
     parser.add_argument("--tenfoot-serial", action="store_true", help="run the full native Tenfoot app with explicit state-only UART output; requires --selected-programs, no HDMI grant")
     parser.add_argument("--c64-disk-swap", action="store_true",
                         help="opt in to retaining a native C64 disk set from FES/DISKSET.JSON")
+    parser.add_argument("--display-modes", action="store_true",
+                        help="offer the experimental 50 Hz HDMI output setting in Tenfoot")
     parser.add_argument("--lifecycle-trace", action="store_true",
                         help="record native launch checkpoints and USB shortcut state changes (Nano fpgaload only)")
     parser.add_argument("--verify-menu-arena", action="store_true",

@@ -55,33 +55,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.toggleMenuSoundsLocked()
 		}
-	case "resolution":
-		if !a.displayModesEnabled {
-			return
-		}
-		delta := 0
-		switch cmd {
-		case CmdLeft:
-			delta = -1
-		case CmdRight, CmdSelect:
-			delta = 1
-		}
-		if delta != 0 {
-			if a.settingsScopeKind == SettingsScopeDefault {
-				a.setDisplayResolutionLocked(stepDisplayResolution(a.displayResolution, delta), true)
-			} else {
-				cur := a.currentScopeEffectiveSettingsLocked().DisplayResolution
-				next := stepDisplayResolution(cur, delta)
-				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
-					if next == parent.DisplayResolution {
-						ov.DisplayResolution = ""
-					} else {
-						ov.DisplayResolution = next
-					}
-				})
-				a.status = a.settingsScopeLabelLocked() + " resolution " + displayResolutionLabel(next)
-			}
-		}
 	case "refresh-rate":
 		if !a.displayModesEnabled {
 			return
@@ -95,7 +68,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		}
 		if delta != 0 {
 			if a.settingsScopeKind == SettingsScopeDefault {
-				a.setDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), true)
+				if cmd == CmdSelect && a.displayRefreshRevertActiveLocked() {
+					a.confirmDisplayRefreshLocked()
+					return
+				}
+				a.chooseDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), a.clockNowLocked())
 			} else {
 				cur := a.currentScopeEffectiveSettingsLocked().DisplayRefresh
 				next := stepDisplayRefresh(cur, delta)

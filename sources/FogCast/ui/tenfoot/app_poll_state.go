@@ -74,6 +74,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.closeTapePickerLocked()
 	}
 	a.syncGPUParkLocked()
+	a.syncDisplayRefreshLocked()
 	a.syncCpuHdmiLocked()
 	a.resolveKitHostSessionTitleLocked()
 }
