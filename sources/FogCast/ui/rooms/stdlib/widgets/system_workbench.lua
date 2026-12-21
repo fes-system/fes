@@ -330,15 +330,24 @@ local function extra_line(game)
   return "Expansion  ·  " .. short_id(id) .. "  ·  " .. mark
 end
 local function disk_line(game)
-  local slot = game.media and game.media[1]
-  if slot and slot.media_id and slot.media_id ~= "" then
-    local label = "Media"
-    if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or spec().media
-    elseif slot.role == "cassette" then label = spec().cassette or spec().media
-    elseif slot.role == "blob" then label = spec().media end
-    return label .. "  ·  " .. short_id(slot.media_id)
+  local slots = game and game.media
+  if not slots or #slots == 0 then
+    return spec().media .. "  ·  none saved"
   end
-  return spec().media .. "  ·  none saved"
+  local parts = {}
+  for _, slot in ipairs(slots) do
+    if slot.media_id and slot.media_id ~= "" then
+      local label = "Media"
+      if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or spec().media
+      elseif slot.role == "floppy" then label = slot.unit == 2 and "Floppy B:" or "Floppy A:"
+      elseif slot.role == "cd" then label = "CD-ROM"
+      elseif slot.role == "cassette" then label = spec().cassette or spec().media
+      elseif slot.role == "blob" then label = spec().media end
+      parts[#parts + 1] = label .. "  ·  " .. short_id(slot.media_id)
+    end
+  end
+  if #parts == 0 then return spec().media .. "  ·  none saved" end
+  return table.concat(parts, "  ·  ")
 end
 local function model_line(game)
   local line = game.title or game.id

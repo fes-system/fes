@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type fixtureBackend struct {
@@ -222,6 +224,42 @@ func TestOpenWithLimitAdmitsBoundedExtendedArchiveSize(t *testing.T) {
 	}
 	if _, _, err = m.OpenWithLimit(context.Background(), d.ID, "expansion.fexp", MaxExtendedFileBytes+1); err == nil {
 		t.Fatal("accepted an extended file limit over the hard cap")
+	}
+}
+
+func TestOpenCdAdmitsCdRangeWithoutWideningOrdinaryLimit(t *testing.T) {
+	m, backend := fixtureManager(t)
+	d, err := m.Save(Drive{Kind: "usb", Source: "test-uuid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disc := filepath.Join(backend.root, "game.iso")
+	if err = os.WriteFile(disc, []byte{1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	size := MaxExtendedFileBytes + 2048
+	if err = os.Truncate(disc, size); err != nil {
+		t.Fatal(err)
+	}
+	if file, _, openErr := m.Open(context.Background(), d.ID, "game.iso"); openErr == nil {
+		file.Close()
+		t.Fatal("ordinary file open exceeded its 32 MiB bound")
+	}
+	file, gotSize, err := m.OpenCd(context.Background(), d.ID, "game.iso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if gotSize != size {
+		t.Fatalf("CD file size %d, want %d", gotSize, size)
+	}
+	tiny := filepath.Join(backend.root, "tiny.iso")
+	if err = os.WriteFile(tiny, make([]byte, protocol.AtapiCdMinBytes-1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if file, _, openErr := m.OpenCd(context.Background(), d.ID, "tiny.iso"); openErr == nil {
+		file.Close()
+		t.Fatal("CD open admitted undersized image")
 	}
 }
 

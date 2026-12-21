@@ -91,8 +91,10 @@ type Action struct {
 	FlightID          string
 	MediaBinding      protocol.DevelopmentMediaBinding
 	// MediaID and MediaName name the library medium ActionChangeDisk puts in.
-	MediaID   string
-	MediaName string
+	MediaID      string
+	MediaName    string
+	MediaUnit    uint8
+	HasMediaUnit bool
 }
 
 // ActionKind names a launcher request.

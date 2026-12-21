@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,9 +30,61 @@ func RemovableMediaUnit(p *SessionCorePackage) (protocol.MediaUnitStatus, bool) 
 	return protocol.MediaUnitStatus{}, false
 }
 
+func liveMediaUnitInterface(iface protocol.RuntimeContract) bool {
+	switch iface {
+	case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface(),
+		protocol.SpectrumDiskInterface(), protocol.Apple2FloppyInterface(),
+		protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(),
+		protocol.PcxtFloppyInterface(), protocol.PcFloppyInterface(),
+		protocol.AtapiCdInterface():
+		return true
+	default:
+		return false
+	}
+}
+
+// LiveMediaUnits returns all observed removable, live-changeable media units of
+// this generation sorted ascending by unit number. Fixed hard disks (ATA) are
+// excluded. Each unit is validated against the session's active interfaces and
+// ABI via protocol.MediaUnit.
+func LiveMediaUnits(p *SessionCorePackage) []protocol.MediaUnitStatus {
+	if p == nil || len(p.MediaUnits) == 0 {
+		return nil
+	}
+	status := sessionPackageStatus(p)
+	var units []protocol.MediaUnitStatus
+	for _, raw := range p.MediaUnits {
+		u, ok := protocol.MediaUnit(status, raw.Unit)
+		if !ok || !liveMediaUnitInterface(u.Interface) {
+			continue
+		}
+		units = append(units, u)
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
+	return units
+}
+
+// LiveMediaUnitLabel returns a concise human-readable slot label for one
+// observed live-changeable media unit.
+func LiveMediaUnitLabel(u protocol.MediaUnitStatus) string {
+	switch u.Interface {
+	case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
+		return "Cassette"
+	case protocol.SpectrumDiskInterface(), protocol.Apple2FloppyInterface(),
+		protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(),
+		protocol.PcxtFloppyInterface():
+		return "Disk"
+	case protocol.PcFloppyInterface():
+		return "Floppy " + protocol.PcFloppyDriveName(u.Unit)
+	case protocol.AtapiCdInterface():
+		return "CD-ROM"
+	default:
+		return fmt.Sprintf("Unit %d", u.Unit)
+	}
+}
+
 func RemovableMediaCapable(p *SessionCorePackage) bool {
-	_, ok := RemovableMediaUnit(p)
-	return ok || LiveMediaCapable(p)
+	return len(LiveMediaUnits(p)) > 0 || LiveMediaCapable(p)
 }
 
 func spectrumSnapshotsCapable(p *SessionCorePackage) bool {
@@ -93,31 +148,6 @@ func AdmitRemovableMedia(p *SessionCorePackage, name string, size int64) bool {
 	return false
 }
 
-// RemovableMediaRequestError is the pre-dispatch refusal for the active unit.
-// A C64 disk session must not be told it needs a ZX81 .p tape. The refusal
-// happens before the host is asked to change media.
-func RemovableMediaRequestError(p *SessionCorePackage, name string) *protocol.APIError {
-	var err *protocol.APIError
-	switch {
-	case protocol.AdmitSpectrumDiskName(name) && spectrumDiskCapable(p):
-		err = protocol.SpectrumDiskRequestError()
-	default:
-		if u, ok := RemovableMediaUnit(p); ok {
-			switch u.Interface {
-			case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
-				err = protocol.DiskMediaRequestError()
-			case protocol.SpectrumTapeInterface():
-				err = protocol.CassetteMediaRequestError()
-			}
-		}
-		if err == nil {
-			err = protocol.LiveMediaRequestError()
-		}
-	}
-	err.NoChange = true
-	return err
-}
-
 func removableMediaBinding(s SessionResult) (protocol.DevelopmentMediaBinding, error) {
 	return unitMediaBinding(s, 0)
 }
@@ -139,7 +169,9 @@ func unitMediaBinding(s SessionResult, unit uint8) (protocol.DevelopmentMediaBin
 	return b, protocol.MediaUnitIdentityError()
 }
 
-func admitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) bool {
+// AdmitUnitMedia checks whether name and size fit one explicit media unit of
+// the running generation.
+func AdmitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) bool {
 	if p == nil || !protocol.ValidMediaUnit(unit) {
 		return false
 	}
@@ -165,12 +197,26 @@ func admitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) 
 		return protocol.AdmitAtariStFloppyName(name) && protocol.AdmitAtariStFloppySize(size) && size >= int64(u.MinBytes) && size <= int64(u.MaxBytes)
 	case protocol.PcxtFloppyInterface():
 		return protocol.AdmitPcxtFloppyName(name) && size == protocol.PcxtFloppyBytes
+	case protocol.PcFloppyInterface():
+		if !protocol.AdmitPcFloppyName(name) {
+			return false
+		}
+		f, ok := protocol.PcFloppyFormatFor(size)
+		if !ok {
+			return false
+		}
+		return (unit == protocol.PcFloppyUnitA && f.DriveA) || (unit == protocol.PcFloppyUnitB && f.DriveB)
+	case protocol.AtapiCdInterface():
+		return name != "" && !strings.ContainsAny(name, `/\`) &&
+			strings.EqualFold(filepath.Ext(name), ".iso") && protocol.AdmitAtapiCdSize(size)
 	default:
 		return false
 	}
 }
 
-func unitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError {
+// UnitMediaRequestError returns the pre-dispatch refusal for one explicit
+// media unit of the running generation.
+func UnitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError {
 	var err *protocol.APIError
 	if p != nil {
 		if u, ok := protocol.MediaUnit(sessionPackageStatus(p), unit); ok {
@@ -181,6 +227,10 @@ func unitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError
 				err = protocol.CassetteMediaRequestError()
 			case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
 				err = protocol.DiskMediaRequestError()
+			case protocol.PcFloppyInterface():
+				err = protocol.PcFloppySizeError(unit, 0)
+			case protocol.AtapiCdInterface():
+				err = protocol.CdImageRequestError()
 			case protocol.Zx81TapeInterface():
 				err = protocol.LiveMediaRequestError()
 			default:
@@ -216,8 +266,8 @@ func (c *Client) ReplaceUnitMediaForSession(ctx context.Context, prior SessionRe
 	if u, ok := protocol.MediaUnit(sessionPackageStatus(prior.CorePackage), unit); ok {
 		size = int64(u.MinBytes)
 	}
-	if protocol.ValidateDigest(mediaID) != nil || !admitUnitMedia(prior.CorePackage, unit, name, size) {
-		return SessionResult{}, unitMediaRequestError(prior.CorePackage, unit)
+	if protocol.ValidateDigest(mediaID) != nil || !AdmitUnitMedia(prior.CorePackage, unit, name, size) {
+		return SessionResult{}, UnitMediaRequestError(prior.CorePackage, unit)
 	}
 	payload, err := json.Marshal(protocol.LiveMediaRequest{Unit: &unit, MediaID: mediaID, Name: name})
 	if err != nil {
