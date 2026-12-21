@@ -513,8 +513,7 @@ func (t controllableProgramTarget) SetSessionDisplay(ctx context.Context, displa
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	v := t.service.Status()
 	if v.Owner != t.owner {

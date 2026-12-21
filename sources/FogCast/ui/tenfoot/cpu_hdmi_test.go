@@ -432,3 +432,63 @@ func TestCpuHdmiLegacyOffPreferenceNormalizesToBeam(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 }
+
+func TestCpuHdmiRetriesTransientBusyAndSucceeds(t *testing.T) {
+	prevDelay := transientBusyRetryDelay
+	transientBusyRetryDelay = 5 * time.Millisecond
+	defer func() { transientBusyRetryDelay = prevDelay }()
+
+	var mu sync.Mutex
+	attempts := 0
+	sess := cpuHdmiKitSession()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/cpu-hdmi" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		attempts++
+		n := attempts
+		mu.Unlock()
+		if n <= 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"BUSY","message":"busy"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "running"})
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	app.mu.Lock()
+	app.session = sess
+	app.menuDisplay = &gfx.MenuDisplay{}
+	app.syncCpuHdmiLocked()
+	app.mu.Unlock()
+
+	deadline := time.Now().Add(testwait.Timeout)
+	for {
+		app.mu.Lock()
+		busy := app.cpuHdmiBusy
+		failed := app.cpuHdmiFailed
+		applied := app.cpuHdmiAppliedKey
+		app.mu.Unlock()
+		if !busy {
+			if failed || applied == "" {
+				t.Fatalf("cpu-hdmi failed=%v applied=%q, want success after transient 409 BUSY", failed, applied)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for cpuHdmiBusy to clear")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	gotAttempts := attempts
+	mu.Unlock()
+	if gotAttempts != 3 {
+		t.Fatalf("attempts = %d, want 3", gotAttempts)
+	}
+}

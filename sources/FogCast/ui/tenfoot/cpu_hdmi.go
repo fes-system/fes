@@ -177,7 +177,29 @@ func (a *App) syncCpuHdmiLocked() {
 		if mode == "beam" || mode == "stripe" {
 			req.Stripes = 8
 		}
-		_, err := client.CpuHdmi(ctx, prior, req)
+		var err error
+		for attempt := 0; ; attempt++ {
+			_, err = client.CpuHdmi(ctx, prior, req)
+			if err == nil || attempt >= maxTransientBusyRetries || !isTransientHostBusy(err) {
+				break
+			}
+			timer := time.NewTimer(transientBusyRetryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				err = ctx.Err()
+			case <-timer.C:
+			}
+			if err != nil && !isTransientHostBusy(err) {
+				break
+			}
+			a.mu.Lock()
+			stale := a.sessionDisplayEpoch != epoch
+			a.mu.Unlock()
+			if stale {
+				break
+			}
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.cpuHdmiBusy = false
