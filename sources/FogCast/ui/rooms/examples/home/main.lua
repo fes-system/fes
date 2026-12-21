@@ -839,7 +839,7 @@ function on_hover(id) focus_hit(id, false) end
 function on_activate(id)
   if not focus_hit(id, true) then return end
   if typing then return end
-  if tab == 1 and area == "rail" and FILTERS[filter_i].id == "search" and string.match(id, "^filter:") then
+  if tab == 1 and area == "rail" and not rail_action_i and FILTERS[filter_i].id == "search" and string.match(id, "^filter:") then
     start_typing()
     return
   end

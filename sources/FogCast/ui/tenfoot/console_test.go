@@ -230,8 +230,27 @@ func TestHomeGamesRailWorkbenchTrigger(t *testing.T) {
 		})
 
 		app.HandleCommand(CmdRight, now)
-		waitFor(t, app, "returned to All shelf with game ready", func(s Snapshot) bool {
+		snap = waitFor(t, app, "returned to All shelf with game ready", func(s Snapshot) bool {
 			return s.Room.Destination.Kind != "action" && roomTextHas(s, "Ready")
+		})
+
+		// Clicking Workbench while Search is the active library filter must
+		// open Workbench rather than re-activating Search typing.
+		clickRoomHit(t, app, snap, "filter:1")
+		snap = waitFor(t, app, "Search typing open", func(s Snapshot) bool {
+			return roomTextHas(s, "DONE")
+		})
+		app.HandleCommand(CmdBack, now)
+		waitFor(t, app, "Search typing closed", func(s Snapshot) bool {
+			return !roomTextHas(s, "DONE") && s.Room.Destination.Label == "Search"
+		})
+		clickRoomHit(t, app, snap, "filter:9")
+		if !app.ConsoleOpen() {
+			t.Fatal("expected clicking filter:9 with Search active to open FesOS Workbench")
+		}
+		app.CloseConsole(now)
+		waitFor(t, app, "third shell run finished", func(s Snapshot) bool {
+			return !s.Console.Open && shellCalls.Load() == 3
 		})
 	})
 }
