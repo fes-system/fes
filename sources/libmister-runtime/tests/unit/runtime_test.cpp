@@ -3281,6 +3281,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		hw.menu_status.session = true;
 		hw.menu_status.core_generation = generation;
 		hw.menu_status.package_id = hw.hdmi_pr_shell_status.package_id;
+		hw.menu_status.geometry = {1280, 720, 5120, 3686400, 4194304};
 	};
 	mister_test::CaptureLog log;
 	mister::Runtime runtime(hw, log, std::string(32, 'e'), "/proc/self/exe");
@@ -3337,6 +3338,10 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	mister::CpuHdmiStatus st;
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 1);
+	const auto pong_pic = runtime.status().menu_display.picture;
+	assert(pong_pic.x == mister::CpuHdmiScaler::kPictureLeft && pong_pic.y == 0 &&
+		pong_pic.w == mister::CpuHdmiScaler::kPictureWidth &&
+		pong_pic.h == mister::CpuHdmiScaler::kPictureHeight);
 
 	// 2. Live overlay toggle works while CPU-HDMI runs on the persistent shell.
 	const std::uint64_t pong_gen = runtime.status().generation;
@@ -3386,12 +3391,51 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 3 && state.closes.load() == 2);
 
+	// 4b. Pre-advertised fes.capture.de25-native on fes.application must not duplicate.
+	next_desc = {};
+	next_desc.format = 2;
+	next_desc.core.id = "fes.coleco";
+	next_desc.core.system = "coleco";
+	next_desc.target.platform = "de25_nano";
+	next_desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	next_desc.abi = {"fes.application", 1, 0};
+	next_desc.build.id = "000000000000000000000000c003000d";
+	next_desc.interfaces = {
+		{"fes.gamepad.ports", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hw.supported.abis = {{"fes.application", 1, 0, {
+		{"fes.capture.de25-native", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.gamepad.ports", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.video.session-display", 1, 0},
+	}}};
+	req.persona = "coleco";
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+	const auto count_iface = [](const std::vector<mister::SupportedInterface>& ifaces, const char* id) {
+		return std::count_if(ifaces.begin(), ifaces.end(), [&](const mister::SupportedInterface& item) {
+			return item.id == id;
+		});
+	};
+	assert(count_iface(runtime.status().capabilities.active_interfaces, "fes.capture.de25-native") == 1);
+	for (const auto& abi : runtime.status().capabilities.abis) {
+		if (abi.id == "fes.application") {
+			assert(count_iface(abi.interfaces, "fes.capture.de25-native") == 1);
+		}
+	}
+
 	// 5. stop_to_idle stops CPU-HDMI cleanly; shutdown succeeds.
 	req = {};
 	req.action = mister::HdmiPrShellAction::stop_to_idle;
 	assert(runtime.HdmiPrShell(req, &shell).ok());
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
-	assert(st.state == "stopped" && state.closes.load() == 3);
+	assert(st.state == "stopped" && state.closes.load() == 4);
 
 	req = {};
 	req.action = mister::HdmiPrShellAction::shutdown;
