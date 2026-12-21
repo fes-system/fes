@@ -225,6 +225,10 @@ class De25CoreRestoreTests(unittest.TestCase):
             "    ok = True",
             '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
             '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
+            '    entry = {"core_id": os.environ.get("C_CORE_ID")}',
+            '    for rom in json.loads(os.environ.get("TEST_ROMS", "[]")):',
+            '        current = json.loads(os.environ.get("TEST_ROM_SELECTION", "{}"))',
+            '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)',
             '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
             '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
             '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
@@ -271,6 +275,40 @@ class De25CoreRestoreTests(unittest.TestCase):
                     checks = json.loads((out / "checks.json").read_text())
                     self.assertIs(checks["home_renders"], expect_home)
                     self.assertIs(checks["home_after_stop"], expect_after)
+
+            # Exercise the actual generated ROM-plan block against the host
+            # response contract, including rejecting a saved/legacy choice.
+            digest = "a" * 64
+            for selection, expected in (
+                ({"media_id": "", "bundled_default": True, "bundled_media_id": digest}, True),
+                ({"media_id": "", "bundled_default": True, "bundled_media_id": "b" * 64}, False),
+                ({"media_id": digest, "bundled_default": True, "bundled_media_id": digest}, False),
+            ):
+                with self.subTest(selection=selection):
+                    out = root / ("rom-" + str(len(list(root.glob("rom-*")))))
+                    out.mkdir()
+                    env = {
+                        **os.environ,
+                        "C_API": "http://127.0.0.1:19789",
+                        "C_CORE_ID": "fes.pcxt-dos",
+                        "C_KIT": "D25",
+                        "C_BOOT_SCREEN_TOOL": str(DRIVER.parents[1] / "de25_boot_screen.py"),
+                        "C_PCXT_BIOS_SHA256": digest,
+                        "C_PKG": "/tmp/core.fcore",
+                        "TEST_OUT": str(out),
+                        "TEST_FRAMES": json.dumps({"00-home": splash, "10-core": core, "11-core": core,
+                                                   "20-home-after-stop": splash}),
+                        "TEST_ROMS": json.dumps([{"id": "pcxt-firmware"}]),
+                        "TEST_ROM_SELECTION": json.dumps(selection),
+                    }
+                    result = subprocess.run(["python3", str(driver)], env=env, capture_output=True, text=True)
+                    if expected:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        checks = json.loads((out / "checks.json").read_text())
+                        self.assertTrue(checks["fes_xt_default"])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("FES XT firmware default missing", result.stderr)
 
             for missing_line in (
                 's = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
