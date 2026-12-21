@@ -926,8 +926,37 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		}
 		target := joinDesktopPath(p.Path, val)
 		writeFn := a.desktopSvc.WriteFile
+		readDirFn := a.desktopSvc.ReadDir
+		readFileFn := a.desktopSvc.ReadFile
 		go func() {
-			err := writeFn(context.Background(), target, []byte{})
+			ctx := context.Background()
+			exists := false
+			if readDirFn != nil {
+				dir := path.Dir(target)
+				base := path.Base(target)
+				if entries, err := readDirFn(ctx, dir); err == nil {
+					for _, e := range entries {
+						if e.Name == base {
+							exists = true
+							break
+						}
+					}
+				}
+			}
+			if !exists && readFileFn != nil {
+				if _, _, err := readFileFn(ctx, target, 1); err == nil {
+					exists = true
+				}
+			}
+			if exists {
+				a.mu.Lock()
+				if a.console.open && a.console.gen == desktopGen {
+					a.setDesktopToastLocked("Already exists: "+target, now)
+				}
+				a.mu.Unlock()
+				return
+			}
+			err := writeFn(ctx, target, []byte{})
 			a.mu.Lock()
 			if a.console.open && a.console.gen == desktopGen {
 				if err != nil {

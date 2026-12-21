@@ -211,7 +211,7 @@ func drawDesktopMenuBar(dev gfx.Device, sw int, d DesktopSnapshot) {
 
 func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapshot, textures map[string]gpuTexture) {
 	w := &desktopWindow{
-		ID: ws.ID, Kind: ws.Kind, Title: ws.Title,
+		ID: ws.ID, Kind: ws.Kind, Title: ws.Title, Tab: ws.Tab,
 		X: ws.X, Y: ws.Y, W: ws.W, H: ws.H, Zoomed: ws.Zoomed,
 	}
 	// Drop shadow.
@@ -549,6 +549,7 @@ func drawImageWindowBody(dev gfx.Device, body wbRect, ws DesktopWindowSnapshot, 
 	if dw <= 0 || dh <= 0 {
 		return
 	}
+	var src *gfx.Rect
 	if !ws.ImgNative {
 		scaleW := availW / dw
 		scaleH := availH / dh
@@ -565,10 +566,13 @@ func drawImageWindowBody(dev gfx.Device, body wbRect, ws DesktopWindowSnapshot, 
 		if dh > availH {
 			dh = availH
 		}
+		if dw < float32(ws.ImgW) || dh < float32(ws.ImgH) {
+			src = &gfx.Rect{X: 0, Y: 0, W: dw, H: dh}
+		}
 	}
 	dx := float32(body.X) + (float32(body.W)-dw)/2
 	dy := float32(body.Y) + (float32(body.H)-dh)/2
-	dev.Draw(tex.tex, nil, gfx.Rect{X: dx, Y: dy, W: dw, H: dh})
+	dev.Draw(tex.tex, src, gfx.Rect{X: dx, Y: dy, W: dw, H: dh})
 }
 
 func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {

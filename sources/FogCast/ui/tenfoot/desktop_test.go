@@ -714,6 +714,23 @@ func TestWorkbenchManagementAppletsConfirmationsImageAndWheel(t *testing.T) {
 		}
 		return false
 	})
+	// Existing file must NOT be overwritten/truncated by New File.
+	origBoot := string(dfs.files["/FES/BOOT.CFG"])
+	app.mu.Lock()
+	app.bringToFrontLocked(fm.ID)
+	app.runWindowButtonLocked(fm, "fm-mkfile", now)
+	app.mu.Unlock()
+	app.FeedConsoleBytes([]byte("BOOT.CFG\r"), now)
+	waitFor(t, app, "mkfile rejected existing file", func(s Snapshot) bool {
+		return strings.Contains(s.Console.Desktop.Toast, "Already exists")
+	})
+	dfs.mu.Lock()
+	gotBoot := string(dfs.files["/FES/BOOT.CFG"])
+	dfs.mu.Unlock()
+	if gotBoot != origBoot {
+		t.Fatalf("New File truncated existing BOOT.CFG: got %q want %q", gotBoot, origBoot)
+	}
+
 	app.mu.Lock()
 	app.runWindowButtonLocked(fm, "fm-sort", now)
 	app.runWindowButtonLocked(fm, "fm-mkfile", now)
@@ -778,5 +795,40 @@ func TestWorkbenchManagementAppletsConfirmationsImageAndWheel(t *testing.T) {
 	}
 	if _, still := p.textures[fmt.Sprintf("wb-img:%d", imgWin.ID)]; still {
 		t.Fatal("expected image texture eviction after close")
+	}
+
+	// Verify Prefs tab renders action buttons and 1:1 oversized image passes cropped src rect.
+	var rec gfx.Recorder
+	app.mu.Lock()
+	prefsSnap := app.desktopSnapshotLocked(now)
+	app.mu.Unlock()
+	drawDesktop(&rec, Snapshot{Console: ConsoleSnapshot{Open: true, Desktop: prefsSnap}}, nil, nil, nil)
+	foundEnable := false
+	for _, call := range rec.Calls {
+		if call.Text == "Enable" {
+			foundEnable = true
+			break
+		}
+	}
+	if !foundEnable {
+		t.Fatal("expected Prefs SSH action button 'Enable' to render")
+	}
+	rec = gfx.Recorder{}
+	bigImg := image.NewRGBA(image.Rect(0, 0, 1200, 900))
+	bigWS := DesktopWindowSnapshot{
+		ID: 99, Kind: winImage, Title: "Big", X: 10, Y: 30, W: 400, H: 300,
+		Image: bigImg, ImgW: 1200, ImgH: 900, ImgNative: true,
+	}
+	tex := map[string]gpuTexture{"wb-img:99": {w: 1200, h: 900, src: bigImg}}
+	drawImageWindowBody(&rec, wbRect{X: 10, Y: 60, W: 400, H: 200}, bigWS, tex)
+	foundCrop := false
+	for _, call := range rec.Calls {
+		if call.Op == "Draw" && call.Src != nil && call.Src.W == call.Dst.W && call.Src.H == call.Dst.H && call.Src.W < 1200 && call.Src.H < 900 {
+			foundCrop = true
+			break
+		}
+	}
+	if !foundCrop {
+		t.Fatalf("expected cropped src rect in 1:1 mode, calls=%+v", rec.Calls)
 	}
 }
