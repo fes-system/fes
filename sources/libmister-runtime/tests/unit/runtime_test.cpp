@@ -3267,7 +3267,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		{
 			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
 		}
-		unsigned PictureWidth() override { return st_.width.load(); }
+		mister::CpuHdmiPicture Picture() override { return {st_.width.load(), mister::CpuHdmiRotation::none}; }
 	private:
 		mister::Hardware& hw_;
 		BackendState& st_;

@@ -25,7 +25,9 @@ using mister::CpuHdmiCrtMode;
 using mister::CpuHdmiDeliveryMode;
 using mister::CpuHdmiMapping;
 using mister::CpuHdmiOverlayView;
+using mister::CpuHdmiPicture;
 using mister::CpuHdmiRequest;
+using mister::CpuHdmiRotation;
 using mister::CpuHdmiScaleMode;
 using mister::CpuHdmiScaler;
 using mister::CpuHdmiStatus;
@@ -242,6 +244,7 @@ struct FakeCaptureRig {
 	std::atomic<unsigned> poll_calls{0};
 	bool support_crop = false;
 	std::atomic<unsigned> picture_width{960};
+	std::atomic<CpuHdmiRotation> rotation{CpuHdmiRotation::none};
 	std::atomic<bool> crop_960{false};
 	std::atomic<bool> last_presented_crop{false};
 	std::atomic<unsigned> crop_calls{0};
@@ -326,7 +329,13 @@ public:
 		return {};
 	}
 
-	unsigned PictureWidth() override { return rig_.picture_width.load(); }
+	CpuHdmiPicture Picture() override
+	{
+		CpuHdmiPicture picture;
+		picture.width = rig_.picture_width.load();
+		picture.rotation = rig_.rotation.load();
+		return picture;
+	}
 
 private:
 	FakeCaptureRig& rig_;
@@ -2179,6 +2188,108 @@ void TestWorkerFollowsThePictureShape()
 	}
 }
 
+void TestRotatedFrames()
+{
+	CpuHdmiScaler scaler;
+	struct Size { unsigned w, h; };
+	for (const Size size : {Size{288, 224}, Size{799, 600}, Size{800, 600}, Size{13, 9}, Size{1, 1}}) {
+		std::vector<std::uint32_t> src(800u * size.h, 0xDEADBEEFu);
+		std::vector<std::uint16_t> packed(800u * size.h, 0xFFFFu);
+		for (unsigned y = 0; y < size.h; ++y)
+			for (unsigned x = 0; x < size.w; ++x) {
+				src[y * 800u + x] = y << 12 | x;
+				packed[y * 800u + x] = static_cast<std::uint16_t>((x ^ (y << 4)) & 1u ? 0xF800u : 0x001Fu);
+			}
+		for (CpuHdmiRotation rotation : {CpuHdmiRotation::clockwise, CpuHdmiRotation::anticlockwise,
+				CpuHdmiRotation::upside_down}) {
+			std::vector<std::uint32_t> turned, turned565;
+			scaler.RotateFrame(src.data(), 800u, size.w, size.h, CpuHdmiCaptureFormat::bgrx8888, nullptr,
+				rotation, &turned);
+			scaler.RotateFrame(reinterpret_cast<const std::uint32_t*>(packed.data()), 400u, size.w, size.h,
+				CpuHdmiCaptureFormat::rgb565, nullptr, rotation, &turned565);
+			assert(turned.size() == std::size_t(size.w) * size.h && turned565.size() == turned.size());
+			for (unsigned y = 0; y < size.h; ++y)
+				for (unsigned x = 0; x < size.w; ++x) {
+					// Upstream's screen_rotate: clockwise puts the first line down the right.
+					const std::size_t at = rotation == CpuHdmiRotation::clockwise ? x * size.h + (size.h - 1u - y)
+						: rotation == CpuHdmiRotation::anticlockwise ? (size.w - 1u - x) * size.h + y
+						: (size.h - 1u - y) * size.w + (size.w - 1u - x);
+					assert(turned[at] == (y << 12 | x));
+					assert(turned565[at] == ((x ^ (y << 4)) & 1u ? 0xFF0000u : 0x0000FFu));
+				}
+		}
+	}
+	// A capture 800 wide is 800 lines once turned, shown to the last.
+	std::vector<std::uint32_t> tall(600u * 800u);
+	for (unsigned y = 0; y < 800; ++y) std::fill_n(tall.begin() + y * 600u, 600u, y);
+	std::vector<std::uint32_t> out(kScanoutSlotWords);
+	scaler.ScaleFrame(tall.data(), 600u, 600u, 800u, CpuHdmiScaleMode::nearest, out.data(), 1280u);
+	assert(out[640] == 0xFF000000u && (out[719u * 1280u + 640u] & 0xFFFFFFu) >= 798u);
+}
+
+void TestWorkerTurnsThePicture()
+{
+	for (CpuHdmiDeliveryMode mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		rig.picture_width.store(540);
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::uint32_t sequence = 0;
+		// The capture's top quarter is red, its right quarter green below that.
+		auto show = [&] {
+			++sequence;
+			const unsigned slot = sequence % 3u;
+			auto* base = rig.capture_mem.data() + slot * kCaptureSlotWords;
+			rig.MutateTrailerSequence(slot, 0);
+			for (unsigned y = 0; y < 224; ++y)
+				for (unsigned x = 0; x < 288; ++x)
+					base[y * 800u + x] = y < 56 ? 0xFF0000u : x >= 216 ? 0x00FF00u : 0x0000FFu;
+			// A frame still being captured is not shown turned.
+			rig.SetCaptureProgress(slot, sequence, true, 288, 224, 200);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			if (rig.rotation.load() != CpuHdmiRotation::none && sequence > 4)
+				assert(worker.Status().last_source_sequence < sequence);
+			rig.SetCaptureProgress(slot, sequence, true, 288, 224, 224);
+			rig.CommitCapture(slot, sequence, 288, 224);
+			for (int i = 0; i < 1000 && worker.Status().last_source_sequence < sequence; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(worker.Status().last_source_sequence == sequence);
+			assert(worker.Status().source_width == 288 && worker.Status().source_height == 224);
+		};
+		struct Look { CpuHdmiRotation rotation; std::uint32_t top, left, right, bottom; };
+		const std::uint32_t red = 0xFFFF0000u, green = 0xFF00FF00u, blue = 0xFF0000FFu;
+		const Look looks[] = {{CpuHdmiRotation::none, red, blue, green, blue},
+			{CpuHdmiRotation::clockwise, blue, blue, red, green},
+			{CpuHdmiRotation::anticlockwise, green, red, blue, blue},
+			{CpuHdmiRotation::upside_down, blue, green, blue, red}};
+		for (const Look& look : looks) {
+			rig.rotation.store(look.rotation);
+			std::this_thread::sleep_for(std::chrono::milliseconds(120));
+			// The shape is read as a frame is taken, so the second is turned.
+			show();
+			show();
+			assert(rig.last_presented_crop.load());
+			const std::uint32_t* out = rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords;
+			// 540 wide in the 960 columns: 210 to 749.
+			assert(out[10u * 960u + 480u] == look.top && out[710u * 960u + 480u] == look.bottom);
+			assert(out[360u * 960u + 215u] == look.left && out[360u * 960u + 745u] == look.right);
+			assert(out[360u * 960u + 205u] == 0xFF000000u && out[360u * 960u + 755u] == 0xFF000000u);
+		}
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 int main()
 {
 	TestScalerModesAndResolutions();
@@ -2200,6 +2311,8 @@ int main()
 	TestPackedBgr888Capture();
 	TestPictureShapes();
 	TestWorkerFollowsThePictureShape();
+	TestRotatedFrames();
+	TestWorkerTurnsThePicture();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
 	std::puts("cpu_hdmi_test: passed");

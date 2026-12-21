@@ -1978,7 +1978,8 @@ and `TRAILER+5` early format word) slots (nearest or bilinear, optional CRT
 presets, opaque alpha `0xFF`, packed `960x720` or `960x720` inside `1280x720`;
 for a MiSTer port, `CpuHdmiPictureShape` reads the core's `VIDEO_ARX`/`VIDEO_ARY`
 from `fes.mister-shell` 1.8 every 100 ms and the picture is that wide on 720
-lines, uncropped when it is wider than 960)
+lines, uncropped when it is wider than 960; from 1.9 it also reads the rotation,
+and a turned picture is made a whole frame at a time in every delivery mode)
 directly into `de25-dma` back
 slots via Cortex-A76-tuned ARMv8.0-A NEON assembly kernels
 (`src/linux/cpu_hdmi_aarch64_asm.hpp` with `stnp` non-temporal stores and

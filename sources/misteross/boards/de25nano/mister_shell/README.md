@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.8)
+# DE25 MiSTer shell (`fes.mister-shell` 1.9)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -19,6 +19,14 @@ records why ports are forks behind one versioned shell. The contract is
   `video_freak` and the scandoubler and effects under them) are not offered:
   FES scales and places the picture itself, so a port gives the shell its
   native picture.
+- **Stand-ins for upstream's arcade video.** Most arcade cores hand their
+  picture to `arcade_video` and `screen_rotate`.
+  [`sys/arcade_video.v`](sys/arcade_video.v) has both modules with upstream's
+  ports, so those cores need no edit. `arcade_video` passes the native
+  picture on, without a scandoubler, effects or gamma. `screen_rotate` uses no
+  DDRAM: it puts the rotation in `FB_BASE` and ASPECT reports it (1.9). The
+  build defines `MISTER_FB` for a port whose project does and whose emu top
+  has a `screen_rotate`, which gives `emu` its framebuffer ports.
 - **HPS link.** `fes_mister_hps_link.v` drives the core's `HPS_BUS`.
   `fes_mister_gp_crossing.v` moves each 32-bit GP word whole, in both
   directions, between the board's 100 MHz peripheral clock and the core's
@@ -29,7 +37,7 @@ records why ports are forks behind one versioned shell. The contract is
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
   From 1.7 STATUS bit 7 says the image drives both SDRAM chips, and from 1.8
-  ASPECT holds the picture shape.
+  ASPECT holds the picture shape, and from 1.9 the rotation.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -65,6 +73,10 @@ records why ports are forks behind one versioned shell. The contract is
   upstream's meaning: a ratio, or both 0 for the full screen, or a size in
   pixels when bit 12 of either is set. The shell only reports them. The CPU
   HDMI presenter shapes the picture.
+- **Rotation (1.9).** ASPECT bits 30:29 are the rotation the core's
+  `screen_rotate` asks for: 0 none, 1 a quarter turn clockwise, 2
+  anticlockwise, 3 upside down. They cross with the shape, which already is
+  the turned picture's. The CPU HDMI presenter turns the picture.
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
