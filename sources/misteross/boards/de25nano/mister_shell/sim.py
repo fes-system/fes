@@ -37,7 +37,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
 OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
 
 
 def load(path, name):

@@ -40,7 +40,7 @@ bool CaseEqual(const std::string& a, const char* b)
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 {
-	if (!value || (offset & 3u) || offset > FesMisterShellFileCommitOffset)
+	if (!value || (offset & 3u) || offset > FesMisterShellAspectOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
@@ -298,6 +298,18 @@ Error De25MisterShellSpi::SdramChips(unsigned* chips)
 	const Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
 	if (error.ok() && (status & FesMisterShellStatusSdramTwoChips)) *chips = 2;
 	return error;
+}
+
+Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary)
+{
+	if (minor_ < 8)
+		return {ErrorCode::unsupported_interface, "MiSTer shell image reports no picture shape", "menu"};
+	std::uint32_t shape = 0;
+	const Error error = mmio_.Read32(FesMisterShellAspectOffset, &shape);
+	if (!error.ok()) return error;
+	*arx = static_cast<std::uint16_t>((shape >> 16) & 0x1fffu);
+	*ary = static_cast<std::uint16_t>(shape & 0x1fffu);
+	return {};
 }
 
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)

@@ -785,6 +785,13 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The picture shape the active core asks for, as upstream's VIDEO_ARX and
+ // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
+ virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary) {
+  (void)arx;
+  (void)ary;
+  return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
+ }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
   (void)frames;

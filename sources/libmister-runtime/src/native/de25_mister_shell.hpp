@@ -60,6 +60,9 @@ public:
 	// The board SDRAM chips the image gives the core: 2 when STATUS says so
 	// (1.7, SDRAM_TWO_CHIPS), else 1.
 	Error SdramChips(unsigned* chips);
+	// The core's VIDEO_ARX and VIDEO_ARY (1.8). An older image has no ASPECT
+	// register and says it is unsupported.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
@@ -171,6 +174,9 @@ public:
 	// Memory card 1 after the core's own save: Main's "Save Memory Cards"
 	// (status bit 13), then wait until the core reports none pending.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
+	// The CPU HDMI presenter reads this from its own thread. It is one
+	// register read, so it does not wait for a lifecycle call.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary) { return shell_.PictureShape(arx, ary); }
 	const std::string& config() const { return config_; }
 private:
 	Error Status(bool reset, std::uint64_t deadline);

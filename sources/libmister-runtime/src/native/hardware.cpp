@@ -4516,6 +4516,13 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
 }
+Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary)
+{
+ auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ if(!driver||active_driver_!=driver)
+  return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
+ return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary);
+}
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {
  if(!pcm48k_stereo||frames==0u)return {};

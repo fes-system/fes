@@ -153,6 +153,7 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
+ Error CpuHdmiPictureShape(std::uint16_t*,std::uint16_t*) override;
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;

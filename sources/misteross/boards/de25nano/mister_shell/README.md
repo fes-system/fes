@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.6)
+# DE25 MiSTer shell (`fes.mister-shell` 1.8)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -28,7 +28,8 @@ records why ports are forks behind one versioned shell. The contract is
   board's computer offset (0x10300). It has ID, VERSION, CONTROL (RUN holds
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
-  From 1.7 STATUS bit 7 says the image drives both SDRAM chips.
+  From 1.7 STATUS bit 7 says the image drives both SDRAM chips, and from 1.8
+  ASPECT holds the picture shape.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -58,6 +59,12 @@ records why ports are forks behind one versioned shell. The contract is
   HDMI scales, applies Screen FX/CRT, and composites overlays onto
   `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
   suppression and `960x720` crop control.
+- **Picture shape (1.8).** `fes_mister_aspect.v` moves the core's `VIDEO_ARX`
+  and `VIDEO_ARY` together from `CLK_VIDEO` to the peripheral clock, and the
+  ASPECT register holds them (`ARX` in bits 28:16, `ARY` in 12:0) with
+  upstream's meaning: a ratio, or both 0 for the full screen, or a size in
+  pixels when bit 12 of either is set. The shell only reports them. The CPU
+  HDMI presenter shapes the picture.
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend

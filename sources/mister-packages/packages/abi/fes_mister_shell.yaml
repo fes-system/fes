@@ -31,7 +31,10 @@ description: >-
   drained. 1.7 adds the board's second SDRAM chip for a port whose reviewed
   SDRAM table asks for both: the core's SDRAM_nCS picks the chip, as on
   MiSTer's 128 MB module (DRAM_CS_n[1] its inverse), and STATUS
-  SDRAM_TWO_CHIPS says the image was built so. CLK_AUDIO, SD-SPI, UART's other pins,
+  SDRAM_TWO_CHIPS says the image was built so. 1.8 adds the ASPECT register:
+  the core's VIDEO_ARX and VIDEO_ARY as it drives them, with upstream's
+  meaning (both 0 asks for the full screen, bit 12 of either marks a size in
+  pixels), for the CPU HDMI presenter to shape the picture by. CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -39,14 +42,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 7
+minor: 8
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010007
+    value: 0x00010008
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -79,6 +82,9 @@ constants:
     value: 0x2c
   - name: FesMisterShellFileCommitOffset
     value: 0x30
+  # ASPECT (1.8): [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
+  - name: FesMisterShellAspectOffset
+    value: 0x34
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001

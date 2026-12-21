@@ -58,6 +58,7 @@ public:
 			if (uart_overflow) *value |= FesMisterShellUartOverflow;
 			if (!uart.empty()) { uart.erase(0, 1); uart_overflow = false; }
 			break;
+		case FesMisterShellAspectOffset: *value = aspect; break;
 		case FesMisterShellReplyOffset:
 			// The reply completes display_latency reads after the command.
 			if (display_busy && !--display_busy && !display_hang) {
@@ -143,6 +144,7 @@ public:
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
+	std::uint32_t aspect = 4u << 16 | 3u;
 	std::uint32_t reply = 0, extra_reply_bits = 0, version = FesMisterShellVersion;
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
@@ -1004,8 +1006,28 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 	assert(fake.files.empty());
 }
 
+void TestTheCoresPictureShapeIsRead()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	std::uint16_t arx = 0, ary = 0;
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.PictureShape(&arx, &ary).ok() && arx == 4 && ary == 3);
+	fake.aspect = 0x13acu << 16 | 0x12d0u;
+	assert(driver.PictureShape(&arx, &ary).ok() && arx == 0x13ac && ary == 0x12d0);
+	// An image from before 1.8 has no such register.
+	fake.version = 0x00010007;
+	driver.BeginSession();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.PictureShape(&arx, &ary).code == mister::ErrorCode::unsupported_interface);
+}
+
 int main()
 {
+	TestTheCoresPictureShapeIsRead();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
 	TestAnotherImageIsRefusedBeforeAnyWrite();

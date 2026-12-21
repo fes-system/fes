@@ -1975,7 +1975,10 @@ black `alpha=0xFF` pillarboxes, and falling back atomically to `arg=3` /
 scales newest valid `FVC1` (`BGRX8888`, 3,200 B/row), `FV56` (`RGB565`, 1,600
 B/row), or `FVI1` (`INDEX8`, 800 B/row + 1 KiB `BGRX8888` palette at `+0x1FF800`
 and `TRAILER+5` early format word) slots (nearest or bilinear, optional CRT
-presets, opaque alpha `0xFF`, packed `960x720` or `960x720` inside `1280x720`)
+presets, opaque alpha `0xFF`, packed `960x720` or `960x720` inside `1280x720`;
+for a MiSTer port, `CpuHdmiPictureShape` reads the core's `VIDEO_ARX`/`VIDEO_ARY`
+from `fes.mister-shell` 1.8 every 100 ms and the picture is that wide on 720
+lines, uncropped when it is wider than 960)
 directly into `de25-dma` back
 slots via Cortex-A76-tuned ARMv8.0-A NEON assembly kernels
 (`src/linux/cpu_hdmi_aarch64_asm.hpp` with `stnp` non-temporal stores and
@@ -2042,8 +2045,8 @@ When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
   interfaces so `fes.application` never emits duplicate entries), stops any
   active `CpuHdmiWorker` on switch/stop/shutdown even when
   `!prev_persona_running`, auto-starts CPU-HDMI on switch without pre-setting
-  `status_.menu_display.available`, publishes the 4:3 CPU-HDMI picture
-  rectangle (`{160, 0, 960, 720}`) into `status_.menu_display.picture`, and
+  `status_.menu_display.available`, reports the running CPU-HDMI picture
+  rectangle (`{160, 0, 960, 720}` at 4:3) as `menu_display.picture`, and
   restores CPU-HDMI after a failed precheck switch (`!mutation_attempted &&
   prev_persona_running`). `AppendMenuDisplay` omits `"picture"` whenever width
   or height is zero so session status never emits an invalid `[0,0,0,0]`
