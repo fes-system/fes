@@ -13,11 +13,13 @@ into the separate `BOARD=de25-nano` release/card assembly stage:
 | **Headless diagnostic** | `make de25-linux` (`build.py build`) | BusyBox, Dropbear SSH, DHCP, pinned vendor kernel `6.12.11-gd7d192a9ddd9` + 4 vendor FPGA modules; **no** runtime, agent, or MENU | Standalone diagnostic SD image (`fes-de25-nano.img`) and AArch64 Buildroot SDK |
 | **Managed base** | `build.py managed-base` | Shared read-only FES rootfs policy, AArch64 FogCast agent/UI, BlueZ/D-Bus, storage/software helpers, permanent-owner kernel (ABI 3), `/.fes-bootstrap` | Reusable intermediate rootfs + SDK (no runtime, factory bundle, MENU, or card image) |
 | **Managed factory candidate** | `build.py managed-factory` | Managed base + `mister-runtime`, sealed DE25 `fes.menu`, factory software bundle | Uninstalled factory rootfs/bundle candidate with bound `boot.json` / `qemu-smoke.log` (`card_assembly: not-run`) |
-| **Release & bootable SD card** | `make release` / `bootstrap` / `appliance-media` with `APPLIANCE_BOARD=de25-nano APPLIANCE_FACTORY=...` (`APPLIANCE_VENDOR_BOOT=...` for cards; [appliance-releases.md](appliance-releases.md#de25-factory-selection)) | Verified managed factory (including its bound boot log), pinned vendor boot files, AArch64 `fes-boot` | Complete 2 GiB FAT + 32 MiB read-only bootstrap ext4 card image for Kit D25 (`de25-j8g`) |
+| **Release & bootable SD card** | `make release` / `bootstrap` / `appliance-media` with `APPLIANCE_BOARD=de25-nano APPLIANCE_FACTORY=...` (`APPLIANCE_VENDOR_BOOT=...` for cards; [appliance-releases.md](appliance-releases.md#de25-factory-selection)) | Verified managed factory (including its bound boot log), pinned vendor boot files, AArch64 `fes-boot` | Complete 2 GiB FAT + 32 MiB read-only bootstrap ext4 card image for a DE25 kit |
 
-- **Kit operations & exact-head HIL:** Kit D25 (`de25-j8g`, serial `TRWU8J8G`)
-  is the managed DE25 Linux kit; see [the DE25 kit HIL guide](de25-kit-hil.md)
-  and [DE25 Linux platform acceptance](design/de25-linux-platform.md).
+- **Kit operations & exact-head HIL:** DE25 kits are interchangeable and
+  discovered from `~/kit-status/de25-<SERIAL>-STATUS.md`. See
+  [kit provisioning](ops/kit-provisioning.md),
+  [the DE25 kit HIL guide](de25-kit-hil.md) and
+  [DE25 Linux platform acceptance](design/de25-linux-platform.md).
 - **Quartus Pro 26.3:** DE25 FPGA cores build with Quartus Pro 26.3 on either
   Powerboat or `fes-build-3090` under the shared
   [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).
@@ -301,8 +303,9 @@ drift but does not attest the whole writable SD digest.
 ## Kit HIL and historical bring-up records
 
 - **HIL routing:** `scripts/hil_plan.py` classifies `image/de25-nano/` changes
-  as `FULL_IMAGE` (`de25-nano-linux`) routed to Kit D25 (`de25-j8g`, serial
-  `TRWU8J8G`) under [de25-kit-hil.md](de25-kit-hil.md).
+  as `FULL_IMAGE` (`de25-nano-linux`) routed to any free DE25 kit under
+  [de25-kit-hil.md](de25-kit-hil.md) and
+  [kit provisioning](ops/kit-provisioning.md).
 - **Historical bring-up records (`docs/validation/*de25*`):** Earlier headless,
   managed-base, owner-kernel, and first-kit trials are preserved under
   `docs/validation/`. Two early diagnostic boundaries remain noted explicitly:

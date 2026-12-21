@@ -83,6 +83,8 @@ SD boot trials need no separate human approval. Flash, JTAG and QSPI
 writes still need the owner's direct message. Exact-head DE25 kit HIL
 for `platform/embedded/` changes claims a kit through
 `de25_pool.py --wait --run` ([DE25 kit HIL](de25-kit-hil.md)).
+Card build, dual-boot slot update and kit registration:
+[kit provisioning](ops/kit-provisioning.md).
 
 ## Local UART and HDMI System Shell
 
@@ -148,7 +150,7 @@ Dual-boot selector:
 | Route | Effect |
 | --- | --- |
 | `GET /v1/boot/os` | Active, default and next OS |
-| `POST /v1/boot/os` | Select `linux` or `tamago` (`target`, `persist`, `reboot`) |
+| `POST /v1/boot/os` | Select `linux` or `fesos` (`target`, `persist`, `reboot`) |
 | `POST /v1/boot/upload` | A/B upload trial, when that path is wired |
 
 HDMI+PR shell and CPU-HDMI routes are listed in
