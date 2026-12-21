@@ -3069,6 +3069,20 @@ sim-fes-pc286-at-bus: pc286-at-bus-build
 	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
 	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb \
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_WRITE=1 -o $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286)/sim/at_bus_boot.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286_NATIVE_BUILD)/at-bus/write.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +writeata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/write.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +slowata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+.PHONY: sim-fes-pc286-at-timeout
+sim-fes-pc286-at-timeout: pc286-at-bus-build
+	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286)/sim/at_bus_boot.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/boot.hex
+	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +timeoutata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
 
 sim-fes-pc286-at-dos: pc286-test-rom pc286-at-bus-build
 	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 -o $(PC286_NATIVE_BUILD)/at-bus/dos.o $(PC286)/sim/bootstrap.S

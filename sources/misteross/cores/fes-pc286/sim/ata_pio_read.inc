@@ -12,6 +12,7 @@ ata_read_sector:
     pushw %bx
     pushw %cx
     pushw %dx
+    pushw %bp
 .ifdef PC286_ATA_WRITE
     pushw %bx            /* Keep the command while programming the LBA. */
 .endif
@@ -42,6 +43,11 @@ ata_read_sector:
     movb $0x20, %al
 .endif
     outb %al, %dx
+    /* A paged disk can take longer than one 16-bit poll loop to respond.
+     * Keep a finite wait for missing or failed devices, including both the
+     * data phase and the completion of a write. */
+    movw $16, %bp
+.Lata_wait_batch:
     movw $0xffff, %cx
 .Lata_wait:
     inb %dx, %al
@@ -53,6 +59,8 @@ ata_read_sector:
     jnz .Lata_data
 .Lata_retry:
     loop .Lata_wait
+    decw %bp
+    jnz .Lata_wait_batch
 .Lata_error:
     stc
     jmp .Lata_return
@@ -71,6 +79,8 @@ ata_read_sector:
      * rejecting DF or ERR as soon as status is valid. The controller
      * drains its write buffer before accepting the next data phase. */
     movw $0x1f7, %dx
+    movw $16, %bp
+.Lata_wait_complete_batch:
     movw $0xffff, %cx
 .Lata_wait_complete:
     inb %dx, %al
@@ -83,6 +93,8 @@ ata_read_sector:
     je .Lata_done
 .Lata_retry_complete:
     loop .Lata_wait_complete
+    decw %bp
+    jnz .Lata_wait_complete_batch
     jmp .Lata_error
 .endif
 .Lata_read:
@@ -92,6 +104,7 @@ ata_read_sector:
 .Lata_done:
     clc
 .Lata_return:
+    popw %bp
     popw %dx
     popw %cx
     popw %bx
