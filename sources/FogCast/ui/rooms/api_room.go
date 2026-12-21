@@ -416,6 +416,14 @@ func (r *Instance) installSession() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
 			return 0
 		},
+		"launch_core": func(L *lua.LState) int {
+			packageID := strings.TrimSpace(L.CheckString(1))
+			if protocol.ValidateDigest(packageID) != nil {
+				L.ArgError(1, "installed core package ID required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
+			return 0
+		},
 		"state": func(L *lua.LState) int {
 			L.Push(lua.LString(r.sessionState))
 			return 1

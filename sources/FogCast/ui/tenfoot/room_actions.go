@@ -40,6 +40,8 @@ func (a *App) applyRoomActionsLocked() {
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
 		case rooms.ActionLaunchCartridge:
 			a.launchCartridgeFromRoomLocked(act.GameID, act.CoreID)
+		case rooms.ActionLaunchCore:
+			a.launchCoreFromRoomLocked(act.PackageID, act.FamilyLabel)
 		case rooms.ActionStop:
 			if a.roomSessionMatchesLocked(act) {
 				a.startStopLocked()
@@ -157,6 +159,27 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 		return
 	}
 	a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+}
+
+// launchCoreFromRoomLocked starts an installed kit core that no library
+// entry names (an arcade core with its game built in) from its package.
+func (a *App) launchCoreFromRoomLocked(packageID, label string) {
+	if a.leaseReleaseBusy {
+		a.status = "Releasing the kit"
+		return
+	}
+	if a.sessionStopOfferedLocked() {
+		a.status = "Stop the running machine before starting another."
+		return
+	}
+	if !a.kitHost {
+		a.status = "The kit host is required to start this core."
+		return
+	}
+	if label == "" {
+		label = "the core"
+	}
+	a.startKitHostEntryLocked(packageID, "", label)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {
