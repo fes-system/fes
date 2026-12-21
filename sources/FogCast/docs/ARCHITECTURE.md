@@ -437,6 +437,19 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
+zips they read. A launch resolves the installed `mister.<rbf>` package from
+the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
+in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
+name from the zips, inline hex, offset, length and repeat, interleave maps,
+patches, md5 checks with the fallback to a second index 0 ROM, and the default
+DIP switches last (index 254). The result is one FESMRA1 stream, with the
+MRA's own button names and defaults and its NVRAM index and size, which the
+runtime sends to the core while holding it in reset. An unbound stream limits
+a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
+are not saved.
+
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
 declares (`mister.gba`: `gba_bios`). `readCoreEntrySlot` puts them ahead

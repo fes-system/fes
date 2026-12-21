@@ -993,6 +993,28 @@ Metal Slug 3 and 5 and SNK vs. Capcom. An older image has one chip and
 refuses a larger cartridge at launch. FES never ships or uploads the
 BIOS.
 
+## Arcade games (MRA)
+
+On DE25-Nano, install the MiSTer port of the arcade board, for example
+`mister.pacman`. Point a FogCast library at a folder laid out as on a MiSTer
+SD card: the `.mra` files, in any subfolders, and your own MAME set zips in a
+`mame` folder (and `hbmame` for MRAs that ask for it) beside them or in a
+folder above them, inside the library:
+
+```toml
+[[libraries]]
+id = "arcade"
+system = "arcade"
+root = "/path/to/Arcade"
+```
+
+Each `.mra` is one game, and its `rbf` name picks the core: `pacman` runs on
+`mister.pacman`. FogCast assembles the ROMs in memory at launch and checks the
+MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
+refused with its name. FES never ships ROMs. The game starts with the MRA's
+default DIP switches; changing them and saving high scores are not supported
+yet.
+
 ## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine

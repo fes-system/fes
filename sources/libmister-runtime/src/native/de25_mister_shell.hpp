@@ -137,8 +137,11 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
 // standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
-// Main_MiSTer maps a pad; without a jn line the J1 names are matched.
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched. A J1
+// button named "-" takes no jn entry. An arcade game's MRA brings its own
+// button names and defaults in place of the core's J1 and jn lines.
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+	const std::string& button_names = "", const std::string& button_defaults = "");
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
 // fes.mister-shell. Identify proves the shell, the core magic and a
@@ -177,6 +180,8 @@ private:
 	Error StatusWord(std::uint16_t low, std::uint64_t deadline);
 	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
 	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
+	// An arcade core's FESMRA1 launch (mister_arcade.hpp), sent in reset.
+	Error LoadArcade(const std::vector<std::uint8_t>& stream, std::uint64_t deadline);
 	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
 	Error SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size, std::uint64_t deadline);
 	void RunDisc();

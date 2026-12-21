@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
 #include "native/diagnostic.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/mister_neogeo.hpp"
 
 #include <algorithm>
@@ -629,13 +630,16 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 	return false;
 }
 
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config)
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+	const std::string& button_names, const std::string& button_defaults)
 {
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
 		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
+	// Main_MiSTer takes C and D for the pad's third and fourth buttons.
 	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
-		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
-		{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"c", kMisterShellPadX}, {"y", kMisterShellPadY},
+		{"d", kMisterShellPadY}, {"l", kMisterShellPadL}, {"r", kMisterShellPadR},
+		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
 	auto field = [&](const char* prefix) {
 		for (std::size_t start = 0; start <= config.size();) {
 			std::size_t end = config.find(';', start);
@@ -646,23 +650,38 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 		}
 		return std::string();
 	};
-	std::string names = field("jn,");
-	if (names.empty()) names = field("J1,");
-	if (names.empty()) names = field("J,");
-	std::uint32_t joystick_bit = 1u << 4;
-	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
-		std::size_t end = names.find(',', start);
-		if (end == std::string::npos) end = names.size();
-		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
-		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+	auto split = [](const std::string& list) {
+		std::vector<std::string> items;
+		for (std::size_t start = 0; !list.empty() && start <= list.size();) {
+			std::size_t end = list.find(',', start);
+			if (end == std::string::npos) end = list.size();
+			std::string item = list.substr(start, std::min(end, list.find('|', start)) - start);
+			item.erase(0, item.find_first_not_of(' '));
+			item.erase(item.find_last_not_of(' ') + 1);
+			for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
+			items.push_back(std::move(item));
+			start = end + 1;
+		}
+		return items;
+	};
+	std::string named = button_names;
+	if (named.empty()) named = field("J1,");
+	if (named.empty()) named = field("J,");
+	const std::vector<std::string> names = split(named);
+	const std::vector<std::string> defaults = split(button_defaults.empty() ? field("jn,") : button_defaults);
+	std::size_t given = 0;
+	const std::size_t count = std::min<std::size_t>(names.empty() ? defaults.size() : names.size(), 28);
+	for (std::size_t button = 0; button < count; ++button) {
+		// A button named "-" keeps its joystick bit but has no default of its own.
+		if (!names.empty() && names[button] == "-") continue;
+		const std::string name = defaults.empty() ? names[button] : given < defaults.size() ? defaults[given] : "";
+		++given;
 		for (const auto& entry : pad) {
 			// A pad button drives one core button: the first that names it.
 			const bool used = std::any_of(map.begin(), map.end(),
 				[&](const auto& m) { return m.first == entry.bit; });
-			if (name == entry.name && !used) map.push_back({entry.bit, joystick_bit});
+			if (name == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
 		}
-		if (end == names.size()) break;
-		start = end + 1;
 	}
 	return map;
 }
@@ -824,6 +843,7 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
+	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
 	MisterBootLoad boot;
 	Error error = MisterBootPlan(bytes, &boot);
 	if (!error.ok()) return error;
@@ -876,12 +896,12 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 Error De25MisterShellCoreDriver::SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size,
 	std::uint64_t deadline)
 {
-	// user_io_set_index, then the bytes in 4 KiB steps between
-	// user_io_set_download(1) and (0), as LoadMedia sends a file.
+	// user_io_set_index, then the bytes between user_io_set_download(1) and
+	// (0), as LoadMedia sends a file.
 	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < size;) {
-		const std::size_t end = std::min(size, offset + 4096);
+		const std::size_t end = std::min(size, offset + kFileCommandBytes);
 		std::vector<std::uint16_t> words{0x54};
 		while (offset < end) {
 			std::uint16_t word = data[offset++];
@@ -952,6 +972,22 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 	// The core runs once the load is whole, as after neogeo_romset_tx.
 	if (error.ok()) error = Status(false, deadline);
 	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& stream, std::uint64_t deadline)
+{
+	MisterArcadeLoad load;
+	Error error = MisterArcadePlan(stream, &load);
+	if (!error.ok()) return error;
+	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
+	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
+	// these cores do not reset on a download themselves.
+	error = Status(true, deadline);
+	for (const MisterArcadeDownload& download : load.downloads) {
+		if (!error.ok()) return error;
+		error = SendFile(download.index, stream.data() + download.offset, download.size, deadline);
+	}
+	return error.ok() ? Status(false, deadline) : error;
 }
 
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,

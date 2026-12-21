@@ -1,0 +1,209 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+type arcadeStream struct {
+	names, defaults       string
+	nvramIndex, nvramSize uint32
+	downloads             []arcadeDownload
+}
+
+func writeArcadeZip(t *testing.T, name string, members ...zipMember) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeZip(t, name, members...)
+}
+
+func openArcadeText(t *testing.T, root, text string) (arcadeStream, error) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	image, err := OpenArcade(context.Background(), root, "game.mra", "")
+	if err != nil {
+		return arcadeStream{}, err
+	}
+	defer image.Close()
+	data, err := io.ReadAll(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if int64(len(data)) != image.Size || image.Digest != hex.EncodeToString(sum[:]) || string(data[:8]) != arcadeMagic {
+		t.Fatalf("stream of %d bytes, declared %d", len(data), image.Size)
+	}
+	word := func(at int) int { return int(binary.LittleEndian.Uint32(data[at:])) }
+	at := arcadeHeaderBytes + 8*word(8)
+	stream := arcadeStream{names: string(data[at : at+word(12)]), nvramIndex: uint32(word(20)), nvramSize: uint32(word(24))}
+	at += word(12)
+	stream.defaults = string(data[at : at+word(16)])
+	at += word(16)
+	for i := range word(8) {
+		size := word(arcadeHeaderBytes + 8*i + 4)
+		stream.downloads = append(stream.downloads, arcadeDownload{uint8(word(arcadeHeaderBytes + 8*i)), data[at : at+size]})
+		at += size
+	}
+	if at != len(data) {
+		t.Fatalf("stream has %d bytes past its downloads", len(data)-at)
+	}
+	return stream, nil
+}
+
+func TestAnMRABecomesItsCoresDownloads(t *testing.T) {
+	root := t.TempDir()
+	program, tiles := []byte("program!"), []byte("tiles")
+	writeArcadeZip(t, filepath.Join(root, "mame", "parent.zip"), zipMember{"renamed.bin", tiles})
+	writeArcadeZip(t, filepath.Join(root, "mame", "clone.zip"), zipMember{"prog.6e", program})
+	// The md5 covers the parts before the patches.
+	sum := md5.Sum([]byte("program!tilesogr\xff\xff\xff\x12\x34"))
+	stream, err := openArcadeText(t, root, fmt.Sprintf(`<?xml version="1.0" encoding="ISO-8859-1"?>
+<!-- a comment -- as published MRAs have them -->
+<misterromdescription>
+	<name>Caf`+"\xe9"+` & Game</name>
+	<setname>game</setname>
+	<rbf>PacMan</rbf>
+	<switches default="C9, FF 01,80,02">
+		<dip bits="0,1" name="Lives" ids="1,2,3,5"/>
+	</switches>
+	<rom index="1"><part> 05 </part></rom>
+	<ROM index="0" zip="clone.zip|parent.zip" md5="%x">
+		<part name="prog.6e"/>
+		<part name="missing-name.bin" crc="%08x" offset="0x0" length="0"/>
+		<part name="PROG.6E" crc="deadbeef" offset="2" length="3" repeat="1"></part>
+		<part repeat="3">FF</part>
+		<part>12<!-- low --> 34</part>
+		<patch offset="0">50</patch>
+		<patch offset="0x1" operation="xor">20,20</patch>
+		<patch offset="0x100">00</patch>
+	</ROM>
+	<nvram index="4" size="0x20"/>
+	<buttons names="Fire,-,Start" default="A,Start" count="2"/>
+</misterromdescription>`, sum, crc32.ChecksumIEEE(tiles)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []arcadeDownload{{1, []byte{0x05}}, {0, []byte("PROgram!tilesogr\xff\xff\xff\x12\x34")},
+		{254, []byte{0xc9, 0xff, 0x01, 0x80, 0x02, 0, 0, 0}}}
+	if fmt.Sprintf("%q", stream.downloads) != fmt.Sprintf("%q", want) {
+		t.Fatalf("downloads\n %q\nwant\n %q", stream.downloads, want)
+	}
+	if stream.names != "Fire,-,Start" || stream.defaults != "A,Start" || stream.nvramIndex != 4 || stream.nvramSize != 32 {
+		t.Fatalf("stream %+v", stream)
+	}
+	if id, err := ArcadeCoreID(root, "game.mra"); err != nil || id != "mister.pacman" {
+		t.Fatalf("core %q, %v", id, err)
+	}
+}
+
+func TestMRAInterleavesPartsByTheirMaps(t *testing.T) {
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "mame", "set.zip"), zipMember{"even", []byte("ACEG")}, zipMember{"odd", []byte("BDFH")}, zipMember{"word", []byte("1234")})
+	for name, test := range map[string]struct{ parts, want string }{
+		"16-bit pair":           {`<interleave output="16"><part name="even" map="01"/><part name="odd" map="10"/></interleave>`, "ABCDEFGH"},
+		"after plain bytes":     {`<part>2a</part><interleave output="16"><part name="odd" map="01"/><part name="even" map="10"/></interleave><part>2a</part>`, "*BADCFEHG*"},
+		"byte swap":             {`<interleave output="16"><part name="word" map="12"/></interleave>`, "2143"},
+		"map without a group":   {`<part name="word" map="12"/><part>2a</part>`, "2143*"},
+		"32-bit with a 16 half": {`<interleave output="32"><part name="word" map="0021"/><part name="even" map="0100"/><part name="odd" map="1000"/></interleave>`, "12AB34CD"},
+	} {
+		stream, err := openArcadeText(t, root, `<x><rom index="0" zip="set.zip">`+test.parts+`</rom></x>`)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got := string(stream.downloads[0].data); got != test.want {
+			t.Errorf("%s: %q, want %q", name, got, test.want)
+		}
+	}
+}
+
+func TestMRAUsesTheFirstWholeSet(t *testing.T) {
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "mame", "new.zip"), zipMember{"a", []byte("new")})
+	good := md5.Sum([]byte("new"))
+	old := `<rom index="0" zip="old.zip" md5="00112233445566778899aabbccddeeff"><part name="a"/></rom>`
+	current := fmt.Sprintf(`<rom index="0" zip="new.zip" md5="%x"><part name="a"/></rom>`, good)
+	for name, text := range map[string]string{"missing first": old + current, "valid first": current + old} {
+		stream, err := openArcadeText(t, root, "<x>"+text+"</x>")
+		if err != nil || len(stream.downloads) != 1 || string(stream.downloads[0].data) != "new" {
+			t.Fatalf("%s: %+v, %v", name, stream, err)
+		}
+	}
+	for name, test := range map[string]struct{ text, want string }{
+		"no zip":        {old, "old.zip is not in the library's mame folder"},
+		"no member":     {`<rom index="0" zip="new.zip" md5="none"><part name="b"/></rom>`, "b is not in new.zip"},
+		"wrong version": {`<rom index="0" zip="new.zip" md5="00112233445566778899aabbccddeeff"><part name="a"/></rom>`, "different MAME version"},
+		"DDR load":      {`<rom index="0" zip="new.zip" address="0x30000000"><part name="a"/></rom>`, "DDR3"},
+		"short member":  {`<rom index="0" zip="new.zip"><part name="a" offset="4"/></rom>`, "shorter"},
+		"too large":     {`<rom index="0"><part repeat="0x2000001">00</part></rom>`, "32 MiB"},
+		"bad index":     {`<rom index="300"><part>00</part></rom>`, "invalid index"},
+	} {
+		if _, err := openArcadeText(t, root, "<x>"+test.text+"</x>"); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "_Arcade", "_alternatives"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := `<x><rbf>core</rbf><rom index="0" zip="set.zip"><part name="a"/><part name="b" zip="/hbmame/set.zip"/></rom></x>`
+	mra := filepath.Join("_Arcade", "_alternatives", "game.mra")
+	if err := os.WriteFile(filepath.Join(root, mra), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeArcadeZip(t, filepath.Join(root, "_Arcade", "mame", "set.zip"), zipMember{"a", []byte("A")})
+	writeArcadeZip(t, filepath.Join(root, "hbmame", "set.zip"), zipMember{"b", []byte("B")})
+	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(image)
+	if !bytes.HasSuffix(data, []byte("AB")) {
+		t.Fatalf("ROM ends %q", data[len(data)-2:])
+	}
+	for _, name := range []string{"../../etc/x", "a b", ""} {
+		if err := os.WriteFile(filepath.Join(root, "bad.mra"), []byte("<x><rbf>"+name+"</rbf></x>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := ArcadeCoreID(root, "bad.mra"); err == nil {
+			t.Fatalf("core name %q became %q", name, id)
+		}
+	}
+}
+
+func TestAnArcadeLibraryListsItsMRAsOnly(t *testing.T) {
+	rootPath := t.TempDir()
+	writeArcadeZip(t, filepath.Join(rootPath, "mame", "puckman.zip"), zipMember{"a", []byte("A")})
+	if err := os.WriteFile(filepath.Join(rootPath, "Pac-Man (Midway).mra"), []byte("<x><rbf>pacman</rbf></x>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := openScannerStore(t)
+	root := Root{ID: "arcade", System: protocol.ArcadePlatform, Path: rootPath}
+	report, err := (Scanner{Store: store}).Scan(context.Background(), []Root{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Roots[0]; got.Added != 1 || got.Invalid != 0 || got.Unrecognised != 0 {
+		t.Fatalf("scan %+v", got)
+	}
+}
