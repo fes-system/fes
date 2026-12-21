@@ -2215,9 +2215,9 @@ The retry does not launch a title. On `menu-display`, a rooms home with no room
 selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
 GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
 everything itself (`destination_panel = "none"`); Back at its root keeps it
-open in the default scope, and a kit inventory change refreshes it in place
-(`builtinHomeRoom`). In the default scope Settings is the only header route;
-Show all cores adds the Library and Systems routes and the remaining families.
+open in every scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). Settings (and Get More with a catalog) are its header
+routes; Show all cores adds the remaining families.
 Home reuses the presented frame and its pointer targets until navigation,
 library or inventory results, visible artwork, cursor phase, kit name or
 screen size changes. The header and filter rail can also reuse their drawing
@@ -2322,9 +2322,7 @@ overlay is above the room), so every keyboard path (SDL text events,
 launcher's own fields: characters go to the room's `on_text`, Backspace to
 `on_input("backspace")` and Enter to `on_input("text_done")`. The room draws
 its own field and on-screen keys. Its header
-routes publish the same destinations as the cover Home's: Settings (an
-`action` destination), plus Library (`library`) and Systems (`room`
-`example.computers`) unless `room.release_only`, and Get More (`room`
+routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
@@ -2521,9 +2519,10 @@ The last two are internal templates opened with an exact model/entry, excluded
 from room and default-home pickers. Home (GAMES / SYSTEMS)
 presents the game shelf with a Continue row and the machine wall; opening a
 family enters its system view, while Confirm on a game
-plays it. Settings is its only header route in the default scope. Show all
-cores adds the Library and Systems routes and the remaining families. Back at release Home's root keeps Home open; the room picker is the
-fallback when Home cannot open. The old Lobby, Amiga Workbench, Mario, SNES,
+plays it. Settings is its header route; Show all cores adds the remaining
+families. Back at Home's root keeps Home open; the room picker is the
+fallback when Home cannot open, and Back on it, or in a Library with no room
+to return to, goes Home. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
 playable shelf on resume after nested setup and ignores callbacks from earlier
@@ -4162,8 +4161,7 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order and restores the Library and Systems routes. The host Library remains
-complete in either scope.
+presentation order. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes

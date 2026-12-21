@@ -390,11 +390,9 @@ func (a *App) leaveRoomLocked() {
 		a.applyRoomActionsLocked()
 		return
 	}
-	// The release-scoped Home is the v1 root destination. Keep it on screen
-	// when Back is pressed; the broader picker is available when Home cannot
-	// open, or when Show all cores restores the full navigation routes.
-	if a.room != nil && builtinHomeRoom(a.room.ID()) &&
-		a.room.ReleaseOnly() && a.room.Err() == nil {
+	// Home is the root destination: Back there keeps it on screen. The
+	// picker is only the fallback when Home cannot open.
+	if a.room != nil && builtinHomeRoom(a.room.ID()) && a.room.Err() == nil {
 		return
 	}
 	if a.failedRootHomeLocked() {

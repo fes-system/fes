@@ -614,5 +614,9 @@ func (a *App) handleRoomPickerLocked(cmd Command) {
 		a.togglePinnedRoomLocked(row.ID)
 	case CmdBack, CmdHome:
 		a.roomPickerOpen = false
+		// Nothing sits under the picker but the old Library: go Home.
+		if a.room == nil && a.libraryReturn == nil {
+			a.openHomeRoomAsRootLocked()
+		}
 	}
 }
