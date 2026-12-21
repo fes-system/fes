@@ -49,7 +49,7 @@ flowchart TD
 | **EL3 Dual-Boot Trampoline** | [trampoline](../platform/embedded/dualboot/trampoline/build.py) | Position-independent/static non-PIE AArch64 EL3 relocator living strictly in OCRAM `0x40000..0x4C000`. Preserves TF-A `bl31_params` (`x0`) on first entry and boots either Linux or FesOS without touching DDR targets (`0x80000000` / `0x80200000`). |
 | **PIO Selector U-Boot** | [uboot selector](../platform/embedded/dualboot/uboot/selector.c) | Stripped U-Boot (`env nowhere`, `FAT write`/`QSPI`/`DMA`/`NET` disabled) packaged into `/u-boot.itb`. Evaluates `BOOT.CFG` plus a 2s `UART1` (`ttyS0`, `0x10c02100`, 115200 8N1) override, verifies `cold_ready == 1` (`L4WD`/cold reset checks) and `/FES/UPLOAD.BIN` headers/`fes,*` metadata, then invokes `fesdualboot`. |
 | **Linux Switcher** | [fes-os-select](../platform/cmd/fes-os-select/main.go) | Built for `aarch64` into `/usr/sbin/fes-os-select` on managed DE25 images. Validates target FITs before atomically rewriting `/FES/BOOT.CFG`; `S31fes-dualboot` runs `fes-os-select ack` on startup to consume `next=linux`. |
-| **FesOS Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, `/splash.rbf`, Linux assets, and `/fogcast/*` while clearing one-shot `next=fesos` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
+| **FesOS Switcher & Policy** | [bootconfig](../platform/embedded/fesos/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/fesos/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, `/splash.rbf`, Linux assets, and `/fogcast/*` while clearing one-shot `next=fesos` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
 | **SD Image Assembler** | [dualboot_image.py](../platform/embedded/nano/dualboot_image.py) | Converts a regular Linux SD card image into a verified dual-boot card image while proving MBR and non-FAT ext4 partitions (`0x83`) remain bit-identical. |
 
 ## Boot selection contract (`/FES/BOOT.CFG`)
@@ -219,7 +219,7 @@ FIT `/u-boot.itb` SHA-256
   one-shot `next=fesos` before jumping to FesOS and logs
   `FES dual-boot: cleared one-shot next in FES/BOOT.CFG`; older selectors
   leave `ClearNextIfTarget` in
-  `platform/embedded/tamago/cmd/fpgaload/tenfoot.go` to log
+  `platform/embedded/fesos/cmd/fpgaload/tenfoot.go` to log
   `FES_NATIVE_BOOT_CFG_CLEARED next=fesos`. The tracked 2B HTTP/UART smoke
   ([scripts/powerboat/verify_tamago_2b.py](../scripts/powerboat/verify_tamago_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`

@@ -23,7 +23,7 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-TAMAGO = ROOT / "platform/embedded/tamago"
+TAMAGO = ROOT / "platform/embedded/fesos"
 sys.path.insert(0, str(TAMAGO))
 from admission_fixtures import prepare
 

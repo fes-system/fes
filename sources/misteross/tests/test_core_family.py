@@ -61,5 +61,42 @@ class CoreFamilyTest(unittest.TestCase):
                     core_family.paths({"families": families}, root)
 
 
+    def test_de25_table_names_the_family_producer_profile_and_bases(self):
+        good = ('version = 1\nfamily = "demo"\ncores = ["fes.demo", "fes.demo2"]\n'
+                '[simulations.demo]\nfull = ["sim-fes-demo"]\n'
+                '[[recipes]]\ncore_id = "fes.demo"\n[[recipes]]\ncore_id = "fes.demo2"\n')
+        de25 = ('[de25]\nproducer = "boards/de25nano/producers/build_demo_package.py"\n'
+                'input_profile = "computer"\nsignoff_bases = "boards/de25nano/demo/signoff_bases.py"\n')
+        with tempfile.TemporaryDirectory() as root:
+            listed = self.write(root, "demo", good + de25)
+            (Path(root) / "config").mkdir()
+            (Path(root) / "config/core-recipes.toml").write_text(f'version = 1\nfamilies = ["{listed}"]\nrecipes = []\n')
+            table = {"producer": "boards/de25nano/producers/build_demo_package.py", "input_profile": "computer",
+                     "signoff_bases": "boards/de25nano/demo/signoff_bases.py"}
+            self.assertEqual(core_family.de25_cores(root), {"fes.demo": table, "fes.demo2": table})
+            (Path(root) / listed).write_text(good)
+            self.assertEqual(core_family.de25_cores(root), {})
+            for name, text, message in (
+                    ("producer", de25.replace("build_demo_package", "build_other_package"), "de25.producer must be"),
+                    ("profile", de25.replace('"computer"', '"window"'), "input_profile must be"),
+                    ("bases", de25.replace("demo/signoff", "other/signoff"), "signoff_bases must be"),
+                    ("missing", '[de25]\ninput_profile = "computer"\n', "needs producer"),
+                    ("extra", de25 + 'extra = 1\n', "needs producer")):
+                with self.subTest(name):
+                    (Path(root) / listed).write_text(good + text)
+                    with self.assertRaisesRegex(core_family.FamilyError, message):
+                        core_family.de25_cores(root)
+
+    def test_spectrum_review_tables_come_from_its_family_file(self):
+        from boards.de25nano.scanout import async_inputs, machine_findings
+        for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"):
+            self.assertNotIn(core, machine_findings.TABLES)
+            self.assertEqual(machine_findings.table_path(core), "boards/de25nano/spectrum/signoff_bases.py")
+            self.assertEqual(async_inputs._family_selection(core),
+                             ("computer", "boards/de25nano/producers/build_spectrum_package.py"))
+        self.assertIsNone(machine_findings.table_path("fes.menu"))
+        self.assertIsNone(async_inputs._family_selection("fes.menu"))
+
+
 if __name__ == "__main__":
     unittest.main()

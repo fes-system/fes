@@ -1,4 +1,4 @@
-"""Tests for platform/embedded/tamago/deploy.py."""
+"""Tests for platform/embedded/fesos/deploy.py."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,7 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "platform/embedded/tamago"))
+sys.path.insert(0, str(ROOT / "platform/embedded/fesos"))
 import deploy  # noqa: E402
 
 

@@ -489,6 +489,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -554,6 +555,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -683,6 +685,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -749,6 +752,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -835,6 +839,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -906,6 +911,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -1002,6 +1008,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -1094,6 +1101,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -1185,6 +1193,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [
@@ -1261,6 +1270,7 @@
             "sources/FogCast/romsource",
             "sources/FogCast/storage",
             "sources/FogCast/targetclient",
+            "sources/FogCast/third_party/mameneogeo",
             "sources/misteross/expansion"
           ],
           "targets": [

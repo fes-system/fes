@@ -11,7 +11,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-TAMAGO_DIR = ROOT / 'platform/embedded/tamago'
+TAMAGO_DIR = ROOT / 'platform/embedded/fesos'
 DEFAULT_QEMU_PROGRAMS = (
     'probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',
     'packages', 'admission', 'network', 'network-dhcp', 'tenfoot', 'storage', 'play',
@@ -114,7 +114,7 @@ def run_host_vet(root, host_go='go'):
     return run_step(
         'host-go-vet',
         [host_go, 'vet', './...'],
-        cwd=Path(root) / 'platform/embedded/tamago',
+        cwd=Path(root) / 'platform/embedded/fesos',
         env=env,
         timeout=300,
     )
@@ -125,14 +125,14 @@ def run_host_tests(root, host_go='go'):
     return run_step(
         'host-go-race',
         [host_go, 'test', '-race', '-count=1', '-timeout', '10m', './...'],
-        cwd=Path(root) / 'platform/embedded/tamago',
+        cwd=Path(root) / 'platform/embedded/fesos',
         env=env,
         timeout=660,
     )
 
 
 def check_qemu_builds(root, compiler, env, output):
-    tamago_dir = Path(root) / 'platform/embedded/tamago'
+    tamago_dir = Path(root) / 'platform/embedded/fesos'
     packages = list_buildable_packages(compiler, tamago_dir, env)
     bin_dir = Path(output) / 'bin-qemu'
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -149,7 +149,7 @@ def check_qemu_builds(root, compiler, env, output):
 
 def check_nano_builds(root, compiler, module_cache, env, output):
     root = Path(root)
-    tamago_dir = root / 'platform/embedded/tamago'
+    tamago_dir = root / 'platform/embedded/fesos'
     nano_out = Path(output) / 'nano-probe'
     exp_env = dict(os.environ, FES_EXPERIMENTAL_DE25_EMBEDDED='1')
     steps = []
@@ -222,7 +222,7 @@ def _prepare_storage_fixture_disk(disk_path, *, cwd):
 
 def run_qemu_programs(root, compiler, module_cache, qemu, host, output, programs, timeout):
     root = Path(root)
-    tamago_dir = root / 'platform/embedded/tamago'
+    tamago_dir = root / 'platform/embedded/fesos'
     # Share the already-populated module cache so offline host helper builds
     # inside run.py (e.g., play -> ./cmd/session-fixtures with GOPROXY=off)
     # require no separate download.
