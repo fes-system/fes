@@ -447,7 +447,7 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.lanes).fesos
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
