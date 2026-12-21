@@ -1,7 +1,7 @@
 # DE25-Nano dual-boot (FesOS primary, Linux backup)
 
 Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux stays
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux stays
 as the backup and recovery path until FesOS meets the OS-contract exit gate
 in that ADR. Both OSes can live on one SD card. The stock Linux HPS-first
 QSPI (`linux-boot.hps.jic`) stays in place; switching OSes does not reflash
@@ -221,7 +221,7 @@ FIT `/u-boot.itb` SHA-256
   leave `ClearNextIfTarget` in
   `platform/embedded/fesos/cmd/fpgaload/tenfoot.go` to log
   `FES_NATIVE_BOOT_CFG_CLEARED next=fesos`. The tracked 2B HTTP/UART smoke
-  ([scripts/powerboat/verify_tamago_2b.py](../scripts/powerboat/verify_tamago_2b.py))
+  ([scripts/powerboat/verify_fesos_2b.py](../scripts/powerboat/verify_fesos_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`
   and live `FES/BOOT.CFG` after boot.
 

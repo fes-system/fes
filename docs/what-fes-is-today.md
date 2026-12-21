@@ -41,7 +41,7 @@ kits are in use: J8G (`TRWU8J8G`) and CBL (`TRWU8CBL`). See
 [DE25 kit HIL](de25-kit-hil.md).
 
 **Bare-metal FesOS is the intended primary DE25 OS**
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 stays the backup path for recovery and hardware validation until FesOS
 passes the OS-contract exit gate: OS-contract conformance plus automated
 DE25 kit HIL. FesOS image builds still require the Makefile gate

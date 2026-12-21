@@ -105,12 +105,12 @@ def match_boot_cfg_cleared(uart_text: str) -> str | None:
     if BOOT_CFG_CLEARED_UBOOT_RE.search(uart_text):
         return "uboot"
     if BOOT_CFG_CLEARED_FESOS_RE.search(uart_text):
-        return "tamago"
+        return "fesos"
     return None
 
 
 def validate_boot_os_cleared(boot_os: dict) -> tuple[bool, str]:
-    """Verify live TamaGo GET /v1/boot/os reports active=fesos with next cleared."""
+    """Verify live FesOS GET /v1/boot/os reports active=fesos with next cleared."""
     if not isinstance(boot_os, dict):
         return False, "boot/os payload must be a JSON object"
     if boot_os.get("active") != "fesos":
@@ -141,9 +141,9 @@ def validate_boot_cfg_next_cleared(boot_cfg_text: str) -> tuple[bool, str]:
 
 
 def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
-    """Return ordered UART boot markers accepting either U-Boot or TamaGo BOOT.CFG clear."""
+    """Return ordered UART boot markers accepting either U-Boot or FesOS BOOT.CFG clear."""
     return [
-        (r"FES dual-boot: attempting fesos", "attempt_tamago", 150),
+        (r"FES dual-boot: attempting fesos", "attempt_fesos", 150),
         (BOOT_CFG_CLEARED_ANY_PAT, "cfg_cleared", 150),
         (r"FES_NATIVE_SMP_WORKERS online=3 a76=2", "smp_workers", 150),
         (
@@ -606,7 +606,7 @@ class Runner:
                 "--verification",
                 str(verification),
                 "--run-id",
-                f"verify-tamago-2b-{tag}",
+                f"verify-fesos-2b-{tag}",
                 "--evidence",
                 str(self.D),
             ],
@@ -704,7 +704,7 @@ class Runner:
     def claim_lease(self, base_url: str, tok: str, purpose: str) -> str:
         body = json.dumps({
             "request_id": secrets.token_hex(32),
-            "owner": "verify-tamago-2b",
+            "owner": "verify-fesos-2b",
             "purpose": purpose,
         }).encode()
         st, _, raw = self.http_req(
@@ -744,7 +744,7 @@ class Runner:
             self._lease_thread.join(timeout=2.0)
             self._lease_thread = None
 
-    def cleanup_return_to_linux(self, base_url: str, tok: str, owner: str = "verify-tamago-2b-cleanup") -> bool:
+    def cleanup_return_to_linux(self, base_url: str, tok: str, owner: str = "verify-fesos-2b-cleanup") -> bool:
         """Stop any active core and request reboot back to Linux under a kit lease."""
         try:
             cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
@@ -786,10 +786,10 @@ class Runner:
         audio_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
-        lease_tok = self.claim_lease(base_url, tok, "verify-tamago-2b")
+        lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
         lease_hdr = {"X-FogCast-Kit-Lease": lease_tok}
 
-        # 0. GET /v1/boot/os must show TamaGo booted with one-shot next="" cleared.
+        # 0. GET /v1/boot/os must show FesOS booted with one-shot next="" cleared.
         st_bo, _, raw_bo = self.http_req(base_url, tok, "GET", "/v1/boot/os")
         assert st_bo == 200, f"GET /v1/boot/os status={st_bo} body={raw_bo[:300]!r}"
         boot_os = json.loads(raw_bo)
@@ -1202,7 +1202,7 @@ class Runner:
         restore_ok = False
         try:
             self.uart_open()
-            assert self.linux_boot_id() == boot0, "Linux rebooted unexpectedly before TamaGo deploy"
+            assert self.linux_boot_id() == boot0, "Linux rebooted unexpectedly before FesOS deploy"
             self.write_state(True)
             self.kssh_put(UPLOAD_PATH, art_bytes)
             if self.kit_sha(UPLOAD_PATH) != art_sha:
@@ -1231,8 +1231,8 @@ class Runner:
                 raise RuntimeError("missing one-shot BOOT.CFG clear evidence on UART")
             fesos_base_url = parse_agent_base_url(utext)
             if not fesos_base_url:
-                raise RuntimeError("could not parse TamaGo agent addr from UART")
-            self.log(f"Discovered TamaGo base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
+                raise RuntimeError("could not parse FesOS agent addr from UART")
+            self.log(f"Discovered FesOS base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
 
             results = self.exercise_fesos_http(
                 fesos_base_url,

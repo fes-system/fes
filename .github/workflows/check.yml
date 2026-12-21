@@ -110,7 +110,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ]; then BASE=0000000000000000000000000000000000000000; fi
-          python3 -m unittest tests.test_affected tests.test_check_diff tests.test_ci_gate tests.test_test_policy tests.test_test_changed tests.test_ci_workflow tests.test_tamago_ci -v
+          python3 -m unittest tests.test_affected tests.test_check_diff tests.test_ci_gate tests.test_test_policy tests.test_test_changed tests.test_ci_workflow tests.test_fesos_ci -v
           python3 scripts/check_diff.py --base "$BASE" --head "$HEAD" --fallback-base "refs/remotes/origin/$DEFAULT_BRANCH"
       - name: Documentation links and doc-reading checks
         # Documentation-only changes select no lane, so the fast parent tests
@@ -443,9 +443,9 @@ jobs:
           name: fes-de25-x87-build-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: sources/misteross/build/sim/de25-x87-pipeline/build.log
           if-no-files-found: warn
-  tamago:
+  fesos:
     needs: plan
-    if: fromJSON(needs.plan.outputs.lanes).tamago
+    if: fromJSON(needs.plan.outputs.lanes).fesos
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -495,7 +495,7 @@ jobs:
           key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml', 'platform/embedded/fesos/go.sum') }}
           restore-keys: |
             fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}-
-      - name: Prepare TamaGo module cache and embedded FogCast host
+      - name: Prepare FesOS module cache and embedded FogCast host
         run: |
           mkdir -p out/embedded-base-tools/tamago/mod out/embedded-base-tools/tamago/cache
           (
@@ -508,26 +508,26 @@ jobs:
             cd sources/FogCast
             GOWORK=off go build -o ../../out/embedded-base-tools/fogcast-host ./cmd/fogcast-embedded-host
           )
-      - name: Run TamaGo host tests, dual-board builds, and QEMU regressions
-        run: python3 scripts/tamago_ci.py --output out/tamago-ci
-      - name: Retain TamaGo CI logs on failure
+      - name: Run FesOS host tests, dual-board builds, and QEMU regressions
+        run: python3 scripts/fesos_ci.py --output out/fesos-ci
+      - name: Retain FesOS CI logs on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: fes-tamago-ci-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fes-fesos-ci-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            out/tamago-ci/**/result.json
-            out/tamago-ci/**/build.log
-            out/tamago-ci/**/console.log
-            out/tamago-ci/**/qemu.log
-            out/tamago-ci/summary.json
+            out/fesos-ci/**/result.json
+            out/fesos-ci/**/build.log
+            out/fesos-ci/**/console.log
+            out/fesos-ci/**/qemu.log
+            out/fesos-ci/summary.json
           retention-days: 7
           if-no-files-found: warn
   integration:
     outputs:
       producers_sha: ${{ needs.plan.result == 'success' && needs.plan.outputs.sim_tier == 'full' && needs.fpga-producer.result == 'success' && github.sha || '' }}
     if: always()
-    needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]
+    needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, fesos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

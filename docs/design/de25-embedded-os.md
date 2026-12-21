@@ -1,7 +1,7 @@
 # DE25 embedded OS (FesOS)
 
 Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 remains the backup and recovery path until FesOS meets that ADR's
 OS-contract exit gate. The implementation lives in
 [`platform/embedded/fesos/`](../../platform/embedded/fesos/README.md).
@@ -142,7 +142,7 @@ packages, programs the fabric, and restores MENU on Stop.
 ## Verification
 
 - Host `go vet` and `-race` tests, dual-board cross-builds, and QEMU
-  regression suites run in the `tamago` CI lane (`scripts/ci_tamago.sh`).
+  regression suites run in the `fesos` CI lane (`scripts/ci_tamago.sh`).
 - Exact-head DE25 kit HIL is required for `platform/embedded/` changes.
   Claim through `de25_pool.py --wait --run`. See
   [DE25 kit HIL](../de25-kit-hil.md).

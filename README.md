@@ -12,7 +12,7 @@ First-party source is GPL-3.0-or-later ([LICENSE](LICENSE)).
 ## What FES is today
 
 **DE25-Nano is the primary board.** Bare-metal FesOS is the intended primary
-DE25 OS ([ADR 0004](docs/adr/0004-de25-tamago-primary-linux-backup.md)). DE25
+DE25 OS ([ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)). DE25
 Linux remains the backup path for recovery and hardware validation until
 FesOS passes the OS-contract exit gate. FesOS image builds still require the
 remaining Makefile gate `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; that flag is a

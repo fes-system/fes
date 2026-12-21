@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts import tamago_ci
+from scripts import fesos_ci
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,19 +85,19 @@ class TamagoCIRunnerTests(unittest.TestCase):
             json.dumps({'ImportPath': 'example/c'}) + '\n'
         )
         ok = subprocess.CompletedProcess([], 0, stdout=stream, stderr='')
-        with mock.patch.object(tamago_ci.subprocess, 'run', return_value=ok):
-            self.assertEqual(tamago_ci.list_buildable_packages('/bin/go', '/tmp', {}), ['example/a', 'example/c'])
+        with mock.patch.object(fesos_ci.subprocess, 'run', return_value=ok):
+            self.assertEqual(fesos_ci.list_buildable_packages('/bin/go', '/tmp', {}), ['example/a', 'example/c'])
 
         bad_stream = json.dumps({'ImportPath': 'example/broken', 'Error': {'Err': 'syntax error: unexpected EOF'}})
         bad = subprocess.CompletedProcess([], 0, stdout=bad_stream, stderr='')
-        with mock.patch.object(tamago_ci.subprocess, 'run', return_value=bad):
+        with mock.patch.object(fesos_ci.subprocess, 'run', return_value=bad):
             with self.assertRaisesRegex(RuntimeError, 'syntax error'):
-                tamago_ci.list_buildable_packages('/bin/go', '/tmp', {})
+                fesos_ci.list_buildable_packages('/bin/go', '/tmp', {})
 
         empty = subprocess.CompletedProcess([], 0, stdout='', stderr='')
-        with mock.patch.object(tamago_ci.subprocess, 'run', return_value=empty):
+        with mock.patch.object(fesos_ci.subprocess, 'run', return_value=empty):
             with self.assertRaisesRegex(RuntimeError, 'zero buildable'):
-                tamago_ci.list_buildable_packages('/bin/go', '/tmp', {})
+                fesos_ci.list_buildable_packages('/bin/go', '/tmp', {})
 
     def test_check_nano_builds_exercises_probe_all_and_tenfoot_serial(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,10 +111,10 @@ class TamagoCIRunnerTests(unittest.TestCase):
                     (out / 'nano-probe/overlay.json').write_text('{}')
                 return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-            with mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step), \
-                 mock.patch.object(tamago_ci, 'list_buildable_packages', return_value=['pkg/a', 'pkg/cmd/fpgaload']):
-                env = tamago_ci.build_env(out / 'mod', out / 'cache')
-                steps = tamago_ci.check_nano_builds(ROOT, Path('/bin/tamago-go'), out / 'mod', env, out)
+            with mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step), \
+                 mock.patch.object(fesos_ci, 'list_buildable_packages', return_value=['pkg/a', 'pkg/cmd/fpgaload']):
+                env = fesos_ci.build_env(out / 'mod', out / 'cache')
+                steps = fesos_ci.check_nano_builds(ROOT, Path('/bin/tamago-go'), out / 'mod', env, out)
 
             self.assertEqual([s['step'] for s in steps], [
                 'build-de25-nano-probe', 'build-de25-nano-all', 'build-de25-nano-tenfoot-serial'
@@ -135,8 +135,8 @@ class TamagoCIRunnerTests(unittest.TestCase):
                 seen.append((name, [str(x) for x in cmd], env))
                 return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-            with mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step):
-                tamago_ci.run_qemu_programs(
+            with mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step):
+                fesos_ci.run_qemu_programs(
                     ROOT, Path('/bin/tamago-go'), out / 'mod',
                     Path('/usr/bin/qemu-system-aarch64'), Path('/bin/fogcast-host'),
                     out, ('probe', 'tenfoot'), 120,
@@ -158,8 +158,8 @@ class TamagoCIRunnerTests(unittest.TestCase):
             seen.append((name, [str(x) for x in cmd], cwd, env))
             return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-        with mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step):
-            result = tamago_ci.run_host_vet(ROOT, host_go='go')
+        with mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step):
+            result = fesos_ci.run_host_vet(ROOT, host_go='go')
 
         self.assertEqual(result['step'], 'host-go-vet')
         self.assertEqual(seen[0][0], 'host-go-vet')
@@ -170,7 +170,7 @@ class TamagoCIRunnerTests(unittest.TestCase):
     def test_default_qemu_programs_cover_all_standalone_suites(self):
         for expected in ('probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',
                          'packages', 'admission', 'network', 'tenfoot', 'storage', 'play'):
-            self.assertIn(expected, tamago_ci.DEFAULT_QEMU_PROGRAMS)
+            self.assertIn(expected, fesos_ci.DEFAULT_QEMU_PROGRAMS)
 
     def test_run_qemu_programs_passes_disk_for_storage_reused_and_standalone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,8 +185,8 @@ class TamagoCIRunnerTests(unittest.TestCase):
                     (out / 'qemu-network/result.json').write_text(json.dumps(network_record(False)))
                 return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-            with mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step):
-                tamago_ci.run_qemu_programs(
+            with mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step):
+                fesos_ci.run_qemu_programs(
                     ROOT, Path('/bin/tamago-go'), out / 'mod',
                     Path('/usr/bin/qemu-system-aarch64'), Path('/bin/fogcast-host'),
                     out, ('network', 'storage'), 120,
@@ -209,9 +209,9 @@ class TamagoCIRunnerTests(unittest.TestCase):
                 seen.append((name, [str(x) for x in cmd]))
                 return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-            with mock.patch.object(tamago_ci, '_prepare_storage_fixture_disk', side_effect=fake_prepare) as prep, \
-                 mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step):
-                tamago_ci.run_qemu_programs(
+            with mock.patch.object(fesos_ci, '_prepare_storage_fixture_disk', side_effect=fake_prepare) as prep, \
+                 mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step):
+                fesos_ci.run_qemu_programs(
                     ROOT, Path('/bin/tamago-go'), out / 'mod',
                     Path('/usr/bin/qemu-system-aarch64'), Path('/bin/fogcast-host'),
                     out, ('storage',), 120,
@@ -223,11 +223,11 @@ class TamagoCIRunnerTests(unittest.TestCase):
             self.assertIn(str(fixture), seen[0][1])
 
     def test_default_qemu_programs_run_static_and_dhcp_network(self):
-        self.assertIn('network', tamago_ci.DEFAULT_QEMU_PROGRAMS)
-        self.assertIn('network-dhcp', tamago_ci.DEFAULT_QEMU_PROGRAMS)
-        self.assertEqual(tamago_ci.QEMU_PROGRAM_VARIANTS['network-dhcp'], ('network', ('--dhcp',)))
-        self.assertNotIn('network', tamago_ci.QEMU_PROGRAM_VARIANTS)
-        self.assertEqual(tamago_ci.NETWORK_DHCP, {'network': False, 'network-dhcp': True})
+        self.assertIn('network', fesos_ci.DEFAULT_QEMU_PROGRAMS)
+        self.assertIn('network-dhcp', fesos_ci.DEFAULT_QEMU_PROGRAMS)
+        self.assertEqual(fesos_ci.QEMU_PROGRAM_VARIANTS['network-dhcp'], ('network', ('--dhcp',)))
+        self.assertNotIn('network', fesos_ci.QEMU_PROGRAM_VARIANTS)
+        self.assertEqual(fesos_ci.NETWORK_DHCP, {'network': False, 'network-dhcp': True})
 
 
 SLIRP_LEASE = {'address': '10.0.2.15/24', 'gateway': '10.0.2.2', 'server': '10.0.2.2',
@@ -262,8 +262,8 @@ class TamagoCINetworkTests(unittest.TestCase):
             (prog_out / 'result.json').write_text(json.dumps(write_record(cmd)))
             return {'step': name, 'status': 'passed', 'elapsed_seconds': 0.1}
 
-        with mock.patch.object(tamago_ci, 'run_step', side_effect=fake_run_step):
-            steps = tamago_ci.run_qemu_programs(
+        with mock.patch.object(fesos_ci, 'run_step', side_effect=fake_run_step):
+            steps = fesos_ci.run_qemu_programs(
                 ROOT, Path('/bin/tamago-go'), out / 'mod',
                 Path('/usr/bin/qemu-system-aarch64'), Path('/bin/fogcast-host'),
                 out, programs, 120,
@@ -302,7 +302,7 @@ class TamagoCINetworkTests(unittest.TestCase):
         # A runner that ignored --dhcp would still exit 0 with a static record.
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            with mock.patch.object(tamago_ci, 'dump_failure_logs') as dump:
+            with mock.patch.object(fesos_ci, 'dump_failure_logs') as dump:
                 with self.assertRaisesRegex(RuntimeError, r'network-dhcp: .*dhcp=False, expected True'):
                     self.run_network(out, ('network-dhcp',), lambda cmd: network_record(False))
             dump.assert_called_once_with(out / 'qemu-network-dhcp')
@@ -346,21 +346,21 @@ class TamagoCINetworkTests(unittest.TestCase):
                 with self.subTest(name=name, record=record):
                     result.write_text(json.dumps(record))
                     with self.assertRaisesRegex(RuntimeError, f'^{name}: .*{message}'):
-                        tamago_ci.network_evidence(name, result)
+                        fesos_ci.network_evidence(name, result)
 
             result.write_text(json.dumps(network_record(True, lease(dns=[]))))
-            self.assertEqual(tamago_ci.network_evidence('network-dhcp', result), {
+            self.assertEqual(fesos_ci.network_evidence('network-dhcp', result), {
                 'dhcp': True, 'dhcp_lease': lease(dns=[]),
                 'dhcp_renew': SLIRP_RENEW, 'dns': SLIRP_DNS, 'sntp': SLIRP_SNTP,
             })
             result.write_text(json.dumps(network_record(False)))
-            self.assertEqual(tamago_ci.network_evidence('network', result), {'dhcp': False})
+            self.assertEqual(fesos_ci.network_evidence('network', result), {'dhcp': False})
 
             result.write_text('{"status": "passed"')
             with self.assertRaisesRegex(RuntimeError, '^network-dhcp: cannot read'):
-                tamago_ci.network_evidence('network-dhcp', result)
+                fesos_ci.network_evidence('network-dhcp', result)
             with self.assertRaisesRegex(RuntimeError, '^network: cannot read'):
-                tamago_ci.network_evidence('network', Path(tmp) / 'absent.json')
+                fesos_ci.network_evidence('network', Path(tmp) / 'absent.json')
 
     def test_local_dns_and_sntp_loopback_servers(self):
         import socket

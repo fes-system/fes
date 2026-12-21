@@ -11,7 +11,7 @@ The System Shell command list is
 [platform/embedded/fesos/shell/README.md](../platform/embedded/fesos/shell/README.md).
 
 FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 stays the backup and recovery path.
 
 ## Build interlock
