@@ -191,6 +191,13 @@ class Pc286Runner(base.Runner):
             for psm in ('6', '11'):
                 ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', psm], capture_output=True, timeout=30)
                 texts.append(ocr.stdout.decode(errors='replace'))
+            # The DOS font can be misread several times within a short hex
+            # marker. A restricted alphabet improves that reading without
+            # replacing the normal OCR used for the DOS prompt and errors.
+            ocr = subprocess.run(['tesseract', str(path), 'stdout', '--psm', '6', '-c',
+                                  'tessedit_char_whitelist=0123456789abcdefp'],
+                                 capture_output=True, timeout=30)
+            texts.append(ocr.stdout.decode(errors='replace'))
             text = '\n'.join(texts)
             (self.D / 'kit' / (name + '.txt')).write_text(text)
             return text

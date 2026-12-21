@@ -18,6 +18,7 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
         marker = 'pc286ae0ee826'
         self.assertTrue(MODULE.screen_contains_marker(r'C:\>echo pe28bae0ee826>FES286.TXT', marker))
         self.assertTrue(MODULE.screen_contains_marker('pe2865d234?fc', 'pc2865d2347fc'))
+        self.assertTrue(MODULE.screen_contains_marker('ecape2868b1f2a2adfee286', 'pc2868b1f2a2a'))
         self.assertFalse(MODULE.screen_contains_marker(r'C:\> another unrelated value', marker))
         self.assertFalse(MODULE.screen_contains_marker('pc286xxxee826', marker))
         self.assertFalse(MODULE.screen_contains_marker('pc286ae\n0ee826', marker))
@@ -196,6 +197,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                 if command[0] == 'tesseract':
                     if state['pending'] == 2:
                         raise AssertionError('stale generation was sent to OCR')
+                    if 'tessedit_char_whitelist=0123456789abcdefp' in command:
+                        state['marker_ocr'] = state.get('marker_ocr', 0) + 1
                     return SimpleNamespace(returncode=0, stderr=b'', stdout=state['screen'].encode())
                 raise AssertionError(command)
 
@@ -209,6 +212,7 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             self.assertEqual((state['switches'], state['stops']), (2, 2))
             self.assertTrue(state['rejected_old_generation'])
             self.assertGreaterEqual(state['status_requests'], 2)
+            self.assertGreater(state.get('marker_ocr', 0), 0)
             if network_only:
                 self.assertNotIn('physical_hdmi', result['checks'])
                 self.assertEqual(result['checks']['video_scope'], 'network-display')
