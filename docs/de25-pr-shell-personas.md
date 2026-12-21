@@ -130,6 +130,23 @@ on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
 
 FesOS build and boot are in [FesOS on DE25-Nano](fesos-guide.md).
 
+The PC286 FesOS acceptance driver uses a claimed physical-HDMI kit to boot a
+64/16/63 DOS image, write a unique file, stop and relaunch the persona, and
+read back the saved disk after the kit is restored. Supply the FesOS image,
+sealed shell, the runner's baseline core fixture, and a private DOS disk image;
+the disk must have its FAT partition at LBA 63. Run it through the kit pool:
+
+```sh
+python3 scripts/powerboat/de25_pool.py --owner pc286-hil --needs-video yes --wait --run -- \
+  python3 scripts/powerboat/verify_pc286_pr_shell.py --pr <PR> \
+  --artifact <fesos.itb> --fcore <baseline.fcore> --shell <pc286.fhshell> \
+  --disk <dos.img> --run-dir <empty-run-directory>
+```
+
+The driver records the frame source and session identity, requires a physical
+HDMI capture of the guest's saved marker, and verifies the reconstructed disk.
+Its pass applies only to the supplied artifacts and the tested FesOS path.
+
 ## Video paths
 
 The static `fes_hdmi_pr_video_mux` supports slot video and returns to
