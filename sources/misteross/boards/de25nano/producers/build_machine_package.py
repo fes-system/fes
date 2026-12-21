@@ -142,7 +142,7 @@ class Machine:
             from boards.de25nano.scanout import machine_findings
             core_id = self.core_id_for(model)
             extra = ({'signoff_findings_review_policy': machine_findings.POLICY}
-                     if core_id in machine_findings.TABLES else {})
+                     if machine_findings.reviewed(core_id) else {})
             return {**memory, **extra, 'firmware_delivery': UPLOAD_ENCODING, 'firmware_bytes': spec.FIRMWARE_BYTES[model]}
         # A machine whose models have their own clocks records the model's guest rates.
         record = spec.record_parameters(root, model) if spec.board.per_model_clocks(spec) else spec.record_parameters(root)
