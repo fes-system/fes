@@ -129,6 +129,8 @@ type programService struct {
 	sessionDisplay            programSessionDisplay
 	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
 	preferences    *ProgramPreferences
+	optionLibrary  optionLibrary
+	settings       launchSettings
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
@@ -632,6 +634,7 @@ func (p *programService) fail(err error) error {
 	p.dataLayoutID = ""
 	p.dataRevision = ""
 	p.launchOptions = nil
+	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
 	p.mediaUnits = [4]programMediaUnitState{}
@@ -654,12 +657,17 @@ func (p *programService) fail(err error) error {
 // retires the service. Success requires live identity, stable held fetch samples
 // and independent fetch-counter progress after one Run, within the existing bound.
 func (s *ProgramService) Launch(ctx context.Context, generation uint64, request packagestore.Request) (ProgramSession, error) {
+	return s.launchEntry(ctx, generation, ProgramEntry{Request: request})
+}
+
+func (s *ProgramService) launchEntry(ctx context.Context, generation uint64, entry ProgramEntry) (ProgramSession, error) {
+	request := entry.Request
 	reqCopy := request
 	reqCopy.Sources = append([]packagestore.Source(nil), request.Sources...)
 	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return pStoreRetain(s, rctx, reqCopy)
-	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false, nil)
+	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false, nil, entry.ID)
 }
 
 func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {
@@ -686,7 +694,7 @@ func (s *ProgramService) LaunchUploadedWithOptions(ctx context.Context, generati
 	optsCopy.Floppies = append([]StagedFloppyLaunch(nil), opts.Floppies...)
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
 		return s.state.store.RetainUploaded(rctx, uploaded)
-	}, mediaPaths, opts.Persistent, true, &optsCopy)
+	}, mediaPaths, opts.Persistent, true, &optsCopy, opts.GameID)
 }
 
 func (s *ProgramService) launchWithRetainer(
@@ -697,6 +705,7 @@ func (s *ProgramService) launchWithRetainer(
 	persistent bool,
 	development bool,
 	opts *LibraryLaunchOptions,
+	gameID string,
 ) (_ ProgramSession, result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
@@ -775,6 +784,10 @@ func (s *ProgramService) launchWithRetainer(
 	p.plan = plan // Pin the plan before containment or a possibly partial reservation.
 	p.skipPersistence = !persistent
 	p.launchOptions = opts
+	if gameID == "" {
+		gameID = selection.InitialGameID()
+	}
+	p.prepareOptions(plan.state.program, gameID)
 	view.Generation++
 	view.Identity = plan.Identity()
 	view.ROMReceiptSHA256 = plan.ROMReceiptSHA256()
@@ -871,6 +884,9 @@ func (s *ProgramService) launchWithRetainer(
 	p.devMode = development
 	p.devPersistent = persistent
 	p.activeDesc = activeDesc
+	if t := p.settings.target; t.CoreID != "" && (p.misterShellActive || p.launchOptions != nil) {
+		p.optionLibrary.last, p.optionLibrary.lastPkg = t, view.Identity.PackageID
+	}
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	return ProgramSession{p, view.Generation}, nil
@@ -991,6 +1007,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				if capErr != nil {
 					return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
 				}
+				p.settings.removeOverrides(words)
 				capturedWords = words
 			}
 			if !p.skipPersistence && p.window != nil && c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 {
@@ -1115,6 +1132,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.dataLayoutID = ""
 	p.dataRevision = ""
 	p.launchOptions = nil
+	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
 	p.mediaUnits = [4]programMediaUnitState{}
@@ -1346,7 +1364,16 @@ func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session Progr
 		return p.fail(err)
 	}
 	sum := sha256HexBytes(data)
+	if p.settings.target.CoreID != "" {
+		setCartridgeID(&p.settings.target, sum)
+		if err := p.applyMisterOptions(bounded, m, view.Identity.PackageID, true); err != nil {
+			return p.fail(err)
+		}
+	}
 	p.viewMu.Lock()
+	if p.settings.target.CoreID != "" {
+		p.optionLibrary.last, p.optionLibrary.lastPkg = p.settings.target, view.Identity.PackageID
+	}
 	p.mediaUnits[0] = programMediaUnitState{
 		mounted:    true,
 		bytes:      len(data),

@@ -1886,6 +1886,12 @@ preferences still apply.
 
 ## Native 10-foot launcher
 
+[Core options](../../../docs/core-options.md) enter Tenfoot as a snapshot
+of available targets from the backend. The shared `coreoptions` package
+owns the ordered schema and sparse core, disk and game selection rules.
+The launcher edits choice IDs in its preference store. Hardware bindings
+remain in the native machine and MiSTer drivers.
+
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
 and setup action follow the selected ZX81, ZX80, TS1000 or TS1500 model.

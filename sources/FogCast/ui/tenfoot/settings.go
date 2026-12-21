@@ -14,6 +14,7 @@ const (
 	settingsSectionList           = ""
 	settingsSectionDisplay        = "display"
 	settingsSectionEffects        = "effects"
+	settingsSectionCoreOptions    = "core-options"
 	settingsSectionControllers    = "controllers"
 	settingsSectionBluetooth      = "bluetooth"
 	settingsSectionFolders        = "folders"
@@ -31,6 +32,7 @@ const (
 var settingsSectionTitles = map[string]string{
 	settingsSectionDisplay:        "Display",
 	settingsSectionEffects:        "Screen FX",
+	settingsSectionCoreOptions:    "Core options",
 	settingsSectionControllers:    "Controllers",
 	settingsSectionBluetooth:      "Bluetooth",
 	settingsSectionFolders:        "Games folders",
@@ -197,6 +199,7 @@ func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
 		return
 	}
+	hasGameOptions := a.refreshCoreOptionsLocked()
 	a.searchOpen = false
 	a.closeCollectionOverlaysLocked()
 	a.closeFiltersLocked()
@@ -218,6 +221,11 @@ func (a *App) openSettingsLocked() {
 	a.settingsRegionIndex = 0
 	a.closeSettingsOSKLocked()
 	a.settingsGen++
+	// In Game info, Settings goes straight to the selected release.
+	// Back still exposes the rest of the Control Panel.
+	if hasGameOptions && a.room != nil && a.room.ID() == gameInfoRoomID {
+		a.openSettingsSectionLocked(settingsSectionCoreOptions)
+	}
 	a.fetchSettingsFirmwareLocked()
 	if a.catalogSvc != nil && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
@@ -401,6 +409,10 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	if a.settingsBusy && settingsRowWaitsOnHost(id) {
 		return
 	}
+	if a.settingsSection == settingsSectionCoreOptions {
+		a.handleCoreOptionsLocked(cmd, id)
+		return
+	}
 	if cmd == CmdSortCycle && settingsSectionOverridable(a.settingsSection) && a.settingsScopeKind != SettingsScopeDefault {
 		if a.resetSettingsFieldOverrideLocked(id) {
 			return
@@ -498,11 +510,15 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if _, ok := settingsSectionTitles[id]; !ok {
 		return
 	}
-	if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && !settingsSectionOverridable(id) {
+	a.settingsStatus = ""
+	if id == settingsSectionCoreOptions {
+		if err := a.loadCoreOptionsLocked(); err != nil {
+			a.settingsStatus = "Cannot read core options · " + err.Error()
+			return
+		}
+	} else if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && !settingsSectionOverridable(id) {
 		a.settingsScopeKind = SettingsScopeDefault
 		a.settingsStatus = settingsSectionTitles[id] + " is kit-wide — switched to All Systems"
-	} else {
-		a.settingsStatus = ""
 	}
 	a.settingsSection = id
 	a.settingsIndex = 0

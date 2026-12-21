@@ -513,7 +513,7 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programError(r, 404, "UNKNOWN_GAME", "catalog ID is unavailable")
 		}
 		err := b.withInputPaused(r.Context(), func() error {
-			session, err := b.service.Launch(r.Context(), v.Generation, selected.Request)
+			session, err := b.service.launchEntry(r.Context(), v.Generation, *selected)
 			if err != nil {
 				return err
 			}

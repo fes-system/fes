@@ -1,0 +1,138 @@
+# Core options in Tenfoot
+
+Set a sound port once for a DOS disk, then change just the interrupt for a
+game that needs it. The disk can move or be renamed. Other games keep using
+its settings, and the original machine record stays intact.
+
+![Tenfoot showing a 386 PC with the port inherited from the hard disk and an IRQ 5 override for Doom](ux/references/core-options/pc386.png)
+
+The screenshot uses the Tenfoot renderer, the 386 declaration and example
+library data. It illustrates the DE25 FesOS launcher.
+
+## Editing a setting
+
+Open **Settings → Core options**. From **Game info**, opening Settings goes
+straight to the selected game when it has options. The panel only appears
+when the backend can offer controls. Pick a core and title, then choose
+where the change belongs.
+
+| Scope | Who uses it | Identity |
+| --- | --- | --- |
+| Core | All titles on that core | Core ID and settings layout |
+| Hard disk | Titles using that base ATA disk on that core | SHA-256 of the base image |
+| This game | One title on that core | Library game ID or anonymous cartridge digest |
+
+Use up and down to select a row. Left and right cycle choices. **A** advances,
+**LB/RB** change scope, **X** removes the selected override and **B** goes
+back. On a keyboard use the arrows, Return, `[` and `]`, X and Escape.
+
+Each option resolves separately. A game pick wins over a disk pick, which
+wins over a core pick. A custom value stays pinned even if it matches its
+parent. Resetting that row resumes inheritance. When editing a shared scope,
+the inspector tells you if a more specific setting wins for this title.
+
+For example, set **Hard disk → Base port → 240h** and **This game → Interrupt
+→ IRQ 5**. Another title on the same disk gets 240h and keeps its own
+interrupt. Press X on the first game's interrupt to follow the parent again.
+
+Changes apply on the **next launch**. The editor uses the existing preference
+store and its pending-write indicator. A launch takes a snapshot, so editing
+a setting cannot change a running guest or alter what Stop saves. With no
+explicit pick, a restored PC keeps its existing machine word. The displayed
+Default is the core's factory value. A machine customised separately through
+the older machine API can have a different stored value.
+
+## Adding controls to a native core
+
+Keep the declaration in the core source at `fes/options.json`. See the
+[386](../sources/misteross/cores/fes-pc386/fes/options.json) and
+[XT](../sources/misteross/cores/fes-pcxt/fes/options.json) files. A complete
+single-control declaration looks like this.
+
+```json
+{
+  "layout": "fes.pc386.machine",
+  "options": [
+    {
+      "key": "sb_base",
+      "word": 4,
+      "group": "Sound Blaster",
+      "label": "Base port",
+      "help": "Match the port in the game's sound setup.",
+      "default": "220h",
+      "choices": [
+        {"id": "220h", "label": "220h", "value": 544},
+        {"id": "240h", "label": "240h", "value": 576}
+      ]
+    }
+  ]
+}
+```
+
+1. Choose a required 1.x machine layout from the package. Bind each option
+   to one independent writable word. The default encoding must match the
+   machine factory record. Use two choices for a switch.
+2. Keep the key and choice IDs stable across releases. Use lowercase ASCII
+   letters, digits, dots, underscores or hyphens, up to 64 bytes. Labels,
+   help, grouping and display order can change freely. A removed choice is
+   ignored when resolving a saved profile. Give a new meaning a new ID.
+3. Publish the declaration with the core's [catalog row](../config/catalog-v2/README.md#core-options).
+   The publisher checks the sealed package, interface, duplicate words and
+   schema. The signed entry carries the definition. A refresh can update
+   labels and choices for the same package. Reopen Settings to pick it up.
+4. Test two titles on one disk, reset a single field, stop, relaunch and
+   reboot offline. Check that unrelated saved data survives.
+
+The [shared model](../sources/FogCast/coreoptions/options.go) accepts up to
+96 options, each with 2–64 distinct choices, 16-bit values, 64-byte labels
+and 240-byte help. Tenfoot draws the array in order. Preferences store only
+explicit key and choice IDs in `tenfoot.json` under `core_options`. The current
+preference file and the offline catalog record set each have a 64 KiB budget.
+
+The [native adapter](../platform/embedded/fesos/nativefabric/program_options.go)
+checks package identity and validates the whole declaration against the
+layout. It applies the selected words before the guest starts, restores
+their original values in the Stop capture and leaves CMOS and other guest
+changes intact. Reserved words, CMOS and coupled preset/frequency fields
+are unavailable. A new machine layout needs an adapter with safe writable
+fields and validation. Adding a choice within an existing binding requires
+no Tenfoot changes. Sound-card enable and floppy drive type need real core
+controls before they can be offered.
+
+## MiSTer cores
+
+The [shell adapter](../platform/embedded/fesos/mistershell/options.go)
+reads the running core's `CONF_STR`. For example, a core could declare
+`O[72:70],System Type,Auto,NTSC,PAL;` and `H8O[73],DIP 1,Off,On;`.
+The core must implement the corresponding status bits. Standard finite
+`O` and `o` choices, page names and supported hide/disable masks become
+ordinary options. Reset, actions, overlapping fields and unsupported
+encodings are excluded. This does not implement external arcade DIP files.
+
+The first persistent launch discovers the menu. Return to Settings to edit
+it. Unconditional choices apply under reset on subsequent launches. The
+shell checks the live visibility mask after start and media load, then
+applies visible switches. An anonymous FileIO transfer identifies the
+cartridge by its full digest and reapplies that cartridge's settings after
+transfer. Discovery is in memory. Conditional rows and host-only targets
+are available for the latest launch. Saved choices survive reboot. A change
+to the bit range, label or ordered choices retires the previous field ID.
+
+## Rollout and verification
+
+This change wires the DE25 FesOS backend. Volatile development launches
+bypass preferences. Linux and other backends need a provider and a matching
+launch adapter before the panel will appear. Existing global Display and
+Screen FX overrides remain separate.
+
+Update catalog readers **before** enabling options on a shared feed. Old
+strict v2 readers reject an unknown field. Nightly staging requires
+`stage --core-options`. Direct publishing honours an explicit `options_file`.
+On writable kits the catalog caches exact installed records for offline
+use. An unrelated package for the same platform cannot inherit a binding.
+
+For a hardware check, use a test feed and a DE25 with the matching packages.
+Verify the port and interrupt inside a DOS sound setup, confirm the second
+title inherits only the port, then restart offline and repeat. On a MiSTer
+port verify the region after reset, switch cartridges and check that hidden
+DIPs clear. Include a title with no options to confirm normal launch.

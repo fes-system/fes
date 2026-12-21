@@ -28,6 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
@@ -49,7 +50,8 @@ type fakeMisterShellPort struct {
 	curCmd       []uint16
 	strobeHigh   bool
 
-	joyWords []uint32
+	statusWords [8]uint16
+	joyWords    []uint32
 	fileCmds [][]uint16
 
 	reply          uint32
@@ -130,6 +132,9 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			if f.activeTarget != "" && len(f.curCmd) > 0 {
 				cp := append([]uint16(nil), f.curCmd...)
 				if f.activeTarget == "user" {
+					if cp[0] == 0x1e && len(cp) == 9 {
+						copy(f.statusWords[:], cp[1:])
+					}
 					if cp[0] == 0x02 && len(cp) >= 3 {
 						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
 					}
@@ -421,7 +426,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msPort := newFakeMisterShellPort("NES;;F,NES,Load *.NES;jn,A,B,Select,Start,X,Y,L,R;", true)
+	msPort := newFakeMisterShellPort("NES;;F,NES,Load *.NES;O[72:70],System Type,Auto,NTSC,PAL;H8O[73],DIP 1,Off,On;jn,A,B,Select,Start,X,Y,L,R;", true)
 	msCPU := &misterShellCPU{
 		reloadCPU: r.f.cpu,
 		msPort:    msPort,
@@ -474,6 +479,10 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 
 	nic, controller := newProgramNetwork(t)
 	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	prefs := &ProgramPreferences{}
+	if err := r.f.s.AttachPreferences(prefs); err != nil {
 		t.Fatal(err)
 	}
 	backend, err := NewProgramBackend(r.f.s, nil)
@@ -670,6 +679,82 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return after initial-media session: %v", err)
+	}
+
+	// 8. Only the library path discovers options. On the next launch the
+	// same port must see a region at reset release and a DIP after FileIO.
+	if len(backend.CoreOptionTargets()) != 0 {
+		t.Fatal("volatile developer launch changed library settings")
+	}
+	opts := LibraryLaunchOptions{Persistent: true, GameID: "nes-demo"}
+	launch := func() ProgramSession {
+		t.Helper()
+		session, err := r.f.s.LaunchUploadedWithOptions(ctx, r.f.s.Status().Generation, uploaded, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	first := launch()
+	targets := backend.CoreOptionTargets()
+	if len(targets) != 1 || len(targets[0].Schema.Options) != 2 || targets[0].GameID != opts.GameID {
+		t.Fatalf("no cartridge options: %+v", targets)
+	}
+	entry := targets[0]
+	var picks coreoptions.Profiles
+	pinOption(t, &picks, entry, coreoptions.Core, entry.Schema.Options[0].Key, "v2")
+	pinOption(t, &picks, entry, coreoptions.Game, entry.Schema.Options[1].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	if msPort.statusWords[4] != 0 {
+		t.Fatal("edit changed the running cartridge")
+	}
+	if _, err := r.f.s.Return(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := launch()
+	if got := msPort.statusWords[4]; got != 2<<6|1<<9 {
+		t.Fatalf("wrong region and DIP on relaunch: %x", got)
+	}
+	if _, err := r.f.s.Return(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	opts.GameID = "other"
+	third := launch()
+	if got := msPort.statusWords[4]; got != 2<<6 {
+		t.Fatalf("DIP leaked into sibling: %x", got)
+	}
+	if _, err := r.f.s.Return(ctx, third); err != nil {
+		t.Fatal(err)
+	}
+
+	// 9. An anonymous upload and the same bytes streamed over FileIO share
+	// a profile. Switching to another cartridge clears its predecessor's DIP.
+	opts.GameID = ""
+	anon := launch()
+	anonymous := backend.CoreOptionTargets()
+	if len(anonymous) != 1 || anonymous[0].GameID != "media-"+sha256HexBytes(rom) {
+		t.Fatalf("anonymous identity: %+v", anonymous)
+	}
+	pinOption(t, &picks, anonymous[0], coreoptions.Game, entry.Schema.Options[1].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	if _, err := r.f.s.Return(ctx, anon); err != nil {
+		t.Fatal(err)
+	}
+	uploaded.Tape = nil
+	stream := launch()
+	for i, data := range [][]byte{rom, {0, 1, 2}} {
+		if err := r.f.s.LoadMisterShellMedia(ctx, stream, data); err != nil {
+			t.Fatal(err)
+		}
+		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2<<6}[i] {
+			t.Fatalf("wrong selection on stream %d: %x", i, got)
+		}
+		if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != "media-"+sha256HexBytes(data) {
+			t.Fatalf("stale streamed cartridge: %+v", got)
+		}
+	}
+	if _, err := r.f.s.Return(ctx, stream); err != nil {
+		t.Fatal(err)
 	}
 }
 

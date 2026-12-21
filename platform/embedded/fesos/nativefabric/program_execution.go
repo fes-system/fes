@@ -299,6 +299,9 @@ func (p *programService) startMisterShellExecution(
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, false); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
 	if err := m.Start(ctx); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
@@ -325,6 +328,9 @@ func (p *programService) startMisterShellExecution(
 			baseSHA256: program.media0BaseSHA,
 		}
 		p.viewMu.Unlock()
+	}
+	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, true); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
 	end := p.limits.Now()
 	if end.Before(start) {

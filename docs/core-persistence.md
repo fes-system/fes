@@ -1,5 +1,9 @@
 # Core settings and progress
 
+For core-defined controls, per-disk profiles and game overrides in Tenfoot,
+see [Core options](core-options.md). The settings and progress API below
+describes the records a core saves when a session ends.
+
 Standalone FES Pong packages with the persistence interfaces store paddle speed
 and best rally on the kit. A successful Stop saves the complete record. The next
 launch starts a new game with settings and progress restored, rather than the

@@ -458,6 +458,7 @@ type App struct {
 	displayResolution        string
 	displayRefresh           string
 	settingsOverrides        SettingsOverrides
+	coreOptions              coreOptionsPanel
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string
 	settingsScopeGame        string

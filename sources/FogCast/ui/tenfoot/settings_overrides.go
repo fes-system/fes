@@ -1002,6 +1002,8 @@ func settingsRowDescription(id string) string {
 
 func settingsSectionDescription(id string) string {
 	switch id {
+	case settingsSectionCoreOptions:
+		return "Set a core's defaults or override them for one game or hard disk."
 	case settingsSectionDisplay:
 		return "HDMI resolution, refresh rate (Hz), TV safe area, surround bezel and UI theme."
 	case settingsSectionEffects:
@@ -1031,7 +1033,7 @@ func settingsSectionDescription(id string) string {
 
 func settingsSectionGroup(id string) int {
 	switch id {
-	case settingsSectionDisplay, settingsSectionEffects, settingsSectionControllers, settingsSectionBluetooth:
+	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth:
 		return 0 // Hardware & Picture
 	default:
 		return 1 // Library & System
@@ -1040,7 +1042,7 @@ func settingsSectionGroup(id string) int {
 
 func settingsSectionIconID(id string) string {
 	switch id {
-	case settingsSectionDisplay, settingsSectionEffects, settingsSectionControllers, settingsSectionBluetooth,
+	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth,
 		settingsSectionFolders, settingsSectionFirmware, settingsSectionStorage, settingsSectionNetwork,
 		settingsSectionUpdates, settingsSectionAbout, settingsSectionBrowse:
 		return id

@@ -275,7 +275,7 @@ func (p *programService) setupStandardCore(
 						rev = rec.Revision
 					}
 				}
-				if err := c.RestoreData(ctx, layout, words); err != nil {
+				if err := c.RestoreData(ctx, layout, p.settings.machineWords(canonicalLayoutID, words)); err != nil {
 					return fmt.Errorf("restore-data: %w", err)
 				}
 				p.dataLayout = layout
@@ -292,7 +292,7 @@ func (p *programService) setupStandardCore(
 				} else if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
 					return loadErr
 				}
-				if err := c.RestoreData(ctx, layout, words); err != nil {
+				if err := c.RestoreData(ctx, layout, p.settings.machineWords(canonicalLayoutID, words)); err != nil {
 					return fmt.Errorf("restore-data: %w", err)
 				}
 				p.dataLayout = layout

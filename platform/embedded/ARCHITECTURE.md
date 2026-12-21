@@ -171,6 +171,12 @@ flowchart LR
 
 ## 3. Core Launch, Play, and Return Flow
 
+The DE25 [core options](../../docs/core-options.md) adapter resolves a
+preference snapshot against the selected package and title. PC machine
+overrides apply at restore and are removed from the Stop capture. MiSTer
+controls come from the live menu and are scoped by the visibility mask after
+media load. Volatile development launches bypass this path.
+
 On DE25-Nano, **SD storage and an active FPGA core are mutually exclusive**
 under the default closed-bridge containment model: SD is open while reading
 packages or checkpointing settings, then closed before SDM reconfiguration and

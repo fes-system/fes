@@ -90,6 +90,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsDisplayRowsLocked()
 	case settingsSectionEffects:
 		return a.settingsEffectsRowsLocked()
+	case settingsSectionCoreOptions:
+		return a.coreOptions.rows()
 	case settingsSectionBluetooth:
 		return a.settingsBluetoothRowsLocked()
 	case settingsSectionNetwork:
@@ -116,6 +118,9 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 // Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
 	ids := []string{settingsSectionDisplay, settingsSectionEffects}
+	if len(a.coreOptions.cores) != 0 {
+		ids = append(ids, settingsSectionCoreOptions)
+	}
 	if len(a.pads) > 0 {
 		ids = append(ids, settingsSectionControllers)
 	}
@@ -151,7 +156,7 @@ func (a *App) settingsSectionListRowsLocked() []SettingsRow {
 			Description:   settingsSectionDescription(id),
 			Icon:          settingsSectionIconID(id),
 			Group:         settingsSectionGroup(id),
-			Overridable:   settingsSectionOverridable(id),
+			Overridable:   id == settingsSectionCoreOptions || settingsSectionOverridable(id),
 			OverrideCount: ovCount,
 			IsCustom:      a.settingsScopeKind != SettingsScopeDefault && ovCount > 0,
 			Alert:         alert,
@@ -162,6 +167,8 @@ func (a *App) settingsSectionListRowsLocked() []SettingsRow {
 
 func (a *App) settingsSectionSummaryLocked(id string) string {
 	switch id {
+	case settingsSectionCoreOptions:
+		return "Next launch"
 	case settingsSectionFolders:
 		if n := len(a.settingsDraftLibraries); n > 0 {
 			return fmt.Sprintf("BIOS & media drives  ·  %d libraries", n)
@@ -658,6 +665,16 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsDefaultHint(kind, leave)
 	}
 	id := rows[a.settingsIndex].ID
+	if a.settingsSection == settingsSectionCoreOptions {
+		extra := "Left/Right  LB/RB scope"
+		if kind == InputKeyboard || kind == InputMouse {
+			extra = "Left/Right  [ ] scope"
+		}
+		if rows[a.settingsIndex].IsCustom {
+			extra += "  " + westWord(kind) + " reset"
+		}
+		return settingsActionHint(kind, "change", extra, leave)
+	}
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
 		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
 		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
