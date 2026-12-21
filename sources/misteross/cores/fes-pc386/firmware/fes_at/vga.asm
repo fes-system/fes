@@ -1,11 +1,69 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ; FES VGA, a 32 KiB ISA option ROM at C0000h. No writable ROM or shadow RAM.
 bits 16
+%ifdef FES_VGA_286
+cpu 286
+; Zero-extend a byte without MOVZX or changing the caller's flags.
+%macro movzx 2
+    %ifidni %1,ax
+        mov al,%2
+        mov ah,0
+    %elifidni %1,bx
+        mov bl,%2
+        mov bh,0
+    %elifidni %1,cx
+        mov cl,%2
+        mov ch,0
+    %elifidni %1,dx
+        mov dl,%2
+        mov dh,0
+    %else
+        push ax
+        mov al,%2
+        mov ah,0
+        mov %1,ax
+        pop ax
+    %endif
+%endmacro
+%else
 cpu 386
+%endif
+; The 286 has a one-operand signed multiply, but not the 386's two-operand
+; register or memory form. Preserve the implicit AX/DX registers as needed.
+%macro multiply 2
+%ifdef FES_VGA_286
+    %ifidni %1,ax
+        push dx
+        imul word %2
+        pop dx
+    %elifidni %1,dx
+        push ax
+        mov ax,dx
+        imul word %2
+        mov dx,ax
+        pop ax
+    %else
+        push ax
+        push dx
+        mov ax,%1
+        imul word %2
+        mov %1,ax
+        pop dx
+        pop ax
+    %endif
+%else
+    imul %1,%2
+%endif
+%endmacro
+
 org 0
     db 0x55,0xaa,64
     jmp install
+%ifdef FES_VGA_286
+    db 'FES VGA/286 1.00',0
+%else
     db 'FES VGA BIOS 1.00',0
+%endif
     times 0x1e-($-$$) db 0
     db 'IBM compatible VGA',0
 
@@ -23,7 +81,9 @@ org 0
 %define SWITCH      0x88
 %define FLAGS       0x89
 %define DCC         0x8a
+%ifndef FES_VGA_286
 %define VBE_MODE    0xb0             ; private BDA word in the FES AT pair
+%endif
 
 install:
     pushf
@@ -44,32 +104,55 @@ install:
     popf
     retf
 
-; Named outputs in the saved frame. Preserve the high halves even in DOS
-; programs with 32-bit callers. BP points at the application's original BP.
-%define rES [bp-4]
+%ifdef FES_VGA_286
+; PUSHA saves the eight 16-bit registers on the 286.
+%define rAX [bp-6]
+%define rCX [bp-8]
+%define rDX [bp-10]
+%define rBX [bp-12]
+%define rBH [bp-11]
+%define rCH [bp-7]
+%define rDH [bp-9]
+%else
+; Preserve the high register halves for DOS programs with 32-bit callers.
 %define rAX [bp-8]
 %define rCX [bp-12]
 %define rDX [bp-16]
 %define rBX [bp-20]
+%define rBH [bp-19]
+%define rCH [bp-11]
+%define rDH [bp-15]
+%endif
+%define rES [bp-4]
 video:
     push bp
     mov bp,sp
     push ds
     push es
+%ifdef FES_VGA_286
+    pusha
+%else
     pushad
+%endif
     push word 0x40
     pop ds
     cld
     call dispatch
+%ifdef FES_VGA_286
+    popa
+%else
     popad
+%endif
     pop es
     pop ds
     pop bp
     iret
 
 dispatch:
+%ifndef FES_VGA_286
     cmp ah,0x4f
     je vesa
+%endif
     cmp ah,0x1c
     ja ignore
     movzx si,ah
@@ -183,8 +266,10 @@ set_mode:
     call lookup_mode
     jc ignore
     mov [MODE],al
+%ifndef FES_VGA_286
     movzx bx,al
     mov [VBE_MODE],bx
+%endif
     and ah,0x80
     or ah,0x60
     mov [CONTROL],ah
@@ -212,7 +297,9 @@ set_mode:
     mov cx,9
     rep stosw
     mov si,[cs:si]
+%ifndef FES_VGA_286
     call disable_dispi
+%endif
     call program_vga
     call rom_font
     xor ax,ax
@@ -223,9 +310,15 @@ set_mode:
     jc .graphics
     test byte [CONTROL],0x80
     jnz .font
+%ifdef FES_VGA_286
+    mov ax,0x0720
+    mov cx,16384
+    rep stosw
+%else
     mov eax,0x07200720
     mov cx,8192
     rep stosd
+%endif
 .font:
     push cs
     pop es
@@ -242,8 +335,14 @@ set_mode:
     jae .clear
     mov cx,4096
 .clear:
+%ifdef FES_VGA_286
+    xor ax,ax
+    shl cx,1
+    rep stosw
+%else
     xor eax,eax
     rep stosd
+%endif
 .done:
     mov byte rAX,0x20
     cmp byte [MODE],7
@@ -492,7 +591,9 @@ load_font:
 %include "vga_info.inc"
 %include "vga_state.inc"
 %include "vga_services.inc"
+%ifndef FES_VGA_286
 %include "vesa.inc"
+%endif
 font8:  incbin "font8.bin"
 font14: incbin "font14.bin"
 font16: incbin "font16.bin"

@@ -702,6 +702,30 @@ existing ATA, keyboard, memory, graphics and speaker checks. This target
 uses the real-mode AT services. Windows 3.1 Standard Mode requires
 further protected-mode CPU support.
 
+## FES VGA/286 option ROM
+
+The experimental FES VGA/286 1.00 ROM is the standard ISA VGA companion
+for the original AT/286 system ROM. The 32 KiB C0000h option ROM is
+assembled with NASM's 80286 instruction restriction and pinned by
+`firmware/fes_at286/vga.lock`. It shares the original GPL-3.0-only FES
+VGA console, graphics, palette, font and state services with the 486
+firmware. Standard VGA modes include 80- and 40-column text, CGA
+compatibility, 16-colour planar VGA and mode 13h 256-colour graphics.
+The 286 build omits the VESA/DISPI interface and uses only 16-bit registers
+and 80286-compatible instructions. The original 486 option ROM remains
+byte-identical to its lock.
+
+```sh
+make -C sources/misteross pc286-fes-vga
+make -C sources/misteross sim-fes-pc286-fes-vga
+```
+
+The latter target boots FreeDOS on the native 80286 RTL using the FES
+AT/286 system ROM, checks the VGA BIOS cursor, palette and planar pixel
+services, and exercises the existing VGA raster, ATA, keyboard and speaker
+checks. The VGA/286 ROM is an opt-in firmware candidate pending those
+checks and board qualification.
+
 ## FreeDOS through the AT disk controller
 
 Run `make -C sources/misteross sim-fes-pc286-at-dos` for the

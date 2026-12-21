@@ -167,6 +167,8 @@ help:
 		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
 		"  pc286-fes-bios  Assemble the experimental GPLv3 AT/286 system ROM" \
 		"  sim-fes-pc286-fes-bios  Check FES AT/286 POST and boot FreeDOS with native VGA and ATA" \
+		"  pc286-fes-vga   Assemble the original 80286 ISA VGA ROM" \
+		"  sim-fes-pc286-fes-vga  Boot FreeDOS and verify the original VGA/286 services" \
 		"  build-fes-pc286  Quartus DE10 PC/AT 286 package (real mode)" \
 		"  pc286-dos-disk  Create a local bootable FreeDOS ATA disk for PC286" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
@@ -3074,7 +3076,7 @@ sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
 PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
 PC286_AT_CLOCKS ?= 379_000_000
 export PC286_AT_PROGRAM PC286_AT_INBOX PC286_AT_SAVE
-.PHONY: pc286-at-firmware pc286-at-image pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
+.PHONY: pc286-at-firmware pc286-at-image pc286-video-model pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
 # The FES ROM is assembled on demand and uses the existing 286 VGA ROM.
 PC286_FES_BIOS_BUILD := $(PC286_NATIVE_BUILD)/fes-at286
 .PHONY: pc286-fes-bios sim-fes-pc286-fes-bios
@@ -3090,6 +3092,20 @@ sim-fes-pc286-fes-bios: pc286-fes-bios pc286-video-build pc286-at-image
 	cp $(PC286_VIDEO_BUILD)/vgabios.bin $(PC286_FES_BIOS_BUILD)/vgabios.bin
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_BIOS_BUILD) $(PC286_VIDEO_BUILD)/video.img --fes-bios
 
+PC286_FES_VGA_BUILD := $(PC286_NATIVE_BUILD)/fes-vga286
+.PHONY: pc286-fes-vga sim-fes-pc286-fes-vga
+pc286-fes-vga:
+	mkdir -p $(PC286_FES_VGA_BUILD)
+	$(PYTHON) scripts/build_pc286_vgabios.py --fes-vga --download --output $(PC286_FES_VGA_BUILD)/vgabios.bin
+
+sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-video-model pc286-at-image
+	cp $(PC286_FES_BIOS_BUILD)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
+	cp $(PC286_VIDEO_BUILD)/video.img $(PC286_FES_VGA_BUILD)/video.img
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_FES_VGA=1 -o $(PC286_FES_VGA_BUILD)/at_video.o $(PC286)/sim/at_video.S
+	objcopy -O binary -j .text $(PC286_FES_VGA_BUILD)/at_video.o $(PC286_FES_VGA_BUILD)/atvga.com
+	mcopy -o -i $(PC286_FES_VGA_BUILD)/video.img@@32256 $(PC286_FES_VGA_BUILD)/atvga.com ::ATVGA.COM
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_VGA_BUILD) $(PC286_FES_VGA_BUILD)/video.img --fes-bios
+
 pc286-at-firmware:
 	mkdir -p $(PC286_VIDEO_BUILD)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_VIDEO_BUILD)/vgabios.bin
@@ -3097,7 +3113,10 @@ pc286-at-firmware:
 		-o $(PC286_VIDEO_BUILD)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/bios.o $(PC286_VIDEO_BUILD)/bios.bin
 
-pc286-video-build: pc286-at-firmware
+pc286-video-build: pc286-at-firmware pc286-video-model
+
+pc286-video-model:
+	mkdir -p $(PC286_VIDEO_BUILD)
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module native_board \
 		--Mdir $(PC286_VIDEO_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \

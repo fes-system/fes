@@ -82,7 +82,7 @@ palette:
     call attr_begin
     mov al,bl
     call attr_read
-    mov [bp-19],al
+    mov rBH,al
     call attr_begin
     jmp attr_end
 .read_map:
@@ -132,9 +132,9 @@ dac_read:
     out dx,al
     mov dx,0x3c9
     in al,dx
-    mov [bp-15],al
+    mov rDH,al
     in al,dx
-    mov [bp-11],al
+    mov rCH,al
     in al,dx
     mov byte rCX,al
     ret
