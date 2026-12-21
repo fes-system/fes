@@ -99,6 +99,13 @@ install:
     mov word [0x4a8],save_table
     mov [0x4aa],cs
     mov byte [0x48a],8
+%ifdef FES_VGA_286
+    ; An ISA VGA option ROM must leave the display initialized when the
+    ; AT POST calls its entry point, even when the system BIOS never
+    ; issues a separate mode set.
+    mov ax,3
+    int 0x10
+%endif
     pop ds
     pop ax
     popf

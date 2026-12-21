@@ -1,4 +1,4 @@
 # SHA-256 of the board BIOS, 286 VGA option ROM and the interleaved FPGA ROM.
 bios = "5f3717cebbb0d32a5dc8c529d191a16c1ee58e3134b33b4898fabaf0947884d9"
-vgabios = "041f87e23418bf2131067a2bc17f0c4d8414d762dfd72869a2af09cea3c2b7a1"
-rom_hex = "7aebda4b96134ee3c9405150a55cc50f1f63839abc4ce156e4e6591353a8e565"
+vgabios = "8455d6a76d781eb10c66ab49297da8539bfeeb2ca2ffb0a16145a2bd9a433777"
+rom_hex = "e7200f64d711ed6d3429f01d253f5b67baa6f16d5acbf20b0cae7e5115a957d6"

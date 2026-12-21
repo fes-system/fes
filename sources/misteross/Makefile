@@ -3113,13 +3113,15 @@ pc286-fes-vga:
 	mkdir -p $(PC286_FES_VGA_BUILD)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_FES_VGA_BUILD)/vgabios.bin
 
-sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-video-model pc286-at-image
+sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-board-firmware pc286-video-model pc286-at-image
 	cp $(PC286_FES_BIOS_BUILD)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
 	cp $(PC286_VIDEO_BUILD)/video.img $(PC286_FES_VGA_BUILD)/video.img
 	$(AS) --32 -I$(PC286)/sim --defsym PC286_FES_VGA=1 -o $(PC286_FES_VGA_BUILD)/at_video.o $(PC286)/sim/at_video.S
 	objcopy -O binary -j .text $(PC286_FES_VGA_BUILD)/at_video.o $(PC286_FES_VGA_BUILD)/atvga.com
 	mcopy -o -i $(PC286_FES_VGA_BUILD)/video.img@@32256 $(PC286_FES_VGA_BUILD)/atvga.com ::ATVGA.COM
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_VGA_BUILD) $(PC286_FES_VGA_BUILD)/video.img --fes-bios
+	cmp $(PC286_BOARD_FW)/vgabios.bin $(PC286_FES_VGA_BUILD)/vgabios.bin
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_BOARD_FW) $(PC286_FES_VGA_BUILD)/video.img --board-bios
 
 pc286-at-firmware:
 	mkdir -p $(PC286_VIDEO_BUILD)

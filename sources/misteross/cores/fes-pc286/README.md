@@ -720,10 +720,11 @@ make -C sources/misteross pc286-fes-vga
 make -C sources/misteross sim-fes-pc286-fes-vga
 ```
 
-The latter target boots FreeDOS on the native 80286 RTL using the FES
-AT/286 system ROM, checks the VGA BIOS cursor, palette and planar pixel
-services, and exercises the existing VGA raster, ATA, keyboard and speaker
-checks. The DE10 board and DE25 HDMI+PR persona both use the same locked
+The option ROM initializes VGA text mode during POST. The latter target
+boots FreeDOS on the native 80286 RTL through both the FES AT/286 system ROM
+and the default board system ROM, requires the real VGA prompt, checks the
+VGA BIOS cursor, palette and planar pixel services, and exercises the existing
+VGA raster, ATA, keyboard and speaker checks. The DE10 board and DE25 HDMI+PR persona both use the same locked
 VGA/286 ROM.
 
 ## FreeDOS through the AT disk controller
