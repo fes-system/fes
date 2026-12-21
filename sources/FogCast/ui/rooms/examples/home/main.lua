@@ -13,12 +13,15 @@
 -- and then by maker. A tile is published as a family, so Confirm opens its
 -- core screen.
 --
+-- Search, at the top of the GAMES rail, finds games by title: Confirm on it
+-- (or Tab on a keyboard) opens the on-screen keys, and a keyboard types
+-- straight in (room.text_input). The shelf follows the text as it changes.
+--
 -- LB/RB switch tabs; the tab used last opens next time. Up from the top
--- row reaches the header routes: Settings, plus Library and Systems when
--- all cores are shown, and Get More with a catalog. While setup is
--- unfinished (room.setup.unfinished) a Finish setup banner takes the
--- Continue slot. Back leaves to the launcher. GUIDE opens Settings as
--- everywhere. The kit name is at the footer's right end.
+-- row reaches the header routes: Settings, and Get More with a catalog.
+-- While setup is unfinished (room.setup.unfinished) a Finish setup banner
+-- takes the Continue slot. Home is the root: Back here stays here. GUIDE
+-- opens Settings as everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
 local systems = require "systems"
@@ -34,6 +37,7 @@ local CLASSES = {
   { id = "utility", label = "Utilities", theme = "utilities" },
 }
 local FILTERS = {
+  { id = "search", label = "Search" },
   { id = "all", label = "All" },
   { id = "favourites", label = "Favourites" },
   { id = "recent", label = "Recent" },
@@ -43,16 +47,8 @@ local FILTERS = {
   { id = "arcade", label = "Arcade", class = "arcade" },
 }
 local CONTINUE_MAX = 6
-local SYSTEMS_ROOM = "example.computers"
 
 local MENU = { { id = "settings", label = "Settings" } }
-if not room.release_only then
-  MENU = {
-    { id = "library", label = "Library" },
-    { id = "systems", label = "Systems" },
-    { id = "settings", label = "Settings" },
-  }
-end
 if room.has_catalog then
   table.insert(MENU, #MENU, { id = "catalog", label = "Get More" })
 end
@@ -69,7 +65,22 @@ local in_menu, menu_i = false, 1
 -- GAMES state. area is "continue" (the banner while setup is unfinished),
 -- "rail" or "shelf".
 local area = "shelf"
-local filter_i, shelf_i, continue_i = 1, 1, 1
+local filter_i, shelf_i, continue_i = 2, 1, 1
+
+-- Search state: the text, whether the keys are up, the focused key, and
+-- when a changed text is next looked up (a pause in typing).
+local SEARCH_MAX = 40
+local query, typing, key_i, query_due = "", false, 1, nil
+local KEY_ROWS = { "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789-'.&" }
+local KEYS = {}
+for r, row in ipairs(KEY_ROWS) do
+  for c = 1, #row do
+    KEYS[#KEYS + 1] = { label = string.sub(row, c, c), text = string.sub(row, c, c), row = r, col = c - 1, span = 1 }
+  end
+end
+KEYS[#KEYS + 1] = { label = "SPACE", text = " ", row = 5, col = 0, span = 4 }
+KEYS[#KEYS + 1] = { label = "DELETE", action = "delete", row = 5, col = 4, span = 3 }
+KEYS[#KEYS + 1] = { label = "DONE", action = "done", row = 5, col = 7, span = 3 }
 -- want is the offset last asked for: page turns made before that page
 -- arrives count from it, so a held direction keeps turning.
 local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
@@ -164,13 +175,17 @@ local function publish_game(game)
   destination.set{ kind = "unresolved", label = game.title, status = status, explain = "Confirm to choose where it plays." }
 end
 
+local function publish_search()
+  if typing then
+    destination.set{ kind = "unresolved", label = query ~= "" and query or "Search", status = "Typing" }
+  else
+    destination.set{ kind = "unresolved", label = "Search", explain = "Confirm to type a title." }
+  end
+end
+
 local function publish_menu()
   local item = MENU[menu_i]
-  if item.id == "library" then
-    destination.set{ kind = "library", label = "Library" }
-  elseif item.id == "systems" then
-    destination.set{ kind = "room", room_id = SYSTEMS_ROOM, label = "Systems" }
-  elseif item.id == "catalog" then
+  if item.id == "catalog" then
     destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
   else
     destination.set{ kind = "action", action = "settings", label = "Settings" }
@@ -216,6 +231,10 @@ local function publish()
     if c then destination.set{ kind = "game", label = c.title, game_id = c.id, system = c.system, kicker = "Continue" } end
     return
   end
+  if typing or (area == "rail" and FILTERS[filter_i].id == "search") then
+    publish_search()
+    return
+  end
   if area == "rail" then
     destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
     return
@@ -242,6 +261,16 @@ local function load_page(offset)
   local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
+  if f.id == "search" then
+    -- No text yet asks nothing: the shelf says what to do.
+    if query == "" then
+      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
+      shelf_i = 1
+      publish()
+      return
+    end
+    q.q = query
+  end
   if f.class then
     q.core_ids = core_ids_for(f.class)
     -- An empty core_ids list means no filter to the host: no cores of this
@@ -341,10 +370,10 @@ local function rebuild_tiles()
   end
   if room.has_local_shell then
     tiles[#tiles + 1] = {
-      action = "local_shell", label = "System Shell", mark = ">_", maker = "FES",
+      action = "local_shell", label = "FesOS Workbench", mark = ">_", maker = "FES",
       class = "utility", native = true, models = 1,
-      status = "Local console (no SSH/network)", explain = "Open the local command shell.",
-      key = tile_key("FES", "System Shell"),
+      status = "Local desktop & shell", explain = "Open the Workbench desktop, file manager, shell, and tools.",
+      key = tile_key("FES", "FesOS Workbench"),
     }
   end
   -- table.sort without a Lua comparator runs no script instructions; the
@@ -398,6 +427,11 @@ end
 
 function update()
   F.update()
+  if query_due and room.time >= query_due then
+    query_due = nil
+    shelf_i = 1
+    load_page(0)
+  end
 end
 
 function on_resume()
@@ -589,7 +623,105 @@ local function jump_letter()
   return true
 end
 
+-- Typing ------------------------------------------------------------------
+
+local function set_query(text)
+  if text == query then return end
+  query = text
+  -- Look up after a short pause, so each key does not ask the host.
+  query_due = room.time + 0.3
+end
+
+local function start_typing()
+  tab, in_menu, area = 1, false, "rail"
+  if FILTERS[filter_i].id ~= "search" then
+    filter_i = 1
+    load_page(0)
+  end
+  typing = true
+  room.text_input(true)
+  room.modal(true)
+  publish()
+  return true
+end
+
+local function stop_typing()
+  typing = false
+  room.text_input(false)
+  room.modal(false)
+  if query_due then
+    query_due = nil
+    load_page(0)
+  end
+  if query ~= "" then area, shelf_i = "shelf", 1 end
+  publish()
+  return true
+end
+
+local function delete_char()
+  -- Remove the last character, not the last byte of one.
+  local cut = #query
+  while cut > 1 and string.byte(query, cut) >= 0x80 and string.byte(query, cut) < 0xC0 do cut = cut - 1 end
+  set_query(string.sub(query, 1, cut - 1))
+end
+
+local function press_key(k)
+  if k.action == "done" then return stop_typing() end
+  if k.action == "delete" then delete_char() return true end
+  if #query < SEARCH_MAX then set_query(query .. k.text) end
+  return true
+end
+
+-- The key above or below: the one in that row whose span covers this
+-- key's first column.
+local function key_move(dx, dy)
+  local k = KEYS[key_i]
+  if dx ~= 0 then
+    for i, o in ipairs(KEYS) do
+      if o.row == k.row and (dx > 0 and o.col == k.col + k.span or dx < 0 and o.col + o.span == k.col) then
+        key_i = i
+        return
+      end
+    end
+    return
+  end
+  local row = k.row + dy
+  for i, o in ipairs(KEYS) do
+    if o.row == row and k.col >= o.col and k.col < o.col + o.span then
+      key_i = i
+      return
+    end
+  end
+end
+
+local function typing_input(cmd)
+  if cmd == "left" then key_move(-1, 0)
+  elseif cmd == "right" then key_move(1, 0)
+  elseif cmd == "up" then key_move(0, -1)
+  elseif cmd == "down" then key_move(0, 1)
+  elseif cmd == "select" then press_key(KEYS[key_i])
+  elseif cmd == "text_done" then return stop_typing()
+  elseif cmd == "backspace" then delete_char()
+  elseif cmd == "back" then
+    -- B deletes; with nothing left it puts the keys away.
+    if query == "" then return stop_typing() end
+    delete_char()
+  end
+  publish()
+  return true
+end
+
+function on_text(text)
+  if not typing then return end
+  local room_left = SEARCH_MAX - #query
+  if room_left <= 0 then return end
+  set_query(query .. string.sub(text, 1, room_left))
+  publish()
+end
+
 function on_input(cmd)
+  if typing then return typing_input(cmd) end
+  if cmd == "tab" and not in_menu then return start_typing() end
   if cmd == "sort" and tab == 1 and not in_menu then
     return jump_letter()
   end
@@ -619,6 +751,7 @@ function on_input(cmd)
       return true
     end
     if area == "rail" then
+      if FILTERS[filter_i].id == "search" then return start_typing() end
       area = "shelf"
       publish()
       return true
@@ -633,6 +766,13 @@ end
 local function focus_hit(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
+  if typing then
+    if kind ~= "key" or not KEYS[n] then return false end
+    key_i = n
+    if activate then press_key(KEYS[n]) end
+    publish()
+    return true
+  end
   if kind ~= "menu" and in_menu then in_menu, painted = false, nil end
   if kind == "tab" and TABS[n] then
     if not activate then return false end
@@ -665,6 +805,11 @@ function on_hover(id) focus_hit(id, false) end
 
 function on_activate(id)
   if not focus_hit(id, true) then return end
+  if typing then return end
+  if tab == 1 and area == "rail" and FILTERS[filter_i].id == "search" and string.match(id, "^filter:") then
+    start_typing()
+    return
+  end
   -- A cover that is not one Ready game opens Game info, as Confirm does.
   if tab == 1 and area == "shelf" and string.match(id, "^cover:") then
     local game = page.games[shelf_i]
@@ -736,7 +881,56 @@ local function banner_line()
   return "Setup isn't finished: " .. table.concat(left, ", ") .. " and " .. last .. "."
 end
 
+-- The search field takes the Continue strip's place while Search is the
+-- filter.
+local function draw_search_field(grid)
+  local t = th()
+  local w = grid.w - 16
+  retro.bevel(grid, 8, 26, w, 30, { fill = t.label_bar, inset = true })
+  retro.text(grid, "SEARCH", 14, 30, { title = true, color = t.highlight, on = "label_bar" })
+  local shown_text = query
+  if typing then shown_text = shown_text .. (retro.cursor_on() and "_" or " ") end
+  if shown_text == "" then
+    retro.text(grid, "Confirm, then type a title.", 70, 30, { color = t.secondary, on = "label_bar", dim = true, max_w = w - 70 })
+  else
+    retro.text(grid, shown_text, 70, 30, { color = t.text, on = "label_bar", max_w = w - 70 })
+  end
+  if typing then painted.cursor = retro.cursor_on() end
+end
+
+-- The on-screen keys, over the lower shelf while typing.
+local function keys_geom(grid)
+  local s = shelf_geom(grid)
+  local kh, gap = 14, 2
+  local h = #KEY_ROWS * (kh + gap) + kh + 8
+  local kw = math.floor((s.w - 8 - gap * 9) / 10)
+  return { x = s.x, y = grid.h - 24 - h, w = s.w, h = h, kw = kw, kh = kh, gap = gap }
+end
+
+local function draw_keys(grid)
+  local t = th()
+  local k = keys_geom(grid)
+  retro.bevel(grid, k.x, k.y, k.w, k.h)
+  for i, key in ipairs(KEYS) do
+    local x = k.x + 4 + key.col * (k.kw + k.gap)
+    local y = k.y + 4 + (key.row - 1) * (k.kh + k.gap)
+    local w = key.span * k.kw + (key.span - 1) * k.gap
+    if i == key_i then
+      retro.select_bar(grid, x, y, w, k.kh)
+    else
+      retro.rect(grid, x, y, w, k.kh, t.label_bar)
+    end
+    retro.text(grid, key.label, x, y + 3, { face = "pixel", color = i == key_i and t.on_accent or t.text, on = i == key_i and "highlight" or "label_bar", max_w = w, align = "center" })
+    hit(grid, "key:" .. i, x, y, w, k.kh)
+    if i == key_i then focus(grid, x, y, w, k.kh) end
+  end
+end
+
 local function draw_continue(grid)
+  if FILTERS[filter_i].id == "search" then
+    draw_search_field(grid)
+    return
+  end
   if banner then
     local w = grid.w - 16
     retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
@@ -798,12 +992,16 @@ local function draw_games(grid)
   local t = th()
   draw_continue(grid)
   gfx.segment("filters|" .. filter_i, draw_filters, grid)
-  if area == "rail" and not in_menu then focus(grid, 12, 68 + (filter_i - 1) * 18, 104, 16) end
+  if area == "rail" and not in_menu and not typing then focus(grid, 12, 68 + (filter_i - 1) * 18, 104, 16) end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
     retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif page.err and #page.games == 0 then
     retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+  elseif #page.games == 0 and FILTERS[filter_i].id == "search" then
+    local msg = query == "" and "Type a title to find it on every system." or ("No games match \"" .. query .. "\".")
+    if query_due then msg = "Searching…" end
+    retro.text(grid, msg, s.x, s.y + 8, { color = t.secondary, on = "background", dim = true, max_w = s.w })
   elseif #page.games == 0 then
     retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
     -- Skipped setup is the usual reason on a new kit: say how to fix it.
@@ -824,13 +1022,14 @@ local function draw_games(grid)
     if im and not im.ready and not im.err then painted.covers[#painted.covers + 1] = im end
     local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
     gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
-    if area == "shelf" and i == shelf_i and not in_menu then focus(grid, x, y, s.cw, s.ch) end
+    if area == "shelf" and i == shelf_i and not in_menu and not typing then focus(grid, x, y, s.cw, s.ch) end
   end
-  -- Info line: title, year, readiness word and one chip per system.
+  -- Info line: title, year, readiness word and one chip per system. The
+  -- on-screen keys cover it while typing.
   local iy = grid.h - 46
-  retro.bevel(grid, s.x, iy, s.w, 26, { fill = t.label_bar, inset = true })
+  if not typing then retro.bevel(grid, s.x, iy, s.w, 26, { fill = t.label_bar, inset = true }) end
   local game = area == "continue" and continue[continue_i] or page.games[shelf_i]
-  if game then
+  if game and not typing then
     local word, chips = readiness(game)
     local line = game.title or ""
     if game.year and game.year ~= "" and game.year ~= 0 then line = line .. "  " .. tostring(game.year) end
@@ -847,6 +1046,11 @@ local function draw_games(grid)
     end
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
+  if typing then
+    draw_keys(grid)
+    footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
+    return
+  end
   footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, painted.name)
 end
 

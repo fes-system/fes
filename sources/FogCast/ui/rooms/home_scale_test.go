@@ -150,6 +150,9 @@ func (s *scaleServices) QueryWindow(ctx context.Context, q GameWindowQuery) (Gam
 		if q.FavoritesOnly || q.PlayedOnly {
 			continue
 		}
+		if q.Query.Q != "" && !strings.Contains(key, strings.ToLower(q.Query.Q)) {
+			continue
+		}
 		if len(wanted) > 0 {
 			found := false
 			for _, g := range releases {
@@ -452,7 +455,7 @@ func TestHomeLetterJumpWaitsForTheFiltersIndex(t *testing.T) {
 	}
 	t.Cleanup(r.Close)
 	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1-10 of 4000") })
-	r.Hover("filter:5") // Consoles; its first page is still loading
+	r.Hover("filter:6") // Consoles; its first page is still loading
 	r.Input("sort")
 	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, " of ") && !frameHas(f, "of 4000") })
 	if !frameHas(f, "  1-10 of ") {

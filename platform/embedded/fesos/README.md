@@ -131,7 +131,7 @@ HOST_GO` to derive content-bound ROM receipts and export `FIRMWARE.BIN`,
   or boot-pinned arenas (never the Go heap). [block](block/README.md) provides
   a lease-invalidating LRU write-through cache; [fat](fat/README.md) coalesces
   up to 64 KiB and updates `FES/PREFS.JSON` via copy-on-write `ReplaceFile`.
-- **CI lane:** `scripts/ci_tamago.sh` and `scripts/tamago_ci.py` run host
+- **CI lane:** `scripts/ci_tamago.sh` and `scripts/fesos_ci.py` run host
   `go vet` + `-race` tests, dual-board cross-builds (`qemu` and `de25-nano`),
   and the 12 `DEFAULT_QEMU_PROGRAMS` runs (`probe`, `mapcheck`, `fabric`,
   `keyboard`, `display`, `packages`, `admission`, `network`, `network-dhcp`,

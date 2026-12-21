@@ -223,6 +223,24 @@ for old_home, new_home, err in (
 ):
     if old_home not in s: raise SystemExit(err)
     s=s.replace(old_home,new_home,1)
+# The deployed smoke driver iterates the descriptor's ROM set. Check the
+# bundled default for the named XT ROM, while leaving its ordinary ROM plan
+# in place for every other core and ROM.
+old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
+new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
+            import runpy
+            expected = os.environ["C_PCXT_BIOS_SHA256"]
+            check_default = runpy.run_path(os.environ["C_BOOT_SCREEN_TOOL"])["pcxt_default_rom"]
+            default_ok = check_default(current, expected)
+            check("fes_xt_default", default_ok,
+                  f"expected FES XT upload {expected}; bundled {current.get('bundled_media_id')}")
+            if not default_ok:
+                raise RuntimeError("FES XT firmware default missing or differs from the staged image")
+            plan = None
+        else:
+            plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)"""
+if old_rom not in s: raise SystemExit('HIL smoke ROM plan changed')
+s=s.replace(old_rom, new_rom, 1)
 old_idle = """    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")
     check("idle_after_stop", '"phase":"idle"' in lc, lc[:160])"""
 new_idle = "    idle = req('/api/v1/session', 'session-after-stop')\n    check('idle_after_stop', idle.get('state') == 'idle', str(idle.get('state')))"
@@ -321,8 +339,15 @@ new_frames = old_frames + """
             why = "no bound RUNNING to stable PASS transition before deadline"
         check("ramtest_sdram", passed, why)
     elif tool and os.path.isfile(tool):
-        frames = [str(FR / (n + ".png")) for n in ("10-core", "11-core") if (FR / (n + ".png")).is_file()]
-        bs = subprocess.run([sys.executable, tool, "--core", core_id, *frames], capture_output=True, text=True, timeout=180)
+        names = ("10-core", "11-core")
+        if core_id == "fes.pcxt-dos" and VID.startswith(("http://", "https://")):
+            raw_url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
+            names = ("10-core-raw", "11-core-raw")
+            for name in names:
+                grab(name, 1, video=raw_url)
+        frames = [str(FR / (n + ".png")) for n in names if (FR / (n + ".png")).is_file()]
+        flags = ["--pcxt-fes-xt"] if core_id == "fes.pcxt-dos" else []
+        bs = subprocess.run([sys.executable, tool, "--core", core_id, *flags, *frames], capture_output=True, text=True, timeout=180)
         (OUT / "boot-screen.json").write_text(bs.stdout + bs.stderr)
         if bs.returncode != 3:
             check("boot_screen", bs.returncode == 0 and len(frames) == 2, bs.stdout.strip()[:400])"""
@@ -364,51 +389,84 @@ if old_video not in s: raise SystemExit('HIL smoke core video check changed')
 s=s.replace(old_video,new_video,1)
 http_grab_wrapper = """
 _fes_orig_grab = grab
-def grab(name, attempts=1, settle_bad_shas=None):
-    if not str(VID).startswith(("http://", "https://")):
-        return _fes_orig_grab(name, attempts=attempts, settle_bad_shas=settle_bad_shas)
+def grab(name, delay=2, settle_bad_shas=None, video=None):
+    global VID
+    url = video or VID
+    # The physical capture remains available for MENU and speaker checks on
+    # HDMI-equipped kits. The guest viewport uses the native capture API.
+    if (os.environ.get("C_CORE_ID") == "fes.pcxt-dos"
+            and name in ("00-home", "20-home-after-stop")
+            and os.environ.get("C_SKIP_HDMI_AUDIO") != "1"):
+        url = "/dev/v4l/by-id/fes-ms2109-hil"
+    if not str(url).startswith(("http://", "https://")):
+        previous = VID
+        try:
+            VID = url
+            return _fes_orig_grab(name, delay, settle_bad_shas=settle_bad_shas)
+        finally:
+            VID = previous
     import hashlib, struct, urllib.request
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     png_path = FR / (name + ".png")
-    last = None
-    for attempt in range(max(1, attempts)):
+    time.sleep(delay)
+    def capture():
         try:
-            with opener.open(urllib.request.Request(VID), timeout=15) as resp:
+            with opener.open(urllib.request.Request(url), timeout=15) as resp:
                 data = resp.read(16 * 1024 * 1024)
             if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n" or data[12:16] != b"IHDR":
                 raise ValueError("invalid PNG response")
             w, h = struct.unpack(">II", data[16:24])
             png_path.write_bytes(data)
-            raw = subprocess.run(
+            decoded = subprocess.run(
                 ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(png_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                stdin=subprocess.DEVNULL, capture_output=True, timeout=15).stdout
-            if w <= 0 or h <= 0 or len(raw) < w * h * 3:
-                raise ValueError("short RGB frame")
-            bright = 0
-            total = 0
-            for i in range(0, w * h * 3, 12):
-                total += 1
-                if raw[i] + raw[i + 1] + raw[i + 2] > 90:
-                    bright += 1
-            x0, x1 = w // 4, (w * 3) // 4
-            y0, y1 = h // 4, (h * 3) // 4
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
+            if w <= 0 or h <= 0 or len(decoded) != w * h * 3:
+                raise ValueError("invalid RGB frame")
+            bright = total = 0
             hsh = hashlib.sha256()
-            for y in range(y0, y1):
-                row_start = (y * w + x0) * 3
-                hsh.update(raw[row_start:(y * w + x1) * 3])
-            last = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
-                    "bright_frac": (bright / total) if total else 0.0}
-            if not settle_bad_shas or last["center_sha"] not in settle_bad_shas:
-                return last
-        except Exception:
-            pass
-        if attempt + 1 < attempts:
-            time.sleep(1.5)
-    return last
+            for y in range(h // 4, h * 3 // 4, 4):
+                for x in range(w // 4, w * 3 // 4, 4):
+                    offset = (y * w + x) * 3
+                    pixel = decoded[offset:offset + 3]
+                    hsh.update(pixel)
+                    bright += sum(pixel) > 120
+                    total += 1
+            return {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                    "bright_frac": round(bright / max(1, total), 4)}
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            log("native capture failed", name, str(error))
+            return None
+    if settle_bad_shas is not None:
+        result = settle_frame(capture, lambda frame: frame["center_sha"] not in settle_bad_shas,
+                              timeout=10.0, interval=1.5)
+    else:
+        result = None
+        for attempt in range(6):
+            result = capture()
+            if result is not None:
+                break
+            if attempt < 5:
+                time.sleep(1.5)
+    log("native grab", name, result)
+    return result
 """
-anchor_run = "\ndef run("
-if anchor_run in s:
-    s = s.replace(anchor_run, "\n" + http_grab_wrapper + anchor_run, 1)
+# In the deployed driver the main smoke runs at module scope. Older test
+# drivers place the smoke in run(). Both insert after the original grab.
+anchor_run = '\nFOGCAST = os.environ.get("C_FOGCAST")'
+if anchor_run not in s:
+    anchor_run = "\ndef run("
+if anchor_run not in s:
+    raise SystemExit('HIL smoke capture insertion point changed')
+s = s.replace(anchor_run, "\n" + http_grab_wrapper + anchor_run, 1)
+old_ready = '    ok = core_video_ready(s1, bad, {(HOME or {}).get("center_sha")})'
+if old_ready not in s:
+    raise SystemExit('HIL smoke core video readiness check changed')
+s = s.replace(old_ready, old_ready + """
+    if os.environ.get("C_CORE_ID") == "fes.pcxt-dos" and VID.startswith(("http://", "https://")):
+        ok = (bool(s1) and s1.get("settled") is True
+              and (s1.get("w"), s1.get("h")) == (1280, 720)
+              and s1.get("center_sha") not in bad
+              and s1.get("center_sha") != (HOME or {}).get("center_sha"))""", 1)
 compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
@@ -462,11 +520,10 @@ PRIVATE_API=$SWAP_HOME/bin/fogcast-api; PRIVATE_FOGCAST=$SWAP_HOME/bin/fogcast
 AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
 [[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid $SERIAL API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 # The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk.
-# Stage only that object, so no bundled ROM changes which firmware the smoke
-# selects for the other cores.
+# Stage the exact-head XT firmware with the disk. Other cores retain their own smoke fixtures.
 BUNDLED=$SWAP_HOME/firmware
-if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] == "freedos-xt-360"])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
-  fail "could not stage the bundled FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
+if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
+  fail "could not stage the FES XT firmware and FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
 FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
 from pathlib import Path
@@ -882,6 +939,12 @@ for i in "${!PKGS[@]}"; do
       SMOKE_VIDEO="/dev/v4l/by-id/fes-ms2109-hil"
       SKIP_HDMI_AUDIO=0
     fi
+    if [ "$CORE_ID" = fes.pcxt-dos ]; then
+      # Use the native display API for conformance and unscaled raw CGA
+      # frames for the locked-font check. Keep physical speaker capture
+      # active when the pool supplied an HDMI-equipped kit.
+      SMOKE_VIDEO="http://$API/api/v1/session/frame?source=display&format=png"
+    fi
     if [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
       if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
         CBL_SSH=$TMPDIR_PATH/cbl-ssh
@@ -896,7 +959,7 @@ for i in "${!PKGS[@]}"; do
           cp "$OUT/private-wfw/result.json" "$OUT/result.json"
         fi
       else
-        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+        OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1500 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
           --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
           --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
           --video "$SMOKE_VIDEO" \
@@ -905,7 +968,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

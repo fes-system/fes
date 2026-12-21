@@ -49,13 +49,13 @@ func (d wireDev) Transmit(frame []byte) error {
 
 func (d wireDev) Err() error { return nil }
 
-type tamagoController struct {
+type fesosController struct {
 	mu     sync.Mutex
 	state  protocol.State
 	coreID string
 }
 
-func (c *tamagoController) Health(agentVersion string) protocol.Health {
+func (c *fesosController) Health(agentVersion string) protocol.Health {
 	return protocol.Health{
 		APIVersion:   "v1",
 		AgentVersion: agentVersion,
@@ -63,7 +63,7 @@ func (c *tamagoController) Health(agentVersion string) protocol.Health {
 	}
 }
 
-func (c *tamagoController) Status() protocol.Status {
+func (c *fesosController) Status() protocol.Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var core *string
@@ -77,7 +77,7 @@ func (c *tamagoController) Status() protocol.Status {
 	}
 }
 
-func (c *tamagoController) Stop(context.Context) (protocol.Status, *protocol.APIError) {
+func (c *fesosController) Stop(context.Context) (protocol.Status, *protocol.APIError) {
 	c.mu.Lock()
 	c.state = protocol.StateIdle
 	c.coreID = ""
@@ -85,11 +85,11 @@ func (c *tamagoController) Stop(context.Context) (protocol.Status, *protocol.API
 	return c.Status(), nil
 }
 
-type tamagoLauncher struct {
-	ctrl *tamagoController
+type fesosLauncher struct {
+	ctrl *fesosController
 }
 
-func (l *tamagoLauncher) Launch(_ context.Context, req targethttp.LaunchRequest) (protocol.Status, *protocol.APIError) {
+func (l *fesosLauncher) Launch(_ context.Context, req targethttp.LaunchRequest) (protocol.Status, *protocol.APIError) {
 	l.ctrl.mu.Lock()
 	l.ctrl.state = protocol.StateActive
 	l.ctrl.coreID = req.CoreID
@@ -151,13 +151,13 @@ func TestFogCastTargetHTTPOverRealLnetoEthernetFrames(t *testing.T) {
 		t.Fatalf("expected net.Listener, got %T", sock)
 	}
 
-	ctrl := &tamagoController{state: protocol.StateIdle}
+	ctrl := &fesosController{state: protocol.StateIdle}
 	handler, err := targethttp.New(targethttp.Config{
 		Controller:           ctrl,
 		AllowUnauthenticated: true,
 		TargetID:             "11111111-2222-4333-8444-555555555555",
 		Packages:             noopPackageStore{},
-		Launcher:             &tamagoLauncher{ctrl: ctrl},
+		Launcher:             &fesosLauncher{ctrl: ctrl},
 	})
 	if err != nil {
 		t.Fatal(err)

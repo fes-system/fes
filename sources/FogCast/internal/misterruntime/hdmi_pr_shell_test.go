@@ -260,9 +260,16 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 
 	zx81Ifaces := []map[string]any{
 		{"id": "fes.audio.pcm-s16-stereo-48k", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.capture.de25-native", "major": 1, "minor": 0, "required": false},
+		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-scanout", "major": 1, "minor": 3, "required": true},
+		{"id": "fes.gamepad.ports", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.keyboard.hid", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.media.zx81-tape", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.media.zx81-tape-write", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.memory.hps-ddr", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.session-display", "major": 1, "minor": 0, "required": true},
 	}
 	zx81Units := []map[string]any{{
 		"unit":        0,
@@ -272,6 +279,54 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 		"chunk_bytes": 512,
 		"state":       "empty",
 	}}
+	zx81WithPicture := buildResponse("zx81", "fes.zx81", "zx81", 1, 0, "fes.computer", "000000000000000000000000c0030002", zx81Ifaces, zx81Units)
+	zx81WithPicture["menu_display"] = map[string]any{
+		"available":          false,
+		"package_id":         pkgID,
+		"session":            true,
+		"core_generation":    1,
+		"focus":              "machine",
+		"picture":            []int{160, 0, 960, 720},
+		"generation":         0,
+		"width":              1280,
+		"height":             720,
+		"stride":             5120,
+		"byte_count":         3686400,
+		"slot_bytes":         4194304,
+		"slots":              2,
+		"format":             "bgrx8888",
+		"displayed_sequence": 0,
+		"underflows":         0,
+		"error":              nil,
+	}
+	zx81NoPicture := buildResponse("zx81", "fes.zx81", "zx81", 1, 0, "fes.computer", "000000000000000000000000c0030002", zx81Ifaces, zx81Units)
+	zx81NoPicture["menu_display"] = map[string]any{
+		"available":          false,
+		"package_id":         pkgID,
+		"session":            true,
+		"core_generation":    1,
+		"focus":              "machine",
+		"generation":         0,
+		"width":              1280,
+		"height":             720,
+		"stride":             5120,
+		"byte_count":         3686400,
+		"slot_bytes":         4194304,
+		"slots":              2,
+		"format":             "bgrx8888",
+		"displayed_sequence": 0,
+		"underflows":         0,
+		"error":              nil,
+	}
+	colecoIfaces := []map[string]any{
+		{"id": "fes.capture.de25-native", "major": 1, "minor": 0, "required": false},
+		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-scanout", "major": 1, "minor": 3, "required": true},
+		{"id": "fes.gamepad.ports", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.memory.hps-ddr", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.session-display", "major": 1, "minor": 0, "required": true},
+	}
 	pcIfaces := []map[string]any{
 		{"id": "fes.fabric.de25-ata-paged", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
@@ -302,6 +357,9 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 		shell  bool
 	}{
 		{"zx81", "fes.zx81", buildResponse("zx81", "fes.zx81", "zx81", 1, 0, "fes.computer", "000000000000000000000000c0030002", zx81Ifaces, zx81Units), true},
+		{"zx81_with_picture", "fes.zx81", zx81WithPicture, true},
+		{"zx81_no_picture", "fes.zx81", zx81NoPicture, true},
+		{"coleco", "fes.coleco", buildResponse("coleco", "fes.coleco", "coleco", 1, 0, "fes.application", "000000000000000000000000c003000d", colecoIfaces, nil), false},
 		{"486sx", "fes.pc386", buildResponse("486sx", "fes.pc386", "pc386", 1, 1, "fes.computer", "000000000000000000000000c0030003", pcIfaces, pcUnits), false},
 		{"pong", "fes.pong", buildResponse("pong", "fes.pong", "pong", 1, 0, "fes.simple-game", "000000000000000000000000c0030004", pongIfaces, nil), false},
 		{"riscv", "fes.riscv", buildResponse("riscv", "fes.riscv", "riscv", 1, 0, "fes.application", "000000000000000000000000c0030005", pongIfaces, nil), false},

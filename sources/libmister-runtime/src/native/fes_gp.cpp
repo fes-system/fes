@@ -1747,10 +1747,10 @@ Error FesGpCoreDriver::CaptureZx81Tape(Clock& clock, std::uint64_t deadline,
 	const std::uint16_t initial_known = FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask |
 		FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask;
 	if ((initial_flags & ~initial_known) != 0) return Io("invalid ZX81 tape snapshot state");
-	// A fresh machine has no completed SAVE, so save_ready is false and Freeze
-	// is rejected by the mailbox. The all-clear flags are already a complete
-	// answer: there are no bytes to capture.
-	if (initial_flags == 0) return {};
+	// A fresh machine (or a PR-slot wake-up / overflowed SAVE with !save_ready
+	// and !save_busy) has no completed SAVE, so Freeze is rejected by the
+	// mailbox with E_STATE (4). Treat !ready && !busy as no bytes to capture.
+	if ((initial_flags & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotBusyMask)) == 0) return {};
 	error = ComputerCommand(FesComputerOpcodeMediaSnapshotControl, 0, FesComputerMediaSnapshotFreeze, deadline);
 	if (!error.ok()) return error;
 	auto resume = [&]() {
@@ -2010,9 +2010,11 @@ Error FesGpCoreDriver::CheckZx81SnapshotSaved(std::uint64_t deadline)
 	const std::uint16_t initial_known = FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask |
 		FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask;
 	if ((initial_flags & ~initial_known) != 0) return Io("invalid ZX81 tape snapshot state");
-	// Freeze is valid only after SAVE completed. With no snapshot, there is
-	// nothing to persist and Stop can proceed without touching the mailbox.
-	if (initial_flags == 0) return {};
+	// Freeze is valid only after SAVE completed. With !save_ready and !save_busy
+	// (including stale PR-slot dirty/frozen wake-up bits or an overflowed SAVE),
+	// there is no completed snapshot to persist and Stop can proceed without
+	// hitting E_STATE (4). Keep failing if SAVE is busy or ready && dirty.
+	if ((initial_flags & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotBusyMask)) == 0) return {};
 	error = ComputerCommand(FesComputerOpcodeMediaSnapshotControl, 0,
 		FesComputerMediaSnapshotFreeze, deadline);
 	if (!error.ok()) return error;

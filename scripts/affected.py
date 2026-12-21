@@ -22,8 +22,8 @@ except ImportError:
 # Logical module names survive the monorepo move; update only these roots.
 MODULE_ROOTS = {'host': 'sources/FogCast', 'runtime': 'sources/libmister-runtime',
                 'contracts': 'sources/mister-packages', 'fpga': 'sources/misteross'}
-LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'tamago')
-TAMAGO_CI_ROOTS = (
+LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'fesos')
+FESOS_CI_ROOTS = (
     'platform/embedded/fesos',
     'platform/embedded/nano',
     'platform/embedded/runtime',
@@ -33,11 +33,11 @@ TAMAGO_CI_ROOTS = (
     'sources/libmister-runtime/third_party/toml11',
     'sources/libmister-runtime/third_party/tinysoundfont',
 )
-TAMAGO_CI_INPUTS = frozenset({
+FESOS_CI_INPUTS = frozenset({
     'platform/embedded/experiment.py',
     'scripts/ci_tamago.sh',
-    'scripts/tamago_ci.py',
-    'tests/test_tamago_ci.py',
+    'scripts/fesos_ci.py',
+    'tests/test_fesos_ci.py',
     'sources/FogCast/go.mod',
     'sources/FogCast/go.sum',
     'sources/FogCast/appliance/go.mod',
@@ -269,12 +269,12 @@ def _rel_dir(path, base):
 
 
 @lru_cache(maxsize=1)
-def tamago_fogcast_packages(root=ROOT):
+def fesos_fogcast_packages(root=ROOT):
     """Return (imported_pkgs, known_pkgs) under sources/FogCast, or None on error."""
-    tamago_dir = root / 'platform/embedded/fesos'
+    fesos_dir = root / 'platform/embedded/fesos'
     fg_root = root / 'sources/FogCast'
     embedded_host = fg_root / 'cmd/fogcast-embedded-host'
-    if not tamago_dir.is_dir() or not embedded_host.is_dir():
+    if not fesos_dir.is_dir() or not embedded_host.is_dir():
         return None
     known_pkgs = set()
     for go_file in fg_root.rglob('*.go'):
@@ -305,7 +305,7 @@ def tamago_fogcast_packages(root=ROOT):
                 queue.add(rel)
         return True
 
-    for src in tamago_dir.rglob('*.go'):
+    for src in fesos_dir.rglob('*.go'):
         if not add_imports(src):
             return None
     for src in embedded_host.glob('*.go'):
@@ -331,7 +331,7 @@ def tamago_fogcast_packages(root=ROOT):
     return frozenset(imported), frozenset(known_pkgs)
 
 
-def tamago_fogcast_input(path):
+def fesos_fogcast_input(path):
     """True if a sources/FogCast path reaches TamaGo or fogcast-embedded-host, failing closed."""
     if path == 'sources/FogCast':
         return True
@@ -341,7 +341,7 @@ def tamago_fogcast_input(path):
     parts = Path(rel).parts
     if not rel or '..' in parts or Path(rel).as_posix() != rel:
         return True
-    closure = tamago_fogcast_packages()
+    closure = fesos_fogcast_packages()
     if closure is None:
         return True
     imported_pkgs, known_pkgs = closure
@@ -358,11 +358,11 @@ def tamago_fogcast_input(path):
         cur = cur.parent
 
 
-def tamago_input(path):
+def fesos_input(path):
     """True when path is in the TamaGo CI runner or local Go/Python dependency closure."""
-    return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
-            path in TAMAGO_CI_INPUTS or
-            tamago_fogcast_input(path))
+    return (any(path == root or path.startswith(root + '/') for root in FESOS_CI_ROOTS) or
+            path in FESOS_CI_INPUTS or
+            fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
@@ -606,6 +606,7 @@ SHARED_RTL = {
     'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
     'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
@@ -794,10 +795,13 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
+        if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_audio_capture_fifo.v':
+            return ('application',), 'shared audio capture FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_menu_audio_fifo.v':
             return ('application', 'menu'), 'shared menu audio FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
+                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/audio_capture_fifo_tb.cpp',
+                'sim/menu_audio_fifo_tb.cpp',
                 'sim/menu_audio_i2s_top.v', 'sim/menu_audio_i2s_tb.cpp',
                 'generated/exchanges.json', 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
@@ -900,7 +904,7 @@ def fpga_cores(path):
                         'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
-        if parts[1] in ('pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
+        if parts[1] in ('pcxt_bios.py', 'build_fes_xt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):
             return ('pcxt',), 'PC/XT BIOS, floppy and DOS simulation recipes'
@@ -948,7 +952,8 @@ def fpga_cores(path):
 COMMON = 'cores/fes-common/'
 BENCH_INPUTS = {
     'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v',
-                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v'}),
+                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v',
+                              COMMON + 'rtl/fes_audio_capture_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
@@ -1100,8 +1105,8 @@ def plan(paths, producer=True):
             selected.update(LANES)
             reasons.append(f'{path}: software CI infrastructure; RTL unchanged')
             continue
-        if tamago_input(path):
-            selected.add('tamago')
+        if fesos_input(path):
+            selected.add('fesos')
         if path in ('scripts/runtime_tests.py', 'tests/test_runtime_tests.py'):
             selected.update(('parent', 'runtime'))
             reasons.append(f'{path}: runtime check selection and its regressions')

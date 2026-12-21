@@ -17,13 +17,17 @@ namespace native {
 //   0x08 RO bridge status ({window_idle, grant_valid, !pr_frozen_q}); W1S bit 0 clears MENU audio FIFO
 //   0x0c RW MENU audio FIFO CSR (read magic 0x4d41 + status/level) / packed {L, R} PCM push
 //   0x10..0x1C RO 128-bit control_build_id
+//   0x28 RW audio capture FIFO CSR (read magic 0x4143 + overflow/full/empty/level); W1S bit 0 clears FIFO
+//   0x2c RO audio capture FIFO pop ({L[15:0], R[15:0]}; 0 when empty)
 class De25PrBridgeMmio final : public Mmio {
 public:
 	explicit De25PrBridgeMmio(Mmio& physical) : physical_(physical) {}
 
 	Error Read32(std::uint32_t offset, std::uint32_t* value) override
 	{
-		if (!value || (offset & 3u) || offset > 0x1cu)
+		const bool allowed = (offset & 3u) == 0u &&
+			(offset <= 0x1cu || offset == 0x28u || offset == 0x2cu);
+		if (!value || !allowed)
 			return {ErrorCode::io_failed, "outside DE25 PR bridge read registers", "transport"};
 		__sync_synchronize();
 		Error error = physical_.Read32(De25ComputerCpuBase + offset, value);
@@ -35,7 +39,8 @@ public:
 	{
 		const bool allowed = offset == 0x00u ||
 			(offset == 0x08u && value == 0x01u) ||
-			offset == 0x0cu;
+			offset == 0x0cu ||
+			(offset == 0x28u && value == 0x01u);
 		if (!allowed)
 			return {ErrorCode::io_failed, "outside DE25 PR bridge write registers", "transport"};
 		__sync_synchronize();

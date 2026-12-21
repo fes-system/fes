@@ -80,7 +80,7 @@ def source_roots(root):
               'scripts/input_identity.py',
               'scripts/fes_build_common.py', 'scripts/functional_execution.py',
               'scripts/compiler_read_audit.py', 'scripts/source_provenance.py',
-              'scripts/source_repository.py', ABI]
+              'scripts/source_repository.py', 'scripts/build_fes_xt_bios.py', ABI]
     roots.update(p for p in paths if not any(p == r or p.startswith(r + '/') for r in roots))
     return sorted(roots)
 
@@ -205,10 +205,8 @@ def dos_assets(root):
         path = core / descriptor['file']
         if path.stat().st_size != descriptor['size'] or sha(path) != descriptor['sha256']:
             raise BuildError('PC/XT hardware DOS input differs from its provenance lock: ' + path.name)
-    bios_lock = json.loads((core / 'sim/bios.lock').read_text())['bios']
-    if (bios_lock['sha256'] != bios['sha256'] or bios_lock['url'] != bios['url']
-            or bios_lock['source'] != bios['source'] or bios_lock['license'] != bios['license']):
-        raise BuildError('PC/XT DOS BIOS differs from the simulation BIOS lock')
+    if (core / 'firmware/fes_xt/rom.lock').read_text().strip() != bios['sha256']:
+        raise BuildError('PC/XT DOS BIOS differs from the FES XT ROM lock')
     fd_spec = json.loads((core / 'sim/freedos.lock').read_text())
     floppy_lock = fd_spec['package_image']
     locked_sources = [
@@ -267,7 +265,7 @@ def create_build_record(root, repository, revision, tool_identities, *, identity
     # parameters, so the design id stops moving when only the Quartus version does.
     parameters.update(quartus_recipe_parameters(entry['quartus']))
     metadata, font, mda = dos_assets(root)
-    parameters.update(glabios_rom_sha256=metadata['bios']['sha256'],
+    parameters.update(fes_xt_rom_sha256=metadata['bios']['sha256'],
                       cga_font_sha256=hashlib.sha256(font).hexdigest(),
                       mda_font_sha256=hashlib.sha256(mda).hexdigest())
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -341,7 +339,7 @@ def manifest(record, payload):
                 'enable_keyboard', 'enable_audio'))
             or parameters.get('audio_clock_hz') != 12288000):
         raise BuildError('PC/XT manifest requires the DOS build record')
-    description = ('XT-compatible BIOS and writable 360 KiB floppy loaded '
+    description = ('FES XT BIOS and writable 360 KiB floppy loaded '
                    'at runtime into SDRAM. A bootable disk image is optional; '
                    'with an empty drive the BIOS still starts and displays its boot state.')
     core = {'id': 'fes.pcxt-dos', 'name': 'FES PC/XT FreeDOS', 'version': '0.1.0',
@@ -349,7 +347,14 @@ def manifest(record, payload):
     interfaces = [{'id': name, 'major': 1, 'minor': 0, 'required': True} for name in (
         'fes.video.fixed-720p60', 'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write',
         'fes.persistence.words', 'fes.pcxt.machine', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k')]
+    revision = fields['revision']
+    repo = 'https://github.com/fes-system/fes'
+    source_url = f'{repo}/tree/{revision}/sources/misteross/cores/fes-pcxt/firmware/fes_xt'
+    notice = ('FES XT BIOS is GPL-3.0-only; the CGA and MDA fonts are public domain. '
+              f'Full licence and corresponding source: {source_url} '
+              f'Exact source archive: {repo}/archive/{revision}.tar.gz')
     return encode_manifest({'format': 2,
+        'source': {'license': 'GPL-3.0-only', 'repository': repo, 'revision': revision, 'notice': notice},
         'core': core,
         'target': {'platform': 'de10_nano', 'device': board.DEVICE, 'programming_profile': 'fes-gp-v1'},
         'payload': {'file': 'core.rbf', 'size': payload.stat().st_size, 'sha256': sha(payload)},

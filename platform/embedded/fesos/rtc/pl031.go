@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package rtc provides bare-metal real-time clock drivers and an epoch-anchored
-// wall clock for TamaGo boards.
+// wall clock for FesOS boards.
 //
 // TamaGo's runtime/goos.Nanotime must stay strictly monotonic (driven by
 // CNTPCT_EL0) so timers, deadlines, and sleep scheduling never jump backward.

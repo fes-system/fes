@@ -30,7 +30,8 @@ import cores
 
 ROOT = Path(__file__).resolve().parents[1]
 FOGCAST = ROOT / "sources/FogCast"
-SPEC = ROOT / "config/catalog-v2/official.toml"
+# The official catalog spec comes from the distribution checkout (ADR 0015).
+SPEC = cores.DISTRIBUTION / "config/catalog-v2/official.toml"
 SOURCE_ID = "org.fes.official"
 CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
@@ -228,7 +229,7 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
         cache_root = recipes.TOOLCHAIN_CACHE_ROOT
     registered = recipes.load_recipes(board=cores.BOARD, cores_path=registry)
     rows = []
-    for port in cores.load(registry)[0]:
+    for port in cores.load(registry):
         cell = cells.get((cores.PLATFORM, port.core_id))
         if cell is None or cell.get("recipe") != core_ownership.recipe_digest(registered[port.core_id]):
             continue

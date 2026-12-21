@@ -52,8 +52,8 @@ the descriptor from the release directory or FIT, then list both:
 ```sh
 go run ./cmd/fes-catalog-publish os-image --linux-release <release dir> \
   --output de25-linux.json
-go run ./cmd/fes-catalog-publish os-image --tamago-fit <u-boot.itb> \
-  --version <version> --fes-revision <full commit> --output de25-tamago.json
+go run ./cmd/fes-catalog-publish os-image --fesos-fit <u-boot.itb> \
+  --version <version> --fes-revision <full commit> --output de25-fesos.json
 ```
 
 ```toml

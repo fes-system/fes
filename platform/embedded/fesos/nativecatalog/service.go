@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package nativecatalog implements an in-memory Catalog v2 client, verifier,
-// and job manager suitable for bare-metal TamaGo without POSIX temporary files
+// and job manager suitable for bare-metal FesOS without POSIX temporary files
 // or os.OpenRoot.
 package nativecatalog
 
@@ -37,8 +37,8 @@ const (
 	// SupportedUIAPI matches catalogmanager.SupportedUIAPI.
 	SupportedUIAPI = 1
 
-	sourcesRelPath     = "tamago/catalog-sources.json"
-	roomDigestsRelPath = "tamago/room-digests.json"
+	sourcesRelPath     = "fesos/catalog-sources.json"
+	roomDigestsRelPath = "fesos/room-digests.json"
 	roomsRelDir        = "rooms"
 	themesRelDir       = "themes"
 

@@ -35,7 +35,7 @@ TARGETS = {
     'sh4': ('sim-fes-sh4',),
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
-             'sim-fes-pcxt-video'),
+             'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'),
     'pc286': ('sim-fes-pc286-native', 'sim-fes-pc286-speaker'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-fesenv', 'sim-fes-pc386-mem', 'sim-fes-pc386-a20',
               'sim-fes-pc386-c2xx', 'sim-fes-pc386-wait', 'sim-fes-pc386-scroll',

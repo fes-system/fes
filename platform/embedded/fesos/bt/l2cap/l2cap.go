@@ -23,6 +23,8 @@ const (
 	sigConfigRsp  byte = 0x05
 	sigDisconnReq byte = 0x06
 	sigDisconnRsp byte = 0x07
+	sigEchoReq    byte = 0x08
+	sigEchoRsp    byte = 0x09
 	sigInfoReq    byte = 0x0a
 	sigInfoRsp    byte = 0x0b
 
@@ -449,6 +451,7 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 				m.sendOrQueueSig(conn, sigConnRsp, id, rsp[:])
 				continue
 			}
+			m.tracef("l2cap: sig_conn_req handle=%#04x psm=%#04x scid=%#04x secured=%t sec_in_prog=%t", conn.handle, psm, srcCID, conn.secured(), conn.securityInProgress())
 			if conn.findByPSM(psm) != nil {
 				binary.LittleEndian.PutUint16(rsp[4:6], 0x0004) // No resources / duplicate PSM
 				m.sendOrQueueSig(conn, sigConnRsp, id, rsp[:])
@@ -620,10 +623,14 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 			srcCID := binary.LittleEndian.Uint16(body[2:4])
 			var closedPSM uint16
 			if ch := conn.findByLocalCID(dstCID); ch != nil {
-				if ch.open && (ch.psm == PSMHIDControl || ch.psm == PSMHIDInterrupt) {
-					closedPSM = ch.psm
+				closedPSM = ch.psm
+				m.tracef("l2cap: disconn_req handle=%#04x dcid=%#04x scid=%#04x psm=%#04x", conn.handle, dstCID, srcCID, ch.psm)
+				if !ch.open || (ch.psm != PSMHIDControl && ch.psm != PSMHIDInterrupt) {
+					closedPSM = 0
 				}
 				*ch = l2capChannel{}
+			} else {
+				m.tracef("l2cap: disconn_req handle=%#04x dcid=%#04x scid=%#04x psm=0x0000", conn.handle, dstCID, srcCID)
 			}
 			var rsp [4]byte
 			binary.LittleEndian.PutUint16(rsp[0:2], dstCID)
@@ -648,6 +655,14 @@ func (m *Manager) handleSignaling(conn *aclConn, payload []byte) {
 					m.OnChannelClose(conn.handle, conn.addr, closedPSM)
 				}
 			}
+
+		case sigEchoReq:
+			m.tracef("l2cap: echo_req handle=%#04x len=%d", conn.handle, len(body))
+			echo := body
+			if len(echo) > 32 {
+				echo = nil
+			}
+			m.sendOrQueueSig(conn, sigEchoRsp, id, echo)
 
 		case sigInfoReq:
 			if len(body) < 2 {

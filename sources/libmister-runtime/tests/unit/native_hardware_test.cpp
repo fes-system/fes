@@ -8468,6 +8468,9 @@ void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 	assert(hw.menu_display().available && hw.menu_display().session);
 	assert(hw.menu_display().core_generation == 21 && hw.menu_display().package_id == pkg_id);
 	assert(hw.menu_display().displayed_sequence == 7);
+	assert(hw.menu_display().picture.w > 0 && hw.menu_display().picture.h > 0);
+	assert(hw.menu_display().picture.x + hw.menu_display().picture.w <= hw.menu_display().geometry.width);
+	assert(hw.menu_display().picture.y + hw.menu_display().picture.h <= hw.menu_display().geometry.height);
 
 	int fd = -1;
 	assert(hw.ShareMenuWindow(&fd).ok() && fd == 42 && memory.share_calls == 1);

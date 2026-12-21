@@ -120,7 +120,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	if err == nil && programWritableVol != nil {
-		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
+		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSFesOS); clearErr != nil {
 			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
 		} else if cleared {
 			if flushErr := programWritableVol.Flush(); flushErr != nil {
@@ -674,6 +674,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			})
 			if err == nil {
 				err = app.SetBluetooth(multiPlatform)
+			}
+			if err == nil {
+				err = app.SetPlayerPortController(multiPlatform)
 			}
 			platform = multiPlatform
 		default:

@@ -66,7 +66,7 @@ func TestParseAndEncodeContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse CRLF/comments: %v", err)
 	}
-	if cfg != (Config{Default: OSTamago, Next: OSLinux}) {
+	if cfg != (Config{Default: OSFesOS, Next: OSLinux}) {
 		t.Fatalf("unexpected cfg: %+v", cfg)
 	}
 	encoded, err := Encode(cfg)
@@ -135,7 +135,7 @@ func TestLoadSelectAndClearWithMockFS(t *testing.T) {
 	}
 
 	// Clearing missing config does not create or error.
-	cleared, err := ClearNextIfTarget(ctx, fsys, OSTamago)
+	cleared, err := ClearNextIfTarget(ctx, fsys, OSFesOS)
 	if err != nil || cleared {
 		t.Fatalf("ClearNextIfTarget on missing = (%v, %v)", cleared, err)
 	}
@@ -150,7 +150,7 @@ func TestLoadSelectAndClearWithMockFS(t *testing.T) {
 	if err == nil || src != "fallback" || cfg != (Config{Default: OSLinux}) {
 		t.Fatalf("corrupt Load = (%+v, %q, %v)", cfg, src, err)
 	}
-	cleared, err = ClearNextIfTarget(ctx, fsys, OSTamago)
+	cleared, err = ClearNextIfTarget(ctx, fsys, OSFesOS)
 	if err != nil || cleared || !bytes.Equal(fsys.files[ConfigPath], before[ConfigPath]) {
 		t.Fatalf("ClearNextIfTarget modified corrupt config: cleared=%v err=%v", cleared, err)
 	}
@@ -158,14 +158,14 @@ func TestLoadSelectAndClearWithMockFS(t *testing.T) {
 	// Non-config I/O errors propagate out of SelectOS without overwriting.
 	ioErr := errors.New("sdhci: quiesced")
 	fsys.openErr = ioErr
-	if _, err := SelectOS(ctx, fsys, OSTamago, false); !errors.Is(err, ioErr) {
+	if _, err := SelectOS(ctx, fsys, OSFesOS, false); !errors.Is(err, ioErr) {
 		t.Fatalf("expected Open I/O error to propagate, got %v", err)
 	}
 	fsys.openErr = nil
 
 	// SelectOS recovers from corrupt/missing state for one-shot switch.
-	cfg, err = SelectOS(ctx, fsys, OSTamago, false)
-	if err != nil || cfg != (Config{Default: OSLinux, Next: OSTamago}) {
+	cfg, err = SelectOS(ctx, fsys, OSFesOS, false)
+	if err != nil || cfg != (Config{Default: OSLinux, Next: OSFesOS}) {
 		t.Fatalf("SelectOS one-shot = (%+v, %v)", cfg, err)
 	}
 
@@ -176,7 +176,7 @@ func TestLoadSelectAndClearWithMockFS(t *testing.T) {
 	}
 
 	// Matching target clears cleanly.
-	cleared, err = ClearNextIfTarget(ctx, fsys, OSTamago)
+	cleared, err = ClearNextIfTarget(ctx, fsys, OSFesOS)
 	if err != nil || !cleared {
 		t.Fatalf("ClearNextIfTarget matching = (%v, %v)", cleared, err)
 	}
@@ -186,8 +186,8 @@ func TestLoadSelectAndClearWithMockFS(t *testing.T) {
 	}
 
 	// Persistent switch sets Default and clears Next.
-	cfg, err = SelectOS(ctx, fsys, OSTamago, true)
-	if err != nil || cfg != (Config{Default: OSTamago, Next: ""}) {
+	cfg, err = SelectOS(ctx, fsys, OSFesOS, true)
+	if err != nil || cfg != (Config{Default: OSFesOS, Next: ""}) {
 		t.Fatalf("SelectOS persist = (%+v, %v)", cfg, err)
 	}
 	if _, err := SelectOS(ctx, fsys, "bad", false); !errors.Is(err, ErrInvalidTarget) {
@@ -300,10 +300,10 @@ func TestStoragePolicyFATRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SelectOS(ctx, vol, OSTamago, false); err != nil {
+	if _, err := SelectOS(ctx, vol, OSFesOS, false); err != nil {
 		t.Fatal(err)
 	}
-	cleared, err := ClearNextIfTarget(ctx, vol, OSTamago)
+	cleared, err := ClearNextIfTarget(ctx, vol, OSFesOS)
 	if err != nil || !cleared {
 		t.Fatalf("ClearNextIfTarget on storagepolicy.Volume = (%v, %v)", cleared, err)
 	}

@@ -142,7 +142,7 @@ func NewScaler(pool *smp.Pool) *Scaler {
 	return s
 }
 
-// Close releases host buffer registrations (no-op on bare-metal TamaGo).
+// Close releases host buffer registrations (no-op on bare-metal FesOS).
 func (s *Scaler) Close() {
 	if s == nil {
 		return

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,14 +14,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"runtime"
 	"strconv"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/kitlease"
-	"github.com/fes-system/fes/sources/software/targethttp"
-	"github.com/fes-system/fes/sources/software/ui/gfx"
-	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
@@ -38,24 +36,28 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/targethttp"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type bootConfig struct {
-	Model         bool   `json:"model"`
-	APIURL        string `json:"api_url"`
-	APIHost       string `json:"api_host"`
-	Input         string `json:"input"`
-	AgentPort     uint16 `json:"agent_port"`
-	AgentTargetID string `json:"agent_target_id"`
-	AgentToken    string `json:"agent_token"`
-	AgentOpen     bool   `json:"agent_allow_unauthenticated"`
-	AgentMDNS     bool   `json:"agent_mdns"`
-	AgentInstance string `json:"agent_instance"`
-	AgentHost     string `json:"agent_host"`
-	AgentOTA      bool   `json:"agent_ota"`
-	AgentPackages bool   `json:"agent_packages"`
-	HDMIBus       *int   `json:"hdmi_bus"`
-	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
+	Model                   bool     `json:"model"`
+	APIURL                  string   `json:"api_url"`
+	APIHost                 string   `json:"api_host"`
+	Input                   string   `json:"input"`
+	AgentPort               uint16   `json:"agent_port"`
+	AgentTargetID           string   `json:"agent_target_id"`
+	AgentToken              string   `json:"agent_token"`
+	AgentOpen               bool     `json:"agent_allow_unauthenticated"`
+	AgentMDNS               bool     `json:"agent_mdns"`
+	AgentInstance           string   `json:"agent_instance"`
+	AgentHost               string   `json:"agent_host"`
+	AgentOTA                bool     `json:"agent_ota"`
+	AgentPackages           bool     `json:"agent_packages"`
+	HDMIBus                 *int     `json:"hdmi_bus"`
+	HDMIClockHz             uint64   `json:"hdmi_clock_hz"`
 	HDMIAddr                uint8    `json:"hdmi_addr"`
 	HDMIAudio               bool     `json:"hdmi_audio"`
 	SSHPort                 uint16   `json:"ssh_port"`
@@ -723,12 +725,12 @@ func run() (result error) {
 			// Package installs and selections are authenticated target API writes.
 			// Keep the observation-only surface when packages are disabled, but
 			// expose those writes when the package store is explicitly enabled.
-			ReadOnly:             !config.AgentPackages,
-			OTA:                  otaMgr,
-			HDMI:                 hdmiCtrl,
-			Storage:              diskMetrics,
-			Clock:                board.WallClock(),
-			GIC:                  diagGIC,
+			ReadOnly: !config.AgentPackages,
+			OTA:      otaMgr,
+			HDMI:     hdmiCtrl,
+			Storage:  diskMetrics,
+			Clock:    board.WallClock(),
+			GIC:      diagGIC,
 			OnError: func(err error) {
 				fmt.Printf("FES_AGENT_ERROR err=%q\n", err)
 			},
@@ -748,7 +750,7 @@ func run() (result error) {
 	}
 	shellBootTime := time.Now()
 	if iface != nil && config.SSHPort != 0 {
-		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')", frameCapture)
+		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FesOS console (simple shell; type 'help')", frameCapture)
 		sshSrv, err := sshd.NewServer(sshd.Config{
 			Port:                 config.SSHPort,
 			Username:             config.SSHUsername,
@@ -818,16 +820,19 @@ func run() (result error) {
 		defer func() {
 			_ = workerPool.Shutdown()
 		}()
-		if bc, ok := screen.(interface{ SetBandConverter(scanout.RGBABandConverter) }); ok {
+		if bc, ok := screen.(interface {
+			SetBandConverter(scanout.RGBABandConverter)
+		}); ok {
 			bc.SetBandConverter(workerPool)
 		}
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
-	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
+	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
 	})
+	app.SetDesktopServices(buildQEMUDesktopServices(localShellCfg))
 	var localUART func(context.Context)
 	if config.Input == "uart" {
 		var readyCh <-chan struct{}
@@ -863,4 +868,139 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("FES_TENFOOT_EXIT PASS")
+}
+
+func buildQEMUDesktopServices(cfg shell.Config) tenfoot.DesktopServices {
+	vfs := cfg.FS
+	svc := tenfoot.DesktopServices{
+		Exec: func(ctx context.Context, cmdLine string) (string, int) {
+			var out, errBuf bytes.Buffer
+			rc := shell.NewSession(cfg).Exec(ctx, cmdLine, nil, &out, &errBuf)
+			combined := out.String()
+			if errBuf.Len() > 0 {
+				if combined != "" && !bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+					combined += "\n"
+				}
+				combined += errBuf.String()
+			}
+			return combined, rc
+		},
+		Writable: func() bool { return vfs != nil && vfs.Writable() },
+	}
+	if vfs == nil {
+		return svc
+	}
+	svc.ReadDir = func(_ context.Context, p string) ([]tenfoot.DesktopDirEntry, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := vfs.ReadDir(rel)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]tenfoot.DesktopDirEntry, 0, len(entries))
+		for _, e := range entries {
+			sz := int64(0)
+			if fi, fiErr := e.Info(); fiErr == nil {
+				sz = fi.Size()
+			}
+			out = append(out, tenfoot.DesktopDirEntry{Name: e.Name(), IsDir: e.IsDir(), Size: sz})
+		}
+		return out, nil
+	}
+	svc.ReadFile = func(_ context.Context, p string, maxBytes int64) ([]byte, bool, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, false, err
+		}
+		f, err := vfs.Open(rel)
+		if err != nil {
+			return nil, false, err
+		}
+		defer f.Close()
+		if maxBytes <= 0 {
+			maxBytes = 64 << 10
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, false, err
+		}
+		if int64(len(data)) > maxBytes {
+			return data[:maxBytes], true, nil
+		}
+		return data, false, nil
+	}
+	svc.WriteFile = func(ctx context.Context, p string, data []byte) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if dir := path.Dir(rel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
+		}
+		if err := vfs.ReplaceFile(ctx, rel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Mkdir = func(ctx context.Context, p string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if err := vfs.MkdirAll(ctx, rel); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Remove = func(ctx context.Context, p string, recursive bool) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if recursive {
+			if err := vfs.RemoveDir(ctx, rel); err != nil {
+				return err
+			}
+		} else {
+			if err := vfs.RemoveFile(ctx, rel); err != nil {
+				return err
+			}
+		}
+		return vfs.Flush()
+	}
+	svc.CopyFile = func(ctx context.Context, src, dst string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, sRel, err := shell.ResolvePath("/", src)
+		if err != nil {
+			return err
+		}
+		_, dRel, err := shell.ResolvePath("/", dst)
+		if err != nil {
+			return err
+		}
+		data, err := vfs.ReadFile(sRel)
+		if err != nil {
+			return err
+		}
+		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	return svc
 }

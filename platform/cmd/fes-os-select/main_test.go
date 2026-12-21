@@ -13,7 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/internal/dualboot"
 )
 
-func buildMinimalFIT(t *testing.T, withTamagoMeta bool) []byte {
+func buildMinimalFIT(t *testing.T, withFesOSMeta bool) []byte {
 	t.Helper()
 	var structBuf bytes.Buffer
 	var stringsBuf bytes.Buffer
@@ -63,7 +63,7 @@ func buildMinimalFIT(t *testing.T, withTamagoMeta bool) []byte {
 	begin("atf")
 	endNode()
 	endNode()
-	if withTamagoMeta {
+	if withFesOSMeta {
 		begin("configurations")
 		begin("board-0")
 		prop("fes,cold-chain", bytes.Repeat([]byte{0x33}, 32))
@@ -122,7 +122,7 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.BootDir != bootDir || st.Default != dualboot.OSLinux || !st.LinuxAvailable || st.TamagoAvailable {
+	if st.BootDir != bootDir || st.Default != dualboot.OSLinux || !st.LinuxAvailable || st.FesOSAvailable {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 
@@ -147,7 +147,7 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Selected != dualboot.OSTamago || res.Next != dualboot.OSTamago || res.Default != dualboot.OSLinux || rebootCount != 1 {
+	if res.Selected != dualboot.OSFesOS || res.Next != dualboot.OSFesOS || res.Default != dualboot.OSLinux || rebootCount != 1 {
 		t.Fatalf("unexpected select result=%+v rebootCount=%d", res, rebootCount)
 	}
 
@@ -173,7 +173,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 
 	// 1. Consumes one-shot next=linux when default=fesos.
 	bootDir := t.TempDir()
-	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSTamago, Next: dualboot.OSLinux}); err != nil {
+	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSFesOS, Next: dualboot.OSLinux}); err != nil {
 		t.Fatal(err)
 	}
 	var out, errBuf bytes.Buffer
@@ -188,7 +188,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 		t.Fatalf("unexpected ack result: %+v", res)
 	}
 	cfg, source, err := dualboot.ReadFile(bootDir)
-	if err != nil || source != "file" || cfg.Default != dualboot.OSTamago || cfg.Next != "" {
+	if err != nil || source != "file" || cfg.Default != dualboot.OSFesOS || cfg.Next != "" {
 		t.Fatalf("unexpected BOOT.CFG after ack: cfg=%+v source=%q err=%v", cfg, source, err)
 	}
 
@@ -205,7 +205,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 	}
 
 	// 2. Preserves next=fesos when acknowledging Linux boot.
-	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSLinux, Next: dualboot.OSTamago}); err != nil {
+	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSLinux, Next: dualboot.OSFesOS}); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -216,7 +216,7 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 		t.Fatalf("expected cleared: false in stdout, got %q", out.String())
 	}
 	cfg, source, err = dualboot.ReadFile(bootDir)
-	if err != nil || source != "file" || cfg.Default != dualboot.OSLinux || cfg.Next != dualboot.OSTamago {
+	if err != nil || source != "file" || cfg.Default != dualboot.OSLinux || cfg.Next != dualboot.OSFesOS {
 		t.Fatalf("ack modified non-matching next=fesos: cfg=%+v source=%q err=%v", cfg, source, err)
 	}
 
@@ -278,7 +278,7 @@ func TestCLIRollbackSubcommand(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.TamagoAvailable || !st.BackupAvailable || st.Trial != nil {
+	if !st.FesOSAvailable || !st.BackupAvailable || st.Trial != nil {
 		t.Fatalf("unexpected rollback status: %+v", st)
 	}
 }

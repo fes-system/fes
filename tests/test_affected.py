@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
-                               tamago_fogcast_input, tamago_fogcast_packages)
+                               fesos_fogcast_input, fesos_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input, skew_plan
@@ -635,7 +635,7 @@ class AffectedTests(unittest.TestCase):
     def test_parent_owned_changes_union_with_component_lanes(self):
         result = plan(['image/Makefile', 'sources/FogCast/catalog/query.go'])
         self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
-                         {'parent', 'host', 'tamago'})
+                         {'parent', 'host', 'fesos'})
         self.assertEqual(result['cores'], [])
         result = plan(['scripts/media.py',
                        'sources/misteross/cores/fes-atari-st/rtl/st_machine.sv'])
@@ -675,7 +675,7 @@ class AffectedTests(unittest.TestCase):
             for path in (MODULE_ROOTS[module], MODULE_ROOTS[module] + '/src/main.cpp'):
                 result = plan([path])
                 self.assertEqual({k for k,v in result['lanes'].items() if v},
-                                 {'parent', module} | ({'host'} if module == 'runtime' else {'tamago'}))
+                                 {'parent', module} | ({'host'} if module == 'runtime' else {'fesos'}))
 
     def test_core_families_include_cross_core_consumers(self):
         cases = {
@@ -768,6 +768,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_media_diag.py': {'pcxt'},
             'scripts/sim_fes_pcxt_mailbox.py': {'pcxt'},
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
+            'scripts/build_fes_xt_bios.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
             'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
@@ -1084,7 +1085,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for path in ('rbf.go', 'asset_test.go', 'go.mod', 'go.sum', 'testdata/linked.rbf'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/expansion/' + path])
-                self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled}, {'parent', 'host', 'tamago'})
+                self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled}, {'parent', 'host', 'fesos'})
                 self.assertEqual(result['cores'], [])
         # The software module exception must not swallow adjacent FPGA trees.
         self.assertEqual(set(plan(['sources/misteross/expansion-other/new.v'])['cores']), set(CORES))
@@ -1133,7 +1134,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
+                                 else ({'parent', 'fpga', 'fesos'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_control_input(path))
                 self.assertTrue(native_fabric_input(path))
@@ -1159,7 +1160,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v},
                                  {'parent', 'fpga', 'contracts'} if path.startswith('sources/')
-                                 else ({'parent', 'fpga', 'tamago'} if path.startswith('platform/embedded/fesos/')
+                                 else ({'parent', 'fpga', 'fesos'} if path.startswith('platform/embedded/fesos/')
                                        else {'parent', 'fpga'}))
                 self.assertTrue(embedded_board_control_check_input(path))
         self.assertEqual(set(plan([*EMBEDDED_ROM_INPUTS,
@@ -1174,7 +1175,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(path=path):
                 result = plan([path])
                 lanes = ({'parent', 'contracts'} if path.startswith('sources/')
-                         else {'parent', 'tamago'})
+                         else {'parent', 'fesos'})
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({k for k, v in result['lanes'].items() if v}, lanes)
         self.assertEqual(set(plan(['sources/mister-packages/packages/fabric/unknown.yaml'])['cores']), set(CORES))
@@ -1250,22 +1251,22 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertFalse(any(result['test_modes'].values()))
         self.assertTrue(native_compatibility_input(path))
 
-    def test_tamago_inputs_select_tamago_lane_without_broadening_unrelated_changes(self):
+    def test_fesos_inputs_select_fesos_lane_without_broadening_unrelated_changes(self):
         for path, expected_lanes in (
-            ('platform/embedded/fesos/gic/gic.go', {'parent', 'tamago'}),
-            ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'tamago'}),
-            ('platform/embedded/experiment.py', {'parent', 'tamago'}),
-            ('platform/embedded/nano/probe-profile.json', {'parent', 'tamago'}),
-            ('platform/embedded/nano/hps_context.py', {'parent', 'tamago'}),
-            ('platform/embedded/runtime/admission_oracle.cpp', {'parent', 'tamago'}),
-            ('scripts/ci_tamago.sh', {'parent', 'tamago'}),
-            ('scripts/tamago_ci.py', {'parent', 'tamago'}),
-            ('tests/test_tamago_ci.py', {'parent', 'tamago'}),
-            ('sources/FogCast/corepackage/archive.go', {'parent', 'host', 'tamago'}),
-            ('sources/misteross/expansion/rbf.go', {'parent', 'host', 'tamago'}),
-            ('sources/misteross/scripts/core_package.py', {'parent', 'fpga', 'tamago'}),
-            ('sources/libmister-runtime/src/native/core_package.cpp', {'parent', 'host', 'runtime', 'tamago'}),
-            ('sources/libmister-runtime/src/daemon/json.hpp', {'parent', 'host', 'runtime', 'tamago'}),
+            ('platform/embedded/fesos/gic/gic.go', {'parent', 'fesos'}),
+            ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'fesos'}),
+            ('platform/embedded/experiment.py', {'parent', 'fesos'}),
+            ('platform/embedded/nano/probe-profile.json', {'parent', 'fesos'}),
+            ('platform/embedded/nano/hps_context.py', {'parent', 'fesos'}),
+            ('platform/embedded/runtime/admission_oracle.cpp', {'parent', 'fesos'}),
+            ('scripts/ci_tamago.sh', {'parent', 'fesos'}),
+            ('scripts/fesos_ci.py', {'parent', 'fesos'}),
+            ('tests/test_fesos_ci.py', {'parent', 'fesos'}),
+            ('sources/FogCast/corepackage/archive.go', {'parent', 'host', 'fesos'}),
+            ('sources/misteross/expansion/rbf.go', {'parent', 'host', 'fesos'}),
+            ('sources/misteross/scripts/core_package.py', {'parent', 'fpga', 'fesos'}),
+            ('sources/libmister-runtime/src/native/core_package.cpp', {'parent', 'host', 'runtime', 'fesos'}),
+            ('sources/libmister-runtime/src/daemon/json.hpp', {'parent', 'host', 'runtime', 'fesos'}),
         ):
             with self.subTest(path=path):
                 result = plan([path])
@@ -1274,12 +1275,12 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         # Markdown docs still select no lanes.
         self.assertFalse(any(plan(['platform/embedded/fesos/README.md'])['lanes'].values()))
         self.assertFalse(any(plan(['sources/FogCast/README.md'])['lanes'].values()))
-        # Unrelated FPGA RTL, Linux runtime, or image edits do not select the tamago lane.
-        self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['tamago'])
-        self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['tamago'])
-        self.assertFalse(plan(['image/Makefile'])['lanes']['tamago'])
+        # Unrelated FPGA RTL, Linux runtime, or image edits do not select the fesos lane.
+        self.assertFalse(plan(['sources/misteross/cores/fes-pong/rtl/pong.v'])['lanes']['fesos'])
+        self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['fesos'])
+        self.assertFalse(plan(['image/Makefile'])['lanes']['fesos'])
 
-    def test_tamago_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
+    def test_fesos_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
         for path, expected_lanes in (
             # Host-only binaries and packages not imported by tamago or fogcast-embedded-host.
             ('sources/FogCast/cmd/mister-agent/main.go', {'parent', 'host'}),
@@ -1291,20 +1292,20 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             ('sources/FogCast/ui/tenfoot/app_test.go', {'parent', 'host'}),
             ('sources/FogCast/corepackage/archive_test.go', {'parent', 'host'}),
             ('sources/FogCast/fogcast/service_test.go', {'parent', 'host'}),
-            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select tamago.
-            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/go.mod', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/go.sum', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/Makefile', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'tamago'}),
-            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'tamago'}),
+            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select fesos.
+            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/go.mod', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/go.sum', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/Makefile', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'fesos'}),
+            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'fesos'}),
         ):
             with self.subTest(path=path):
                 result = plan([path])
@@ -1314,7 +1315,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
 
-    def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
+    def test_fesos_fogcast_closure_parses_go_import_literals_and_specs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tamago = root / 'platform/embedded/fesos'
@@ -1343,7 +1344,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 package_dir.mkdir(parents=True)
                 (package_dir / 'fixture.go').write_text('package fixture\n')
 
-            closure = tamago_fogcast_packages(root)
+            closure = fesos_fogcast_packages(root)
             self.assertIsNotNone(closure)
             imported, _ = closure
             self.assertTrue({'cmd/fogcast-embedded-host', 'rawpkg', 'escapedPkg',
@@ -1352,7 +1353,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertNotIn('block-commented', imported)
             self.assertNotIn('quoted-text', imported)
 
-    def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
+    def test_fesos_fogcast_import_parse_errors_widen_to_fesos(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tamago = root / 'platform/embedded/fesos'
@@ -1362,10 +1363,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'bad_import.go').write_text(
                 'package main\nimport (\n alias "github.com/fes-system/fes/sources/software/known"\n broken\n)\n')
-            self.assertIsNone(tamago_fogcast_packages(root))
+            self.assertIsNone(fesos_fogcast_packages(root))
 
-        with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
-            self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
+        with patch('scripts.affected.fesos_fogcast_packages', return_value=None):
+            self.assertTrue(fesos_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
         """Every captured input of the receipt must reach a check of it.
@@ -1435,6 +1436,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_capture_fifo.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):
@@ -1511,7 +1513,7 @@ class PushSkewTests(unittest.TestCase):
     def test_shared_lanes_and_cores_rerun_with_the_merged_selection(self):
         merged = plan([self.ZX81, self.TENFOOT])
         result = skew_plan(merged, [self.ZX81.replace('top', 'video'), 'sources/FogCast/ui/tenfoot/app.go'], 'a' * 40)
-        self.assertEqual(result['lanes'], merged['lanes'] | {'tamago': False})
+        self.assertEqual(result['lanes'], merged['lanes'] | {'fesos': False})
         self.assertIn('zx81', result['cores'])
         self.assertEqual(result['paths'], merged['paths'])
 

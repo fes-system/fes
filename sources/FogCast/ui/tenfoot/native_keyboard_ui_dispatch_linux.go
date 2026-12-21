@@ -100,7 +100,7 @@ func (a *App) handleNativeKeyboardUIOnly(id localhid.DeviceID, rawCode uint16, n
 	if shift && cmd == CmdTab {
 		cmd = CmdTabPrev
 	}
-	if a.searchOpen || a.nameEntryOpenLocked() || a.settingsOSKOpenLocked() {
+	if a.textEntryOpenLocked() {
 		switch name {
 		case "backspace":
 			a.searchBackspaceLocked(now)
