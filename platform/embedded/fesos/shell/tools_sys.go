@@ -85,7 +85,7 @@ func (s *Session) cmdFSCheck(ctx context.Context, args []string, stdout, stderr 
 			}
 		} else {
 			if fix {
-				fmt.Fprintln(stdout, "ext4 (/fesdata3): read-only verify in TamaGo (use 'boot next linux' for e2fsck repair)")
+				fmt.Fprintln(stdout, "ext4 (/fesdata3): read-only verify in FesOS (use 'boot next linux' for e2fsck repair)")
 			}
 			rep, err := ops.CheckExt4(ctx)
 			if err != nil {

@@ -144,7 +144,7 @@ func NewFlightRecorder(cfg FlightRecorderConfig) *FlightRecorder {
 		Layer:    FlightLayerTarget,
 		Kind:     FlightKindMainStart,
 		Severity: "ok",
-		Detail:   map[string]any{"component": "tamago-agentapi"},
+		Detail:   map[string]any{"component": "fesos-agentapi"},
 	})
 	return r
 }

@@ -298,6 +298,16 @@ func (m *Manager) handleEvent(ev []byte) {
 			rec.Version = conn.version
 		}
 		_ = m.bonds.Upsert(rec)
+		m.tracef("l2cap: link_key_notify saved addr=%s key_type=%#02x", addr, params[22])
+
+	case hci.EventRoleChange:
+		// [0]=status [1..6]=BD_ADDR [7]=new_role
+		if len(params) < 8 {
+			return
+		}
+		var addr BDAddr
+		copy(addr[:], params[1:7])
+		m.tracef("l2cap: role_change status=%#02x addr=%s role=%d", params[0], addr, params[7])
 
 	case hci.EventInquiryResult:
 		// Interleaved 14-byte records per response (Num_Responses = n):
@@ -359,6 +369,17 @@ func (m *Manager) handleEvent(ev []byte) {
 		conn := m.findConnByHandle(handle)
 		m.tracef("l2cap: auth_complete status=%#02x handle=%#04x", params[0], handle)
 		if params[0] != 0 {
+			if conn != nil && conn.secured() && (params[0] == 0x0c || params[0] == 0x2a) {
+				return
+			}
+			if conn != nil && !conn.secFailed && !conn.encrypted && (params[0] == 0x0c || params[0] == 0x2a) && conn.secRetries < maxSecRetries {
+				conn.authRequested = false
+				conn.secRetries++
+				conn.secRetryPending = true
+				conn.secRetryAt = m.now().Add(nameRetryBackoff)
+				m.tracef("l2cap: auth_retry handle=%#04x status=%#02x retry=%d", handle, params[0], conn.secRetries)
+				return
+			}
 			if conn != nil {
 				if m.connecting && m.connectAddr == conn.addr {
 					m.connecting = false
@@ -403,13 +424,13 @@ func (m *Manager) handleEvent(ev []byte) {
 			m.resumeInquiryIfPairing()
 			return
 		}
+		conn.authenticated = true
+		conn.authRequested = false
 		conn.encRequested = false
 		conn.secRetries = 0
 		conn.secRetryPending = false
 		conn.secRetryAt = time.Time{}
 		conn.encrypted = true
-		if conn.authenticated {
-			m.onConnSecured(conn)
-		}
+		m.onConnSecured(conn)
 	}
 }

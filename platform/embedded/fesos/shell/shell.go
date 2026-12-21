@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package shell provides a minimal, transport-independent command shell for
-// bare-metal TamaGo. It intentionally supports only single commands with basic
+// bare-metal FesOS. It intentionally supports only single commands with basic
 // quoting, filesystem inspection/transfer, and a small set of diagnostic tools
 // (no pipes, subshells, globs, or scripting).
 package shell
@@ -333,7 +333,7 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "packages":
 		return s.cmdPackages(ctx, rest, stdout, stderr)
 	case "uname":
-		fmt.Fprintf(stdout, "FES-TamaGo %s %s/%s\n", s.cfg.Hostname, runtime.GOOS, runtime.GOARCH)
+		fmt.Fprintf(stdout, "FesOS %s %s/%s\n", s.cfg.Hostname, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "echo":
 		fmt.Fprintln(stdout, strings.Join(rest, " "))

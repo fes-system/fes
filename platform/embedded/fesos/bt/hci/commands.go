@@ -9,34 +9,34 @@ import (
 // Classic BR/EDR HCI Opcodes used by the input-only Bluetooth stack.
 const (
 	// Link Control (OGF 0x01)
-	OpcodeInquiry                   uint16 = 0x0401
-	OpcodeInquiryCancel             uint16 = 0x0402
-	OpcodeCreateConnection          uint16 = 0x0405
-	OpcodeDisconnect                uint16 = 0x0406
-	OpcodeCreateConnectionCancel    uint16 = 0x0408
-	OpcodeAcceptConnectionRequest   uint16 = 0x0409
-	OpcodeRejectConnectionRequest   uint16 = 0x040a
-	OpcodeLinkKeyRequestReply       uint16 = 0x040b
-	OpcodeLinkKeyRequestNegReply    uint16 = 0x040c
-	OpcodeAuthenticationRequested   uint16 = 0x0411
-	OpcodeSetConnectionEncryption   uint16 = 0x0413
-	OpcodeRemoteNameRequest         uint16 = 0x0419
-	OpcodeIOCapabilityRequestReply  uint16 = 0x042b
-	OpcodeUserConfirmRequestReply   uint16 = 0x042c
-	OpcodeUserConfirmNegReply       uint16 = 0x042d
+	OpcodeInquiry                  uint16 = 0x0401
+	OpcodeInquiryCancel            uint16 = 0x0402
+	OpcodeCreateConnection         uint16 = 0x0405
+	OpcodeDisconnect               uint16 = 0x0406
+	OpcodeCreateConnectionCancel   uint16 = 0x0408
+	OpcodeAcceptConnectionRequest  uint16 = 0x0409
+	OpcodeRejectConnectionRequest  uint16 = 0x040a
+	OpcodeLinkKeyRequestReply      uint16 = 0x040b
+	OpcodeLinkKeyRequestNegReply   uint16 = 0x040c
+	OpcodeAuthenticationRequested  uint16 = 0x0411
+	OpcodeSetConnectionEncryption  uint16 = 0x0413
+	OpcodeRemoteNameRequest        uint16 = 0x0419
+	OpcodeIOCapabilityRequestReply uint16 = 0x042b
+	OpcodeUserConfirmRequestReply  uint16 = 0x042c
+	OpcodeUserConfirmNegReply      uint16 = 0x042d
 
 	// Link Policy (OGF 0x02)
 	OpcodeWriteDefaultLinkPolicy uint16 = 0x080f
 
 	// Controller & Baseband (OGF 0x03)
-	OpcodeSetEventMask         uint16 = 0x0c01
-	OpcodeReset                uint16 = 0x0c03
-	OpcodeWriteLocalName       uint16 = 0x0c13
-	OpcodeWritePageTimeout     uint16 = 0x0c18
-	OpcodeWriteScanEnable      uint16 = 0x0c1a
-	OpcodeWriteClassOfDevice   uint16 = 0x0c24
-	OpcodeWriteInquiryMode     uint16 = 0x0c45
-	OpcodeWriteSimplePairing   uint16 = 0x0c56
+	OpcodeSetEventMask       uint16 = 0x0c01
+	OpcodeReset              uint16 = 0x0c03
+	OpcodeWriteLocalName     uint16 = 0x0c13
+	OpcodeWritePageTimeout   uint16 = 0x0c18
+	OpcodeWriteScanEnable    uint16 = 0x0c1a
+	OpcodeWriteClassOfDevice uint16 = 0x0c24
+	OpcodeWriteInquiryMode   uint16 = 0x0c45
+	OpcodeWriteSimplePairing uint16 = 0x0c56
 
 	// Informational (OGF 0x04)
 	OpcodeReadLocalVersion uint16 = 0x1001
@@ -46,24 +46,25 @@ const (
 
 // HCI Event Codes handled by the input-only Classic BT stack.
 const (
-	EventInquiryComplete            byte = 0x01
-	EventInquiryResult              byte = 0x02
-	EventConnectionComplete         byte = 0x03
-	EventConnectionRequest          byte = 0x04
-	EventDisconnectionComplete      byte = 0x05
-	EventAuthenticationComplete     byte = 0x06
-	EventRemoteNameRequestComplete  byte = 0x07
-	EventEncryptionChange           byte = 0x08
-	EventCommandComplete            byte = 0x0e
-	EventCommandStatus              byte = 0x0f
-	EventNumCompletedPackets        byte = 0x13
-	EventLinkKeyRequest             byte = 0x17
-	EventLinkKeyNotification        byte = 0x18
-	EventInquiryResultWithRSSI      byte = 0x22
-	EventExtendedInquiryResult      byte = 0x2f
-	EventIOCapabilityRequest        byte = 0x31
-	EventUserConfirmationRequest    byte = 0x33
-	EventSimplePairingComplete      byte = 0x36
+	EventInquiryComplete           byte = 0x01
+	EventInquiryResult             byte = 0x02
+	EventConnectionComplete        byte = 0x03
+	EventConnectionRequest         byte = 0x04
+	EventDisconnectionComplete     byte = 0x05
+	EventAuthenticationComplete    byte = 0x06
+	EventRemoteNameRequestComplete byte = 0x07
+	EventEncryptionChange          byte = 0x08
+	EventCommandComplete           byte = 0x0e
+	EventCommandStatus             byte = 0x0f
+	EventRoleChange                byte = 0x12
+	EventNumCompletedPackets       byte = 0x13
+	EventLinkKeyRequest            byte = 0x17
+	EventLinkKeyNotification       byte = 0x18
+	EventInquiryResultWithRSSI     byte = 0x22
+	EventExtendedInquiryResult     byte = 0x2f
+	EventIOCapabilityRequest       byte = 0x31
+	EventUserConfirmationRequest   byte = 0x33
+	EventSimplePairingComplete     byte = 0x36
 )
 
 // ScanEnable bits for HCI_Write_Scan_Enable (0x0C1A).

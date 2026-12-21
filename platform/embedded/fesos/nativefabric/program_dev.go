@@ -384,7 +384,7 @@ func buildMediaUnitStatuses(
 }
 
 // DE25TargetCapabilities returns the target capabilities advertised by bare-metal
-// DE25 TamaGo. hasPRShell indicates whether the persistent HDMI+PR shell is enabled.
+// DE25 FesOS. hasPRShell indicates whether the persistent HDMI+PR shell is enabled.
 func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	seen := map[string]protocol.RuntimeInterface{
 		cg.FesComputerInterfaceVideoFixed720p60ID:     {ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1},

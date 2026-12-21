@@ -78,8 +78,8 @@ not listed there.
 | `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
-`[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
-threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+[config/mister-port-producer.toml](../config/mister-port-producer.toml)
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
 when that package is installed
 ([core package library](../sources/FogCast/docs/core-package-library.md));
 PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges

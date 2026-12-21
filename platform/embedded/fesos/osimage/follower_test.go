@@ -67,7 +67,7 @@ func channel(versions ...string) (*fakeCatalog, []string) {
 		id := "de25-nano.fesos-" + v
 		c.entries = append(c.entries, corecatalog.OSImageV2{ID: id, Version: v, Platform: Platform,
 			PublishedAt: time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)})
-		c.descriptors[id] = corecatalog.OSImageDescriptor{Board: "de25-nano", OS: corecatalog.OSTamaGo, Version: v,
+		c.descriptors[id] = corecatalog.OSImageDescriptor{Board: "de25-nano", OS: corecatalog.OSFesOS, Version: v,
 			Payload: corecatalog.OSImagePayload{SHA256: sha, Size: 4}}
 		c.payloads[sha] = []byte("fit" + v)
 		shas = append(shas, sha)

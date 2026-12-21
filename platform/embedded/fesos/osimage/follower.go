@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package osimage keeps a DE25 TamaGo kit on its update channel's dual-boot
+// Package osimage keeps a DE25 FesOS kit on its update channel's dual-boot
 // FIT (ADR 0012). It reads the signed catalog, downloads a newer FIT into
 // memory, and installs it through the kit's existing UPLOAD.BIN trial once
 // the kit is idle. The selector rolls back a FIT that does not come up.
@@ -17,8 +17,8 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
-// Platform is the catalog platform of a DE25 TamaGo kit.
-var Platform = corecatalog.OSImagePlatform("de25-nano", corecatalog.OSTamaGo)
+// Platform is the catalog platform of a DE25 FesOS kit.
+var Platform = corecatalog.OSImagePlatform("de25-nano", corecatalog.OSFesOS)
 
 // The follower checks soon after start, then hourly. A downloaded automatic
 // image is installed once the kit has been idle for Idle, checked every
@@ -76,7 +76,7 @@ type Offer struct {
 // Image is the offered FIT's SHA-256.
 func (o Offer) Image() string { return o.Descriptor.Payload.SHA256 }
 
-// Follower implements tenfoot.OSImageService for a TamaGo kit.
+// Follower implements tenfoot.OSImageService for a FesOS kit.
 type Follower struct {
 	Kit     Kit
 	Catalog Catalog
@@ -140,8 +140,8 @@ func (f *Follower) Plan(ctx context.Context) (Offer, error) {
 	if err != nil {
 		return Offer{}, fmt.Errorf("OS image %s: %w", entries[0].ID, err)
 	}
-	if newest.OS != corecatalog.OSTamaGo || newest.Board != "de25-nano" {
-		return Offer{}, fmt.Errorf("OS image %s is not a DE25 TamaGo image", entries[0].ID)
+	if newest.OS != corecatalog.OSFesOS || newest.Board != "de25-nano" {
+		return Offer{}, fmt.Errorf("OS image %s is not a DE25 FesOS image", entries[0].ID)
 	}
 	offer.Entry, offer.Descriptor = entries[0], newest
 	image := newest.Payload.SHA256

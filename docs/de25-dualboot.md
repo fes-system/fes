@@ -127,14 +127,14 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
 2. Build the Dual-Boot Selector U-Boot FIT
    (`platform/embedded/firmware/build_terasic_uboot.py --dualboot-selector --trampoline-build out/trampoline ...`).
 3. Assemble and verify the dual-boot SD image (`--linux-image`,
-   `--selector-uboot-build`, `--tamago-uboot-build`, optional
-   `--tamago-staging`, optional `--boot-splash <path>` override or
+   `--selector-uboot-build`, `--fesos-uboot-build`, optional
+   `--fesos-staging`, optional `--boot-splash <path>` override or
    `--no-boot-splash` opt-out, `--default-os linux|fesos`):
    ```sh
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
-     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
-     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
    ```
    Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` +
    `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`. When

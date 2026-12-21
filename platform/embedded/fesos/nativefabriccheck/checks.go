@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Package nativefabriccheck exercises the native endpoint with synthetic hooks
-// on both host Go and TamaGo/QEMU. It supplies no physical board service.
+// on both host Go and FesOS/QEMU. It supplies no physical board service.
 package nativefabriccheck
 
 import (
@@ -275,7 +275,7 @@ func runCase(fault string) error {
 	return nil
 }
 
-// Run executes the same controlled software cases on host and TamaGo.
+// Run executes the same controlled software cases on host and FesOS.
 func Run(report func(string, error)) int {
 	cases := []struct{ name, fault string }{{"launch-return-drain", ""}, {"unknown-firmware", "firmware"}, {"foreign-completion", "foreign"}, {"identity-recovery", "identity"}, {"bound-package", "package"}, {"unmapped-package", "unmapped"}}
 	failures := 0

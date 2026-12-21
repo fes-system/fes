@@ -1325,7 +1325,7 @@ func TestMultiHostWedgedChannelFailsPauseAndClose(t *testing.T) {
 
 type haltDrainSim struct {
 	*multiChannelSim
-	ch           int
+	ch            int
 	haltedOnDrain bool
 }
 
@@ -5303,5 +5303,113 @@ func TestMultiHostPeriodicSplitInlineNYETAndDeltaZeroWait(t *testing.T) {
 	sim.mu.Unlock()
 	if curFrame <= 9 {
 		t.Fatalf("expected advancing waitPeriodicCSplitWindow check on delta==0, frame=%d", curFrame)
+	}
+}
+
+func TestMultiHostShortPacketXferComplWinsOverTrailingNAK(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false)
+	pad := newSimGamepad()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, pad)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var padAddr uint8
+	var ep usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x054c {
+			padAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			ep, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	pipe, err := host.OpenPipe(padAddr, ep)
+	if err != nil {
+		t.Fatalf("OpenPipe: %v", err)
+	}
+	mp := pipe.(*multiPipe)
+	ch := mp.ch
+	s := &host.slots[ch]
+
+	// (a) Simultaneous XFERCOMPL | NAK in HCINT on a 6-byte periodic Interrupt-IN CSPLIT
+	// must deliver the 6-byte packet with statRX == 1 and statNAK == 0.
+	pktA := []byte{0x0e, 0x04, 0x01, 0x02, 0x04, 0x00}
+	now := sim.Now()
+	sim.mu.Lock()
+	sim.freezeFrame = true
+	sim.frrem = 0
+	s.armed = true
+	s.completeSplit = true
+	s.halting = false
+	s.received = false
+	s.done = false
+	s.nak = false
+	s.ack = false
+	s.nyet = false
+	s.deadline = now.Add(500 * time.Millisecond)
+	sim.enqueueRX(ch, s.toggle, pktA)
+	sim.regs[chReg(ch, hcchar)] = uint32(ep.MaxPacketSize)
+	sim.regs[chReg(ch, hcint)] = 1 | (1 << 4) | (1 << 1) // XFERCOMPL | NAK | CHHLTD
+	sim.mu.Unlock()
+	if err := host.drainRXIntoSlots(64); err != nil {
+		t.Fatalf("drainRXIntoSlots (a): %v", err)
+	}
+	host.stepChannel(ch, now)
+	if s.statRX != 1 || s.statNAK != 0 {
+		t.Fatalf("(a) expected statRX=1 statNAK=0, got statRX=%d statNAK=%d", s.statRX, s.statNAK)
+	}
+	var buf [64]byte
+	n, err := pipe.PollInto(buf[:])
+	if err != nil || n != len(pktA) || !bytes.Equal(buf[:n], pktA) {
+		t.Fatalf("(a) PollInto = (%x, %v), want %x", buf[:n], err, pktA)
+	}
+
+	// (b) XFERCOMPL on pass 1 while CHENA remains set (halting), followed by NAK
+	// appearing in HCINT on pass 2 once CHENA clears, must still deliver the short packet.
+	pktB := []byte{0x01, 0x01, 0x00}
+	sim.mu.Lock()
+	s.armed = true
+	s.completeSplit = true
+	s.halting = false
+	s.received = false
+	s.done = false
+	s.nak = false
+	s.ack = false
+	s.nyet = false
+	s.deadline = now.Add(500 * time.Millisecond)
+	sim.enqueueRX(ch, s.toggle, pktB)
+	sim.wedgeSet = true
+	sim.wedgeCh = ch
+	sim.regs[chReg(ch, hcchar)] = uint32(ep.MaxPacketSize) | channelEnable
+	sim.regs[chReg(ch, hcint)] = 1 // XFERCOMPL only, CHENA still set
+	sim.mu.Unlock()
+	if err := host.drainRXIntoSlots(64); err != nil {
+		t.Fatalf("drainRXIntoSlots (b): %v", err)
+	}
+	host.stepChannel(ch, now)
+	if !s.done || !s.armed || !s.halting {
+		t.Fatalf("(b) expected done=true armed=true halting=true after pass 1, got done=%v armed=%v halting=%v",
+			s.done, s.armed, s.halting)
+	}
+	// Pass 2: trailing NAK arrives alongside CHHLTD as CHENA clears.
+	sim.mu.Lock()
+	sim.wedgeSet = false
+	sim.regs[chReg(ch, hcchar)] = uint32(ep.MaxPacketSize)
+	sim.regs[chReg(ch, hcint)] = 1 | (1 << 4) | (1 << 1)
+	sim.mu.Unlock()
+	host.stepChannel(ch, now)
+	if s.statRX != 2 || s.statNAK != 0 {
+		t.Fatalf("(b) expected statRX=2 statNAK=0, got statRX=%d statNAK=%d", s.statRX, s.statNAK)
+	}
+	n, err = pipe.PollInto(buf[:])
+	if err != nil || n != len(pktB) || !bytes.Equal(buf[:n], pktB) {
+		t.Fatalf("(b) PollInto = (%x, %v), want %x", buf[:n], err, pktB)
 	}
 }

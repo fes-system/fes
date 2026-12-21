@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package prshell implements DE25-Nano persistent HDMI+PR static shell control,
-// bundle admission, persona discovery, and hot-swap orchestration for TamaGo.
+// bundle admission, persona discovery, and hot-swap orchestration for FesOS.
 package prshell
 
 import (

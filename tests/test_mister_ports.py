@@ -251,21 +251,20 @@ class PortMetadataTest(unittest.TestCase):
 class RegistryTest(unittest.TestCase):
     def registry(self, tmp, rows=""):
         path = Path(tmp) / "cores.toml"
-        path.write_text('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0", edition = "pro", '
-                        'device_family = "agilex5", seeds = [1], threads = 2 }\n' + rows)
+        path.write_text('version = 3\n' + rows)
         return path
 
     ROW = f'[[cores]]\ncore_id = "mister.nes"\norigin = "mister-port"\nrepo = "{FORK}"\ncommit = "{"a" * 40}"\n' \
           'boards = ["de25-nano"]\nrelease_scope = "held-back"\n'
 
     def test_committed_registry_loads(self):
-        rows, quartus = cores.load()
-        self.assertEqual(quartus["edition"], "pro")
+        rows = cores.load()
+        self.assertEqual(cores.port_producer()["edition"], "pro")
         self.assertTrue(all(row.core_id.startswith("mister.") for row in rows))
 
     def test_rows_validate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            (port,), _ = cores.load(self.registry(tmp, self.ROW))
+            (port,) = cores.load(self.registry(tmp, self.ROW))
             self.assertEqual((port.name, port.release_scope), ("nes", "held-back"))
             for bad in (self.ROW.replace("mister.nes", "fes.nes"),
                         self.ROW.replace("fes-system/NES_MiSTer", "someone/NES_MiSTer"),
@@ -285,6 +284,36 @@ class RegistryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError, "each native row has exactly"):
                 cores.load(self.registry(tmp, native))
+
+    def test_fes_runs_without_a_pin_list(self):
+        # The pins belong to the distribution (ADR 0015): no file, no pinned cores.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "cores.toml"
+            self.assertEqual(cores.load(missing), [])
+            self.assertEqual(cores.by_core(missing), {})
+            loaded = recipes.load_recipes(board="de25-nano", cores_path=missing)
+            self.assertFalse(any(core_id.startswith("mister.") for core_id in loaded))
+            self.assertEqual(nightly_catalog.port_rows({}, registry=missing), [])
+
+    def test_registry_no_longer_carries_producer_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = self.registry(tmp).with_name("old.toml")
+            old.write_text('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0" }\n')
+            with self.assertRaisesRegex(ValueError, "version 3"):
+                cores.load(old)
+
+    def test_port_producer_settings_validate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "producer.toml"
+            good = ('version = 1\nquartus = { version = "26.3.0", edition = "pro", '
+                    'device_family = "agilex5", seeds = [1], threads = 2 }\n')
+            path.write_text(good)
+            self.assertEqual(cores.port_producer(path)["threads"], 2)
+            for bad in (good.replace('"pro"', '"lite"'), good.replace("version = 1", "version = 2"),
+                        good.replace(", threads = 2", ""), good + "extra = 1\n"):
+                path.write_text(bad)
+                with self.assertRaises(ValueError, msg=bad):
+                    cores.port_producer(path)
 
     def test_port_becomes_a_de25_recipe_and_its_pin_is_in_the_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -556,7 +585,7 @@ class PinTest(unittest.TestCase):
                 "NES_MiSTer", "Gameboy_MiSTer")
             path = RegistryTest().registry(tmp, rows)
             self.assertTrue(cores.move_pin(FORK, "b" * 40, path))
-            self.assertEqual([p.commit[0] for p in cores.load(path)[0]], ["b", "a"])
+            self.assertEqual([p.commit[0] for p in cores.load(path)], ["b", "a"])
             self.assertIn("# keep me", path.read_text())
             self.assertFalse(cores.move_pin(FORK, "b" * 40, path))
             with self.assertRaises(ValueError):

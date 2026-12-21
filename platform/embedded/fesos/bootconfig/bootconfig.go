@@ -16,7 +16,7 @@ const (
 	ConfigPath = "FES/BOOT.CFG"
 	MaxBytes   = 256
 	OSLinux    = "linux"
-	OSTamago   = "fesos"
+	OSFesOS    = "fesos"
 )
 
 var (
@@ -40,7 +40,7 @@ type WritableFS interface {
 
 // ValidTarget reports whether target is one of the supported dual-boot OS names.
 func ValidTarget(target string) bool {
-	return target == OSLinux || target == OSTamago
+	return target == OSLinux || target == OSFesOS
 }
 
 // Parse decodes raw FES/BOOT.CFG bytes according to the shared selector contract.

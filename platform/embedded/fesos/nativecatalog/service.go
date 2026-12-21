@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package nativecatalog implements an in-memory Catalog v2 client, verifier,
-// and job manager suitable for bare-metal TamaGo without POSIX temporary files
+// and job manager suitable for bare-metal FesOS without POSIX temporary files
 // or os.OpenRoot.
 package nativecatalog
 
