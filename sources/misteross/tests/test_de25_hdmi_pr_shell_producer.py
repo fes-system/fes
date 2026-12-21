@@ -3853,6 +3853,17 @@ int main(int argc, char** argv) {
                 for forbidden in ('pixel_clk', 'pixel_reset_n', 'machine_video', 'video_active'):
                     self.assertNotIn(forbidden, ports, msg=f'{wp.name} still declares {forbidden}')
 
+        repo_root = MISTEROSS.parents[1]
+        expected_iface = producer.interface_sha256() if hasattr(producer, 'interface_sha256') else producer.canonical_sha256(producer.INTERFACE_SPEC)
+        for rel in (
+            'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.cpp',
+            'sources/FogCast/internal/hdmiprshell/bundle.go',
+            'platform/embedded/tamago/prshell/bundle.go',
+        ):
+            with self.subTest(consumer=rel):
+                ctext = (repo_root / rel).read_text(encoding='utf-8')
+                self.assertIn(expected_iface, ctext, msg=f'{rel} interface_sha256 pin drifted from {expected_iface}')
+
 
 if __name__ == '__main__':
     unittest.main()

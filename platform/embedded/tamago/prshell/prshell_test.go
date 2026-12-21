@@ -273,7 +273,7 @@ func makeSyntheticBundleMembers(t *testing.T, priv ed25519.PrivateKey) map[strin
 		"contract":              "de25-hdmi-pr-shell-v1",
 		"device":                "A5EB013BB23BE4SCS",
 		"hps_initialization":    "HPS FIRST",
-		"interface_sha256":      "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015",
+		"interface_sha256":      "72198f9f9e2b86c4d4c53b582275c1a29f9457d3f63d8f593611642493045209",
 		"pixel_clock_hz":        74250000,
 		"placement":             "X2 Y5 X100 Y49",
 		"programming_profile":   "de25-linux-computer-v1",

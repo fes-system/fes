@@ -166,7 +166,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 		"contract":              "de25-hdmi-pr-shell-v1",
 		"device":                "A5EB013BB23BE4SCS",
 		"hps_initialization":    "HPS FIRST",
-		"interface_sha256":      "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015",
+		"interface_sha256":      "72198f9f9e2b86c4d4c53b582275c1a29f9457d3f63d8f593611642493045209",
 		"pixel_clock_hz":        74250000,
 		"placement":             "X2 Y5 X100 Y49",
 		"programming_profile":   "de25-linux-computer-v1",
@@ -204,7 +204,7 @@ func buildTestFHShellArchive(t *testing.T, shellBytes []byte) []byte {
 	shellSHA := shaHex(shellBytes)
 	pofHash := strings.Repeat("a", 64)
 	rootQDB := strings.Repeat("b", 64)
-	const expIfaceSHA = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015"
+	const expIfaceSHA = "72198f9f9e2b86c4d4c53b582275c1a29f9457d3f63d8f593611642493045209"
 	const expClockResetSHA = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6"
 
 	mkSel := func(b []byte, id uint32) map[string]any {
