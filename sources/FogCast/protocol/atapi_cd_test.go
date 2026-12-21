@@ -124,3 +124,35 @@ func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 		t.Fatal("PlanCueDisc accepted path traversal")
 	}
 }
+
+// A CD-i disc's cue as Redump writes it: a CATALOG line and one CDI/2352
+// track, raw Mode 2 sectors packed as a MODE2/2352 track is. CATALOG stays
+// refused in any other cue.
+func TestPlanCueDiscCdiTrack(t *testing.T) {
+	dir := t.TempDir()
+	bin := bytes.Repeat([]byte{0x33}, 5*2352)
+	if err := os.WriteFile(filepath.Join(dir, "cdi.bin"), bin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cuePath := filepath.Join(dir, "cdi.cue")
+	cue := "CATALOG 0000000000000\nFILE \"cdi.bin\" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n"
+	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanCueDisc(cuePath)
+	if err != nil {
+		t.Fatalf("PlanCueDisc: %v", err)
+	}
+	e := plan.Header[32:]
+	if len(plan.Tracks) != 1 || e[1] != 0x14 || binary.LittleEndian.Uint16(e[4:6]) != 2352 ||
+		binary.LittleEndian.Uint16(e[6:8]) != 24 || binary.LittleEndian.Uint32(e[16:20]) != 5 {
+		t.Fatalf("CD-i track entry = % x, tracks %+v", e[:24], plan.Tracks)
+	}
+	size := func(string) (int64, error) { return 5 * 2352, nil }
+	for _, other := range []string{"MODE2/2352", "MODE1/2352", "AUDIO"} {
+		text := "CATALOG 0000000000000\nFILE \"cdi.bin\" BINARY\n  TRACK 01 " + other + "\n    INDEX 01 00:00:00\n"
+		if _, err := ParseCueSheet(text, size); err == nil || !strings.Contains(err.Error(), `cue line 1: unsupported directive "CATALOG"`) {
+			t.Fatalf("%s: CATALOG accepted or wrong error: %v", other, err)
+		}
+	}
+}

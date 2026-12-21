@@ -99,7 +99,7 @@ func CdImageRequestError() *APIError {
 // CueTrack describes one parsed track in a canonical cue sheet table.
 type CueTrack struct {
 	Number     uint8
-	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, AUDIO
+	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, CDI/2352, AUDIO
 	StartLBA   uint32
 	EndLBA     uint32
 	PregapLBA  uint32
@@ -137,7 +137,8 @@ func cueSectorSize(trackType string) (int64, bool, bool) {
 	switch strings.ToUpper(trackType) {
 	case "MODE1/2048":
 		return 2048, false, true
-	case "MODE1/2352", "MODE2/2352":
+	// CDI/2352 is a CD-i disc's track: raw Mode 2 sectors, as MODE2/2352.
+	case "MODE1/2352", "MODE2/2352", "CDI/2352":
 		return 2352, false, true
 	case "AUDIO":
 		return 2352, true, true
@@ -168,6 +169,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 	var currentFileSize int64
 	var rawTracks []parsedTrack
 	curIdx := -1
+	catalogLine := 0 // a CATALOG line, allowed only in a CD-i disc's cue
 
 	for i, raw := range lines {
 		lineNo := i + 1
@@ -183,7 +185,12 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		switch kw {
 		case "REM":
 			continue
-		case "CATALOG", "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "FLAGS", "POSTGAP":
+		case "CATALOG":
+			if catalogLine == 0 {
+				catalogLine = lineNo
+			}
+			continue
+		case "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "FLAGS", "POSTGAP":
 			return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported directive %q", kw)}
 		case "FILE":
 			if len(fields) < 3 || strings.ToUpper(fields[len(fields)-1]) != "BINARY" {
@@ -261,6 +268,11 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		default:
 			return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unknown CUE directive %q", kw)}
 		}
+	}
+	// A CD-i disc's cue as Redump writes it carries the disc's catalog
+	// number, which changes nothing read; any other cue keeps it refused.
+	if catalogLine != 0 && (len(rawTracks) == 0 || !strings.EqualFold(rawTracks[0].trackType, "CDI/2352")) {
+		return nil, &CueSheetError{Line: catalogLine, Message: `unsupported directive "CATALOG"`}
 	}
 	if len(rawTracks) == 0 {
 		return nil, &CueSheetError{Line: len(lines), Message: "cue sheet defines no tracks"}
@@ -441,7 +453,7 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		switch strings.ToUpper(tr.Type) {
 		case "MODE1/2352":
 			userOffset = 16
-		case "MODE2/2352":
+		case "MODE2/2352", "CDI/2352":
 			userOffset = 24
 		}
 		binary.LittleEndian.PutUint16(e[4:6], uint16(tr.SectorSize))
