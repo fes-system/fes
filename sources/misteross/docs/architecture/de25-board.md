@@ -1034,8 +1034,11 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_hps_window_capture` (`sms_video_720p.v` removed;
   `coleco_video_dpram.v` retained for VDP line buffers).
 
-Only `idle` omits `capture` and continues to drive the static shell's 720p60
-fabric video mux pending Phase 3 removal of `fes_hdmi_pr_video_mux` and
-`pixel_clk`. See
+All 13 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
+the fabric pixel-domain mux (`fes_hdmi_pr_video_mux`), `persona_idle_b2.sdc`,
+`persona_486sx_b2.sdc`, and the `pixel_clk`, `pixel_reset_n`, `machine_video`,
+and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.
+`fes_de25_scanout_board` drives HDMI directly and the static shell keeps only
+the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

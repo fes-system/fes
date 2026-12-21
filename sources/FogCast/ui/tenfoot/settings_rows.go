@@ -458,8 +458,6 @@ func (a *App) settingsBrowseRowsLocked() []SettingsRow {
 		regions = formatSettingsRegions(a.settingsDraftRegions, a.settingsRegionIndex)
 	}
 	rows := []SettingsRow{
-		{ID: "layout", Label: "Layout", Value: a.grid.Mode.Label()},
-		{ID: "home", Label: "Home", Value: a.settingsHomeValueLocked()},
 		{ID: "attract", Label: "Attract", Value: attract},
 	}
 	if a.settingsHostRowsLocked() {
@@ -727,8 +725,6 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "update all compatible", "", leave)
 	case "add-catalog-source":
 		return settingsActionHint(kind, "add catalog source", "", leave)
-	case "home":
-		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
 	case netModeRow:

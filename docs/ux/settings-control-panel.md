@@ -64,7 +64,7 @@ three-tier **All Systems → System → Game** override cascade.
 - Sections appear only when available on the current kit/host (matching
   `settingsSectionsLocked()`): e.g. `Controllers` when a pad is attached,
   `Bluetooth` when a local BT controller is attached, `Storage` when local
-  storage reporting is available, and `Library & rooms` when `Show all cores`
+  storage reporting is available, and `Attract` when `Show all cores`
   is enabled.
 - Each tile renders a crisp `16×16` integer-pixel icon sprite inside a recessed
   `#080810` well, the section name (highlighted with the gold-to-orange
@@ -166,8 +166,8 @@ Stored sparsely in `tenfoot.json` under `overrides`:
   `Effective(system, game)` resolves `game override → system override → default`.
   Setting a field back to its inherited parent value automatically prunes the
   redundant override key, and empty override maps are pruned cleanly.
-- **Non-overridable sections** (`Core settings`, `Folders`, `Firmware`, `Bluetooth`, `Network`,
-  `Updates`, `Storage`, `About & help`, `Diagnostics`, `Library & rooms`) stay
+- **Non-overridable sections** (`Core settings`, `Folders`, `Firmware`, `Bluetooth`,
+  `Network`, `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
   kit-wide; opening one from a System/Game scope switches back to `All Systems`
   with an honest status message.
 - **Active Overrides view:** Reachable from the Scope bar or `Y` on the Control

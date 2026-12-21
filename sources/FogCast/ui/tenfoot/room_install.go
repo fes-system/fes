@@ -64,7 +64,6 @@ func (a *App) openInstalledRoomLocked(pack rooms.Pack, root bool, initialGameID 
 		}
 		return false
 	}
-	a.discardLibraryOriginLocked()
 	if root {
 		a.closeAllRoomsLocked()
 	} else {

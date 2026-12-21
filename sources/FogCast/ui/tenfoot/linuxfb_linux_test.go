@@ -380,6 +380,11 @@ func TestFramebufferFullAppLoop(t *testing.T) {
 func framebufferFixture(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/debug/ui-events" {
+			// Home's navigation diagnostics change no host state.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method != http.MethodGet {
 			t.Errorf("display smoke attempted mutation: %s %s", r.Method, r.URL)
 			http.Error(w, "mutation", 500)

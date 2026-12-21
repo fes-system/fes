@@ -263,9 +263,7 @@ func (a *App) handleRoomLocked(cmd Command) {
 	}
 	if cmd == CmdHome {
 		a.closeRoomOverlaysLocked()
-		if !a.openHomeRoomAsRootLocked() {
-			a.openRoomPickerLocked()
-		}
+		a.openHomeRoomAsRootLocked()
 		return
 	}
 	if a.room.Err() != nil {
@@ -421,16 +419,6 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		}
 		a.roomWaitAck = true
 		return true
-	case rooms.ConfirmOpenLibrary:
-		a.status = dest.Status
-		if q := strings.TrimSpace(dest.Query); q != "" {
-			a.searchField.Buffer = q
-		}
-		a.openLibraryFromRoomLocked(rooms.Action{
-			Kind:     rooms.ActionOpenLibrary,
-			Platform: dest.Platform,
-		})
-		return true
 	case rooms.ConfirmChoose:
 		a.openRoomChoiceLocked(dest)
 		return true
@@ -474,9 +462,6 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 			return true
 		}
 		return false
-	case rooms.ConfirmOpenLibraryBrowse:
-		a.openLibraryFromRoomLocked(rooms.Action{Kind: rooms.ActionOpenLibrary})
-		return true
 	case rooms.ConfirmLauncherAction:
 		a.runLauncherActionForDestinationLocked(dest.LauncherAction, dest.System)
 		return true
@@ -569,7 +554,7 @@ func (a *App) openRoomChoiceLocked(dest rooms.Destination) {
 func (a *App) openRoomDetailsLocked() {
 	dest := a.roomDestinationLocked()
 	switch dest.Confirm() {
-	case rooms.ConfirmWait, rooms.ConfirmOpenLibrary:
+	case rooms.ConfirmWait:
 		a.status = dest.Status
 		return
 	case rooms.ConfirmChoose:
@@ -580,9 +565,6 @@ func (a *App) openRoomDetailsLocked() {
 			a.status = dest.Status
 			return
 		}
-	case rooms.ConfirmOpenLibraryBrowse:
-		a.status = dest.Status
-		return
 	case rooms.ConfirmLauncherAction:
 		// Details matches room and library entries: show the status, do not run it.
 		a.status = dest.Status

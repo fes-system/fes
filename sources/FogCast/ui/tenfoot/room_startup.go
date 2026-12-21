@@ -64,7 +64,7 @@ func (a *App) tickRoomStartupLocked(now time.Time) bool {
 	if s.due.IsZero() {
 		return true
 	}
-	if now.Before(s.due) || a.roomPickerOpen || a.settingsOpen {
+	if now.Before(s.due) || a.settingsOpen {
 		return false
 	}
 
