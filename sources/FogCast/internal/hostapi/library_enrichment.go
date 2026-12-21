@@ -59,17 +59,14 @@ type coreIdentityService interface {
 type stampedCore struct {
 	coreID    string
 	packageID string
-	mediaID   string
-	mediaRole string
-	mediaName string
-	moreMedia []catalog.SetMedia
+	media     []catalog.SlotMedia
 }
 
 func stampOf(e catalog.CoreEntry) stampedCore {
 	return stampedCore{
-		coreID: strings.TrimSpace(e.CoreID), packageID: strings.TrimSpace(e.PackageID),
-		mediaID: strings.TrimSpace(e.MediaID), mediaRole: strings.TrimSpace(e.MediaRole),
-		mediaName: e.MediaName, moreMedia: e.MoreMedia,
+		coreID:    strings.TrimSpace(e.CoreID),
+		packageID: strings.TrimSpace(e.PackageID),
+		media:     e.Media,
 	}
 }
 
@@ -222,11 +219,8 @@ func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
 	if id.packageID != "" {
 		game.PackageID = id.packageID
 	}
-	if id.mediaID != "" {
-		game.MediaID = id.mediaID
-		game.MediaRole = id.mediaRole
-		game.MediaName = id.mediaName
-		game.MoreMedia = id.moreMedia
+	if len(id.media) > 0 {
+		game.Media = id.media
 	}
 }
 

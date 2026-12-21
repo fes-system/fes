@@ -104,8 +104,16 @@ module page_map_tb;
             else $fatal(1, "an old context refilled new TLB contents");
         @(negedge clk);
         fill(0,0,32'h3fb43027);
-        assert (data_hit == 1 && data_physical[0] == 32'h01000010)
+        assert (data_hit == 1 && data_physical[0] == 32'h02000010)
             else $fatal(1, "physical hole aliased low DDR");
+        // Pages in 16-32 MiB must translate as RAM, not open-bus holes.
+        flush = 1;
+        @(negedge clk);
+        flush = 0;
+        @(negedge clk);
+        fill(0,0,32'h01a54027);
+        assert (data_hit == 1 && data_physical[0] == 32'h01a54010)
+            else $fatal(1, "16-32 MiB physical page was treated as a hole");
         // Pages 10038, 10048 and 10058 share a set of two.
         flush = 1;
         @(negedge clk);

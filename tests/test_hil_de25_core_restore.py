@@ -138,6 +138,43 @@ class De25CoreRestoreTests(unittest.TestCase):
             policy_smoke.unlink()
             self.assertEqual(selected_smoke().resolve(), old_smoke.resolve())
 
+    def test_menu_smoke_uses_exact_head_source_outside_nightly_runs(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index('    MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"')
+        end = source.index("\n    C_KIT=", start)
+        selection = source[start:end]
+
+        with tempfile.TemporaryDirectory(prefix="fes-de25-menu-smoke-selection-") as temporary:
+            root = Path(temporary)
+            policy_dir = root / "policy"
+            policy_dir.mkdir()
+            policy_smoke = policy_dir / "hil-de25-menu.py"
+            policy_smoke.write_text("# policy smoke adapter\n")
+            fes_source = root / "exact-head"
+            head_smoke = fes_source / "scripts/powerboat/hil-de25-menu.py"
+            head_smoke.parent.mkdir(parents=True)
+            head_smoke.write_text("# exact-head smoke adapter\n")
+            script = (
+                'set -euo pipefail\nPOLICY_DIR="$1"\nFES_SOURCE="$2"\n'
+                + selection
+                + '\nprintf "%s\\n" "$MENU_SMOKE"\n'
+            )
+
+            def selected_smoke(*, nightly: bool = False) -> Path:
+                env = os.environ.copy()
+                if nightly:
+                    env["FES_NIGHTLY_CORE"] = "fes.menu"
+                else:
+                    env.pop("FES_NIGHTLY_CORE", None)
+                result = subprocess.run(
+                    ["bash", "-c", script, "select-menu-smoke", str(policy_dir), str(fes_source)],
+                    check=True, capture_output=True, text=True, env=env,
+                )
+                return Path(result.stdout.strip())
+
+            self.assertEqual(selected_smoke().resolve(), head_smoke.resolve())
+            self.assertEqual(selected_smoke(nightly=True).resolve(), policy_smoke.resolve())
+
     def test_result_binding_gives_pass_smokes_a_verdict(self) -> None:
         source = DRIVER.read_text()
         start = source.index("import json\nimport os\nfrom pathlib import Path\nimport re\n")
@@ -633,6 +670,19 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertLess(run.index("refresh_live_boundary()"), run.index("session/stop"))
         self.assertEqual(run.count("refresh_boundary=False"), 2)
         self.assertNotIn("wait_for_structured_menu()", run)
+
+    def test_menu_smoke_receives_the_pool_capture_mode(self) -> None:
+        source = DRIVER.read_text()
+        menu = source[source.index('elif [ "$CORE_ID" = fes.menu ]'):]
+        self.assertIn('EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"', menu)
+        self.assertIn('C_VIDEO_MODE="$EFFECTIVE_VIDEO_MODE"', menu)
+
+    def test_pr_menu_smoke_runs_the_exact_head_script(self) -> None:
+        source = DRIVER.read_text()
+        menu = source[source.index('elif [ "$CORE_ID" = fes.menu ]'):]
+        self.assertIn('MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"', menu)
+        self.assertIn('if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi', menu)
+        self.assertNotIn('MENU_SMOKE="$Q/hil-de25-menu.py"', menu)
 
     def test_restore_menu_check_does_not_open_hdmi(self) -> None:
         source = DRIVER.read_text()

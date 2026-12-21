@@ -48,7 +48,8 @@ public:
 			break;
 		case FesMisterShellStatusOffset:
 			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0) |
-				(Burst() ? FesMisterShellStatusFileReady : 0) | (file_busy ? FesMisterShellStatusFileBusy : 0);
+				(Burst() ? FesMisterShellStatusFileReady : 0) | (file_busy ? FesMisterShellStatusFileBusy : 0) |
+				(two_chips ? FesMisterShellStatusSdramTwoChips : 0);
 			break;
 		case FesMisterShellFaultOffset: *value = fault; break;
 		case FesMisterShellUartOffset:
@@ -128,6 +129,7 @@ public:
 			else dout = 0;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x02 && count == 1) joystick = word;
+			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
 			if (command == 0x02 && count == 2) joystick_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
@@ -153,6 +155,9 @@ public:
 	std::vector<std::uint16_t> bank;
 	int commits = 0;
 	bool file_busy = false;
+	// 1.7: STATUS SDRAM_TWO_CHIPS, and the last UIO_SET_MEMSZ word.
+	bool two_chips = false, memsz_in_reset = false;
+	std::uint16_t memsz = 0;
 };
 
 CoreDescriptor Descriptor()
@@ -659,6 +664,77 @@ void PutLe32(std::vector<std::uint8_t>* bytes, std::size_t at, std::uint32_t val
 	for (int i = 0; i < 4; ++i) (*bytes)[at + i] = std::uint8_t(value >> (8 * i));
 }
 
+// A FESBOOT1 stream: one boot ROM of 0x5000 bytes for index 0, then a GBA file.
+std::vector<std::uint8_t> BootStream(const std::vector<std::uint8_t>& bios, const std::vector<std::uint8_t>& rom)
+{
+	std::vector<std::uint8_t> stream{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1'};
+	stream.resize(20, 0);
+	PutLe32(&stream, 8, 1);
+	PutLe32(&stream, 12, 0);
+	PutLe32(&stream, 16, std::uint32_t(bios.size()));
+	stream.insert(stream.end(), bios.begin(), bios.end());
+	stream.insert(stream.end(), rom.begin(), rom.end());
+	return stream;
+}
+
+void TestTheBootPlanReadsTheUsersBootRoms()
+{
+	using mister::native::MisterBootLoad;
+	using mister::native::MisterBootPlan;
+	MisterBootLoad load;
+	// A file alone keeps the core's built-in firmware.
+	assert(MisterBootPlan(std::vector<std::uint8_t>(64, 0x11), &load).ok());
+	assert(load.roms.empty() && load.file_offset == 0);
+	auto stream = BootStream(std::vector<std::uint8_t>(0x5000, 0xb1), std::vector<std::uint8_t>(0x100, 0x22));
+	assert(MisterBootPlan(stream, &load).ok());
+	assert(load.roms.size() == 1 && load.roms[0].index == 0 && load.roms[0].offset == 20 &&
+		load.roms[0].size == 0x5000 && load.file_offset == 20 + 0x5000);
+	// No file after the ROMs, a ROM past the end, no ROMs, or an index above 255.
+	assert(!MisterBootPlan(BootStream(std::vector<std::uint8_t>(16, 1), {}), &load).ok());
+	auto cut = stream;
+	PutLe32(&cut, 16, 0x6000);
+	cut.resize(20 + 0x5000);
+	assert(!MisterBootPlan(cut, &load).ok());
+	auto none = stream;
+	PutLe32(&none, 8, 0);
+	assert(!MisterBootPlan(none, &load).ok());
+	auto wide = stream;
+	PutLe32(&wide, 12, 0x100);
+	assert(!MisterBootPlan(wide, &load).ok());
+}
+
+void TestABootRomGoesBeforeTheFile()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.osd_mask = 1u << 1;
+	fake.config = "GBA;SS3E000000:80000;FS,GBA,Load,300C0000;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	std::vector<std::uint8_t> bios(0x4000), rom(0x2000);
+	for (std::size_t i = 0; i < bios.size(); ++i) bios[i] = std::uint8_t(i * 7);
+	for (std::size_t i = 0; i < rom.size(); ++i) rom[i] = std::uint8_t(i * 13 + 5);
+	fake.files.clear();
+	assert(driver.LoadMedia(BootStream(bios, rom), 100).ok());
+	// Index 0 and the BIOS in one download, then the file's own index and bytes.
+	std::vector<std::vector<std::uint8_t>> downloads;
+	std::vector<std::uint16_t> indexes;
+	for (const auto& words : fake.files) {
+		if (words.size() == 2 && words[0] == 0x55) indexes.push_back(words[1]);
+		if (words.size() == 2 && words[0] == 0x53 && words[1] == 0xff) downloads.emplace_back();
+		if (words.size() > 1 && words[0] == 0x54)
+			for (std::size_t i = 1; i < words.size(); ++i) {
+				downloads.back().push_back(std::uint8_t(words[i]));
+				downloads.back().push_back(std::uint8_t(words[i] >> 8));
+			}
+	}
+	assert(indexes.size() == 2 && indexes[0] == 0 && indexes[1] == 1);
+	assert(downloads.size() == 2 && downloads[0] == bios && downloads[1] == rom);
+}
+
 // An FESNEO1 container: header, the three system ROMs filled 0xa0, 0xb0 and
 // 0xc0, then a .neo whose sections count up from 0x10, 0x20 and so on.
 std::vector<std::uint8_t> NeoGeoContainer(std::uint32_t flags, std::uint32_t ngh, std::uint32_t psize,
@@ -693,7 +769,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	// King of Fighters 94's NGH sets the ROM and P ROM waits.
 	const auto container = NeoGeoContainer(kMisterNeoGeoMvs, 0x055, 0x300, 0x80, 0x80, 0x100, 0x80, 0x200);
 	MisterNeoGeoLoad load;
-	assert(MisterNeoGeoPlan(container, &load).ok());
+	assert(MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
 	assert(load.mvs);
 	// An ADPCM-B ROM is present, so the ADPCM-A ROM is not played as PCM.
 	assert(load.config == (1u << 28 | 1u << 29));
@@ -707,7 +783,7 @@ void TestTheNeoGeoPlanIsMainsOrderWithItsQuirks()
 	// Blue's Journey's V ROMs are not mirrored: each fills 16 MiB with 0x08,
 	// and with no ADPCM-B ROM the core plays the ADPCM-A ROM as PCM.
 	const auto blue = NeoGeoContainer(0, 0x022, 0x100, 0, 0, 0x100, 0, 0x80);
-	assert(MisterNeoGeoPlan(blue, &load).ok());
+	assert(MisterNeoGeoPlan(blue, kMisterNeoGeoSdramChipBytes, &load).ok());
 	assert(!load.mvs && load.config == 1u << 23);
 	assert(load.sections[1].index == 16 && load.sections[1].padded == 16u << 20 && load.sections[1].fill == 0x08);
 }
@@ -717,16 +793,50 @@ void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
 	MisterNeoGeoLoad load;
 	auto container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	container[0] = 'X';
-	assert(!MisterNeoGeoPlan(container, &load).ok());
+	assert(!MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
 	container = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	container.pop_back();
-	assert(!MisterNeoGeoPlan(container, &load).ok());
-	// Sprites past the one 64 MiB SDRAM chip: P ends at 3 MiB, so 61 MiB fit.
+	assert(!MisterNeoGeoPlan(container, kMisterNeoGeoSdramChipBytes, &load).ok());
+	// Sprites past one 64 MiB SDRAM chip: P ends at 3 MiB, so 61 MiB fit.
 	std::vector<std::uint8_t> big = NeoGeoContainer(0, 0, 0x100, 0, 0, 0, 0, 0x80);
 	const std::size_t neo_at = 32 + kMisterNeoGeoSystemBytes + kMisterNeoGeoLoBytes + kMisterNeoGeoSfixBytes;
 	PutLe32(&big, neo_at + 24, (61u << 20) + 2);
-	const mister::Error refused = MisterNeoGeoPlan(big, &load);
+	const mister::Error refused = MisterNeoGeoPlan(big, kMisterNeoGeoSdramChipBytes, &load);
 	assert(!refused.ok() && refused.message.find("64 MiB") != std::string::npos);
+	// Two chips (1.7) give it 128 MiB: the size check passes, and the
+	// container's missing sprite bytes are what refuse it.
+	const mister::Error two = MisterNeoGeoPlan(big, 2 * kMisterNeoGeoSdramChipBytes, &load);
+	assert(!two.ok() && two.message.find("shorter") != std::string::npos);
+	PutLe32(&big, neo_at + 24, (125u << 20) + 2);
+	const mister::Error over = MisterNeoGeoPlan(big, 2 * kMisterNeoGeoSdramChipBytes, &load);
+	assert(!over.ok() && over.message.find("128 MiB") != std::string::npos);
+}
+
+// A bound container is read whole from the staged file, past the stream
+// snapshot's 32 MiB, and must still be the library media it names.
+void TestABoundNeoGeoContainerIsReadWholeAndChecked()
+{
+	char name[] = "/tmp/neogeo-bound-XXXXXX";
+	const int fd = mkstemp(name);
+	assert(fd >= 0);
+	std::vector<std::uint8_t> bytes((33u << 20) + 7);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 31 + (i >> 13));
+	assert(write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+	close(fd);
+	Sha256 hash;
+	hash.Update(bytes.data(), bytes.size());
+	const std::string digest = Sha256Hex(hash.Final());
+	FixedClock clock;
+	std::vector<std::uint8_t> container;
+	assert(MisterNeoGeoReadBound(name, bytes.size(), digest, clock, 2, &container).ok());
+	assert(container == bytes);
+	std::string other = digest;
+	other[0] = other[0] == '0' ? '1' : '0';
+	assert(MisterNeoGeoReadBound(name, bytes.size(), other, clock, 2, &container).phase == "media_data");
+	assert(!MisterNeoGeoReadBound(name, bytes.size() - 1, digest, clock, 2, &container).ok());
+	assert(!MisterNeoGeoReadBound(name, bytes.size(), digest, clock, 1, &container).ok());
+	assert(!MisterNeoGeoReadBound(name, kMisterNeoGeoMaximumBytes + 1, digest, clock, 2, &container).ok());
+	unlink(name);
 }
 
 void TestTheNeoGeoReordersAreMains()
@@ -787,6 +897,42 @@ void TestTheNeoGeoCoreLoadsInResetAndRuns()
 	assert((downloads[9].second == std::vector<std::uint16_t>{0x8000, 0, (1u << 12 | 1u << 13 | 1u << 7), 0, 0}));
 	// The core runs as an MVS once its load is whole.
 	assert(fake.status_word == 0x2);
+	// A one-chip image sends no memory size.
+	assert(fake.memsz == 0);
+}
+
+// fes.mister-shell 1.7: an image built with both SDRAM chips says so in
+// STATUS; the core is told it has a 128 MB module while held in reset.
+void TestATwoChipImageGivesTheNeoGeoCore128MB()
+{
+	for (const bool two : {false, true}) {
+		FakeShell fake;
+		fake.wide = true;
+		fake.two_chips = two;
+		fake.config = "NEOGEO;;F1,NEO;";
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		unsigned chips = 0;
+		assert(shell.SdramChips(&chips).ok() && chips == (two ? 2u : 1u));
+		const auto container = NeoGeoContainer(0, 0x055, 0x100, 0x80, 0x80, 0x80, 0, 0x80);
+		assert(driver.LoadMedia(container, 100).ok());
+		assert(fake.memsz == (two ? 0x8003 : 0));
+		assert(!two || fake.memsz_in_reset);
+	}
+	// An image older than 1.7 has no such bit: one chip.
+	FakeShell old;
+	old.version = 0x00010006;
+	old.two_chips = true;
+	FixedClock clock;
+	De25MisterShellSpi shell(old, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	unsigned chips = 0;
+	assert(shell.SdramChips(&chips).ok() && chips == 1);
 }
 
 // A one-track FESPSX1 disc: the BIOS, then ten data sectors.
@@ -880,10 +1026,14 @@ int main()
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
 	TestTheSnesBlockNamesTheMapAndChip();
 	TestTheSnesCoreLoadsMainsImage();
+	TestTheBootPlanReadsTheUsersBootRoms();
+	TestABootRomGoesBeforeTheFile();
 	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();
+	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
+	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");

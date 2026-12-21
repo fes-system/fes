@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -140,7 +141,7 @@ func TestBrowseActionsRejectChangedSubjectOrContext(t *testing.T) {
 			case "new-package":
 				app.games[app.grid.Focus].PackageID = strings.Repeat("a", 64)
 			case "new-media":
-				app.games[app.grid.Focus].MediaID = strings.Repeat("b", 64)
+				app.games[app.grid.Focus].Media = []hostclient.SlotMedia{{Unit: 0, Role: "blob", MediaID: strings.Repeat("b", 64)}}
 			case "new-readiness":
 				app.games[app.grid.Focus].Launchable = false
 			case "new-target":

@@ -72,6 +72,7 @@ type sessionResult struct {
 	Execution          string                         `json:"execution,omitempty"`
 	Media              string                         `json:"media,omitempty"`
 	MediaName          string                         `json:"media_name,omitempty"`
+	MediaNames         map[uint8]string               `json:"media_names,omitempty"`
 	MediaEjected       bool                           `json:"media_ejected,omitempty"`
 	Progress           *sessionProgress               `json:"progress,omitempty"`
 	Input              *host.RemoteInputStatus        `json:"input,omitempty"`
@@ -357,7 +358,14 @@ func (s *sessionCoordinator) publicSession(st protocol.Status, progress *session
 	s.mu.Lock()
 	result.ID = s.id
 	result.FlightID = s.flightID
-	name, binding, mediaFlightID, mediaEjected := s.liveMediaNames[0], s.liveMediaBinding, s.liveMediaFlightID, s.liveMediaEjected
+	var liveNames map[uint8]string
+	if len(s.liveMediaNames) > 0 {
+		liveNames = make(map[uint8]string, len(s.liveMediaNames))
+		for u, n := range s.liveMediaNames {
+			liveNames[u] = n
+		}
+	}
+	binding, mediaFlightID, mediaEjected := s.liveMediaBinding, s.liveMediaFlightID, s.liveMediaEjected
 	s.mu.Unlock()
 	if s.target != "" {
 		result.Target = s.target
@@ -372,12 +380,27 @@ func (s *sessionCoordinator) publicSession(st protocol.Status, progress *session
 		st.State == protocol.StateActive && st.CorePackage != nil &&
 		st.CorePackage.PackageID == binding.PackageID && st.CorePackage.Generation == binding.Generation
 	if mediaBindingMatches {
-		unit, observed := protocol.MediaUnit(st.CorePackage, 0)
-		if !observed {
-			result.MediaName = name
+		var names map[uint8]string
+		for u, n := range liveNames {
+			if n == "" {
+				continue
+			}
+			unit, observed := protocol.MediaUnit(st.CorePackage, u)
+			if (!observed && u == 0) || (observed && unit.State == protocol.MediaUnitReady) {
+				if names == nil {
+					names = make(map[uint8]string)
+				}
+				names[u] = n
+			}
+		}
+		if len(names) > 0 {
+			result.MediaNames = names
+		}
+		if _, observed := protocol.MediaUnit(st.CorePackage, 0); !observed {
+			result.MediaName = names[0]
 			result.MediaEjected = mediaEjected
-		} else if unit.State == protocol.MediaUnitReady {
-			result.MediaName = name
+		} else {
+			result.MediaName = names[0]
 		}
 	} else if st.State != "" {
 		// A confirmed filename belongs only to the observed session flight and

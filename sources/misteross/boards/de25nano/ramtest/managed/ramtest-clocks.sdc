@@ -263,10 +263,12 @@ set_false_path -from $i2s_lock -to $i2s_data
 set machine_clock_source [get_pins {fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[0]}]
 if {[get_collection_size $machine_clock_source] != 1} {error "DE25 RAM Tester machine clock source changed"}
 create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {DRAM_CLK}]
-# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of the
-# -5, -6 and -75 grades: command, address and data-in setup 2.0 ns and hold
-# 1.0 ns. No board trace delay is documented, so the pin budget assumes zero
-# external flight time for the clock and for every signal. The read path's
+# ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, for the fitted -6 grade
+# (IS42VM16320G-6BLI, docs/de25-sdram.md; owner's decision 2026-12-20, which
+# replaced the worst of the -5, -6 and -75 grades): command, address and
+# data-in setup 1.5 ns and hold 1.0 ns. No board trace delay is documented, so
+# the pin budget assumes zero external flight time for the clock and for every
+# signal. The read path's
 # input delays and capture window depend on the model's CAS latency and capture
 # clock: ramtest_managed/build.py writes them beside this file.
 set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
@@ -275,6 +277,6 @@ set sdram_data [get_ports {DRAM_DQ[*]}]
 if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
     error "DE25 RAM Tester SDRAM pins changed"
 }
-set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
+set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs
 set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
 source [file join [file dirname [info script]] ramtest-sdram.sdc]

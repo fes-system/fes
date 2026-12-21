@@ -54,7 +54,7 @@ def core_sources(core):
     return shell.core_sources(core)
 
 
-def run(core, bench="shell_tb.cpp"):
+def run(core, bench="shell_tb.cpp", sdram_chips=1):
     parent = ROOT / "build/sim/de25-mister-shell"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=core.name.lower() + "-", dir=parent))
@@ -77,8 +77,9 @@ def run(core, bench="shell_tb.cpp"):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
                     *["-Wno-" + name for name in (*WAIVERS, *extra)],
-                    "--top-module", "fes_de25_mister_shell", "--Mdir", str(output),
+                    "--top-module", "fes_de25_mister_shell", f"-GSDRAM_CHIPS={sdram_chips}", "--Mdir", str(output),
                     *["-I" + str(path) for path in includes], "-CFLAGS", "-O2",
+                    "-CFLAGS", f"-DFES_SDRAM_CHIPS={sdram_chips}",
                     *map(str, sources), str(HERE / "sim" / bench)], cwd=ROOT, check=True)
     subprocess.run([str(output / "Vfes_de25_mister_shell")], cwd=output, check=True)
 
@@ -132,7 +133,7 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--core", type=Path, help="checkout of Template_MiSTer (or a fork of it)")
     choice.add_argument("--sdram", action="store_true",
-                        help="the SDRAM bench, with the shell's own fixture core")
+                        help="the SDRAM bench, with the shell's own fixture core, one chip then two")
     choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
     choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
     args = parser.parse_args()
@@ -141,7 +142,8 @@ def main():
     elif args.file:
         run_file()
     elif args.sdram:
-        run(HERE / "sim/sdram_probe", "sdram_tb.cpp")
+        for chips in (1, 2):
+            run(HERE / "sim/sdram_probe", "sdram_tb.cpp", sdram_chips=chips)
     else:
         run(args.core.resolve())
 

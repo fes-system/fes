@@ -133,7 +133,7 @@ module at_irq_probe (
     // Write-through caches mark no line modified and hold no victims, so peek_hit stays 0.
     begin : write_back_peek
         localparam int SET_BITS = 13;           // the data cache's sets: 2^14 lines over two ways
-        localparam int RAM_LINE_BITS = 20;      // matches pcp5_at_memory.RAM_LINE_BITS
+        localparam int RAM_LINE_BITS = 21;      // matches pcp5_at_memory.RAM_LINE_BITS
         localparam int TAG = RAM_LINE_BITS - SET_BITS;
         initial assert (RAM_LINE_BITS == cpu.memory.ram.LINE_BITS);
         wire [SET_BITS-1:0] peek_set = peek_line[SET_BITS-1:0];

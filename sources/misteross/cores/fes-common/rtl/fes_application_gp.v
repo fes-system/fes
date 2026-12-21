@@ -308,8 +308,11 @@ module fes_application_gp #(
                 `FES_APPLICATION_OPCODE_MENU_CONFIGURE,
                 `FES_APPLICATION_OPCODE_MENU_CONTROL,
                 `FES_APPLICATION_OPCODE_MENU_SUBMIT,
-                `FES_APPLICATION_OPCODE_MENU_BLIT: begin
-                    if (!MENU_CHANNEL || (command_opcode == `FES_APPLICATION_OPCODE_MENU_BLIT && !(ENABLE_MENU && ENABLE_MENU_BLITTER)))
+                `FES_APPLICATION_OPCODE_MENU_BLIT,
+                `FES_APPLICATION_OPCODE_MENU_AUDIO: begin
+                    if (!MENU_CHANNEL ||
+                        (command_opcode == `FES_APPLICATION_OPCODE_MENU_BLIT && !(ENABLE_MENU && ENABLE_MENU_BLITTER)) ||
+                        (command_opcode == `FES_APPLICATION_OPCODE_MENU_AUDIO && !(ENABLE_MENU && ENABLE_AUDIO)))
                         reject_command(16'(`FES_APPLICATION_ERROR_INVALID_OPCODE));
                     else begin
                         // Keep the old ACK until the menu finishes this request.

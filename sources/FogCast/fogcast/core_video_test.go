@@ -171,7 +171,7 @@ func bindVideoMedia(t *testing.T, s *Service, entry catalog.CoreEntry) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(context.Background(), entry.GameID, entry.PackageID, "", "blob", m.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(context.Background(), entry.GameID, entry.PackageID, 0, "", "blob", m.MediaID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,7 +205,7 @@ func testLibraryVideoPreferenceLaunchesExactPartsWithCPUAndMedia(t *testing.T, l
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", m.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", m.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	profile := "scanlines"

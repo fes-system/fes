@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -404,5 +405,63 @@ func TestNativeRecordingPassesModelSourceClockToEncoder(t *testing.T) {
 				t.Fatalf("got %+v, want complete", r.result)
 			}
 		})
+	}
+}
+
+func TestNativeRecordingEncoderStderrLogged(t *testing.T) {
+	encoder, err := filepath.Abs("../../../../scripts/pc386_native_capture.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(encoder); err != nil {
+		t.Skip("FES encoder not present")
+	}
+	for _, tool := range []string{"ffmpeg", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	var logBuf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	defer slog.SetDefault(orig)
+
+	dir := t.TempDir()
+	work, err := os.MkdirTemp(dir, ".work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.Create(filepath.Join(work, "raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := net.ParseIP("127.0.0.1")
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: peer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ticket := strings.Repeat("b", 64), strings.Repeat("c", 64)
+	r := &hostRecording{result: recordingResult{State: "recording", ID: id}, request: protocol.NativeCaptureRequest{CaptureID: id}}
+	r.control = func(_ context.Context, req protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
+		return protocol.NativeCaptureResult{CaptureID: req.CaptureID, CaptureState: "complete"}, nil
+	}
+	m := &recordingManager{dir: dir, encoder: encoder, current: r}
+	completed := make(chan struct{})
+	go func() { m.finish(r, work, l, peer, ticket, raw); close(completed) }()
+	conn, err := net.Dial("tcp4", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(append([]byte(ticket+"\n"), recordingFixture(false)...)); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	<-completed
+	if r.result.State != "failed" || r.result.Error != "recording integrity check or encoding failed" {
+		t.Fatalf("got %+v, want encoder failure", r.result)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "native recording encoder failed") || !strings.Contains(logged, "missing capture completion record") {
+		t.Fatalf("expected encoder stderr in slog output, got: %s", logged)
 	}
 }

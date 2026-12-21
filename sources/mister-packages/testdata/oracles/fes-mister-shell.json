@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "26416f9617fdf76c9bf278aa3c76e74262fea718",
-    "note": "Reviewed fes.mister-shell 1.6 ABI contract (file data burst: FILE_DATA/FILE_COMMIT banks strobed into hps_io by the shell) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "7c117ee48662ac8ed1967e7122da5ec8e6f79fcbc1527e049fee77f946dff23a"
+    "runtime_base_commit": "65875361112a5b9ed6d3460d28a9a427121467f4",
+    "note": "Reviewed fes.mister-shell 1.7 ABI contract (both board SDRAM chips for a port whose reviewed SDRAM table asks for them; STATUS SDRAM_TWO_CHIPS) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "993a19491eb7f2115a712b516726e3bebd733791890777173c9719ac1e85731b"
   },
   "abi_major": 1,
-  "abi_minor": 6,
+  "abi_minor": 7,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65542,
+    "FesMisterShellVersion": 65543,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -27,7 +27,8 @@
     "FesMisterShellUartOffset": 40,
     "FesMisterShellFileDataOffset": 44,
     "FesMisterShellFileCommitOffset": 48,
-    "FesMisterShellCoreMagic": 1554391972
+    "FesMisterShellCoreMagic": 1554391972,
+    "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "mister.psx de25-j8g (TRWU8J8G) kit PASS (boot, picture, HDMI audio); 1.6 file burst: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

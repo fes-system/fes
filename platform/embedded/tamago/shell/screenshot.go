@@ -15,6 +15,7 @@ import (
 // active Tenfoot/display presenter without allocating or locking on normal frames.
 type FrameCapture struct {
 	want atomic.Bool
+	seq  atomic.Uint32
 
 	mu       sync.Mutex
 	paused   bool
@@ -25,6 +26,7 @@ type FrameCapture struct {
 type captureResult struct {
 	img    *image.RGBA
 	source string
+	seq    uint32
 }
 
 // NewFrameCapture constructs an idle FrameCapture coordinator.
@@ -48,7 +50,11 @@ func (c *FrameCapture) SetLoopPaused(paused bool, directFn func() (*image.RGBA, 
 // Publish supplies a completed frame from the UI render loop. It is a single
 // atomic load when no screenshot request is pending.
 func (c *FrameCapture) Publish(src *image.RGBA, source string) {
-	if c == nil || src == nil || !c.want.Load() {
+	if c == nil || src == nil {
+		return
+	}
+	seq := c.seq.Add(1)
+	if !c.want.Load() {
 		return
 	}
 	c.mu.Lock()
@@ -63,7 +69,7 @@ func (c *FrameCapture) Publish(src *image.RGBA, source string) {
 	c.mu.Unlock()
 
 	clone := cloneRGBA(src)
-	res := captureResult{img: clone, source: source}
+	res := captureResult{img: clone, source: source, seq: seq}
 	for _, ch := range waiters {
 		ch <- res
 		close(ch)
@@ -73,8 +79,15 @@ func (c *FrameCapture) Publish(src *image.RGBA, source string) {
 // Capture returns a cloned RGBA snapshot from the active framebuffer, either
 // immediately when the UI loop is paused or by waiting for the next Publish.
 func (c *FrameCapture) Capture(ctx context.Context) (*image.RGBA, string, error) {
+	img, source, _, err := c.CaptureWithSequence(ctx)
+	return img, source, err
+}
+
+// CaptureWithSequence returns a cloned RGBA snapshot together with the
+// monotonically increasing Publish sequence number.
+func (c *FrameCapture) CaptureWithSequence(ctx context.Context) (*image.RGBA, string, uint32, error) {
 	if c == nil {
-		return nil, "", errors.New("screenshot capture unavailable")
+		return nil, "", 0, errors.New("screenshot capture unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -83,12 +96,13 @@ func (c *FrameCapture) Capture(ctx context.Context) (*image.RGBA, string, error)
 	c.mu.Lock()
 	if c.paused && c.directFn != nil {
 		fn := c.directFn
+		seq := c.seq.Load()
 		c.mu.Unlock()
 		src, source := fn()
 		if src == nil {
-			return nil, "", errors.New("framebuffer unavailable")
+			return nil, "", 0, errors.New("framebuffer unavailable")
 		}
-		return cloneRGBA(src), source, nil
+		return cloneRGBA(src), source, seq, nil
 	}
 	ch := make(chan captureResult, 1)
 	c.waiters = append(c.waiters, ch)
@@ -100,9 +114,9 @@ func (c *FrameCapture) Capture(ctx context.Context) (*image.RGBA, string, error)
 	select {
 	case res := <-ch:
 		if res.img == nil {
-			return nil, "", errors.New("empty framebuffer captured")
+			return nil, "", 0, errors.New("empty framebuffer captured")
 		}
-		return res.img, res.source, nil
+		return res.img, res.source, res.seq, nil
 	case <-waitCtx.Done():
 		c.mu.Lock()
 		for i, w := range c.waiters {
@@ -115,7 +129,7 @@ func (c *FrameCapture) Capture(ctx context.Context) (*image.RGBA, string, error)
 			c.want.Store(false)
 		}
 		c.mu.Unlock()
-		return nil, "", waitCtx.Err()
+		return nil, "", 0, waitCtx.Err()
 	}
 }
 

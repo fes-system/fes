@@ -887,7 +887,8 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
 	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
-	const FrameCaptureReply* frame_capture, std::string* response)
+	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
+	std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -931,6 +932,23 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 	AppendCpuHdmi(&output, cpu_hdmi);
 	AppendHdmiPrShell(&output, hdmi_pr_shell);
 	AppendFrameCapture(&output, frame_capture);
+	if (audio_capture) {
+		output.Append(",\"audio_capture\":{\"source\":");
+		AppendQuoted(&output, audio_capture->source);
+		output.Append(",\"sample_rate\":");
+		output.Append(std::to_string(audio_capture->sample_rate));
+		output.Append(",\"channels\":");
+		output.Append(std::to_string(audio_capture->channels));
+		output.Append(",\"sample_format\":\"s16le\",\"frames\":");
+		output.Append(std::to_string(audio_capture->frames));
+		output.Append(",\"byte_count\":");
+		output.Append(std::to_string(audio_capture->byte_count));
+		output.Append(",\"sequence\":");
+		output.Append(std::to_string(audio_capture->sequence));
+		output.Append(",\"monotonic_ns\":");
+		output.Append(std::to_string(audio_capture->monotonic_ns));
+		output.Append("}");
+	}
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -958,11 +976,11 @@ std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
-	const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
-	const FrameCaptureReply* frame_capture)
+	const NativeCaptureStatus* capture, 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
+	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -972,7 +990,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

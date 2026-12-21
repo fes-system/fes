@@ -17,13 +17,14 @@ enum class Operation {
 	native_capture,
 	cpu_hdmi,
 	hdmi_pr_shell,
- configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,session_display,
+ configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,
 	status,
 	inspect_core,
 	load_core,
 	load_dreamcast_core,
 	dreamcast_framebuffer,
 	capture_frame,
+	capture_audio,
 	load_composed_core,
 	load_parts_core,
 	load_parts_library_core,
@@ -67,6 +68,7 @@ struct Request {
 	CpuHdmiRequest cpu_hdmi;
 	HdmiPrShellRequest hdmi_pr_shell;
 	FrameCaptureSource capture_source = FrameCaptureSource::auto_select;
+	std::uint32_t audio_after_seq = 0;
 	std::string rbf;
 	std::string package_path;
 	std::string package_id;
@@ -96,6 +98,7 @@ struct Request {
  std::uint8_t menu_slot=0;
  // What a menu commit drew.
  MenuDraw menu_draw;
+ std::vector<std::int16_t> menu_audio_pcm;
  bool visible=false,launcher_focus=false;
 	std::uint8_t media_unit = 0;
 	MediaDataBinding media_binding;
@@ -142,6 +145,15 @@ struct FrameCaptureReply {
 	std::uint32_t byte_count = 0;
 	std::uint32_t sequence = 0;
 };
+struct AudioCaptureReply {
+	std::string source;
+	std::uint32_t sample_rate = 48000;
+	std::uint16_t channels = 2;
+	std::uint32_t frames = 0;
+	std::uint32_t byte_count = 0;
+	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
+};
 Error ParseRequest(const std::string& line, Request* request);
 // `ok` is the current request result.  Status::error is lifecycle evidence and
 // is intentionally encoded even when a later status request itself succeeds.
@@ -150,7 +162,8 @@ std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const CoreData* core_data = nullptr,const MenuFrameReply* menu_frame = nullptr,
 	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr,
 	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
-	const FrameCaptureReply* frame_capture = nullptr);
+	const FrameCaptureReply* frame_capture = nullptr,
+	const AudioCaptureReply* audio_capture = nullptr);
 
 } // namespace daemon
 } // namespace mister

@@ -201,7 +201,8 @@ func (s *Service) shelfKit(ctx context.Context) (shelfKit, error) {
 }
 
 func (f shelfFamily) identity(entry catalog.CoreEntry) protocol.MediaRecordIdentity {
-	return protocol.MediaRecordIdentity{CoreID: entry.CoreID, GameID: entry.GameID, BaseMediaID: entry.MediaID, Unit: f.unit}
+	slot, _ := entry.Slot(f.unit)
+	return protocol.MediaRecordIdentity{CoreID: entry.CoreID, GameID: entry.GameID, BaseMediaID: slot.MediaID, Unit: f.unit}
 }
 
 func shelfKept(record protocol.MediaRecord) (string, string) {
@@ -224,17 +225,18 @@ func shelfKept(record protocol.MediaRecord) (string, string) {
 // disk with that image: listed once it has changes, copied and taken back to
 // the original like one, never renamed or deleted (Deano, 21 November 2026).
 func (s *Service) shelfEntry(drive string, entry catalog.CoreEntry) catalog.CoreEntry {
-	if drive != ShelfDrivePcxt || entry.MediaID != "" {
+	if drive != ShelfDrivePcxt || entry.HasMedia() {
 		return entry
 	}
 	if boot, ok := s.bundledDisk(entry.CoreID); ok && boot.Size == protocol.PcxtFloppyBytes {
-		entry.MediaRole, entry.MediaID = protocol.DiskRole, boot.MediaID
+		entry.Media = []catalog.SlotMedia{{Unit: protocol.PcxtFloppyUnit, Role: protocol.DiskRole, MediaID: boot.MediaID}}
 	}
 	return entry
 }
 
 func (f shelfFamily) holds(entry catalog.CoreEntry) bool {
-	return entry.CoreID == f.coreID && entry.MediaRole == protocol.DiskRole && entry.MediaID != ""
+	slot, ok := entry.Slot(f.unit)
+	return entry.CoreID == f.coreID && ok && slot.Role == protocol.DiskRole && slot.MediaID != ""
 }
 
 // hostPlaysGame reports a game this host has launched or is launching.
@@ -332,8 +334,9 @@ func (s *Service) DiskShelf(parent context.Context, coreID string) (DiskShelf, e
 	}
 	for _, entry := range entries {
 		_, isMade := made[entry.GameID]
+		slot, _ := entry.Slot(family.unit)
 		disk := ShelfDisk{
-			GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: entry.MediaID,
+			GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: slot.MediaID,
 			Made: isMade, Kept: ShelfKeptUnknown,
 			InDrive: s.hostPlaysGame(entry.GameID) || statusHoldsDisk(running, entry.GameID),
 		}
@@ -343,7 +346,7 @@ func (s *Service) DiskShelf(parent context.Context, coreID string) (DiskShelf, e
 		if !isMade && disk.Kept != ShelfKeptChanges && disk.Kept != ShelfKeptDamaged {
 			continue
 		}
-		media, err := s.CoreMedia(ctx, entry.MediaID)
+		media, err := s.CoreMedia(ctx, slot.MediaID)
 		if err != nil {
 			return DiskShelf{}, err
 		}
@@ -418,7 +421,7 @@ func (s *Service) addShelfDiskLocked(ctx context.Context, title, packageID, medi
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, protocol.DiskRole, mediaID, false, nil)
+	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, []catalog.SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: mediaID}}, "", false, nil)
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
@@ -497,8 +500,9 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	if err != nil {
 		return ShelfDisk{}, err
 	}
+	slot, _ := entry.Slot(family.unit)
 	return ShelfDisk{
-		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: entry.MediaID,
+		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: slot.MediaID,
 		Size: media.Size, Made: true, Kept: ShelfKeptNone,
 	}, nil
 }

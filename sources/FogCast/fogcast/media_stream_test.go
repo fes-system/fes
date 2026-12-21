@@ -59,12 +59,14 @@ func TestLibraryMediaStreamUsesDeclaredContractAndObservedEndpoint(t *testing.T)
 			s, client, entry, inspection := newCoreEntryLaunchFixture(t, serviceMediaPackageFixture(t, "0.1.0", true, extra), "stream title")
 			payload := bytes.Repeat([]byte{0, 255}, 16384)
 			media := importServiceCoreMedia(t, s, payload)
-			entry, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "blob", media.MediaID)
+			slot, _ := entry.Slot(0)
+			entry, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, slot.MediaID, "blob", media.MediaID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			large := importServiceCoreMedia(t, s, append(bytes.Clone(payload), 1))
-			if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "blob", large.MediaID); err == nil {
+			slot, _ = entry.Slot(0)
+			if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, slot.MediaID, "blob", large.MediaID); err == nil {
 				t.Fatal("oversize selection accepted")
 			}
 			active := coreEntryActiveStatus(inspection, 9, true)

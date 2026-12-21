@@ -42,6 +42,15 @@ module pixel_pll (
     initial locked = 1'b0;
     initial outclk_0 = 1'b0;
 endmodule
+
+module fes_audio_pll (
+    input wire refclk,
+    output reg clk,
+    output reg locked
+);
+    initial locked = 1'b0;
+    initial clk = 1'b0;
+endmodule
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on DECLFILENAME */
 

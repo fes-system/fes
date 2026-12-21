@@ -168,6 +168,13 @@ int main(int argc, char** argv) {
         }
     } synth;
 
+    // Pre-watermark silence: fewer than 64 DDR words (32 words) must stay muted.
+    host.Step(&synth, 32);
+    for (int i = 0; i < 6000; ++i) {
+        h.tick((i % 64) == 0);
+        assert(h.top.midi_left == 0 && h.top.midi_right == 0);
+    }
+
     // Pre-fill watermark + extra headroom
     host.Step(&synth, 1024);
     for (int i = 0; i < 15000; ++i) h.tick();
@@ -202,6 +209,55 @@ int main(int argc, char** argv) {
     evs.clear();
     assert(host.PollMidiTx(&evs, 8) == 1);
     assert(evs[0].byte == 0xc0);
+
+    // 6. Avalon-MM write backpressure stability: hold mem_waitrequest=1 across
+    //    8 cycles while system_clocks advances, audio_request fires, and tx_data
+    //    changes after tx_pop; mem_write, mem_address, mem_writedata, and
+    //    mem_burstcount must remain bit-for-bit stable until accepted.
+    h.top.tx_valid = 1; h.top.tx_data = 0x92;
+    h.top.mem_waitrequest = 1;
+    bool saw_write = false;
+    uint64_t latched_addr = 0, latched_data = 0;
+    uint8_t latched_burst = 0;
+    for (int i = 0; i < 6000; ++i) {
+        h.tick((i % 8) == 0);
+        if (h.top.tx_pop) { h.top.tx_data = 0x55; h.top.tx_valid = 0; }
+        if (h.top.mem_write) {
+            uint64_t off = (static_cast<uint64_t>(h.top.mem_address) - kWindowWordBase) * 8u;
+            if (off >= FesPc386Mpu401TxRingOffset && off < FesPc386Mpu401RxRingOffset) {
+                saw_write = true;
+                latched_addr = h.top.mem_address;
+                latched_data = h.top.mem_writedata;
+                latched_burst = h.top.mem_burstcount;
+                assert((latched_data & 0xffu) == 0x92u);
+                break;
+            }
+            // Accept unrelated status writes immediately and keep stalling until TXD.
+            h.top.mem_waitrequest = 0;
+            h.tick((i % 8) == 0);
+            h.top.mem_waitrequest = 1;
+        } else if (h.top.mem_read) {
+            h.top.mem_waitrequest = 0;
+            h.tick((i % 8) == 0);
+            h.top.mem_waitrequest = 1;
+        }
+    }
+    assert(saw_write);
+    for (int s = 0; s < 8; ++s) {
+        h.top.tx_data = static_cast<uint8_t>(0xa0 + s);
+        h.tick(true);
+        assert(h.top.mem_write == 1);
+        assert(h.top.mem_address == latched_addr);
+        assert(h.top.mem_writedata == latched_data);
+        assert(h.top.mem_burstcount == latched_burst);
+    }
+    h.top.mem_waitrequest = 0;
+    h.tick(false);
+    for (int i = 0; i < 3000; ++i) h.tick();
+    evs.clear();
+    assert(host.PollMidiTx(&evs, 8) == 1);
+    assert(evs[0].byte == 0x92);
+    assert(evs[0].timestamp_clocks == (latched_data >> 8));
 
     std::puts("PASS mpu401_bridge_tb");
     return 0;

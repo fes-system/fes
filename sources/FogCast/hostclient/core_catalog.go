@@ -41,8 +41,7 @@ type CoreSetupRequest struct {
 	CoreReference
 	Title            string            `json:"title"`
 	ROMs             map[string]string `json:"roms,omitempty"`
-	MediaRole        string            `json:"media_role,omitempty"`
-	MediaID          string            `json:"media_id,omitempty"`
+	Media            []SlotMedia       `json:"media,omitempty"`
 	FirmwareRequired bool              `json:"firmware_required,omitempty"`
 }
 type CoreSetupResult struct {

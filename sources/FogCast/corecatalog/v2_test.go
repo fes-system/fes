@@ -578,3 +578,23 @@ func TestDecodeIndexV2ReadsReleaseScope(t *testing.T) {
 		t.Fatalf("release scopes = %q, %q", idx.Cores[0].ReleaseScope, idx.Cores[1].ReleaseScope)
 	}
 }
+
+// The catalog keeps a port built for an older fes.mister-shell minor (1.3 up)
+// installable on a kit whose runtime reports a newer one.
+func TestMatchingRuntimeABIServesOlderMisterShellMinors(t *testing.T) {
+	abis := []RuntimeABI{{ID: "fes.mister-shell", Major: 1, Minor: 6}}
+	for _, tc := range []struct {
+		required ABIContract
+		want     bool
+	}{
+		{ABIContract{ID: "fes.mister-shell", Major: 1, Minor: 3}, true},
+		{ABIContract{ID: "fes.mister-shell", Major: 1, Minor: 6}, true},
+		{ABIContract{ID: "fes.mister-shell", Major: 1, Minor: 2}, false},
+		{ABIContract{ID: "fes.mister-shell", Major: 1, Minor: 7}, false},
+		{ABIContract{ID: "fes.application", Major: 1, Minor: 3}, false},
+	} {
+		if (matchingRuntimeABI(abis, tc.required) != nil) != tc.want {
+			t.Fatalf("required %+v", tc.required)
+		}
+	}
+}

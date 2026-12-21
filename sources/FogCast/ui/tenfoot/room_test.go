@@ -424,7 +424,7 @@ func newRoomHost(t *testing.T) *roomHost {
 			if kind != "" {
 				filtered := make([]hostclient.Game, 0, len(games))
 				for _, game := range games {
-					if game.CoreID != "" && ((kind == "machine") == (game.MediaID == "")) {
+					if game.CoreID != "" && ((kind == "machine") == (len(game.Media) == 0)) {
 						filtered = append(filtered, game)
 					}
 				}
@@ -450,7 +450,7 @@ func newRoomHost(t *testing.T) *roomHost {
 				if len(cores) > 0 && !cores[game.CoreID] {
 					continue
 				}
-				if kind != "" && (game.CoreID == "" || (kind == "machine") != (game.MediaID == "")) {
+				if kind != "" && (game.CoreID == "" || (kind == "machine") != (len(game.Media) == 0)) {
 					continue
 				}
 				key := game.GameKey
@@ -963,7 +963,7 @@ func TestRoomOpenLibraryAndBrokenRoom(t *testing.T) {
 	})
 	app := newRoomApp(t, h, index, false)
 	now := time.Now()
-	waitFor(t, app, "library", func(s Snapshot) bool { return len(s.Games) == 2 })
+	waitFor(t, app, "library", func(s Snapshot) bool { return !s.Loading && len(s.Games) == 2 })
 	if app.Snapshot().RoomPicker.Open {
 		t.Fatal("home=library must not open the picker")
 	}
@@ -974,7 +974,7 @@ func TestRoomOpenLibraryAndBrokenRoom(t *testing.T) {
 	waitFor(t, app, "arcade", func(s Snapshot) bool { return s.Room.Open && len(s.Room.Frame.Hits) >= 2 })
 	app.HandleCommand(CmdTab, now)
 	snap := waitFor(t, app, "library from room", func(s Snapshot) bool {
-		return !s.Room.Open && s.PlatformID == "megadrive" && len(s.Games) == 1
+		return !s.Room.Open && !s.Loading && s.PlatformID == "megadrive" && len(s.Games) == 1
 	})
 	if snap.Grid.Mode != LayoutShelf {
 		t.Fatalf("layout %v", snap.Grid.Mode)

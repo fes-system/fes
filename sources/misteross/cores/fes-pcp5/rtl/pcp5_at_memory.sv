@@ -4,6 +4,7 @@
 // aligned words with lane enables. DMA addresses bypass the CPU's A20 mask.
 module pcp5_at_memory #(
     parameter bit EMS = 0,
+    parameter integer RAM_MIB = 32,
     parameter logic [31:0] RAM_BASE = 32'h3400_0000,
 `ifdef PCP5_HIGH_CLOCK
     parameter bit FETCH_PIPELINE = 1
@@ -131,16 +132,17 @@ module pcp5_at_memory #(
         if (&address[31:16]) return {16'h000f,address[15:0]};
         return {address[31:21],address[20] && !mask20,address[19:0]};
     endfunction
+    localparam int RAM_ADDR_BITS = $clog2(RAM_MIB) + 20;
+    localparam int RAM_LINE_BITS = RAM_ADDR_BITS - 4;
     typedef enum logic [1:0] {RAM, ROM, DEVICE, OPEN_BUS} kind_t;
     function automatic kind_t kind(input logic [31:0] address);
-        if (|address[31:24]) return OPEN_BUS;
-        if (address[23:16] == 8'h0a || address[23:16] == 8'h0b ||
-            (EMS && address[23:16] == 8'h0e)) return DEVICE;
-        if (address[23:16] == 8'h0f || address[23:15] == 9'h018) return ROM;
+        if (|address[31:RAM_ADDR_BITS]) return OPEN_BUS;
+        if (address[31:16] == 16'h000a || address[31:16] == 16'h000b ||
+            (EMS && address[31:16] == 16'h000e)) return DEVICE;
+        if (address[31:16] == 16'h000f || address[31:15] == 17'h00018) return ROM;
         return RAM;
     endfunction
 
-    localparam int RAM_LINE_BITS = 20;
     logic fetch_request, cache_if_ready, cache_if_beat_exact, store_pulse, cache_idle;
     logic [27:0] fetch_line, fetch_lookup_line;
     logic [RAM_LINE_BITS-1:0] store_line, ram_line;
@@ -460,7 +462,7 @@ module pcp5_at_memory #(
                            (want_head || want_ahead)));
     assign walk_linear = walk_fetch ? (want_head ? pc : fetch_linear[1]) :
                                       (data_hit[0] ? data_linear[1] : request_addr);
-    pcp5_page_map map (
+    pcp5_page_map #(.RAM_MIB(RAM_MIB)) map (
         .clk,.reset,.flush(translation_flush),.enabled(paging),.write_protect,.page_size_extensions,.directory,
         .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write_access),
         .fetch_hit,.data_hit,.fetch_denied,.data_denied,.data_writable,.fetch_physical(fetch_phys),.data_physical(data_phys),

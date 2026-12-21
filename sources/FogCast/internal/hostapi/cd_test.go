@@ -36,7 +36,7 @@ func TestCdMediaImportRouteAndRoleSelection(t *testing.T) {
 		t.Fatalf("below minimum: %d", out.Code)
 	}
 	pkg, media := strings.Repeat("a", 64), strings.Repeat("d", 64)
-	selectBody := `{"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"cd","media_id":"` + media + `"}`
+	selectBody := `{"unit":3,"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"cd","media_id":"` + media + `"}`
 	if out := mediaRequest(handler, "PUT", "/api/v1/library/core-entries/descent/media", selectBody, "application/json"); out.Code != 200 {
 		t.Fatalf("select cd %d %s", out.Code, out.Body)
 	}
