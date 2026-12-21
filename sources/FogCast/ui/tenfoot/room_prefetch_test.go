@@ -23,7 +23,7 @@ func TestOpenRoomDoesNotPrefetchHiddenGridCovers(t *testing.T) {
 	app.games = []hostclient.Game{mario}
 	app.grid.SetCount(1)
 	app.covers[mario.ID] = &coverSlot{phase: coverArtwork, handle: strings.Repeat("ab", 32)}
-	app.openRoomLocked("example.computers")
+	app.openRoomLocked("example.core")
 	if app.room == nil {
 		app.mu.Unlock()
 		t.Fatalf("room did not open: %s", app.roomErr)
@@ -70,7 +70,7 @@ func TestReturnFromLibraryDropsQueuedGridCoverWork(t *testing.T) {
 	app.games = []hostclient.Game{mario}
 	app.grid.SetCount(1)
 	app.covers[mario.ID] = &coverSlot{phase: coverArtwork, handle: strings.Repeat("ab", 32)}
-	app.openRoomLocked("example.computers")
+	app.openRoomLocked("example.core")
 	if app.room == nil {
 		app.mu.Unlock()
 		t.Fatalf("room did not open: %s", app.roomErr)
@@ -169,7 +169,7 @@ func TestOpenRoomDropsQueuedGridCoverWork(t *testing.T) {
 	shot := workItem{kind: workScreenshot, handle: strings.Repeat("cd", 32), gen: app.loadGen, shotGen: app.shotGen}
 	app.inflight[shot.key()] = workScreenshot
 	app.jobs <- shot
-	app.openRoomLocked("example.computers")
+	app.openRoomLocked("example.core")
 	if app.room == nil {
 		app.mu.Unlock()
 		t.Fatalf("room did not open: %s", app.roomErr)

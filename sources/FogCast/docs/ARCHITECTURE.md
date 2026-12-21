@@ -1898,12 +1898,7 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-The embedded **Systems** room (`example.computers`) lists prepared playable
-library systems and their grouped editions. Confirm uses `session.launch`.
-**Set up** opens the selected entry's workbench with `room.initial_game_id`
-and `room.initial_core_id`; a loaded empty library offers **Add system**. Setup
-navigation stays unavailable while the shelf or its editions are loading. ZX81-family
-entries use `example.hardware`; Commodore 64 and other families use
+ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
 `example.system` with the selected core and game IDs. The shared
 `widgets.system_workbench` implementation covers every registered playable
 system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
@@ -2300,9 +2295,7 @@ that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
 `letter_offsets` every `library.window` page returns). Its header
-routes publish the same destinations as the cover Home's: Settings (an
-`action` destination), plus Library (`library`) and Systems (`room`
-`example.computers`) unless `room.release_only`, and Get More (`room`
+routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
@@ -6129,9 +6122,8 @@ a kernel VFS mount resolve persisted custom theme IDs identically.
 
 `ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
 `.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
-built-in game rooms (`example.console` and `example.arcade` using
-`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
+the built-in rooms (`example.home` and the system view `example.core`, which
+every core on SYSTEMS opens). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
 preloads bounded shared-SD assets into RAM while the card is owned:
 
 - **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.

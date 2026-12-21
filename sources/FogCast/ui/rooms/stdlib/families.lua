@@ -379,7 +379,7 @@ function M.extra_cores()
         launchable = r.launchable == true,
         needs = r.needs or "",
         block = r.block or "",
-        room_id = is_arcade and "example.arcade" or "example.console",
+        room_id = SYSTEM_VIEW,
         art = {
           mark = mark ~= "" and mark or "CORE",
           short = short,

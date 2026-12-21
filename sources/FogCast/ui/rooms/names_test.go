@@ -47,20 +47,6 @@ function draw() gfx.text("Names",0,0) end
 	}
 }
 
-func TestSystemsUseCanonicalNameOnceAndKeepCustomTitle(t *testing.T) {
-	generated := preparedComputer("generated-coleco", "ColecoVision", "fes.coleco")
-	custom := preparedComputer("custom-zx81", "My ZX81 HIL790", "fes.zx81")
-	r := newRoom(t, examplePack(t, "example.computers"), Options{Services: &fakeServices{games: []hostclient.Game{generated, custom}}, Index: NewIndex(Examples())})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "ColecoVision") && frameHas(f, custom.Title) })
-	text := frameText(f)
-	if strings.Contains(text, "ColecoVision  ·  ColecoVision") || !strings.Contains(text, "Sinclair ZX81  ·  "+custom.Title) {
-		t.Fatalf("machine/title naming is duplicated or loses the custom title: %s", text)
-	}
-}
-
 func TestPreparedSetupTitleKeepsCustomTitleAndMediaBinding(t *testing.T) {
 	game := preparedComputer("custom-title", "My ZX81 HIL790", "fes.zx81")
 	game.PackageID = strings.Repeat("a", 64)
