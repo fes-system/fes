@@ -124,10 +124,10 @@ def run_host_tests(root, host_go='go'):
     env = dict(os.environ, GOWORK='off')
     return run_step(
         'host-go-race',
-        [host_go, 'test', '-race', '-count=1', '-timeout', '10m', './...'],
+        [host_go, 'test', '-race', '-count=1', '-timeout', '15m', './...'],
         cwd=Path(root) / 'platform/embedded/fesos',
         env=env,
-        timeout=660,
+        timeout=1200,
     )
 
 

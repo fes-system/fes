@@ -10,13 +10,13 @@ module fes_de25_pr_core_bridge #(
     input  wire         clk,
     input  wire         reset_n,
 
-    // Avalon-MM slave: GP mailbox (8 x 32-bit words, offset 0x00..0x1C)
-    input  wire [4:0]   computer_address,
+    // Avalon-MM slave: GP mailbox + audio FIFOs (16 x 32-bit words, offset 0x00..0x3C)
+    input  wire [5:0]   computer_address,
     input  wire         computer_read,
     input  wire         computer_write,
     input  wire [3:0]   computer_byteenable,
     input  wire [31:0]  computer_writedata,
-    output reg  [31:0]  computer_readdata = 32'd0,
+    output wire [31:0]  computer_readdata,
     output reg          computer_readdatavalid = 1'b0,
     output reg          computer_writeresponsevalid = 1'b0,
     output reg  [1:0]   computer_response = 2'b00,
@@ -70,7 +70,12 @@ module fes_de25_pr_core_bridge #(
     input  wire         menu_audio_pop,
     output wire [15:0]  menu_audio_left,
     output wire [15:0]  menu_audio_right,
-    output wire         menu_audio_active
+    output wire         menu_audio_active,
+
+    // Single-clock 48 kHz stereo PCM audio capture FIFO input (100 MHz clk domain),
+    // sampled on menu_audio_pop and read via computer offsets 0x28/0x2c.
+    input  wire [15:0]  audio_cap_left,
+    input  wire [15:0]  audio_cap_right
 );
     assign computer_waitrequest = 1'b0;
     assign win_ctrl_waitrequest = 1'b0;
@@ -78,9 +83,9 @@ module fes_de25_pr_core_bridge #(
     wire [11:0] menu_audio_level;
     wire        menu_audio_full;
     wire        menu_audio_empty;
-    wire        menu_audio_clear = (computer_write && computer_address[4:2] == 3'd2 && computer_writedata[0]) ||
+    wire        menu_audio_clear = (computer_write && computer_address[5:2] == 4'h2 && computer_writedata[0]) ||
                                    (pr_frozen_q && !pr_frozen);
-    wire        menu_audio_push  = computer_write && computer_address[4:2] == 3'd3;
+    wire        menu_audio_push  = computer_write && computer_address[5:2] == 4'h3;
 
     fes_menu_audio_fifo #(
         .DEPTH(2048),
@@ -101,6 +106,36 @@ module fes_de25_pr_core_bridge #(
         .empty(menu_audio_empty),
         .active(menu_audio_active)
     );
+
+    wire [31:0] audio_cap_pop_data;
+    wire [11:0] audio_cap_level;
+    wire        audio_cap_full;
+    wire        audio_cap_empty;
+    wire        audio_cap_overflow;
+    wire        audio_cap_clear = (computer_write && computer_address[5:2] == 4'ha && computer_writedata[0]) ||
+                                  (pr_frozen_q && !pr_frozen);
+    wire        audio_cap_pop   = computer_read && computer_address[5:2] == 4'hb;
+
+    fes_audio_capture_fifo #(
+        .DEPTH(2048)
+    ) audio_capture_fifo (
+        .clk(clk),
+        .rst(!reset_n),
+        .clear(audio_cap_clear),
+        .push_tick(menu_audio_pop),
+        .left_sample(audio_cap_left),
+        .right_sample(audio_cap_right),
+        .pop_valid(audio_cap_pop),
+        .pop_data(audio_cap_pop_data),
+        .level(audio_cap_level),
+        .full(audio_cap_full),
+        .empty(audio_cap_empty),
+        .overflow(audio_cap_overflow)
+    );
+
+    reg [31:0] computer_readdata_reg = 32'd0;
+    reg        audio_cap_rd_d1 = 1'b0;
+    assign computer_readdata = audio_cap_rd_d1 ? audio_cap_pop_data : computer_readdata_reg;
 
     localparam [31:0] WIN_IDENTITY  = 32'h44325748;
     localparam [31:0] WIN_VERSION   = 32'h00010000;
@@ -235,7 +270,8 @@ module fes_de25_pr_core_bridge #(
             slot_win_readdatavalid     <= 1'b0;
             slot_win_writeresponsevalid<= 1'b0;
             slot_grant_valid           <= 1'b0;
-            computer_readdata          <= 32'd0;
+            computer_readdata_reg      <= 32'd0;
+            audio_cap_rd_d1            <= 1'b0;
             computer_readdatavalid     <= 1'b0;
             computer_writeresponsevalid<= 1'b0;
             computer_response          <= 2'b00;
@@ -326,20 +362,22 @@ module fes_de25_pr_core_bridge #(
             computer_readdatavalid      <= computer_read;
             computer_writeresponsevalid <= computer_write;
             computer_response           <= 2'b00;
-            if (computer_write && computer_address[4:2] == 3'd0) begin
+            audio_cap_rd_d1             <= audio_cap_pop;
+            if (computer_write && computer_address[5:2] == 4'h0) begin
                 reg_gpo <= computer_writedata;
             end
             if (computer_read) begin
-                case (computer_address[4:2])
-                    3'd0: computer_readdata <= reg_gpo;
-                    3'd1: computer_readdata <= reg_gpi_latched;
-                    3'd2: computer_readdata <= {29'd0, window_idle, grant_valid, !pr_frozen_q};
-                    3'd3: computer_readdata <= {16'h4d41, 2'd0, menu_audio_full, menu_audio_empty, menu_audio_level};
-                    3'd4: computer_readdata <= BUILD_ID[127:96];
-                    3'd5: computer_readdata <= BUILD_ID[95:64];
-                    3'd6: computer_readdata <= BUILD_ID[63:32];
-                    3'd7: computer_readdata <= BUILD_ID[31:0];
-                    default: computer_readdata <= 32'd0;
+                case (computer_address[5:2])
+                    4'h0: computer_readdata_reg <= reg_gpo;
+                    4'h1: computer_readdata_reg <= reg_gpi_latched;
+                    4'h2: computer_readdata_reg <= {29'd0, window_idle, grant_valid, !pr_frozen_q};
+                    4'h3: computer_readdata_reg <= {16'h4d41, 2'd0, menu_audio_full, menu_audio_empty, menu_audio_level};
+                    4'h4: computer_readdata_reg <= BUILD_ID[127:96];
+                    4'h5: computer_readdata_reg <= BUILD_ID[95:64];
+                    4'h6: computer_readdata_reg <= BUILD_ID[63:32];
+                    4'h7: computer_readdata_reg <= BUILD_ID[31:0];
+                    4'ha: computer_readdata_reg <= {16'h4143, 1'b0, audio_cap_overflow, audio_cap_full, audio_cap_empty, audio_cap_level};
+                    default: computer_readdata_reg <= 32'd0;
                 endcase
             end
 

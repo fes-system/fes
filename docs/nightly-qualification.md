@@ -5,6 +5,20 @@ takes the event's main SHA after the full-tier plan and FPGA producer checks
 pass. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
+## From the distribution repository
+
+[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) moves the pins,
+catalog spec and this qualification job to `fes-system/fes-distribution`.
+Its nightly runs fes's own scripts in a clean fes checkout at the fes commit
+it pins (`config/fes.toml`), with `FES_DISTRIBUTION` naming its own checkout:
+`scripts/cores.py` then reads `config/cores.toml` and `nightly_catalog.py`
+the catalog spec from there. fes's nightly keeps running fes's regression
+and the PC/XT COM simulation; `scripts.nightly_simulations --fes-run` takes
+the fpga-simulation rows from fes's nightly at the pinned commit and the
+native-simulation rows from the distribution run. The receipt's `run_url`
+is the distribution run and `fes_run_url` the fes run; the kit worker checks
+that the distribution commit pins the main it tests.
+
 ## Native family builds
 
 Pinned native family repositories ([ADR 0013](adr/0013-native-cores-in-family-repositories.md),

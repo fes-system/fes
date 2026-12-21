@@ -6,7 +6,7 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
 ## Architecture & Boundary
 - **Static base (`pr_base_b2`)**: Keeps HPS, 128-bit `fes_scanout` (720p60 continuous
   scanout + audio I2S), `fes_pr_control` (`0x10700`), `fes_pr_bridge` computer mailbox
-  (`0x10300`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
+  (`0x10300`, expanded to 64 B with generic audio capture FIFO at `0x10328`/`0x1032c`, magic `0x4143`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
   and freeze-safe `fes_hdmi_pr_video_mux` resident across partial reconfiguration.
 - **Reviewed Logic Lock `slot_inst` region**: placement `X2 Y5 X100 Y49`, routing
   `X1 Y4 X101 Y50` (~83% of fabric).

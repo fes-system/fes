@@ -96,6 +96,17 @@ func BuildXInputLED(dst []byte, playerSlot uint8) int {
 	return XInputLEDOutputLen
 }
 
+// BuildXInputLEDOff writes a 3-byte XInput command turning all player ring LEDs off.
+func BuildXInputLEDOff(dst []byte) int {
+	if len(dst) < XInputLEDOutputLen {
+		return 0
+	}
+	dst[0] = 0x01
+	dst[1] = 0x03
+	dst[2] = 0x00
+	return XInputLEDOutputLen
+}
+
 // BuildXInputRumble writes an 8-byte XInput rumble command.
 func BuildXInputRumble(dst []byte, leftHeavy, rightLight uint8) int {
 	if len(dst) < XInputRumbleOutputLen {

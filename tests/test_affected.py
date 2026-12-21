@@ -768,6 +768,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_media_diag.py': {'pcxt'},
             'scripts/sim_fes_pcxt_mailbox.py': {'pcxt'},
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
+            'scripts/build_fes_xt_bios.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
             'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
@@ -1435,6 +1436,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_capture_fifo.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_menu_audio_fifo.v'), ['application'])
 
     def test_shared_clock_library_selects_its_bench_and_clktest(self):

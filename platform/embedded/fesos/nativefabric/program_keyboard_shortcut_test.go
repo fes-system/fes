@@ -203,6 +203,12 @@ func (s *lockedMultiShortcutSource) ForgetBluetoothDevice(address string) error 
 	return s.inner.ForgetBluetoothDevice(address)
 }
 
+func (s *lockedMultiShortcutSource) SetPlayerPort(padID int, player int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.SetPlayerPort(padID, player)
+}
+
 func (s *lockedMultiShortcutSource) SaveBondsIfDirty(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

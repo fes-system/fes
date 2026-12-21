@@ -449,7 +449,7 @@ class ParentWorkflowTests(unittest.TestCase):
         job = workflow.split('  fesos:\n', 1)[1].split('  integration:\n', 1)[0]
         integration = workflow.split('  integration:\n', 1)[1]
         self.assertIn('if: fromJSON(needs.plan.outputs.lanes).fesos', job)
-        self.assertIn('timeout-minutes: 30', job)
+        self.assertIn('timeout-minutes: 40', job)
         self.assertIn('qemu-system-arm mtools dosfstools', job)
         self.assertIn('bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"', job)
         self.assertIn('python3 scripts/fesos_ci.py --output out/fesos-ci', job)

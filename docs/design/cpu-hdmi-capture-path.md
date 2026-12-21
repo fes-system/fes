@@ -334,15 +334,29 @@ read-only network frame capture and streaming endpoints:
      stop.
    - `nativefabric.ProgramService.CaptureFrame` routes active CPU-HDMI cores
      and PR-shell personas without taking `s.state.operation`, rejects active
-     non-CPU-HDMI cores, and falls back to `shell.FrameCapture.CaptureWithSequence`
-     on idle `MENU` (`raw` refused). Live DE25 kit HIL remains pending.
+     non-CPU-HDMI cores, and falls back to `shell.FrameCapture.CaptureWithMeta`
+     on idle `MENU` (`raw` refused). `FESF` `mono_ns` is stamped at capture time
+     from `monoclock.NowNS()` (`CNTPCT_EL0` / `runtime/goos.Nanotime`, immune to
+     SNTP wall-clock steps).
+   - `GET /v1/audio/stream?format=pcm|wav|raw|fesa` on FesOS `agentapi`
+     mirrors Linux `mister-agent` (Bearer-authenticated, no kit lease, not
+     `ReadOnly`-gated, independent 4-stream cap, per-chunk
+     `SetWriteDeadline(10s)`), backed by `audiotap.Tap` reading `PCM1`
+     (`0x01005000`, detached synchronously before HPS window release), the
+     PR-shell `0x4143` capture FIFO (`prshell.Session.ReadAudioCapturePCM`,
+     non-blocking `TryLock`), or timed 20 ms silence, with `FESA` `mono_ns`
+     sharing `monoclock.NowNS()`. Live DE25 kit HIL remains pending.
 
 4. **Network audio stream** (alongside the frame endpoints above):
    - Runtime Protocol 2 `"capture_audio"` copies the next 48 kHz stereo
      `s16le` chunk from a bounded non-blocking tap (`AudioTap`: 50-chunk /
      1 s ring, drop-oldest, producer never waits). Live samples come from
      the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
-     when that ring is mapped; otherwise the tap emits timed 20 ms silence
+     when that ring is mapped; otherwise, when the DE25 persistent HDMI+PR
+     shell exposes the `0x4143` stereo audio capture FIFO
+     (`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source=fpga_fifo`),
+     `AudioTap` drains LRCLK-paced stereo samples non-blockingly (clearing
+     stale samples on attach); otherwise the tap emits timed 20 ms silence
      so a host can keep A/V clocks moving. PCM1 blocks are accepted only
      after publication fences and a matching payload CRC. Core stop or
      replace unmaps the tap before the HPS window is revoked. Slow or

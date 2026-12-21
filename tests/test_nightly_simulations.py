@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.nightly_simulations import PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs
+from scripts.nightly_simulations import PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, merge_runs
 from unittest import mock
 import io
 import json
@@ -31,6 +31,17 @@ class FamilyResultsTest(unittest.TestCase):
         results = family_results(jobs(**{failed: 'failure'}))
         self.assertEqual(results['pc386'], 'failure')
         self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
+
+    def test_distribution_reads_fpga_simulations_from_fes_nightly_only(self):
+        # The distribution's own run plans native sims; fes's nightly ran the fes ones.
+        native = [dict(family='demo', repo='https://github.com/fes-system/fes-demo', commit='c' * 40,
+                       simulation='demo', target='sim-fes-demo')]
+        own = [dict(name='native-simulation (demo, sim-fes-demo)', conclusion='success'),
+               dict(name=f'fpga-simulation (pc386, {TARGETS["pc386"][0]})', conclusion='failure')]
+        merged = merge_runs(own, jobs() + [dict(name='native-simulation (demo, sim-fes-demo)', conclusion='failure')])
+        results = family_results(merged, native)
+        self.assertEqual(set(results.values()), {'success'})
+        self.assertEqual(family_results(merge_runs(own, []), native)['pc386'], 'failure')
 
     def test_pinned_family_simulations_are_reported_from_their_planned_jobs(self):
         native = [dict(family='demo', repo='https://github.com/fes-system/fes-demo', commit='c' * 40,

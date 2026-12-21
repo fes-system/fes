@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,12 +14,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"runtime"
 	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
@@ -707,6 +710,7 @@ func run() (result error) {
 			Board:   board.Name,
 			Address: iface.Address(),
 		})
+		audioTap := audiotap.New(audiotap.Config{})
 		agentSvc, err := agentapi.NewService(agentapi.ServiceConfig{
 			Endpoint:             iface,
 			Port:                 config.AgentPort,
@@ -718,6 +722,7 @@ func run() (result error) {
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
 			DisplayFrame:         agentapi.NewMenuDisplayFrameController(frameCapture),
+			AudioStream:          audioTap,
 			Packages:             pkgStore,
 			KitLease:             remoteFrontendLease{},
 			// Package installs and selections are authenticated target API writes.
@@ -734,15 +739,18 @@ func run() (result error) {
 			},
 		})
 		if err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("configure target agent: %w", err)
 		}
 		if err := agentSvc.Start(ctx); err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("start target agent: %w", err)
 		}
 		defer func() {
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer stopCancel()
 			_ = agentSvc.Stop(stopCtx)
+			audioTap.Stop()
 		}()
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
@@ -830,6 +838,7 @@ func run() (result error) {
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
 	})
+	app.SetDesktopServices(buildQEMUDesktopServices(localShellCfg))
 	var localUART func(context.Context)
 	if config.Input == "uart" {
 		var readyCh <-chan struct{}
@@ -865,4 +874,139 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("FES_TENFOOT_EXIT PASS")
+}
+
+func buildQEMUDesktopServices(cfg shell.Config) tenfoot.DesktopServices {
+	vfs := cfg.FS
+	svc := tenfoot.DesktopServices{
+		Exec: func(ctx context.Context, cmdLine string) (string, int) {
+			var out, errBuf bytes.Buffer
+			rc := shell.NewSession(cfg).Exec(ctx, cmdLine, nil, &out, &errBuf)
+			combined := out.String()
+			if errBuf.Len() > 0 {
+				if combined != "" && !bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+					combined += "\n"
+				}
+				combined += errBuf.String()
+			}
+			return combined, rc
+		},
+		Writable: func() bool { return vfs != nil && vfs.Writable() },
+	}
+	if vfs == nil {
+		return svc
+	}
+	svc.ReadDir = func(_ context.Context, p string) ([]tenfoot.DesktopDirEntry, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := vfs.ReadDir(rel)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]tenfoot.DesktopDirEntry, 0, len(entries))
+		for _, e := range entries {
+			sz := int64(0)
+			if fi, fiErr := e.Info(); fiErr == nil {
+				sz = fi.Size()
+			}
+			out = append(out, tenfoot.DesktopDirEntry{Name: e.Name(), IsDir: e.IsDir(), Size: sz})
+		}
+		return out, nil
+	}
+	svc.ReadFile = func(_ context.Context, p string, maxBytes int64) ([]byte, bool, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, false, err
+		}
+		f, err := vfs.Open(rel)
+		if err != nil {
+			return nil, false, err
+		}
+		defer f.Close()
+		if maxBytes <= 0 {
+			maxBytes = 64 << 10
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, false, err
+		}
+		if int64(len(data)) > maxBytes {
+			return data[:maxBytes], true, nil
+		}
+		return data, false, nil
+	}
+	svc.WriteFile = func(ctx context.Context, p string, data []byte) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if dir := path.Dir(rel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
+		}
+		if err := vfs.ReplaceFile(ctx, rel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Mkdir = func(ctx context.Context, p string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if err := vfs.MkdirAll(ctx, rel); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Remove = func(ctx context.Context, p string, recursive bool) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if recursive {
+			if err := vfs.RemoveDir(ctx, rel); err != nil {
+				return err
+			}
+		} else {
+			if err := vfs.RemoveFile(ctx, rel); err != nil {
+				return err
+			}
+		}
+		return vfs.Flush()
+	}
+	svc.CopyFile = func(ctx context.Context, src, dst string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, sRel, err := shell.ResolvePath("/", src)
+		if err != nil {
+			return err
+		}
+		_, dRel, err := shell.ResolvePath("/", dst)
+		if err != nil {
+			return err
+		}
+		data, err := vfs.ReadFile(sRel)
+		if err != nil {
+			return err
+		}
+		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	return svc
 }

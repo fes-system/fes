@@ -381,9 +381,18 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		for _, edge := range edgeBuf[:edgeCount] {
 			if p.cfg.App != nil && p.cfg.App.ConsoleOpen() {
-				if edge.Pressed && (edge.Usage == 0x29 || (edge.Usage == 0x30 && edge.Modifiers&0x11 != 0)) {
-					p.cfg.App.CloseConsole(time.Now())
-					continue
+				if edge.Pressed {
+					switch {
+					case edge.Usage == 0x30 && edge.Modifiers&0x11 != 0:
+						p.cfg.App.CloseConsole(time.Now())
+						continue
+					case edge.Usage == 0x29:
+						p.cfg.App.HandleDesktopEscape(time.Now())
+						continue
+					case edge.Usage == 0x2b && edge.Modifiers&0x44 != 0:
+						p.cfg.App.CycleDesktopWindow(time.Now())
+						continue
+					}
 				}
 				if raw, ok := input.USBKeyToTerminalBytes(edge); ok {
 					p.cfg.App.FeedConsoleBytes(raw, time.Now())
@@ -645,7 +654,18 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		if !p.mouseArmed {
 			p.mouseArmed = upd.Buttons == 0
+			continue
 		}
+		if p.cfg.App != nil && p.cfg.App.ConsoleOpen() {
+			p.desktopMouseOpen = true
+			p.mouseButtons = upd.Buttons
+			p.cfg.App.FeedDesktopMouseDelta(int(upd.DX), int(upd.DY), upd.Buttons, pollNow)
+			continue
+		}
+	}
+	if p.desktopMouseOpen && (p.cfg.App == nil || !p.cfg.App.ConsoleOpen()) {
+		p.desktopMouseOpen = false
+		p.mouseButtons = 0
 	}
 	if !p.mouseArmed && mouseDrained {
 		p.mouseArmed = p.source.MouseNeutral()

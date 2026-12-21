@@ -771,3 +771,167 @@ func TestControllersSettingsChordDefaultToggleAndPrompts(t *testing.T) {
 	}
 	drawFrame(dev, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
 }
+
+type fakePlayerPortController struct {
+	calls [][2]int
+	err   error
+}
+
+func (f *fakePlayerPortController) SetPlayerPort(padID int, player int) error {
+	f.calls = append(f.calls, [2]int{padID, player})
+	return f.err
+}
+
+func TestSetPlayerPortControllerValidationAndHiddenWithoutBackend(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 100)
+	if err := app.SetPlayerPortController(nil); err == nil {
+		t.Fatal("expected error for nil PlayerPortController")
+	}
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	openControllersApp(t, app)
+	if app.Snapshot().Controllers.CanAssignPort {
+		t.Fatal("expected CanAssignPort=false when no PlayerPortController is attached")
+	}
+	now := time.Now()
+	// Down×3 -> Reset, Right -> SettingsChord, Right -> must stay on SettingsChord.
+	for _, cmd := range []Command{CmdDown, CmdDown, CmdDown, CmdRight, CmdRight} {
+		app.HandleCommand(cmd, now)
+	}
+	if got := app.Snapshot().Controllers.Focus; got != controllersFocusSettingsChord {
+		t.Fatalf("focus escaped SettingsChord without backend: got %d, want %d", got, controllersFocusSettingsChord)
+	}
+	app.Start(t.Context())
+	defer app.Stop()
+	if err := app.SetPlayerPortController(&fakePlayerPortController{}); err == nil {
+		t.Fatal("expected SetPlayerPortController after Start to fail")
+	}
+}
+
+func TestControllersPlayerPortSwapMovePromoteAndErrors(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 100)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	ports := &fakePlayerPortController{}
+	if err := app.SetPlayerPortController(ports); err != nil {
+		t.Fatalf("SetPlayerPortController: %v", err)
+	}
+
+	app.SetPadInfo(1, PadInfo{Name: "USB gamepad", GUID: "usb-guid", Vendor: 0x081f, Product: 0xe401, Family: gfx.PromptGeneric, Player: 1})
+	app.SetPadInfo(101, PadInfo{Name: "Pro Controller", GUID: "bt-guid", Vendor: 0x057e, Product: 0x2009, Family: gfx.PromptNintendo, Bluetooth: true, Player: 2})
+	app.SetPadInfo(105, PadInfo{Name: "Overflow Pad", GUID: "ov-guid", Vendor: 0x054c, Product: 0x0ce6, Family: gfx.PromptPlayStation, Bluetooth: true, Player: 0})
+	app.AttachInput(InputGamepad, 1)
+	app.AttachInput(InputGamepad, 101)
+	app.AttachInput(InputGamepad, 105)
+	app.NoteInput(InputGamepad, 101) // open directly on BT Pro Controller (P2)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	app.mu.Lock()
+	app.focusSettingsRowLocked(settingsSectionRowPrefix + settingsSectionControllers)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+
+	snap := app.Snapshot().Controllers
+	if !snap.Open || !snap.CanAssignPort || snap.Player != 2 || snap.Tab != 1 {
+		t.Fatalf("unexpected initial Controllers snapshot: %+v", snap)
+	}
+
+	// Navigate to Player port button and open picker.
+	for _, cmd := range []Command{CmdDown, CmdDown, CmdDown, CmdRight, CmdRight} {
+		app.HandleCommand(cmd, now)
+	}
+	if got := app.Snapshot().Controllers.Focus; got != controllersFocusPlayerPort {
+		t.Fatalf("focus = %d, want PlayerPort (%d)", got, controllersFocusPlayerPort)
+	}
+
+	// Render the 5-button layout and open port picker.
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawFrame(dev, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
+
+	app.HandleCommand(CmdSelect, now)
+	snap = app.Snapshot().Controllers
+	if !snap.PortPicker.Open || snap.PortPicker.Index != 1 || len(snap.PortPicker.Options) != 4 {
+		t.Fatalf("unexpected PortPicker snapshot: %+v", snap.PortPicker)
+	}
+	if !snap.PortPicker.Options[0].Occupied || snap.PortPicker.Options[0].Holder != "USB gamepad" || !snap.PortPicker.Options[1].Now || snap.PortPicker.Options[2].Occupied {
+		t.Fatalf("unexpected PortPicker options: %+v", snap.PortPicker.Options)
+	}
+	drawFrame(dev, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
+
+	// Selecting Back cancels without calling SetPlayerPort.
+	app.HandleCommand(CmdBack, now)
+	if app.Snapshot().Controllers.PortPicker.Open || len(ports.calls) != 0 {
+		t.Fatalf("Back should cancel port picker without calling backend: open=%v calls=%v", app.Snapshot().Controllers.PortPicker.Open, ports.calls)
+	}
+
+	// Re-open picker and select current port (P2) -> no-op, no backend call.
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdSelect, now)
+	if len(ports.calls) != 0 || !strings.Contains(app.Snapshot().Controllers.Status, "already Player 2") {
+		t.Fatalf("selecting current port should not call backend: calls=%v status=%q", ports.calls, app.Snapshot().Controllers.Status)
+	}
+
+	// Re-open picker, move to Player 1, confirm -> swaps BT (101) to P1 and USB (1) to P2.
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdUp, now)
+	app.HandleCommand(CmdSelect, now)
+	if len(ports.calls) != 1 || ports.calls[0] != [2]int{101, 1} {
+		t.Fatalf("unexpected SetPlayerPort calls: %v", ports.calls)
+	}
+	snap = app.Snapshot().Controllers
+	if snap.Player != 1 || snap.Tab != 0 || snap.Tabs[0].Label != "P1" || snap.Tabs[0].Name != "Pro Controller" ||
+		snap.Tabs[1].Label != "P2" || snap.Tabs[1].Name != "USB gamepad" {
+		t.Fatalf("unexpected tabs after swap: %+v", snap)
+	}
+	if !strings.Contains(snap.Status, "swapped with USB gamepad on Player 2") {
+		t.Fatalf("unexpected swap status: %q", snap.Status)
+	}
+
+	// Move Pro Controller (101) to empty Player 3.
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdSelect, now)
+	if len(ports.calls) != 2 || ports.calls[1] != [2]int{101, 3} {
+		t.Fatalf("unexpected move calls: %v", ports.calls)
+	}
+	snap = app.Snapshot().Controllers
+	if snap.Player != 3 || snap.Tabs[0].Label != "P2" || snap.Tabs[1].Label != "P3" || snap.Tabs[2].Label != "Menu" {
+		t.Fatalf("unexpected tabs after move to empty P3: %+v", snap)
+	}
+	if !strings.Contains(snap.Status, "Pro Controller is now Player 3.") {
+		t.Fatalf("unexpected move status: %q", snap.Status)
+	}
+
+	// Error from backend must leave pad assignments unchanged.
+	ports.err = errors.New("busy")
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdUp, now)
+	app.HandleCommand(CmdSelect, now)
+	if snap := app.Snapshot().Controllers; snap.Player != 3 || !strings.Contains(snap.Status, "Not changed: busy") {
+		t.Fatalf("expected error to preserve Player 3, got player=%d status=%q", snap.Player, snap.Status)
+	}
+	ports.err = nil
+
+	// Switch to overflow pad (105, Player 0) and promote it into Player 2 (displacing USB gamepad to Menu).
+	app.HandleCommand(CmdFilterNext, now)
+	if snap := app.Snapshot().Controllers; snap.Player != 0 {
+		t.Fatalf("expected Overflow Pad selected (Player 0), got %+v", snap)
+	}
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdSelect, now)
+	if len(ports.calls) != 4 || ports.calls[3] != [2]int{105, 2} {
+		t.Fatalf("unexpected promote calls: %v", ports.calls)
+	}
+	snap = app.Snapshot().Controllers
+	if snap.Player != 2 || snap.Tabs[0].Label != "P2" || snap.Tabs[0].Name != "Overflow Pad" ||
+		snap.Tabs[1].Label != "P3" || snap.Tabs[2].Label != "Menu" || snap.Tabs[2].Name != "USB gamepad" {
+		t.Fatalf("unexpected tabs after promoting overflow pad: %+v", snap)
+	}
+	if !strings.Contains(snap.Status, "USB gamepad moved to menus only") {
+		t.Fatalf("unexpected displace status: %q", snap.Status)
+	}
+}

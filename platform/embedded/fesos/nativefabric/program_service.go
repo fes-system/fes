@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
@@ -134,6 +135,9 @@ type programService struct {
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
+	audioMu        sync.Mutex
+	audioTap       *audiotap.Tap
+	audioPCM1      audiotap.PCM1Source
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 
@@ -573,6 +577,7 @@ func (p *programService) fail(err error) error {
 	}
 	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
 	err = errors.Join(err, p.stopSessionDisplay(context.Background()))
+	p.stopAudioTap()
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -592,6 +597,7 @@ func (p *programService) fail(err error) error {
 	p.activeMediaPaths = [2]string{}
 	p.viewMu.Unlock()
 	if p.window != nil {
+		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
 			if c := p.computer.Computer(); c != nil {
@@ -1090,6 +1096,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.viewMu.Unlock()
 
 	if p.window != nil {
+		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
 			p.window = nil
 			return ComputerObservation{}, p.fail(wErr)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"unsafe"
 
+	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
@@ -201,6 +202,7 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 		Height:        uint32(h),
 		Stride:        uint32(w * 3),
 		Sequence:      frame.sequence,
+		MonotonicNS:   monoclock.NowNS(),
 		RGB24:         rgb,
 	}, true
 }
@@ -243,6 +245,7 @@ func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uin
 		Height:        OutHeight,
 		Stride:        OutWidth * 3,
 		Sequence:      seq,
+		MonotonicNS:   monoclock.NowNS(),
 		RGB24:         rgb,
 	}, nil
 }

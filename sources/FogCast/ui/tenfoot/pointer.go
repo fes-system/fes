@@ -307,6 +307,11 @@ func (a *App) PointerMoveFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.console.open {
+		a.noteInputLocked(InputMouse, id)
+		a.desktopPointerMoveLocked(x, y)
+		return
+	}
 	if a.tapePickerOpen || a.firmwarePickerOpen || a.firmwareCard.Open {
 		a.noteInputLocked(InputMouse, id)
 		a.applyPointerFocusLocked(a.hitTestLocked(x, y))
@@ -341,6 +346,11 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.console.open {
+		a.noteInputLocked(InputMouse, id)
+		a.desktopLeftDownLocked(x, y, now)
+		return
+	}
 	if a.tapePickerOpen || a.firmwarePickerOpen || a.firmwareCard.Open {
 		a.noteInputLocked(InputMouse, id)
 		hit := a.hitTestLocked(x, y)

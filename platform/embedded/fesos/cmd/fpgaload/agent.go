@@ -19,6 +19,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
@@ -144,6 +145,7 @@ func startProgramAgent(
 	}
 
 	var svc *agentapi.Service
+	var stopAudioTap func()
 	if expectedAgentControllable == "1" {
 		if spec.AllowUnauthenticated || token == "" || nativeProgramBackend == nil || programNetworkBootOwner == 0 {
 			return func() {}, errors.New("native controllable agentapi requires token, native backend, and boot owner")
@@ -222,6 +224,8 @@ func startProgramAgent(
 			Board:   board.Name,
 			Address: iface.Address(),
 		})
+		audioTap := audiotap.New(audiotap.Config{})
+		stopAudioTap = audioTap.Stop
 		svc, err = agentapi.NewService(agentapi.ServiceConfig{
 			Endpoint:             iface,
 			Port:                 spec.Port,
@@ -233,6 +237,7 @@ func startProgramAgent(
 			MDNSHost:             spec.MDNSHost,
 			Controller:           ctrl,
 			DisplayFrame:         agentapi.NewMenuDisplayFrameController(menuCapture),
+			AudioStream:          audioTap,
 			Packages:             pkgStore,
 			OTA:                  otaMgr,
 			BootSwitch:           bootSwitch,
@@ -253,9 +258,15 @@ func startProgramAgent(
 		})
 	}
 	if err != nil {
+		if stopAudioTap != nil {
+			stopAudioTap()
+		}
 		return func() {}, err
 	}
 	if err := svc.Start(ctx); err != nil {
+		if stopAudioTap != nil {
+			stopAudioTap()
+		}
 		return func() {}, err
 	}
 	fmt.Printf("FES_NATIVE_AGENT_READY addr=%s target_id=%s mdns=%t ota=%t packages=%t\n", svc.Addr(), spec.TargetID, spec.MDNS, spec.OTA, spec.Packages)
@@ -263,6 +274,9 @@ func startProgramAgent(
 		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = svc.Stop(stopCtx)
+		if stopAudioTap != nil {
+			stopAudioTap()
+		}
 	}, nil
 }
 

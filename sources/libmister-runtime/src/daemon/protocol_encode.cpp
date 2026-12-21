@@ -501,15 +501,17 @@ void AppendMenuDisplay(BoundedOutput* output, const MenuDisplayStatus& menu)
 		output->Append(",\"focus\":");
 		output->Append(menu.launcher_focus ? "\"launcher\"" : "\"machine\"");
 		const auto& picture = menu.picture;
-		output->Append(",\"picture\":[");
-		output->Append(std::to_string(picture.x));
-		output->Append(",");
-		output->Append(std::to_string(picture.y));
-		output->Append(",");
-		output->Append(std::to_string(picture.w));
-		output->Append(",");
-		output->Append(std::to_string(picture.h));
-		output->Append("]");
+		if (picture.w != 0 && picture.h != 0) {
+			output->Append(",\"picture\":[");
+			output->Append(std::to_string(picture.x));
+			output->Append(",");
+			output->Append(std::to_string(picture.y));
+			output->Append(",");
+			output->Append(std::to_string(picture.w));
+			output->Append(",");
+			output->Append(std::to_string(picture.h));
+			output->Append("]");
+		}
 	}
 	output->Append(",\"generation\":");
 	output->Append(std::to_string(menu.generation));

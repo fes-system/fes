@@ -211,7 +211,8 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 		// declaration. Offer the reader only for the active, eligible machine.
 		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
 			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
-		abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
+		if (position == abi.interfaces.end() || position->id != PC386CaptureID)
+			abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
 		return;
 	}
 }
@@ -255,7 +256,8 @@ void OfferDe25NativeCapture(const CoreDescriptor& descriptor, SupportedABI& abi)
 			continue;
 		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
 			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
-		abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
+		if (position == abi.interfaces.end() || position->id != De25NativeCaptureID)
+			abi.interfaces.insert(position, {De25NativeCaptureID, 1, 0});
 		return;
 	}
 }
@@ -2019,6 +2021,15 @@ public:
 				status_.menu_display.blitter_minor = 0;
 				status_.menu_display.frame_mapping = false;
 				status_.menu_display.available = overlay_was_open;
+				if (status_.menu_display.geometry.width >= CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth &&
+					status_.menu_display.geometry.height >= CpuHdmiScaler::kPictureHeight) {
+					status_.menu_display.picture = {
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureLeft),
+						0u,
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureWidth),
+						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureHeight),
+					};
+				}
 				if (overlay_was_open) {
 					status_.menu_display.generation = ++next_menu_generation_;
 					status_.menu_display.live.scanout_frame = MenuScanoutFrame::matching;

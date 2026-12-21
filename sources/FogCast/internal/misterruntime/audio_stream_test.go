@@ -55,4 +55,22 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 	if _, err := NewClient(unsealedSock).CaptureAudio(context.Background(), 0); !errors.Is(err, errInvalidRuntimeResponse) {
 		t.Fatalf("expected invalid response for unsealed fd, got %v", err)
 	}
+
+	reply["audio_capture"] = map[string]any{
+		"source":        "fpga_fifo",
+		"sample_rate":   48000,
+		"channels":      2,
+		"sample_format": "s16le",
+		"frames":        8,
+		"byte_count":    len(payload),
+		"sequence":      12,
+		"monotonic_ns":  199,
+	}
+	fifoFD := makeCaptureMemfd(t, payload, true)
+	defer unix.Close(fifoFD)
+	fifoSock := startCaptureFrameServer(t, reply, fifoFD, true)
+	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 11)
+	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.Sequence != 12 {
+		t.Fatalf("unexpected fpga_fifo capture: meta=%+v err=%+v", fifoChunk.Meta, apiErr)
+	}
 }

@@ -153,6 +153,50 @@ func (p *prMenuAudioPort) Write32(off, value uint32) error {
 	return errors.New("DE25: invalid PR menu audio batch write")
 }
 
+// WithAudioCaptureBatch holds the mapper lock across offsets 0x00..0x2f for a
+// bounded non-blocking drain of the 48 kHz stereo audio capture FIFO (0x4143).
+func (m prShellMMIO) WithAudioCaptureBatch(send func(prshell.BridgeMMIO) error) error {
+	if m.base != prShellBridgeBase || send == nil {
+		return errors.New("DE25: invalid PR audio capture batch")
+	}
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, m.base, 48, func() error {
+		port := &prAudioCapturePort{active: true}
+		defer func() { port.active = false }()
+		return send(port)
+	})
+}
+
+type prAudioCapturePort struct {
+	active  bool
+	csrRead int
+	popRead int
+	cleared bool
+}
+
+func (p *prAudioCapturePort) Read32(off uint32) (uint32, error) {
+	if !p.active {
+		return 0, errors.New("DE25: invalid PR audio capture batch read")
+	}
+	if off == 0x28 && p.csrRead < 2 {
+		p.csrRead++
+		return load32(uintptr(prShellBridgeBase) + 0x28), nil
+	}
+	if off == 0x2c && p.popRead < 2048 {
+		p.popRead++
+		return load32(uintptr(prShellBridgeBase) + 0x2c), nil
+	}
+	return 0, errors.New("DE25: invalid PR audio capture batch read")
+}
+
+func (p *prAudioCapturePort) Write32(off, value uint32) error {
+	if !p.active || off != 0x28 || value != 0x01 || p.cleared {
+		return errors.New("DE25: invalid PR audio capture batch write")
+	}
+	p.cleared = true
+	store32(uintptr(prShellBridgeBase)+0x28, 0x01)
+	return nil
+}
+
 // PRShellScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint
 // over the pinned dual-slot uncached arena at 0x95000000.
 type PRShellScanoutBackend struct {

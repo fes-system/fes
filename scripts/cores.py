@@ -16,21 +16,28 @@ family is either in-tree (listed in config/core-recipes.toml's families) or
 pinned here, never both.
 
 fes does not depend on its pins (ADR 0015): the pin list belongs to the
-distribution, which overlays its config/cores.toml on a fes checkout. Without
-that file fes has no pinned cores, and everything here reads as empty. The
+distribution repository, fes-system/fes-distribution. Its farm runs fes's
+scripts in a clean fes checkout with FES_DISTRIBUTION naming its own
+checkout, which holds config/cores.toml and the catalog spec. Unset, fes
+reads its own tree. Without the file fes has no pinned cores, and
+everything here reads as empty. The
 Quartus settings every port producer runs with are the shell's toolchain, so
 they stay in fes: config/mister-port-producer.toml.
 """
 from dataclasses import dataclass
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = ROOT / "config/cores.toml"
+# The distribution checkout (ADR 0015): the pin list and catalog spec.
+DISTRIBUTION = Path(os.environ.get("FES_DISTRIBUTION") or ROOT)
+REGISTRY_NAME = "config/cores.toml"
+REGISTRY = DISTRIBUTION / REGISTRY_NAME
 RECIPES = ROOT / "config/core-recipes.toml"
 PRODUCER_SETTINGS = ROOT / "config/mister-port-producer.toml"
 MISTEROSS = ROOT / "sources/misteross"
@@ -330,7 +337,7 @@ def main(argv=None):
         return 0
     if args.paths_json_file is not None:
         changed = json.loads(args.paths_json_file.read_text())
-        if str(REGISTRY.relative_to(ROOT)) not in changed:
+        if REGISTRY_NAME not in changed:
             load()
             natives()
             print("cores: registry unchanged; pins not fetched")

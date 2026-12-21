@@ -10,9 +10,15 @@ assembled trees in the nightly's native-simulation jobs; ``--native-matrix``
 names the jobs the run planned (scripts/native_core.py simulations), and each
 of their simulation families is reported the same way.
 
+The distribution repository's nightly (ADR 0015) qualifies at a pinned fes
+commit: fes's own nightly ran that commit's simulations, so ``--fes-run``
+names that run and its fpga-simulation jobs are read from it, while the
+native-simulation jobs are this run's.
+
 Run from the repository root:
 
     python3 -m scripts.nightly_simulations --output receipt-families.json [--native-matrix rows.json]
+        [--fes-run https://github.com/fes-system/fes/actions/runs/<id>/attempts/<n>]
 """
 import argparse
 import json
@@ -24,6 +30,7 @@ import urllib.request
 
 from scripts.ci_simulations import TARGETS
 
+FES_RUN = re.compile(r'https://github\.com/(fes-system/fes)/actions/runs/([0-9]+)/attempts/([0-9]+)')
 JOB_NAME = re.compile(r'(?:^|/ )fpga-simulation \(([^,()]+), ([^()]+)\)$')
 NATIVE_JOB_NAME = re.compile(r'(?:^|/ )native-simulation \(([^,()]+), ([^()]+)\)$')
 
@@ -58,6 +65,12 @@ def family_results(jobs, native=()):
     results.update({name: 'success' if all(seen.get((name, target)) for target in targets) else 'failure'
                     for name, targets in planned.items()})
     return results
+
+
+def merge_runs(own, fes):
+    """This run's jobs, with fpga-simulation rows taken only from fes's nightly run."""
+    return ([job for job in own if not JOB_NAME.search(job.get('name', ''))] +
+            [job for job in fes if JOB_NAME.search(job.get('name', ''))])
 
 
 # GitHub answers 502 for some page sizes of a rerun attempt that carries the
@@ -105,13 +118,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True)
     parser.add_argument('--native-matrix', help='JSON rows from scripts/native_core.py simulations')
+    parser.add_argument('--fes-run', help="fes's nightly run attempt URL whose fpga-simulation jobs count")
     args = parser.parse_args()
     native = []
     if args.native_matrix:
         with open(args.native_matrix) as rows:
             native = json.load(rows)
-    jobs = fetch_jobs(os.environ.get('GITHUB_API_URL', 'https://api.github.com'), os.environ['GITHUB_REPOSITORY'],
-                      os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT'], os.environ['GH_TOKEN'])
+    api, token = os.environ.get('GITHUB_API_URL', 'https://api.github.com'), os.environ['GH_TOKEN']
+    jobs = fetch_jobs(api, os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID'],
+                      os.environ['GITHUB_RUN_ATTEMPT'], token)
+    if args.fes_run:
+        match = FES_RUN.fullmatch(args.fes_run)
+        if not match:
+            parser.error('--fes-run must be a fes-system/fes run attempt URL')
+        jobs = merge_runs(jobs, fetch_jobs(api, *match.groups(), token))
     with open(args.output, 'w') as output:
         json.dump(family_results(jobs, native), output, sort_keys=True)
 

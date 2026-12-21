@@ -431,7 +431,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 			cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
 			cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
 		}},
-		baseAddr:  r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesMisterShellPeripheralOffset),
+		baseAddr: r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesMisterShellPeripheralOffset),
 	}
 	loader.boot.cpu = msCPU
 	r.f.s.state.loader = loader
@@ -559,13 +559,42 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatalf("SetSessionDisplay(closed) during CpuHdmi: %v", apiErr)
 	}
 
-	// 4. Stream a 24 KiB NES ROM via POST /v1/development/media-stream -> FileIO 0x55/0x56/0x53/0x54/0x53.
+	// 4. Stream a 24 KiB NES ROM via POST /v1/development/media-stream -> FileIO 0x55/0x56/0x53/0x54/0x53,
+	// verifying that backend.operation stays unlocked while reading the request body.
 	rom := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a, 0xde, 0xad, 0xbe, 0xef}, 3072)
+	br := &blockingMidRead{data: rom, entered: make(chan struct{}), release: make(chan struct{})}
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: r.f.s, owner: r.f.s.Status().Owner, bootID: testProgramBootID},
+		backend:       backend,
+	}
+	mediaBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation, Stream: true}
+	mediaDone := make(chan *protocol.APIError, 1)
+	go func() {
+		_, apiErr := target.LoadDevelopmentMedia(ctx, int64(len(rom)), br, mediaBind)
+		mediaDone <- apiErr
+	}()
+	select {
+	case <-br.entered:
+	case apiErr := <-mediaDone:
+		t.Fatalf("LoadDevelopmentMedia returned before reading body: %+v", apiErr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for LoadDevelopmentMedia to read body")
+	}
+	if err := backend.lockOperation(ctx); err != nil {
+		close(br.release)
+		t.Fatalf("backend.operation held during LoadDevelopmentMedia body read: %v", err)
+	}
+	backend.operation.Unlock()
+	close(br.release)
+	if apiErr := <-mediaDone; apiErr != nil {
+		t.Fatalf("LoadDevelopmentMedia blocked read failed: %+v", apiErr)
+	}
+	msPort.fileCmds = nil
 	msReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/v1/development/media-stream", bytes.NewReader(rom))
 	msReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	msReq.Header.Set("Content-Type", "application/octet-stream")
 	msReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
-	protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation}.SetHeaders(msReq.Header)
+	mediaBind.SetHeaders(msReq.Header)
 	msResp, err := httpCli.Do(msReq)
 	if err != nil || msResp.StatusCode != http.StatusOK {
 		t.Fatalf("media-stream resp=%v err=%v", msResp, err)
