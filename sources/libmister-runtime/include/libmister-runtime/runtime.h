@@ -772,6 +772,11 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
+  (void)pcm48k_stereo;
+  (void)frames;
+  return {ErrorCode::unsupported_interface, "menu audio unavailable", "menu"};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.
@@ -1074,6 +1079,7 @@ public:
   bool permit_frame_mapping=false,bool* frame_mapping=nullptr);
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
+ Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,

@@ -21,12 +21,16 @@ OUTPUT = Path('build/oss/fes-menu-package')
 RECIPE = 'scripts/build_fes_menu_package.py'
 MENU_TOOLCHAIN_LOCK = 'cores/fes-menu/toolchain.lock'
 CONTRACT = 'cores/fes-common/generated/fes_application.vh'
+QSF = 'cores/fes-menu/constraints.qsf'
 SOURCES = tuple(p for p in menu.SOURCES if not p.endswith('/top.v')) + menu.DDR_SOURCES + (
     'cores/fes-common/rtl/fes_application_gp.v', 'cores/fes-menu/rtl/fes_menu_control.v',
     'cores/fes-menu/rtl/fes_menu_blit_control.v',
+    'cores/fes-common/rtl/fes_audio_pll.v', 'cores/fes-common/rtl/fes_audio_i2s.v',
+    'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/fes_menu_audio_fifo.v',
+    'cores/fes-menu/rtl/fes_menu_audio.v',
     'cores/fes-menu/rtl/fes_menu_endpoint.v', 'cores/fes-menu/rtl/menu_top.v')
 INPUTS = tuple(dict.fromkeys(tuple(p for p in menu.inputs_for('ddr') if p not in (
-    menu.RECIPE, 'cores/fes-menu/rtl/top.v')) + (RECIPE, menu.RECIPE,
+    menu.RECIPE, menu.QSF, 'cores/fes-menu/rtl/top.v')) + (RECIPE, menu.RECIPE, QSF,
     'scripts/core_package.py', 'scripts/export_core_package.py', 'scripts/pnr_recipe.py',
     'cores/fes-common/generated/fes_display_plane.vh', *SOURCES)))
 OUTPUTS = (*menu.OUTPUTS, 'manifest.toml', 'qor-ranking.json')
@@ -46,7 +50,7 @@ def seed_order(seed):
 def _route_placement(root, output, nextpnr, invocation, seed):
     return route_after_synth(
         nextpnr=nextpnr, fixture=output/'synth.json', dest=output, device=board.TARGET,
-        qsf=root/menu.QSF, sdc=root/menu.evidence.SDC, freq='74.25',
+        qsf=root/QSF, sdc=root/menu.evidence.SDC, freq='74.25',
         seeds=seed_order(seed), weights=(PLACER_TIMING_WEIGHT,),
         critexp=PLACER_CRITICALITY_EXPONENT, budget=len(PLACER_SEEDS),
         mode='first-pass', extra=(), gpu_devices=(invocation.gpu_device,),
@@ -65,7 +69,7 @@ def build_commands(build_id, tools, *, seed=5, gpu_device=0, env=None):
         f"synth_intel_alm -nolutram -top top; stat; write_json {OUTPUT}/synth.json")
     builder = pnr_recipe.argv if env is None else pnr_recipe.build
     built = builder('fes.menu', tools['nextpnr-mistral'], f'{OUTPUT}/synth.json', seed,
-        gpu_device, output=OUTPUT, qsf=menu.QSF, sdc=menu.evidence.SDC,
+        gpu_device, output=OUTPUT, qsf=QSF, sdc=menu.evidence.SDC,
         **({} if env is None else {'env': env}), device=board.TARGET)
     route = built[0] if env is not None else built
     return ((str(tools['yosys']), '-p', program), route)
@@ -82,7 +86,8 @@ def create_manifest(root, repository, revision, record):
         'payload':{'file':'core.rbf','size':payload.stat().st_size,'sha256':board._sha256(payload)},
         'abi':{'id':'fes.application','major':1,'minor':0},
         'interfaces':[{'id':name,'major':1,'minor':minor,'required':True} for name,minor in (
-            ('fes.video.fixed-720p60',0),('fes.memory.hps-ddr',0),('fes.video.menu-display',0),('fes.video.menu-blitter',1))],
+            ('fes.video.fixed-720p60',0),('fes.memory.hps-ddr',0),('fes.video.menu-display',0),
+            ('fes.video.menu-blitter',1),('fes.audio.pcm-s16-stereo-48k',0))],
         'build':{'id':build_identity(record),'repository':repository,'revision':revision,
             'recipe_sha256':fields['recipe_sha256'],
             'toolchain':'; '.join(f'{name} {identity}' for name,identity in sorted(fields['tools'].items()))}})
@@ -109,7 +114,7 @@ def create_build_record(root, repository, revision, identities, *, identity_vers
             'parameters':{'device':board.TARGET,'top':'top','gpu_backend':gpu_backend,'router':'gpu',
                 'gpu_architectures':gpu_architectures,'seed':menu.seed_for('ddr',seed),
                 'seed_order':','.join(str(candidate) for candidate in seed_order(seed)),
-                'pixel_clock_hz':74250000,'reference_clock_hz':50000000,
+                'pixel_clock_hz':74250000,'audio_clock_hz':12288000,'reference_clock_hz':50000000,
                 'format2_package':True,'menu_display':True,'ddr':True,'diagnostic_enable':False}}
         return encode_build_record(functional_record_fields(root,fields,
             source_roots_for_producer(__name__, INPUTS, root),execution,pinned_inputs=INPUTS))

@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -353,6 +355,41 @@ class MenuSmokeSettleTests(unittest.TestCase):
         ready = self.menu.wait_for_structured_menu(clock=clock, sleep=sleep, run=subprocess.run)
         self.assertIsNone(ready)
         self.assertEqual(state["sleeps"], [])
+
+    def test_runtime_frame_reads_and_recognizes_the_720p_menu_slot(self) -> None:
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _kind, _value, _traceback):
+                return False
+
+            def read(self):
+                return b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", 1280, 720)
+
+        class Opener:
+            def __init__(self):
+                self.url = ""
+                self.timeout = 0
+
+            def open(self, request, timeout):
+                self.url = request.full_url
+                self.timeout = timeout
+                return Response()
+
+        with tempfile.TemporaryDirectory(prefix="fes-menu-runtime-frame-") as temporary:
+            self.menu.API = "http://private-host"
+            self.menu.FRAMES = Path(temporary)
+            self.menu.OPENER = Opener()
+            pixels = bytes(1280 * 720 * 3)
+            with mock.patch.object(self.menu.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    ["ffmpeg"], 0, stdout=pixels, stderr=b"")):
+                frame = self.menu.runtime_frame("10-menu-loaded")
+
+        self.assertEqual(self.menu.OPENER.url,
+                         "http://private-host/api/v1/session/frame?source=display&format=png")
+        self.assertEqual(self.menu.OPENER.timeout, 5)
+        self.assertTrue(self.menu.is_safe_black(frame), frame)
 
 
 class MenuSmokeMarkerTests(unittest.TestCase):

@@ -104,3 +104,34 @@ func TestMenuBlitterContract(t *testing.T) {
 		t.Error("missing emitted menu blitter capability")
 	}
 }
+
+func TestMenuAudioContract(t *testing.T) {
+	app, err := pack.LoadABI("../../packages/abi/fes_application.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]uint32{
+		"OpcodeMenuAudio": 23, "MenuAudioInfoIndex": 0, "MenuAudioClearIndex": 1,
+		"MenuAudioPushMonoIndex": 2, "MenuAudioLeftIndex": 3, "MenuAudioPushRightIndex": 4,
+		"MenuAudioCommitIndex": 5, "MenuAudioMagic": 0x4d41, "MenuAudioDepth": 2048,
+	}
+	for suffix, value := range want {
+		got, ok := app.Constant("FesApplication" + suffix)
+		if !ok || got != value {
+			t.Errorf("%s: got %d present %v want %d", suffix, got, ok, value)
+		}
+	}
+	cpp, err := emitcpp.GenerateABI(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, snippet := range []string{
+		"FesApplicationOpcodeMenuAudio = 0x17u",
+		"FesApplicationMenuAudioMagic = 0x4d41u",
+		"FesApplicationMenuAudioDepth = 0x800u",
+	} {
+		if !strings.Contains(cpp, snippet) {
+			t.Errorf("missing emitted constant %q", snippet)
+		}
+	}
+}

@@ -27,7 +27,7 @@ timing_weights = [10]
 search_weights = [10]
 critexp = 2
 freq = "74.25"
-qsf = "cores/fes-splash/constraints.qsf"
+qsf = "cores/fes-menu/constraints.qsf"
 sdc = "boards/de10nano/clocks.sdc"
 router = "gpu"
 backend = "HIP"
@@ -40,7 +40,7 @@ extra = []
 unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
 compress_rbf = true
 detailed_timing_report = true
-clocks = [{ name = "*", mhz = 74.25 }]
+clocks = [{ name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
 env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
 
 optional_env = {}
