@@ -153,6 +153,19 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 // bit 4+n. The configuration string's jn line names, per J1 button, the
 // standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
 // Main_MiSTer maps a pad; without a jn line the J1 names are matched.
+// One setting of the core's own menu: O (or o, the upper 32 bits) in its
+// configuration string, a field of the 128 status bits.
+struct MisterOption {
+	unsigned low = 0, width = 0;
+	std::string page, label;
+	std::vector<std::string> values;
+	bool disabled = false;
+};
+// The settings FES can honour that the core shows now, in the menu's order,
+// each status bit once.
+// Entries that drive what FES does not have (savestates, SNAC and the like)
+// are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
 std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
@@ -196,6 +209,14 @@ public:
 	// Backup RAM", once its writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
+	struct OptionState {
+		MisterOption option;
+		unsigned value = 0;
+	};
+	// The settings the core shows now, and their values.
+	Error Options(std::vector<OptionState>* options, std::uint64_t deadline);
+	// Set the setting whose lowest status bit is low, as a menu choice does.
+	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
 private:
 	Error Status(bool reset, std::uint64_t deadline);
 	// Upstream's 128-bit status: the session's bits, reset (bit 0) and, for
