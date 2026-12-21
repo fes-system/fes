@@ -14,6 +14,42 @@ SPEC.loader.exec_module(MODULE)
 
 
 class Pc286DE25AcceptanceTests(unittest.TestCase):
+    def test_preflight_validates_existing_stage_with_busybox_tools(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'kit').mkdir()
+            (d / 'disk').write_bytes(b'disk')
+            runner = object.__new__(MODULE.Pc286Runner)
+            runner.D, runner.disk, runner.disk_sha = d, d / 'disk', 'b' * 64
+            calls = []
+
+            def ssh(command, timeout):
+                calls.append(command)
+                if 'ls -a' in command:
+                    return '.\n..\n' + runner.disk_sha + '.img\n'
+                self.assertIn('wc -c < ', command)
+                self.assertNotIn('stat ', command)
+                return '4\n' + runner.disk_sha + '  staged.img\n'
+
+            runner.kssh_text = ssh
+            self.assertTrue(runner.storage_preflight())
+            self.assertEqual(len(calls), 2)
+            recorded = json.loads((d / 'kit/staging-preflight.json').read_text())
+            self.assertTrue(recorded['disk_already_staged'])
+
+    def test_preflight_refuses_a_mismatched_existing_stage(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'kit').mkdir()
+            (d / 'disk').write_bytes(b'disk')
+            runner = object.__new__(MODULE.Pc286Runner)
+            runner.D, runner.disk, runner.disk_sha = d, d / 'disk', 'b' * 64
+            runner.kssh_text = lambda command, timeout: (
+                runner.disk_sha + '.img\n' if 'ls -a' in command else '4\n' + 'c' * 64 + '  staged.img\n'
+            )
+            with self.assertRaisesRegex(RuntimeError, 'existing staged disk differs'):
+                runner.storage_preflight()
+
     def test_guest_save_and_relaunch_use_current_display_frame(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)

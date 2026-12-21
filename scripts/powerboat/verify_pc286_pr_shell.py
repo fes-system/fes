@@ -42,7 +42,7 @@ class Pc286Runner(base.Runner):
         disk_present = self.disk_sha + '.img' in entries
         if disk_present:
             path = '/run/fogcast/fesdata3/staged-disk-images/' + self.disk_sha + '.img'
-            proof = self.kssh_text(f"test -f {path} && test ! -L {path} && stat -c '%s' {path} && sha256sum {path}", timeout=60).splitlines()
+            proof = self.kssh_text(f"test -f {path} && test ! -L {path} && wc -c < {path} && sha256sum {path}", timeout=60).splitlines()
             if len(proof) != 2 or proof[0].strip() != str(self.disk.stat().st_size) or proof[1].split()[0] != self.disk_sha:
                 raise RuntimeError('existing staged disk differs; preserve it')
         images = [s for s in entries if re.fullmatch(r'[0-9a-f]{64}\.img', s)]
