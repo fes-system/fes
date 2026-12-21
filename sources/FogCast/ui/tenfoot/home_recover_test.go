@@ -353,3 +353,30 @@ func TestRoomErrorHint(t *testing.T) {
 		}
 	}
 }
+
+// With no home_room set, an installed example.home is Home too: a budget
+// failure at startup keeps that selected snapshot for the retries.
+func TestImplicitInstalledHomeStartupBudgetFailureKeepsSelection(t *testing.T) {
+	root := t.TempDir()
+	installedTestRoom(t, root, defaultHomeID, "Previous", "function draw() end")
+	selected := installedTestRoom(t, root, defaultHomeID, "Selected", spinningRoomScript)
+	h := newRoomHost(t)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app.roomBudget = rooms.DefaultBudget()
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{selected}), root)
+	app.SetHomeRooms(true)
+	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
+
+	app.mu.Lock()
+	app.showHomeLocked()
+	failed := app.room
+	app.mu.Unlock()
+	if failed == nil || failed.Revision() != selected.Revision || !errors.Is(failed.Err(), rooms.ErrBudget) {
+		t.Fatalf("startup trial did not retain the implicit Home: %v", failed)
+	}
+	packs, err := rooms.LoadDir(root)
+	if err != nil || len(packs) != 1 || packs[0].Revision != selected.Revision {
+		t.Fatalf("installed Home selection rolled back: %v %v", packs, err)
+	}
+}

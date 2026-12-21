@@ -36,7 +36,8 @@ var homeReopenBackoff = [homeAutoReopenMax]time.Duration{2 * time.Second, 10 * t
 // With no working room to protect, retain the selected Home or the setup
 // step's snapshot for a fresh attempt instead of rolling the selection back.
 func (a *App) retainFailedStartupRoomLocked(root bool, pack rooms.Pack, candidate *rooms.Instance, err error) bool {
-	home := root && pack.ID == strings.TrimSpace(a.homeRoom)
+	// With home_room unset or unresolvable, Home is the built-in one.
+	home := root && (pack.ID == strings.TrimSpace(a.homeRoom) || builtinHomeRoom(pack.ID))
 	setup := !a.roomStartup.until.IsZero() && a.roomStartup.room == nil && a.setup.step >= 0 && a.setup.step < len(setupSteps) && pack.ID == setupSteps[a.setup.step].room
 	if (!home && !setup) || candidate == nil || !errors.Is(err, rooms.ErrBudget) ||
 		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay || !a.homeRooms {
