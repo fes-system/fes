@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "embedded_host_support", Path(__file__).resolve().parents[1] /
-    "platform/embedded/tamago/host_support.py")
+    "platform/embedded/fesos/host_support.py")
 HOST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HOST)
 

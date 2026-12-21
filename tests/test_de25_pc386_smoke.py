@@ -198,7 +198,15 @@ class Pc386SmokeTests(unittest.TestCase):
                     archive.addfile(member, io.BytesIO(raw))
                 with self.assertRaisesRegex(RuntimeError, "fes.media.pc-floppy"):
                     smoke.package_contract(package, "head", f"fes.pc386-{model}")
-                content = (base_toml + '\n[[interfaces]]\nid = "fes.media.pc-floppy"\n'
+                floppy_only = (base_toml + '\n[[interfaces]]\nid = "fes.media.pc-floppy"\n'
+                               'major = 1\nminor = 0\nrequired = true\n').encode()
+                with tarfile.open(package, "w") as archive:
+                    member = tarfile.TarInfo("manifest.toml")
+                    member.size = len(floppy_only)
+                    archive.addfile(member, io.BytesIO(floppy_only))
+                with self.assertRaisesRegex(RuntimeError, "fes.media.atapi-cd"):
+                    smoke.package_contract(package, "head", f"fes.pc386-{model}")
+                content = (floppy_only.decode() + '\n[[interfaces]]\nid = "fes.media.atapi-cd"\n'
                            'major = 1\nminor = 0\nrequired = true\n').encode()
                 with tarfile.open(package, "w") as archive:
                     member = tarfile.TarInfo("manifest.toml")
@@ -211,24 +219,34 @@ class Pc386SmokeTests(unittest.TestCase):
                     smoke.package_contract(package, "base", f"fes.pc386-{model}")
 
     def test_native_capture_contract_accepts_486sx_486dx_and_pcp5_only_with_optional_marker(self):
+        base_ifaces = [
+            {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True},
+            {'id': 'fes.media.atapi-cd', 'major': 1, 'minor': 0, 'required': True},
+        ]
         case = {'build': {'revision': 'head'}, 'target': {'platform': 'de25_nano'},
-                'core': {'id': 'fes.pcp5'}}
+                'core': {'id': 'fes.pcp5'}, 'interfaces': list(base_ifaces)}
         with patch.object(smoke.tarfile, 'open'), patch.object(smoke.tomllib, 'loads', return_value=case):
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', False))
+            case['interfaces'] = base_ifaces[:1]
+            with self.assertRaisesRegex(RuntimeError, 'fes.media.atapi-cd'):
+                smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['interfaces'] = base_ifaces[1:]
+            with self.assertRaisesRegex(RuntimeError, 'fes.media.pc-floppy'):
+                smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['interfaces'] = list(base_ifaces)
             with self.assertRaisesRegex(RuntimeError, 'pcp5 package and slug'):
                 smoke.package_contract(None, 'head', 'fes.pc386')
-            case['interfaces'] = [smoke.CAPTURE]
+            case['interfaces'] = [smoke.CAPTURE, *base_ifaces]
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', True))
-            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}, *base_ifaces]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pcp5')
-            case['interfaces'] = [smoke.CAPTURE, {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
+            case['interfaces'] = [smoke.CAPTURE, *base_ifaces]
             case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
             case['core'] = {'id': 'fes.pc386', 'description': '486DX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486dx'), ('486dx', True))
-            case['interfaces'] = [{**smoke.CAPTURE, 'required': True},
-                                  {'id': 'fes.media.pc-floppy', 'major': 1, 'minor': 0, 'required': True}]
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}, *base_ifaces]
             with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pc386-486dx')
 
@@ -644,6 +662,13 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.package = "a" * 64
         run.receipt = {"model": "pcp5", "checks": {}}
         run.cli = Mock(return_value={"package_id": run.package})
+        cd_fx = {"boot_iso": {"media_id": "1" * 64}}
+        run._build_cd_fixtures = Mock(return_value=cd_fx)
+        run.cd_boot_smoke = Mock()
+        run.entry = Mock(return_value="cd-game")
+        run.boot = Mock()
+        run.cd_live_smoke = Mock()
+        run.stop = Mock()
         slow = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200",
                 "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
                 "soundinfo": smoke.benchmark.SB16_SOUNDINFO,
@@ -654,7 +679,12 @@ class QuakeBenchmarkTests(unittest.TestCase):
             run.receipt["checks"][name] = {**slow, "game_id": name, "loud_windows": 0 if arm == "sound_off" else 80}
         run.quake = Mock(side_effect=quake)
         with patch.object(smoke.benchmark, "fixture_inputs", return_value={}):
-            run.run("pcp5")
+            run.run("pcp5", native=True)
+        run.cd_boot_smoke.assert_called_once_with("1" * 64)
+        run.entry.assert_called_once_with("bench", "cdrom")
+        run.boot.assert_called_once_with("cd-game", "cdrom_freedos")
+        run.cd_live_smoke.assert_called_once_with("cd-game", cd_fx, True)
+        run.stop.assert_called_once_with("cdrom_stop")
         self.assertEqual(run.quake.call_args_list, [call("sound_off"), call("sound_on"), call("sound_on", "_repeat")])
         fps = run.receipt["checks"]["quake_fps"]
         self.assertTrue(fps["pass"])
@@ -1101,3 +1131,100 @@ class QuakeBenchmarkTests(unittest.TestCase):
                  self.assertRaises(SystemExit) as ctx:
                 smoke.main()
             self.assertEqual(ctx.exception.code, 2)
+
+    def test_atapi_smoke_com_matches_assembled_source(self):
+        self.assertEqual(len(smoke.ATAPI_SMOKE_COM), 880)
+        self.assertIn(b"FESpc386 CD-ROM", smoke.ATAPI_SMOKE_COM)
+        repo_root = Path(__file__).resolve().parents[1]
+        nasm = repo_root / "sources/misteross/build/sim/fes-i386-test386/nasm-2.16.03/nasm"
+        asm = repo_root / "scripts/atapi_smoke.asm"
+        if nasm.is_file() and asm.is_file():
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "atapitst.com"
+                subprocess.run([str(nasm), "-f", "bin", "-o", str(out), str(asm)], check=True)
+                self.assertEqual(out.read_bytes(), smoke.ATAPI_SMOKE_COM)
+
+    def test_cd_fixture_builders_produce_valid_iso_and_cue_bin(self):
+        boot = smoke.make_eltorito_iso(b"\xeb\xfe" + bytes(2046), media_type=2)
+        self.assertEqual(len(boot), 32 * 2048)
+        self.assertEqual(boot[16 * 2048:16 * 2048 + 7], b"\x01CD001\x01")
+        self.assertEqual(boot[17 * 2048:17 * 2048 + 7], b"\x00CD001\x01")
+        self.assertEqual(boot[17 * 2048 + 7:17 * 2048 + 30], b"EL TORITO SPECIFICATION")
+        self.assertEqual(boot[19 * 2048 + 32:19 * 2048 + 34], bytes((0x88, 0x02)))
+
+        data = smoke.make_data_iso({21: b"apple baker chair\r\n$"})
+        self.assertEqual(len(data), 32 * 2048)
+        self.assertTrue(data[21 * 2048:].startswith(b"apple baker chair\r\n$"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cue = smoke.make_atapi_cue_bin(tmp, "disc", b"cedar coral delta\r\n$", audio_sectors=10)
+            cue_text = cue.read_text()
+            self.assertIn("TRACK 01 MODE1/2352", cue_text)
+            self.assertIn("TRACK 02 AUDIO", cue_text)
+            self.assertIn("INDEX 01 00:00:32", cue_text)
+            raw = cue.with_suffix(".bin").read_bytes()
+            self.assertEqual(len(raw), 42 * 2352)
+            # LBA 21 user data starts after 12-byte sync + 4-byte header
+            self.assertTrue(raw[21 * 2352 + 16:].startswith(b"cedar coral delta\r\n$"))
+            # Audio track has nonzero 1 kHz sine PCM samples
+            audio = raw[32 * 2352:33 * 2352]
+            import struct as _struct
+            samples = [s[0] for s in _struct.iter_unpack("<hh", audio)]
+            rms = (sum(x * x for x in samples) / len(samples)) ** 0.5
+            self.assertGreater(rms, 10000)
+
+    def test_cd_boot_and_live_smoke_exercise_atapi_and_cdda_with_cleanup(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.package = "a" * 64
+        run.run_id = "run1"
+        run.args = SimpleNamespace(no_hdmi_audio=True, out=Path(tempfile.gettempdir()), kit="CBL")
+        run.receipt = {"checks": {}}
+        run.cli = Mock(side_effect=lambda *args: {"game_id": "cd-boot-game"} if args[0] == "core-entry" else {})
+        run.record = Mock()
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.wait_ocr = Mock()
+        run.wait_marker = Mock()
+        run.stop = Mock()
+        run.start_capture = Mock(return_value="e" * 64)
+        run.stop_capture = Mock(return_value=Path("cdda.wav"))
+        run.cd_boot_smoke("1" * 64)
+        self.assertEqual(run.cli.call_args.args, ("core-entry", "D25 pc386 HIL cd-boot run1", run.package, "cd", "1" * 64))
+        run.boot.assert_called_once_with("cd-boot-game", "cd_boot", drive="a")
+        run.stop.assert_called_once_with("cd_boot_stop")
+
+        fixtures = {
+            "probe_floppy": {"media_id": "2" * 64},
+            "disc1_iso": {"media_id": "3" * 64, "marker": "alpha beta gamma"},
+            "disc2_cue": {"media_id": "4" * 64, "marker": "delta echo foxtrot"},
+        }
+        with patch.object(smoke.time, "sleep"), \
+             patch.object(smoke, "audio_windows", return_value=[(9000.0, 1000.0)] * 60):
+            run.cd_live_smoke("game", fixtures, native=True)
+        run.wait_ocr.assert_called_with("cd_probe_copied", r"=>>|copied")
+        self.assertRegex("a:Natapitst.com =>> c:\\atapitst.com", r"=>>|copied")
+        cli_ops = [c.args[0] for c in run.cli.call_args_list]
+        self.assertIn("insert-floppy", cli_ops)
+        self.assertIn("eject-floppy", cli_ops)
+        self.assertEqual(cli_ops.count("insert-cd"), 2)
+        self.assertIn("eject-cd", cli_ops)
+        dos_cmds = [c.args[0] for c in run.dos_command.call_args_list]
+        self.assertLess(dos_cmds.index("c:\\atapitst p"), dos_cmds.index("c:\\atapitst g"))
+        self.assertLess(dos_cmds.index("c:\\atapitst g"), dos_cmds.index("c:\\atapitst t"))
+        self.assertLess(dos_cmds.index("c:\\atapitst t"), dos_cmds.index("c:\\atapitst s"))
+        run.stop_capture.assert_called_once_with("cd_cdda_native", "e" * 64, require_audible=True)
+
+        # Single transient click or wrong frequency must fail CD-DA native tone validation.
+        with patch.object(smoke.time, "sleep"), \
+             patch.object(smoke, "audio_windows", return_value=[(9000.0, 300.0)] + [(0.0, None)] * 59), \
+             self.assertRaisesRegex(RuntimeError, "CD-DA native audio tone not detected"):
+            run.cd_live_smoke("game", fixtures, native=True)
+
+        # Error during CD-DA capture must still stop the active native capture and restore text mode.
+        run.cli.reset_mock()
+        run.dos_command.reset_mock()
+        run.stop_capture = Mock(side_effect=RuntimeError("capture failed"))
+        with patch.object(smoke.time, "sleep"), self.assertRaisesRegex(RuntimeError, "capture failed"):
+            run.cd_live_smoke("game", fixtures, native=True)
+        self.assertIn(call("recording", "stop", "e" * 64), run.cli.call_args_list)
+        self.assertIn(call("c:\\atapitst t"), run.dos_command.call_args_list)

@@ -594,21 +594,11 @@ def _fes_hip_local_provision_hint(root: Path, lock_path: Path, configuration: st
         relative = lock_path.resolve().relative_to(root.resolve()).as_posix()
     except (OSError, ValueError):
         return ""
-    target = {
-        "toolchain.lock": "toolchain-fes",
-        "cores/fes-menu/toolchain.lock": "toolchain-fes-menu",
-        "cores/fes-pong/toolchain.lock": "toolchain-fes-pong",
-        "cores/fes-zx81/toolchain.lock": "toolchain-fes-zx81",
-        "cores/fes-coleco/toolchain.lock": "toolchain-fes-coleco",
-        "cores/fes-sms/toolchain.lock": "toolchain-fes-sms",
-        "cores/fes-sg1000/toolchain.lock": "toolchain-fes-sg1000",
-        "cores/fes-apple2/toolchain.lock": "toolchain-fes-apple2",
-        "cores/fes-c64/toolchain.lock": "toolchain-fes-c64",
-        "cores/fes-spectrum/toolchain.lock": "toolchain-fes-spectrum",
-        "cores/fes-atari-st/toolchain.lock": "toolchain-fes-atari-st",
-        "cores/fes-ramtest/toolchain.lock": "toolchain-fes-ramtest",
-        "cores/fes-riscv/toolchain.lock": "toolchain-fes-riscv",
-    }.get(relative)
+    # Every core's lock has its own make target, named for its directory.
+    parts = relative.split("/")
+    core = (len(parts) == 3 and parts[0] == "cores" and parts[2] == "toolchain.lock"
+            and re.fullmatch(r"fes-[a-z0-9][a-z0-9-]*", parts[1]))
+    target = "toolchain-fes" if relative == "toolchain.lock" else (core and "toolchain-" + parts[1])
     return f"; run `make {target}` to provision the FES HIP local toolchain" if target else ""
 
 

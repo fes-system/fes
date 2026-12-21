@@ -78,12 +78,12 @@ not listed there.
 | `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
-`[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
-threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+[config/mister-port-producer.toml](../config/mister-port-producer.toml)
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
 when that package is installed
 ([core package library](../sources/FogCast/docs/core-package-library.md));
 PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
-only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
+and MAME set zips only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
 FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
@@ -191,7 +191,7 @@ Install the published `.fcore` from the catalog (Tenfoot catalog, or
 or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
-BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` plus the owner's
+BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
 BIOS files. Stop returns to MENU.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,

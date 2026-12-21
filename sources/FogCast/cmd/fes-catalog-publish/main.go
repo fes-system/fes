@@ -144,15 +144,15 @@ func runPublish(args []string, out io.Writer) error {
 func runOSImage(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("os-image", flag.ContinueOnError)
 	linuxRelease := flags.String("linux-release", "", "appliance release directory holding release.json and rootfs.img")
-	tamagoFIT := flags.String("tamago-fit", "", "DE25 TamaGo dual-boot FIT (installed as FES/UPLOAD.BIN)")
+	fesosFIT := flags.String("fesos-fit", "", "DE25 FesOS dual-boot FIT (installed as FES/UPLOAD.BIN)")
 	version := flags.String("version", "", "TamaGo image version (Linux takes it from release.json)")
 	revision := flags.String("fes-revision", "", "full FES commit the TamaGo image was built from")
 	output := flags.String("output", "", "descriptor JSON to write")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *output == "" || (*linuxRelease == "") == (*tamagoFIT == "") {
-		return errors.New("os-image requires --output and exactly one of --linux-release or --tamago-fit")
+	if flags.NArg() != 0 || *output == "" || (*linuxRelease == "") == (*fesosFIT == "") {
+		return errors.New("os-image requires --output and exactly one of --linux-release or --fesos-fit")
 	}
 	var (
 		desc corecatalog.OSImageDescriptor
@@ -164,7 +164,7 @@ func runOSImage(args []string, out io.Writer) error {
 		}
 		desc, err = catalogpublish.LinuxImageDescriptor(*linuxRelease)
 	} else {
-		desc, err = catalogpublish.TamaGoImageDescriptor(*tamagoFIT, *version, *revision)
+		desc, err = catalogpublish.FesOSImageDescriptor(*fesosFIT, *version, *revision)
 	}
 	if err != nil {
 		return err

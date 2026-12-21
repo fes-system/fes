@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_build():
-    path = ROOT / 'platform/embedded/tamago/build.py'
+    path = ROOT / 'platform/embedded/fesos/build.py'
     spec = importlib.util.spec_from_file_location('fes_tamago_build_hdmi_test', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -27,13 +27,13 @@ Linux-free FesOS ELF at EL1 (no Linux kernel or C runtime).
 
 ## QEMU check
 
-Requires the pinned TamaGo compiler ([../tamago/README.md](../tamago/README.md)),
+Requires the pinned TamaGo compiler ([../tamago/README.md](../fesos/README.md)),
 QEMU AArch64, an AArch64 GNU cross toolchain, and clean Terasic U-Boot at
 commit `d0f8813fd6bf8191d49c8b8d2035ffd2ae10c413`
 ([../firmware/README.md](../firmware/README.md)):
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/tamago/run.py probe \
+FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py probe \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /absolute/path/qemu-system-aarch64 --output out/entry-native-probe
 
@@ -53,7 +53,7 @@ python3 platform/embedded/entry/verify.py \
 `verify.py` runs 14 independent QEMU guests covering valid handoff plus corrupt
 ELF, overlap, gzip/CRC/DEFLATE, wrong-EL, feature-mask and table-CRC failure
 cases. To run the Tenfoot model Play/Back suite through U-Boot + entry, run the
-[model Play test](../tamago/README.md#tenfoot-play-and-return-through-the-model),
+[model Play test](../fesos/README.md#tenfoot-play-and-return-through-the-model),
 wrap `play.elf` with `build.py`, and run `verify_tenfoot.py`.
 
 ## Nano candidate

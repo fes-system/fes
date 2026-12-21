@@ -695,6 +695,11 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
     directory = OUTPUT / suite
     directory.mkdir(parents=True, exist_ok=True)
     command = [str(testbench), '--bios', str(images['bios']), '--vgabios', str(images['vgabios']), *arguments]
+    if '--boot-device' not in arguments and '--floppy' not in arguments:
+        # HDD-only suites mount no media in A:; boot C: first so POST skips
+        # the authentic ~1.05 s empty-floppy timeout (#749). Floppy suites
+        # pass --floppy or --boot-device 1; CD suites pass --boot-device 2.
+        command += ['--boot-device', '0']
     if 'fes_at' in images:
         # Press Enter during POST, before the DOS command queue starts.
         command += ['--boot-key', '0.1:\n']

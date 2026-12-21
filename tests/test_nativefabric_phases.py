@@ -5,7 +5,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-TAMAGO = ROOT / "platform/embedded/tamago"
+TAMAGO = ROOT / "platform/embedded/fesos"
 # Read the runner's literal policy without importing build tooling into the
 # shared parent-test interpreter or changing its module search path.
 tree = ast.parse((TAMAGO / "nativefabric/verify.py").read_text())

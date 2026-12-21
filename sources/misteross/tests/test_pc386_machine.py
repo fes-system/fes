@@ -1298,6 +1298,39 @@ class SystemTest(unittest.TestCase):
             self.assertTrue((sim.ROOT / path).is_file(), path)
 
 
+class RunMachineBootDeviceTest(unittest.TestCase):
+    """HDD-only suites boot C: first; floppy and explicit boot-device runs stay unchanged (#749)."""
+
+    def capture_command(self, arguments):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            images = {'bios': output / 'bios.bin', 'vgabios': output / 'vgabios.bin'}
+            completed = mock.Mock(returncode=0, stdout='', stderr='')
+            with mock.patch.object(sim, 'OUTPUT', output), \
+                    mock.patch.object(sim.subprocess, 'run', return_value=completed) as run, \
+                    mock.patch.object(sim, 'parse_boot', return_value={
+                        'end': None, 'mouse': None, 'panic': [], 'opl2': None,
+                        'opl2_mismatch': None, 'vga': {}, 'debug': [],
+                    }), \
+                    mock.patch.object(sim, 'timing_failures', return_value=[]), \
+                    mock.patch.object(sim, 'store_failures', return_value=[]):
+                sim.run_machine(output / 'machine_tb', 'suite', arguments, images)
+        return run.call_args.args[0]
+
+    def test_hdd_only_defaults_to_boot_device_0(self):
+        command = self.capture_command(['--disk', 'dos.img'])
+        self.assertEqual(command[-2:], ['--boot-device', '0'])
+
+    def test_floppy_run_does_not_override_boot_device(self):
+        command = self.capture_command(['--disk', 'dos.img', '--floppy', 'A:a.img'])
+        self.assertNotIn('--boot-device', command)
+
+    def test_explicit_boot_device_is_preserved(self):
+        command = self.capture_command(['--disk', 'dos.img', '--boot-device', '2'])
+        self.assertEqual(command.count('--boot-device'), 1)
+        self.assertEqual(command[command.index('--boot-device') + 1], '2')
+
+
 if __name__ == '__main__':
     unittest.main()
 

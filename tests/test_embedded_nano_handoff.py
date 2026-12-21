@@ -139,7 +139,7 @@ class NanoExportTests(unittest.TestCase):
                    "ram_start": 0x84000000, "ram_end": 0x94000000, "uart_base": 0x10c02100,
                    "entry_image_sha256": prepare.sha(image), "entry_image_size": 64,
                    "firmware_profile_sha256": prepare.sha(HERE / "probe-profile.json"), "sources": {},
-                   "native_build_sources":{"platform/embedded/tamago/build.py":prepare.sha(HERE.parent/'tamago/build.py')}}
+                   "native_build_sources":{"platform/embedded/fesos/build.py":prepare.sha(HERE.parent/'fesos/build.py')}}
         bind_payload(entry,receipt)
         (entry / "result.json").write_text(json.dumps(receipt))
         return source, entry, bootm
@@ -265,7 +265,7 @@ class NanoExportTests(unittest.TestCase):
             with self.subTest(mutation=mutation),tempfile.TemporaryDirectory() as tmp:
                 source,entry,bootm=self.fixture(Path(tmp));before=bootm.read_bytes()
                 path=entry/'result.json';receipt=json.loads(path.read_text())
-                if mutation=='source':receipt['native_build_sources']['platform/embedded/tamago/build.py']='0'*64
+                if mutation=='source':receipt['native_build_sources']['platform/embedded/fesos/build.py']='0'*64
                 elif mutation=='missing':receipt.pop('native_build_sources')
                 elif mutation=='escape':receipt['native_build_sources']={'../AGENTS.md':'0'*64}
                 else:receipt['firmware_profile_sha256']='a'*64

@@ -20,7 +20,7 @@ class MenuTraceTests(unittest.TestCase):
         base = fixtures.NativeContainedConfigurationTraceTests()
         self.identity = dict(base.identity, control_abi=0x10203043)
         self.configuration = base.configuration
-        self.memory = json.loads((ROOT/'platform/embedded/tamago/nativefabric/testdata/hps-menu-memory.json').read_bytes())
+        self.memory = json.loads((ROOT/'platform/embedded/fesos/nativefabric/testdata/hps-menu-memory.json').read_bytes())
         self.memory.update(package_id=self.identity['package_id'], build_id=self.identity['build_id'])
         self.mapping = dict(format=2, scope='pinned-tamago-el1-resources-excluded-v2', ram_base=0x84000000, ram_bytes=256<<20,
                             control_base=0x20010400, control_bytes=256, dma_base=0x94800000, dma_bytes=8<<20,

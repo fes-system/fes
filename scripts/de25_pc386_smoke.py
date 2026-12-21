@@ -4,11 +4,13 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -77,17 +79,20 @@ def package_contract(package, head, slug):
     with tarfile.open(package) as archive:
         descriptor = tomllib.loads(archive.extractfile("manifest.toml").read().decode())
     require(descriptor["build"]["revision"] == head, "pc386 package revision differs from the selected head")
+    interfaces = {entry["id"] for entry in descriptor.get("interfaces", [])}
     markers = [entry for entry in descriptor.get("interfaces", []) if entry["id"] == CAPTURE["id"]]
     if descriptor["core"]["id"] == "fes.pcp5":
         require(descriptor["target"]["platform"] == "de25_nano" and slug == "fes.pcp5",
                 "pcp5 requires the DE25 pcp5 package and slug")
+        require("fes.media.pc-floppy" in interfaces, "DE25 pcp5 package must declare fes.media.pc-floppy")
+        require("fes.media.atapi-cd" in interfaces, "DE25 pcp5 package must declare fes.media.atapi-cd")
         require(not markers or markers == [CAPTURE],
                 "native capture marker requires the fixed DE25 pc386-native contract")
         return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
-    interfaces = {entry["id"] for entry in descriptor.get("interfaces", [])}
     require("fes.media.pc-floppy" in interfaces, "DE25 pc386 package must declare fes.media.pc-floppy")
+    require("fes.media.atapi-cd" in interfaces, "DE25 pc386 package must declare fes.media.atapi-cd")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
@@ -118,7 +123,7 @@ def capture_views(output):
     return {"pid": readers[0][0], "start_ticks": readers[0][1], "ranges": sorted(ranges)}
 
 
-def preflight(drives, model, pair=False):
+def preflight(drives, model, pair=False, require_media_tools=None):
     disks = ("pmode", "bench") if model == "486dx" else ("pmode",)
     if pair:
         require(model in {"486dx", "pcp5"}, "Quake requires a CPU model with x87")
@@ -133,7 +138,9 @@ def preflight(drives, model, pair=False):
                     f"fixture identity mismatch: {path}")
     for tool in ("ffmpeg", "tesseract"):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
-    if not pair:
+    if require_media_tools is None:
+        require_media_tools = not pair
+    if require_media_tools:
         for tool in ("mformat", "mcopy", "mtype"):
             require(shutil.which(tool), f"required floppy tool missing: {tool}")
 
@@ -289,6 +296,160 @@ def freedos_boot_reading(frame, seen, drive="c"):
         if freedos_visible(text, drive=drive):
             return text
     return text
+
+
+ATAPI_SMOKE_COM = bytes.fromhex(
+    "fc8cc88ed88ec031c98a0e8000be810085c97436ac493c2074f63c0974f20c20"
+    "3c6974383c75746e3c720f84cc003c700f84e2003c730f84f2003c670f840201"
+    "3c740f8406013c657455c6062d04eec6062e0400c6062f0400e90701be7b03bf"
+    "3004b92400e857010f82ea00a8210f85e400be3804bfab03b90300f3a60f85d5"
+    "00be4004bfae03b90c00f3a60f85c600baba03e9f400b306b728bacd03eb09b3"
+    "02b73aba0204eb005352be6303bf300431c9e80a01723aa8207536a8017432be"
+    "6f03bf3004b91200e8f4007224a82175205a5b8a26320480e40f88262e048a0e"
+    "3c04880e2f0438dc750b38f97507e999005a5beb61a22d04eb69be8703bf3004"
+    "b94000e8b900724ea821754ac6066f0424ba3004eb74be9303bf300431c9e89e"
+    "007233a821752fbae203eb5ebe9f03bf300431c9e88800721da8217519baf203"
+    "eb48b81300cd10b8004ccd21b80300cd10b8004ccd21a22d04c6062e0400c606"
+    "2f0400a02d04bf1e04e82700a02e04bf2104e81e00a02f04bf2404e81500ba13"
+    "04b409cd21b8014ccd21b409cd21b8004ccd2150c0e804e8030058240f04303c"
+    "3976020407aac3ba770166b900004000eca8807408664975f7b0fff9c3f8c389"
+    "0e2904893e2b0456e8dcff5e0f829100ba7603b002eeba710130c0eeba740130"
+    "c0ee42b008ee42b0a0ee42b0a0ee56e8b5ff5e7262a821755ea808745aba7001"
+    "b90600f36fe89fff724da808743dba7401ec88c342ec88c743d1eb74e8ba7001"
+    "8b3e2b04ed833e2904027208ab832e290402eb0e833e2904017507aac7062904"
+    "00004b75df893e2b04ebba88c3ba760330c0ee88d8f8c388c3ba760330c0ee88"
+    "d8f9c30000000000000000000000000300000012000000000000001200000024"
+    "000000000000002800000000150000010000004500000000200005dc0000004e"
+    "000000000000000000000046455370633338362043442d524f4d617461706920"
+    "696e7175697279206f6b0d0a24617461706920617474656e74696f6e206f6b0d"
+    "0a24617461706920706c6179206f6b0d0a2461746170692073746f70206f6b0d"
+    "0a24617461706920656a656374206f6b0d0a246174617069206661696c203030"
+    "2030302030300d0a240000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000000"
+    "00000000000000000000000000000000"
+)
+CD_AUDIO_SECTORS = 1500  # 20.0 s at 75 Red Book sectors/s
+CD_AUDIO_FREQ_HZ = 1000
+
+
+def make_eltorito_iso(boot_image, media_type=2, data_sectors=None, minimum_sectors=32):
+    """Build a minimal ISO-9660 + El Torito bootable disc image (2048-byte sectors)."""
+    boot_lba = 20
+    boot_padded_len = ((max(len(boot_image), 2048) + 2047) // 2048) * 2048
+    boot_sectors = boot_padded_len // 2048
+    highest_lba = max([boot_lba + boot_sectors, minimum_sectors, *(k + 1 for k in (data_sectors or {}))])
+    buf = bytearray(highest_lba * 2048)
+
+    def put_both32(off, val):
+        buf[16 * 2048 + off:16 * 2048 + off + 4] = val.to_bytes(4, "little")
+        buf[16 * 2048 + off + 4:16 * 2048 + off + 8] = val.to_bytes(4, "big")
+
+    def put_both16(off, val):
+        buf[16 * 2048 + off:16 * 2048 + off + 2] = val.to_bytes(2, "little")
+        buf[16 * 2048 + off + 2:16 * 2048 + off + 4] = val.to_bytes(2, "big")
+
+    pvd = 16 * 2048
+    buf[pvd:pvd + 7] = b"\x01CD001\x01"
+    buf[pvd + 40:pvd + 72] = b"FESCD01".ljust(32, b" ")
+    put_both32(80, highest_lba)
+    put_both16(120, 1)
+    put_both16(124, 1)
+    put_both16(128, 2048)
+
+    br = 17 * 2048
+    buf[br:br + 7] = b"\x00CD001\x01"
+    buf[br + 7:br + 39] = b"EL TORITO SPECIFICATION".ljust(32, b"\x00")
+    buf[br + 0x47:br + 0x4b] = (19).to_bytes(4, "little")
+
+    buf[18 * 2048:18 * 2048 + 7] = b"\xffCD001\x01"
+
+    cat = 19 * 2048
+    val = bytearray(32)
+    val[0] = 0x01
+    val[30] = 0x55
+    val[31] = 0xAA
+    words = [int.from_bytes(val[i:i + 2], "little") for i in range(0, 32, 2)]
+    val[28:30] = ((-sum(words)) & 0xffff).to_bytes(2, "little")
+    buf[cat:cat + 32] = val
+
+    sector_count = 4 if media_type == 0 else 1
+    ent = bytearray(32)
+    ent[0] = 0x88
+    ent[1] = media_type
+    ent[2:4] = (0x07c0).to_bytes(2, "little")
+    ent[6:8] = sector_count.to_bytes(2, "little")
+    ent[8:12] = boot_lba.to_bytes(4, "little")
+    buf[cat + 32:cat + 64] = ent
+
+    buf[boot_lba * 2048:boot_lba * 2048 + len(boot_image)] = boot_image
+    for lba, sector_bytes in (data_sectors or {}).items():
+        buf[lba * 2048:(lba + 1) * 2048] = sector_bytes[:2048].ljust(2048, b"\x00")
+    return bytes(buf)
+
+
+def make_data_iso(data_sectors, minimum_sectors=32):
+    """Build a minimal ISO-9660 data disc image (2048-byte sectors)."""
+    highest_lba = max([minimum_sectors, *(k + 1 for k in (data_sectors or {}))])
+    buf = bytearray(highest_lba * 2048)
+
+    def put_both32(off, val):
+        buf[16 * 2048 + off:16 * 2048 + off + 4] = val.to_bytes(4, "little")
+        buf[16 * 2048 + off + 4:16 * 2048 + off + 8] = val.to_bytes(4, "big")
+
+    def put_both16(off, val):
+        buf[16 * 2048 + off:16 * 2048 + off + 2] = val.to_bytes(2, "little")
+        buf[16 * 2048 + off + 2:16 * 2048 + off + 4] = val.to_bytes(2, "big")
+
+    pvd = 16 * 2048
+    buf[pvd:pvd + 7] = b"\x01CD001\x01"
+    buf[pvd + 40:pvd + 72] = b"FESCDDATA".ljust(32, b" ")
+    put_both32(80, highest_lba)
+    put_both16(120, 1)
+    put_both16(124, 1)
+    put_both16(128, 2048)
+    buf[17 * 2048:17 * 2048 + 7] = b"\xffCD001\x01"
+    for lba, sector_bytes in (data_sectors or {}).items():
+        buf[lba * 2048:(lba + 1) * 2048] = sector_bytes[:2048].ljust(2048, b"\x00")
+    return bytes(buf)
+
+
+def make_atapi_cue_bin(directory, stem, data_lba21, audio_sectors=CD_AUDIO_SECTORS, freq_hz=CD_AUDIO_FREQ_HZ, amplitude=16000):
+    """Build a 2-track MODE1/2352 + AUDIO .cue/.bin disc image."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    bin_path = directory / f"{stem}.bin"
+    cue_path = directory / f"{stem}.cue"
+    iso = make_data_iso({21: data_lba21}, minimum_sectors=32)
+    sync = b"\x00" + b"\xff" * 10 + b"\x00"
+
+    def bcd(x):
+        return ((x // 10) << 4) | (x % 10)
+
+    with bin_path.open("wb") as out:
+        for lba in range(len(iso) // 2048):
+            abs_lba = lba + 150
+            m, rem = divmod(abs_lba, 75 * 60)
+            s, f = divmod(rem, 75)
+            header = bytes((bcd(m), bcd(s), bcd(f), 0x01))
+            out.write(sync + header + iso[lba * 2048:(lba + 1) * 2048] + bytes(288))
+        total_frames = audio_sectors * 588
+        phase_step = 2.0 * math.pi * freq_hz / 44100.0
+        sector = bytearray(2352)
+        frame_idx = 0
+        while frame_idx < total_frames:
+            for pos in range(588):
+                sample = int(amplitude * math.sin((frame_idx + pos) * phase_step))
+                struct.pack_into("<hh", sector, pos * 4, sample, sample)
+            out.write(sector)
+            frame_idx += 588
+    cue_path.write_text(
+        f'FILE "{bin_path.name}" BINARY\n'
+        "  TRACK 01 MODE1/2352\n"
+        "    INDEX 01 00:00:00\n"
+        "  TRACK 02 AUDIO\n"
+        "    INDEX 01 00:00:32\n"
+    )
+    return cue_path
 
 
 MARKER_WORDS = (
@@ -782,6 +943,15 @@ class Smoke:
         self.record(name, evidence)
         return evidence
 
+    def _ensure_boot_floppy(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        boot_src = repo_root / "sources/misteross/build/sim/fes-pc386/freedos-floppy.img"
+        if not boot_src.is_file():
+            subprocess.run([sys.executable, str(repo_root / "sources/misteross/scripts/build_pc386_freedos_image.py"),
+                            "--profile", "floppy-boot", "--download"],
+                           check=True, cwd=repo_root / "sources/misteross", timeout=300)
+        return boot_src
+
     def _build_floppy_fixtures(self):
         floppy_dir = self.args.out / "floppies"
         stage_dir = floppy_dir / "stage"
@@ -805,12 +975,7 @@ class Smoke:
                     f"core-media-install returned invalid media_id for {filename}: {installed}")
             return {"path": str(path), "media_id": media_id}
 
-        repo_root = Path(__file__).resolve().parents[1]
-        boot_src = repo_root / "sources/misteross/build/sim/fes-pc386/freedos-floppy.img"
-        if not boot_src.is_file():
-            subprocess.run([sys.executable, str(repo_root / "sources/misteross/scripts/build_pc386_freedos_image.py"),
-                            "--profile", "floppy-boot", "--download"],
-                           check=True, cwd=repo_root / "sources/misteross", timeout=300)
+        boot_src = self._ensure_boot_floppy()
         boot_dst = floppy_dir / "boot-1440.img"
         shutil.copyfile(boot_src, boot_dst)
         boot_installed = self.cli("core-media-install", str(boot_dst))
@@ -835,6 +1000,148 @@ class Smoke:
         }
         self.record("floppy_fixtures", fixtures)
         return fixtures
+
+    def _build_cd_fixtures(self):
+        cd_dir = self.args.out / "cdrom"
+        stage_dir = cd_dir / "stage"
+        cd_dir.mkdir(parents=True, exist_ok=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        mtools_env = dict(os.environ, MTOOLS_SKIP_CHECK="1", MTOOLSRC="/dev/null", TZ="UTC")
+
+        def install_cd(path):
+            installed = self.cli("core-cd-install", str(path))
+            media_id = installed.get("media_id", "")
+            require(re.fullmatch(r"[0-9a-f]{64}", media_id) is not None,
+                    f"core-cd-install returned invalid media_id for {path.name}: {installed}")
+            return {"path": str(path), "media_id": media_id}
+
+        boot_src = self._ensure_boot_floppy()
+        boot_iso = cd_dir / "boot-fd144.iso"
+        boot_iso.write_bytes(make_eltorito_iso(boot_src.read_bytes(), media_type=2))
+
+        marker1 = numeric_marker()
+        marker2 = numeric_marker()
+        while marker2 == marker1:
+            marker2 = numeric_marker()
+
+        disc1_iso = cd_dir / "disc1-data.iso"
+        disc1_iso.write_bytes(make_data_iso({21: (marker1 + "\r\n$").encode("ascii")}))
+        disc2_cue = make_atapi_cue_bin(cd_dir, "disc2-mixed", (marker2 + "\r\n$").encode("ascii"))
+
+        probe_floppy = cd_dir / "atapi-probe.img"
+        probe_floppy.write_bytes(bytes(1440 * 1024))
+        subprocess.run(["mformat", "-i", str(probe_floppy), "-f", "1440", "-v", "ATAPI", "::"],
+                       check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+        staged = stage_dir / "ATAPITST.COM"
+        staged.write_bytes(ATAPI_SMOKE_COM)
+        subprocess.run(["mcopy", "-m", "-i", str(probe_floppy), str(staged), "::ATAPITST.COM"],
+                       check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+        probe_installed = self.cli("core-media-install", str(probe_floppy))
+        probe_id = probe_installed.get("media_id", "")
+        require(re.fullmatch(r"[0-9a-f]{64}", probe_id) is not None,
+                f"core-media-install returned invalid media_id for atapi-probe.img: {probe_installed}")
+
+        fixtures = {
+            "boot_iso": install_cd(boot_iso),
+            "disc1_iso": {**install_cd(disc1_iso), "marker": marker1},
+            "disc2_cue": {**install_cd(disc2_cue), "marker": marker2},
+            "probe_floppy": {"path": str(probe_floppy), "media_id": probe_id},
+        }
+        self.record("cd_fixtures", fixtures)
+        return fixtures
+
+    def wait_marker(self, name, marker, timeout=20):
+        def check(frame):
+            return {"value": marker} if marker_visible(frame, marker) else None
+        evidence = self.wait_for(name, check, timeout)
+        self.record(name, evidence)
+        return evidence
+
+    def cd_boot_smoke(self, boot_cd_media_id):
+        entry = self.cli("core-entry", f"D25 pc386 HIL cd-boot {self.run_id}",
+                         self.package, "cd", boot_cd_media_id)
+        game = entry["game_id"]
+        self.record("cd_boot_entry", {"game_id": game, "media_id": boot_cd_media_id})
+        self.boot(game, "cd_boot", drive="a")
+        self.dos_command("dir")
+        self.wait_ocr("cd_boot_dir", r"\bFDB[O08]{2}T\b")
+        self.stop("cd_boot_stop")
+
+    def cd_live_smoke(self, game, fixtures, native=False):
+        self.cli("insert-floppy", "A", game, fixtures["probe_floppy"]["media_id"])
+        self.dos_command("copy /y a:\\atapitst.com c:\\atapitst.com")
+        self.wait_ocr("cd_probe_copied", r"=>>|copied")
+        self.cli("eject-floppy", "A")
+
+        self.cli("insert-cd", game, fixtures["disc1_iso"]["media_id"])
+        self.dos_command("cls")
+        self.dos_command("c:\\atapitst i")
+        self.wait_marker("cd_inquiry", "atapi inquiry ok")
+        self.dos_command("c:\\atapitst u")
+        self.wait_marker("cd_insert_attention", "atapi attention ok")
+        self.dos_command("c:\\atapitst r")
+        self.wait_marker("cd_iso_read", fixtures["disc1_iso"]["marker"])
+
+        self.cli("insert-cd", game, fixtures["disc2_cue"]["media_id"])
+        self.dos_command("cls")
+        self.dos_command("c:\\atapitst u")
+        self.wait_marker("cd_swap_attention", "atapi attention ok")
+        self.dos_command("c:\\atapitst r")
+        self.wait_marker("cd_cue_read", fixtures["disc2_cue"]["marker"])
+
+        self.dos_command("cls")
+        no_hdmi_audio = getattr(self.args, "no_hdmi_audio", False)
+        if no_hdmi_audio:
+            require(native, "CD-DA audio check without physical HDMI capture requires fes.capture.pc386-native")
+            self.dos_command("c:\\atapitst p")
+            self.wait_marker("cd_cdda_play", "atapi play ok")
+            # pc386_native_capture_reader fixes --video-size 320 400; capture in Mode 13h.
+            self.dos_command("c:\\atapitst g")
+            time.sleep(0.5)
+            capture = None
+            stopped = False
+            try:
+                capture = self.start_capture("cd_cdda_native")
+                time.sleep(5)
+                wav_path = self.stop_capture("cd_cdda_native", capture, require_audible=True)
+                stopped = True
+            finally:
+                if capture is not None and not stopped:
+                    try:
+                        self.cli("recording", "stop", capture)
+                    except Exception:
+                        pass
+                self.dos_command("c:\\atapitst t")
+                time.sleep(0.5)
+            self.dos_command("c:\\atapitst s")
+            self.wait_marker("cd_cdda_stop", "atapi stop ok")
+            audio_source = "pc386-native"
+            audio_ok, audio_note = judge_audio(
+                audio_windows(wav_path), {"min_rms": NATIVE_AUDIO_MIN_RMS, "tone_hz": CD_AUDIO_FREQ_HZ})
+            require(audio_ok, f"CD-DA native audio tone not detected: {audio_note}")
+        else:
+            audio_dir = self.args.out / "cd-cdda-audio"
+            audio_dir.mkdir(exist_ok=True)
+            recorder = AudioRecorder(audio_dir, self.args.kit)
+            recorder.start()
+            try:
+                self.dos_command("c:\\atapitst p")
+                self.wait_marker("cd_cdda_play", "atapi play ok")
+                time.sleep(5)
+                self.dos_command("c:\\atapitst s")
+                self.wait_marker("cd_cdda_stop", "atapi stop ok")
+            finally:
+                recorder.stop()
+            audio_source = "hdmi"
+            audio_ok, audio_note = judge_audio(
+                audio_windows(recorder.path), {"min_rms": HDMI_AUDIO_MIN_RMS, "tone_hz": CD_AUDIO_FREQ_HZ})
+            require(audio_ok, f"CD-DA HDMI audio not detected: {audio_note}")
+        self.record("cd_cdda_audio", {"audio_source": audio_source, "audio": audio_note})
+
+        self.cli("eject-cd")
+        self.dos_command("cls")
+        self.dos_command("c:\\atapitst e")
+        self.wait_marker("cd_eject", "atapi eject ok")
 
     def floppy_boot_smoke(self, boot_media_id):
         entry = self.cli("core-entry", f"D25 pc386 HIL floppy-boot {self.run_id}",
@@ -948,6 +1255,13 @@ class Smoke:
         installed = self.cli("core-install", str(self.args.package))
         require(installed.get("package_id") == self.package, "installed pc386 package ID mismatch")
         if self.args.quake_pair or model == "pcp5":
+            if model == "pcp5" and not self.args.quake_pair:
+                cd_fixtures = self._build_cd_fixtures()
+                self.cd_boot_smoke(cd_fixtures["boot_iso"]["media_id"])
+                cd_game = self.entry("bench", "cdrom")
+                self.boot(cd_game, "cdrom_freedos")
+                self.cd_live_smoke(cd_game, cd_fixtures, native)
+                self.stop("cdrom_stop")
             self.record("quake_fixture", benchmark.fixture_inputs(self.args.drives / "bench.img"))
             self.quake("sound_off")
             self.quake("sound_on")
@@ -967,6 +1281,8 @@ class Smoke:
             return
         floppies = self._build_floppy_fixtures()
         self.floppy_boot_smoke(floppies["boot"]["media_id"])
+        cd_fixtures = self._build_cd_fixtures()
+        self.cd_boot_smoke(cd_fixtures["boot_iso"]["media_id"])
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = numeric_marker()
@@ -978,6 +1294,7 @@ class Smoke:
         self.dos_command("type feshil.txt")
         self.record("save_before_stop", self.wait_for("save-before-stop", read_marker, 15))
         self.floppy_live_smoke(game, floppies)
+        self.cd_live_smoke(game, cd_fixtures, native)
         self.doom("doom", native)
         abandoned = self.start_capture("live_at_core_stop") if native else None
         self.stop("doom_stop")
@@ -1028,7 +1345,8 @@ def main():
     if args.quake_pair and model == "486sx":
         parser.error("Quake requires an x87 CPU model")
     if args.preflight:
-        preflight(args.drives, model, args.quake_pair or model == "pcp5")
+        preflight(args.drives, model, args.quake_pair or model == "pcp5",
+                  require_media_tools=not args.quake_pair)
         if native:
             require(shutil.which("ffprobe"), "native capture requires ffprobe")
         print(f"pinned DE25 {model} fixtures verified")

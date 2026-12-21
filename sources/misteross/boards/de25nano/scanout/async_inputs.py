@@ -208,6 +208,17 @@ def managed_dreamcast(directory):
     path = Path(directory).parent / 'build-inputs.json'
     return path.is_file() and _dreamcast_record(json.loads(path.read_bytes()))
 
+def _family_selection(core_id):
+    """A native family's (profile, producer), from its fes/core.toml [de25] (ADR 0015)."""
+    from scripts import core_family
+    from scripts.functional_execution import read_execution_data
+    try:
+        family = core_family.de25_cores(Path(__file__).resolve().parents[5], reader=read_execution_data).get(core_id)
+    except core_family.FamilyError as error:
+        raise BuildError('DE25 asynchronous inputs: ' + str(error)) from error
+    return family and (family['input_profile'], family['producer'])
+
+
 def bindings(directory, *, retained_source_inputs=None):
     directory = Path(directory)
     hps = directory / 'combined/hps'
@@ -219,17 +230,13 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.zx80': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.ts1000': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.ts1500': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
-                 'fes.spectrum': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
-                 'fes.spectrum128': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
-                 'fes.spectrum-plus3': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
-                 'fes.pentagon': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
                  'fes.atari-st': ('computer', 'boards/de25nano/producers/build_atari_st_package.py'),
                  'fes.pc386': ('computer', 'boards/de25nano/producers/build_pc386_package.py'),
                  'fes.pcp5': ('computer', 'boards/de25nano/producers/build_pcp5_package.py'),
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
-                 }.get(params['core_id'])
+                 }.get(params['core_id']) or _family_selection(params['core_id'])
     if mister_port(params):
         selection = ('computer', MISTER_PORT_RECIPE)
     if _dreamcast_record(fields):

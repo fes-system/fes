@@ -99,7 +99,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: "could not prepare " + what + " and BIOS", Cause: err}
+			Message: "could not prepare " + what + " and BIOS: " + err.Error(), Cause: err}
 	}
 	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }

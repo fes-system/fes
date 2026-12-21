@@ -38,7 +38,7 @@ def verify(uboot, entry, sdk, recovery, files, output, *, recovery_profile='stan
             any(receipt.get(name) is not False for name in ('hardware_actions', 'power_on_qualified', 'reboot_persistence_qualified'))):
         raise ValueError('launcher receipt differs from the admitted build and recovery inputs')
     selected = {Path(name): digest for name, digest in inputs.items()}
-    with tempfile.TemporaryDirectory(prefix='fes-tamago-launcher-verify-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='fes-fesos-launcher-verify-') as temporary:
         scratch = Path(temporary)
 
         def run(label, argv):

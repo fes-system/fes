@@ -164,7 +164,7 @@ class TamagoCIRunnerTests(unittest.TestCase):
         self.assertEqual(result['step'], 'host-go-vet')
         self.assertEqual(seen[0][0], 'host-go-vet')
         self.assertEqual(seen[0][1], ['go', 'vet', './...'])
-        self.assertEqual(seen[0][2], ROOT / 'platform/embedded/tamago')
+        self.assertEqual(seen[0][2], ROOT / 'platform/embedded/fesos')
         self.assertEqual(seen[0][3]['GOWORK'], 'off')
 
     def test_default_qemu_programs_cover_all_standalone_suites(self):
@@ -279,7 +279,7 @@ class TamagoCINetworkTests(unittest.TestCase):
             out = Path(tmp)
             seen, steps = self.run_network(out, ('network', 'network-dhcp'), runner)
 
-        run_py = str(ROOT / 'platform/embedded/tamago/run.py')
+        run_py = str(ROOT / 'platform/embedded/fesos/run.py')
         self.assertEqual([name for name, _ in seen], ['qemu-network', 'qemu-network-dhcp'])
         static_cmd, dhcp_cmd = seen[0][1], seen[1][1]
         self.assertEqual(static_cmd[1:3], [run_py, 'network'])
@@ -365,7 +365,7 @@ class TamagoCINetworkTests(unittest.TestCase):
     def test_local_dns_and_sntp_loopback_servers(self):
         import socket
         import struct
-        sys.path.insert(0, str(ROOT / 'platform/embedded/tamago'))
+        sys.path.insert(0, str(ROOT / 'platform/embedded/fesos'))
         try:
             import host_support
         finally:

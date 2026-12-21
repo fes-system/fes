@@ -22,7 +22,7 @@ OPT_INS = [
 
 
 def _load_build():
-    path = ROOT / 'platform/embedded/tamago/build.py'
+    path = ROOT / 'platform/embedded/fesos/build.py'
     spec = importlib.util.spec_from_file_location('fes_tamago_build_agent_test', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -366,7 +366,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                 build.apply_de25_parity_profile(bad_args, bad_profile)
 
     def test_qemu_rejects_de25_parity_cli_flags(self):
-        run_args_path = ROOT / 'platform/embedded/tamago/run_args.py'
+        run_args_path = ROOT / 'platform/embedded/fesos/run_args.py'
         spec = importlib.util.spec_from_file_location('fes_tamago_run_args_test', run_args_path)
         run_args = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(run_args)
@@ -397,7 +397,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 build.verify_menu_arena_option(*bad)
 
-        run_args_path = ROOT / 'platform/embedded/tamago/run_args.py'
+        run_args_path = ROOT / 'platform/embedded/fesos/run_args.py'
         spec = importlib.util.spec_from_file_location('fes_tamago_run_args_verify_test', run_args_path)
         run_args = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(run_args)
@@ -411,7 +411,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             '--verify-menu-arena',
         ])
         self.assertTrue(parsed.verify_menu_arena)
-        build_source = (ROOT / 'platform/embedded/tamago/build.py').read_text()
+        build_source = (ROOT / 'platform/embedded/fesos/build.py').read_text()
         self.assertIn("-X main.expectedVerifyMenuArena=1", build_source)
         self.assertIn('"verify_menu_arena":verify_menu_arena', build_source)
 

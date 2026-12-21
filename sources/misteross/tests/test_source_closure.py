@@ -62,6 +62,30 @@ class ManifestTests(unittest.TestCase):
                 path.write_text(json.dumps({'build_fes_pong':roots}))
                 with self.assertRaises(ValueError): load_manifest(path)
 
+    def test_family_closures_live_beside_their_family(self):
+        self.assertNotIn('build_fes_spectrum_oss', json.loads((ROOT / 'scripts/source_closures.json').read_text()))
+        self.assertIn('build_fes_spectrum_oss', json.loads((ROOT / 'cores/fes-spectrum/source_closures.json').read_text()))
+        self.assertIn('build_fes_spectrum_oss', load_manifest())
+        with tempfile.TemporaryDirectory() as temp:
+            tree = Path(temp) / 'sources/misteross'
+            (tree / 'scripts').mkdir(parents=True)
+            (tree / 'cores/fes-demo/fes').mkdir(parents=True)
+            (tree / 'cores/fes-demo/fes/core.toml').write_text('')
+            (Path(temp) / 'config').mkdir()
+            (Path(temp) / 'config/core-recipes.toml').write_text(
+                'families = ["sources/misteross/cores/fes-demo/fes/core.toml"]\n')
+            fes = tree / 'scripts/source_closures.json'
+            fes.write_text(json.dumps({'build_fes_pong': ['cores/fes-pong/rtl']}))
+            family = tree / 'cores/fes-demo/source_closures.json'
+            family.write_text(json.dumps({'build_fes_demo_oss': ['cores/fes-demo/rtl', 'scripts/build_fes_demo_oss.py']}))
+            self.assertEqual(sorted(load_manifest(fes)), ['build_fes_demo_oss', 'build_fes_pong'])
+            family.write_text(json.dumps({'build_fes_pong': ['cores/fes-demo/rtl']}))
+            with self.assertRaisesRegex(ValueError, 'declared twice'):
+                load_manifest(fes)
+            family.write_text(json.dumps({'build_fes_demo_oss': ['scripts/build_fes_demo_oss.py']}))
+            with self.assertRaisesRegex(ValueError, 'family directory'):
+                load_manifest(fes)
+
     def test_record_command_passes_explicit_record_mode(self):
         with tempfile.TemporaryDirectory() as temp, patch('sys.argv', [
             'source_closure.py', 'record', '--producer', 'build_fes_pong',
