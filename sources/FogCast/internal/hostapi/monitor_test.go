@@ -104,7 +104,7 @@ func TestMonitorHandlerHeadersAndLoopbackGuard(t *testing.T) {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/api/v1/targets", "/api/v1/session/stream", "/api/v1/session/audio/stream", "/api/v1/session/av/stream", "/api/v1/session/frame", "/api/v1/status", "scheduleStreamRetry", "img.addEventListener(\"error\"", "wasOffline"} {
+	for _, token := range []string{"/api/v1/targets", "/api/v1/session/stream", "/api/v1/session/audio/stream", "/api/v1/session/av/stream", "/api/v1/session/frame", "/api/v1/status", "scheduleStreamRetry", "img.addEventListener(\"error\"", "wasOffline", "tile.disposed"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}

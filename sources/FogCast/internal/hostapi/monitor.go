@@ -89,7 +89,7 @@ const monitorHTML = `<!doctype html>
   }
 
   function scheduleStreamRetry(tile) {
-    if (globalPaused || tile.paused || tile.retryTimer) {
+    if (tile.disposed || globalPaused || tile.paused || tile.retryTimer) {
       return;
     }
     tile.streamFailed = true;
@@ -97,13 +97,16 @@ const monitorHTML = `<!doctype html>
     tile.retryDelayMs = Math.min(delay * 2, 15000);
     tile.retryTimer = setTimeout(function () {
       tile.retryTimer = null;
-      if (!globalPaused && !tile.paused) {
+      if (!tile.disposed && !globalPaused && !tile.paused) {
         updateTileMedia(tile, true);
       }
     }, delay);
   }
 
   function updateTileMedia(tile, forceRetry) {
+    if (tile.disposed) {
+      return;
+    }
     const src = srcSelect.value;
     const fps = fpsSelect.value;
     const active = !globalPaused && !tile.paused;
@@ -191,14 +194,20 @@ const monitorHTML = `<!doctype html>
     card.appendChild(foot);
     card.appendChild(meta);
 
-    const tile = { name: name, paused: false, audioEl: null, retryTimer: null, retryDelayMs: 2000, streamFailed: false, wasOffline: false, streamGen: 0, badge: badge, meta: meta, img: img, pausedLabel: pausedLabel, pauseBtn: pauseBtn, audioBtn: audioBtn, audioWrap: audioWrap, snapLink: snapLink, mkvLink: mkvLink };
+    const tile = { name: name, disposed: false, paused: false, audioEl: null, retryTimer: null, retryDelayMs: 2000, streamFailed: false, wasOffline: false, streamGen: 0, badge: badge, meta: meta, img: img, pausedLabel: pausedLabel, pauseBtn: pauseBtn, audioBtn: audioBtn, audioWrap: audioWrap, snapLink: snapLink, mkvLink: mkvLink };
 
     img.addEventListener("load", function () {
+      if (tile.disposed) {
+        return;
+      }
       tile.streamFailed = false;
       tile.retryDelayMs = 2000;
       clearTileRetry(tile);
     });
     img.addEventListener("error", function () {
+      if (tile.disposed) {
+        return;
+      }
       scheduleStreamRetry(tile);
     });
 
@@ -245,6 +254,9 @@ const monitorHTML = `<!doctype html>
           return resp.json();
         })
         .then(function (data) {
+          if (tile.disposed) {
+            return;
+          }
           const st = data && data.state ? String(data.state) : "unknown";
           tile.badge.textContent = st;
           tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
@@ -262,6 +274,9 @@ const monitorHTML = `<!doctype html>
           }
         })
         .catch(function (err) {
+          if (tile.disposed) {
+            return;
+          }
           tile.wasOffline = true;
           tile.badge.textContent = "offline";
           tile.badge.className = "badge error";
@@ -272,6 +287,7 @@ const monitorHTML = `<!doctype html>
 
   function cleanupTiles() {
     tiles.forEach(function (tile) {
+      tile.disposed = true;
       clearTileRetry(tile);
       tile.img.removeAttribute("src");
       if (tile.audioEl) {
