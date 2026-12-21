@@ -204,7 +204,7 @@ class Pc386SmokeTests(unittest.TestCase):
 
     def test_freedos_boot_ocr_accepts_j8g_and_cbl_readings(self):
         # J8G read the real C:\> prompt as these lines (backslash is a real character).
-        j8g_prompts = ("Ci\\}-", "Ci}-", "Cid", "Ci\\d4i-")
+        j8g_prompts = ("Ci\\}-", "Ci}-", "Cid", "Ci\\d4i-", "C'\\}-")
         for prompt in j8g_prompts:
             with self.subTest(prompt=prompt):
                 self.assertTrue(smoke.freedos_visible(f"FreeCon version 8.86\n{prompt}\n"))
@@ -259,6 +259,24 @@ class Pc386SmokeTests(unittest.TestCase):
             self.assertEqual(smoke.freedos_boot_reading(frame, "FreeCon version 8.86"), hit)
         region.assert_called_once_with(frame, smoke.FREEDOS_OCR_FILTER, 6)
         self.assertTrue(smoke.freedos_visible(hit))
+
+    def test_wait_for_dos_skips_menu_key_when_freecom_prompt_visible(self):
+        ocr = (
+            "1 - Games: DOS in conventional memory\n"
+            "Select from Menu [0123]\n"
+            "FreeCom version 0.86\n"
+            "C'\\}-\n"
+        )
+        runner = object.__new__(smoke.Smoke)
+        runner.host = type("Host", (), {"req": staticmethod(lambda _path: {"id": "s1", "core_package": {"generation": 3}})})()
+        runner.keys = unittest.mock.Mock()
+        runner.record = unittest.mock.Mock()
+        runner.wait_for = lambda _name, read, _timeout: read(Path("freedos-03.png"))
+        with patch.object(smoke, "tesseract", return_value=ocr):
+            result = runner.wait_for_dos("freedos")
+        self.assertEqual(result, {"session": "s1", "generation": 3})
+        runner.keys.assert_not_called()
+        runner.record.assert_called_once_with("freedos", {"session": "s1", "generation": 3})
 
 
 class QuakeBenchmarkTests(unittest.TestCase):

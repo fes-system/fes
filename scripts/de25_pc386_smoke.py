@@ -240,7 +240,7 @@ FREEDOS_OCR_FILTER = "scale=iw*2:ih*2:flags=neighbor,format=gray,negate,eq=contr
 
 # FreeDOS boot as tesseract reads it. fes#422 HIL on J8G got "FreeCon version 8.86"
 # and prompt lines "Ci\}-", "Cid", "Ci\d4i-". CBL got "FreeCom version 0.86" and "Ci\>".
-# Colon is read as ':', 'i' or '1'. The backslash is '\', '/', 'n', '}' or ']'.
+# Colon is read as ':', 'i', '1', 'N' or '''. The backslash is '\', '/', 'n', '}' or ']'.
 # '>' is '>', '_', '-' or a trailing 'd'. "Cid" is "\>" collapsed into one glyph.
 # The prompt is required: HimemX prints before FreeCOM accepts commands.
 # FreeCom, or HimemX plus an XMS line, is the other marker.
@@ -250,7 +250,7 @@ _HIMEMX = re.compile(r"\bh[i1l]memx\b", re.IGNORECASE)
 _XMS = re.compile(r"\bxms\b", re.IGNORECASE)
 def _prompt_re(drive="c"):
     return re.compile(
-        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN](?:"
+        rf"(?im)^[ \t]*{re.escape(drive)}[:i1lN'](?:"
         r"[\\/n}\]][^\n]{0,3}(?:[>_\-}\)]|d(?![a-z]))"
         r"|[}\]][_\-]"
         r"|d[>_\-]?[ \t]*\r?$"
@@ -395,7 +395,12 @@ class Smoke:
             if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", raw, re.I) and re.search(
                     r"(?:abort|ignore|retry)", raw, re.I):
                 raise RuntimeError(f"FreeDOS displayed a disk I/O error in {frame.name}")
+            text = freedos_boot_reading(frame, raw, drive=drive)
+            if freedos_visible(text, drive=drive):
+                live = self.host.req("/api/v1/session")
+                return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
             if (not name.startswith("quake") and
+                    not _FREECOM.search(raw) and
                     re.search(r"Select from Menu", raw, re.I) and
                     re.search(r"Games:\s*DOS in conventional memory", raw, re.I)):
                 menu_frames += 1
@@ -404,10 +409,6 @@ class Smoke:
                     self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
             else:
                 menu_frames = 0
-            text = freedos_boot_reading(frame, raw, drive=drive)
-            if freedos_visible(text, drive=drive):
-                live = self.host.req("/api/v1/session")
-                return {"session": live.get("id", ""), "generation": (live.get("core_package") or {}).get("generation", 0)}
             return None
 
         result = self.wait_for(name, dos, timeout)
