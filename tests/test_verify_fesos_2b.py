@@ -607,6 +607,44 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                     self.assertEqual(j8g_env._effective_audio_mode(), "network")
                 finally:
                     j8g_env.logf.close()
+            # J8G owns the default HDMI switch and KIT_CAPTURE mapping.
+            clean_env = {k: v for k, v in os.environ.items() if k not in ("DE25_VIDEO_MODE", "DE25_HDMI_SWITCH", "DE25_NO_CAPTURE_KITS", "DE25_CAPTURE_KITS")}
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                j8g_hdmi = v2b.Runner(tmp_path / "run-j8g-hdmi", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"), audio_mode="auto")
+                try:
+                    self.assertEqual(j8g_hdmi._effective_audio_mode(), "hdmi")
+                finally:
+                    j8g_hdmi.logf.close()
+                # Dynamic third kit (TRWU8K03) must fall back to network audio even with no DE25_VIDEO_MODE,
+                # both when the switch is on J8G and when DE25_HDMI_SWITCH=K03 (no KIT_CAPTURE entry).
+                bdir = tmp_path / "baselines"
+                bdir.mkdir()
+                (bdir / "current-restore-de25-TRWU8K03.json").write_text(json.dumps({
+                    "kit_id": "de25-k03",
+                    "serial": "TRWU8K03",
+                    "target_id": "33333333-3333-3333-3333-333333333333",
+                    "linux_ip": "192.168.10.203",
+                    "mac": "02:aa:bb:cc:dd:03",
+                }), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"DE25_BASELINES_DIR": str(bdir)}, clear=False):
+                    k03_default = v2b.Runner(tmp_path / "run-k03", art, fcore, profile=v2b.select_kit_profile("TRWU8K03"), audio_mode="auto")
+                    try:
+                        self.assertEqual(k03_default._effective_audio_mode(), "network")
+                    finally:
+                        k03_default.logf.close()
+                with mock.patch.dict(os.environ, {"DE25_BASELINES_DIR": str(bdir), "DE25_HDMI_SWITCH": "K03"}, clear=False):
+                    k03_sw = v2b.Runner(tmp_path / "run-k03-sw", art, fcore, profile=v2b.select_kit_profile("TRWU8K03"), audio_mode="auto")
+                    try:
+                        self.assertEqual(k03_sw._effective_audio_mode(), "network")
+                    finally:
+                        k03_sw.logf.close()
+                # Moving the switch off J8G also forces J8G to network audio.
+                with mock.patch.dict(os.environ, {"DE25_HDMI_SWITCH": "CBL", "DE25_NO_CAPTURE_KITS": ""}, clear=False):
+                    j8g_moved = v2b.Runner(tmp_path / "run-j8g-moved", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"), audio_mode="auto")
+                    try:
+                        self.assertEqual(j8g_moved._effective_audio_mode(), "network")
+                    finally:
+                        j8g_moved.logf.close()
 
         # Verify exercise_fesos_http uses NetworkAudioRecorder when audio_mode="network".
         pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"

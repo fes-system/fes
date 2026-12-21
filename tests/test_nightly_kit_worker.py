@@ -955,5 +955,55 @@ class NightlyRunsTest(unittest.TestCase):
             self.check({"run_url": self.FES, "distribution": "d" * 40})
 
 
+class De25WatchWrapperTest(unittest.TestCase):
+    def test_de25_watch_wrapper_accepts_dynamic_kit_and_rejects_non_de25(self):
+        watcher = Path(__file__).resolve().parents[1] / "scripts/powerboat/hil-de25-watch.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            build.mkdir()
+            (build / "core-build.result").write_text("DONE core.fcore abc\n")
+            run_dir = root / "run"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            core_runner = root / "fake-core.sh"
+            core_runner.write_text("#!/bin/bash\nset -euo pipefail\necho \"$1\" > \"$5/seen-kit\"\necho PASS > \"$5/verdict\"\n")
+            core_runner.chmod(0o755)
+            lw_start = root / "fake-lw-start.sh"
+            lw_start.write_text(
+                f"#!/bin/bash\nset -euo pipefail\n"
+                f"shift 3\n"
+                f"\"$@\"\n"
+                f"echo OK > {watch_dir}/result.txt\n"
+                f"echo {watch_dir}\n"
+            )
+            lw_start.chmod(0o755)
+            base_env = dict(
+                os.environ,
+                LW_REPO="fes-system/fes",
+                LW_PR="main",
+                LW_HEAD="a" * 40,
+                LW_START=str(lw_start),
+                FES_NIGHTLY_HIL_DE25_CORE=str(core_runner),
+            )
+            ok = subprocess.run(
+                ["bash", str(watcher), "K03", "main", "a" * 40, str(build), str(run_dir)],
+                env=base_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+            self.assertEqual((run_dir / "seen-kit").read_text().strip(), "K03")
+            for bad_kit in ("A", "B", "bad-kit"):
+                bad = subprocess.run(
+                    ["bash", str(watcher), bad_kit, "main", "a" * 40, str(build), str(root / f"bad-{bad_kit}")],
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(bad.returncode, 2, bad_kit)
+                self.assertIn(f"DE25 watcher received kit={bad_kit}", bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

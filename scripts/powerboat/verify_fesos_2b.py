@@ -219,15 +219,25 @@ def _default_network_audio_recorder_cls():
     return NetworkAudioRecorder
 
 
-def _serial_capture_capable(profile: dict) -> bool:
+def _kit_has_live_hdmi_audio(profile: dict) -> bool:
+    """True only if the kit is capture-capable, selected on the HDMI switch, and mapped in KIT_CAPTURE."""
     powerboat_dir = str(Path(__file__).resolve().parent)
     if powerboat_dir not in sys.path:
         sys.path.insert(0, powerboat_dir)
     import de25_pool
 
-    return de25_pool._capture_capable_for(
-        profile["serial"], profile.get("alias") or profile.get("kit", ""), profile["kit_id"]
-    )
+    scripts_dir = str(REPO / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pcxt_game_audio_capture import KIT_CAPTURE
+
+    serial = profile["serial"]
+    alias = profile.get("alias") or profile.get("kit", "")
+    if alias not in KIT_CAPTURE:
+        return False
+    if not de25_pool._capture_capable_for(serial, alias, profile["kit_id"]):
+        return False
+    return de25_pool.hdmi_switch() == serial
 
 
 def _channel_stats(chunk: list[int], rate: int, window: int) -> tuple[float, float | None]:
@@ -480,7 +490,7 @@ class Runner:
             return self.audio_mode
         if os.environ.get("DE25_VIDEO_MODE") == "network":
             return "network"
-        if not _serial_capture_capable(self.profile):
+        if not _kit_has_live_hdmi_audio(self.profile):
             return "network"
         return "hdmi"
 
