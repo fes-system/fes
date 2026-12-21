@@ -3092,7 +3092,7 @@ PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
 PC286_AT_CLOCKS ?= 379_000_000
 export PC286_AT_PROGRAM PC286_AT_INBOX PC286_AT_SAVE
 .PHONY: pc286-at-firmware pc286-at-image pc286-video-model pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
-# The FES ROM is assembled on demand and uses the existing 286 VGA ROM.
+# The FES AT/286 ROM is assembled on demand and uses the default FES VGA/286 ROM.
 PC286_FES_BIOS_BUILD := $(PC286_NATIVE_BUILD)/fes-at286
 .PHONY: pc286-fes-bios sim-fes-pc286-fes-bios
 pc286-fes-bios:
@@ -3111,7 +3111,7 @@ PC286_FES_VGA_BUILD := $(PC286_NATIVE_BUILD)/fes-vga286
 .PHONY: pc286-fes-vga sim-fes-pc286-fes-vga
 pc286-fes-vga:
 	mkdir -p $(PC286_FES_VGA_BUILD)
-	$(PYTHON) scripts/build_pc286_vgabios.py --fes-vga --download --output $(PC286_FES_VGA_BUILD)/vgabios.bin
+	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_FES_VGA_BUILD)/vgabios.bin
 
 sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-video-model pc286-at-image
 	cp $(PC286_FES_BIOS_BUILD)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin

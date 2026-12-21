@@ -687,8 +687,8 @@ The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
 for the 80286. Its text POST checks the ISA VGA option ROM, reports base
 and extended memory, and starts the first ATA disk. It uses
 [GPL-3.0-only](firmware/fes_at286/COPYING) POST code and the existing MIT-licensed
-286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
-separate binary.
+286 reset and BIOS services. The FES VGA/286 option ROM is a separate
+GPL-3.0-only binary.
 
 ```sh
 make -C sources/misteross pc286-fes-bios
@@ -704,7 +704,7 @@ further protected-mode CPU support.
 
 ## FES VGA/286 option ROM
 
-The experimental FES VGA/286 1.00 ROM is the standard ISA VGA companion
+The default FES VGA/286 1.00 ROM is the standard ISA VGA companion
 for the original AT/286 system ROM. The 32 KiB C0000h option ROM is
 assembled with NASM's 80286 instruction restriction and pinned by
 `firmware/fes_at286/vga.lock`. It shares the original GPL-3.0-only FES
@@ -723,8 +723,8 @@ make -C sources/misteross sim-fes-pc286-fes-vga
 The latter target boots FreeDOS on the native 80286 RTL using the FES
 AT/286 system ROM, checks the VGA BIOS cursor, palette and planar pixel
 services, and exercises the existing VGA raster, ATA, keyboard and speaker
-checks. The VGA/286 ROM is an opt-in firmware candidate pending those
-checks and board qualification.
+checks. The DE10 board and DE25 HDMI+PR persona both use the same locked
+VGA/286 ROM.
 
 ## FreeDOS through the AT disk controller
 
@@ -766,7 +766,7 @@ The VGA test exercises the guest's subsequent control of A20.
 ### VGA, keyboard and speaker through the native AT bus
 
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
-test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
+test. It uses the FES VGA/286 option ROM, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
 the disk. The guest verifies that INT 14h and INT 17h return timeout
 status for the absent serial and parallel ports. It also checks that
@@ -1146,8 +1146,8 @@ writes update its in-memory copy, which lets the game create a character
 for the session. The floppy stays write protected. The BIOS test checks a
 fixed-disk sector write and readback and the rejected floppy write.
 VGA I/O and memory use the existing FES VGA RTL and
-DDR model. The VGA BIOS is built from the pinned LGPL source for the 286,
-without VBE or PCI, and does not change the PC386 firmware. The PIT and
+DDR model. The standard FES VGA/286 BIOS is built from the pinned GPL-3.0-only
+source with 80286-compatible instructions. The PIT and
 port B use the existing AT RTL behind the ISA sequencer. The timer drives
 IRQ0 through the PIC to the native CPU, so the guest BIOS handles it instead
 of the host injecting ticks. The built-in timer and speaker probes exercise
