@@ -19,7 +19,7 @@ AArch64 EL2→EL1 entry stub, and a dedicated U-Boot/SPL boot chain.
 | Area | Guide |
 | --- | --- |
 | **System architecture, boot chain & delegation diagrams** | **[ARCHITECTURE.md](ARCHITECTURE.md)** |
-| TamaGo Go runtime, QEMU regression suites & model checks | [fesos/README.md](fesos/README.md) |
+| FesOS Go runtime (TamaGo), QEMU regression suites & model checks | [fesos/README.md](fesos/README.md) |
 | Board selection (`qemu` vs `de25-nano`) & schema-8 handoff | [fesos/board/README.md](fesos/board/README.md) |
 | Native SD launcher build, keyboard & clean-reboot settings | [nano/launcher.md](nano/launcher.md) |
 | Host boot-chain tooling, QSPI packaging, recovery & JTAG gate | [nano/README.md](nano/README.md) |
