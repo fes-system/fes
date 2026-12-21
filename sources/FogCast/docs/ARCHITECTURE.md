@@ -2986,7 +2986,9 @@ before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
 runtime Stop. Ownership becomes available only after successful cleanup;
 failed recovery leaves it blocked. Agent startup performs the same cleanup.
-The retained uinput device survives lease release.
+The retained uinput device survives lease release. Its event records follow the
+target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
+keeps the button tracked as pressed, and then blocks this cleanup.
 
 Signal cancellation stops agent serving before deferred lease cleanup. The
 Coordinator operation lifetime remains live until lease Close has drained

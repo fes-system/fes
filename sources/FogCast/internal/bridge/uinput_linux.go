@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"unsafe"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/sys/unix"
@@ -323,20 +324,27 @@ func nativeLinuxCode(f protocol.InputFrame) (uint16, uint16, bool) {
 	return code, evKey, ok
 }
 
-// MiSTer is an ARMv7 target: input_event is timeval(8), type(2), code(2),
-// value(4), for a 16-byte record. A SYN_REPORT follows every event.
+// The kernel's input_event is a timeval of two native longs, then type(2),
+// code(2) and value(4): 16 bytes on the DE10's ARMv7, 24 on the DE25's
+// AArch64, which refuses a shorter write. A SYN_REPORT follows every event.
+const (
+	inputEventTimeBytes = int(unsafe.Sizeof(unix.Timeval{}))
+	inputEventBytes     = inputEventTimeBytes + 8
+)
+
 func (s *UInputSink) writeEvent(eventType, code uint16, value int32) error {
-	var event [16]byte
-	binary.LittleEndian.PutUint16(event[8:], eventType)
-	binary.LittleEndian.PutUint16(event[10:], code)
-	binary.LittleEndian.PutUint32(event[12:], uint32(value))
-	if err := s.writeRecord(event[:]); err != nil {
+	if err := s.writeRecord(inputEvent(eventType, code, value)); err != nil {
 		return err
 	}
-	binary.LittleEndian.PutUint16(event[8:], evSyn)
-	binary.LittleEndian.PutUint16(event[10:], synReport)
-	binary.LittleEndian.PutUint32(event[12:], 0)
-	return s.writeRecord(event[:])
+	return s.writeRecord(inputEvent(evSyn, synReport, 0))
+}
+
+func inputEvent(eventType, code uint16, value int32) []byte {
+	event := make([]byte, inputEventBytes)
+	binary.LittleEndian.PutUint16(event[inputEventTimeBytes:], eventType)
+	binary.LittleEndian.PutUint16(event[inputEventTimeBytes+2:], code)
+	binary.LittleEndian.PutUint32(event[inputEventTimeBytes+4:], uint32(value))
+	return event
 }
 
 func (s *UInputSink) writeRecord(record []byte) error {
