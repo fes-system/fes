@@ -115,18 +115,15 @@ on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
 
 FesOS build and boot are in [FesOS on DE25-Nano](fesos-guide.md).
 
-## Video today: FPGA mux
+## Video path: CPU HDMI (Phase 3)
 
-Current persona wrappers still drive `video_active` and a 720p pixel
-stream. The static `fes_hdmi_pr_video_mux` switches HDMI onto that slot
-video on a rising VSYNC once the slot is active and the region is not
-frozen, and returns to the static scanout stream while frozen. Idle
-MENU uses the same mux.
-
-Standalone DE25 packages (Option 2 in
-[de25-video-tiers.md](design/de25-video-tiers.md)) already capture raw
-frames for CPU HDMI. The PR-shell personas on `main` still present
-through the FPGA mux.
+All 13 non-idle PR-shell personas emit raw capture frames for CPU-HDMI
+(`capture: "pc386-native"` for `486sx`, `"de25-native"` for the other 12).
+The static shell (`pr_base_b2`) connects `fes_de25_scanout_board` directly to
+HDMI and keeps only the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch.
+The legacy pixel-domain video mux (`fes_hdmi_pr_video_mux`) and the
+`pixel_clk`, `pixel_reset_n`, `machine_video`, and `video_active` PR slot
+boundary ports have been removed from `pr_base_b2` and all 14 persona wrappers.
 
 ## Raw-capture field
 
