@@ -76,10 +76,10 @@ func TestLiveZx81TapeInsertAndEjectUseTheTapeUnit(t *testing.T) {
 	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 	s.activeExecution = ExecutionFPGANative
 	b := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
-	if _, err := s.ReplaceLiveMedia(ctx, media.MediaID, "maze.p", b); err != nil || client.inserts != 1 || !bytes.Equal(client.inserted, tape) {
+	if _, err := s.ReplaceLiveMedia(ctx, protocol.Zx81TapeUnit, media.MediaID, "maze.p", b); err != nil || client.inserts != 1 || !bytes.Equal(client.inserted, tape) {
 		t.Fatalf("insert err=%v calls=%d bytes=%d", err, client.inserts, len(client.inserted))
 	}
-	if _, err := s.ClearLiveMedia(ctx, b); err != nil || client.ejects != 1 || client.binding.Unit != protocol.Zx81TapeUnit {
+	if _, err := s.ClearLiveMedia(ctx, protocol.Zx81TapeUnit, b); err != nil || client.ejects != 1 || client.binding.Unit != protocol.Zx81TapeUnit {
 		t.Fatalf("eject err=%v calls=%d binding=%+v", err, client.ejects, client.binding)
 	}
 }
@@ -130,7 +130,7 @@ func TestSameSizeDiskFormatsCannotCrossActiveUnits(t *testing.T) {
 		s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 		s.activeExecution = ExecutionFPGANative
 		binding := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
-		if _, err := s.ReplaceLiveMedia(ctx, media.MediaID, tc.name, binding); err == nil || client.inserts != 0 {
+		if _, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, tc.name, binding); err == nil || client.inserts != 0 {
 			t.Fatalf("%s admitted on %s: err=%v calls=%d", tc.name, tc.iface.ID, err, client.inserts)
 		}
 	}
@@ -169,7 +169,7 @@ func testLiveDiskInsertAndEject(t *testing.T, iface protocol.RuntimeContract, si
 	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 	s.activeExecution = ExecutionFPGANative
 	b := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
-	got, err := s.ReplaceLiveMedia(ctx, media.MediaID, name, b)
+	got, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, name, b)
 	if err != nil || client.inserts != 1 || !bytes.Equal(client.inserted, disk) || client.binding.Unit != 0 || client.binding.Generation != 4 {
 		t.Fatalf("insert err=%v calls=%d binding=%+v", err, client.inserts, client.binding)
 	}
@@ -177,10 +177,10 @@ func testLiveDiskInsertAndEject(t *testing.T, iface protocol.RuntimeContract, si
 		t.Fatalf("status %+v", got.CorePackage)
 	}
 	for name, call := range map[string]func() error{
-		"wrong size": func() error { _, err := s.ReplaceLiveMedia(ctx, short.MediaID, name, b); return err },
-		"prodos":     func() error { _, err := s.ReplaceLiveMedia(ctx, media.MediaID, "game.po", b); return err },
+		"wrong size": func() error { _, err := s.ReplaceLiveMedia(ctx, 0, short.MediaID, name, b); return err },
+		"prodos":     func() error { _, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, "game.po", b); return err },
 		"stale generation": func() error {
-			_, err := s.ReplaceLiveMedia(ctx, media.MediaID, name, protocol.DevelopmentMediaBinding{PackageID: id, Generation: 3, Target: "dev"})
+			_, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, name, protocol.DevelopmentMediaBinding{PackageID: id, Generation: 3, Target: "dev"})
 			return err
 		},
 	} {
@@ -188,7 +188,7 @@ func testLiveDiskInsertAndEject(t *testing.T, iface protocol.RuntimeContract, si
 			t.Fatalf("%s accepted: %v calls=%d", name, err, client.inserts)
 		}
 	}
-	cleared, err := s.ClearLiveMedia(ctx, b)
+	cleared, err := s.ClearLiveMedia(ctx, 0, b)
 	if err != nil || client.ejects != 1 || client.binding.Unit != 0 {
 		t.Fatalf("eject err=%v calls=%d", err, client.ejects)
 	}
@@ -196,7 +196,7 @@ func testLiveDiskInsertAndEject(t *testing.T, iface protocol.RuntimeContract, si
 		t.Fatalf("eject status %+v", cleared.CorePackage)
 	}
 	// A ZX81 tape name never reaches the disk unit.
-	if _, err := s.ReplaceLiveMedia(ctx, media.MediaID, "maze.p", b); err == nil || client.inserts != 1 {
+	if _, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, "maze.p", b); err == nil || client.inserts != 1 {
 		t.Fatal("tape name inserted into a disk unit")
 	}
 }
@@ -220,10 +220,10 @@ func TestScopedDiskInsertAndEjectReachBoundKitWhenForegroundKitUnavailable(t *te
 		selectedTarget: "kit-b", activeTarget: "kit-b", targets: []TargetConfig{{Name: "kit-a", Enabled: true, TargetID: "id-a"}, {Name: "kit-b", Enabled: true, TargetID: "id-b"}},
 		targetClients: map[string]serviceClient{"kit-a": clientA, "kit-b": &fakeServiceClient{healthErr: errors.New("B unavailable")}}}
 	binding := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "kit-a", TargetID: "id-a"}
-	if _, err := service.ReplaceLiveMedia(ctx, media.MediaID, "DOS33.DSK", binding); err != nil {
+	if _, err := service.ReplaceLiveMedia(ctx, protocol.Apple2FloppyUnit, media.MediaID, "DOS33.DSK", binding); err != nil {
 		t.Fatalf("insert on bound A: %v", err)
 	}
-	if _, err := service.ClearLiveMedia(ctx, binding); err != nil {
+	if _, err := service.ClearLiveMedia(ctx, protocol.Apple2FloppyUnit, binding); err != nil {
 		t.Fatalf("eject on bound A: %v", err)
 	}
 	if clientA.inserts != 1 || clientA.ejects != 1 {

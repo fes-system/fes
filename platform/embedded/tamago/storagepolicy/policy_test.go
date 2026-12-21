@@ -518,7 +518,7 @@ func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
 	if err := vol.MkdirAll(ctx, "FES/OTA"); err != nil {
 		t.Fatal(err)
 	}
-	bootCfg := []byte("format=1\ndefault=linux\nnext=tamago\n")
+	bootCfg := []byte("format=1\ndefault=linux\nnext=fesos\n")
 	if err := vol.CreateFile(ctx, "FES/BOOT.CFG", bootCfg); err != nil {
 		t.Fatal(err)
 	}

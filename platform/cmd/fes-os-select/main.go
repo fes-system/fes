@@ -170,7 +170,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		target := targetPos
 		if target == "" {
 			if fs.NArg() != 1 {
-				return errors.New("usage: fes-os-select select <linux|tamago> [--persist] [--reboot] [--boot-dir <dir>] [--json]")
+				return errors.New("usage: fes-os-select select <linux|fesos> [--persist] [--reboot] [--boot-dir <dir>] [--json]")
 			}
 			target = fs.Arg(0)
 		} else if fs.NArg() != 0 {

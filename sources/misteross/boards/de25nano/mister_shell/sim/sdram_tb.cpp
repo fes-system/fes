@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.5 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.7 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it
@@ -8,7 +8,9 @@
 //
 // The model checks what the shell is responsible for: the pins carry the
 // core's commands, addresses and masks, DQ passes both ways through the one
-// inout and is never driven by both ends, the second chip stays deselected,
+// inout and is never driven by both ends, the second chip stays deselected
+// in a one-chip build and takes the inverse of the core's nCS in a two-chip
+// one (FES_SDRAM_CHIPS, the build's SDRAM_CHIPS; STATUS bit 7 says which),
 // and DRAM_CLK is CLK_50M inverted (the probe's clock is the bench PLL's
 // pass-through of it). It answers a READ with zero delay: tAC, tOH and the
 // board's flight times are the pins' STA constraints, not the bench's.
@@ -18,6 +20,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#ifndef FES_SDRAM_CHIPS
+#define FES_SDRAM_CHIPS 1
+#endif
 #include <map>
 #include <string>
 #include <tuple>
@@ -61,7 +66,10 @@ struct Chip {
 			driving = pending;
 			held = 1;
 		}
-		check((t.dram_cs_n & 2) != 0, "the second SDRAM chip was selected");
+		if (FES_SDRAM_CHIPS == 2)
+			check(((t.dram_cs_n >> 1) & 1) == !(t.dram_cs_n & 1), "DRAM_CS_n[1] is not the core's nCS inverted");
+		else
+			check((t.dram_cs_n & 2) != 0, "the second SDRAM chip was selected");
 		if (t.dram_cs_n & 1) return;
 		const unsigned code = t.dram_ras_n << 2 | t.dram_cas_n << 1 | t.dram_we_n;
 		const unsigned bank = t.dram_ba, address = t.dram_addr;
@@ -399,6 +407,7 @@ int main(int argc, char** argv)
 	while (b.pixel_edges < target_pixels) b.step();
 	check(b.hs_periods >= 1500ull, "too few continuous HS periods observed");
 	check(b.read(kStatus) & 8u, "PICTURE_VALID not set during FV56 capture");
+	check(((b.read(kStatus) >> 7) & 1) == (FES_SDRAM_CHIPS == 2), "STATUS SDRAM_TWO_CHIPS differs from the build");
 	const uint32_t picture = b.read(kPicture);
 	const unsigned cap_w = (picture >> 16) & 0xfffu, cap_h = picture & 0xfffu;
 	check(cap_w == 320u && cap_h == 240u, "unexpected SdramProbe capture size: " +

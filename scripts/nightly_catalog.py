@@ -44,7 +44,7 @@ OS_IMAGE_ENTRIES = "entries.json"
 # A kit follows its channel on its own only from an image the index still
 # lists, so the last few images of each platform stay published.
 OS_IMAGE_KEEP = 3
-OS_IMAGE_PLATFORMS = ("de10-nano.linux", "de25-nano.linux", "de25-nano.tamago")
+OS_IMAGE_PLATFORMS = ("de10-nano.linux", "de25-nano.linux", "de25-nano.fesos")
 
 
 def file_sha256(path):

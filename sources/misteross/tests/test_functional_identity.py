@@ -208,6 +208,64 @@ class FunctionalColecoTests(unittest.TestCase):
         self.assertNotIn("YOSYS_DATDIR", env)
         self.assertNotEqual(execution_digest({"gpu_device": 0}), execution_digest({"gpu_device": 1}))
 
+    def test_execution_path_keeps_usr_local_bin_before_usr_bin(self):
+        tools = {"yosys": Path("/qualified/install/bin/yosys")}
+        with tempfile.TemporaryDirectory() as temporary:
+            empty = Path(temporary) / "empty-bin"
+            empty.mkdir()
+            with patch.dict("os.environ", {"PATH": str(empty)}):
+                env = execution_environment(Path("/private/home"), tools)
+        path = env["PATH"].split(":")
+        self.assertEqual(path[0], "/qualified/install/bin")
+        self.assertIn("/usr/local/bin", path)
+        self.assertLess(path.index("/usr/local/bin"), path.index("/usr/bin"))
+        self.assertEqual(path[-2:], ["/usr/bin", "/bin"])
+        self.assertEqual(path, list(dict.fromkeys(path)))
+        self.assertTrue(env["PATH"].endswith(":/usr/bin:/bin"))
+
+    def test_execution_path_includes_recorded_custom_ninja_directory(self):
+        tools = {"yosys": Path("/qualified/install/bin/yosys")}
+        with tempfile.TemporaryDirectory() as temporary:
+            ninja_dir = Path(temporary) / "custom-ninja"
+            ninja_dir.mkdir()
+            ninja = ninja_dir / "ninja"
+            ninja.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            ninja.chmod(0o755)
+            with patch.dict("os.environ", {"PATH": str(ninja_dir)}):
+                env = execution_environment(Path("/private/home"), tools)
+                invocation_tools = {
+                    "yosys": Path("/qualified/install/bin/yosys"),
+                    "ninja": ninja,
+                }
+                pinned = execution_environment(Path("/private/home"), invocation_tools)
+            path = env["PATH"].split(":")
+            self.assertIn(str(ninja_dir), path)
+            self.assertEqual(shutil.which("ninja", path=env["PATH"]), str(ninja))
+            self.assertEqual(pinned["PATH"].split(":").count(str(ninja_dir)), 1)
+            self.assertEqual(shutil.which("ninja", path=pinned["PATH"]), str(ninja))
+
+    def test_execution_path_deduplicates_usr_local_bin_tool_directory(self):
+        tools = {
+            "yosys": Path("/qualified/install/bin/yosys"),
+            "ninja": Path("/usr/local/bin/ninja"),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            empty = Path(temporary) / "empty-bin"
+            empty.mkdir()
+            with patch.dict("os.environ", {"PATH": str(empty)}):
+                env = execution_environment(Path("/private/home"), tools)
+        path = env["PATH"].split(":")
+        self.assertEqual(path.count("/usr/local/bin"), 1)
+        self.assertLess(path.index("/usr/local/bin"), path.index("/usr/bin"))
+
+    def test_execution_path_keeps_suffix_when_ninja_in_usr_bin(self):
+        tools = {"yosys": Path("/qualified/install/bin/yosys")}
+        with patch("scripts.functional_execution.shutil.which", return_value="/usr/bin/ninja"):
+            env = execution_environment(Path("/private/home"), tools)
+        path = env["PATH"].split(":")
+        self.assertTrue(env["PATH"].endswith(":/usr/bin:/bin"))
+        self.assertLess(path.index("/usr/local/bin"), path.index("/usr/bin"))
+
     def test_sealed_execution_does_not_name_the_requested_gpu(self):
         from scripts.functional_execution import execution_inputs
         with tempfile.TemporaryDirectory() as temporary:

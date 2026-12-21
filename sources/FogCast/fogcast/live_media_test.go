@@ -67,14 +67,14 @@ func TestReplaceLiveMediaArmsCoreMediaWithoutLoadMedia(t *testing.T) {
 	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 	s.activeExecution = ExecutionFPGADevelopment
 	b := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
-	got, err := s.ReplaceLiveMedia(context.Background(), media.MediaID, "maze.p", b)
+	got, err := s.ReplaceLiveMedia(context.Background(), 0, media.MediaID, "maze.p", b)
 	if err != nil || client.replaceCalls != 1 || client.clearCalls != 0 {
 		t.Fatalf("err=%v replace=%d clear=%d", err, client.replaceCalls, client.clearCalls)
 	}
 	if !bytes.Equal(client.lastBytes, payload) || client.lastSize != int64(len(payload)) || !b.MatchesLive(got) {
 		t.Fatalf("bytes=%v size=%d status=%+v", client.lastBytes, client.lastSize, got)
 	}
-	if _, err := s.ReplaceLiveMedia(context.Background(), media.MediaID, "maze.tzx", b); err == nil || client.replaceCalls != 1 {
+	if _, err := s.ReplaceLiveMedia(context.Background(), 0, media.MediaID, "maze.tzx", b); err == nil || client.replaceCalls != 1 {
 		t.Fatal("non-.p name accepted")
 	}
 	oversized := bytes.Repeat([]byte{9}, int(protocol.MaxDevelopmentMediaBytes)+1)
@@ -82,20 +82,20 @@ func TestReplaceLiveMediaArmsCoreMediaWithoutLoadMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReplaceLiveMedia(context.Background(), big.MediaID, "big.p", b); err == nil || client.replaceCalls != 1 {
+	if _, err := s.ReplaceLiveMedia(context.Background(), 0, big.MediaID, "big.p", b); err == nil || client.replaceCalls != 1 {
 		t.Fatal("oversized tape accepted")
 	}
 	client.err = protocol.LiveMediaBusyError()
-	if _, err := s.ReplaceLiveMedia(context.Background(), media.MediaID, "maze.p", b); err == nil {
+	if _, err := s.ReplaceLiveMedia(context.Background(), 0, media.MediaID, "maze.p", b); err == nil {
 		t.Fatal("busy not surfaced")
 	}
 	client.err = nil
-	cleared, err := s.ClearLiveMedia(context.Background(), b)
+	cleared, err := s.ClearLiveMedia(context.Background(), 0, b)
 	if err != nil || client.clearCalls != 1 || !b.MatchesLive(cleared) {
 		t.Fatalf("clear err=%v calls=%d", err, client.clearCalls)
 	}
 	stale := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 3, Target: "dev"}
-	if _, err := s.ClearLiveMedia(context.Background(), stale); err == nil || client.clearCalls != 1 {
+	if _, err := s.ClearLiveMedia(context.Background(), 0, stale); err == nil || client.clearCalls != 1 {
 		t.Fatal("stale generation cleared")
 	}
 }
@@ -112,27 +112,27 @@ func TestClearLiveMediaRetriesBusyAndPreservesHardUnavailable(t *testing.T) {
 	b := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
 	hard := &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "target runtime is unavailable", Phase: "input"}
 	client.err = hard
-	_, err := s.ClearLiveMedia(context.Background(), b)
+	_, err := s.ClearLiveMedia(context.Background(), 0, b)
 	apiErr, ok := err.(*protocol.APIError)
 	if !ok || apiErr.Code != protocol.CodeMiSTerUnavailable || apiErr.Phase != "input" || apiErr.Message != hard.Message || client.clearCalls != 1 {
 		t.Fatalf("hard input unavailable err=%v calls=%d", err, client.clearCalls)
 	}
 	client.err = nil
 	client.clearErrs = []error{protocol.LiveMediaBusyError()}
-	cleared, err := s.ClearLiveMedia(context.Background(), b)
+	cleared, err := s.ClearLiveMedia(context.Background(), 0, b)
 	if err != nil || client.clearCalls != 3 || !b.MatchesLive(cleared) {
 		t.Fatalf("busy retry err=%v calls=%d status=%+v", err, client.clearCalls, cleared)
 	}
 	client.err = &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "target runtime is unavailable", Phase: "programming"}
 	before := client.clearCalls
-	_, err = s.ClearLiveMedia(context.Background(), b)
+	_, err = s.ClearLiveMedia(context.Background(), 0, b)
 	apiErr, ok = err.(*protocol.APIError)
 	if !ok || apiErr.Code != protocol.CodeMiSTerUnavailable || apiErr.Phase != "programming" || client.clearCalls != before+1 {
 		t.Fatalf("programming unavailable err=%v calls=%d", err, client.clearCalls-before)
 	}
 	client.err = protocol.LiveMediaBusyError()
 	before = client.clearCalls
-	_, err = s.ClearLiveMedia(context.Background(), b)
+	_, err = s.ClearLiveMedia(context.Background(), 0, b)
 	apiErr, ok = err.(*protocol.APIError)
 	if !ok || apiErr.Code != protocol.CodeBusy || apiErr.Phase != "input" || client.clearCalls != before+4 {
 		t.Fatalf("exhausted busy err=%v calls=%d", err, client.clearCalls-before)
@@ -145,7 +145,7 @@ func TestClearLiveMediaRetriesBusyAndPreservesHardUnavailable(t *testing.T) {
 		protocol.LiveMediaBusyError(),
 	}
 	before = client.clearCalls
-	_, err = s.ClearLiveMedia(context.Background(), b)
+	_, err = s.ClearLiveMedia(context.Background(), 0, b)
 	apiErr, ok = err.(*protocol.APIError)
 	if !ok || apiErr.Code != protocol.CodeBusy || apiErr.Phase != "input" || apiErr.NoChange || client.clearCalls != before+4 {
 		t.Fatalf("uncertain outcome followed by no-op retries err=%v calls=%d", err, client.clearCalls-before)
@@ -193,10 +193,10 @@ func TestScopedLiveMediaReplaceAndEjectReachHealthyKitAWhenBUnavailable(t *testi
 	}
 	binding := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "kit-a"}
 	ctx := WithSessionTarget(context.Background(), "kit-a")
-	if _, err := s.ReplaceLiveMedia(ctx, media.MediaID, "maze.p", binding); err != nil {
+	if _, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, "maze.p", binding); err != nil {
 		t.Fatalf("replace on A: %v", err)
 	}
-	if _, err := s.ClearLiveMedia(ctx, binding); err != nil {
+	if _, err := s.ClearLiveMedia(ctx, 0, binding); err != nil {
 		t.Fatalf("eject on A: %v", err)
 	}
 	if a.replaceCalls != 1 || a.clearCalls != 1 {
@@ -226,10 +226,10 @@ func TestLiveMediaSessionContextRoutesAwayFromForegroundTarget(t *testing.T) {
 	s.plays = map[string]targetPlay{"kit-a": {execution: ExecutionFPGADevelopment}, "kit-b": {execution: ExecutionFPGADevelopment}}
 	binding := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 7, Target: "kit-a", TargetID: "id-a"}
 	ctx := WithSessionTarget(context.Background(), "kit-a")
-	if _, err := s.ReplaceLiveMedia(ctx, media.MediaID, "maze.p", binding); err != nil {
+	if _, err := s.ReplaceLiveMedia(ctx, 0, media.MediaID, "maze.p", binding); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ClearLiveMedia(ctx, binding); err != nil {
+	if _, err := s.ClearLiveMedia(ctx, 0, binding); err != nil {
 		t.Fatal(err)
 	}
 	if a.replaceCalls != 1 || a.clearCalls != 1 || b.replaceCalls != 0 || b.clearCalls != 0 {

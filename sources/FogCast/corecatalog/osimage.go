@@ -28,7 +28,7 @@ const (
 	MaxOSImageDescriptor   = 64 << 10
 
 	OSLinux  = "linux"
-	OSTamaGo = "tamago"
+	OSTamaGo = "fesos"
 
 	// PayloadApplianceRootfs is a raw ext4 appliance release image, staged
 	// through the agent's /v1/update routes.

@@ -100,7 +100,7 @@ module hdmi_pr_realcore_slot_486sx (
         .display_response_error(1'b0),
         .display_response_data(16'd0),
         .display_quiesced(1'b1),
-        .suppress_presenter(1'b0),
+        .suppress_presenter(1'b1),
         .compact_index8(1'b0),
         .beacon_valid(1'b0),
         .beacon_word(32'd0),
@@ -197,7 +197,7 @@ module hdmi_pr_realcore_slot_486sx (
     );
     assign win_address = arb_address[27:0];
 
-    wire unused_486 = ^{arb_address[31:28], sys_status[383:64], debug_valid_unused, debug_byte_unused,
+    wire unused_486 = ^{arb_address[31:28], sys_status[383:64], sys_video, debug_valid_unused, debug_byte_unused,
                         display_opcode, display_index, display_argument, p0_drained, p1_drained, p2_drained};
 
     always @(posedge clk) begin
@@ -241,12 +241,7 @@ module hdmi_pr_realcore_slot_486sx (
 
     always @(posedge pixel_clk) begin
         pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            machine_video <= sys_video;
-            video_active  <= 1'b1;
-        end
+        machine_video <= 28'd0;
+        video_active  <= 1'b0;
     end
 endmodule

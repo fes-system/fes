@@ -5,7 +5,7 @@
 
 `cmd/fpgaload` starts a `Follower` once the startup trial is finalized. It
 reads the official catalog for the channel Settings selects (the signed
-index, then the `de25-nano.tamago` entries' `fes.os-image` descriptors) over
+index, then the `de25-nano.fesos` entries' `fes.os-image` descriptors) over
 the kit's network, with the TLS roots from `x509roots/fallback` and the
 SNTP wall clock (DHCP builds sync it from `pool.ntp.org` unless built with
 a fixed server).

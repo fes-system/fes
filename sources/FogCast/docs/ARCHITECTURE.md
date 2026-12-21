@@ -396,7 +396,12 @@ The `neogeo` library launches `.neo` cartridges the same way, on the
 installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
 cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
 FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
-Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
+as a PSX disc's does, only so the container may pass the unbound stream's
+32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
+and it still refuses a cartridge whose P and sprites do not fit the shell's
+64 MiB SDRAM.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -1154,7 +1159,14 @@ validates and relinks the retained source bytes.
 The target package lifecycle uses runtime protocol 2. A read-only
 `inspect_package` exchange negotiates the exact ABI registry and programming
 profiles before mutation. The ABI registry may include multiple versions of
-one ID; each row describes one exact version and its interfaces. Protocol 1 is
+one ID; each row describes one exact version and its interfaces. A package
+matches the row of its exact ABI version, with two ranges. A `fes.computer`
+package matches a supported row of the same or a later minor. A
+`fes.mister-shell` package declaring 1.3 or later matches the runtime's shell
+row of the same or a later minor (`protocol.MisterShellABIServes`), because
+each port carries its own shell image and the runtime drives every minor from
+1.3 up to its own. The catalog's readiness check uses the same rule. Required
+interfaces are still checked against the matched row. Protocol 1 is
 rejected without mutation; there is no negotiation fallback.
 The strict status decoder accepts the runtime's optional `menu_display`
 evidence, including a failed menu, so physical idle can still be confirmed
@@ -1554,19 +1566,23 @@ TR-DOS, or through the +3 menu's Loader), and gives a TR-DOS disk without a
 13) validates the size and source offline. Writable ST initial disks are
 restored and inserted before CPU release; other home computers program the
 package and then insert their selected medium into unit 0. A failed insertion
-is a failed launch and follows existing library-slot Stop/recovery. The same session accepts later swaps:
-`POST /api/v1/session/live-media` with a `.dsk`/`.do`, `.d64` or `.st` name inserts a
-household disk, and `…/live-media/clear` ejects the unit-0 medium the active
-generation declares (Apple II floppy, C64 disk, Atari ST floppy, Spectrum tape, or ZX81 tape). `.p` names
-insert `fes.media.zx81-tape` when that unit is active, and otherwise keep the
-legacy ZX81 blob path. A `.tzx`, `.tap`, `.pzx`, `.csw`, `.z80`, `.sna` or
-`.szx` name, or no name, inserts the Spectrum cassette on unit 0. A `.trd`
-or `.scl` name inserts the TR-DOS disk on unit 1, and a `.dsk` name the +3
-disk there when the package has a +3 drive. Clear does not eject the Spectrum
-disk, and neither does `fogcast eject-disk`; a live insert replaces it.
-Library disk inserts retain the confirmed session filename on failures before
-target dispatch. After dispatch, the target's `no_change` result determines
-whether the host can retain that filename.
+is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
+(`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
+`protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+`POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
+and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
+dispatch is driven solely by the runtime's observed interface for that unit (or
+legacy unit 0 `fes.media.blob`); extension-based cross-unit routing and the
+fixed eject order are removed, so file extensions only select the admitted
+format or converter within the addressed unit's interface. `live-media/clear`
+ejects that explicit unit (including Spectrum disk unit 1 and pc386 floppies
+A:/B:), and refuses fixed ATA hard disks (unit 0) with `no_change:true`. The
+CLI `fogcast eject-disk` targets unit 1 on a Spectrum with a disk drive and
+unit 0 on single-disk home computers.
+`sessionCoordinator` tracks confirmed live media filenames per unit so
+inserting or ejecting unit 1 does not overwrite or clear unit 0's `media_name`.
+
 The CLI equivalents are `fogcast change-disk MEDIA_ID_OR_DISK_PATH` and
 `fogcast eject-disk` for a disk, and `fogcast change-cassette` and
 `fogcast eject-cassette` for a Spectrum tape. `fogcast change-disk` also

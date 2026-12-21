@@ -73,7 +73,7 @@ func TestLiveMediaEarlyValidationReportsNoChange(t *testing.T) {
 	}
 }
 
-func (s *liveMediaService) ReplaceLiveMedia(_ context.Context, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *liveMediaService) ReplaceLiveMedia(_ context.Context, _ uint8, mediaID, name string, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.replaceCalls++
 	s.mediaID, s.name = mediaID, name
 	if s.err != nil {
@@ -85,7 +85,7 @@ func (s *liveMediaService) ReplaceLiveMedia(_ context.Context, mediaID, name str
 	return s.status, nil
 }
 
-func (s *liveMediaService) ClearLiveMedia(_ context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
+func (s *liveMediaService) ClearLiveMedia(_ context.Context, _ uint8, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.clearCalls++
 	if s.err != nil {
 		return protocol.Status{}, s.err
@@ -138,7 +138,7 @@ func TestC64DiskInsertAndEjectStateReachesSessionAPI(t *testing.T) {
 	if err := json.Unmarshal(initial.Body.Bytes(), &session); err != nil || session.ID == "" {
 		t.Fatalf("session: %s err=%v", initial.Body, err)
 	}
-	insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"game.d64"}`))
+	insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"game.d64"}`))
 	insert.Host = "127.0.0.1"
 	insert.Header.Set("Content-Type", "application/json")
 	insert.Header.Set("X-FogCast-Session-ID", session.ID)
@@ -148,8 +148,9 @@ func TestC64DiskInsertAndEjectStateReachesSessionAPI(t *testing.T) {
 	decode(insertResponse, "ready")
 	decode(serve(t, handler, http.MethodGet, "/api/v1/session"), "ready")
 
-	eject := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media/clear", nil)
+	eject := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media/clear", strings.NewReader(`{"unit":0}`))
 	eject.Host = "127.0.0.1"
+	eject.Header.Set("Content-Type", "application/json")
 	eject.Header.Set("X-FogCast-Session-ID", session.ID)
 	protocol.DevelopmentMediaBinding{PackageID: packageID, Generation: 9, Target: "dev"}.SetHeaders(eject.Header)
 	ejectResponse := httptest.NewRecorder()
@@ -175,7 +176,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 	}
 	detachedBefore := len(input.detach)
 
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
 	r.Host = "127.0.0.1"
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-FogCast-Session-ID", session.ID)
@@ -204,7 +205,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 	// A reply lost after dispatch cannot leave a previous filename presented as
 	// confirmed. The next observed state has no trustworthy name.
 	service.err = &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "reply lost"}
-	retry := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"other.p"}`))
+	retry := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"other.p"}`))
 	retry.Host = "127.0.0.1"
 	retry.Header = r.Header.Clone()
 	rw := httptest.NewRecorder()
@@ -219,7 +220,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 
 	service.err = nil
 
-	confirmed := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"other.p"}`))
+	confirmed := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"other.p"}`))
 	confirmed.Host = "127.0.0.1"
 	confirmed.Header = r.Header.Clone()
 	confirmedReply := httptest.NewRecorder()
@@ -228,13 +229,17 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 		t.Fatalf("insert not confirmed: %s", confirmedReply.Body)
 	}
 
-	clear := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media/clear", nil)
-	clear.Host = "127.0.0.1"
-	clear.Header.Set("X-FogCast-Session-ID", session.ID)
-	protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Target: "dev"}.SetHeaders(clear.Header)
+	newClear := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media/clear", strings.NewReader(`{"unit":0}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-FogCast-Session-ID", session.ID)
+		protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Target: "dev"}.SetHeaders(req.Header)
+		return req
+	}
 	service.err = protocol.LiveMediaBusyError()
 	cw := httptest.NewRecorder()
-	handler.ServeHTTP(cw, clear)
+	handler.ServeHTTP(cw, newClear())
 	if cw.Code != http.StatusConflict || service.clearCalls != 1 || !strings.Contains(cw.Body.String(), `"no_change":true`) {
 		t.Fatalf("busy eject status=%d body=%s calls=%d", cw.Code, cw.Body, service.clearCalls)
 	}
@@ -244,7 +249,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 	}
 	service.err = &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "completed eject rejection", Phase: "input", NoChange: true}
 	cw = httptest.NewRecorder()
-	handler.ServeHTTP(cw, clear)
+	handler.ServeHTTP(cw, newClear())
 	if cw.Code == http.StatusOK || !strings.Contains(cw.Body.String(), `"no_change":true`) {
 		t.Fatalf("completed eject rejection status=%d body=%s", cw.Code, cw.Body)
 	}
@@ -255,7 +260,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 
 	service.err = nil
 	cw = httptest.NewRecorder()
-	handler.ServeHTTP(cw, clear)
+	handler.ServeHTTP(cw, newClear())
 	if cw.Code != http.StatusOK || service.clearCalls != 3 {
 		t.Fatalf("eject status=%d body=%s calls=%d", cw.Code, cw.Body, service.clearCalls)
 	}
@@ -268,7 +273,7 @@ func TestLiveMediaHostSessionChangeTapeAndEject(t *testing.T) {
 	if current := serve(t, handler, http.MethodGet, "/api/v1/session"); !strings.Contains(current.Body.String(), `"media_ejected":true`) {
 		t.Fatalf("confirmed eject state was not retained: %s", current.Body)
 	}
-	reinsert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"after.p"}`))
+	reinsert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"after.p"}`))
 	reinsert.Host = "127.0.0.1"
 	reinsert.Header = r.Header.Clone()
 	reinsertReply := httptest.NewRecorder()
@@ -299,7 +304,9 @@ func TestLiveMediaNoChangeRejectionsPreserveName(t *testing.T) {
 	request := func(path, name string) *httptest.ResponseRecorder {
 		var body *strings.Reader
 		if name != "" {
-			body = strings.NewReader(`{"media_id":"` + strings.Repeat("b", 64) + `","name":"` + name + `"}`)
+			body = strings.NewReader(`{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"` + name + `"}`)
+		} else {
+			body = strings.NewReader(`{"unit":0}`)
 		}
 		var req *http.Request
 		if body == nil {
@@ -395,7 +402,7 @@ func TestLiveMediaNameClearsAfterSessionStopsOrChanges(t *testing.T) {
 				t.Fatalf("session: %s", response.Body)
 			}
 
-			insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
+			insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
 			insert.Host = "127.0.0.1"
 			insert.Header.Set("Content-Type", "application/json")
 			insert.Header.Set(protocol.HostSessionIDHeader, session.ID)
@@ -449,7 +456,7 @@ func TestLiveMediaNameDoesNotSurviveSameGenerationRelaunch(t *testing.T) {
 		t.Fatalf("first launch identity = %s: %v", firstLaunch.Body.String(), err)
 	}
 
-	insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
+	insert := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
 	insert.Host = "127.0.0.1"
 	insert.Header.Set("Content-Type", "application/json")
 	insert.Header.Set(protocol.HostSessionIDHeader, first.ID)
@@ -494,7 +501,7 @@ func TestLiveMediaHostRejectsBadAdmissionAndStaleSession(t *testing.T) {
 	}
 	_ = json.Unmarshal(before.Body.Bytes(), &session)
 
-	badName := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.wav"}`))
+	badName := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.wav"}`))
 	badName.Host = "127.0.0.1"
 	badName.Header.Set("Content-Type", "application/json")
 	badName.Header.Set("X-FogCast-Session-ID", session.ID)
@@ -505,7 +512,7 @@ func TestLiveMediaHostRejectsBadAdmissionAndStaleSession(t *testing.T) {
 		t.Fatalf("wav admission status=%d calls=%d", w.Code, service.replaceCalls)
 	}
 
-	stale := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
+	stale := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
 	stale.Host = "127.0.0.1"
 	stale.Header.Set("Content-Type", "application/json")
 	stale.Header.Set("X-FogCast-Session-ID", "stale-host")
@@ -517,7 +524,7 @@ func TestLiveMediaHostRejectsBadAdmissionAndStaleSession(t *testing.T) {
 	}
 
 	service.err = protocol.LiveMediaBusyError()
-	busy := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
+	busy := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"maze.p"}`))
 	busy.Host = "127.0.0.1"
 	busy.Header.Set("Content-Type", "application/json")
 	busy.Header.Set("X-FogCast-Session-ID", session.ID)
@@ -544,7 +551,7 @@ func TestLiveMediaHostAcceptsDiskNamesForComputerSessions(t *testing.T) {
 		name string
 		code int
 	}{{"DOS33.dsk", 200}, {"game.DO", 200}, {"prodos.po", 400}, {"image.nib", 400}} {
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"media_id":"`+strings.Repeat("b", 64)+`","name":"`+tc.name+`"}`))
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(`{"unit":0,"media_id":"`+strings.Repeat("b", 64)+`","name":"`+tc.name+`"}`))
 		r.Host = "127.0.0.1"
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-FogCast-Session-ID", session.ID)
@@ -577,9 +584,10 @@ func TestLiveMediaPassesANamelessInsert(t *testing.T) {
 		t.Fatalf("session: %v", err)
 	}
 	for body, want := range map[string]int{
-		`{"media_id":"` + strings.Repeat("b", 64) + `"}`:                      200,
-		`{"media_id":"` + strings.Repeat("b", 64) + `","name":"game"}`:        400,
-		`{"media_id":"` + strings.Repeat("b", 64) + `","name":"../game.z80"}`: 400,
+		`{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `"}`:                      200,
+		`{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"game"}`:        400,
+		`{"unit":0,"media_id":"` + strings.Repeat("b", 64) + `","name":"../game.z80"}`: 400,
+		`{"media_id":"` + strings.Repeat("b", 64) + `"}`:                               400,
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/session/live-media", strings.NewReader(body))
 		r.Host = "127.0.0.1"

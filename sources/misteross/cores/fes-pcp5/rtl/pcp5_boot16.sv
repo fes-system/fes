@@ -80,7 +80,13 @@ package pcp5_scalar_decode;
         h.prefix = leading.prefix;
         h.address_prefix = leading.address_prefix;
         h.prefix_count = leading.prefix_count;
-        h.bytes = 128'(window_bytes >> {leading.prefix_count,3'b000});
+        case (leading.prefix_count)
+            3'd0: h.bytes = {88'd0, window_bytes[39:0]};
+            3'd1: h.bytes = {88'd0, window_bytes[47:8]};
+            3'd2: h.bytes = {88'd0, window_bytes[55:16]};
+            3'd3: h.bytes = {88'd0, window_bytes[63:24]};
+            default: h.bytes = {88'd0, window_bytes[71:32]};
+        endcase
         h.op = h.bytes[7:0];
         h.mr = h.bytes[15:8];
         // Size and segment overrides can appear on either side of REP.
@@ -398,14 +404,24 @@ module pcp5_boot16 (
         x87_waiting_irq<=!reset && scalar_x87_active && scalar_x87_error && !cr0[5];
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY || (scalar_x87_active && x87_waiting_irq)) &&
                     !stopped && !handoff;
-    logic [31:0] es_base, fs_base, gs_base, gdt_base;
-    logic [31:0] es_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
-    logic [31:0] fs_limit, gs_limit;
-    logic [15:0] cs_ar, fs_ar, gs_ar;
+    logic [31:0] gdt_base;
+    logic [31:0] ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
+    logic [15:0] cs_ar;
     logic fs_valid, gs_valid;
     logic [31:0] dr6, dr7;
-    logic [15:0] ds_ar, ss_ar, es_ar, ldt_sel, tr_sel;
+    logic [15:0] ds_ar, ss_ar, ldt_sel, tr_sel;
     logic ds_valid, ss_valid, es_valid, ldt_valid, tr_valid;
+    // Cold segment caches (ES->0, FS->2, GS->3 via {seg[2],seg[0]}) live in MLABs
+    // without reset so Quartus infers altdpram with 0 M20Ks and 0 extra cycles.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] cold_base_ram [0:3];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [47:0] cold_attr_ram [0:3];
+    logic [3:0] cold_base_from_ram, cold_attr_from_ram, cold_zero, cold_priv_drop;
+    logic es_attr_full;
+`ifndef SYNTHESIS
+    logic [31:0] ref_es_base, ref_fs_base, ref_gs_base;
+    logic [31:0] ref_es_limit, ref_fs_limit, ref_gs_limit;
+    logic [15:0] ref_es_ar, ref_fs_ar, ref_gs_ar;
+`endif
     logic [1:0] current_cpl;
     // A virtual 8086 task runs the real-mode instruction forms (pm is clear)
     // under protected-mode events, privilege and paging (cr0[0] is set).
@@ -537,8 +553,9 @@ module pcp5_boot16 (
     endfunction
     assign ds_full=full_writable(ds_valid,ds_limit,ds_ar);
     assign ss_full=full_writable(ss_valid,ss_limit,ss_ar);
-    wire es_full=full_writable(es_valid,es_limit,es_ar);
-    assign string_plain=ds_full && es_full && es_base==ds_base;
+    logic [31:0] cold_rbase;
+    wire es_full = es_valid && es_attr_full;
+    assign string_plain = ds_full && es_full && cold_rbase == ds_base;
     wire accelerate=code32 && ds_full && ss_full && es_full && cs_base==ds_base && cs_base==ss_base;
     // The extender initially gives Quake a common, bounded data/stack
     // window. Dispatch only x87 through the fast engine until it grows.
@@ -686,9 +703,17 @@ module pcp5_boot16 (
     endfunction
 
     pcp5_scalar_decode::header_t run_header;
+    logic [87:0] bytes;
     always_comb begin
         run_header = packet_header;
-        run_header.bytes = 128'(insn_bytes >> {packet_header.prefix_count,3'b000});
+        run_header.bytes = '0;
+        case (packet_header.prefix_count)
+            3'd0: bytes = insn_bytes[87:0];
+            3'd1: bytes = insn_bytes[95:8];
+            3'd2: bytes = insn_bytes[103:16];
+            3'd3: bytes = insn_bytes[111:24];
+            default: bytes = insn_bytes[119:32];
+        endcase
     end
     wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
         address_prefix = run_header.address_prefix, rep_prefix = run_header.rep_prefix,
@@ -717,7 +742,6 @@ module pcp5_boot16 (
         mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, checked_mov = run_header.checked_mov;
     wire [2:0] seg_id = run_header.seg_id, prefix_count = run_header.prefix_count, rm = run_header.rm,
         field = run_header.field;
-    wire [127:0] bytes = run_header.bytes;
     wire [7:0] op = run_header.op, mr = run_header.mr, after_mr = run_header.after_mr,
         string_op = run_header.string_op, post_segment = run_header.post_segment;
     wire aad = op==8'hd5;
@@ -1123,13 +1147,18 @@ module pcp5_boot16 (
     // check no other segment.
     wire stack_check_phase=(phase inside {RUN,PUSH_ALL,POP_ALL_READ,PUSH_STACK,NEAR_TRANSFER,POP_MEM_READ,FRAME_SP}) ||
                            protected_call_write || protected_return_read || (ret_pop && frame_step==2'd0);
+    wire [2:0] access_seg = stack_check_phase ? 3'd2 : string_destination ? 3'd0 : mem_segment_id;
+    wire cold_read_es = handoff_next || handoff || !scalar_owner;
+    wire [1:0] cold_rslot = cold_read_es ? 2'd0 : {access_seg[2], access_seg[0]};
+    assign cold_rbase = cold_base_from_ram[cold_rslot] ? cold_base_ram[cold_rslot] : 32'd0;
+    wire [47:0] cold_rattr = cold_zero[cold_rslot] ? 48'd0 :
+                             cold_attr_from_ram[cold_rslot] ? cold_attr_ram[cold_rslot] : {16'h0093, 32'h0000_ffff};
+    wire cold_rvalid = (cold_rslot == 2'd0) ? es_valid : (cold_rslot == 2'd2) ? fs_valid : gs_valid;
     always_comb begin
-        case (stack_check_phase ? 3'd2 : string_destination ? 3'd0 : mem_segment_id)
-            0: {seg_valid,access_ar,access_limit,access_base}={es_valid,es_ar,es_limit,es_base};
-            1: {seg_valid,access_ar,access_limit,access_base}={1'b1,cs_ar,cs_limit,cs_base};
-            2: {seg_valid,access_ar,access_limit,access_base}={ss_valid,ss_ar,ss_limit,ss_base};
-            4: {seg_valid,access_ar,access_limit,access_base}={fs_valid,fs_ar,fs_limit,fs_base};
-            5: {seg_valid,access_ar,access_limit,access_base}={gs_valid,gs_ar,gs_limit,gs_base};
+        case (access_seg)
+            3'd1: {seg_valid,access_ar,access_limit,access_base}={1'b1,cs_ar,cs_limit,cs_base};
+            3'd2: {seg_valid,access_ar,access_limit,access_base}={ss_valid,ss_ar,ss_limit,ss_base};
+            3'd0, 3'd4, 3'd5: {seg_valid,access_ar,access_limit,access_base}={cold_rvalid,cold_rattr,cold_rbase};
             default: {seg_valid,access_ar,access_limit,access_base}={ds_valid,ds_ar,ds_limit,ds_base};
         endcase
     end
@@ -2409,17 +2438,86 @@ module pcp5_boot16 (
     wire [31:0] seg_port_limit=seg_port_desc ? desc_limit : seg_port_gate ? gate_ss_limit : 32'hffff;
     wire [15:0] seg_port_ar=seg_port_desc ? desc_ar : seg_port_gate ? gate_ss_ar : 16'hf3;
     wire seg_port_valid=!seg_port_desc || desc_valid;
+    wire scalar_step_owner =
+`ifdef PCP5_HIGH_CLOCK
+        scalar_owner;
+`else
+        !reclaim;
+`endif
+    wire scalar_run_intercept =
+        phase == RUN && (undefined_opcode ||
+                         (lock_prefix && !lockable) ||
+                         (protected_irq_enable && user_privileged) ||
+                         (protected_irq_enable && (port_instruction || string_io) && io_map_needed && !io_granted) ||
+                         (bounded_pipes && ((prefix_count == 0 && (op[7:3] == 5'b11011 || op == 8'h9b)) || prefixed_cw)) ||
+                         (far_jump && !pm && wanted_target[31:16] != 0));
+    wire scalar_complete_step = !reset && scalar_step_owner && complete &&
+        !(irq_enter && boundary) &&
+        !(protected_irq_enable && cr0[31] && ((fetch_exception && boundary) || (x87_memory_fault && !x87_fault_unwinds))) &&
+        !(phase == IO_MAP_BITS && io_map_outside) &&
+        !scalar_run_intercept;
+    wire [2:0] v86_target_seg = v86_slot==0 ? 3'd0 : v86_slot==1 ? 3'd3 : v86_slot==2 ? 3'd4 : 3'd5;
+    wire cold_v86_we  = scalar_complete_step && phase == V86_SEGMENTS && v86_slot != 2'd1;
+    wire cold_desc_we = scalar_complete_step && (phase == DESCRIPTOR_LOAD || phase == TASK_SEGMENT) &&
+                        desc_done && !desc_fault && (segment == 3'd0 || segment == 3'd4 || segment == 3'd5);
+    wire cold_real_we = scalar_complete_step && load_segment && !pm && !far_jump &&
+                        (wanted_segment == 3'd0 || wanted_segment == 3'd4 || wanted_segment == 3'd5);
+    wire cold_we      = cold_v86_we || cold_desc_we || cold_real_we;
+    wire cold_attr_we = cold_v86_we || cold_desc_we;
+    wire [2:0] cold_wseg = cold_real_we ? wanted_segment : cold_v86_we ? v86_target_seg : segment;
+    wire [1:0] cold_wslot = {cold_wseg[2], cold_wseg[0]};
+    always_ff @(posedge clk) begin
+        if (cold_we) cold_base_ram[cold_wslot] <= seg_port_base;
+        if (cold_attr_we) cold_attr_ram[cold_wslot] <= {seg_port_ar, seg_port_limit};
+    end
     // cache: the limit and type too. An 8086 selector load keeps them.
     task automatic seg_write(input logic [2:0] index, input logic cache);
         case (index)
-            0: begin es_sel<=seg_port_sel; es_base<=seg_port_base; es_valid<=seg_port_valid;
-                     if (cache) begin es_limit<=seg_port_limit; es_ar<=seg_port_ar; end end
+            0: begin
+                es_sel <= seg_port_sel; es_valid <= seg_port_valid;
+                cold_base_from_ram[0] <= 1'b1;
+                if (cache) begin
+                    cold_attr_from_ram[0] <= 1'b1;
+                    cold_zero[0] <= 1'b0;
+                    cold_priv_drop[0] <= !(seg_port_ar[3] && seg_port_ar[2]) && seg_port_ar[6:5] < 2'd3;
+                    es_attr_full <= full_writable(1'b1, seg_port_limit, seg_port_ar);
+                end
+`ifndef SYNTHESIS
+                assert (cold_we && cold_wslot == 2'd0 && cold_attr_we == cache);
+                ref_es_base <= seg_port_base;
+                if (cache) begin ref_es_limit <= seg_port_limit; ref_es_ar <= seg_port_ar; end
+`endif
+            end
             2: begin ss_sel<=seg_port_sel; ss_base<=seg_port_base; ss_valid<=seg_port_valid;
                      if (cache) begin ss_limit<=seg_port_limit; ss_ar<=seg_port_ar; end end
-            4: begin fs_sel<=seg_port_sel; fs_base<=seg_port_base; fs_valid<=seg_port_valid;
-                     if (cache) begin fs_limit<=seg_port_limit; fs_ar<=seg_port_ar; end end
-            5: begin gs_sel<=seg_port_sel; gs_base<=seg_port_base; gs_valid<=seg_port_valid;
-                     if (cache) begin gs_limit<=seg_port_limit; gs_ar<=seg_port_ar; end end
+            4: begin
+                fs_sel <= seg_port_sel; fs_valid <= seg_port_valid;
+                cold_base_from_ram[2] <= 1'b1;
+                if (cache) begin
+                    cold_attr_from_ram[2] <= 1'b1;
+                    cold_zero[2] <= 1'b0;
+                    cold_priv_drop[2] <= !(seg_port_ar[3] && seg_port_ar[2]) && seg_port_ar[6:5] < 2'd3;
+                end
+`ifndef SYNTHESIS
+                assert (cold_we && cold_wslot == 2'd2 && cold_attr_we == cache);
+                ref_fs_base <= seg_port_base;
+                if (cache) begin ref_fs_limit <= seg_port_limit; ref_fs_ar <= seg_port_ar; end
+`endif
+            end
+            5: begin
+                gs_sel <= seg_port_sel; gs_valid <= seg_port_valid;
+                cold_base_from_ram[3] <= 1'b1;
+                if (cache) begin
+                    cold_attr_from_ram[3] <= 1'b1;
+                    cold_zero[3] <= 1'b0;
+                    cold_priv_drop[3] <= !(seg_port_ar[3] && seg_port_ar[2]) && seg_port_ar[6:5] < 2'd3;
+                end
+`ifndef SYNTHESIS
+                assert (cold_we && cold_wslot == 2'd3 && cold_attr_we == cache);
+                ref_gs_base <= seg_port_base;
+                if (cache) begin ref_gs_limit <= seg_port_limit; ref_gs_ar <= seg_port_ar; end
+`endif
+            end
             default: begin ds_sel<=seg_port_sel; ds_base<=seg_port_base; ds_valid<=seg_port_valid;
                      if (cache) begin ds_limit<=seg_port_limit; ds_ar<=seg_port_ar; end end
         endcase
@@ -2462,13 +2560,23 @@ module pcp5_boot16 (
             dr_written<=0; wb_kind<=WB_LEA; all_is_task<=0; frame_mode<=0; frame_step<=0; pair_mode<=PM_FAR; pair_beat<=0; read_kind<=RK_ALU; ea_kind<=EK_ALU;
             dr6<=32'hffff0ff0; dr7<=32'h00000400;
             cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0; reclaimed<=0; check_handoff<=0;
-            es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=16'hffff;
+            es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=16'hffff;
             cr2<=0; cr3<=0; cr4<=0; current_cpl<=0;
-            cs_limit<=32'hffff; ds_limit<=32'hffff; ss_limit<=32'hffff; es_limit<=32'hffff;
-            ds_ar<=16'h93; ss_ar<=16'h93; es_ar<=16'h93;
+            cs_limit<=32'hffff; ds_limit<=32'hffff; ss_limit<=32'hffff;
+            ds_ar<=16'h93; ss_ar<=16'h93;
             ds_valid<=1; ss_valid<=1; es_valid<=1;
-            fs_valid<=1; gs_valid<=1; fs_limit<=32'hffff; gs_limit<=32'hffff; cs_ar<=16'h9b; fs_ar<=16'h93; gs_ar<=16'h93;
-            fs_base<=0; gs_base<=0; ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
+            fs_valid<=1; gs_valid<=1; cs_ar<=16'h9b;
+            cold_base_from_ram <= 4'b0;
+            cold_attr_from_ram <= 4'b0;
+            cold_zero <= 4'b0;
+            cold_priv_drop <= 4'b1101;
+            es_attr_full <= 1'b0;
+`ifndef SYNTHESIS
+            ref_es_base<=0; ref_fs_base<=0; ref_gs_base<=0;
+            ref_es_limit<=32'hffff; ref_fs_limit<=32'hffff; ref_gs_limit<=32'hffff;
+            ref_es_ar<=16'h93; ref_fs_ar<=16'h93; ref_gs_ar<=16'h93;
+`endif
+            ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
             tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0; tr_is_32<=0;
             idt_base<=0; idt_limit<=16'hffff; idt_loaded<=0;
             protected_call<=0; io_granted<=0;
@@ -3255,17 +3363,38 @@ module pcp5_boot16 (
                             if (protected_iret && !gate_v86_return) begin
                                 // Invalidate inaccessible data or nonconforming code selectors on return to CPL3.
                                 if (!(ds_ar[3] && ds_ar[2]) && ds_ar[6:5]<3) begin ds_sel<=0; ds_valid<=0; ds_base<=0; ds_limit<=0; ds_ar<=0; end
-                                if (!(es_ar[3] && es_ar[2]) && es_ar[6:5]<3) begin es_sel<=0; es_valid<=0; es_base<=0; es_limit<=0; es_ar<=0; end
-                                if (!(fs_ar[3] && fs_ar[2]) && fs_ar[6:5]<3) begin fs_sel<=0; fs_valid<=0; fs_base<=0; fs_limit<=0; fs_ar<=0; end
-                                if (!(gs_ar[3] && gs_ar[2]) && gs_ar[6:5]<3) begin gs_sel<=0; gs_valid<=0; gs_base<=0; gs_limit<=0; gs_ar<=0; end
+                                if (cold_priv_drop[0]) begin
+                                    es_sel<=0; es_valid<=0; cold_base_from_ram[0]<=0; cold_zero[0]<=1; cold_priv_drop[0]<=1; es_attr_full<=0;
+`ifndef SYNTHESIS
+                                    ref_es_base<=0; ref_es_limit<=0; ref_es_ar<=0;
+`endif
+                                end
+                                if (cold_priv_drop[2]) begin
+                                    fs_sel<=0; fs_valid<=0; cold_base_from_ram[2]<=0; cold_zero[2]<=1; cold_priv_drop[2]<=1;
+`ifndef SYNTHESIS
+                                    ref_fs_base<=0; ref_fs_limit<=0; ref_fs_ar<=0;
+`endif
+                                end
+                                if (cold_priv_drop[3]) begin
+                                    gs_sel<=0; gs_valid<=0; cold_base_from_ram[3]<=0; cold_zero[3]<=1; cold_priv_drop[3]<=1;
+`ifndef SYNTHESIS
+                                    ref_gs_base<=0; ref_gs_limit<=0; ref_gs_ar<=0;
+`endif
+                                end
                             end
                         end
                         if (!protected_iret && !protected_call && gate_v86_entry) begin
                             // The handler of an event that left a virtual 8086 task starts with null data segments.
-                            es_sel<=0; es_valid<=0; es_base<=0; es_limit<=0; es_ar<=0;
+                            es_sel<=0; es_valid<=0;
                             ds_sel<=0; ds_valid<=0; ds_base<=0; ds_limit<=0; ds_ar<=0;
-                            fs_sel<=0; fs_valid<=0; fs_base<=0; fs_limit<=0; fs_ar<=0;
-                            gs_sel<=0; gs_valid<=0; gs_base<=0; gs_limit<=0; gs_ar<=0;
+                            fs_sel<=0; fs_valid<=0;
+                            gs_sel<=0; gs_valid<=0;
+                            cold_base_from_ram<=4'b0; cold_zero<=4'b1101; cold_priv_drop<=4'b1101; es_attr_full<=0;
+`ifndef SYNTHESIS
+                            ref_es_base<=0; ref_es_limit<=0; ref_es_ar<=0;
+                            ref_fs_base<=0; ref_fs_limit<=0; ref_fs_ar<=0;
+                            ref_gs_base<=0; ref_gs_limit<=0; ref_gs_ar<=0;
+`endif
                         end
                         phase<=RUN; retired<=!hardware_interrupt && !processor_exception;
                         check_handoff<=1;
@@ -3370,8 +3499,33 @@ module pcp5_boot16 (
 `ifndef SYNTHESIS
     // The captured shape is the one the bytes have in the current mode.
     pcp5_scalar_decode::header_t live_header;
-    always_comb live_header = pcp5_scalar_decode::decode_run(insn_bytes, pm, code32);
-    always_ff @(posedge clk)
+    always_comb begin
+        live_header = pcp5_scalar_decode::decode_run(insn_bytes, pm, code32);
+        live_header.bytes = '0;
+    end
+    always_ff @(posedge clk) begin
         if (phase==RUN && valid) assert (run_header == live_header);
+        if (!reset) begin
+            assert (!(cold_real_we && (cold_v86_we || cold_desc_we)));
+            assert (es_full == full_writable(es_valid, ref_es_limit, ref_es_ar));
+            assert (cold_priv_drop[0] == (!(ref_es_ar[3] && ref_es_ar[2]) && ref_es_ar[6:5] < 2'd3));
+            assert (cold_priv_drop[2] == (!(ref_fs_ar[3] && ref_fs_ar[2]) && ref_fs_ar[6:5] < 2'd3));
+            assert (cold_priv_drop[3] == (!(ref_gs_ar[3] && ref_gs_ar[2]) && ref_gs_ar[6:5] < 2'd3));
+            if (cold_read_es) begin
+                assert (!mem_valid && !scalar_x87_active);
+                assert (cold_rbase == ref_es_base);
+                assert (string_plain == (ds_full && es_full && ref_es_base == ds_base));
+            end else if (access_seg == 3'd0) begin
+                assert (cold_rbase == ref_es_base);
+                assert (cold_rattr == {ref_es_ar, ref_es_limit});
+            end else if (access_seg == 3'd4) begin
+                assert (cold_rbase == ref_fs_base);
+                assert (cold_rattr == {ref_fs_ar, ref_fs_limit});
+            end else if (access_seg == 3'd5) begin
+                assert (cold_rbase == ref_gs_base);
+                assert (cold_rattr == {ref_gs_ar, ref_gs_limit});
+            end
+        end
+    end
 `endif
 endmodule
