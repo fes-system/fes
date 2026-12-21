@@ -41,7 +41,7 @@ version = 3
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d"
+commit = "cdb49664df932c68a83a332b05bbee47ba7cf2d0"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
