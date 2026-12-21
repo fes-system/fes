@@ -82,9 +82,10 @@ gamepad (a shortcut, not the only Home route). Start and Home open
 already showing, Home stays there. When `home_room` is unset or cannot be
 opened, the built-in GAMES / SYSTEMS Home (`example.home`) opens instead.
 There is no room picker and no Settings row for the start screen. The old
-`home` value in `tenfoot.json` is no longer read; only an explicit
-`-home library` keeps the bare library grid, for diagnostic harnesses that
-still drive it. **GUIDE/o** opens the system menu as a tap.
+`home` value in `tenfoot.json` is no longer read, and nothing in the product
+opens the old Library grid: `-home` accepts only `rooms` (older kit images
+still pass it), and FesOS opens Home even when its saved preferences say
+`"home":"library"`. **GUIDE/o** opens the system menu as a tap.
 
 `home_room` is a room id. Precedence is `-home-room`, then `tenfoot.json`
 `home_room`, then `FOGCAST_HOME_ROOM`. The id must match the pack id
@@ -710,7 +711,7 @@ removed room follows the normal missing-room fallback; no legacy alias is kept.
 
 ```sh
 make build-fogcast-tenfoot
-bin/fogcast-tenfoot -api http://127.0.0.1:8787 -home rooms
+bin/fogcast-tenfoot -api http://127.0.0.1:8787
 ```
 
 ## Budgets
