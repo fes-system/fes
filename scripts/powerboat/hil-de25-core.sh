@@ -223,8 +223,11 @@ for old_home, new_home, err in (
 ):
     if old_home not in s: raise SystemExit(err)
     s=s.replace(old_home,new_home,1)
-old_rom = '        plan = hil_rom.rom_plan(R["descriptor"], entry.get("core_id"), current)'
-new_rom = """        if entry.get("core_id") == "fes.pcxt-dos":
+# The deployed smoke driver iterates the descriptor's ROM set. Check the
+# bundled default for the named XT ROM, while leaving its ordinary ROM plan
+# in place for every other core and ROM.
+old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
+new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             expected = os.environ["C_PCXT_BIOS_SHA256"]
             check("fes_xt_default", current.get("bundled_default") is True and current.get("media_id") == expected,
                   f"expected FES XT upload {expected}; selected {current.get('media_id')}")
@@ -232,7 +235,7 @@ new_rom = """        if entry.get("core_id") == "fes.pcxt-dos":
                 raise RuntimeError("FES XT firmware default missing or differs from the staged image")
             plan = None
         else:
-            plan = hil_rom.rom_plan(R["descriptor"], entry.get("core_id"), current)"""
+            plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)"""
 if old_rom not in s: raise SystemExit('HIL smoke ROM plan changed')
 s=s.replace(old_rom, new_rom, 1)
 old_idle = """    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")
