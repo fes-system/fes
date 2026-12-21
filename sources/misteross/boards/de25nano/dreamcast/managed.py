@@ -197,6 +197,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_GOURAUD_ROM)
     if city_renderer:
         source_roots.extend(holly_city.ROOTS)
+        source_roots.append(holly_city.HOLLY + holly_city.BURST_FOOTPRINTS)
     if cpu_hdmi:
         source_roots.extend(BOARD + path for path in (
             "machine/board.py", "shared-rtl/fes_de25_hps_window_control.v",
@@ -489,6 +490,8 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         if [line for line in qsf.splitlines() if rtl in line] != [expected]:
             raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
     sampler_sha = hashlib.sha256(read(local / rtl)).hexdigest()
+    city_sha = (holly_city.BURST_SAMPLER_SHA256 if params.get(holly_city.BURST_KEY) == holly_city.BURST_POLICY
+                else holly_city.SAMPLER_SHA256)
     sources = fields["source_inputs"]
     stock_sha = sources.get(source_prefix + rtl)
     derived_key = "holly_stream_reciprocal_sampler_sha256"
@@ -497,7 +500,7 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         raise ValueError("managed Dreamcast Holly sampler differs from staged receipt")
     if selected:
         if (stock_sha != derive.STOCK_SHA256 or fields["parameters"].get(derived_key) != derive.SAMPLER_SHA256 or
-                sampler_sha != (holly_city.SAMPLER_SHA256 if city_selected else
+                sampler_sha != (city_sha if city_selected else
                                 gouraud.SAMPLER_SHA256 if gouraud_selected else derive.SAMPLER_SHA256)):
             raise ValueError("managed Dreamcast Holly reciprocal sampler differs from reviewed derivation")
         for name in derive.SOURCES:
@@ -938,11 +941,46 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False):
             raise ValueError("unexpected native GAPC QSF change")
         return last_removed, opt_normalized, ip_files
 
+    # For the burst profile the producer groups the exact original block
+    # after native IP generation. Match both whole-file identities and still
+    # check every byte of the Quartus delta against the original selection.
+    block = ("\n".join(holly_city.BURST_SETTINGS) + "\n").encode()
+    if staged.endswith(block) and cpu_hdmi:
+        if hashlib.sha256(staged).hexdigest() != BURST_STAGED_QSF:
+            raise ValueError("unexpected staged burst QSF")
+        if actual != staged:
+            if hashlib.sha256(actual).hexdigest() != BURST_FITTED_QSF:
+                raise ValueError("unexpected burst QSF after native generation")
+            lines = lines[:-len(holly_city.BURST_SETTINGS)]
+            actual = actual.removesuffix(block)
+            if previous is not None:
+                if hashlib.sha256(previous).hexdigest() != BURST_FITTED_QSF:
+                    raise ValueError("unexpected pre-synthesis burst QSF")
+                previous = previous.removesuffix(block)
     last, opt, files = reviewed_delta(actual)
     if previous is not None:
         old_last, old_opt, old_files = reviewed_delta(previous)
         if (old_last and not last) or (old_opt and not opt) or not set(old_files) <= set(files):
             raise ValueError("native GAPC QSF normalization regressed")
+
+
+BURST_STAGED_QSF = "c9e22ab55a8728c104d08c1b9089ddc42522f4d0dc4f1065454597166324bc29"
+BURST_FITTED_QSF = "3106f05dc6b35862b4f459f47f7ea939b2d25c167dc5f94925f9e619f7af195f"
+
+
+def order_burst_settings(path, staged):
+    """Keep the original group intact at the end, following all generated IPs."""
+    block = ("\n".join(holly_city.BURST_SETTINGS) + "\n").encode()
+    native = path.read_bytes()
+    if (hashlib.sha256(staged).hexdigest() != BURST_STAGED_QSF or
+            not staged.endswith(block) or staged.count(block) != 1 or native.count(block) != 1):
+        raise ValueError("burst settings changed during IP generation")
+    base = native.replace(block, b"")
+    gapc_native_qsf(staged.removesuffix(block), base, cpu_hdmi=True)
+    ordered = base + block
+    if hashlib.sha256(ordered).hexdigest() != BURST_FITTED_QSF:
+        raise ValueError("generated burst constraints differ from frozen project")
+    path.write_bytes(ordered)
 
 
 def authenticate_gapc_synthesis(synthesis, quartus_identity):
@@ -1108,6 +1146,14 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                        local_qsf, re.M)
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
+    if city_renderer:
+        if not (cpu_hdmi and mmu_off and lean_telemetry and city_preserve_ta_reset and not jtag_loader):
+            raise ValueError("the burst City renderer requires the CPU HDMI MMU-off profile")
+        # Group its compilation unit with the rest of the burst settings.
+        footprint = holly_city.BURST_SETTINGS[3]
+        if assignments.count(footprint) != 1:
+            raise ValueError("missing or duplicate Holly footprints source")
+        assignments.remove(footprint)
     assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
     assignments.extend(mmu_off_qsf(local_qsf, qsf, selected=mmu_off))
     assignments.extend(icache_validity_qsf(local_qsf, qsf, selected=icache_validity_tdp))
@@ -1131,7 +1177,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if wet_wip_profile is not None and lean_telemetry and not jtag_loader:
         gdrom_sha = hashlib.sha256((local / "fes_dreamcast_gdrom.sv").read_bytes()).hexdigest()
         soul_route = (any(gdrom_sha == sources[holly_city.SOUL_COMBAT_GDROM] for sources in
-                          (holly_city.SOUL_PERSPECTIVE_SOURCES, holly_city.SOUL_REGION_SERVICE_SOURCES)) or
+                          (holly_city.SOUL_PERSPECTIVE_SOURCES, holly_city.SOUL_REGION_SERVICE_SOURCES,
+                           holly_city.BURST_CPU_HDMI_SOURCES)) or
                       holly_city.soul_combat_source({holly_city.SOUL_COMBAT_GDROM: gdrom_sha}))
     else:
         soul_route = False
@@ -1192,6 +1239,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             target = f"{{fes_video_inst|HDMI_TX_D[{bit}]}}"
             qsf += f"set_instance_assignment -name PRESERVE_REGISTER -to {target} ON\n"
             qsf += f"set_instance_assignment -name ALLOW_REGISTER_RETIMING -to {target} OFF\n"
+    if city_renderer:
+        qsf += "\n".join(holly_city.BURST_SETTINGS) + "\n"
     holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
     qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -1475,6 +1524,8 @@ def verify_wet_wip_inputs(project, fields):
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
         raise ValueError("wrong fixed wet WIP profile staging identity")
+    if fields["parameters"].get(cpu_capture.KEY) == cpu_capture.POLICY:
+        cpu_capture.check_wave_phy(project)
     qsf = (project / "golden_top.qsf").read_text()
     route = fields["parameters"].get(holly_city.SOUL_COMBAT_ROUTE_KEY)
     settings = re.findall(rf"^set_global_assignment -name {holly_city.SOUL_COMBAT_ROUTE_SETTING} (\S+)$",
@@ -1637,6 +1688,8 @@ def build(args, scanout, archive, output):
             managed_clock_options = {"wet_audio_ref": True} if wet else {}
             scanout.generate(selected, combined, hps, display, tools["quartus"], version,
                              extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
+            if fields["parameters"].get(holly_city.BURST_KEY) == holly_city.BURST_POLICY:
+                order_burst_settings(qsf_path, staged_qsf)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
             verify_mmu_cam_inputs(local.parent, fields)

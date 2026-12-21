@@ -24,7 +24,6 @@ module fes_sh4_fp_dot (
     state_t state;
     finish_t finish;
     logic handoff;
-    logic [1:0] read_term;
     logic signed [9:0] align_exp;
 
     logic [31:0] a, b;
@@ -37,19 +36,29 @@ module fes_sh4_fp_dot (
     (* multstyle = "dsp" *) logic [47:0] raw_product;
     logic [47:0] product;
     logic signed [9:0] product_exp, max_exp;
-    logic [27:0] term_sig [0:3];
-    logic signed [9:0] term_exp [0:3];
-    logic [3:0] term_sign;
+    // Alignment reads one term per cycle in order. Prefetch the next
+    // term while consuming the registered current term. At STORE of
+    // lane three the first term is already available in the table.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [38:0] terms [0:3];
+    logic [38:0] term_q;
+    logic [1:0] term_prefetch;
+    wire [27:0] term_sig_q = term_q[38:11];
+    wire signed [9:0] term_exp_q = $signed(term_q[10:1]);
+    wire term_sign_q = term_q[0];
     logic [2:0] input_term;
     logic [1:0] output_terms;
     logic [2:0] align_valid;
     logic [2:0] align_sign;
-    logic [31:0] coarse_value;
-    logic [2:0] coarse_distance;
-    logic [30:0] add_term;
-    logic [31:0] shifted_eight, shifted_sixteen, shifted_twentyfour;
+    // A one-hot multiplier shifts each half by 0..15 bits. Its high
+    // and low products never overlap, so they can be combined with OR.
     logic [31:0] aligned;
-    logic [9:0] distance;
+    wire [9:0] align_distance = $unsigned(align_exp - term_exp_q);
+    logic [15:0] align_factor;
+    logic [5:0] coarse_distance;
+    (* multstyle = "dsp" *) logic [30:0] fine_low, fine_high;
+    wire [46:0] fine_scaled = {16'b0, fine_low} | {fine_high, 16'b0};
+    logic low_window, high_window;
+    logic [30:0] add_term;
     logic align_sticky;
     logic [31:0] fine;
     logic [30:0] rounded_term;
@@ -64,21 +73,30 @@ module fes_sh4_fp_dot (
     assign quiet_nan = (a[30:23] == 8'hff && !a_inf) || (b[30:23] == 8'hff && !b_inf);
     assign a_sig = {a[30:23] != 0, a[22:0]};
     assign b_sig = {b[30:23] != 0, b[22:0]};
-    assign fine = coarse_value >> coarse_distance;
-    assign shifted_eight = aligned >> 8;
-    assign shifted_sixteen = aligned >> 16;
-    assign shifted_twentyfour = aligned >> 24;
+    // Select the remaining 16-bit shift after the DSP. Distances of
+    // 32 or more select neither window and discard the whole term.
+    assign fine = ({32{low_window}} & fine_scaled[46:15]) |
+                  ({32{high_window}} & {16'b0, fine_scaled[46:31]});
+    assign align_sticky = (low_window && |fine_scaled[14:0]) ||
+                          (high_window && |fine_scaled[30:0]);
     assign rounded_term = {1'b0, fine[31:2]} +
                           {30'b0, !toward_zero && fine[1] &&
-                          (fine[0] || align_sticky ||
-                           (|(coarse_value[7:0] & (8'hff >> (4'd8 - {1'b0, coarse_distance})))) ||
-                           fine[2])};
+                          (fine[0] || align_sticky || fine[2])};
     assign done = finish == DONE;
     assign tail_request = finish == ABSOLUTE;
     assign tail_sum = accum;
     assign handoff = state == CHECK && finish == AVAILABLE;
-    assign read_term = handoff ? 2'b0 : input_term[1:0];
-    assign align_exp = handoff ? max_exp : tail_exp;
+    assign term_prefetch = handoff ? 2'd1 :
+                           (finish == ALIGN_TERMS && !input_term[2] && input_term[1:0] != 2'd3) ?
+                           input_term[1:0] + 2'd1 : 2'd0;
+    always_ff @(posedge clk) begin
+        term_q <= terms[term_prefetch];
+        if (state == STORE || store_overlap)
+            terms[store_lane] <= {product[47:20], product_exp, store_sign};
+    end
+    // Only the first term uses max_exp. It is captured on the
+    // AVAILABLE edge that hands off a row, before tail_exp updates.
+    assign align_exp = finish == AVAILABLE ? max_exp : tail_exp;
     // Once a normal product is registered the input can accept the next
     // term. Its CLASSIFY overlaps storage of the previous product.
     assign ready = state == IDLE || (term_lane != 3 &&
@@ -106,11 +124,7 @@ module fes_sh4_fp_dot (
         store_lane <= term_lane;
         store_sign <= a[31] ^ b[31];
         store_overlap <= !reset && state == CAPTURE_PRODUCT && accept;
-        if (state == STORE || store_overlap) begin
-            term_sig[store_lane] <= product[47:20];
-            term_exp[store_lane] <= product_exp;
-            term_sign[store_lane] <= store_sign;
-        end
+
     end
 
     always_ff @(posedge clk) begin
@@ -186,11 +200,13 @@ module fes_sh4_fp_dot (
     // The following row writes those slots in order at most once every
     // two clocks. It cannot replace a term before alignment reads it.
     always_ff @(posedge clk) begin
+        // Capture both DSP operands together. Only valid terms are used,
+        // and a zero significand stays zero at every shift distance.
+        aligned <= {term_sig_q, 4'b0};
+        align_factor <= 16'h8000 >> align_distance[3:0];
+        coarse_distance <= align_distance[9:4];
         if (handoff || (finish == ALIGN_TERMS && !input_term[2])) begin
-            aligned <= {term_sig[read_term], 4'b0};
-            distance <= term_sig[read_term] == 0 ? 10'd0 :
-                        $unsigned(align_exp - term_exp[read_term]);
-            align_sign[0] <= term_sign[read_term];
+            align_sign[0] <= term_sign_q;
             input_term <= handoff ? 3'd1 : input_term + 1'b1;
         end
         if (reset)
@@ -220,17 +236,11 @@ module fes_sh4_fp_dot (
             ALIGN_TERMS: begin
                 align_valid <= {align_valid[1:0], !input_term[2]};
                 if (align_valid[0]) begin
-                    coarse_distance <= |distance[9:5] ? 3'd0 : distance[2:0];
+                    fine_low <= aligned[15:0] * align_factor;
+                    fine_high <= aligned[31:16] * align_factor;
+                    low_window <= coarse_distance == 0;
+                    high_window <= coarse_distance == 1;
                     align_sign[1] <= align_sign[0];
-                    if (|distance[9:5]) begin
-                        coarse_value <= 0;
-                        align_sticky <= 0;
-                    end else case (distance[4:3])
-                        0: begin coarse_value <= aligned; align_sticky <= 0; end
-                        1: begin coarse_value <= shifted_eight; align_sticky <= |aligned[7:0]; end
-                        2: begin coarse_value <= shifted_sixteen; align_sticky <= |aligned[15:0]; end
-                        default: begin coarse_value <= shifted_twentyfour; align_sticky <= |aligned[23:0]; end
-                    endcase
                 end
                 if (align_valid[1]) begin
                     add_term <= rounded_term;

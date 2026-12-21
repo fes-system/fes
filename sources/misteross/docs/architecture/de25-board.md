@@ -374,11 +374,16 @@ triangles in M20K. Its texture cache shares the external PVR port with
 CPU/DMA traffic and 640×480 RGB565 framebuffer writes. The frame-complete
 interrupt follows the last accepted write.
 The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool. The
-[DE25 Dreamcast VRAM diagnostic](../../boards/de25nano/dreamcast/README.md)
+[DE25 Dreamcast core](../../boards/de25nano/dreamcast/README.md)
 maps the same 8 MiB window to FPGA-side LPDDR4 bank B. SH-4 and DMA traffic,
 the texture cache and framebuffer writeback use the same 256-bit AXI adapter.
 Both Dreamcast apertures resolve to the interleaved physical layout. AXI
 functional simulation exercises this adapter with independent stalls.
+In the CPU HDMI profile the writer copies the current field through a
+granted HPS window. The CPU presents it to the shared HDMI output.
+The fixed window control and GD-ROM apertures are at `0x10400` and
+`0x10440`. This profile keeps the measured wave RAM timings local to its
+50 MHz PHY instance as the shared SDRAM controller evolves.
 
 The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
 disables x87; only the DX registers the derived `fes_i486dx_x87` source and

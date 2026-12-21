@@ -200,6 +200,9 @@ int main(int argc, char** argv) {
         renderer.region_snoop = 0;
         renderer.region_snoop_line = 0;
         renderer.row_pending = 0;
+        renderer.bin_unretired = 0;
+        renderer.dual_enable = 0;
+        renderer.second_ready = 0;
         renderer.list_init = 0;
         renderer.render_context = 0;
         renderer.start = 0;

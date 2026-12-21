@@ -38,6 +38,7 @@ module fes_holly_opaque_tb;
     wire unused_shadow_ready, unused_caption_fire, unused_caption_ready, unused_caption_busy;
     wire [4:0] unused_caption_x, unused_caption_y;
     fes_holly_opaque dut (
+        .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .road_geometry_ok(1'b0), .shadow_enable(1'b0), .modifier_draw(1'b0), .modifier_or(1'b0),
         .shadow_receiver(1'b0), .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),
         .shadow_command_ready(unused_shadow_ready), .caption_commit(1'b0), .caption_req_ready(1'b0),

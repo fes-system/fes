@@ -1,7 +1,7 @@
 // Both the full divider and the bilinear stream use this voter. It accepts
-// one sample per four steps, with at most two results in flight. Backpressure
-// stalls its pipeline, so it cannot accept a third outstanding sample.
-//
+// one sample per four steps, with three pending positions at peak.
+// Four physical slots let a stalled head remain distinct from the tail.
+
 // A sorted triangle shares the covered even/even sample's selected mip
 // across a 2x2 quad, including its affine fallback. Without that anchor,
 // each covered sample uses its own vote or falls back to the affine level.
@@ -14,8 +14,8 @@ module fes_holly_quad_lod (
 );
     logic [15:0] valid;
     logic [3:0] active_row;
-    logic [8:0] pending[2];
-    logic rd, wr;
+    logic [8:0] pending[4];
+    logic [1:0] rd, wr;
     wire [8:0] held = pending[rd];
     wire [3:0] cx = held[4:1], cy = held[8:5];
     wire anchor = held[0];
@@ -41,10 +41,10 @@ module fes_holly_quad_lod (
         end else begin
             if (claim) begin
                 pending[wr] <= {position[9:6],position[4:1],!(position[5]||position[0])};
-                wr <= ~wr;
+                wr <= wr + 1'b1;
             end
             if (consume) begin
-                rd <= ~rd;
+                rd <= rd + 1'b1;
                 if (enable && anchor) begin
                     active_row <= cy;
                     valid <= (same_row ? valid : 16'b0) | column;
@@ -57,7 +57,7 @@ module fes_holly_quad_lod (
     always_ff @(posedge clk) begin
         if (clear) count <= 0;
         else begin
-            if (claim) assert(count < 2 || consume);
+            if (claim) assert(count < 3 || consume);
             if (consume) assert(count > 0);
             count <= count + 2'(claim) - 2'(consume);
         end

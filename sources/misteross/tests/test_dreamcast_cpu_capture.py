@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import shlex
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -72,6 +74,37 @@ class WriteResponseStorageTests(unittest.TestCase):
 
 
 class CpuHdmiProfileTests(unittest.TestCase):
+    def test_cpu_hdmi_make_targets_select_the_same_checked_seed4_profile(self):
+        for action in ("project", "synth"):
+            with self.subTest(action=action):
+                command = subprocess.check_output(
+                    ["make", "--no-print-directory", "-n", f"{action}-cpu-hdmi",
+                     "PYTHON=python3", "VENDOR_ARCHIVE=fixture.zip", "BUILD_DIR=unused",
+                     "QUARTUS_LICENSE_FILE=fixture.dat"],
+                    cwd=managed.dreamcast.HERE, text=True)
+                argv = shlex.split(command.replace("\\\n", " "))
+                self.assertEqual(argv.count("managed.py"), 1)
+                args = managed.parse_args(argv[argv.index("managed.py") + 1:])
+                self.assertEqual(args.action, action)
+                self.assertEqual(args.seed, 4)
+                self.assertEqual(args.wet_wip_profile, managed.WET_WIP_PROFILE)
+                self.assertTrue(args.cpu_hdmi and args.mmu_off and args.lean_telemetry and
+                                args.holly_city and args.city_preserve_ta_reset and args.no_jtag_loader)
+                self.assertFalse(args.package or args.stub_serial or args.no_user_break)
+                if action == "synth":
+                    self.assertIn("run --edition pro", command)
+                    self.assertIn("--cap-minutes", argv)
+                    self.assertEqual(args.license_file, Path("fixture.dat"))
+                else:
+                    self.assertNotIn("quartus_jobs.py", command)
+
+    def test_cpu_hdmi_cannot_use_unreviewed_export(self):
+        record, wet, _ = records()
+        raw = record(**wet, lean_telemetry=True, jtag_loader=False,
+                     mmu_off=True, mmu_cam_m20k=False, cpu_hdmi=True)
+        with self.assertRaisesRegex(ValueError, "independent package admission"):
+            managed.package_manifest(raw, Path("unused.rbf"), wip=True, live_video=True)
+
     def test_cpu_hdmi_defaults_to_direct_translation_with_ram_write_fifo(self):
         flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader"]
         native = managed.parse_args(["synth", *flags])

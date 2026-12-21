@@ -23,7 +23,10 @@ module fes_holly_guard_band_tb;
     logic perspective_dividing;
     wire unused = &{1'b0, frame_begin, texture_address, perspective_dividing, itp, list_done, parameter_progress};
     logic [4:0] unused_trace_bin;
-    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (
+        .bin_unretired(1'b0),
+        .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
+        .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
 
     int cycle, pixels;
     bit seen[32][64];
