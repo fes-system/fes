@@ -955,6 +955,8 @@ def build(args):
         raise ValueError('--tenfoot-serial requires the selected native program service')
     c64_disk_swap = getattr(args, 'c64_disk_swap', False)
     display_modes = getattr(args, 'display_modes', False)
+    if display_modes and not tenfoot_serial:
+        raise ValueError('--display-modes requires --tenfoot-serial')
     if c64_disk_swap and not (getattr(args, 'shared_core_shell', False) and getattr(args, 'c64_d64', None) and tenfoot_serial):
         raise ValueError('--c64-disk-swap requires shared-shell serial Tenfoot with an initial C64 D64')
     lifecycle_trace = getattr(args, 'lifecycle_trace', False)

@@ -182,7 +182,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
             or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None
             or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return
             or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace
-            or args.verify_menu_arena
+            or args.verify_menu_arena or args.display_modes
             or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr
             or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
             or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id
