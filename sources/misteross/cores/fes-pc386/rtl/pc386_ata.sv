@@ -100,7 +100,7 @@ module pc386_ata #(
     // Command state
     localparam IDLE = 4'd0, DRAIN = 4'd1, ADDRESS = 4'd2, ADDRESS2 = 4'd3, CHECK = 4'd4,
                READ = 4'd5, WRITE = 4'd6, IDENTIFY = 4'd7, DIVIDE = 4'd8, RESETTING = 4'd9,
-               VERIFY = 4'd10, INIT_PARAMS = 4'd11;
+               VERIFY = 4'd10, INIT_PARAMS = 4'd11, ADDRESS_HEAD = 4'd12, ADDRESS_SECTOR = 4'd13;
     reg [3:0] phase;
     reg [7:0] opcode;
     reg busy, drq, err, pending_interrupt;
@@ -453,12 +453,21 @@ module pc386_ata #(
             case (phase)
                 DRAIN: if (queued == 0 && store_state == ENGINE_IDLE) phase <= ADDRESS;
                 ADDRESS: begin
-                    track <= mul_product[20:0] + 21'(drive_head[3:0]);
+                    // Finish each multiply before adding the task-file offset.
+                    // BSY remains set throughout CHS address calculation.
+                    track <= mul_product[20:0];
+                    phase <= ADDRESS_HEAD;
+                end
+                ADDRESS_HEAD: begin
+                    track <= track + 21'(drive_head[3:0]);
                     phase <= ADDRESS2;
                 end
                 ADDRESS2: begin
-                    start <= lba_mode ? {drive_head[3:0], cylinder_high, cylinder_low, number} :
-                                        28'(mul_product) + 28'(number) - 28'd1;
+                    start <= lba_mode ? {drive_head[3:0], cylinder_high, cylinder_low, number} : 28'(mul_product);
+                    phase <= lba_mode ? CHECK : ADDRESS_SECTOR;
+                end
+                ADDRESS_SECTOR: begin
+                    start <= start + 28'(number) - 28'd1;
                     phase <= CHECK;
                 end
                 CHECK: begin
