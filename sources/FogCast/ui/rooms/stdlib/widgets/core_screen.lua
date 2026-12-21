@@ -376,35 +376,118 @@ local function title_of(g)
   return line
 end
 local function media_word(g)
-  if g.media_role == "disk" then return "Disk" end
-  if g.media_role == "cartridge" then return "Cartridge" end
-  if g.media_role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
+  local m = g.media
+  local slot = m and m[1]
+  if not slot then return "" end
+  local role = slot.role
+  if role == "disk" then return "Disk" end
+  if role == "cartridge" then return "Cartridge" end
+  if role == "hard-disk" then return "Hard disk" end
+  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "cd" then return "CD-ROM" end
+  if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
--- A disk set: disk 1 is the row's own medium, then more_media in order.
-local function set_size(g)
-  if not g or not g.media_id or g.media_id == "" then return 0 end
-  return 1 + #(g.more_media or {})
+-- Slot-level helpers live on lst to stay well under Lua's 200-local ceiling.
+lst.slot_word = function(slot)
+  if not slot then return "" end
+  local role = slot.role
+  if role == "disk" then return "Disk" end
+  if role == "cartridge" then return "Cartridge" end
+  if role == "hard-disk" then return "Hard disk" end
+  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "cd" then return "CD-ROM" end
+  if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
+  return ""
 end
-local function set_disk(g, k)
-  if k == 1 then return g.media_id, g.media_name or "" end
-  local m = (g.more_media or {})[k - 1]
-  if m then return m.media_id, m.media_name end
+lst.slot_noun = function(slot)
+  local w = lst.slot_word(slot)
+  if w ~= "" then return string.lower(w) end
+  return string.lower((spec().media or ""):match("^%a+") or "media")
+end
+lst.slot_lead = function(slot)
+  local role = slot and slot.role or ""
+  if role == "disk" then return spec().drive or "Drive" end
+  if role == "cassette" then return "Cassette" end
+  if role == "cartridge" then return "Cartridge" end
+  if role == "hard-disk" then return "Hard disk" end
+  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "cd" then return "CD-ROM" end
+  return spec().disk and "Media" or spec().drive or "Cassette"
+end
+lst.slot_by_unit = function(g, unit)
+  for _, s in ipairs((g and g.media) or {}) do
+    if (s.unit or 0) == unit then return s end
+  end
+  return nil
+end
+lst.unit_name = function(unit)
+  if live and live.media_names and live.media_names[unit] and live.media_names[unit] ~= "" then
+    return live.media_names[unit]
+  end
+  if unit == 0 and live and live.media_name and live.media_name ~= "" then
+    return live.media_name
+  end
+  return ""
+end
+lst.slot_set_size = function(slot)
+  if not slot or not slot.media_id or slot.media_id == "" then return 0 end
+  return 1 + #(slot.more or {})
+end
+lst.slot_set_disk = function(slot, k)
+  if not slot then return nil, nil end
+  if k == 1 then return slot.media_id, slot.name or "" end
+  local item = (slot.more or {})[k - 1]
+  if item then return item.media_id, item.media_name end
   return nil, nil
 end
--- Which disk of the set is in the running machine's drive: the one it
--- started with until a change names another. Nil when it is not one of them.
-local function disk_in_drive(g)
-  local name = live and live.media_name or ""
+lst.slot_in_drive = function(slot)
+  local name = lst.unit_name(slot and slot.unit or 0)
   if name == "" then return 1 end
-  for k = 1, set_size(g) do
-    local _, n = set_disk(g, k)
+  for k = 1, lst.slot_set_size(slot) do
+    local _, n = lst.slot_set_disk(slot, k)
     if n ~= "" and n == name then return k end
   end
   return nil
 end
+lst.slot_role_for_interface = function(iface)
+  if iface == "fes.media.zx81-tape" or iface == "fes.media.spectrum-tape" then return "cassette" end
+  if iface == "fes.media.pc-floppy" then return "floppy" end
+  if iface == "fes.media.atapi-cd" then return "cd" end
+  if iface == "fes.media.ata-disk" then return "hard-disk" end
+  return "disk"
+end
+-- A disk set: disk 1 is the primary slot's own medium, then slot.more in order.
+local function set_size(g)
+  local m = g and g.media
+  return lst.slot_set_size(m and m[1])
+end
+local function set_disk(g, k)
+  local m = g and g.media
+  return lst.slot_set_disk(m and m[1], k)
+end
+-- Which disk of the set is in the running machine's drive: the one it
+-- started with until a change names another. Nil when it is not one of them.
+local function disk_in_drive(g)
+  local m = g and g.media
+  return lst.slot_in_drive(m and m[1])
+end
 local function game_sub(g)
   if g.core_entry_kind == "machine" then return "The computer on its own" end
+  local slots = g.media
+  if slots and #slots > 1 then
+    local parts = {}
+    for _, slot in ipairs(slots) do
+      local w = string.lower(lst.slot_word(slot))
+      local n = lst.slot_set_size(slot)
+      if n > 1 and (slot.role == "disk" or slot.role == "cassette") then
+        parts[#parts + 1] = n .. " " .. w .. "s"
+      elseif w ~= "" then
+        parts[#parts + 1] = w
+      end
+    end
+    if #parts > 0 then return table.concat(parts, " + ") end
+  end
   local n = set_size(g)
   if n > 1 then return n .. " " .. string.lower(media_word(g)) .. "s" end
   return string.lower(media_word(g))
@@ -623,25 +706,24 @@ local function open_disks()
 end
 -- Next disk puts the following disk of the set in the running machine's
 -- drive, after the last one the first again.
-local function next_disk()
-  local game = focused()
-  local n = set_size(game)
+lst.next_slot_disk = function(slot)
+  local n = lst.slot_set_size(slot)
   if not live or n < 2 then return end
-  local k = disk_in_drive(game) or 0
-  local id, name = set_disk(game, k % n + 1)
+  local k = lst.slot_in_drive(slot) or 0
+  local id, name = lst.slot_set_disk(slot, k % n + 1)
   if not id or name == "" then
-    local word = string.lower(media_word(game))
+    local word = lst.slot_noun(slot)
     message = "This " .. word .. " can't be put in from here. Choose it with Change the " .. word .. "."
     return
   end
-  session.change_disk(live, id, name)
+  session.change_disk(live, id, name, slot.unit or 0)
   -- The drive row follows the kit: read it again shortly.
   last_hw = room.time - 12
 end
-local function add_disk()
+local function next_disk()
   local game = focused()
-  if not game then return end
-  hardware.add_disk({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
+  local slot = game and game.media and game.media[1]
+  if slot then lst.next_slot_disk(slot) end
 end
 local function open_media()
   local game = focused()
@@ -650,23 +732,27 @@ local function open_media()
     session.open_tape(live)
     return
   end
-  hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
+  local slot = game.media and game.media[1]
+  hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, unit=slot and slot.unit or 0, expected_media_id=slot and slot.media_id or ""})
 end
 
 -- A title with no disk of its own may still start from one: the PC/XT's
 -- bundled FreeDOS disk. It saves changes like any disk in that drive.
 local function start_disk(game)
-  if not game or (game.media_id and game.media_id ~= "") then return nil end
+  local slot = game and game.media and game.media[1]
+  if not game or (slot and slot.media_id and slot.media_id ~= "") then return nil end
   return start_disks[game.package_id or ""]
 end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
-  if not game or not game.media_id or game.media_id == "" then return nil end
+  local slot = game and game.media and game.media[1]
+  if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
   if game.core_entry_kind ~= "machine" then return title_of(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
 local function drive_role(game)
-  local role = game and game.media_role or ""
+  local slot = game and game.media and game.media[1]
+  local role = slot and slot.role or ""
   if start_disk(game) then role = "disk" end
   return role
 end
@@ -715,10 +801,32 @@ local function menu_items()
   end
   -- A stopped game with a disk or tape can take another after its last. A
   -- built-in start disk is not the game's own, so there is nothing to follow.
-  local role, name = drive_role(game), drive_name(game)
-  if not this_machine() and (role == "disk" or role == "cassette") and name and set_size(game) < 16 and not start_disk(game) then
-    out[#out + 1] = {id = "add_disk", label = "Add a " .. media_noun(game) .. " to this game", enabled = can_change_media(game),
-      fn = function() menu = nil add_disk() end}
+  if not this_machine() and not start_disk(game) then
+    local eligible = {}
+    for _, slot in ipairs((game and game.media) or {}) do
+      if (slot.role == "disk" or slot.role == "cassette") and slot.media_id and slot.media_id ~= "" and lst.slot_set_size(slot) < 16 then
+        eligible[#eligible + 1] = slot
+      end
+    end
+    if #eligible == 1 then
+      local s = eligible[1]
+      local noun = lst.slot_noun(s)
+      out[#out + 1] = {id = "add_disk", label = "Add a " .. noun .. " to this game", enabled = can_change_media(game),
+        fn = function()
+          menu = nil
+          hardware.add_disk({game_id=game.id, core_id=game.core_id, package_id=game.package_id, unit=s.unit or 0, expected_media_id=s.media_id or ""})
+        end}
+    elseif #eligible > 1 then
+      for _, s in ipairs(eligible) do
+        local noun = lst.slot_noun(s)
+        local unit = s.unit or 0
+        out[#out + 1] = {id = "add_disk:" .. unit, label = "Add a " .. noun .. " to this game", enabled = can_change_media(game),
+          fn = function()
+            menu = nil
+            hardware.add_disk({game_id=game.id, core_id=game.core_id, package_id=game.package_id, unit=unit, expected_media_id=s.media_id or ""})
+          end}
+      end
+    end
   end
   return out
 end
@@ -918,45 +1026,143 @@ local function drive_part()
   text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, ink(T.secondary, "background", true), w, TITLE)
   text(spec().media or "Media", x + w, y - 3, 8, ink(T.secondary, "background", true), w, BODY, "right")
   y = y + 11
-  local role = drive_role(game)
-  local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
-    or ((role == "cartridge" or lst.cart_system()) and "Cartridge")
-    or (spec().disk and "Media" or spec().drive or "Cassette")
-  local name = drive_name(game)
   local can_change = can_change_media(game)
-  -- Only a medium in the drive is tagged; an empty drive has nothing to save.
-  local saves = name and media_saves(game and game.package_id, role)
-  local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
-  local sub = name and (live_here and "" or "for next start") or ""
-  local n = set_size(game)
-  if name and n > 1 then
-    local k = live_here and disk_in_drive(game) or 1
-    local which = k and (media_word(game) .. " " .. k .. " of " .. n) or ""
-    sub = live_here and which or (which .. ", for next start")
-  end
   local rh = 18
-  bevel(x, y, w, rh, T.bevel_light, true)
-  local lead_w = text_width(lead, 8, BODY) + 12
-  text(lead, x + 6, y + 1, 8, ink(T.on_accent, T.bevel_light), lead_w, BODY)
-  local right = x + w - 6
-  if tag ~= "" then
-    text(tag, right, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), 0, BODY, "right")
-    right = right - text_width(tag, 8, BODY) - 10
-  end
-  local nx = x + 6 + lead_w
-  text(name or "Nothing chosen", nx, y + 1, 8, ink(name and T.on_accent or T.bevel_dark, T.bevel_light, not name), right - nx, BODY)
-  if sub ~= "" then
-    local nw = text_width(name or "", 8, BODY)
-    if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), right - nx - nw - 10, BODY) end
-  end
-  if focus == "drive" and not menu then focus_mark(x, y, w, rh) end
-  control("drive", x, y, w, rh, can_change, open_media)
-  y = y + rh + 4
-  -- While a set's game runs, its next disk is one press away.
-  if live_here and n > 1 then
-    local next_label = "Next " .. media_noun(game)
-    button("next_disk", next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, next_disk, true)
-    y = y + 20
+  local live_units = live_here and live and live.media_units or nil
+  local game_slots = game and game.media or nil
+  if live_here and live_units and #live_units > 1 then
+    for i, u in ipairs(live_units) do
+      local unit = u.unit or 0
+      local slot = lst.slot_by_unit(game, unit)
+      local role = slot and slot.role or lst.slot_role_for_interface(u.interface)
+      local lead = u.label or lst.slot_lead(slot)
+      local loaded = lst.unit_name(unit)
+      local name
+      if u.state == "empty" then
+        name = "Empty"
+      elseif u.state == "loading" then
+        name = "Loading…"
+      elseif loaded ~= "" then
+        name = loaded
+      else
+        name = "Name unavailable"
+      end
+      local saves = (u.state ~= "empty") and media_saves(game and game.package_id, role)
+      local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
+      local sub = ""
+      local n = lst.slot_set_size(slot)
+      if u.state ~= "empty" and n > 1 then
+        local k = lst.slot_in_drive(slot)
+        if k then sub = lst.slot_word(slot) .. " " .. k .. " of " .. n end
+      end
+      bevel(x, y, w, rh, T.bevel_light, true)
+      local lead_w = text_width(lead, 8, BODY) + 12
+      text(lead, x + 6, y + 1, 8, ink(T.on_accent, T.bevel_light), lead_w, BODY)
+      local right = x + w - 6
+      if tag ~= "" then
+        text(tag, right, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), 0, BODY, "right")
+        right = right - text_width(tag, 8, BODY) - 10
+      end
+      local nx = x + 6 + lead_w
+      local empty = u.state == "empty"
+      text(name, nx, y + 1, 8, ink(not empty and T.on_accent or T.bevel_dark, T.bevel_light, empty), right - nx, BODY)
+      if sub ~= "" then
+        local nw = text_width(name, 8, BODY)
+        if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), right - nx - nw - 10, BODY) end
+      end
+      local cid = i == 1 and "drive" or ("drive:" .. unit)
+      if focus == cid and not menu then focus_mark(x, y, w, rh) end
+      control(cid, x, y, w, rh, can_change, function() session.open_tape(live, unit) end)
+      y = y + rh + 4
+      if n > 1 then
+        local next_label = "Next " .. lst.slot_noun(slot)
+        local nid = i == 1 and "next_disk" or ("next_disk:" .. unit)
+        button(nid, next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, function() lst.next_slot_disk(slot) end, true)
+        y = y + 20
+      end
+    end
+  elseif not live_here and game_slots and #game_slots > 1 then
+    for i, slot in ipairs(game_slots) do
+      local unit = slot.unit or 0
+      local role = slot.role or ""
+      local lead = lst.slot_lead(slot)
+      local name
+      if slot.media_id and slot.media_id ~= "" then
+        if slot.name and slot.name ~= "" then
+          name = slot.name
+        elseif game.core_entry_kind ~= "machine" then
+          name = title_of(game)
+        else
+          name = (unit == 0 and machine_media[game.id]) or ("Saved " .. lst.slot_noun(slot))
+        end
+      end
+      local saves = name and media_saves(game and game.package_id, role)
+      local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
+      local sub = name and "for next start" or ""
+      local n = lst.slot_set_size(slot)
+      if name and n > 1 then
+        sub = lst.slot_word(slot) .. " 1 of " .. n .. ", for next start"
+      end
+      bevel(x, y, w, rh, T.bevel_light, true)
+      local lead_w = text_width(lead, 8, BODY) + 12
+      text(lead, x + 6, y + 1, 8, ink(T.on_accent, T.bevel_light), lead_w, BODY)
+      local right = x + w - 6
+      if tag ~= "" then
+        text(tag, right, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), 0, BODY, "right")
+        right = right - text_width(tag, 8, BODY) - 10
+      end
+      local nx = x + 6 + lead_w
+      text(name or "Nothing chosen", nx, y + 1, 8, ink(name and T.on_accent or T.bevel_dark, T.bevel_light, not name), right - nx, BODY)
+      if sub ~= "" then
+        local nw = text_width(name or "", 8, BODY)
+        if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), right - nx - nw - 10, BODY) end
+      end
+      local cid = i == 1 and "drive" or ("drive:" .. unit)
+      if focus == cid and not menu then focus_mark(x, y, w, rh) end
+      control(cid, x, y, w, rh, can_change, function()
+        hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, unit=unit, expected_media_id=slot.media_id or ""})
+      end)
+      y = y + rh + 4
+    end
+  else
+    local role = drive_role(game)
+    local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
+      or ((role == "cartridge" or lst.cart_system()) and "Cartridge")
+      or (spec().disk and "Media" or spec().drive or "Cassette")
+    local name = drive_name(game)
+    -- Only a medium in the drive is tagged; an empty drive has nothing to save.
+    local saves = name and media_saves(game and game.package_id, role)
+    local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
+    local sub = name and (live_here and "" or "for next start") or ""
+    local n = set_size(game)
+    if name and n > 1 then
+      local k = live_here and disk_in_drive(game) or 1
+      local which = k and (media_word(game) .. " " .. k .. " of " .. n) or ""
+      sub = live_here and which or (which .. ", for next start")
+    end
+    bevel(x, y, w, rh, T.bevel_light, true)
+    local lead_w = text_width(lead, 8, BODY) + 12
+    text(lead, x + 6, y + 1, 8, ink(T.on_accent, T.bevel_light), lead_w, BODY)
+    local right = x + w - 6
+    if tag ~= "" then
+      text(tag, right, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), 0, BODY, "right")
+      right = right - text_width(tag, 8, BODY) - 10
+    end
+    local nx = x + 6 + lead_w
+    text(name or "Nothing chosen", nx, y + 1, 8, ink(name and T.on_accent or T.bevel_dark, T.bevel_light, not name), right - nx, BODY)
+    if sub ~= "" then
+      local nw = text_width(name or "", 8, BODY)
+      if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), right - nx - nw - 10, BODY) end
+    end
+    if focus == "drive" and not menu then focus_mark(x, y, w, rh) end
+    control("drive", x, y, w, rh, can_change, open_media)
+    y = y + rh + 4
+    -- While a set's game runs, its next disk is one press away.
+    if live_here and n > 1 then
+      local next_label = "Next " .. media_noun(game)
+      button("next_disk", next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, next_disk, true)
+      y = y + 20
+    end
   end
   -- A drive that cannot write gets no blank disk.
   if media_saves(shelf_package(), "disk") == false then
@@ -1017,8 +1223,14 @@ end
 -- The footer's legend for what A does here.
 local function confirm_word()
   if menu then return "Choose" end
-  if focus == "drive" then
-    return (this_machine() and "Change the " or "Choose a ") .. media_noun(focused())
+  if focus == "drive" or focus:sub(1, 6) == "drive:" then
+    local noun = media_noun(focused())
+    if focus:sub(1, 6) == "drive:" then
+      local unit = tonumber(focus:sub(7))
+      local slot = unit and lst.slot_by_unit(focused(), unit)
+      if slot then noun = lst.slot_noun(slot) end
+    end
+    return (this_machine() and "Change the " or "Choose a ") .. noun
   end
   if focus == "model" then return "" end
   local c = find_control(focus == "game" and "start" or focus)
@@ -1476,7 +1688,7 @@ function unload() remember() end
 local function set_focus(id)
   if id == focus then return end
   focus = id
-  if id == "drive" or id == "next_disk" or id == "game" then right_focus = id end
+  if id == "drive" or id:sub(1, 6) == "drive:" or id == "next_disk" or id:sub(1, 10) == "next_disk:" or id == "game" then right_focus = id end
   rev = rev + 1
   remember()
 end
@@ -1658,8 +1870,7 @@ function on_input(cmd)
     local order = {}
     if has_control("model") then order[#order + 1] = "model" end
     for _, id in ipairs(left) do order[#order + 1] = id end
-    order[#order + 1] = "drive"
-    if has_control("next_disk") then order[#order + 1] = "next_disk" end
+    for _, c in ipairs(lower.controls) do order[#order + 1] = c.id end
     if game_count() > 0 then order[#order + 1] = "game" end
     local i = index_of(order, focus) or 1
     set_focus(order[(i - 1 + (cmd == "tab" and 1 or -1)) % #order + 1])
@@ -1680,17 +1891,6 @@ function on_input(cmd)
       if not has_control(to) then to = "drive" end
       set_focus(to)
     end
-  elseif focus == "drive" then
-    if cmd == "up" then
-      local to = top_stop()
-      if to then set_focus(to) end
-    elseif cmd == "down" then
-      if has_control("next_disk") then set_focus("next_disk") elseif game_count() > 0 then set_focus("game") end
-    elseif cmd == "left" then set_focus("start") end
-  elseif focus == "next_disk" then
-    if cmd == "up" then set_focus("drive")
-    elseif cmd == "down" then if game_count() > 0 then set_focus("game") end
-    elseif cmd == "left" then set_focus("start") end
   elseif focus == "game" then
     if cmd == "left" then set_focus("start")
     elseif cmd == "up" then
@@ -1700,13 +1900,26 @@ function on_input(cmd)
         rev = rev + 1
         remember()
       else
-        set_focus(has_control("next_disk") and "next_disk" or "drive")
+        local last = lower.controls[#lower.controls]
+        set_focus(last and last.id or "drive")
       end
     elseif cmd == "down" and game_i < game_count() then
       game_i = game_i + 1
       keep_visible()
       rev = rev + 1
       remember()
+    end
+  else
+    local di
+    for i, c in ipairs(lower.controls) do if c.id == focus then di = i break end end
+    if di then
+      if cmd == "up" then
+        local to = di > 1 and lower.controls[di - 1].id or top_stop()
+        if to then set_focus(to) end
+      elseif cmd == "down" then
+        if di < #lower.controls then set_focus(lower.controls[di + 1].id)
+        elseif game_count() > 0 then set_focus("game") end
+      elseif cmd == "left" then set_focus("start") end
     end
   end
   return true

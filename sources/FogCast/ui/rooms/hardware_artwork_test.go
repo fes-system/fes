@@ -26,7 +26,10 @@ func TestHardwareRoomArtworkReadyStagesRepaint(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(7000, 0)
+	if r.elapsed >= 5 {
+		t.Fatalf("openWorkshop advanced room.time to %.3fs while waiting for artwork", r.elapsed)
+	}
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	now = now.Add(16 * time.Millisecond)
@@ -73,7 +76,7 @@ func TestHardwareRoomArtworkRepaintRestartsAfterFocusReturns(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(10000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
@@ -99,7 +102,7 @@ func TestHardwareRoomArtworkAndFocusChangeRedrawTogether(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(11000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
@@ -121,7 +124,7 @@ func TestHardwareRoomArtworkRepaintKeepsVisibleControls(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(8000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
@@ -142,7 +145,7 @@ func TestHardwareRoomArtworkRepaintDiscardsStaleScene(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(9000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))

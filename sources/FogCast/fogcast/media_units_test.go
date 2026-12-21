@@ -342,17 +342,17 @@ func testLibraryDiskIsSelectedExactlyAndInsertedAfterStart(t *testing.T, iface p
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, short.MediaID); err == nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.DiskRole, short.MediaID); err == nil {
 		t.Fatal("short disk selected")
 	}
 	image, _, err := s.ImportCoreMedia(ctx, int64(len(disk)), bytes.NewReader(disk))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", image.MediaID); err == nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", image.MediaID); err == nil {
 		t.Fatal("disk selected as startup blob")
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, image.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.DiskRole, image.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	response, err := s.Launch(ctx, entry.GameID, nil)
@@ -379,7 +379,7 @@ func TestLibraryDiskInsertFailureStopsTheLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, image.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.DiskRole, image.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	client.fail = true
@@ -396,7 +396,7 @@ func TestLibraryDiskLiveInsertAndSaveKeepIdentityAndImmutableBase(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, base.MediaID); err != nil {
+	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, "", protocol.DiskRole, base.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	response, err := s.Launch(ctx, entry.GameID, nil)

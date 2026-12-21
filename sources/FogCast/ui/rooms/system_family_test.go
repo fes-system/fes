@@ -17,12 +17,14 @@ func spectrumFamilyEntries() []hostclient.Game {
 	for i, id := range ids {
 		game := preparedComputer("spectrum-setup-"+string(rune('a'+i)), names[i], id)
 		game.PackageID = strings.Repeat(string(rune('a'+i)), 64)
-		game.MediaID = strings.Repeat(string(rune('1'+i)), 64)
-		game.MediaRole = "cassette"
-		game.SlotExpansions = []hostclient.SlotExpansion{{Slot: 1, ExpansionID: strings.Repeat(string(rune('5'+i)), 64), Ready: true}}
+		role := "cassette"
+		unit := uint8(0)
 		if i > 1 {
-			game.MediaRole = "disk"
+			role = "disk"
+			unit = 1
 		}
+		game.Media = []hostclient.SlotMedia{{Unit: unit, Role: role, MediaID: strings.Repeat(string(rune('1'+i)), 64)}}
+		game.SlotExpansions = []hostclient.SlotExpansion{{Slot: 1, ExpansionID: strings.Repeat(string(rune('5'+i)), 64), Ready: true}}
 		out = append(out, game)
 	}
 	return out
@@ -36,7 +38,7 @@ func TestSpectrumFamilyVariantKeepsExactSavedSetup(t *testing.T) {
 			return strings.Contains(frameText(f), game.Title) && strings.Contains(frameText(f), "Set up system")
 		})
 		text := frameText(frame)
-		for _, want := range []string{"ZX SPECTRUM SETUP", "Variant:", game.MediaID[:8], game.SlotExpansions[0].ExpansionID[:8]} {
+		for _, want := range []string{"ZX SPECTRUM SETUP", "Variant:", game.Media[0].MediaID[:8], game.SlotExpansions[0].ExpansionID[:8]} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("variant %s missing %q:\n%s", game.CoreID, want, text)
 			}
@@ -63,7 +65,7 @@ func TestSpectrumFamilyVariantKeepsExactSavedSetup(t *testing.T) {
 					t.Fatalf("wrong variant setup: %+v", act)
 				}
 			case "media":
-				if act.Kind != ActionHardwareMedia || act.GameID != game.ID || act.CoreID != game.CoreID || act.PackageID != game.PackageID || act.ExpectedMediaID != game.MediaID {
+				if act.Kind != ActionHardwareMedia || act.GameID != game.ID || act.CoreID != game.CoreID || act.PackageID != game.PackageID || act.ExpectedMediaID != game.Media[0].MediaID {
 					t.Fatalf("cross-variant media: %+v", act)
 				}
 			case "expansions":
@@ -136,7 +138,7 @@ func TestSpectrumFamilyEmptyVariantOffersOnlySetup(t *testing.T) {
 	frame := stepUntil(t, r, func(f Frame) bool {
 		return strings.Contains(frameText(f), "ZX Spectrum 128K") && strings.Contains(frameText(f), "Set up this system to begin") && strings.Contains(frameText(f), "Set up system")
 	})
-	if strings.Contains(frameText(frame), game.MediaID[:8]) {
+	if strings.Contains(frameText(frame), game.Media[0].MediaID[:8]) {
 		t.Fatal("empty variant inherited the other model's medium")
 	}
 	for _, button := range []string{"start", "media", "expansions"} {

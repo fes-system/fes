@@ -412,6 +412,23 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn(b"sdramclk_ddr", spec.port_files["rtl/core.sv"][1])
         self.assertEqual(spec.GUEST_MEMORY, "board-sdram")
 
+    def test_sdram_chips_sets_the_component_parameter(self):
+        # 1.7: a table's chips (1 when absent) becomes the component's
+        # SDRAM_CHIPS, which drives DRAM_CS_n[1] from the core's nCS with 2.
+        for extra, chips in (("", 1), ("chips = 1\n", 1), ("chips = 2\n", 2)):
+            with self.subTest(chips=chips), tempfile.TemporaryDirectory() as directory, \
+                    Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE + extra}):
+                spec = build.port_spec(sdram_port(directory), "mister.core")
+                files, _ = build.component_files(spec, shell_sources())
+                tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+                self.assertEqual(build.sdram_chips(spec.PORT_SDRAM), chips)
+                self.assertEqual(tcl.count("add_parameter SDRAM_CHIPS INTEGER"), 1)
+                self.assertIn(f"add_parameter SDRAM_CHIPS INTEGER {chips}\n", tcl)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+            files, _ = build.component_files(spec, shell_sources())
+            self.assertIn("add_parameter SDRAM_CHIPS INTEGER 1\n", files["fes_de25_mister_shell_hw.tcl"].decode())
+
     def test_refuses_sdram_without_the_clock_cell(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
@@ -463,7 +480,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.6 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.7 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -880,8 +897,10 @@ class SdramReadTest(unittest.TestCase):
 
     def test_malformed_tables_are_refused(self):
         for text, message in (
-                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "exactly the keys"),
-                (SDRAM_TABLE + "extra = 1\n", "exactly the keys"),
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "may have chips"),
+                (SDRAM_TABLE + "extra = 1\n", "may have chips"),
+                (SDRAM_TABLE + "chips = 3\n", "chips is 1 or 2"),
+                (SDRAM_TABLE + "chips = true\n", "chips is a whole"),
                 (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = 1"), "cas_latency is one of 2, 3"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = true"), "cas_latency is a whole"),

@@ -45,11 +45,11 @@ func TestRemoveUnusedMediaKeepsEveryReferenceAndRecentImports(t *testing.T) {
 	setDisk := importMedia("disk two of a set")
 	pending := remoteCacheImport(t, s, "pending remote cassette")
 
-	gone, err := s.CreateCoreMediaEntry(ctx, "Removed", "fes.sms", pkg, "blob", removedTitle.MediaID)
+	gone, err := s.CreateCoreMediaEntry(ctx, "Removed", "fes.sms", pkg, []SlotMedia{{Unit: 0, Role: "blob", MediaID: removedTitle.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateCoreMediaEntry(ctx, "Selected", "fes.sms", pkg, "disk", selected.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Selected", "fes.sms", pkg, []SlotMedia{{Unit: 0, Role: "disk", MediaID: selected.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRemoveUnusedMediaKeepsEveryReferenceAndRecentImports(t *testing.T) {
 		{`INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES (?,?,?,?,?)`, []any{entry.GameID, pkg, "rom", rom.MediaID, rom.Size}},
 		{`INSERT INTO core_expansions(expansion_id,media_id,shell_package_id) VALUES (?,?,?)`, []any{strings.Repeat("b", 64), expansion.MediaID, pkg}},
 		{`INSERT INTO core_video_parts(part_id,media_id,shell_package_id,profile) VALUES (?,?,?,'direct')`, []any{strings.Repeat("c", 64), video.MediaID, pkg}},
-		{`INSERT INTO core_entry_media_set(game_id,position,media_id,media_name) VALUES (?,2,?,'Disk 2')`, []any{entry.GameID, setDisk.MediaID}},
+		{`INSERT INTO core_entry_media_set(game_id,unit,position,media_id,media_name) VALUES (?,0,2,?,'Disk 2')`, []any{entry.GameID, setDisk.MediaID}},
 	} {
 		if _, err := s.db.ExecContext(ctx, statement.sql, statement.args...); err != nil {
 			t.Fatal(err)

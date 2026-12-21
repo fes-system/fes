@@ -39,6 +39,16 @@ decides whether an absent signature is acceptable.
   `POST /v1/development/input/gamepad`, `POST /v1/development/input/mouse`, and
   `POST /v1/development/input/reset` inject virtual keyboard, gamepad, and
   mouse state alongside physical USB/Bluetooth devices.
+- When `DisplayFrame` is configured (wired via `nativefabric.ProgramService.CaptureFrame`
+  and `shell.FrameCapture` in `cmd/fpgaload`, and `NewMenuDisplayFrameController`
+  in `cmd/tenfoot`), read-only Bearer-authenticated routes
+  `GET /v1/display/frame?source=auto|raw|display&format=png|jpeg|raw&quality=N`
+  and `GET /v1/display/stream?source=auto|raw|display&format=mjpeg|raw&fps=N&quality=N`
+  serve raw (`FVC1`/`FV56`/`FVI1`, unscaled/uncomposited with tear-free
+  trailer checks and static `last_frame` reuse), display (`960x720`/`1280x720`),
+  or idle `MENU` frames with exact wire parity to Linux `mister-agent`
+  (outside `isKitLeaseGuardedRoute` and `ReadOnly` gating, max 4 concurrent
+  streams, per-frame `SetWriteDeadline(10s)`).
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
   (`network: null`; `tests/test_tamago_build_agent.py` pins all dormancy routes).

@@ -53,19 +53,19 @@ func (c *cdSource) Close() error {
 	return nil
 }
 
-func (s *Service) readLaunchCD(ctx context.Context, entry catalog.CoreEntry) (*cdSource, error) {
-	if entry.MediaRole != protocol.CDRole || protocol.ValidateDigest(entry.MediaID) != nil {
+func (s *Service) readLaunchCD(ctx context.Context, slot catalog.SlotMedia) (*cdSource, error) {
+	if slot.Role != protocol.CDRole || slot.Unit != protocol.AtapiCdUnit || protocol.ValidateDigest(slot.MediaID) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	media, reader, err := store.OpenCoreMedia(ctx, entry.MediaID)
+	media, reader, err := store.OpenCoreMedia(ctx, slot.MediaID)
 	if err != nil {
 		return nil, mapCoreMediaError(err)
 	}
-	if media.MediaID != entry.MediaID {
+	if media.MediaID != slot.MediaID {
 		return nil, joinClose(canonicalError(protocol.CodeInternal, nil), reader)
 	}
 	if !protocol.AdmitAtapiCdSize(media.Size) {

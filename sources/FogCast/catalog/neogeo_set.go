@@ -17,7 +17,6 @@ import (
 
 const (
 	reasonNeoGeoSetUnsupported = "neogeo_set_unsupported"
-	reasonNeoGeoSetTooLarge    = "neogeo_set_too_large"
 )
 
 // neoGeoSetCandidate is the MAME set a zip in a Neo Geo library holds, if
@@ -31,7 +30,7 @@ func neoGeoSetCandidate(system protocol.System, name string) *mameneogeo.Set {
 }
 
 // classifyNeoGeoSet flags at scan a set the launch would refuse from the
-// set table alone: an unsupported cartridge or one too large for the SDRAM.
+// set table alone: an unsupported cartridge.
 // Missing ROMs are found at launch, since a split set's parent zip can
 // change without this one changing.
 func classifyNeoGeoSet(source io.ReaderAt, sourceSize int64, set *mameneogeo.Set, candidate *Candidate) {
@@ -41,10 +40,6 @@ func classifyNeoGeoSet(source io.ReaderAt, sourceSize int64, set *mameneogeo.Set
 	}
 	if set.Unsupported() != "" {
 		invalidateZIP(candidate, reasonNeoGeoSetUnsupported)
-		return
-	}
-	if !neoGeoSetFamilyFits(set) {
-		invalidateZIP(candidate, reasonNeoGeoSetTooLarge)
 	}
 }
 
@@ -66,9 +61,6 @@ func openNeoGeoSet(ctx context.Context, dir *os.Root, name string) ([][]byte, er
 	}
 	if why := named.Unsupported(); why != "" {
 		return nil, fmt.Errorf("MAME set %s cannot run: %s", named.Name, why)
-	}
-	if !neoGeoSetFamilyFits(named) {
-		return nil, neoGeoSetTooLarge(named)
 	}
 	open := func(file string) (*zip.Reader, error) {
 		f, err := dir.Open(file)
@@ -122,9 +114,6 @@ func openNeoGeoSet(ctx context.Context, dir *os.Root, name string) ([][]byte, er
 	if why := set.Unsupported(); why != "" {
 		return nil, fmt.Errorf("MAME set %s cannot run: %s", set.Name, why)
 	}
-	if !neoGeoSetFits(set) {
-		return nil, neoGeoSetTooLarge(set)
-	}
 	read := func(i int) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -150,30 +139,6 @@ func openNeoGeoSet(ctx context.Context, dir *os.Root, name string) ([][]byte, er
 	}
 	return [][]byte{neoGeoHeader(set.Name, sections), sections.P, sections.S, sections.M,
 		sections.V1, sections.V2, sections.C}, nil
-}
-
-func neoGeoSetFits(set *mameneogeo.Set) bool {
-	p, c := set.SectionSizes()
-	return NeoGeoCartridgeFits(int64(p), int64(c))
-}
-
-// neoGeoSetFamilyFits says whether the set, or a supported clone a zip
-// named after it may hold instead, fits the SDRAM.
-func neoGeoSetFamilyFits(set *mameneogeo.Set) bool {
-	if neoGeoSetFits(set) {
-		return true
-	}
-	for _, clone := range set.Clones() {
-		if clone.Unsupported() == "" && neoGeoSetFits(clone) {
-			return true
-		}
-	}
-	return false
-}
-
-func neoGeoSetTooLarge(set *mameneogeo.Set) error {
-	return fmt.Errorf("MAME set %s does not fit: its P and sprite ROMs need more than the %d MiB SDRAM the Neo Geo core loads them into",
-		set.Name, neoGeoSDRAMBytes>>20)
 }
 
 // resolveNeoGeoSet finds every ROM of named, or else of the first of its

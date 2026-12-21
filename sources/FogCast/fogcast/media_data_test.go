@@ -54,7 +54,7 @@ func TestInsertLibraryDiskStaleGenerationIsNoChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, base.MediaID); err != nil {
+	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, "", protocol.DiskRole, base.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	response, err := s.Launch(ctx, entry.GameID, nil)
@@ -81,7 +81,7 @@ func TestInsertLibraryDiskPreservesTargetNoChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, base.MediaID); err != nil {
+	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, "", protocol.DiskRole, base.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	response, err := s.Launch(ctx, entry.GameID, nil)
@@ -119,10 +119,10 @@ func TestInsertLibraryDiskTakesAnyDiskOfTheSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, base.MediaID); err != nil {
+	if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, "", protocol.DiskRole, base.MediaID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, base.MediaID, nil, []catalog.SetMedia{{MediaID: second.MediaID, MediaName: "SIDE2.ST"}}); err != nil {
+	if _, err = s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, base.MediaID, nil, []catalog.SetMedia{{MediaID: second.MediaID, MediaName: "SIDE2.ST"}}); err != nil {
 		t.Fatal(err)
 	}
 	response, err := s.Launch(ctx, entry.GameID, nil)

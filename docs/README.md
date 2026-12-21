@@ -29,13 +29,13 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | Port a MiSTer core to the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), pins in [config/cores.toml](../config/cores.toml) |
 | Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
-| Build, provision or verify a flashable disk or appliance release | [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
+| Build, provision or verify a flashable disk or appliance release | [Kit provisioning](ops/kit-provisioning.md), [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
 | Develop DE25 FesOS, the primary DE25 OS path | [FesOS on DE25-Nano](fesos-guide.md), [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md), [FesOS runtime](../platform/embedded/tamago/README.md), [launcher SD image](../platform/embedded/nano/launcher.md) |
 | Develop DE25 Linux, the backup OS path | [DE25 Linux platform](design/de25-linux-platform.md), [DE25-Nano Linux](de25-linux.md), [DE25 video tiers](design/de25-video-tiers.md), [DE25 board shells](../sources/misteross/boards/de25nano/README.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md), [DMA ownership](../image/kernel/de25-dma/README.md) |
 | Switch DE25 HDMI+PR personas on Linux or FesOS | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | Build the Zero-QSPI Linux + FesOS dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
 | Coordinate PR lanes, review, merge gate and HIL | [Agent workflow](agent-workflow.md#github-delivery-workflow), [AGENTS.md](../AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops), [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
-| Run shared kits, GPUs, Quartus leases or timing recovery | [Ops runbooks](ops/README.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md) |
+| Run shared kits, GPUs, Quartus leases or timing recovery | [Ops runbooks](ops/README.md), [kit provisioning](ops/kit-provisioning.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md) |
 | Work in misteross | [misteross README](../sources/misteross/README.md): OSS place-and-route experiments, or a described core |
 
 The default image contains the locked idle RBF and `fes.menu` display firmware.
@@ -63,7 +63,7 @@ ADRs before treating older prose as current.
 | Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
 | x86 cores | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. | [Core status](core-status.md), [support matrix](support-matrix.md) |
 | FogCast | Browser and Tenfoot UI, game library, host services and the network-facing target agent. Tenfoot on the kit is the sole interactive UI. | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
-| Lander / ops | Unlabelled ready PRs count as `lane:lander`. Kit claims, restore, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md) |
+| Lander / ops | Unlabelled ready PRs count as `lane:lander`. Kit claims, restore, provisioning, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md), [kit provisioning](ops/kit-provisioning.md) |
 
 ## Procedures
 
@@ -90,6 +90,7 @@ Use these when the start-here page names the job and you need the steps.
 | Which outputs are versioned | [Artifact identities](artifacts.md) |
 | Read source, CI, build and hardware evidence | [Status](status.md) |
 | Run only the tests a change affects (including the FesOS CI lane) | [Focused tests](test-changed.md) |
+| Provision, flash, re-image or update a kit | [Kit provisioning](ops/kit-provisioning.md) |
 | Build, boot and use FesOS on DE25-Nano | [FesOS on DE25-Nano](fesos-guide.md) |
 | Switch HDMI+PR personas and follow CPU-HDMI capture | [DE25 PR-shell personas](de25-pr-shell-personas.md) |
 | Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |

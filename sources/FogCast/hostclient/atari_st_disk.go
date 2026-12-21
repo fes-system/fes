@@ -88,7 +88,12 @@ func (c *Client) CreateBlankAtariStDisk(ctx context.Context, req BlankAtariStReq
 		return BlankAtariStDisk{}, fmt.Errorf("blank ST disk creation flag does not match the response")
 	}
 	if req.Bind {
-		if disk.Entry == nil || disk.Entry.GameID != req.GameID || disk.Entry.PackageID != req.ExpectedPackageID || disk.Entry.MediaRole != protocol.DiskRole || disk.Entry.MediaID != disk.MediaID {
+		var slot SlotMedia
+		var ok bool
+		if disk.Entry != nil {
+			slot, ok = disk.Entry.Slot(protocol.AtariStFloppyUnit)
+		}
+		if disk.Entry == nil || disk.Entry.GameID != req.GameID || disk.Entry.PackageID != req.ExpectedPackageID || !ok || slot.Role != protocol.DiskRole || slot.MediaID != disk.MediaID {
 			return BlankAtariStDisk{}, fmt.Errorf("blank ST disk was stored without the requested title binding")
 		}
 	} else if disk.Entry != nil {

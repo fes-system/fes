@@ -1000,3 +1000,60 @@ func TestOpenClearHaltInitializeThrottlesACLAndSendCommandPreDrainsSplits(t *tes
 		t.Fatal("expected isTransientSingleTTBusy to match new TT busy error")
 	}
 }
+
+func TestTransportIdleIntervalOverridesAndCommandRestore(t *testing.T) {
+	base := newMockBTBus(0x0bda, 0xa728, 1)
+	tr, err := Open(base, base.dev)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Close()
+
+	// ACL idle throttle toggles between 100ms and 0 deduplicated.
+	tr.SetACLIdle(true)
+	tr.SetACLIdle(true)
+	if got := base.aclInPipe.lastInterval; got != aclIdleInterval {
+		t.Fatalf("aclInPipe idle interval = %v, want %v", got, aclIdleInterval)
+	}
+	if len(base.aclInPipe.intervals) != 1 {
+		t.Fatalf("expected deduplicated SetIntervalOverride, got %v", base.aclInPipe.intervals)
+	}
+	tr.SetACLIdle(false)
+	if got := base.aclInPipe.lastInterval; got != 0 {
+		t.Fatalf("aclInPipe active interval = %v, want 0", got)
+	}
+
+	// Event idle throttle drops to 0 during SendCommand and restores after.
+	tr.SetEventIdle(true)
+	if got := base.evPipe.lastInterval; got != evIdleInterval {
+		t.Fatalf("evPipe idle interval = %v, want %v", got, evIdleInterval)
+	}
+	base.evPipe.mu.Lock()
+	base.evPipe.intervals = nil
+	base.evPipe.mu.Unlock()
+	if err := tr.WriteScanEnable(ScanPageOnly); err != nil {
+		t.Fatalf("WriteScanEnable: %v", err)
+	}
+	base.evPipe.mu.Lock()
+	evIvs := append([]time.Duration(nil), base.evPipe.intervals...)
+	base.evPipe.mu.Unlock()
+	if len(evIvs) != 2 || evIvs[0] != 0 || evIvs[1] != evIdleInterval {
+		t.Fatalf("evPipe command override sequence = %v, want [0 %v]", evIvs, evIdleInterval)
+	}
+
+	// Partial multi-packet event forces evPipe interval to 0 until drained.
+	base.evPipe.pushIn([]byte{EventExtendedInquiryResult, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14})
+	if n, err := tr.pollEvent(make([]byte, maxHCIEventBytes)); err != nil || n != 0 {
+		t.Fatalf("pollEvent partial = (%d, %v), want (0, nil)", n, err)
+	}
+	if got := base.evPipe.lastInterval; got != 0 {
+		t.Fatalf("evPipe interval with partial evLen=%d = %v, want 0", tr.evLen, got)
+	}
+	base.evPipe.pushIn(make([]byte, 16))
+	if n, err := tr.pollEvent(make([]byte, maxHCIEventBytes)); err != nil || n != 32 {
+		t.Fatalf("pollEvent complete = (%d, %v), want (32, nil)", n, err)
+	}
+	if got := base.evPipe.lastInterval; got != evIdleInterval {
+		t.Fatalf("evPipe interval after draining event = %v, want %v", got, evIdleInterval)
+	}
+}

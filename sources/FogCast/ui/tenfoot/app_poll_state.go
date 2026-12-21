@@ -41,6 +41,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.clearPlayingSetupLocked()
 		a.cancelPlayHIDLocked()
 		a.invalidateSessionDisplayLocked()
+		a.tapePickerSlots = nil
 	}
 	a.session = result
 	a.sessionRuntimeInputRetained = retained

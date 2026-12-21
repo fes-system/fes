@@ -4,6 +4,7 @@ Detailed operational checklists and machine procedures extracted from [AGENTS.md
 
 | Guide | Covers |
 | --- | --- |
+| [kit-provisioning.md](kit-provisioning.md) | Add a kit, flash or re-image SD media, update Linux or FesOS, promote or roll back a baseline |
 | [shared-kits-and-powerboat.md](shared-kits-and-powerboat.md) | DE10 (A/B) and DE25 (J8G/CBL) kit claims, restore, capture switch, FesOS HIL, Powerboat safety |
 | [shared-gpus.md](shared-gpus.md) | `gpu-run` leases, equal HIP/CUDA/Metal/CPU evidence, design identity, Mac setup |
 | [toolchains-and-d12.md](toolchains-and-d12.md) | Quartus Pro/Lite leases, remote/GCP burst, Shared RTL under D12, Ops & Machine specs |

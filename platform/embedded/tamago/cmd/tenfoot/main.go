@@ -687,6 +687,7 @@ func run() (result error) {
 			_ = hdmiCtrl.Quiesce(qCtx)
 		}()
 	}
+	frameCapture := shell.NewFrameCapture()
 	if iface != nil && config.AgentPort != 0 {
 		var diagGIC *gic.Controller
 		if gicActive {
@@ -716,6 +717,7 @@ func run() (result error) {
 			MDNSInstance:         config.AgentInstance,
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
+			DisplayFrame:         agentapi.NewMenuDisplayFrameController(frameCapture),
 			Packages:             pkgStore,
 			KitLease:             remoteFrontendLease{},
 			// Package installs and selections are authenticated target API writes.
@@ -745,7 +747,6 @@ func run() (result error) {
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
 	shellBootTime := time.Now()
-	frameCapture := shell.NewFrameCapture()
 	if iface != nil && config.SSHPort != 0 {
 		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')", frameCapture)
 		sshSrv, err := sshd.NewServer(sshd.Config{

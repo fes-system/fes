@@ -11,8 +11,12 @@ import (
 	"time"
 )
 
+// Rewinding a test catalog below schema 32 restores single-slot core_entries
+// without v32 triggers or per-slot tables.
+const dropSchemaV32ForTest = `DROP TRIGGER IF EXISTS kit_host_media_insert; DROP TRIGGER IF EXISTS kit_host_media_update; DROP TRIGGER IF EXISTS kit_host_media_delete; DROP TRIGGER IF EXISTS remote_core_entry_media_insert; DROP TRIGGER IF EXISTS remote_core_entry_media_update; DROP TRIGGER IF EXISTS remote_core_entry_media_delete; DROP TRIGGER IF EXISTS local_entry_cache_adopt_insert; DROP TRIGGER IF EXISTS local_entry_cache_adopt_update; DROP TRIGGER IF EXISTS core_entry_media_set_ends; DROP TRIGGER IF EXISTS core_entry_media_set_removed; DROP TRIGGER IF EXISTS core_entry_media_set_cache_adopt; DROP TRIGGER IF EXISTS kit_host_media_set_insert; DROP TRIGGER IF EXISTS kit_host_media_set_delete; DROP TRIGGER IF EXISTS remote_core_entry_selected; DROP TABLE IF EXISTS core_entry_media_set; DROP TABLE IF EXISTS core_entry_media; ALTER TABLE core_entries ADD COLUMN media_role TEXT NOT NULL DEFAULT ''; ALTER TABLE core_entries ADD COLUMN media_id TEXT NOT NULL DEFAULT ''; ALTER TABLE core_entries ADD COLUMN media_name TEXT NOT NULL DEFAULT ''; CREATE TRIGGER remote_core_entry_selected AFTER UPDATE OF package_id, media_role, media_id ON core_entries BEGIN UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id; END; `
+
 // Rewinding a test catalog below schema 24 drops every later object first.
-const dropRemoteCacheSchemaForTest = `DROP TRIGGER core_entry_media_set_ends; DROP TRIGGER core_entry_media_set_cache_adopt; DROP TRIGGER kit_host_media_set_insert; DROP TRIGGER kit_host_media_set_delete; DROP TABLE core_entry_media_set; DROP TRIGGER shelf_disks_entry_removed; DROP TABLE shelf_disks; DROP TRIGGER core_media_import_protect; DROP TRIGGER local_entry_cache_adopt_insert; DROP TRIGGER local_entry_cache_adopt_update; DROP TRIGGER core_entry_roms_cache_adopt_insert; DROP TRIGGER core_entry_roms_cache_adopt_update; DROP TRIGGER core_expansions_cache_adopt_insert; DROP TRIGGER core_expansions_cache_adopt_update; DROP TRIGGER core_video_parts_cache_adopt_insert; DROP TRIGGER core_video_parts_cache_adopt_update; DROP TRIGGER zx81_saves_cache_adopt_insert; DROP TRIGGER zx81_saves_cache_adopt_update; DROP TABLE remote_cached_media; `
+const dropRemoteCacheSchemaForTest = dropSchemaV32ForTest + `DROP TRIGGER IF EXISTS shelf_disks_entry_removed; DROP TABLE IF EXISTS shelf_disks; DROP TRIGGER IF EXISTS core_media_import_protect; DROP TRIGGER IF EXISTS core_entry_roms_cache_adopt_insert; DROP TRIGGER IF EXISTS core_entry_roms_cache_adopt_update; DROP TRIGGER IF EXISTS core_expansions_cache_adopt_insert; DROP TRIGGER IF EXISTS core_expansions_cache_adopt_update; DROP TRIGGER IF EXISTS core_video_parts_cache_adopt_insert; DROP TRIGGER IF EXISTS core_video_parts_cache_adopt_update; DROP TRIGGER IF EXISTS zx81_saves_cache_adopt_insert; DROP TRIGGER IF EXISTS zx81_saves_cache_adopt_update; DROP TABLE IF EXISTS remote_cached_media; `
 
 func remoteCacheImport(t *testing.T, s *Store, value string) CoreMedia {
 	t.Helper()
@@ -43,7 +47,7 @@ func TestRemoteCacheOnlyCollectsProvenRemoteUnreferencedContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateCoreMediaEntry(ctx, "Selected", "fes.zx81", pkg, "cassette", selected.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Selected", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: "cassette", MediaID: selected.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +122,7 @@ func TestRemoteCacheLocalSelectionAdoptionSurvivesRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "cassette", media.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "cassette", media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
@@ -142,7 +146,7 @@ func TestRemoteCacheRemoteTitleAdoptingOtherMediaSurvivesRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "cassette", adopted.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "cassette", adopted.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
@@ -285,7 +289,7 @@ func TestRemoteCacheSecondProcessCannotCollectBetweenImportAndBind(t *testing.T)
 		t.Fatalf("pending import was collected: %+v %v", result, err)
 	}
 	bound, err := writer.BindRemoteCoreEntryMedia(ctx, entry.GameID, origin)
-	if err != nil || bound.MediaID != digest {
+	if slot, _ := bound.Slot(0); err != nil || slot.MediaID != digest {
 		t.Fatalf("bind after cleanup: %+v %v", bound, err)
 	}
 	if _, err := writer.CoreMediaInfo(ctx, digest); err != nil {
@@ -372,7 +376,7 @@ func TestRemoteCacheRecognizesEverySchemaForeignKeyToMedia(t *testing.T) {
 	}
 	// core_media_chunks, the provenance marker and the import time are storage owned by the
 	// candidate itself. Every other FK requires an explicit protection rule.
-	want := map[string]bool{"core_media_chunks": true, "remote_cached_media": true, "core_media_imports": true, "core_entry_roms": true, "core_expansions": true, "core_video_parts": true, "zx81_saves": true, "core_entry_media_set": true}
+	want := map[string]bool{"core_media_chunks": true, "remote_cached_media": true, "core_media_imports": true, "core_entry_roms": true, "core_expansions": true, "core_video_parts": true, "zx81_saves": true, "core_entry_media": true, "core_entry_media_set": true}
 	for _, table := range tables {
 		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
 		fk, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_list(`+quoted+`)`)
@@ -460,9 +464,10 @@ func TestRemoteCacheExplicitOriginalSelectionProtectsAfterRemoval(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				prior = bound.MediaID
+				slot, _ := bound.Slot(0)
+				prior = slot.MediaID
 			}
-			if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, prior, "cassette", media.MediaID); err != nil {
+			if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, prior, "cassette", media.MediaID); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
@@ -537,9 +542,9 @@ func TestRemoteCacheLegacyAutomaticBindIsConservativelyProtected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A schema-23 process already running at migration can issue its old
-	// automatic UPDATE, without the schema-24 provenance restoration.
-	if _, err := s.db.ExecContext(ctx, `UPDATE core_entries SET media_role='cassette', media_id=? WHERE game_id=?`, media.MediaID, entry.GameID); err != nil {
+	// A schema-31 process already running at migration can issue its old
+	// automatic INSERT without the provenance restoration.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO core_entry_media(game_id,unit,media_role,media_id) VALUES (?,0,'cassette',?)`, entry.GameID, media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
@@ -575,7 +580,7 @@ func TestRemoteCacheCleanupCannotInterleaveAutomaticBindingTransaction(t *testin
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM remote_cached_media WHERE media_id=?)`, media.MediaID).Scan(&tracked); err != nil || tracked != 1 {
 		t.Fatalf("tracked=%d err=%v", tracked, err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE core_entries SET media_role='cassette', media_id=? WHERE game_id=?`, media.MediaID, entry.GameID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_media(game_id,unit,media_role,media_id) VALUES (?,0,'cassette',?)`, entry.GameID, media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	started, done := make(chan struct{}), make(chan error, 1)

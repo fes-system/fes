@@ -186,3 +186,74 @@ func TestRemovableMediaKeepsCapturedSessionAndRejectsReplacementReply(t *testing
 		t.Fatalf("mutation replayed: %d calls", calls)
 	}
 }
+
+func TestLiveMediaUnitsAndAdmissionForMultiSlotCores(t *testing.T) {
+	tape := protocol.SpectrumTapeInterface()
+	disk := protocol.SpectrumDiskInterface()
+	plus3 := &SessionCorePackage{
+		PackageID: strings.Repeat("a", 64), Generation: 1,
+		ABI: SessionCoreABI{ID: "fes.computer", Major: 1},
+		ActiveInterfaces: []SessionCoreInterface{
+			{ID: tape.ID, Major: tape.Major, Minor: tape.Minor},
+			{ID: disk.ID, Major: disk.Major, Minor: disk.Minor},
+		},
+		MediaUnits: []protocol.MediaUnitStatus{
+			{Unit: protocol.SpectrumDiskUnit, Interface: disk, MinBytes: uint32(protocol.SpectrumDiskMinBytes), MaxBytes: uint32(protocol.SpectrumDiskMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitEmpty},
+			{Unit: protocol.SpectrumTapeUnit, Interface: tape, MinBytes: uint32(protocol.SpectrumTapeMinBytes), MaxBytes: uint32(protocol.SpectrumTapeMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitReady},
+		},
+	}
+	units := LiveMediaUnits(plus3)
+	if len(units) != 2 || units[0].Unit != 0 || units[1].Unit != 1 || LiveMediaUnitLabel(units[0]) != "Cassette" || LiveMediaUnitLabel(units[1]) != "Disk" {
+		t.Fatalf("plus3 live units = %+v", units)
+	}
+	if !AdmitUnitMedia(plus3, 0, "game.tzx", 1024) || AdmitUnitMedia(plus3, 0, "disc.dsk", 1024) {
+		t.Fatal("plus3 unit 0 admission mismatch")
+	}
+	if !AdmitUnitMedia(plus3, 1, "disc.dsk", 1024) || AdmitUnitMedia(plus3, 1, "game.tzx", 1024) {
+		t.Fatal("plus3 unit 1 admission mismatch")
+	}
+
+	ata := protocol.AtaDiskInterface()
+	floppy := protocol.PcFloppyInterface()
+	cd := protocol.AtapiCdInterface()
+	noSave := false
+	pc386 := &SessionCorePackage{
+		PackageID: strings.Repeat("b", 64), Generation: 2,
+		ABI: SessionCoreABI{ID: "fes.computer", Major: 1, Minor: 1},
+		ActiveInterfaces: []SessionCoreInterface{
+			{ID: ata.ID, Major: ata.Major, Minor: ata.Minor},
+			{ID: floppy.ID, Major: floppy.Major, Minor: floppy.Minor},
+			{ID: cd.ID, Major: cd.Major, Minor: cd.Minor},
+		},
+		MediaUnits: []protocol.MediaUnitStatus{
+			{Unit: protocol.AtaDiskUnit, Interface: ata, MinBytes: uint32(protocol.AtaDiskMinBytes), MaxBytes: uint32(protocol.AtaDiskMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitReady, Saveable: &noSave},
+			{Unit: protocol.PcFloppyUnitA, Interface: floppy, MinBytes: uint32(protocol.PcFloppyMinBytes), MaxBytes: uint32(protocol.PcFloppyMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitEmpty, Saveable: &noSave},
+			{Unit: protocol.PcFloppyUnitB, Interface: floppy, MinBytes: uint32(protocol.PcFloppyMinBytes), MaxBytes: uint32(protocol.PcFloppyMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitEmpty, Saveable: &noSave},
+			{Unit: protocol.AtapiCdUnit, Interface: cd, MinBytes: uint32(protocol.AtapiCdMinBytes), MaxBytes: uint32(protocol.AtapiCdMaxBytes), ChunkBytes: uint32(protocol.AtapiCdSectorBytes), State: protocol.MediaUnitEmpty},
+		},
+	}
+	pcUnits := LiveMediaUnits(pc386)
+	if len(pcUnits) != 3 || pcUnits[0].Unit != protocol.PcFloppyUnitA || pcUnits[1].Unit != protocol.PcFloppyUnitB || pcUnits[2].Unit != protocol.AtapiCdUnit {
+		t.Fatalf("pc386 live units (should omit ATA HDD) = %+v", pcUnits)
+	}
+	if LiveMediaUnitLabel(pcUnits[0]) != "Floppy A:" || LiveMediaUnitLabel(pcUnits[1]) != "Floppy B:" || LiveMediaUnitLabel(pcUnits[2]) != "CD-ROM" {
+		t.Fatalf("pc386 labels = %q %q %q", LiveMediaUnitLabel(pcUnits[0]), LiveMediaUnitLabel(pcUnits[1]), LiveMediaUnitLabel(pcUnits[2]))
+	}
+	if !AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "boot.img", 1474560) || AdmitUnitMedia(pc386, protocol.PcFloppyUnitB, "boot.img", 1474560) {
+		t.Fatal("1.44M floppy should fit A: only")
+	}
+	if !AdmitUnitMedia(pc386, protocol.PcFloppyUnitB, "data.ima", 1228800) || AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "data.ima", 1228800) {
+		t.Fatal("1.2M floppy should fit B: only")
+	}
+	if !AdmitUnitMedia(pc386, protocol.AtapiCdUnit, "install.iso", protocol.AtapiCdMinBytes) || AdmitUnitMedia(pc386, protocol.AtapiCdUnit, "install.cue", protocol.AtapiCdMinBytes) {
+		t.Fatal("ATAPI CD admission should accept .iso and reject .cue for single-file streaming")
+	}
+
+	decoded, err := DecodeSession(http.StatusOK, []byte(`{"id":"s1","state":"active","media_name":"tape.tzx","media_names":{"0":"tape.tzx","1":"disc.dsk"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.MediaNameForUnit(0) != "tape.tzx" || decoded.MediaNameForUnit(1) != "disc.dsk" || decoded.MediaNameForUnit(2) != "" {
+		t.Fatalf("decoded MediaNameForUnit = %+v", decoded.MediaNames)
+	}
+}

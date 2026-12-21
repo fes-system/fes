@@ -39,9 +39,10 @@ func (s *Service) LibrarySourceEntries(ctx context.Context) ([]catalog.CoreEntry
 	}
 	result := make([]catalog.CoreEntry, 0)
 	for _, entry := range entries {
-		if entry.MediaRole != "cassette" ||
+		slot, ok := entry.Slot(protocol.Zx81TapeUnit)
+		if !ok || slot.Role != "cassette" ||
 			protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil ||
-			protocol.ValidateDigest(entry.MediaID) != nil || strings.TrimSpace(entry.Title) == "" {
+			protocol.ValidateDigest(slot.MediaID) != nil || strings.TrimSpace(entry.Title) == "" {
 			continue
 		}
 		// Only a cassette the entry's own installed package reads as a ZX81
@@ -72,20 +73,21 @@ func (s *Service) LibrarySourceEntries(ctx context.Context) ([]catalog.CoreEntry
 		if legacy.ExpansionID != "" || len(slots) != 0 {
 			continue
 		}
-		media, err := store.CoreMediaInfo(ctx, entry.MediaID)
+		media, err := store.CoreMediaInfo(ctx, slot.MediaID)
 		if errors.Is(err, catalog.ErrCoreMediaNotFound) || errors.Is(err, catalog.ErrInvalidCoreMedia) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if media.MediaID != entry.MediaID || media.Size < 1 || media.Size > 16384 {
+		if media.MediaID != slot.MediaID || media.Size < 1 || media.Size > 16384 {
 			continue
 		}
 		// Limit the wire to identities needed by the receiving kit. In
 		// particular, never forward a source-host firmware selection.
 		result = append(result, catalog.CoreEntry{GameID: entry.GameID, Title: entry.Title,
-			CoreID: entry.CoreID, PackageID: entry.PackageID, MediaID: entry.MediaID, MediaRole: entry.MediaRole})
+			CoreID: entry.CoreID, PackageID: entry.PackageID,
+			Media: []catalog.SlotMedia{{Unit: slot.Unit, Role: slot.Role, MediaID: slot.MediaID}}})
 	}
 	return result, nil
 }
@@ -100,7 +102,7 @@ func (s *Service) LibrarySourceContentAdvertises(ctx context.Context, id meshcon
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.MediaID == id.Digest {
+		if slot, ok := entry.Slot(protocol.Zx81TapeUnit); ok && slot.MediaID == id.Digest {
 			return true, nil
 		}
 	}

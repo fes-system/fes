@@ -160,6 +160,11 @@ func (s *sessionCoordinator) cdInsert(ctx context.Context, id string, b protocol
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	status, err := ctrl.InsertPcCd(ctx, b, gameID, mediaID)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
 	if err != nil {
 		return sessionResult{}, err
 	}
@@ -188,6 +193,11 @@ func (s *sessionCoordinator) cdEject(ctx context.Context, id string, b protocol.
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	status, err := ctrl.EjectPcCd(ctx, b)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
 	if err != nil {
 		return sessionResult{}, err
 	}
@@ -216,6 +226,11 @@ func (s *sessionCoordinator) floppyEject(ctx context.Context, id string, b proto
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	status, err := ejector.EjectPcFloppy(ctx, b)
+	if err == nil || !protocol.LiveMediaNoChange(err) {
+		s.mu.Lock()
+		s.clearLiveMediaUnitNameLocked(b.Unit)
+		s.mu.Unlock()
+	}
 	if err != nil {
 		return sessionResult{}, err
 	}
@@ -251,12 +266,11 @@ func (s *sessionCoordinator) mediaData(ctx context.Context, id string, b protoco
 		status, err = loader.SaveMedia(ctx, b.MediaUnitBinding)
 	} else {
 		status, err = loader.InsertLibraryDisk(ctx, b)
-		// Insertion can replace unit 0. Keep the confirmed name when the
-		// loader guarantees that a rejected operation made no change. A
-		// pc386 drive is not the unit the live-media name describes.
-		if b.Unit == 0 && (err == nil || !protocol.LiveMediaNoChange(err)) {
+		// Clear only the mutated unit's confirmed name when the loader does not
+		// guarantee that a rejected operation left the unit unchanged.
+		if err == nil || !protocol.LiveMediaNoChange(err) {
 			s.mu.Lock()
-			s.clearLiveMediaNameLocked()
+			s.clearLiveMediaUnitNameLocked(b.Unit)
 			s.mu.Unlock()
 		}
 	}

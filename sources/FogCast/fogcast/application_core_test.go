@@ -88,7 +88,7 @@ func TestApplicationLibraryLaunchComposesGamepadAndSelectedMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "blob", asset.MediaID)
+	entry, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "blob", asset.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}

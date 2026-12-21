@@ -75,18 +75,25 @@ module fes_x87_trans (
 );
     import fes_x87_trans_pkg::*;
 
-    typedef enum logic [3:0] {
-        S_IDLE, S_INIT, S_FETCH, S_DEC, S_RDB, S_EX, S_ISSUE, S_WAIT, S_NORM, S_TDIV, S_TFIX, S_TW2, S_SEC,
+    typedef enum logic [4:0] {
+        S_IDLE, S_INIT, S_FETCH, S_FETCH2, S_DEC, S_RDB, S_EX, S_ISSUE, S_WAIT, S_NORM, S_TDIV, S_TFIX, S_TW2, S_SEC,
         S_DONE, S_PFIX, S_PFIX2
     } state_e;
     state_e state;
 
     // ---- The memories. ----
     logic [8:0]  pc, link;
-    logic [39:0] uw;
+    logic [39:0] uw_raw, uw;
     logic [9:0]  c_addr;
-    logic [79:0] c_q;
-    fes_x87_trans_rom rom (.clk, .pc, .word(uw), .address(c_addr), .constant(c_q));
+    logic [79:0] c_q_raw, c_q;
+    fes_x87_trans_rom rom (.clk, .pc, .word(uw_raw), .address(c_addr), .constant(c_q_raw));
+    // Pipeline the ROM outputs by one clock with no reset or enable so
+    // Quartus packs them into the M20K hard output registers (removing the
+    // unregistered-RAM launch delay and retiming restriction).
+    always_ff @(posedge clk) begin
+        uw  <= uw_raw;
+        c_q <= c_q_raw;
+    end
     logic [79:0] temps [0:15];
     logic [3:0]  t_raddr, t_waddr_c;
     logic [79:0] t_q, t_wdata_c;
@@ -152,8 +159,10 @@ module fes_x87_trans (
         flags[FL_X63] = xe >= 18'sd63;
     end
 
-    // The constant's address follows the word, so the constant is out a
-    // clock after the word is; a temporary is read in S_DEC (a) and S_RDB (b).
+    // The constant's address is stable in S_DEC: constant_rom latches it at
+    // S_DEC->S_RDB into c_q_raw, and c_q latches c_q_raw at S_RDB->S_EX, so
+    // the constant arrives in S_EX with no extra cycle; a temporary is read in
+    // S_DEC (a) and S_RDB (b).
     // All other states keep u_sect addressed so `second = t_q` is ready on done.
     logic [3:0] digit;
     assign digit = bcd[4 * 5'(u_baddr[9:4] - BCD_ROW) +: 4];
@@ -498,8 +507,11 @@ module fes_x87_trans (
                     init_n <= init_n + 2'd1;
                     if (init_n == 2'd3) state <= S_FETCH;
                 end
-                S_FETCH: state <= S_DEC;
-                S_DEC: state <= S_RDB;
+                // The word for `pc` leaves program_rom in S_FETCH2 and its
+                // output register in S_DEC, so a taken branch costs two clocks.
+                S_FETCH:  state <= S_FETCH2;
+                S_FETCH2: state <= S_DEC;
+                S_DEC:    state <= S_RDB;
                 S_RDB: begin
                     a_val <= t_q;
                     state <= S_EX;

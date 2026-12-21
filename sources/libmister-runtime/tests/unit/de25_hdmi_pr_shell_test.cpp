@@ -762,10 +762,10 @@ void BridgeMmioAndGpTests()
 	std::uint32_t dummy = 0;
 	// Allowlist enforcement.
 	assert(!bridge.Read32(0x01u, &dummy).ok());
-	assert(!bridge.Read32(0x0cu, &dummy).ok());
 	assert(!bridge.Read32(0x20u, &dummy).ok());
 	assert(!bridge.Write32(0x04u, 0u).ok());
 	assert(!bridge.Write32(0x08u, 0u).ok());
+	assert(!bridge.Write32(0x08u, 2u).ok());
 	assert(phys.read_addrs.empty() && phys.write_addrs.empty());
 	assert(bridge.Read32(0x10u, &dummy).ok() && dummy == 0xdeadbeefu);
 
@@ -783,6 +783,95 @@ void BridgeMmioAndGpTests()
 		FesSimpleComputerIdentityMagic1Index, 0, clk.NowMs() + 50, &rsp).ok());
 	assert(gp.Poisoned());
 	std::cout << "De25PrBridgeMmio allowlist and FesGp(de25_pr_bridge) toggle pass\n";
+}
+
+void MenuAudioTests()
+{
+	struct AudioMmio final : Mmio {
+		std::uint32_t csr = 0x4d411000u;
+		bool fail_read = false;
+		bool fail_write = false;
+		int fail_write_at = -1;
+		std::vector<std::uint32_t> reads;
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> writes;
+		Error Read32(std::uint32_t offset, std::uint32_t* value) override
+		{
+			reads.push_back(offset);
+			if (fail_read) return {ErrorCode::io_failed, "read boom", "transport"};
+			if (offset == 0x0cu && value) {
+				*value = csr;
+				return {};
+			}
+			return {ErrorCode::io_failed, "unexpected read", "transport"};
+		}
+		Error Write32(std::uint32_t offset, std::uint32_t value) override
+		{
+			if (fail_write && (fail_write_at < 0 || static_cast<int>(writes.size()) >= fail_write_at))
+				return {ErrorCode::io_failed, "write boom", "transport"};
+			writes.push_back({offset, value});
+			return {};
+		}
+	};
+
+	Time clk;
+	// Packing (including negative int16 values), magic probe, and clear bit.
+	{
+		AudioMmio mmio;
+		FesGp gp(mmio, clk, FesGpTransport::de25_pr_bridge);
+		const std::int16_t pcm[] = {-32768, 32767, -1, 0, 1234, -5678};
+		assert(gp.PlayMenuAudio(pcm, 3).ok());
+		assert(mmio.reads.size() == 1 && mmio.reads[0] == 0x0cu);
+		assert(mmio.writes.size() == 4);
+		assert(mmio.writes[0].first == 0x08u && mmio.writes[0].second == 0x01u);
+		assert(mmio.writes[1].first == 0x0cu && mmio.writes[1].second == 0x80007fffu);
+		assert(mmio.writes[2].first == 0x0cu && mmio.writes[2].second == 0xffff0000u);
+		assert(mmio.writes[3].first == 0x0cu && mmio.writes[3].second == 0x04d2e9d2u);
+		assert(!gp.Poisoned());
+	}
+	// Cap at 2048 frames.
+	{
+		AudioMmio mmio;
+		FesGp gp(mmio, clk, FesGpTransport::de25_pr_bridge);
+		std::vector<std::int16_t> big((2048u + 64u) * 2u, 42);
+		assert(gp.PlayMenuAudio(big.data(), 2048u + 64u).ok());
+		assert(mmio.writes.size() == 1u + 2048u);
+	}
+	// Old bitstream without 0x4d41 magic returns unsupported_interface and never poisons.
+	{
+		AudioMmio mmio;
+		mmio.csr = 0x00001000u;
+		FesGp gp(mmio, clk, FesGpTransport::de25_pr_bridge);
+		const std::int16_t pcm[] = {1, 2};
+		const Error err = gp.PlayMenuAudio(pcm, 1);
+		assert(!err.ok() && err.code == ErrorCode::unsupported_interface);
+		assert(mmio.writes.empty() && !gp.Poisoned());
+	}
+	// Read/write errors never poison FesGp.
+	{
+		AudioMmio mmio;
+		mmio.fail_read = true;
+		FesGp gp(mmio, clk, FesGpTransport::de25_pr_bridge);
+		const std::int16_t pcm[] = {1, 2};
+		assert(!gp.PlayMenuAudio(pcm, 1).ok() && !gp.Poisoned());
+	}
+	{
+		AudioMmio mmio;
+		mmio.fail_write = true;
+		mmio.fail_write_at = 1;
+		FesGp gp(mmio, clk, FesGpTransport::de25_pr_bridge);
+		const std::int16_t pcm[] = {1, 2, 3, 4};
+		assert(!gp.PlayMenuAudio(pcm, 2).ok() && !gp.Poisoned());
+	}
+	// Non-PR-bridge transport rejects cleanly without MMIO ops.
+	{
+		AudioMmio mmio;
+		FesGp gp(mmio, clk, FesGpTransport::de10_gp);
+		const std::int16_t pcm[] = {1, 2};
+		const Error err = gp.PlayMenuAudio(pcm, 1);
+		assert(!err.ok() && err.code == ErrorCode::unsupported_interface);
+		assert(mmio.reads.empty() && mmio.writes.empty());
+	}
+	std::cout << "FesGp::PlayMenuAudio tests pass\n";
 }
 
 struct SessionOps final : De25FpgaTestOperations {
@@ -2004,6 +2093,7 @@ int main()
 {
 	BundleValidationTests();
 	BridgeMmioAndGpTests();
+	MenuAudioTests();
 	SessionLifecycleTests();
 	PersonaDriverTests();
 	std::cout << "de25_hdmi_pr_shell_test: passed\n";

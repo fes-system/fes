@@ -169,7 +169,6 @@ func TestNeoGeoSetRefusals(t *testing.T) {
 	root, bios, _ := neoGeoFiles(t, neoGeoMVSSystem)
 	dir := filepath.Join(root, "games")
 	for name, want := range map[string]string{
-		"kof99.zip":   "kof99 does not fit",
 		"kof2002.zip": "kof2002 cannot run: its KOF2002-family program encryption",
 		"kof98.zip":   "kof98 cannot run: its encrypted 68k program",
 		"kof10th.zip": "kof10th cannot run: it is a bootleg",
@@ -184,14 +183,14 @@ func TestNeoGeoSetRefusals(t *testing.T) {
 	neo := make([]byte, neoGeoHeaderSize)
 	copy(neo, "NEO\x01")
 	binary.LittleEndian.PutUint32(neo[4:], 0) // P
-	binary.LittleEndian.PutUint32(neo[24:], 62<<20)
+	binary.LittleEndian.PutUint32(neo[24:], 126<<20)
 	if err := os.WriteFile(filepath.Join(dir, "big.neo"), neo, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(filepath.Join(dir, "big.neo"), neoGeoHeaderSize+62<<20); err != nil {
+	if err := os.Truncate(filepath.Join(dir, "big.neo"), neoGeoHeaderSize+126<<20); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenNeoGeo(context.Background(), root, "games/big.neo", bios); err == nil || !strings.Contains(err.Error(), "64 MiB SDRAM") {
+	if _, err := OpenNeoGeo(context.Background(), root, "games/big.neo", bios); err == nil || !strings.Contains(err.Error(), "128 MiB SDRAM") {
 		t.Fatalf("oversized .neo: %v", err)
 	}
 }
@@ -201,13 +200,24 @@ func TestNeoGeoCartridgeFits(t *testing.T) {
 		p, c int64
 		fits bool
 	}{
-		{512 << 10, 61 << 20, true}, // the sprites start at 3 MiB
-		{512 << 10, 61<<20 + 1, false},
-		{9 << 20, 53 << 20, true},    // P to 11 MiB
-		{9<<20 + 1, 53 << 20, false}, // P padded to 10 MiB, sprites from 12
+		{512 << 10, 125 << 20, true}, // the sprites start at 3 MiB
+		{512 << 10, 125<<20 + 1, false},
+		{9 << 20, 117 << 20, true},    // P to 11 MiB
+		{9<<20 + 1, 117 << 20, false}, // P padded to 10 MiB, sprites from 12
 	} {
 		if NeoGeoCartridgeFits(c.p, c.c) != c.fits {
 			t.Errorf("P %#x C %#x: fits %v", c.p, c.c, !c.fits)
+		}
+	}
+}
+
+// Every set in the table fits the SDRAM, so a set zip is refused only for
+// its cartridge or a missing ROM. A larger set added to the table fails here.
+func TestEveryNeoGeoSetFitsTheSDRAM(t *testing.T) {
+	for _, name := range mameneogeo.Names() {
+		p, c := mameneogeo.Lookup(name).SectionSizes()
+		if !NeoGeoCartridgeFits(int64(p), int64(c)) {
+			t.Errorf("%s: P %#x and C %#x do not fit %d MiB", name, p, c, neoGeoSDRAMBytes>>20)
 		}
 	}
 }
@@ -239,7 +249,6 @@ func TestScannerListsNeoGeoSetZips(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()
 	writeZip(t, filepath.Join(rootPath, "joyjoy.zip"), joyjoyROMs()...)
-	writeZip(t, filepath.Join(rootPath, "kof99.zip"), zipMember{"readme.txt", nil})
 	writeZip(t, filepath.Join(rootPath, "kof2002.zip"), zipMember{"readme.txt", nil})
 	writeZip(t, filepath.Join(rootPath, "neogeo.zip"), zipMember{"sp-s2.sp1", nil})
 	store := openScannerStore(t)
@@ -259,10 +268,8 @@ func TestScannerListsNeoGeoSetZips(t *testing.T) {
 		g.Title != mameneogeo.Lookup("joyjoy").Title {
 		t.Errorf("joyjoy.zip: %+v", g)
 	}
-	for path, reason := range map[string]string{"kof99.zip": reasonNeoGeoSetTooLarge, "kof2002.zip": reasonNeoGeoSetUnsupported} {
-		if g := got[path]; g.Kind != SourceKindRaw || g.State != SourceStateInvalid || g.Reason != reason {
-			t.Errorf("%s: %+v", path, g)
-		}
+	if g := got["kof2002.zip"]; g.Kind != SourceKindRaw || g.State != SourceStateInvalid || g.Reason != reasonNeoGeoSetUnsupported {
+		t.Errorf("kof2002.zip: %+v", g)
 	}
 	if g := got["neogeo.zip"]; g.Kind != SourceKindZIP {
 		t.Errorf("the BIOS zip is not a set: %+v", g)

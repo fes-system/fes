@@ -152,6 +152,11 @@ bool HasMenuBlitter(const CoreDescriptor& descriptor) {
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return true;
  return false;
 }
+bool HasMenuAudio(const CoreDescriptor& descriptor) {
+ for(const auto& interface:descriptor.interfaces)
+  if(interface.id==generated::FesApplicationInterfaceAudioPcmS16Stereo48kID)return true;
+ return false;
+}
 std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
  for(const auto& interface:descriptor.interfaces)
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return std::uint16_t(interface.minor);
@@ -211,7 +216,8 @@ Error CheckMenu(const CoreDescriptor& descriptor, NativePlatform platform) {
   return error.ok()?CheckCoreCompatibility(descriptor,platform):error;
  }
  if(descriptor.format!=2||descriptor.core.id!="fes.menu"||!descriptor.core.system.empty()||
-  descriptor.abi.id!=generated::FesApplicationABIID||descriptor.interfaces.size()!=(HasMenuBlitter(descriptor)?4u:3u)||!HasMenu(descriptor))
+  descriptor.abi.id!=generated::FesApplicationABIID||
+  descriptor.interfaces.size()!=(3u+(HasMenuBlitter(descriptor)?1u:0u)+(HasMenuAudio(descriptor)?1u:0u))||!HasMenu(descriptor))
   return {ErrorCode::invalid_package,"idle menu requires the described fes.menu video/DDR/menu package","admission"};
  return CheckCoreCompatibility(descriptor,platform);
 }
@@ -503,7 +509,7 @@ Error NativeHardware::Shutdown()
     const NativeResult released = fpga_.ReleaseConfiguration(Deadline(clock_, timeouts_.core_io_ms));
     log_.Write({"shutdown", "", "", "configuration_release", released.error});
     if (!released.error.ok()) return released.error;
-    ForgetActiveCore(); menu_status_ = {}; menu_directory_.clear(); menu_package_id_.clear();
+    ForgetActiveCore(); menu_status_ = {}; menu_audio_ = false; menu_directory_.clear(); menu_package_id_.clear();
     return {};
 }
 
@@ -1437,11 +1443,20 @@ Capabilities NativeHardware::capabilities() const
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk, PC386 floppies, and bound library disk report as on the DE10.
-  if (ActiveFesGpDriver() != nullptr) {
+  if (const auto* driver = ActiveFesGpDriver()) {
+   MediaStreamInfo info;
    ReportAtaDisk(&result.media_units);
    ReportPc386Floppies(&result.media_units);
    ReportPc386Cd(&result.media_units);
    ReportDurableMedia(&result.media_units);
+   if (driver->StreamInfo(&info).ok()) {
+    result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+     generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
+    result.media_stream.min_bytes = info.minimum;
+    result.media_stream.max_bytes = info.maximum;
+    result.media_stream.chunk_bytes = info.chunk_bytes;
+   }
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
       fpga_.SupportsStaticComposition())
@@ -3523,7 +3538,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		return {stopped.ok() ? quiesced.error : WithPhase(stopped, "input"),
 			quiesced.mutation_attempted, quiesced.observed_core};
 	}
- menu_status_={};session_display_focused_=false;
+ menu_status_={};menu_audio_=false;session_display_focused_=false;
 	const Artifact* bitstream = &admitted->opened_.payload;
 	if (admitted->has_programmed_) bitstream = &admitted->programmed_;
 	else if (admitted->composition_) bitstream = &admitted->composition_->payload;
@@ -3792,6 +3807,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
    menu_health_sequence_mismatch_=false;menu_health_settling_.clear();
    menu_status_.geometry=info.geometry;menu_status_.blitter=blitter;menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
    menu_status_.blitter_minor=blitter?MenuBlitterMinor(admitted->opened_.descriptor):0;
+   menu_audio_=HasMenuAudio(admitted->opened_.descriptor);
   } else if(session_display) {
    MenuDisplayInfo info;error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
    if(error.ok()&&(!info.configured||info.enabled!=dreamcast_window||info.quiesced==dreamcast_window||
@@ -3804,7 +3820,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
     error={ErrorCode::io_failed,dreamcast_window ? "Dreamcast CPU HDMI must scan the XRGB format" :
         "session display must blend premultiplied RGBA","menu"};
    if(!error.ok())return {error,true,identified.observed_core};
-   menu_status_={};menu_status_.session=true;menu_status_.core_generation=generation;
+   menu_status_={};menu_audio_=false;menu_status_.session=true;menu_status_.core_generation=generation;
    menu_status_.package_id=admitted->opened_.package_id;menu_status_.geometry=info.geometry;
    menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
    menu_status_.picture=info.picture;
@@ -4013,6 +4029,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
  ForgetPc386Cd();
  menu_unsafe_=false;session_display_focused_=false;
  if(menu_status_.session)menu_status_={};else menu_status_.available=false;
+ menu_audio_=false;
 	const VideoResult video = idle_video_.BringUp(idle_recipe_,
 		Deadline(clock_, timeouts_.video_ms));
 	if (!video.error.ok())
@@ -4339,10 +4356,33 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
  *result={};
 #if defined(__linux__)
  if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
-  return {ErrorCode::unsupported_target,"idle DE25 MENU display unavailable","capture"};
- if(menu_status_.displayed_sequence==0||
-    menu_status_.geometry.width==0||menu_status_.geometry.height==0)
+  return {ErrorCode::unsupported_target,"DE25 MENU display unavailable","capture"};
+ if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
   return {ErrorCode::busy,"DE25 MENU has no displayed frame","capture"};
+ if(menu_status_.displayed_sequence==0) {
+  // DE25 MENU activation submits and verifies two black bootstrap frames,
+  // which the board adapter hides from the logical sequence. Expose that
+  // validated initial black state so capture clients can observe the
+  // safe-black screen before the presenter submits its first frame.
+  MenuDisplayInfo info;
+  const Error observed=menu_display_->PollScanout(Deadline(clock_,timeouts_.core_io_ms),&info);
+  if(!observed.ok())return observed;
+  if(!info.configured||!info.enabled||info.pending||info.quiesced||info.faulted||
+     info.displayed_sequence!=0||info.underflows!=0||
+     info.pixel_format!=generated::FesApplicationMenuPixelFormat||
+     info.geometry.width!=menu_status_.geometry.width||
+     info.geometry.height!=menu_status_.geometry.height||
+     info.geometry.stride!=menu_status_.geometry.stride)
+   return {ErrorCode::busy,"DE25 MENU has no validated initial black frame","capture"};
+  result->source="menu";
+  result->capture_format="bgrx8888";
+  result->width=info.geometry.width;
+  result->height=info.geometry.height;
+  result->stride=info.geometry.width*3u;
+  result->sequence=0;
+  result->rgb24.assign(std::size_t(info.geometry.width)*std::size_t(info.geometry.height)*3u,'\0');
+  return {};
+ }
  int fd=-1;
  Error err=ShareMenuWindow(&fd);
  if(!err.ok()) return err;
@@ -4451,6 +4491,13 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
  if(!menu_status_.session||!menu_display_)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
+{
+ if(!pcm48k_stereo||frames==0u)return {};
+ if(!menu_status_.available||menu_status_.session||menu_unsafe_||!menu_display_||!menu_audio_)
+  return {ErrorCode::unsupported_interface,"menu audio unavailable","menu"};
+ return menu_display_->PlayMenuAudio(pcm48k_stereo,frames,Deadline(clock_,timeouts_.core_io_ms));
 }
 Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
 {

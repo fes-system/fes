@@ -1,0 +1,294 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "linux/audio_tap.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <thread>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace mister {
+namespace {
+
+constexpr std::uint32_t kPcm1Slots = 64;
+constexpr std::uint32_t kPcm1SlotBytes = 1024;
+constexpr std::uint32_t kPcm1Samples = 256;
+constexpr std::uint32_t kPcm1Head = kPcm1Slots * kPcm1SlotBytes;
+constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
+constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
+constexpr std::uint32_t kPcm1Magic = 0x314d4350u; // PCM1
+constexpr std::uint64_t kLiveHoldNs = 80000000ull; // 80 ms
+
+std::uint64_t MonoNs()
+{
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+std::uint32_t LoadU32(const volatile std::uint32_t* p)
+{
+	return *p;
+}
+
+#if defined(__linux__)
+void WindowFence()
+{
+#if defined(__arm__) || defined(__aarch64__)
+	__asm__ volatile("dmb sy" ::: "memory");
+#else
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+#endif
+}
+
+// IEEE CRC-32 of the 256 mono PCM1 samples, matching the FPGA publisher
+// and scripts/pc386_native_capture_reader.c.
+std::uint32_t Pcm1Crc32(const std::uint32_t* words, std::size_t count)
+{
+	std::uint32_t crc = 0xffffffffu;
+	for (std::size_t i = 0; i < count; ++i) {
+		std::uint32_t word = words[i];
+		for (int byte = 0; byte < 4; ++byte) {
+			crc ^= word & 0xffu;
+			for (int bit = 0; bit < 8; ++bit)
+				crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+			word >>= 8;
+		}
+	}
+	return ~crc;
+}
+#endif
+
+} // namespace
+
+AudioTap::~AudioTap()
+{
+	Stop();
+}
+
+void AudioTap::Start(Hardware* hardware)
+{
+	Stop();
+	hardware_ = hardware;
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		ring_.assign(kRingChunks, Slot{});
+		next_seq_ = 1;
+		newest_seq_ = 0;
+		dropped_ = 0;
+		pcm1_last_ = 0;
+		last_live_ns_ = 0;
+	}
+	running_ = true;
+	thread_ = std::thread(&AudioTap::Run, this);
+}
+
+void AudioTap::Stop()
+{
+	running_ = false;
+	cv_.notify_all();
+	if (thread_.joinable()) thread_.join();
+	UnmapPcm1();
+	hardware_ = nullptr;
+}
+
+void AudioTap::Publish(CapturedAudioChunk chunk)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (ring_.empty()) ring_.assign(kRingChunks, Slot{});
+	chunk.sequence = next_seq_++;
+	if (chunk.sequence == 0) chunk.sequence = next_seq_++;
+	if (chunk.monotonic_ns == 0) chunk.monotonic_ns = MonoNs();
+	chunk.sample_rate = kSampleRate;
+	chunk.channels = kChannels;
+	const std::uint32_t seq = chunk.sequence;
+	Slot& slot = ring_[seq % kRingChunks];
+	if (slot.chunk.sequence != 0 && newest_seq_ >= kRingChunks &&
+		seq - slot.chunk.sequence >= kRingChunks) {
+		dropped_.fetch_add(1);
+	}
+	slot.chunk = std::move(chunk);
+	newest_seq_ = seq;
+	cv_.notify_all();
+}
+
+void AudioTap::PublishForTest(const CapturedAudioChunk& chunk)
+{
+	Publish(chunk);
+}
+
+void AudioTap::UseWindowFdForTest(int fd)
+{
+	test_window_fd_ = fd;
+}
+
+Error AudioTap::Capture(std::uint32_t after_seq, CapturedAudioChunk* result)
+{
+	if (!result) return {ErrorCode::invalid_request, "missing audio capture output", "capture"};
+	*result = {};
+	std::unique_lock<std::mutex> lock(mutex_);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+	while (running_ && (newest_seq_ == 0 || newest_seq_ == after_seq)) {
+		if (cv_.wait_until(lock, deadline) == std::cv_status::timeout) break;
+	}
+	if (newest_seq_ == 0)
+		return {ErrorCode::io_failed, "audio tap produced no chunk", "capture"};
+	if (after_seq != 0 && newest_seq_ == after_seq)
+		return {ErrorCode::io_failed, "audio tap produced no new chunk", "capture"};
+	std::uint32_t want = after_seq == 0 ? newest_seq_ : after_seq + 1;
+	if (after_seq != 0 && newest_seq_ > after_seq + kRingChunks) {
+		want = newest_seq_ - static_cast<std::uint32_t>(kRingChunks) + 1;
+		if (want == 0) want = 1;
+	}
+	if (want > newest_seq_) want = newest_seq_;
+	const Slot& slot = ring_[want % kRingChunks];
+	if (slot.chunk.sequence != want) {
+		*result = ring_[newest_seq_ % kRingChunks].chunk;
+	} else {
+		*result = slot.chunk;
+	}
+	if (result->pcm.empty() || result->frames == 0)
+		return {ErrorCode::io_failed, "audio tap chunk empty", "capture"};
+	return {};
+}
+
+bool AudioTap::MapPcm1()
+{
+#if defined(__linux__)
+	if (pcm1_map_) return true;
+	int fd = -1;
+	if (hardware_) {
+		const Error opened = hardware_->DuplicateNativeCaptureWindow(&fd);
+		if (!opened.ok() || fd < 0) {
+			if (fd >= 0) close(fd);
+			return false;
+		}
+	} else if (test_window_fd_ >= 0) {
+		fd = fcntl(test_window_fd_, F_DUPFD_CLOEXEC, 0);
+		if (fd < 0) return false;
+	} else {
+		return false;
+	}
+	void* map = mmap(nullptr, kPcm1ViewBytes, PROT_READ, MAP_SHARED, fd,
+		static_cast<off_t>(kPcm1WindowOffset));
+	if (map == MAP_FAILED) {
+		close(fd);
+		return false;
+	}
+	window_fd_ = fd;
+	pcm1_map_ = map;
+	return true;
+#else
+	return false;
+#endif
+}
+
+void AudioTap::UnmapPcm1()
+{
+#if defined(__linux__)
+	if (pcm1_map_) {
+		munmap(pcm1_map_, kPcm1ViewBytes);
+		pcm1_map_ = nullptr;
+	}
+	if (window_fd_ >= 0) {
+		close(window_fd_);
+		window_fd_ = -1;
+	}
+#endif
+}
+
+bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
+{
+#if defined(__linux__)
+	if (!pcm1_map_ && !MapPcm1()) return false;
+	if (!pcm1_map_) return false;
+	auto* words = static_cast<volatile std::uint32_t*>(pcm1_map_);
+	const volatile std::uint32_t* head = words + kPcm1Head / 4;
+	const std::uint32_t newest = LoadU32(head);
+	if (newest == 0 || LoadU32(head + 1) != kPcm1Magic) return false;
+	if (pcm1_last_ == newest) return false;
+	std::uint32_t sequence = pcm1_last_ == 0 ? newest :
+		(pcm1_last_ == 0xffffffffu ? 1u : pcm1_last_ + 1);
+	if (pcm1_last_ != 0) {
+		const std::uint32_t dist = newest >= pcm1_last_ ? newest - pcm1_last_ :
+			(0xffffffffu - pcm1_last_) + newest;
+		if (dist > kPcm1Slots) {
+			pcm1_last_ = newest;
+			sequence = newest;
+		}
+	}
+	const volatile std::uint32_t* slot =
+		words + ((sequence - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
+	if (LoadU32(slot) != sequence) return false;
+	WindowFence();
+	if (LoadU32(slot + 1) != kPcm1Magic || LoadU32(slot + 5) != kSampleRate)
+		return false;
+	const std::uint32_t crc = LoadU32(slot + 6);
+	std::uint32_t pcm[kPcm1Samples / 2];
+	for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
+		pcm[i] = LoadU32(slot + 16 + i);
+	WindowFence();
+	if (LoadU32(slot) != sequence || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
+		return false;
+	std::int16_t stereo[kPcm1Samples * 2];
+	const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
+	for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
+		const std::int16_t s = samples[i];
+		stereo[i * 2] = s;
+		stereo[i * 2 + 1] = s;
+	}
+	pcm1_last_ = sequence;
+	chunk->source = "pcm1";
+	chunk->frames = kPcm1Samples;
+	chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
+	chunk->monotonic_ns = MonoNs();
+	last_live_ns_ = chunk->monotonic_ns;
+	return true;
+#else
+	(void)chunk;
+	return false;
+#endif
+}
+
+void AudioTap::EmitSilence()
+{
+	CapturedAudioChunk chunk;
+	chunk.source = "silence";
+	chunk.frames = kSilenceFrames;
+	chunk.pcm.assign(static_cast<std::size_t>(kSilenceFrames) * kChannels * 2u, '\0');
+	chunk.monotonic_ns = MonoNs();
+	Publish(std::move(chunk));
+}
+
+void AudioTap::Run()
+{
+	auto next_silence = std::chrono::steady_clock::now();
+	while (running_) {
+		CapturedAudioChunk live;
+		if (ReadPcm1(&live)) {
+			Publish(std::move(live));
+			continue;
+		}
+		const std::uint64_t now = MonoNs();
+		const bool live_recent = last_live_ns_ != 0 && now - last_live_ns_ < kLiveHoldNs;
+		if (live_recent) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			continue;
+		}
+		const auto tick = std::chrono::steady_clock::now();
+		if (tick >= next_silence) {
+			EmitSilence();
+			next_silence = tick + std::chrono::milliseconds(20);
+		} else {
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+	}
+}
+
+} // namespace mister

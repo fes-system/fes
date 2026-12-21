@@ -2,10 +2,20 @@
 package cpuhdmi
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+)
+
+var (
+	// ErrCaptureBusy is returned when too many frame capture waiters are queued.
+	ErrCaptureBusy = errors.New("cpuhdmi: too many concurrent frame capture requests")
+	// ErrCaptureStopped is returned when the CPU-HDMI worker is not running or stops before fulfilling a capture.
+	ErrCaptureStopped = errors.New("cpuhdmi: worker stopped before frame capture")
+	// ErrCaptureInvalidSource is returned for unknown frame capture source selectors.
+	ErrCaptureInvalidSource = errors.New("cpuhdmi: frame capture source must be auto, raw, or display")
 )
 
 const (
@@ -184,6 +194,30 @@ func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 	default:
 		return FormatBGRX8888, false
 	}
+}
+
+// CaptureFormatName returns the canonical lowercase wire name for format.
+func CaptureFormatName(format CaptureFormat) string {
+	switch format {
+	case FormatIndex8:
+		return "fvi1"
+	case FormatRGB565:
+		return "fv56"
+	default:
+		return "fvc1"
+	}
+}
+
+// CapturedFrame holds a tightly packed RGB24 snapshot captured from either a
+// core's raw capture slot or the presented scanout display slot.
+type CapturedFrame struct {
+	Source        string
+	CaptureFormat string
+	Width         uint32
+	Height        uint32
+	Stride        uint32
+	Sequence      uint32
+	RGB24         []byte
 }
 
 // Config configures CpuHdmiWorker capture polling, scaling, and scanout pacing.

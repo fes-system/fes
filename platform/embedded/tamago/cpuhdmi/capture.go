@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"context"
+	"errors"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+)
+
+const (
+	maxFrameCaptureWaiters = 16
+	maxRawCaptureRetries   = 8
+)
+
+type frameCaptureResult struct {
+	frame CapturedFrame
+	err   error
+}
+
+// CaptureFrame requests a single read-only RGB24 snapshot from the running
+// CPU-HDMI worker. Supported sources are ""/"auto", "raw", and "display".
+func (w *Worker) CaptureFrame(ctx context.Context, source string) (CapturedFrame, error) {
+	if w == nil {
+		return CapturedFrame{}, ErrCaptureStopped
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if source == "" {
+		source = "auto"
+	}
+	switch source {
+	case "auto", "raw", "display":
+	default:
+		return CapturedFrame{}, ErrCaptureInvalidSource
+	}
+
+	ch := make(chan frameCaptureResult, 1)
+	w.mu.Lock()
+	if !w.running || w.stopReq.Load() {
+		w.mu.Unlock()
+		return CapturedFrame{}, ErrCaptureStopped
+	}
+	w.capMu.Lock()
+	total := len(w.rawWaiters) + len(w.displayWaiters) + len(w.autoWaiters)
+	if total >= maxFrameCaptureWaiters {
+		w.capMu.Unlock()
+		w.mu.Unlock()
+		return CapturedFrame{}, ErrCaptureBusy
+	}
+	switch source {
+	case "raw":
+		w.rawWaiters = append(w.rawWaiters, ch)
+	case "display":
+		w.displayWaiters = append(w.displayWaiters, ch)
+	default:
+		w.autoWaiters = append(w.autoWaiters, ch)
+	}
+	w.capMu.Unlock()
+	w.mu.Unlock()
+
+	select {
+	case res := <-ch:
+		return res.frame, res.err
+	case <-ctx.Done():
+		w.removeWaiter(ch)
+		return CapturedFrame{}, ctx.Err()
+	}
+}
+
+func (w *Worker) removeWaiter(target chan frameCaptureResult) {
+	remove := func(list []chan frameCaptureResult) []chan frameCaptureResult {
+		for i, ch := range list {
+			if ch == target {
+				return append(list[:i], list[i+1:]...)
+			}
+		}
+		return list
+	}
+	w.capMu.Lock()
+	w.rawWaiters = remove(w.rawWaiters)
+	w.displayWaiters = remove(w.displayWaiters)
+	w.autoWaiters = remove(w.autoWaiters)
+	w.capMu.Unlock()
+}
+
+func (w *Worker) takeFrameWaiters() (raw, display, auto []chan frameCaptureResult) {
+	w.capMu.Lock()
+	if len(w.rawWaiters) == 0 && len(w.displayWaiters) == 0 && len(w.autoWaiters) == 0 {
+		w.capMu.Unlock()
+		return nil, nil, nil
+	}
+	raw, w.rawWaiters = w.rawWaiters, nil
+	display, w.displayWaiters = w.displayWaiters, nil
+	auto, w.autoWaiters = w.autoWaiters, nil
+	w.capMu.Unlock()
+	return raw, display, auto
+}
+
+func (w *Worker) drainFrameWaiters(err error) {
+	raw, display, auto := w.takeFrameWaiters()
+	fulfillWaiters(raw, CapturedFrame{}, err)
+	fulfillWaiters(display, CapturedFrame{}, err)
+	fulfillWaiters(auto, CapturedFrame{}, err)
+}
+
+func fulfillWaiters(waiters []chan frameCaptureResult, frame CapturedFrame, err error) {
+	if len(waiters) == 0 {
+		return
+	}
+	for _, ch := range waiters {
+		ch <- frameCaptureResult{frame: frame, err: err}
+		close(ch)
+	}
+}
+
+func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
+	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.height <= 0 {
+		return CapturedFrame{}, false
+	}
+	base := mapping.CaptureSlots[frame.slotIndex]
+	if base == 0 {
+		return CapturedFrame{}, false
+	}
+	// Pre-check sequence and format magic before touching pixel rows.
+	if b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
+		return CapturedFrame{}, false
+	}
+	preFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+	if !ok || preFmt != frame.format {
+		return CapturedFrame{}, false
+	}
+
+	var pal [256]uint32
+	if frame.format == FormatIndex8 {
+		if palette != nil {
+			pal = *palette
+		} else {
+			b.ReadPalette(frame.slotIndex, &pal)
+		}
+	}
+
+	strideWords := CaptureStrideWords(frame.format)
+	w, h := frame.width, frame.height
+	rgb := make([]byte, w*h*3)
+
+	for y := 0; y < h; y++ {
+		rowAddr := uint64(base) + uint64(y)*strideWords*4
+		dst := rgb[y*w*3 : (y+1)*w*3]
+		switch frame.format {
+		case FormatIndex8:
+			packedWords := (w + 3) >> 2
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			for x := 0; x < w; x++ {
+				word := words[x>>2]
+				idx := byte(word >> ((x & 3) * 8))
+				px := pal[idx]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		case FormatRGB565:
+			packedWords := (w + 1) >> 1
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			for x := 0; x < w; x++ {
+				word := words[x>>1]
+				v := uint16(word >> ((x & 1) * 16))
+				r5 := (v >> 11) & 0x1F
+				g6 := (v >> 5) & 0x3F
+				b5 := v & 0x1F
+				dst[x*3+0] = byte((r5 << 3) | (r5 >> 2))
+				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
+				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
+			}
+		default: // FormatBGRX8888 ("fvc1")
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w)
+			for x := 0; x < w; x++ {
+				px := words[x]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	}
+
+	// Post-check sequence and format magic to guarantee a tear-free snapshot.
+	if b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
+		return CapturedFrame{}, false
+	}
+	postFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+	if !ok || postFmt != frame.format {
+		return CapturedFrame{}, false
+	}
+
+	return CapturedFrame{
+		Source:        "raw",
+		CaptureFormat: CaptureFormatName(frame.format),
+		Width:         uint32(w),
+		Height:        uint32(h),
+		Stride:        uint32(w * 3),
+		Sequence:      frame.sequence,
+		RGB24:         rgb,
+	}, true
+}
+
+func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uint32) (CapturedFrame, error) {
+	if int(slot) >= ScanoutSlotCount || mapping.ScanoutSlots[slot] == 0 {
+		return CapturedFrame{}, errors.New("cpuhdmi: display scanout slot unavailable")
+	}
+	base := mapping.ScanoutSlots[slot]
+	rgb := make([]byte, OutWidth*OutHeight*3)
+	if cropped {
+		for y := 0; y < PictureHeight; y++ {
+			rowAddr := uint64(base) + uint64(y)*uint64(PictureWidth)*4
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), PictureWidth)
+			dst := rgb[(y*OutWidth+PictureLeft)*3 : (y*OutWidth+PictureLeft+PictureWidth)*3]
+			for x := 0; x < PictureWidth; x++ {
+				px := words[x]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	} else {
+		for y := 0; y < OutHeight; y++ {
+			rowAddr := uint64(base) + uint64(y)*uint64(OutWidth)*4
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), OutWidth)
+			dst := rgb[y*OutWidth*3 : (y+1)*OutWidth*3]
+			for x := 0; x < OutWidth; x++ {
+				px := words[x]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	}
+	return CapturedFrame{
+		Source:        "display",
+		CaptureFormat: "bgrx8888",
+		Width:         OutWidth,
+		Height:        OutHeight,
+		Stride:        OutWidth * 3,
+		Sequence:      seq,
+		RGB24:         rgb,
+	}, nil
+}

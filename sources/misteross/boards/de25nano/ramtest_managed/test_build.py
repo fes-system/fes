@@ -17,12 +17,12 @@ def load(name, path):
 
 
 class ManagedRamtestBuildTests(unittest.TestCase):
-    def test_sweep_top_keeps_the_reviewed_audio_wiring_and_adds_a_capture_pll(self):
+    def test_sweep_top_keeps_the_reviewed_audio_wiring_and_wires_the_capture_bus(self):
         # The audio review (scanout/audio_reference.py) takes the machine PLL with
         # the model's pll_outputs and the audio wrapper as one block; a sweep
-        # model's capture PLL comes after it and owns the reconfiguration bus.
+        # model's pll_outputs carry the capture clock and its reconfiguration bus.
         spec = load('de25_ramtest_spec', HERE / 'build.py')
-        for model in ('sweep100c2', 'sweep100c3'):
+        for model in ('sweep100c2', 'sweep100c3', 'sweep112c3', 'sweep120c3', 'sweep126c3'):
             with self.subTest(model=model):
                 top = ' '.join(spec.board.top_after(spec, model).split())
                 block = ' '.join(('machine_pll fes_machine_pll ( .refclk(CLOCK1_50), .rst(!top_reset_n), '
@@ -30,10 +30,10 @@ class ManagedRamtestBuildTests(unittest.TestCase):
                                   spec.CLOCKS.MODEL_CLOCKS[model]['pll_outputs'] +
                                   ' .locked(machine_pll_locked) ); fes_de25_machine_audio fes_audio_inst (').split())
                 self.assertEqual(top.count(block), 1)
-                self.assertEqual(top.count('machine_pll fes_capture_pll ( .refclk(CLOCK1_50),'), 1)
-                self.assertIn('.outclk_2(machine_sdram_cap_clk), .locked(capture_pll_locked), '
-                              '.core_avl_clk(machine_clk), .core_avl_address(capture_pll_avl_address)', top)
-                self.assertIn('.fes_scanout_sdram_pll_locked(capture_pll_locked),', top)
+                self.assertEqual(top.count('machine_pll fes_'), 1)
+                self.assertIn('.outclk_2(machine_sdram_cap_clk), .core_avl_clk(machine_sdram_cap_clk), '
+                              '.core_avl_address(capture_pll_avl_address)', top)
+                self.assertIn('.fes_scanout_sdram_pll_locked(machine_pll_locked),', top)
 
     def test_component_contains_real_scan_controller_and_managed_transport(self):
         spec = load('de25_ramtest_spec', HERE / 'build.py')

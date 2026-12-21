@@ -312,15 +312,19 @@ func TestCoreLibraryInstalledCreationReportsOnlyTheAddedSetup(t *testing.T) {
 						json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
 						return
 					}
-					var entry hostclient.CoreEntry
-					if err := json.NewDecoder(r.Body).Decode(&entry); err != nil {
+					var req struct {
+						Title     string                 `json:"title"`
+						PackageID string                 `json:"package_id"`
+						Media     []hostclient.SlotMedia `json:"media"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
 					}
-					if entry.PackageID != pkg || entry.Title != "My setup" || entry.MediaID != mediaID || (entry.MediaRole == "") != (mediaID == "") {
-						t.Errorf("creation lost selections: %+v", entry)
+					if req.PackageID != pkg || req.Title != "My setup" || (mediaID == "" && len(req.Media) != 0) || (mediaID != "" && (len(req.Media) != 1 || req.Media[0].MediaID != mediaID || req.Media[0].Role == "")) {
+						t.Errorf("creation lost selections: %+v", req)
 					}
 					creates.Add(1)
-					entry.GameID, entry.CoreID = "my-setup", "fes.pong"
+					entry := hostclient.CoreEntry{GameID: "my-setup", CoreID: "fes.pong", Title: req.Title, PackageID: req.PackageID, Media: req.Media}
 					w.WriteHeader(http.StatusCreated)
 					json.NewEncoder(w).Encode(entry)
 				case "/api/v1/core-packages":
@@ -339,9 +343,9 @@ func TestCoreLibraryInstalledCreationReportsOnlyTheAddedSetup(t *testing.T) {
 			a.ctx = ctx
 			ref := hostclient.CoreReference{CoreID: "fes.pong", PackageID: pkg}
 			setup := hostclient.CoreSetup{CoreReference: ref, Descriptor: corepackage.Descriptor{ABI: corepackage.Contract{ID: "fes.simple-game", Major: 1}}}
-			a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, Ref: &ref, Setup: &setup, Title: "My setup", MediaID: mediaID}
+			a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, Ref: &ref, Setup: &setup, Title: "My setup"}
 			if mediaID != "" {
-				a.coreLibrary.MediaRole = "blob"
+				a.coreLibrary.MediaByUnit = map[uint8]setupSlotSelection{0: {Unit: 0, Role: "blob", MediaID: mediaID}}
 			}
 			a.mu.Lock()
 			a.createCoreLibraryGameLocked()

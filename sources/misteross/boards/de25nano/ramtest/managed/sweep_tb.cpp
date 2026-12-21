@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Drives fes_de25_ramtest_sweep_bench: clk, and cap_clk wherever the PLL
-// model's C counter puts it, on a grid of PHASE_STEPS steps per clock. Checks
+// Drives fes_de25_ramtest_sweep_bench: clk, and cap_clk wherever the
+// stepper model puts it, on a grid of PHASE_STEPS steps per clock. Checks
 // that the sweep finds the model's one-clock read window, centres the sample
 // in it, reports it in picoseconds and breaks no chip timing. First, a hold
-// arrives in the middle of a write burst, a read and a PLL step: each time the
+// arrives in the middle of a write burst, a read and a capture clock move: each time the
 // sweep must drain, go quiet, ask for nothing more, and run again only after
 // the next execution release.
 //
@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
     top->hold_requested = 0;
     for (int i = 0; i < 8 * PHASE_STEPS; ++i) advance();
     top->reset_n = 1;
-    const char *names[] = {"write burst", "read", "PLL step"};
+    const char *names[] = {"write burst", "read", "capture clock move"};
     for (int kind = 0; kind < 3; ++kind) {
         // Hold on the third clock of asking (mid-burst for writes).
         int seen = 0;
@@ -99,8 +99,8 @@ int main(int argc, char **argv) {
     std::printf("eye:");
     const int cells = CELLS;
     for (int cell = 0; cell < cells; ++cell) {
-        int code = int((top->eye >> (2 * cell)) & 3);
-        std::printf("%c", code == 3 ? '#' : code == 1 ? '+' : '.');
+        int code = int((top->eye[(2 * cell) / 32] >> ((2 * cell) % 32)) & 3);
+        std::printf("%s%c", cell % PHASE_STEPS ? "" : " ", code == 3 ? '#' : code == 1 ? '+' : '.');
     }
     std::printf("\n");
     bool ok = top->found && top->violations == 0;

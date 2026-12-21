@@ -430,6 +430,21 @@ func (m *Manager) OpenHardDisk(ctx context.Context, id, path string) (io.ReadClo
 	return file, size, nil
 }
 
+// OpenCd opens a raw ATAPI CD-ROM image (up to protocol.AtapiCdMaxBytes)
+// without widening the ordinary or expansion-archive read limits. The returned
+// file remains read-only.
+func (m *Manager) OpenCd(ctx context.Context, id, path string) (io.ReadCloser, int64, error) {
+	file, size, err := m.openWithLimit(ctx, id, path, protocol.AtapiCdMaxBytes)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !protocol.AdmitAtapiCdSize(size) {
+		file.Close()
+		return nil, 0, fmt.Errorf("CD image must be %d bytes to %d MiB", protocol.AtapiCdMinBytes, protocol.AtapiCdMaxBytes>>20)
+	}
+	return file, size, nil
+}
+
 func (m *Manager) openWithLimit(ctx context.Context, id, path string, limit int64) (io.ReadCloser, int64, error) {
 	rel, err := relative(path)
 	if err != nil {

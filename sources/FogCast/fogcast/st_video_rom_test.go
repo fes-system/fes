@@ -77,7 +77,7 @@ func testSTVideoNormalPlay(t *testing.T, initialDisk, video, cartridge bool, upl
 			t.Fatal(err)
 		}
 		diskID = image.MediaID
-		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", protocol.DiskRole, diskID); err != nil {
+		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtariStFloppyUnit, "", protocol.DiskRole, diskID); err != nil {
 			t.Fatal(err)
 		}
 	}

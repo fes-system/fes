@@ -35,10 +35,10 @@ replaces `/u-boot.itb` with a PIO-only Dual-Boot Selector FIT:
 flowchart TD
     QSPI["Existing Linux HPS-first QSPI SPL\n(untouched)"] --> SelFIT["/u-boot.itb\n(EL3 Trampoline + Selector U-Boot FIT)"]
     SelFIT --> UART["2s UART1 Abort Check\n('l'=Linux, 'f'=FesOS)"]
-    SelFIT --> CFG["Read /FES/BOOT.CFG\n(format=1, default=linux|tamago, next=...)"]
+    SelFIT --> CFG["Read /FES/BOOT.CFG\n(format=1, default=linux|fesos, next=...)"]
     UART --> Decide["Decision + Safety Checks"]
     CFG --> Decide
-    Decide -->|"cold_ready==1 AND target==tamago\nAND valid /FES/UPLOAD.BIN"| FesOS["Trampoline in OCRAM 0x40000..0x4A000\n-> FesOS BL31 + U-Boot + fes-entry (/FES/UPLOAD.BIN)"]
+    Decide -->|"cold_ready==1 AND target==fesos\nAND valid /FES/UPLOAD.BIN"| FesOS["Trampoline in OCRAM 0x40000..0x4A000\n-> FesOS BL31 + U-Boot + fes-entry (/FES/UPLOAD.BIN)"]
     Decide -->|"default / cold_ready==0 /\nmissing or invalid UPLOAD.BIN"| Linux["Vendor Linux FIT (/FES/LINUX.ITB)\n-> Kernel + /dev/mmcblk0p2"]
 ```
 
@@ -65,8 +65,8 @@ next=
 ```
 
 - `format`: required, must be `1`.
-- `default`: required, `linux` or `tamago`.
-- `next`: optional (one-shot override), empty, `linux`, or `tamago`.
+- `default`: required, `linux` or `fesos`.
+- `next`: optional (one-shot override), empty, `linux`, or `fesos`.
 - **Automatic fail-safe to Linux:** Missing or malformed `/FES/BOOT.CFG`,
   non-cold resets (`cold_ready == 0`), or missing/invalid `/FES/UPLOAD.BIN`
   always fall back to booting Linux from `/FES/LINUX.ITB`. When `fpgaload`
@@ -113,7 +113,7 @@ next=
   - **HTTP `agentapi` (opt-in network profile):** `GET /v1/boot/os` returns
     `{active, default, next, source}` (bearer-token authenticated);
     `POST /v1/boot/os` accepts
-    `{"target":"linux"|"tamago","persist":bool,"reboot":bool}`.
+    `{"target":"linux"|"fesos","persist":bool,"reboot":bool}`.
 
 ## Build and verify the dual-boot SD image
 
@@ -129,7 +129,7 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
 3. Assemble and verify the dual-boot SD image (`--linux-image`,
    `--selector-uboot-build`, `--tamago-uboot-build`, optional
    `--tamago-staging`, optional `--boot-splash <path>` override or
-   `--no-boot-splash` opt-out, `--default-os linux|tamago`):
+   `--no-boot-splash` opt-out, `--default-os linux|fesos`):
    ```sh
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
@@ -156,6 +156,9 @@ follows that kit's serial-bound record
 (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`; J8G still accepts
 the legacy `current-restore-de25.json` name). See
 [DE25 kit HIL](de25-kit-hil.md).
+
+Card build, slot update (`FES/UPLOAD.BIN` / `UPLOAD.BAK`) and kit claim:
+[kit provisioning](ops/kit-provisioning.md).
 
 The first dual-boot qualification on J8G (`de25-j8g`, serial `TRWU8J8G`,
 2026-12-07..08) used the untouched Linux HPS-first QSPI
