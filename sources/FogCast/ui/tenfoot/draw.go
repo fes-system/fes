@@ -74,8 +74,48 @@ func applyGPUPark(dev gfx.Device, snap Snapshot, textures, labels map[string]gpu
 	}
 	syncTextures(dev, snap, textures)
 	syncRoomTextures(dev, snap, textures)
+	syncDesktopTextures(dev, snap, textures)
 	drawFrame(dev, snap, textures, labels)
 	return false
+}
+
+const desktopTexturePrefix = "wb-img:"
+
+func syncDesktopTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) {
+	needed := map[string]struct{}{}
+	if snap.Console.Open && snap.Console.Desktop.Active {
+		for _, ws := range snap.Console.Desktop.Windows {
+			if ws.Kind != winImage || ws.Image == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s%d", desktopTexturePrefix, ws.ID)
+			needed[key] = struct{}{}
+			if existing, ok := textures[key]; ok && existing.src == ws.Image {
+				continue
+			}
+			if existing, ok := textures[key]; ok {
+				dev.Destroy(existing.tex)
+				delete(textures, key)
+			}
+			tex, err := uploadTexture(dev, ws.Image)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "tenfoot: desktop image texture %s: %v\n", ws.FilePath, err)
+				continue
+			}
+			tex.src = ws.Image
+			textures[key] = tex
+		}
+	}
+	for id, item := range textures {
+		if !strings.HasPrefix(id, desktopTexturePrefix) {
+			continue
+		}
+		if _, ok := needed[id]; ok {
+			continue
+		}
+		dev.Destroy(item.tex)
+		delete(textures, id)
+	}
 }
 
 func syncTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) {
@@ -125,7 +165,7 @@ func syncTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture)
 		textures[id] = tex
 	}
 	for id, item := range textures {
-		if id == "attract" || id == "preview" || strings.HasPrefix(id, roomTexturePrefix) {
+		if id == "attract" || id == "preview" || strings.HasPrefix(id, roomTexturePrefix) || strings.HasPrefix(id, desktopTexturePrefix) {
 			continue
 		}
 		if _, ok := needed[id]; ok {
@@ -222,7 +262,7 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 	}
 	drawFilters(dev, snap, labels, used)
 	drawOSK(dev, snap, labels, used)
-	drawConsole(dev, snap, labels, used)
+	drawConsole(dev, snap, textures, labels, used)
 	drawDebugHUD(dev, snap)
 	dropUnusedLabels(labels, used)
 	dev.Present()

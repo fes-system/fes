@@ -6,7 +6,7 @@ The kit UI is `fogcast-tenfoot` (`ui/tenfoot`). The base-image supervisor
 ```sh
 fogcast-tenfoot -config /media/fat/fogcast/launcher.json \
   -api http://127.0.0.1:8787 -kit-host \
-  -gfx menu-display -menu-socket /run/mister-runtime.sock -input auto -home rooms
+  -gfx menu-display -menu-socket /run/mister-runtime.sock -input auto
 ```
 
 Home, Library and rooms are described in [rooms](rooms.md) and

@@ -64,6 +64,16 @@ int fogcast_poll(FogcastEvent *out, SDL_Renderer *renderer) {
 			out->x = (int)e.button.x;
 			out->y = (int)e.button.y;
 			return 1;
+		case SDL_EVENT_MOUSE_WHEEL:
+			out->kind = FC_EV_MOUSE_WHEEL;
+			out->which = (int)e.wheel.which;
+			out->dx = e.wheel.x;
+			out->dy = e.wheel.y;
+			if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+				out->dx = -out->dx;
+				out->dy = -out->dy;
+			}
+			return 1;
 		case SDL_EVENT_TEXT_INPUT:
 			out->kind = FC_EV_TEXT;
 			if (e.text.text != NULL) {
@@ -214,6 +224,7 @@ const (
 	evMouseAdded   = C.FC_EV_MOUSE_ADDED
 	evMouseRemoved = C.FC_EV_MOUSE_REMOVED
 	evFocusLost    = C.FC_EV_FOCUS_LOST
+	evMouseWheel   = C.FC_EV_MOUSE_WHEEL
 )
 
 func runWindow(ctx context.Context, opts Options) (resultErr error) {

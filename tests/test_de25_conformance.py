@@ -1,11 +1,14 @@
 import ast
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import math
 import struct
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1378,6 +1381,140 @@ class Main(unittest.TestCase):
             self.assertEqual(report["verdict"], "PASS")
             self.assertTrue(report["skipped_hdmi_audio"])
             self.assertIn("skipped_hdmi_audio", report["checks"]["tone"]["detail"])
+
+    def _start_wav_server(self, *, status: int = 200, source: str = "fpga_fifo",
+                          amplitude: float = 8000.0, freq_hz: float = 440.0,
+                          chunks: int = 40):
+        frames_per_chunk = 960  # 20 ms at 48 kHz
+        wav_header = struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF", 0xFFFFFFFF, b"WAVE",
+            b"fmt ", 16, 1, 2, 48000, 48000 * 4, 4, 16,
+            b"data", 0xFFFFFFFF,
+        )
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if status != 200:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/plain")
+                    self.end_headers()
+                    self.wfile.write(b"unavailable")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                if source:
+                    self.send_header("X-FES-Audio-Source", source)
+                self.end_headers()
+                try:
+                    self.wfile.write(wav_header)
+                    self.wfile.flush()
+                    phase = 0
+                    for _ in range(chunks):
+                        buf = bytearray()
+                        for _i in range(frames_per_chunk):
+                            v = int(amplitude * math.sin(2.0 * math.pi * freq_hz * phase / 48000.0)) if amplitude else 0
+                            buf.extend(struct.pack("<hh", v, v))
+                            phase += 1
+                        self.wfile.write(buf)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, t, f"http://127.0.0.1:{srv.server_port}/api/v1/session/audio/stream?format=wav"
+
+    def test_network_audio_fpga_fifo_tone_passes(self) -> None:
+        srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=8000.0, freq_hz=440.0, chunks=50)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200, "tone_hz": 440}}}]
+                # Give the daemon reader thread a moment to capture the streamed chunks.
+                real_sleep = __import__("time").sleep
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertEqual(report["audio_source"], "fpga_fifo")
+                self.assertNotIn("skipped_hdmi_audio", report)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_fpga_fifo_silence_fails(self) -> None:
+        srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=0.0, chunks=50)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                real_sleep = __import__("time").sleep
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out, audio_url=url)
+                self.assertEqual(report["verdict"], "FAIL")
+                self.assertEqual(report["audio_source"], "fpga_fifo")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_silence_fallback_skips_when_allowed(self) -> None:
+        srv, t, url = self._start_wav_server(source="silence", amplitude=0.0, chunks=10)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out,
+                                      skip_hdmi_audio=True, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertTrue(report["skipped_hdmi_audio"])
+                self.assertEqual(report["audio_source"], "silence")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_http_404_skips_when_allowed(self) -> None:
+        srv, t, url = self._start_wav_server(status=404)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out,
+                                      skip_hdmi_audio=True, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertTrue(report["skipped_hdmi_audio"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
 
 
 if __name__ == "__main__":

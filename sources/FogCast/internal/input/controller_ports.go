@@ -21,6 +21,8 @@ type ControllerBinding struct {
 	PackageID  string
 	Generation uint64
 	Keypad     bool
+	// Shoulders: the core's pads also have X, Y, L and R.
+	Shoulders bool
 }
 
 // CoreObservation is what mister-agent can learn from the runtime without a
@@ -46,10 +48,10 @@ type CoreObservation struct {
 	Binding     *ControllerBinding
 }
 
-type ControllerPoster func(context.Context, string, uint64, uint8, uint8, uint16) error
+type ControllerPoster func(context.Context, string, uint64, uint8, uint16, uint16) error
 
 type portLevel struct {
-	buttons uint8
+	buttons uint16
 	keypad  uint16
 	known   bool
 }
@@ -128,7 +130,7 @@ func (s *controllerPortsSink) bind(binding *ControllerBinding) error {
 }
 
 func sameBinding(left, right *ControllerBinding) bool {
-	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad
+	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad && left.Shoulders == right.Shoulders
 }
 
 func (s *controllerPortsSink) setObservation(obs CoreObservation) {

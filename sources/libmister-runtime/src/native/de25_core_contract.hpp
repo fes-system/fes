@@ -335,7 +335,7 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 }
 // A MiSTer core behind fes.mister-shell 1.x declares the shell's interfaces,
 // all required, and a mister.<name> identity. fes.gamepad is the core's
-// joystick 0, which the shell driver maps from the core's jn line. From 1.3
+// joysticks 0 and 1, which the shell driver maps from its jn line. From 1.3
 // upward the shell owns an HPS DDR capture window (`fes.fabric.de25-hps-window`,
 // `fes.memory.hps-ddr`, and optional `fes.capture.de25-native`). A core that
 // loads files also declares the media blob and its stream, both required.

@@ -18,7 +18,7 @@ func TestLocalPadCleanupWaitsForEarlierUnionPost(t *testing.T) {
 	defer release.Do(func() { close(oldRelease) })
 	var mu sync.Mutex
 	calls := 0
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, _ uint8, _ uint16) error {
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, _, _ uint16) error {
 		mu.Lock()
 		calls++
 		call := calls
@@ -75,8 +75,8 @@ func TestLocalPadCleanupCancellationDoesNotConfirmDrain(t *testing.T) {
 	defer release.Do(func() { close(oldRelease) })
 	var mu sync.Mutex
 	calls := 0
-	var physical [2]uint8
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, port uint8, buttons uint8, _ uint16) error {
+	var physical [2]uint16
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, port uint8, buttons, _ uint16) error {
 		mu.Lock()
 		calls++
 		call := calls
@@ -143,9 +143,9 @@ func TestLocalPadCleanupPreservesRemotePadAcrossDrain(t *testing.T) {
 	var release sync.Once
 	defer release.Do(func() { close(oldRelease) })
 	var mu sync.Mutex
-	var physical [2]uint8
+	var physical [2]uint16
 	blockOld := false
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, port uint8, buttons uint8, _ uint16) error {
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, port uint8, buttons, _ uint16) error {
 		mu.Lock()
 		block := blockOld && port == 0 && buttons == 16
 		if block {
@@ -174,7 +174,7 @@ func TestLocalPadCleanupPreservesRemotePadAcrossDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if physical != [2]uint8{16, 32} {
+	if physical != [2]uint16{16, 32} {
 		t.Fatalf("initial physical pads = %v", physical)
 	}
 	blockOld = true
@@ -213,7 +213,7 @@ func TestLocalPadCleanupPreservesRemotePadAcrossDrain(t *testing.T) {
 	mu.Lock()
 	got := physical
 	mu.Unlock()
-	if got != [2]uint8{32, 0} {
+	if got != [2]uint16{32, 0} {
 		t.Fatalf("remote pad was lost or local pad remained: %v", got)
 	}
 }

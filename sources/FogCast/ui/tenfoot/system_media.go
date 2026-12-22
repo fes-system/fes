@@ -378,10 +378,11 @@ func (a *App) importSystemMediaLocked(path string) {
 		if err != nil {
 			return err
 		}
-		if capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
+		if (role == "blob" && protocol.MediaExtension(name) != "") || capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
 			((role == protocol.DiskRole || role == protocol.CassetteRole) && protocol.AdmitLiveMediaName(name)) {
 			// The filename is display text, and a disk set's Next disk needs
-			// it to put this disk back. Older hosts may not expose the route,
+			// it to put this disk back. A MiSTer core takes the file's type
+			// from it. Older hosts may not expose the route,
 			// or take only cassette names, so keep the selection either way.
 			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
