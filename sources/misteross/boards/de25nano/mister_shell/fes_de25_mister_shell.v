@@ -79,7 +79,7 @@ module fes_de25_mister_shell #(
     output wire [27:0] video,
     output wire [23:0] video_rgb,
     output wire video_de, video_hs, video_vs,
-    output reg signed [15:0] audio_sample = 16'sd0,
+    output reg signed [15:0] audio_left = 16'sd0, audio_right = 16'sd0,
     output wire exec_reset,
     output wire ui_active, display_faulted, display_quiesced,
     output wire dram_clk, dram_cke,
@@ -174,6 +174,7 @@ module fes_de25_mister_shell #(
     wire [12:0] video_arx, video_ary;
     wire [15:0] audio_l, audio_r;
     wire audio_s;
+    wire [1:0] audio_mix;
     wire [15:0] io_din;
     wire io_strobe, io_uio, io_fpga;
     // A file transfer's data words (1.6), strobed on the core's I/O clock.
@@ -228,7 +229,7 @@ module fes_de25_mister_shell #(
         .HDMI_WIDTH(12'd1280), .HDMI_HEIGHT(12'd720), .HDMI_FREEZE(), .HDMI_BLACKOUT(), .HDMI_BOB_DEINT(),
         .LFB_FMT(6'd0), .LFB_BASE(32'd0), .LFB_WIDTH(12'd0), .LFB_HEIGHT(12'd0), .LFB_STRIDE(14'd0),
         .LED_USER(), .LED_POWER(), .LED_DISK(), .BUTTONS(),
-        .CLK_AUDIO(1'b0), .AUDIO_L(audio_l), .AUDIO_R(audio_r), .AUDIO_S(audio_s), .AUDIO_MIX(),
+        .CLK_AUDIO(1'b0), .AUDIO_L(audio_l), .AUDIO_R(audio_r), .AUDIO_S(audio_s), .AUDIO_MIX(audio_mix),
         .ADC_BUS(adc_unused),
         .SD_SCK(), .SD_MOSI(), .SD_MISO(1'b1), .SD_CS(), .SD_CD(1'b1),
         .DDRAM_CLK(ddram_clk), .DDRAM_BUSY(ddram_busy), .DDRAM_BURSTCNT(ddram_burstcnt), .DDRAM_ADDR(ddram_addr),
@@ -243,22 +244,24 @@ module fes_de25_mister_shell #(
     /* verilator lint_on PINCONNECTEMPTY */
 
     // ---------------------------------------------------------------- audio
-    // Move AUDIO_L/R/S whole across a closed-loop toggle handshake into
-    // machine_clk, then emit one signed mono sample for the board's PCM path.
-    // The core holds all 33 bits steady until machine_clk copies them and echoes
+    // Move AUDIO_L/R/S/MIX whole across a closed-loop toggle handshake into
+    // machine_clk, then emit signed left and right samples for the board's PCM
+    // path. The core holds all 35 bits steady until machine_clk copies them and echoes
     // audio_seen back, matching gp_crossing and capture descriptors.
     (* preserve, dont_merge *) reg [15:0] core_left = 16'd0, core_right = 16'd0;
     (* preserve, dont_merge *) reg core_signed = 1'b0;
+    (* preserve, dont_merge *) reg [1:0] core_mix = 2'd0;
     (* preserve, dont_merge *) reg audio_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_toggle_sync = 2'b00;
     (* preserve, dont_merge *) reg audio_seen = 1'b0;
     (* preserve, dont_merge *) reg [15:0] left_q = 16'd0, right_q = 16'd0;
     (* preserve, dont_merge *) reg signed_q = 1'b0;
+    (* preserve, dont_merge *) reg [1:0] mix_q = 2'd0;
     always @(posedge io_clk) begin
         audio_ack_sync <= {audio_ack_sync[0], audio_seen};
         if (audio_toggle == audio_ack_sync[1]) begin
-            {core_left, core_right, core_signed} <= {audio_l, audio_r, audio_s};
+            {core_left, core_right, core_signed, core_mix} <= {audio_l, audio_r, audio_s, audio_mix};
             audio_toggle <= ~audio_toggle;
         end
     end
@@ -267,14 +270,27 @@ module fes_de25_mister_shell #(
     wire [15:0] right_v = {right_q[15] ^ !signed_q, right_q[14:0]};
     wire signed [16:0] left_s = {left_v[15], left_v};
     wire signed [16:0] right_s = {right_v[15], right_v};
-    wire signed [17:0] mix = left_s + right_s;
+    // AUDIO_MIX blends the channels as upstream's audio_out.v does: 0 keeps
+    // them apart, 1 and 2 move an eighth or a quarter across, 3 is mono. Each
+    // result lies between the two inputs, so none can overflow.
+    function signed [16:0] blend(input signed [16:0] own, input signed [16:0] other, input [1:0] mix);
+        case (mix)
+            2'd0: blend = own;
+            2'd1: blend = own - (own >>> 3) + (other >>> 3);
+            2'd2: blend = own - (own >>> 2) + (other >>> 2);
+            2'd3: blend = (own >>> 1) + (other >>> 1);
+        endcase
+    endfunction
+    wire signed [16:0] left_mixed = blend(left_s, right_s, mix_q);
+    wire signed [16:0] right_mixed = blend(right_s, left_s, mix_q);
     always @(posedge machine_clk) begin
         audio_toggle_sync <= {audio_toggle_sync[0], audio_toggle};
         if (audio_toggle_sync[1] != audio_seen) begin
-            {left_q, right_q, signed_q} <= {core_left, core_right, core_signed};
+            {left_q, right_q, signed_q, mix_q} <= {core_left, core_right, core_signed, core_mix};
             audio_seen <= audio_toggle_sync[1];
         end
-        audio_sample <= exec_reset_source ? 16'sd0 : mix[16:1];
+        audio_left <= exec_reset_source ? 16'sd0 : left_mixed[15:0];
+        audio_right <= exec_reset_source ? 16'sd0 : right_mixed[15:0];
     end
 
     // ---------------------------------------------------------------- video / capture
