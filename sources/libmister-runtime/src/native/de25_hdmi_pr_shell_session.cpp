@@ -463,6 +463,8 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 				FesComputerInterfacePcxtMachineMajor, FesComputerInterfacePcxtMachineMinor},
 			{FesComputerCapabilityKeyboardEvents, FesComputerInterfaceKeyboardEventsID,
 				FesComputerInterfaceKeyboardEventsMajor, FesComputerInterfaceKeyboardEventsMinor},
+			{FesComputerCapabilityMediaAtapiCd, FesComputerInterfaceMediaAtapiCdID,
+				FesComputerInterfaceMediaAtapiCdMajor, FesComputerInterfaceMediaAtapiCdMinor},
 		};
 		AppendInterfacesFromCaps(caps, kComputerTable,
 			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
