@@ -1526,9 +1526,11 @@ Factory Coleco format-4 packages link the 8 KiB BIOS and 16 KiB cartridge into
 the RBF at launch and do not expose a live media unit. Home and F12 during
 Coleco play open the `example.coleco-arcade` title selector over the running
 session. On a kit display plane, the room is drawn and accepts pointer input
-while it has focus. A selected title says that the running cartridge is fixed
-and that Stop is required before choosing another; Confirm cannot launch over the active
-session. This catalog route remains the Home/F12 action and Coleco does not fall
+while it has focus. It draws in the retro look with its own legend
+(`destination_panel = "none"`); the launcher's status goes on the right of
+the room's retro footer bar (`drawRetroFooterStatus`, as for every no-panel
+room) and says that the running cartridge is fixed and that Stop is required
+before choosing another; Confirm cannot launch over the active session. This catalog route remains the Home/F12 action and Coleco does not fall
 through to the ZX81-only `example.hardware` workbench. With the Coleco room
 closed, Guide opens **Change media** directly on the kit display plane as a
 cartridge picker. Back at the picker roots returns to play in one step without
@@ -1958,8 +1960,11 @@ Stop. A rejected changed-session action triggers a refresh; a subsequent
 explicit Stop uses the refreshed identity. Returning to a reused room calls
 its resume hook immediately, retaining navigation focus while refreshing the
 host snapshot. Failed saves and lost Stop responses retain their existing
-retry behavior. Before its first full picture, the workbench prewarms its
-standard description wrapping at the same text size used for display.
+retry behavior. It draws in the retro look on stdlib retro's integer grid
+(`destination_panel = "none"`, its own FES header and A Choose / B Back
+legend). Before its first full picture, the workbench prewarms its standard
+description wrapping and dry-runs its upper half once, so the first presented
+upper half measures no text.
 See [hardware rooms](../../../docs/hardware-rooms.md) for the complete scope.
 
 When an entry has no selected expansion and its package lacks session display,
@@ -2070,8 +2075,13 @@ The hardware room drops an in-flight snapshot when a newer read is queued, so
 the older result cannot replace the requested machine before the follow-up read.
 Closing the room saves the current navigation selection. Unsupported core IDs
 are shown as unsupported instead of being treated as ZX81.
-All three workbench room IDs reserve the native 52 px status/hint footer
-below their Lua content, keeping that chrome clear of the action rows.
+The workbench draws in the retro look (`destination_panel = "none"`): a
+three-column action grid with Start first and its own legend (A Choose,
+B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
+Disabled actions are sunk rather than faded. The rooms get the whole content
+box; `roomFooterStatus` gives the system and hardware rooms
+`hardwareRoomStatus` (session, health, lease and media feedback such as Tape
+armed), drawn on the right of the retro footer bar.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
@@ -6259,6 +6269,14 @@ machine plays from files (the Games step's rows) and any other system with a
 folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
+
+`example.catalog` (**Get More**) draws in the retro look with
+`destination_panel = "none"` and publishes no destination (`destination.clear`),
+so Confirm (install, apply or cancel) and Y (remove an installed core, or
+cancel its job) reach the room instead of the launcher's destination and
+details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+refreshes the snapshot, and tabs, core filters and list rows are pointer hit
+regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

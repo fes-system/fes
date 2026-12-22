@@ -4,4 +4,4 @@ author = "FogCast"
 description = "Browse and install cores, rooms, and themes."
 version = 1
 main = "main.lua"
-destination_panel = "strip"
+destination_panel = "none"
