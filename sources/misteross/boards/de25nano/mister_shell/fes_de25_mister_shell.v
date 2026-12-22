@@ -223,8 +223,8 @@ module fes_de25_mister_shell #(
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
         .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
-        .CLK_VIDEO(clk_video), .CE_PIXEL(ce_pixel), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
-        .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
+        .CLK_VIDEO(clk_video), .CE_PIXEL(), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
+        .VGA_R(), .VGA_G(), .VGA_B(), .VGA_HS(), .VGA_VS(), .VGA_DE(),
         .VGA_F1(vga_f1), .VGA_SL(), .VGA_SCALER(), .VGA_DISABLE(),
         .HDMI_WIDTH(12'd1280), .HDMI_HEIGHT(12'd720), .HDMI_FREEZE(), .HDMI_BLACKOUT(), .HDMI_BOB_DEINT(),
         .LFB_FMT(6'd0), .LFB_BASE(32'd0), .LFB_WIDTH(12'd0), .LFB_HEIGHT(12'd0), .LFB_STRIDE(14'd0),
@@ -232,9 +232,9 @@ module fes_de25_mister_shell #(
         .CLK_AUDIO(1'b0), .AUDIO_L(audio_l), .AUDIO_R(audio_r), .AUDIO_S(audio_s), .AUDIO_MIX(audio_mix),
         .ADC_BUS(adc_unused),
         .SD_SCK(), .SD_MOSI(), .SD_MISO(1'b1), .SD_CS(), .SD_CD(1'b1),
-        .DDRAM_CLK(ddram_clk), .DDRAM_BUSY(ddram_busy), .DDRAM_BURSTCNT(ddram_burstcnt), .DDRAM_ADDR(ddram_addr),
-        .DDRAM_DOUT(ddram_dout), .DDRAM_DOUT_READY(ddram_dout_ready), .DDRAM_RD(ddram_rd),
-        .DDRAM_DIN(ddram_din), .DDRAM_BE(ddram_be), .DDRAM_WE(ddram_we),
+        .DDRAM_CLK(), .DDRAM_BUSY(1'b1), .DDRAM_BURSTCNT(), .DDRAM_ADDR(),
+        .DDRAM_DOUT(64'd0), .DDRAM_DOUT_READY(1'b0), .DDRAM_RD(),
+        .DDRAM_DIN(), .DDRAM_BE(), .DDRAM_WE(),
         .SDRAM_CLK(dram_clk), .SDRAM_CKE(dram_cke), .SDRAM_A(dram_addr), .SDRAM_BA(dram_ba),
         .SDRAM_DQ(dram_dq), .SDRAM_DQML(dram_dqm[0]), .SDRAM_DQMH(dram_dqm[1]), .SDRAM_nCS(sdram_ncs),
         .SDRAM_nCAS(dram_cas_n), .SDRAM_nRAS(dram_ras_n), .SDRAM_nWE(dram_we_n),
@@ -242,6 +242,16 @@ module fes_de25_mister_shell #(
         .USER_IN(7'h7f), .USER_OUT(), .OSD_STATUS(1'b0)
     );
     /* verilator lint_on PINCONNECTEMPTY */
+
+    // TRIAL: the latency probe in the core's place, on the core's video clock.
+    assign ddram_clk = clk_video;
+    fes_ddr_probe ddr_probe (
+        .clk(clk_video), .reset(exec_reset_source),
+        .DDRAM_BUSY(ddram_busy), .DDRAM_DOUT_READY(ddram_dout_ready), .DDRAM_RD(ddram_rd), .DDRAM_WE(ddram_we),
+        .DDRAM_BURSTCNT(ddram_burstcnt), .DDRAM_BE(ddram_be), .DDRAM_ADDR(ddram_addr), .DDRAM_DIN(ddram_din),
+        .CE_PIXEL(ce_pixel), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
+        .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b)
+    );
 
     // ---------------------------------------------------------------- audio
     // Move AUDIO_L/R/S/MIX whole across a closed-loop toggle handshake into
