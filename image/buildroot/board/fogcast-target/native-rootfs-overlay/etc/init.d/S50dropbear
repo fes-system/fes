@@ -11,8 +11,11 @@ choice=${FES_DEV_MODE_FILE:-/media/fat/fogcast/dev-mode.json}
 pid=${FES_DROPBEAR_PID:-/run/dropbear.pid}
 dropbear=${FES_DROPBEAR:-/usr/sbin/dropbear}
 
+# The whole file must be the choice as the kit host writes it. Anything else,
+# such as a truncated file, is off.
 developer_mode() {
-  [ -f "$choice" ] && tr -d ' \t\r\n' <"$choice" | grep -q '"enabled":true[,}]'
+  [ -f "$choice" ] && tr -d ' \t\r\n' <"$choice" |
+    grep -Eqx '\{("hold":(true|false),)?"enabled":true(,"hold":(true|false))?\}'
 }
 
 running() {

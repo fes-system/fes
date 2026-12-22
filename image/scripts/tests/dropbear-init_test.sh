@@ -30,7 +30,8 @@ run() {
 
 run start
 [ ! -e "$fixture/pid" ] || fail 'SSH started without a developer mode file'
-for off in '{"enabled":false,"hold":false}' '{"enabled":' 'enabled:true' ''; do
+for off in '{"enabled":false,"hold":false}' '{"enabled":' 'enabled:true' '' \
+  '{"enabled":true,' '{"enabled":true,"hold":' '{"enabled":true,"enabled":false}'; do
   printf '%s' "$off" >"$fixture/dev-mode.json"
   run start
   [ ! -e "$fixture/pid" ] || fail "SSH started with: $off"
