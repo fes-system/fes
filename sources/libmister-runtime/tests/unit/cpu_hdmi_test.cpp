@@ -2043,6 +2043,95 @@ void TestQueueFrameCaptureFormatsAndCoalescing()
 	}
 }
 
+void TestOverlayLazyAllocationAndRestartIsolation()
+{
+#if defined(__linux__)
+	FakeCaptureRig rig;
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::frame;
+	req.scale = CpuHdmiScaleMode::nearest;
+	req.crt = CpuHdmiCrtMode::none;
+	req.realtime = false;
+	req.poll_us = 25;
+
+	// Session 1: start and stop without ever publishing an overlay.
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+	assert(worker.OverlayFramesComposited() == 0);
+	assert(worker.Stop().state == "stopped");
+
+	// Session 2: publish an overlay to verify lazy allocation and compositing.
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status, true).ok());
+	{
+		int ov_fd = -1;
+		assert(worker.DupOverlayFd(&ov_fd).ok());
+		void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+			MAP_SHARED, ov_fd, 0);
+		close(ov_fd);
+		assert(ov_map != MAP_FAILED);
+		std::uint8_t ov_slot = 0;
+		assert(worker.OverlayBackSlot(&ov_slot).ok());
+		auto* ov_px = reinterpret_cast<std::uint32_t*>(
+			static_cast<std::uint8_t*>(ov_map) +
+			static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+		std::memset(ov_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+		ov_px[10] = 0xFF112233u;
+		MenuDisplayInfo ov_info;
+		assert(worker.PublishOverlaySlot(ov_slot, &ov_info).ok());
+		for (int i = 0; i < 400 && worker.OverlayFramesComposited() < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.OverlayFramesComposited() >= 1);
+		const std::uint8_t front = rig.back_slot.load() ^ 1u;
+		assert(rig.scanout_mem[front * kScanoutSlotWords + 10] == 0xFF112233u);
+		(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+	}
+	assert(worker.Stop().state == "stopped");
+
+	// Session 3: restart with initial_overlay_visible=true and confirm stale Session 2
+	// pixels are NOT exposed or composited before a fresh publish.
+	std::fill(rig.scanout_mem.begin(), rig.scanout_mem.end(), 0u);
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status, true).ok());
+	assert(worker.OverlayFramesComposited() == 0);
+	const unsigned presents_before_f1 = rig.present_calls.load();
+	rig.WriteCaptureRows(0, 0, 8u, 16u, 0x00405060u);
+	rig.CommitCapture(0, 1, 16u, 8u);
+	for (int i = 0; i < 400 && rig.present_calls.load() <= presents_before_f1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(rig.present_calls.load() > presents_before_f1);
+	assert(worker.OverlayFramesComposited() == 0);
+	const std::uint8_t front_f1 = rig.back_slot.load() ^ 1u;
+	assert(rig.scanout_mem[front_f1 * kScanoutSlotWords + 10] == CpuHdmiScaler::kOpaqueAlphaMask);
+
+	// Publish a fresh overlay in Session 3 and confirm buffer reuse works cleanly.
+	{
+		int ov_fd = -1;
+		assert(worker.DupOverlayFd(&ov_fd).ok());
+		void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+			MAP_SHARED, ov_fd, 0);
+		close(ov_fd);
+		assert(ov_map != MAP_FAILED);
+		std::uint8_t ov_slot = 0;
+		assert(worker.OverlayBackSlot(&ov_slot).ok());
+		auto* ov_px = reinterpret_cast<std::uint32_t*>(
+			static_cast<std::uint8_t*>(ov_map) +
+			static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+		std::memset(ov_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+		ov_px[10] = 0xFF445566u;
+		MenuDisplayInfo ov_info;
+		assert(worker.PublishOverlaySlot(ov_slot, &ov_info).ok());
+		for (int i = 0; i < 400 && worker.OverlayFramesComposited() < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.OverlayFramesComposited() >= 1);
+		const std::uint8_t front_ov = rig.back_slot.load() ^ 1u;
+		assert(rig.scanout_mem[front_ov * kScanoutSlotWords + 10] == 0xFF445566u);
+		(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+	}
+	assert(worker.Stop().state == "stopped");
+#endif
+}
+
 } // namespace
 
 int main()
@@ -2061,6 +2150,7 @@ int main()
 	TestLinuxBackendTogglesPresenterSuppression();
 	TestOverlayAlphaCompositeBitExactAndDualBand();
 	TestOverlayMemfdLifecycleAndDecoupledRefresh();
+	TestOverlayLazyAllocationAndRestartIsolation();
 	TestCompactCaptureFormatsIndex8AndRgb565BitExact();
 	TestWorkerCompactIndex8FrameStripeAndBeam();
 	TestPackedBgr888Capture();
