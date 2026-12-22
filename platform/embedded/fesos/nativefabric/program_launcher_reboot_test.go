@@ -31,8 +31,9 @@ type launcherKeyboardApp struct {
 	source        *pausableKeyboard
 	presented     tenfoot.Snapshot
 	stage, cycles int
-	changeLayout  bool
-	initialLayout string
+	changeSafe    bool
+	initialSafe   float64
+	first         string
 	frames        int
 }
 
@@ -48,25 +49,26 @@ func (p *launcherKeyboardApp) Next(ctx context.Context) (tenfoot.PlatformInput, 
 	}
 	in := tenfoot.PlatformInput{At: time.Now()}
 	s := p.presented
-	ready := p.frames > 0 && !s.Loading && s.Session.State == "idle" && p.fixture.s.Status().State == ProgramReady
+	ready := p.frames > 0 && launcherReady(s) && s.Session.State == "idle" && p.fixture.s.Status().State == ProgramReady
 	switch p.stage {
 	case 0:
-		if ready && len(s.Games) == 2 {
-			p.initialLayout = s.Grid.Mode.String()
-			if p.changeLayout {
-				p.key(0, 0x0f) // L: change layout, queued until owned SD checkpoint.
+		if ready && s.Room.CachedGames == 2 {
+			p.first = s.Room.Destination.GameID
+			p.initialSafe = s.SafeAreaPct
+			if p.changeSafe {
+				p.key(0, 0x2e) // =: widen the safe area, queued until owned SD checkpoint.
 				p.stage = 1
 			} else {
 				p.stage = 2
 			}
 		}
 	case 1:
-		if s.Grid.Mode.String() != p.initialLayout {
+		if s.SafeAreaPct != p.initialSafe {
 			p.stage = 2
 		}
 	case 2:
-		if ready && len(s.Games) == 2 {
-			if s.Grid.Focus != p.cycles {
+		if ready && s.Room.CachedGames == 2 {
+			if (s.Room.Destination.GameID == p.first) != (p.cycles == 0) {
 				p.key(0, 0x4f) // Right: choose the other installed title.
 			} else {
 				p.key(0, 0x28) // Enter: normal App launch.
@@ -89,9 +91,9 @@ func (p *launcherKeyboardApp) Next(ctx context.Context) (tenfoot.PlatformInput, 
 			p.cycles++
 			if p.cycles < 2 {
 				p.stage = 2
-			} else if p.changeLayout {
-				p.initialLayout = s.Grid.Mode.String()
-				p.key(0, 0x0f) // Exercise the final shutdown checkpoint too.
+			} else if p.changeSafe {
+				p.initialSafe = s.SafeAreaPct
+				p.key(0, 0x2e) // Exercise the final shutdown checkpoint too.
 				p.stage = 6
 			} else {
 				p.key(0, 0x14) // Q: orderly App exit.
@@ -99,7 +101,7 @@ func (p *launcherKeyboardApp) Next(ctx context.Context) (tenfoot.PlatformInput, 
 			}
 		}
 	case 6:
-		if ready && s.Grid.Mode.String() != p.initialLayout {
+		if ready && s.SafeAreaPct != p.initialSafe {
 			p.key(0, 0x14)
 			p.stage = 7
 		}
@@ -158,7 +160,7 @@ func TestProgramLauncherKeyboardFATShutdownAndFreshBootPersistence(t *testing.T)
 		t.Fatal(string(raw), err)
 	}
 	var saved []byte
-	var savedLayout string
+	var savedSafe float64
 	var oldBackend *ProgramBackend
 	for boot := range 2 {
 		disk, err := block.OpenFile(image, true)
@@ -249,15 +251,16 @@ func TestProgramLauncherKeyboardFATShutdownAndFreshBootPersistence(t *testing.T)
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { device.Close() })
-		app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 100 * time.Second}), 1280, 720, 400)
+		app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 100 * time.Second}), 1280, 720)
 		if err = app.SetPreferenceStore(startup.Preferences); err != nil {
 			t.Fatal(err)
 		}
-		if boot == 1 && app.Snapshot().Grid.Mode.String() != savedLayout {
-			t.Fatal("fresh App did not apply the saved layout")
+		useLauncherRoom(t, app, nil, backend)
+		if boot == 1 && app.Snapshot().SafeAreaPct != savedSafe {
+			t.Fatal("fresh App did not apply the saved safe area")
 		}
 		source := &pausableKeyboard{}
-		base := &launcherKeyboardApp{fixture: f, source: source, changeLayout: boot == 0}
+		base := &launcherKeyboardApp{fixture: f, source: source, changeSafe: boot == 0}
 		input, err := NewProgramInputPlatform(base, backend, source)
 		if err != nil {
 			t.Fatal(err)
@@ -280,7 +283,7 @@ func TestProgramLauncherKeyboardFATShutdownAndFreshBootPersistence(t *testing.T)
 			t.Fatal("shutdown failed to checkpoint and retain contained owners")
 		}
 		saved, _ = startup.Preferences.ReadPreferences()
-		savedLayout = app.Snapshot().Grid.Mode.String()
+		savedSafe = app.Snapshot().SafeAreaPct
 		oldBackend = backend
 		if err = disk.Close(); err != nil {
 			t.Fatal(err)

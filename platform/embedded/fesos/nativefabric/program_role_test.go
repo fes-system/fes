@@ -142,14 +142,14 @@ func TestProgramRoleRejectsUnstagedOrCrossedResources(t *testing.T) {
 			}
 		})
 	}
-	for _, role := range []programRole{0, 6, ^programRole(0)} {
+	for _, role := range []programRole{0, programRoleDreamcast + 1, ^programRole(0)} {
 		source, m := bindingFixture(t)
 		if raw, _, err := encodeRoleProgramBinding(source, m, role, nil); err == nil || raw != nil {
 			t.Fatal("unknown role encoded", role)
 		}
 	}
 	source, m := bindingFixture(t)
-	for _, role := range []programRole{programRoleMenu, programRoleComputer} {
+	for _, role := range []programRole{programRoleMenu, programRoleComputer, programRoleDreamcast} {
 		image := make([]byte, 4096)
 		if role == programRoleComputer {
 			image = nil
@@ -259,5 +259,31 @@ func TestPRShellRolePublication(t *testing.T) {
 	}
 	if abi := binary.LittleEndian.Uint32(header[programRoleOffset+4:]); abi != 0x10203046 {
 		t.Fatalf("unexpected PR shell ABI=0x%x", abi)
+	}
+}
+
+func TestDreamcastPublicationRequiresPRAndSharedShell(t *testing.T) {
+	source, m := bindingFixture(t)
+	raw, _, err := encodeRoleProgramBinding(source, m, programRoleDreamcast, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "publication.bin")
+	if err = os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pr := range []bool{false, true} {
+		decoder := buildProgramDecoderWithPR(t, pr)
+		for _, mode := range []string{"owned-role", "owned-shared-shell"} {
+			out, err := exec.Command(decoder, path, mode, fmt.Sprint(source.Bridges.Generation),
+				hex.EncodeToString(source.Digest[:]), fmt.Sprint(m.ChunkBytes)).CombinedOutput()
+			if pr && mode == "owned-shared-shell" {
+				if err != nil || !strings.HasSuffix(string(out), " role=4 abi=10203045\n") {
+					t.Fatalf("Dreamcast did not select standard scanout resources: %v %s", err, out)
+				}
+			} else if err == nil || string(out) != "owned ROM descriptor rejected\n" {
+				t.Fatalf("PR %t mode %s expected descriptor rejection, got %v %s", pr, mode, err, out)
+			}
+		}
 	}
 }

@@ -3,7 +3,6 @@ package tenfoot
 import (
 	"context"
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -64,13 +63,6 @@ func (a *App) skipDuplicateUIEventLocked(kind string, detail map[string]string) 
 	if key == "" {
 		return false
 	}
-	if kind == "ui.focus" {
-		if a.lastFocusKey == key {
-			return true
-		}
-		a.lastFocusKey = key
-		return false
-	}
 	if kind == "ui.nav" {
 		if a.lastNavKey == key {
 			return true
@@ -82,49 +74,10 @@ func (a *App) skipDuplicateUIEventLocked(kind string, detail map[string]string) 
 }
 
 func uiEventKey(kind string, detail map[string]string) string {
-	if kind == "ui.focus" {
-		return strings.TrimSpace(detail["game_id"])
-	}
 	if kind == "ui.nav" {
-		return strings.Join([]string{
-			strings.TrimSpace(detail["view"]),
-			strings.TrimSpace(detail["layout"]),
-			strings.TrimSpace(detail["platform"]),
-			strings.TrimSpace(detail["collection"]),
-		}, "|")
+		return strings.TrimSpace(detail["view"])
 	}
 	return ""
-}
-
-func (a *App) focusedGameLocked() (hostclient.Game, bool) {
-	if a.grid.Focus < 0 || a.grid.Focus >= len(a.games) {
-		return hostclient.Game{}, false
-	}
-	return a.games[a.grid.Focus], true
-}
-
-func (a *App) stampFocusLocked() {
-	detail := map[string]string{
-		"index": strconv.Itoa(a.grid.Focus),
-	}
-	if game, ok := a.focusedGameLocked(); ok {
-		detail["game_id"] = game.ID
-		detail["title"] = game.Title
-	}
-	a.postUIEventLocked("ui.focus", detail)
-}
-
-func (a *App) stampNavLocked(reason string) {
-	detail := map[string]string{
-		"reason":     strings.TrimSpace(reason),
-		"layout":     a.grid.Mode.String(),
-		"platform":   a.platformID,
-		"collection": a.collectionID,
-	}
-	if game, ok := a.focusedGameLocked(); ok {
-		detail["game_id"] = game.ID
-	}
-	a.postUIEventLocked("ui.nav", detail)
 }
 
 func (a *App) debugHUDSnapshotLocked() DebugHUDSnapshot {

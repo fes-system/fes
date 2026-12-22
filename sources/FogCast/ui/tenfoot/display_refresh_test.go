@@ -54,7 +54,7 @@ func (o *refreshOutput) want(t *testing.T, app *App, want ...int) {
 func refreshTestApp(t *testing.T) (*App, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := newTestApp(nil, 1280, 720, 4)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(path)
 	app.SetKitDisplay("kit")
 	return app, path

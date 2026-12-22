@@ -308,12 +308,9 @@ func (a *App) activeSessionEffectiveSettingsLocked() EffectiveDisplaySettings {
 	}
 	gameID := strings.TrimSpace(a.session.GameID)
 	if sysID == "" && gameID != "" {
-		for _, g := range a.games {
-			if strings.TrimSpace(g.ID) == gameID {
-				if sysID = canonicalOverrideSystemKey(g.CoreID); sysID == "" {
-					sysID = canonicalOverrideSystemKey(g.System)
-				}
-				break
+		if g, ok := a.knownGameLocked(gameID); ok {
+			if sysID = canonicalOverrideSystemKey(g.CoreID); sysID == "" {
+				sysID = canonicalOverrideSystemKey(g.System)
 			}
 		}
 		if sysID == "" && strings.HasPrefix(strings.ToLower(gameID), "fpga-") {
@@ -432,12 +429,6 @@ func (a *App) settingsOverrideSystemChoicesLocked() []string {
 	for _, sys := range a.hostSettings.Systems {
 		add(sys.ID)
 	}
-	for _, g := range a.games {
-		if g.CoreID != "" {
-			add(g.CoreID)
-		}
-		add(g.System)
-	}
 	for k := range a.settingsOverrides.Systems {
 		add(k)
 	}
@@ -448,29 +439,20 @@ func (a *App) settingsOverrideSystemChoicesLocked() []string {
 }
 
 func (a *App) settingsDefaultGameScopeLocked() (string, string, bool) {
-	pickGame := func(idx int) (string, string, bool) {
-		if idx < 0 || idx >= len(a.games) {
-			return "", "", false
+	// The default per-game scope is the title the open room has selected.
+	if a.room != nil {
+		if g, ok := a.knownGameLocked(a.roomDestinationLocked().GameID); ok {
+			if id := strings.TrimSpace(g.ID); id != "" {
+				sys := canonicalOverrideSystemKey(g.CoreID)
+				if sys == "" {
+					sys = canonicalOverrideSystemKey(g.System)
+				}
+				if sys == "" && strings.HasPrefix(strings.ToLower(id), "fpga-") {
+					sys = canonicalOverrideSystemKey(id)
+				}
+				return sys, id, true
+			}
 		}
-		g := a.games[idx]
-		id := strings.TrimSpace(g.ID)
-		if id == "" {
-			return "", "", false
-		}
-		sys := canonicalOverrideSystemKey(g.CoreID)
-		if sys == "" {
-			sys = canonicalOverrideSystemKey(g.System)
-		}
-		if sys == "" && strings.HasPrefix(strings.ToLower(id), "fpga-") {
-			sys = canonicalOverrideSystemKey(id)
-		}
-		return sys, id, true
-	}
-	if sys, id, ok := pickGame(a.grid.Focus); ok {
-		return sys, id, true
-	}
-	if sys, id, ok := pickGame(0); ok {
-		return sys, id, true
 	}
 	for k := range a.settingsOverrides.Games {
 		sys, game := parseGameOverrideKey(k)
@@ -528,10 +510,8 @@ func (a *App) settingsSystemDisplayNameLocked(id string) string {
 
 func (a *App) settingsGameDisplayNameLocked(gameID string) string {
 	gameID = strings.TrimSpace(gameID)
-	for _, g := range a.games {
-		if strings.TrimSpace(g.ID) == gameID && strings.TrimSpace(g.Title) != "" {
-			return strings.TrimSpace(g.Title)
-		}
+	if g, ok := a.knownGameLocked(gameID); ok && strings.TrimSpace(g.Title) != "" {
+		return strings.TrimSpace(g.Title)
 	}
 	if gameID == "" {
 		return "Game"

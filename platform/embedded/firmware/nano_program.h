@@ -40,6 +40,7 @@
 #define FES_NANO_PROGRAM_ROLE_SPECTRUM48 3U
 #define FES_NANO_PROGRAM_ROLE_STANDARD 4U
 #define FES_NANO_PROGRAM_ROLE_PR_SHELL 5U
+#define FES_NANO_PROGRAM_ROLE_DREAMCAST 6U
 #define FES_NANO_PROGRAM_MENU_ABI 0x10203043U
 #define FES_NANO_PROGRAM_COMPUTER_ABI 0x10203041U
 #define FES_NANO_PROGRAM_SPECTRUM48_ABI 0x10203044U
@@ -82,7 +83,7 @@ struct fes_nano_program {
     int (*read_rom)(void *, uint8_t result[FES_NANO_PROGRAM_ROM_HEADER_BYTES]);
     uint8_t rom_header[FES_NANO_PROGRAM_ROM_HEADER_BYTES];
     uint32_t rom_offset, rom_bytes, rom_crc;
-    unsigned mixed_roles, shared_core_shell;
+    unsigned mixed_roles, shared_core_shell, dreamcast;
     const struct fes_nano_spectrum48_program *spectrum48;
     uint32_t role, control_abi;
 };

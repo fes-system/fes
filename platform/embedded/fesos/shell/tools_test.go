@@ -129,6 +129,9 @@ func TestSystemToolsFSCheckScreenshotNetHWCoreSSHAndPackages(t *testing.T) {
 		selPkg    string
 		rmPkg     string
 	)
+	var schedStatus FSCheckScheduleStatus
+	var schedReboots int
+	var schedCleared bool
 	s := NewSession(Config{
 		FS:       fs,
 		Hostname: "de25",
@@ -147,6 +150,23 @@ func TestSystemToolsFSCheckScreenshotNetHWCoreSSHAndPackages(t *testing.T) {
 					return Ext4CheckReport{Label: "FESDATA3", BlockSize: 4096, CleanState: true, SuperblockCsumOK: true, RootInodeOK: true, Clean: true}, nil
 				},
 				Sync: func(_ context.Context) error { synced = true; return nil },
+				ScheduleStatus: func(_ context.Context) (FSCheckScheduleStatus, error) {
+					return schedStatus, nil
+				},
+				Schedule: func(_ context.Context, target, returnOS string, rebootNow bool) (FSCheckScheduleStatus, error) {
+					schedStatus.Pending = true
+					schedStatus.PendingTarget = target
+					schedStatus.PendingReturn = returnOS
+					if rebootNow {
+						schedReboots++
+					}
+					return schedStatus, nil
+				},
+				CancelSchedule: func(_ context.Context) (bool, error) {
+					schedCleared = schedStatus.Pending
+					schedStatus.Pending = false
+					return schedCleared, nil
+				},
 			},
 			CaptureScreen: func(_ context.Context) (*image.RGBA, string, error) {
 				return img, "tenfoot", nil
@@ -219,6 +239,32 @@ func TestSystemToolsFSCheckScreenshotNetHWCoreSSHAndPackages(t *testing.T) {
 
 	if rc, o, e := run("fsck"); rc != 0 || !strings.Contains(o, "FAT32 (/): CLEAN") || !strings.Contains(o, "ext4 (/fesdata3): CLEAN") {
 		t.Fatalf("fsck rc=%d out=%q err=%q", rc, o, e)
+	}
+	if rc, o, e := run("fsck status"); rc != 0 || !strings.Contains(o, "pending: none") || !strings.Contains(o, "last_log: none") {
+		t.Fatalf("fsck status rc=%d out=%q err=%q", rc, o, e)
+	}
+	if rc, o, e := run("fsck log"); rc != 0 || !strings.Contains(o, "no offline repair log") {
+		t.Fatalf("fsck log empty rc=%d out=%q err=%q", rc, o, e)
+	}
+	if rc, _, _ := run("fsck schedule --return bad"); rc == 0 {
+		t.Fatalf("expected invalid --return to fail")
+	}
+	if rc, o, e := run("fsck schedule all --return linux --reboot"); rc != 0 || schedReboots != 1 || !strings.Contains(o, "target=all return=linux") {
+		t.Fatalf("fsck schedule rc=%d reboots=%d out=%q err=%q", rc, schedReboots, o, e)
+	}
+	schedStatus.HasLastLog = true
+	schedStatus.LastLog = "result=CLEAN\nrepaired: reclaimed 5 orphan cluster(s)\n"
+	if rc, o, e := run("fsck status"); rc != 0 || !strings.Contains(o, "pending: yes (target=all return=linux)") || !strings.Contains(o, "result=CLEAN") {
+		t.Fatalf("fsck status pending rc=%d out=%q err=%q", rc, o, e)
+	}
+	if rc, o, e := run("fsck log"); rc != 0 || !strings.Contains(o, "reclaimed 5 orphan cluster(s)") {
+		t.Fatalf("fsck log rc=%d out=%q err=%q", rc, o, e)
+	}
+	if rc, o, e := run("fsck cancel"); rc != 0 || !schedCleared || !strings.Contains(o, "cancelled") {
+		t.Fatalf("fsck cancel rc=%d cleared=%t out=%q err=%q", rc, schedCleared, o, e)
+	}
+	if rc, o, e := run("fsck cancel"); rc != 0 || !strings.Contains(o, "no pending") {
+		t.Fatalf("fsck cancel empty rc=%d out=%q err=%q", rc, o, e)
 	}
 	if rc, _, e := run("sync"); rc != 0 || !synced {
 		t.Fatalf("sync rc=%d synced=%t err=%q", rc, synced, e)

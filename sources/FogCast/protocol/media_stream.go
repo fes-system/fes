@@ -58,7 +58,7 @@ func MisterShellActive(p *CorePackageStatus) bool {
 // an installed core package, the host building the media with firmware or, for
 // an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == ArcadePlatform
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == ArcadePlatform || system == DreamcastPlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

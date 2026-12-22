@@ -29,10 +29,12 @@ const (
 	CaptureStrideWordsBGRX   = 800
 	CaptureStrideWordsRGB565 = 400
 	CaptureStrideWordsIndex8 = 200
+	CaptureStrideWordsBGR888 = 600
 
 	CaptureMagicBGRX   uint32 = 0x31435646 // "FVC1"
 	CaptureMagicRGB565 uint32 = 0x36355646 // "FV56"
 	CaptureMagicIndex8 uint32 = 0x31495646 // "FVI1"
+	CaptureMagicBGR888 uint32 = 0x34325646 // "FV24"
 	RasterBeaconMagic  uint32 = 0x52415354 // "RAST"
 
 	trailerSeqWord    = 0
@@ -169,10 +171,13 @@ const (
 	FormatBGRX8888 CaptureFormat = iota
 	FormatRGB565
 	FormatIndex8
+	FormatBGR888
 )
 
 func CaptureStrideWords(format CaptureFormat) uint64 {
 	switch format {
+	case FormatBGR888:
+		return CaptureStrideWordsBGR888
 	case FormatIndex8:
 		return CaptureStrideWordsIndex8
 	case FormatRGB565:
@@ -184,6 +189,8 @@ func CaptureStrideWords(format CaptureFormat) uint64 {
 
 func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 	switch magic {
+	case CaptureMagicBGR888:
+		return FormatBGR888, true
 	case CaptureMagicBGRX:
 		return FormatBGRX8888, true
 	case CaptureMagicRGB565:
@@ -198,6 +205,8 @@ func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 // CaptureFormatName returns the canonical lowercase wire name for format.
 func CaptureFormatName(format CaptureFormat) string {
 	switch format {
+	case FormatBGR888:
+		return "fv24"
 	case FormatIndex8:
 		return "fvi1"
 	case FormatRGB565:

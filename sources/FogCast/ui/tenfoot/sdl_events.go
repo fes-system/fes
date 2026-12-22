@@ -285,7 +285,8 @@ func pumpSDL(app *App, pads *sdlPadSet, now time.Time, renderer *C.SDL_Renderer)
 
 func padDump(app *App, pads *sdlPadSet) string {
 	snap := app.Snapshot()
-	return fmt.Sprintf("games=%d cols=%d focus=%d pads=%d", len(snap.Games), snap.Grid.Columns, snap.Grid.Focus, pads.len())
+	d := snap.Room.Destination
+	return fmt.Sprintf("room=%s games=%d focus=%s:%s availability=%s matches=%d pads=%d", snap.Room.ID, snap.Room.CachedGames, d.Kind, d.Label, d.Availability, len(d.Matches), pads.len())
 }
 
 func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stickTracker, now time.Time) bool {
@@ -539,7 +540,7 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 				case ev.code == C.SDLK_RIGHTBRACKET && mods&C.SDL_KMOD_CTRL != 0:
 					app.CloseConsole(now)
 				default:
-					if raw := sdlDesktopKeyBytes(ev.code, mods); len(raw) > 0 {
+					if raw := sdlDesktopKeyBytes(C.SDL_Keycode(ev.code), mods); len(raw) > 0 {
 						app.FeedConsoleBytes(raw, now)
 					}
 				}
@@ -812,4 +813,8 @@ func sdlPadSentCode(pads *sdlPadSet, id uint32, btn remoteinput.Code) remoteinpu
 	default:
 		return 0
 	}
+}
+
+func sdlPadForTest(pads *sdlPadSet, id uint32) *sdlPad {
+	return pads.pads[C.SDL_JoystickID(id)]
 }

@@ -9,7 +9,7 @@ import (
 
 func TestMenuSoundsNativeKeyboardDispatchAndReentrancy(t *testing.T) {
 	now := time.Unix(1700000000, 0)
-	app := catalogApp(8)
+	app := catalogApp()
 	player := &recordingMenuAudioPlayer{app: app}
 	app.SetMenuAudio(player)
 

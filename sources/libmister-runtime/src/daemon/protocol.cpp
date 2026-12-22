@@ -31,6 +31,22 @@ using detail::StringMember;
 Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 {
 	Error error;
+	if (Find(root, "image_path")) {
+		const char* const keys[] = {"protocol", "operation", "package_path", "package_id", "image_path"};
+		const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+		if (!HasOnly(root, keys, 5, &error) ||
+			!StringMember(root, "package_path", &path, &error) ||
+			!StringMember(root, "package_id", &id, &error) ||
+			!StringMember(root, "image_path", &image, &error))
+			return error;
+		if (!Path(*path) || !PackageID(*id) || !Path(*image))
+			return Invalid("invalid staged Dreamcast launch request");
+		parsed->operation = Operation::load_dreamcast_core;
+		parsed->package_path = *path;
+		parsed->package_id = *id;
+		parsed->dreamcast = {"", "", "", *image};
+		return {};
+	}
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"bios_path", "gdi_path", "flash_path"};
 	if (!HasOnly(root, fields, 7, &error)) return error;

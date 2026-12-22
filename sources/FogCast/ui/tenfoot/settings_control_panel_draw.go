@@ -135,7 +135,7 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 	if !snap.Settings.Open || len(snap.Settings.Rows) == 0 {
 		return settingsControlLayout{}, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	fx, fy := g.contentLeft(), g.contentTop()
 	fw, fh := g.contentWidth(), g.contentHeight()
 	if fw < 240 || fh < 160 {
@@ -394,7 +394,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	s := lay.Scale
 
 	// Full navy-to-indigo gradient inside the content area (overscan border stays dark).
-	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Grid.Width), H: float32(snap.Grid.Height)}, pal.bgTop)
+	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Screen.Width), H: float32(snap.Screen.Height)}, pal.bgTop)
 	drawRetroGradient(dev, lay.Frame, pal.bgTop, pal.bgBot, 16)
 	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
 		cache.CacheBackdrop()
@@ -734,7 +734,7 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	}
 	drawRetroLine(dev, labels, used, "", pane.X+pad, pane.Y+pad, pane.W-2*pad, titleSize, pal.titleFace, pal.textDark, "SCREEN MODE")
 
-	resLabel := fmt.Sprintf("%dx%d", snap.Grid.Width, snap.Grid.Height)
+	resLabel := fmt.Sprintf("%dx%d", snap.Screen.Width, snap.Screen.Height)
 	hzLine := "Hz: Fixed"
 	if snap.Settings.DisplayModesEnabled {
 		hzLine = "Hz: " + displayRefreshLabel(snap.Settings.DisplayRefresh)

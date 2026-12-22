@@ -700,6 +700,8 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    // A staged library image already contains firmware and the complete TOC.
+    std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 

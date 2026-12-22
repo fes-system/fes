@@ -64,12 +64,17 @@ module fes_dreamcast_frameburst_tb;
     );
     bit sys_read_line;
     wire sys_r_last;
+    wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
+    wire [7:0] unused_arlen;
     fes_dreamcast_vram_axi dut (
+        .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
+        .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
+        .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .mvc_bus(unused_mvc_bus),
         .sys_read_line, .sys_r_last,
         .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid, .write(writing),
-        .pvr_mem_pack_data(PACK_WORD), .pvr_mem_pack_mask(pack_mask),
+        .pvr_mem_pack_data({384'd0,PACK_WORD}), .pvr_mem_pack_mask({12'd0,pack_mask}),
         .framebuffer_write(fb), .framebuffer_read, .framebuffer_read_beat, .framebuffer_row_beat,
         .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
@@ -165,9 +170,9 @@ module fes_dreamcast_frameburst_tb;
 
     always @(posedge clk) begin
         assert (!(dut.line_store && (dut.line_lookup || dut.reply_fetch)));
-        if (dut.line_store) assert (dut.line_address != 9'd257);
+        if (dut.scrub_write_d) assert (dut.next_set[10*dut.scrub_way_d+9] == 0);
         if (dut.scrub_write) begin
-            assert (dut.line_store && !dut.line_address[8]);
+            assert (dut.line_store && dut.set_index == dut.scrub_index[8:0]);
             assert (!dut.cache_ready && !dut.video_hit);
         end
     end
@@ -330,16 +335,19 @@ module fes_dreamcast_frameburst_tb;
             @(negedge clk);
             rvalid = 1;
             read_response = error_reply ? 2'b10 : 2'b00;
-            @(posedge clk); assert (rready);
+            // The final fill beat acknowledges the request. Lane zero
+            // follows on the next clock, just as on a resident hit.
+            @(posedge clk); assert (rready && sys_ready && !sys_rvalid);
             @(negedge clk);
             rvalid = 0;
             read_response = 0;
+        end else begin
+            do begin
+                @(posedge clk);
+                assert (!arvalid && !sys_rvalid);
+            end while (!sys_ready);
+            @(negedge clk);
         end
-        do begin
-            @(posedge clk);
-            assert (!arvalid && !sys_rvalid);
-        end while (!sys_ready);
-        @(negedge clk);
         sys_valid = 0;
         sys_read_line = 0;
         // Pending loader write must not become owner or invalidate the
@@ -619,15 +627,20 @@ module fes_dreamcast_frameburst_tb;
         // clock. The lookup did not use the RAM and must still miss.
         repeat (27) @(negedge clk);
         reset=1; @(negedge clk); reset=0;
-        repeat (255) @(negedge clk);
+        repeat (2047) @(negedge clk);
         assert (!dut.cache_ready);
         vram_read(29'h04000404, 1, 0);
         assert (dut.cache_ready);
-        // Two physical lines coexist, while addresses 8 KiB apart replace one another.
+        // Lines 8 KiB apart use different sets. Five equal XOR indices force one replacement.
         vram_read(29'h04000420, 1, 32'hcafe1234);
         vram_read(29'h04000404, 0, 0);
         read_beat[31:0] = 32'hf00d1234;
         vram_read(29'h04002420, 1, 32'hf00d1234);
+        vram_read(29'h04000420, 0, 32'hcafe1234);
+        vram_read(29'h04004400, 1, 32'hf00d1234);
+        vram_read(29'h04008460, 1, 32'hf00d1234);
+        vram_read(29'h0400c440, 1, 32'hf00d1234);
+        vram_read(29'h040104a0, 1, 32'hf00d1234);
         read_beat[31:0] = 32'h12344321;
         vram_read(29'h04000420, 1, 32'h12344321);
         vram_read(29'h04000404, 0, 0);

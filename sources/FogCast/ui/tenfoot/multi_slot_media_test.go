@@ -134,7 +134,7 @@ func TestSpectrumPlus3LivePickerShowsSlotsFiltersPerUnitAndPreservesOtherUnit(t 
 	}))
 	defer server.Close()
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.session = hostclient.SessionResult{
 		ID: "s1", State: "active", Target: "kit-a", GameID: "plus3-game",
@@ -293,7 +293,7 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	}
 	client := NewClient(server.URL, server.Client())
 	// Check slot list excludes ATA HDD (unit 0).
-	app := newTestApp(client, 1280, 720, 10)
+	app := newTestApp(client, 1280, 720)
 	app.session = prior
 	app.mu.Lock()
 	app.openTapePickerLocked()
@@ -396,7 +396,7 @@ func TestCoreSetupPreservesMultipleSlotsForSpectrumPlus3AndPc386(t *testing.T) {
 				{Unit: &unit1, Role: protocol.DiskRole, MinBytes: 1, MaxBytes: 1024, Extensions: []string{".dsk"}},
 			}},
 		}
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		a.ctx = context.Background()
 		a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &ref, Setup: &setup, Title: "Plus3 Combo"}
 
@@ -465,7 +465,7 @@ func TestCoreSetupPreservesMultipleSlotsForSpectrumPlus3AndPc386(t *testing.T) {
 				{Unit: &unit3, Role: protocol.CDRole, MinBytes: protocol.AtapiCdMinBytes, MaxBytes: protocol.AtapiCdMaxBytes, Extensions: []string{".iso"}},
 			}},
 		}
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		a.ctx = context.Background()
 		a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &ref, Setup: &setup, Title: "PC Combo"}
 
@@ -564,7 +564,7 @@ func TestSystemMediaPerSlotClearAndAddDiskTargetsExplicitUnit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.mu.Lock()
 	a.openSystemMediaLocked(rooms.Action{GameID: "plus3-multi", CoreID: "fes.spectrum-plus3", PackageID: pkg, HasMediaUnit: true, MediaUnit: 1, ExpectedMediaID: diskID})

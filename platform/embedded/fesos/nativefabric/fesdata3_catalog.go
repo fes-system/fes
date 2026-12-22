@@ -15,6 +15,7 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -44,6 +45,7 @@ type fesData3SelectionFile struct {
 }
 
 var de25CoreTitles = map[string]string{
+	protocol.DreamcastCore: "Dreamcast",
 	"fes.zx81":           "ZX81",
 	"fes.zx80":           "ZX80",
 	"fes.ts1000":         "Timex Sinclair 1000",
@@ -62,7 +64,7 @@ var de25CoreTitles = map[string]string{
 }
 
 func isSelectableDE25StandardCore(coreID string) bool {
-	if !strings.HasPrefix(coreID, "fes.") || coreID == "fes.menu" || coreID == "fes.dreamcast" {
+	if !strings.HasPrefix(coreID, "fes.") || coreID == "fes.menu" {
 		return false
 	}
 	if spec, ok := runtimeadmission.FindDE25StandardCore(coreID); ok {
@@ -231,6 +233,11 @@ type fesData3SystemScan struct {
 }
 
 var fesData3SystemScans = []fesData3SystemScan{
+	{
+		system: "dreamcast",
+		dirs: []string{FESData3GamesRoot + "/dc"},
+		rules: []fesData3MediaRule{{ext: ".gdi", format: packagestore.DreamcastGDIFormat, minBytes: 1, maxBytes: dc.MaxGDIBytes, slot: fesMediaSlotTape}},
+	},
 	{
 		system: "zx81",
 		dirs:   []string{FESData3GamesRoot + "/zx81"},
@@ -521,7 +528,11 @@ func scanFESData3UserGamesInternal(
 		if includeSystem != nil && !includeSystem(scan.system) {
 			continue
 		}
-		for _, dir := range scan.dirs {
+		// Keep each GD-ROM's descriptor and tracks together. Search at
+		// most one title directory below games/dc, never the track files.
+		dirs := scan.dirs
+		for n := 0; n < len(dirs); n++ {
+			dir := dirs[n]
 			if len(out) >= MaxProgramEntries {
 				break
 			}
@@ -538,6 +549,9 @@ func scanFESData3UserGamesInternal(
 					break
 				}
 				if de.IsDir() {
+					if scan.system == "dreamcast" && n == 0 && validateContentFilename(de.Name()) {
+						dirs = append(dirs, dir+"/"+de.Name())
+					}
 					continue
 				}
 				rule, stem, ok := matchMediaRule(de.Name(), scan.rules)
@@ -545,6 +559,9 @@ func scanFESData3UserGamesInternal(
 					continue
 				}
 				fullPath := dir + "/" + de.Name()
+				if scan.system == "dreamcast" && n > 0 && (strings.EqualFold(stem, "disc") || strings.EqualFold(stem, "disk")) {
+					stem = path.Base(dir)
+				}
 				if seenMedia[fullPath] {
 					continue
 				}

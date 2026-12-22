@@ -17,6 +17,7 @@ module fes_holly_bin (
     input logic [5:0] user_xmin, user_xmax,
     input logic [3:0] user_ymin, user_ymax,
     output logic [2:0] read_vertex, read_field,
+    input logic write_fence,
     output logic strip_ready, idle, fault, progress,
     output logic [23:0] itp, next_opb,
     output logic valid, write,
@@ -29,7 +30,7 @@ module fes_holly_bin (
 `ifdef FES_DC_LEAN_TELEMETRY
     output logic [2:0] profile_bin,
 `endif
-    output logic parameter_write_port, parameter_tail
+    output logic parameter_write_port, parameter_tail, opb_append
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
         SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP} state_t;
@@ -73,7 +74,7 @@ module fes_holly_bin (
     // FINISH retires the real ISP record and any actual OPB operations.
     // Even a strip with no binned tile reaches FINISH.
     assign modifier_record_valid = !reset && !init && !continuation &&
-                                   state == FINISH && list == 3'd1 && strip_size == 4'd3;
+                                   strip_ready && list == 3'd1 && strip_size == 4'd3;
     assign modifier_record_address = strip_start[22:0];
     wire same_page = address[22:20] == opb_page;
     wire overlapping_block = sizes[20] ? next_opb > heads[0] : new_block < base_cursor;
@@ -139,7 +140,7 @@ module fes_holly_bin (
     wire include_tile = !user_clip_mode[1] || inside_clip != user_clip_mode[0];
     assign intersects = (&finite_triangle) && include_tile &&
                         !((&below_x) || (&above_x) || (&below_y) || (&above_y));
-    assign idle = state == IDLE;
+    assign idle = state == IDLE && !write_fence;
 `ifdef FES_DC_LEAN_TELEMETRY
     // Count the scene handshake the state machine uses. A forwarded marker
     // in WALK has valid low and belongs to local binner work.
@@ -152,12 +153,15 @@ module fes_holly_bin (
         else profile_bin = write ? 3'd3 : 3'd2;
     end
 `endif
-    assign strip_ready = state == FINISH;
+    // Accepted writes can run ahead of their responses. Keep the strip,
+    // modifier record and next packet private until all writes retire.
+    assign strip_ready = state == FINISH && !write_fence;
     assign fault = state == FAILED;
     // ISP bit 24 adds a packed offset color after the base color.
     wire modifier = list inside {3'd1, 3'd3};
     wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
     wire last_vertex_word = read_field == vertex_skip + 3'd2;
+    assign opb_append = state == APPEND;
     assign parameter_tail = (state == VERTICES && last_vertex_word &&
                              4'(writing_vertex) + 4'd1 == strip_size) ||
                             itp[23:2] == limit_isp[23:2];
@@ -347,7 +351,7 @@ module fes_holly_bin (
                     if (ty == strip_ymax || ty == ymax) state <= FINISH;
                 end else tx <= tx + 1'b1;
             end
-            FINISH: state <= IDLE;
+            FINISH: if (!write_fence) state <= IDLE;
             default: ;
         endcase
     end

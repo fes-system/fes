@@ -146,7 +146,7 @@ func TestMenuProgramFullTenfootDisplayCoreReturnAndFailures(t *testing.T) {
 			if _, err := NewProgramMenuPlatform(f.s, serial, device.Framebuffer); err == nil {
 				t.Fatal("duplicate display owner admitted")
 			}
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 1280, 720, 400)
+			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 1280, 720)
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
