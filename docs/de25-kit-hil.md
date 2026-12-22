@@ -75,7 +75,7 @@ advising a switch flip. Override capture capability at runtime with
 `DE25_NO_CAPTURE_KITS` (overrides the default incapable set, e.g. `""` once CBL
 is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
-MS2109 device.
+capture device.
 
 Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
@@ -300,7 +300,7 @@ changed-frame `core_video` check.
 The approved HDMI node is `/dev/v4l/by-id/fes-ms2109-hil`. Save before, active,
 input-response and restored frames. Review the frames to verify the screen
 belongs to the claimed board and shows the expected UI or core. Do not open the
-raw MS2109 device or `/dev/video0`/`/dev/video1`.
+raw capture device or `/dev/video0`/`/dev/video1`.
 
 For the volatile development `fogcast core-load` smoke of `fes.menu`, the
 active MENU plane is expected to be in its validated safe-black initial state:
