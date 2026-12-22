@@ -301,6 +301,31 @@ int main()
     cartridge.bytes.pop_back();
     assert(!EncodeMediaData(cartridge, &backup).ok());
 
+    // A port's save has whatever size its core wrote, under core IDs the DE10
+    // profiles give a fixed one.
+    for (const char* core : {"mister.nes", "mister.snes", "mister.gba", "mister.other"}) {
+        cartridge.identity.core_id = core;
+        cartridge.layout = MediaDataLayout::mister_save;
+        cartridge.bytes.assign(131584, 0x21);
+        cartridge.bytes.back() = 0x5a;
+        assert(EncodeMediaData(cartridge, &backup).ok());
+        assert(std::equal(backup.begin(), backup.begin() + 8, "FESMSAV1"));
+        assert(DecodeMediaData(backup, cartridge.identity, &restored).ok());
+        assert(restored.layout == MediaDataLayout::mister_save && restored.bytes == cartridge.bytes);
+        auto other = cartridge.identity;
+        other.game_id = "another-game";
+        assert(DecodeMediaData(backup, other, &restored).code == ErrorCode::incompatible_data);
+        backup[200] ^= 1;
+        assert(DecodeMediaData(backup, cartridge.identity, &restored).code == ErrorCode::corrupt_data);
+        cartridge.bytes.assign((1u << 20) + 1, 0);
+        assert(!EncodeMediaData(cartridge, &backup).ok());
+        cartridge.bytes.clear();
+        assert(!EncodeMediaData(cartridge, &backup).ok());
+    }
+    cartridge.identity.core_id = "fes.zx81";
+    cartridge.bytes.assign(8192, 0);
+    assert(EncodeMediaData(cartridge, &backup).code == ErrorCode::incompatible_data);
+
     cartridge.identity.core_id = "mister.gba";
     cartridge.layout = MediaDataLayout::gba_sram;
     cartridge.bytes.assign(32768, 0xff);

@@ -1003,7 +1003,7 @@ func settingsRowDescription(id string) string {
 func settingsSectionDescription(id string) string {
 	switch id {
 	case settingsSectionCoreOptions:
-		return "Set a core's defaults or override them for one game or hard disk."
+		return "Change the core's own settings. Override them for one title or a shared hard disk when available."
 	case settingsSectionDisplay:
 		return "HDMI resolution, refresh rate (Hz), TV safe area, surround bezel and UI theme."
 	case settingsSectionEffects:

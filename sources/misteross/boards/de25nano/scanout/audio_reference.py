@@ -152,7 +152,7 @@ MACHINE_SOURCES = {
     'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
     'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
 }
-# Machines wired with separate left/right PCM channels into the same unchanged
+# Machines, beside every MiSTer port, wired with separate left/right PCM channels into the same unchanged
 # fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
 STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5'}
 
@@ -247,7 +247,7 @@ def eligible_machine(directory, record):
     text = ' '.join(top.read_text().split())
     port = async_inputs.mister_port(params)
     require(not port or text.count('assign machine_clk = CLOCK1_50;') == 1, 'MiSTer shell machine clock changed')
-    stereo = params.get('core_id') in STEREO_AUDIO_CORES
+    stereo = port or params.get('core_id') in STEREO_AUDIO_CORES
     samples = ('.left_sample(standard_audio_left), .right_sample(standard_audio_right),'
                if stereo else '.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),')
     wiring = '''machine_pll fes_machine_pll (

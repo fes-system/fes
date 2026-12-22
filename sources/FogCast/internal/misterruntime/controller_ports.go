@@ -7,12 +7,12 @@ type ControllerRequest struct {
 	PackageID  string `json:"package_id"`
 	Generation uint64 `json:"expected_generation"`
 	Port       uint8  `json:"port"`
-	Buttons    uint8  `json:"buttons"`
+	Buttons    uint16 `json:"buttons"`
 	Keypad     uint16 `json:"keypad"`
 }
 
 func (client *Client) SetController(ctx context.Context, request ControllerRequest) (Protocol2Response, error) {
-	if !protocol2Hex64.MatchString(request.PackageID) || request.Generation == 0 || request.Port > 1 || request.Keypad > 4095 {
+	if !protocol2Hex64.MatchString(request.PackageID) || request.Generation == 0 || request.Port > 1 || request.Buttons > 0xfff || request.Keypad > 4095 {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	line, err := client.callRaw(ctx, struct {

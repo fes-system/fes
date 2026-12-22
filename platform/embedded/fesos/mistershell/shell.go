@@ -11,7 +11,6 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -65,6 +64,7 @@ type Driver struct {
 	joystick    []JoystickEntry
 	options     []statusOption
 	statusWords [8]uint16
+	fileSent    bool
 	running     bool
 	display     *Display
 }
@@ -241,11 +241,19 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
-	if d == nil || ctx == nil {
-		return computer.ErrArgument
+	cartridge, err := ParseCartridge(data)
+	if err != nil {
+		return err
 	}
-	if len(data) == 0 || int64(len(data)) > protocol.MaxMediaStreamBytes {
-		return fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
+	return d.LoadCartridge(ctx, cartridge, "", nil)
+}
+
+// LoadCartridge selects the advertised file type and applies the incoming
+// title's settings before issuing FileIO. A rejected transfer leaves the prior
+// cartridge and its switches intact. The resolver must not call the driver.
+func (d *Driver) LoadCartridge(ctx context.Context, cartridge Cartridge, extension string, resolve OptionResolver) error {
+	if d == nil || ctx == nil || len(cartridge.game) == 0 {
+		return computer.ErrArgument
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -258,26 +266,44 @@ func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
-	entry, ok := FirstFileEntry(d.config, uint32(hideMask))
+	entry, ok := firstFileEntry(d.config, uint32(hideMask), extension)
 	if !ok {
 		return fmt.Errorf("%w: MiSTer core offers no visible file entry", computer.ErrArgument)
 	}
-	dotExt := "." + entry.Extension
-	upperChar := func(i int) uint16 {
-		if i >= len(dotExt) {
-			return 0
+	if resolve != nil {
+		if err := d.configureOptions(ctx, resolve, true); err != nil {
+			return err
 		}
-		b := dotExt[i]
-		if b >= 'a' && b <= 'z' {
-			b -= 'a' - 'A'
-		}
-		return uint16(b)
 	}
+	d.fileSent = true
+	for _, boot := range cartridge.boot {
+		if err := d.sendFile(ctx, FileEntry{Slot: boot.index}, boot.data, deadline); err != nil {
+			return err
+		}
+	}
+	return d.sendFile(ctx, entry, cartridge.game, deadline)
+}
+
+// A boot ROM has a fixed index and no extension command.
+func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, deadline time.Time) error {
 	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, uint16(entry.Slot)}, deadline); err != nil {
 		return err
 	}
-	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x56, upperChar(0)<<8 | upperChar(1), upperChar(2)<<8 | upperChar(3)}, deadline); err != nil {
-		return err
+	if entry.Extension != "" {
+		dotExt := "." + entry.Extension
+		upperChar := func(i int) uint16 {
+			if i >= len(dotExt) {
+				return 0
+			}
+			b := dotExt[i]
+			if b >= 'a' && b <= 'z' {
+				b -= 'a' - 'A'
+			}
+			return uint16(b)
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x56, upperChar(0)<<8 | upperChar(1), upperChar(2)<<8 | upperChar(3)}, deadline); err != nil {
+			return err
+		}
 	}
 	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
 		return err

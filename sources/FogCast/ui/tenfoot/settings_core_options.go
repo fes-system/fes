@@ -1,219 +1,222 @@
 package tenfoot
 
 import (
-	"errors"
-	"io/fs"
-	"slices"
+	"context"
+	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
-	"github.com/fes-system/fes/sources/software/coreoptions"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-const (
-	coreOptionCoreRow  = "core-picker"
-	coreOptionTitleRow = "core-title"
-	coreOptionScopeRow = "core-scope"
-	coreOptionPrefix   = "core-option-"
-)
+const settingsCoreOptionRowPrefix = "core-option-"
 
-type coreOptionsPanel struct {
-	provider    func() []coreoptions.Target
-	cores       [][]coreoptions.Target
-	core, title int
-	scope       coreoptions.Scope
-	profiles    coreoptions.Profiles
+// settingsCoreOptionsState is Settings → Core settings: what the running
+// MiSTer port's own menu offers, read each time the section opens. The kit
+// keeps each choice for the core's next session.
+type settingsCoreOptionsState struct {
+	busy    bool
+	failed  bool
+	session hostclient.SessionResult
+	options []protocol.CoreOption
+	// Use only the game identity the kit confirms for this generation.
+	gameID   string
+	editCore bool
 }
 
-// SetCoreOptions connects the installed cores' option descriptions before Start.
-// The provider returns a read-only snapshot from memory under the App lock.
-// It must not perform I/O or call back into the App.
-func (a *App) SetCoreOptions(provider func() []coreoptions.Target) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.coreOptions.provider = provider
+func (a *App) settingsCoreOptionsAvailableLocked() bool {
+	return a.coreProfiles.provider == nil && a.client != nil && a.session.State == "active" && hostclient.CoreOptionsCapable(a.session.CorePackage)
 }
 
-// Refresh at Settings entry, before closing Game info. Keep the identities
-// stable throughout editing, even if the catalog changes under the menu.
-func (a *App) refreshCoreOptionsLocked() bool {
-	p := &a.coreOptions
-	p.cores, p.core, p.title, p.scope = nil, 0, 0, coreoptions.Core
-	if p.provider == nil {
-		return false
+func (a *App) settingsCoreOptionsRowsLocked() []SettingsRow {
+	note := func(text string) []SettingsRow {
+		return []SettingsRow{{ID: "core-options-none", Label: "Core settings", Value: text}}
 	}
-	d := a.detailPlayLocked()
-	byCore := make(map[string]int)
-	for _, target := range p.provider() {
-		if target.CoreID == "" || len(target.Schema.Options) == 0 {
-			continue
+	st := &a.coreOptions
+	switch {
+	case !a.settingsCoreOptionsAvailableLocked():
+		return note("no game running")
+	case !samePlayHIDSession(st.session, a.session) || st.options == nil && !st.failed:
+		return note("reading…")
+	case st.options == nil:
+		return note("unavailable")
+	case len(st.options) == 0:
+		return note("this core has none")
+	}
+	rows := make([]SettingsRow, 0, len(st.options)+1)
+	if st.gameID != "" {
+		scope := "This game"
+		help := "Customise this title. Reset a setting to follow the core."
+		if st.editCore {
+			scope = "Core"
+			help = "Set the default for this core. A game can override it."
 		}
-		i, found := byCore[target.CoreID]
-		if !found {
-			i = len(p.cores)
-			byCore[target.CoreID] = i
-			p.cores = append(p.cores, nil)
+		rows = append(rows, SettingsRow{ID: coreOptionScopeRow, Label: "Scope", Value: scope, Description: help})
+	}
+	for _, option := range st.options {
+		idx, custom, source := st.selection(option)
+		value := "—"
+		if idx < uint(len(option.Values)) {
+			value = option.Values[idx]
 		}
-		if d.GameID != "" && target.GameID == d.GameID {
-			p.core, p.title, p.scope = i, len(p.cores[i]), coreoptions.Game
-		} else if d.GameID == "" && target.CoreID == d.CoreID {
-			p.core = i
+		description := option.Page
+		if option.NextLaunch {
+			description = "A change applies the next time a game starts."
 		}
-		p.cores[i] = append(p.cores[i], target)
-	}
-	return p.scope == coreoptions.Game
-}
-
-// Use the latest preferences when entering the editor, including a queued
-// store's in-memory changes. Never read the filesystem while drawing rows.
-func (a *App) loadCoreOptionsLocked() error {
-	if a.preferenceStore == nil && a.prefsPath == "" {
-		a.prefsPath = defaultPrefsPath()
-	}
-	prefs, err := a.readPreferencesLocked()
-	if err != nil && !(a.preferenceStore == nil && errors.Is(err, fs.ErrNotExist)) {
-		return err
-	}
-	a.coreOptions.profiles = prefs.CoreOptions
-	return nil
-}
-
-func coreOptionScopeLabel(scope coreoptions.Scope) string {
-	switch scope {
-	case coreoptions.Game:
-		return "This game"
-	case coreoptions.Disk:
-		return "Hard disk"
-	case coreoptions.Core:
-		return "Core"
-	default:
-		return "Default"
-	}
-}
-
-func (p *coreOptionsPanel) rows() []SettingsRow {
-	if len(p.cores) == 0 {
-		return nil
-	}
-	t := p.cores[p.core][p.title]
-	scopeHelp := "Use these settings for all titles on this core. A disk or game can override them."
-	scopeName := coreOptionScopeLabel(p.scope)
-	switch p.scope {
-	case coreoptions.Game:
-		scopeHelp = "Change only this title. Unset options follow the hard disk or core."
-	case coreoptions.Disk:
-		scopeHelp = "Share these settings across titles using this hard disk. A game can override them."
-		if t.DiskName != "" {
-			scopeName += " · " + t.DiskName
+		if st.editCore && option.GameValue != nil {
+			description = strings.TrimSpace("This game overrides this with " + option.Values[*option.GameValue] + ". " + description)
 		}
-	}
-	rows := []SettingsRow{
-		{ID: coreOptionCoreRow, Label: "Core", Value: t.CoreName, Description: "Choose an installed core to edit its defaults."},
-		{ID: coreOptionTitleRow, Label: "Title", Value: t.Title, Description: "Choose the title to customise. Use Scope to edit shared settings."},
-		{ID: coreOptionScopeRow, Label: "Scope", Value: scopeName, Description: scopeHelp},
-	}
-	for _, option := range t.Schema.Options {
-		choice, source := p.profiles.Resolve(t, p.scope, option)
-		row := SettingsRow{
-			ID: coreOptionPrefix + option.Key, Label: option.Label, Value: choice.Label,
-			Badge: option.Group, Description: option.Help, IsCustom: source == p.scope,
+		if option.Disabled {
+			description = "Not available with this game or these settings."
 		}
-		if !row.IsCustom {
-			row.InheritedFrom = coreOptionScopeLabel(source)
-		}
-		if p.scope != coreoptions.Game {
-			if actual, from := p.profiles.Resolve(t, coreoptions.Game, option); from != source {
-				row.Description = strings.TrimSpace(coreOptionScopeLabel(from) + " overrides this with " + actual.Label + ". " + option.Help)
-			}
-		}
-		rows = append(rows, row)
+		rows = append(rows, SettingsRow{ID: settingsCoreOptionRowPrefix + strconv.FormatUint(uint64(option.ID), 10),
+			Label: option.Label, Value: value, Badge: option.Page, Description: description,
+			Disabled: option.Disabled, IsCustom: custom, InheritedFrom: source})
 	}
 	return rows
 }
 
-func (a *App) handleCoreOptionsLocked(cmd Command, id string) {
-	p := &a.coreOptions
-	t := p.cores[p.core][p.title]
-	delta := 1
-	switch cmd {
-	case CmdFilterNext, CmdFilterPrev:
-		id = coreOptionScopeRow
-		if cmd == CmdFilterPrev {
-			delta = -1
+// Display the tier being edited. In particular a game's own value must not
+// become the starting point for a change to the shared core default.
+func (s *settingsCoreOptionsState) selection(o protocol.CoreOption) (uint, bool, string) {
+	if s.gameID != "" && !s.editCore {
+		if o.GameValue != nil {
+			return *o.GameValue, true, ""
 		}
+		if o.CoreValue != nil {
+			return *o.CoreValue, false, "Core"
+		}
+	} else if o.CoreValue != nil {
+		return *o.CoreValue, true, ""
+	}
+	if o.GameValue != nil {
+		return 0, false, "Default"
+	}
+	return o.Value, false, "Default"
+}
+
+func (a *App) settingsCoreOptionLocked(rowID string) (protocol.CoreOption, bool) {
+	text, ok := strings.CutPrefix(rowID, settingsCoreOptionRowPrefix)
+	if !ok || !samePlayHIDSession(a.coreOptions.session, a.session) {
+		return protocol.CoreOption{}, false
+	}
+	for _, option := range a.coreOptions.options {
+		if strconv.FormatUint(uint64(option.ID), 10) == text {
+			return option, true
+		}
+	}
+	return protocol.CoreOption{}, false
+}
+
+// A press during an exchange is dropped. Keep selection and writes bound
+// to the same menu, including a cartridge change within one kit session.
+func (a *App) handleLiveCoreOptionsLocked(cmd Command, rowID string) {
+	st := &a.coreOptions
+	if !a.settingsCoreOptionsAvailableLocked() || st.busy || !samePlayHIDSession(st.session, a.session) {
+		return
+	}
+	changeScope := cmd == CmdFilterNext || cmd == CmdFilterPrev
+	if changeScope || rowID == coreOptionScopeRow {
+		if st.gameID != "" && (changeScope || cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect) {
+			st.editCore = !st.editCore
+			a.settingsStatus = ""
+		}
+		return
+	}
+	option, ok := a.settingsCoreOptionLocked(rowID)
+	if !ok || option.Disabled || len(option.Values) < 2 {
+		return
+	}
+	n := uint(len(option.Values))
+	value, custom, _ := st.selection(option)
+	switch cmd {
 	case CmdLeft:
-		delta = -1
+		value = (value + n - 1) % n
 	case CmdRight, CmdSelect:
+		value = (value + 1) % n
 	case CmdSortCycle:
-		if !strings.HasPrefix(id, coreOptionPrefix) {
+		if !custom {
 			return
 		}
+		value = 0
 	default:
 		return
 	}
+	req := protocol.CoreOptionsRequest{Set: &protocol.CoreOptionChange{ID: option.ID, Value: value}, Reset: cmd == CmdSortCycle}
+	if !st.editCore {
+		req.GameID = st.gameID
+	}
 	a.settingsStatus = ""
-	switch id {
-	case coreOptionCoreRow:
-		if len(p.cores) > 1 {
-			p.core = (p.core + delta + len(p.cores)) % len(p.cores)
-			p.title, p.scope = 0, coreoptions.Core
-		}
-	case coreOptionTitleRow:
-		titles := p.cores[p.core]
-		if len(titles) > 1 {
-			p.title = (p.title + delta + len(titles)) % len(titles)
-			p.scope = coreoptions.Game
-			if titles[p.title].GameID == "" {
-				p.scope = coreoptions.Core
-			}
-		}
-	case coreOptionScopeRow:
-		scopes := []coreoptions.Scope{coreoptions.Core}
-		if t.DiskID != "" {
-			scopes = append(scopes, coreoptions.Disk)
-		}
-		if t.GameID != "" {
-			scopes = append(scopes, coreoptions.Game)
-		}
-		p.scope = scopes[(slices.Index(scopes, p.scope)+delta+len(scopes))%len(scopes)]
-	default:
-		for _, option := range t.Schema.Options {
-			if id == coreOptionPrefix+option.Key {
-				a.changeCoreOptionLocked(t, option, delta, cmd == CmdSortCycle)
-				return
-			}
-		}
+	a.requestCoreOptionsLocked(req)
+}
+
+func (a *App) refreshCoreOptionsLocked() {
+	if !samePlayHIDSession(a.coreOptions.session, a.session) {
+		a.coreOptions = settingsCoreOptionsState{busy: a.coreOptions.busy}
+	}
+	if !a.coreOptions.busy {
+		a.requestCoreOptionsLocked(protocol.CoreOptionsRequest{})
 	}
 }
 
-func (a *App) changeCoreOptionLocked(t coreoptions.Target, option coreoptions.Option, delta int, reset bool) {
-	p := &a.coreOptions
-	cur, source := p.profiles.Resolve(t, p.scope, option)
-	next := ""
-	if reset {
-		if source != p.scope {
-			return
-		}
-	} else {
-		i := slices.Index(option.Choices, cur)
-		if i < 0 {
-			return
-		}
-		n := len(option.Choices)
-		next = option.Choices[(i+delta+n)%n].ID
-	}
-	updated := p.profiles.Clone()
-	if err := updated.Set(t, p.scope, option, next); err != nil {
-		a.settingsStatus = err.Error()
+func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
+	if !a.settingsCoreOptionsAvailableLocked() {
 		return
 	}
-	previous := p.profiles
-	p.profiles = updated
-	if err := a.persistPrefsLocked("core-options"); err != nil && !errors.Is(err, ErrPreferencesPending) {
-		// A store may retain a pending change after a checkpoint fails.
-		// Show the same value it would use at launch.
-		if a.loadCoreOptionsLocked() != nil {
-			p.profiles = previous
-		}
-		a.settingsStatus = "Core options not saved · " + err.Error()
+	prior, client, ctx := a.session, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	a.coreOptions.busy = true
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		var got protocol.CoreOptions
+		var err error
+		for attempt := 0; ; attempt++ {
+			got, err = client.CoreOptions(ctx, prior, req)
+			if err == nil || attempt >= maxTransientBusyRetries || !isTransientHostBusy(err) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(transientBusyRetryDelay):
+			}
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.coreOptions.busy = false
+		if !samePlayHIDSession(prior, a.session) {
+			if a.settingsSection == settingsSectionCoreOptions {
+				a.refreshCoreOptionsLocked()
+			}
+			return
+		}
+		if err != nil {
+			a.coreOptions.failed = true
+			a.coreOptions.session = prior
+			a.settingsStatus = fmt.Sprintf("Core settings: %s", settingsStatusError(err))
+			if req.Set != nil {
+				// The core may hold the choice all the same.
+				a.requestCoreOptionsLocked(protocol.CoreOptionsRequest{})
+			}
+			return
+		}
+		inSection := a.settingsOpen && a.settingsSection == settingsSectionCoreOptions
+		focused := a.focusedSettingsRowIDLocked()
+		a.coreOptions.failed = false
+		a.coreOptions.session = prior
+		if a.coreOptions.gameID != got.GameID {
+			a.coreOptions.editCore = false
+		}
+		a.coreOptions.gameID = got.GameID
+		a.coreOptions.options = got.Options
+		// One choice can show or hide others: keep the row the user is on.
+		if inSection {
+			a.focusSettingsRowLocked(focused)
+			a.clampSettingsIndexLocked()
+		}
+	}()
 }

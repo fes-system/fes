@@ -47,6 +47,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		Open:                true,
 		Section:             a.settingsSection,
 		Title:               a.settingsTitleLocked(),
+		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil,
 		Index:               a.settingsIndex,
 		Rows:                rows,
 		Loading:             a.settingsLoading,
@@ -91,7 +92,10 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 	case settingsSectionEffects:
 		return a.settingsEffectsRowsLocked()
 	case settingsSectionCoreOptions:
-		return a.coreOptions.rows()
+		if a.coreProfiles.provider != nil {
+			return a.coreProfiles.rows()
+		}
+		return a.settingsCoreOptionsRowsLocked()
 	case settingsSectionBluetooth:
 		return a.settingsBluetoothRowsLocked()
 	case settingsSectionNetwork:
@@ -118,7 +122,7 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 // Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
 	ids := []string{settingsSectionDisplay, settingsSectionEffects}
-	if len(a.coreOptions.cores) != 0 {
+	if len(a.coreProfiles.cores) != 0 || a.settingsCoreOptionsAvailableLocked() {
 		ids = append(ids, settingsSectionCoreOptions)
 	}
 	if len(a.pads) > 0 {
@@ -167,8 +171,6 @@ func (a *App) settingsSectionListRowsLocked() []SettingsRow {
 
 func (a *App) settingsSectionSummaryLocked(id string) string {
 	switch id {
-	case settingsSectionCoreOptions:
-		return "Next launch"
 	case settingsSectionFolders:
 		if n := len(a.settingsDraftLibraries); n > 0 {
 			return fmt.Sprintf("BIOS & media drives  ·  %d libraries", n)
@@ -186,6 +188,11 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionEffects:
 		eff := a.currentScopeEffectiveSettingsLocked()
 		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
+	case settingsSectionCoreOptions:
+		if a.coreProfiles.provider != nil {
+			return "Next launch"
+		}
+		return "This game's core"
 	case settingsSectionControllers:
 		ids := a.padIDsLocked()
 		if len(ids) == 1 {
@@ -666,9 +673,18 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 	}
 	id := rows[a.settingsIndex].ID
 	if a.settingsSection == settingsSectionCoreOptions {
-		extra := "Left/Right  LB/RB scope"
-		if kind == InputKeyboard || kind == InputMouse {
-			extra = "Left/Right  [ ] scope"
+		if a.coreProfiles.provider == nil && id != coreOptionScopeRow {
+			if option, ok := a.settingsCoreOptionLocked(id); !ok || option.Disabled {
+				return backWord(kind) + " " + leave
+			}
+		}
+		extra := "Left/Right"
+		if a.coreProfiles.provider != nil || a.coreOptions.gameID != "" {
+			if kind == InputKeyboard || kind == InputMouse {
+				extra += "  [ ] scope"
+			} else {
+				extra += "  LB/RB scope"
+			}
 		}
 		if rows[a.settingsIndex].IsCustom {
 			extra += "  " + westWord(kind) + " reset"

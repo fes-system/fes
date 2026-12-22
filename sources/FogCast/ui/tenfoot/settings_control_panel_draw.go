@@ -658,7 +658,9 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 	drawRetroLine(dev, labels, used, "", tx, lay.TitleStrip.Y+4*s, lay.TitleStrip.W/2, titleSize, pal.titleFace, pal.hiTop, strings.ToUpper(snap.Settings.Title))
 
 	scopeTag := "All Systems (Default)"
-	if snap.Settings.Section == settingsSectionCoreOptions {
+	if snap.Settings.LiveCore {
+		scopeTag = "Running core"
+	} else if snap.Settings.Section == settingsSectionCoreOptions {
 		scopeTag = "Next launch"
 	} else if snap.Settings.Section == settingsSectionOverrides {
 		scopeTag = fmt.Sprintf("%d active scope(s)", snap.Settings.OverrideCount)
@@ -723,6 +725,9 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 		ink := pal.textDark
 		if !focused && !pal.isRetro && snap.Settings.Section == settingsSectionCoreOptions {
 			ink = pal.textLight
+		}
+		if row.Disabled && !focused {
+			ink = pal.bevelDark
 		}
 		drawRetroLine(dev, labels, used, fmt.Sprintf("set-l-%s", row.ID), rowRect.X+15*s, textY, labelW-10*s, bodySize, pal.bodyFace, ink, row.Label)
 
@@ -974,10 +979,14 @@ func drawSettingsInspector(dev gfx.Device, snap Snapshot, lay settingsControlLay
 				scope = selector.Value
 			}
 		}
-		if title != "" && title != core {
+		if snap.Settings.LiveCore {
+			core = snap.Session.Title
+		} else if title != "" && title != core {
 			core += " · " + title
 		}
-		row = SettingsRow{Label: "Editing", Value: scope, Description: core}
+		if scope != "" {
+			row = SettingsRow{Label: "Editing", Value: scope, Description: core}
+		}
 	}
 	head := strings.ToUpper(row.Label)
 	drawRetroLine(dev, labels, used, "", lay.Inspector.X+6*s, lay.Inspector.Y+4*s, lay.Inspector.W/3, titleSize, pal.titleFace, pal.hiTop, head)

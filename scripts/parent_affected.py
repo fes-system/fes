@@ -71,6 +71,19 @@ PARENT_INPUT_GROUPS.update({
     )
 })
 
+# Host-side DE25 HIL capture, conformance, smoke, and audio tools.
+# nightly_qualification.py hashes DE10_PC386_CHECK_INPUTS and acceptance/platform
+# suites exercise them; media/appliance suites do not.
+PARENT_INPUT_GROUPS.update({
+    path: frozenset({'packages', 'acceptance'}) for path in (
+        'scripts/de25_boot_screen.py',
+        'scripts/de25_conformance.py',
+        'scripts/de25_pc386_smoke.py',
+        'scripts/de25_quake_benchmark.py',
+        'scripts/pcxt_game_audio_capture.py',
+    )
+})
+
 # This source-claim regression suite is a narrow policy input, not a selector test.
 PARENT_INPUT_GROUPS['tests/test_v1_firmware_licensing_doc.py'] = frozenset({'policy'})
 
@@ -78,7 +91,7 @@ PARENT_INPUT_GROUPS['tests/test_v1_firmware_licensing_doc.py'] = frozenset({'pol
 # (sources/FogCast) and run for every other change exactly as unassigned
 # modules do, so a change that touches only sources/FogCast leaves them out.
 PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cache hil_de25_core_restore
-    de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_hilq
+    de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_conformance de25_hilq
     de25_pc386_smoke de25_physical_memory_evidence de25_seal_plan de25_zx81_hardware_evidence
     pc386_bundle_evidence pc386_native_capture pc386_native_capture_reader
     pc386_native_capture_receiver pc386_pitch_record pc386_si_reload_record

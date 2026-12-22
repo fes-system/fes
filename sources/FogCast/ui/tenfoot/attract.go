@@ -150,7 +150,7 @@ func (a *App) persistPrefsLocked(field string) error {
 	case "overrides":
 		existing.Overrides = a.settingsOverrides.Clone()
 	case "core-options":
-		existing.CoreOptions = a.coreOptions.profiles
+		existing.CoreOptions = a.coreProfiles.profiles
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":

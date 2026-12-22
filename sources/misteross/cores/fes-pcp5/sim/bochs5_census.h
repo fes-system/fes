@@ -232,6 +232,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                op==0x27 || op==0x2f || op==0x37 || op==0x3f || (op<0x20 && (op&7)<6 && op>=0x10);
     };
     auto selects=[&](unsigned escape,unsigned op) { return escape ? op==0 || op==2 || op==3 : op==0x63 || op==0x8e; };
+    // A segment or address-size prefix changes nothing when no operand is in
+    // memory. Compilers and assemblers do emit them: Watcom's DOS startup
+    // loads an address with a segment prefix on MOV reg,imm.
+    const std::array<Bytes,3> ignored={Bytes{0x64},Bytes{0x2e},Bytes{0x67}};
     for (variant=0;variant<variants.size();++variant) for (unsigned escape=0;escape<2;++escape) for (unsigned op=0;op<256;++op) {
         const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf)), loop=!escape && between(op,0xe0,0xe3);
         if (skipped(escape,op)) continue;
@@ -246,7 +250,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 auto usable=[&](const Operand &operand) {
                     return !transfer || (operand.memory ? !(operand.mod==1 && operand.rm==4) : operand.rm==1);
                 };
-                if (x87) for (unsigned rm=0;rm<8;++rm) { const Operand st={"reg",3,rm,{},false}; add({},0,op,int(field),&st); }
+                if (x87) for (unsigned rm=0;rm<8;++rm) {
+                    const Operand st={"reg",3,rm,{},false};
+                    add({},0,op,int(field),&st);
+                    if (!variant && rm==1) for (const Bytes &p:ignored) add(p,0,op,int(field),&st);
+                }
                 for (const auto &operand:natural) {
                     if ((control && operand.rm!=1) || !usable(operand)) continue;
                     if (x87 && !operand.memory) continue;
@@ -255,6 +263,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     // (D9 /4 and /6) or at the head of the saved state (DD /4 and /6), and of nothing else.
                     if (!x87 || ((op==0xd9 || op==0xdd) && (field==4 || field==6))) add({0x66},escape,op,int(field),&operand);
                     if (operand.memory) add({0x64},escape,op,int(field),&operand);
+                    else if (!variant) for (const Bytes &p:ignored) add(p,escape,op,int(field),&operand);
                     // Two prefixes, in both orders.
                     if (operand.memory && !x87 && !variant) {
                         add({0x64,0x66},escape,op,int(field),&operand); add({0x66,0x64},escape,op,int(field),&operand);
@@ -279,8 +288,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
             if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
             if (!escape && between(op,0xe0,0xe3)) add({0x67},0,op,-1,nullptr);
-            // A conditional jump addresses no memory for a segment prefix to move.
-            if (!escape && between(op,0x70,0x7f)) { add({0x64},0,op,-1,nullptr); add({0x2e},0,op,-1,nullptr); }
+            // XLAT, the direct moves, LOOP and WAIT have their own forms.
+            const bool prefixed=!escape && (between(op,0xa0,0xa3) || op==0xd7 || loop || op==0x9b);
+            if (!variant && !string && !prefixed) for (const Bytes &p:ignored) add(p,escape,op,-1,nullptr);
+            if (!variant && loop) { add({0x64},0,op,-1,nullptr); add({0x2e},0,op,-1,nullptr); }
         }
     }
 
@@ -1519,8 +1530,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
             forms.push_back(f);
         };
         for (unsigned port:{0x40u,0x41u,0x42u,0x44u,0x45u,0x46u,0x47u,0xfdu,0xfeu,0xffu,0x100u,0x1234u,0xffffu}) {
-            for (unsigned op=0xe4;op<=0xe7 && port<0x100;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
-            for (unsigned op=0xec;op<=0xef;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
+            for (unsigned op=0xe4;op<=0xe7 && port<0x100;++op) { io({},op,port,-1); io({0x66},op,port,-1); io({0x64},op,port,-1); io({0x67},op,port,-1); }
+            for (unsigned op=0xec;op<=0xef;++op) { io({},op,port,-1); io({0x66},op,port,-1); io({0x64},op,port,-1); io({0x67},op,port,-1); }
             for (unsigned op=0x6c;op<=0x6f;++op) {
                 io({},op,port,-1); io({0x66},op,port,-1); io({0x67},op,port,-1);
                 io({0xf3},op,port,3); io({0xf3,0x66},op,port,2); io({0x66,0xf3},op,port,2); io({0xf3},op,port,0);
@@ -2010,4 +2021,6 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"ports\":%u,\"uncovered\":%u,\"early_loads\":%lu,\"commits\":%lu}}\n",
                 virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : paged ? "paged32" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,reached,uncovered,
                 Machine::early_loads,Machine::commits);
+    std::fflush(stdout);
+    check(!(stopped || different || wrong || flagged || stored || reached),"the RTL does not agree with the Pentium on every form");
 }

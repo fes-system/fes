@@ -283,7 +283,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil}, nil
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil,
+			typedMedia: misterTypedMedia(inspection.Descriptor, launchMedia)}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
 	response := protocol.CachedLaunchResponse{Status: status}
@@ -329,15 +330,16 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 		binding.Stream = media.stream
-		// The DE10 upstream-binary profiles keep cartridge saves per game. A
-		// MiSTer port behind the DE25 shell shares their core ids but not their
-		// save path, so the profile, not the id, decides. The Neo Geo port's
-		// binding only lets its cartridge pass the stream's 32 MiB.
+		// The DE10 upstream-binary profiles and the ports behind the DE25
+		// MiSTer shell keep cartridge saves per game.
 		profile := status.CorePackage.ProgrammingProfile
 		if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
 			(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
-			protocol.MisterPsxActive(status.CorePackage) || protocol.MisterNeoGeoActive(status.CorePackage)) {
+			protocol.MisterShellActive(status.CorePackage)) {
 			binding.GameID, binding.BaseMediaID = entry.GameID, media.mediaID
+		}
+		if media.stream && protocol.MisterShellActive(status.CorePackage) {
+			binding.Extension = media.extension
 		}
 		mediaCtx := ctx
 		var mediaCancel context.CancelFunc
@@ -464,6 +466,9 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
+	// typedMedia says a streamed file loads only as the type its extension
+	// names, so the kit must read that extension.
+	typedMedia bool
 	// machine binds an AT or XT launch to its game and media.
 	// hardDisk uploads that disk when the kit does not hold it yet.
 	machine *protocol.LibraryMachineBinding

@@ -1,0 +1,700 @@
+package catalog
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+// An arcade game is a MiSTer .mra file: XML that names the core (rbf) and
+// lists how to assemble the core's downloads from MAME set zips. This file
+// follows Main_MiSTer's support/arcade/mra_loader.cpp event by event, since
+// published MRAs rely on what that loader does.
+
+const (
+	arcadeMagic       = "FESMRA1\x00"
+	arcadeHeaderBytes = 32
+	arcadeDIPIndex    = 254
+	maxMRABytes       = 16 << 20
+)
+
+// IsArcadeGame identifies the files an arcade library lists.
+func IsArcadeGame(name string) bool { return strings.EqualFold(path.Ext(name), ".mra") }
+
+var arcadeCoreName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,80}$`)
+
+// ArcadeCoreID is the MiSTer port an MRA runs on: mister.<rbf>, with the
+// MRA's core file name in lower case.
+func ArcadeCoreID(libraryRoot, mraPath string) (string, error) {
+	root, err := os.OpenRoot(libraryRoot)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	decoder, err := openMRA(root, mraPath)
+	if err != nil {
+		return "", err
+	}
+	inside := false
+	for {
+		token, err := decoder.RawToken()
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("the MRA names no core (rbf)")
+		}
+		if err != nil {
+			return "", fmt.Errorf("read MRA: %w", err)
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			inside = strings.EqualFold(t.Name.Local, "rbf")
+		case xml.EndElement:
+			inside = false
+		case xml.CharData:
+			if !inside {
+				continue
+			}
+			name := strings.ToLower(strings.TrimSpace(string(t)))
+			if !arcadeCoreName.MatchString(name) {
+				return "", fmt.Errorf("the MRA names an invalid core %q", name)
+			}
+			return "mister." + name, nil
+		}
+	}
+}
+
+var mraComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// openMRA reads an MRA as leniently as Main_MiSTer's parser: comments may
+// hold "--", and a stray Latin-1 byte does not spoil the file.
+func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
+	file, err := root.Open(mraPath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxMRABytes {
+		return nil, fmt.Errorf("the MRA is not a regular file of at most %d MiB", maxMRABytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxMRABytes))
+	if err != nil {
+		return nil, err
+	}
+	data = mraComment.ReplaceAll(bytes.ToValidUTF8(data, []byte("?")), nil)
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	decoder.Strict = false
+	decoder.Entity = xml.HTMLEntity
+	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+	return decoder, nil
+}
+
+// OpenArcade assembles an MRA's downloads into one FESMRA1 stream for the
+// MiSTer shell runtime (libmister-runtime mister_arcade.hpp). The header is
+// the 8-byte magic, then little-endian u32s: the download count, the sizes of
+// the button names and defaults, the NVRAM index and size, and zero. After it
+// come {u32 index, u32 size} per download, the names, the defaults, and the
+// downloads in the order Main_MiSTer sends them, the DIP switches last.
+//
+// The MAME zips are looked up as MiSTer lays them out: in a mame folder (or
+// hbmame, for a zip named with that path) beside the MRA or in any folder
+// above it up to the library root. A zip beside the MRA serves too.
+func OpenArcade(ctx context.Context, libraryRoot, mraPath, _ string) (*PceCDImage, error) {
+	root, err := os.OpenRoot(libraryRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	decoder, err := openMRA(root, mraPath)
+	if err != nil {
+		return nil, err
+	}
+	zips := newArcadeZips(root, path.Dir(mraPath))
+	defer zips.Close()
+	build := arcadeBuild{ctx: ctx, zips: zips}
+	if err := build.run(decoder); err != nil {
+		return nil, err
+	}
+	stream, err := build.stream()
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(stream)
+	return &PceCDImage{Reader: bytes.NewReader(stream), Size: int64(len(stream)), Digest: hex.EncodeToString(sum[:])}, nil
+}
+
+type arcadeDownload struct {
+	index uint8
+	data  []byte
+}
+
+// arcadeBuild is the state Main_MiSTer keeps over an MRA's elements.
+type arcadeBuild struct {
+	ctx       context.Context
+	zips      *arcadeZips
+	downloads []arcadeDownload
+	size      int
+
+	buttonNames, buttonDefaults string
+	nvramIndex, nvramSize       uint32
+
+	// rom0Problem is the last thing that kept an index 0 ROM from being
+	// whole. A valid index 0 ROM, or another index 0 element, clears it.
+	// Main_MiSTer drops the other ROMs' problems with it and starts the core
+	// without them; problem keeps the first of those.
+	rom0Problem, problem error
+	validROM0            bool
+
+	insideROM, insideInterleave, insideSwitches bool
+	rom                                         arcadeROM
+	romIndex                                    int
+	romZIP, romMD5                              string
+	hash                                        []byte // the parts' bytes, in order, as the md5 covers them
+
+	part  arcadePart
+	patch struct {
+		offset int
+		xor    bool
+	}
+	text strings.Builder
+
+	dips       int
+	dipDefault uint64
+}
+
+type arcadePart struct {
+	name, zip              string
+	crc                    uint32
+	offset, length, repeat int
+	laneMap                uint32
+}
+
+func (b *arcadeBuild) run(decoder *xml.Decoder) error {
+	for {
+		if err := b.ctx.Err(); err != nil {
+			return err
+		}
+		token, err := decoder.RawToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read MRA: %w", err)
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			err = b.start(strings.ToLower(t.Name.Local), t.Attr)
+		case xml.CharData:
+			b.text.Write(t)
+		case xml.EndElement:
+			err = b.end(strings.ToLower(t.Name.Local))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if b.rom0Problem != nil && !b.validROM0 {
+		return b.rom0Problem
+	}
+	if b.problem != nil {
+		return b.problem
+	}
+	if b.dips > 0 {
+		return b.add(arcadeDIPIndex, binary.LittleEndian.AppendUint64(nil, b.dipDefault))
+	}
+	return nil
+}
+
+func (b *arcadeBuild) add(index uint8, data []byte) error {
+	b.size += len(data)
+	if b.size > int(protocol.MaxMediaStreamBytes) {
+		return arcadeTooLarge()
+	}
+	b.downloads = append(b.downloads, arcadeDownload{index, data})
+	return nil
+}
+
+func arcadeTooLarge() error {
+	return fmt.Errorf("the game's ROMs exceed the %d MiB media stream", protocol.MaxMediaStreamBytes>>20)
+}
+
+func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
+	b.text.Reset()
+	attribute := func(name string) string {
+		for _, a := range attributes {
+			if strings.EqualFold(a.Name.Local, name) {
+				return a.Value
+			}
+		}
+		return ""
+	}
+	b.part = arcadePart{repeat: 1}
+	switch tag {
+	case "rom":
+		b.insideROM, b.insideInterleave = true, false
+		b.rom = arcadeROM{unit: 1}
+		b.romIndex = int(cNumber(attribute("index"), 10))
+		b.romZIP, b.romMD5, b.hash = attribute("zip"), attribute("md5"), nil
+		if b.romIndex < 0 || b.romIndex > 255 {
+			return fmt.Errorf("the MRA has a ROM with invalid index %d", b.romIndex)
+		}
+		if cNumber(attribute("address"), 0) != 0 {
+			return errors.New("this core takes its ROMs straight into DDR3, which FES does not support yet")
+		}
+		if b.romIndex == 0 && b.romZIP != "" {
+			b.rom0Problem = nil
+		}
+	case "interleave":
+		if !b.insideROM {
+			break
+		}
+		b.insideInterleave = true
+		input, output := int64(8), cNumber(attribute("output"), 0)
+		if value := attribute("input"); value != "" {
+			input = cNumber(value, 0)
+		}
+		b.rom.unit = 1
+		if input == 8 && output >= 8 && output <= 64 && output%8 == 0 {
+			b.rom.unit = int(output / 8)
+		}
+		b.rom.alignLanes()
+	case "part":
+		b.part.name, b.part.zip = attribute("name"), attribute("zip")
+		b.part.crc = uint32(cNumber(attribute("crc"), 16))
+		b.part.offset = int(uint32(cNumber(attribute("offset"), 0)))
+		b.part.length = int(int32(cNumber(attribute("length"), 0)))
+		if value := attribute("repeat"); value != "" {
+			b.part.repeat = int(int32(cNumber(value, 0)))
+		}
+		if !b.insideROM {
+			break
+		}
+		value := attribute("map")
+		b.part.laneMap = uint32(cNumber(value, 16))
+		if !b.insideInterleave && b.part.laneMap != 0 {
+			b.rom.unit = min(len(value), 8)
+			b.rom.alignLanes()
+		}
+	case "patch":
+		b.patch.offset = int(uint32(cNumber(attribute("offset"), 0)))
+		b.patch.xor = strings.EqualFold(attribute("operation"), "xor")
+	case "switches":
+		b.insideSwitches = true
+		b.dips, b.dipDefault = 0, 0
+		for i, value := range mraHex(attribute("default")) {
+			if i < 8 {
+				b.dipDefault |= uint64(value) << (8 * i)
+			}
+		}
+	case "buttons":
+		if value := attribute("names"); value != "" {
+			b.buttonNames = value
+		}
+		if value := attribute("default"); value != "" {
+			b.buttonDefaults = value
+		}
+	case "nvram":
+		b.nvramIndex = uint32(cNumber(attribute("index"), 0))
+		b.nvramSize = uint32(cNumber(attribute("size"), 0))
+	}
+	return nil
+}
+
+func (b *arcadeBuild) end(tag string) error {
+	switch tag {
+	case "rom":
+		if !b.insideROM {
+			break
+		}
+		b.insideROM = false
+		return b.finishROM()
+	case "interleave":
+		b.insideInterleave = false
+		b.rom.unit = 1
+	case "part":
+		// Once an index 0 ROM matched its md5, later ones (the same ROM from
+		// another set layout) are not read.
+		if !b.insideROM || (b.romIndex == 0 && b.validROM0) {
+			break
+		}
+		if err := b.appendPart(); err != nil {
+			return err
+		}
+		if !b.insideInterleave {
+			b.rom.unit = 1
+		}
+	case "patch":
+		if b.insideROM {
+			b.rom.patch(b.patch.offset, mraHex(b.text.String()), b.patch.xor)
+		}
+	case "switches":
+		b.insideSwitches = false
+	case "dip":
+		if b.insideSwitches {
+			b.dips++
+		}
+	}
+	return nil
+}
+
+func (b *arcadeBuild) appendPart() error {
+	part := b.part
+	data := []byte(nil)
+	if part.name == "" {
+		data = mraHex(b.text.String())
+	} else {
+		list := part.zip
+		if list == "" {
+			list = b.romZIP
+		}
+		var err error
+		if data, err = b.zips.read(b.ctx, strings.Split(list, "|"), part); err != nil {
+			if b.ctx.Err() != nil {
+				return b.ctx.Err()
+			}
+			b.fail(err)
+			return nil
+		}
+	}
+	for range part.repeat {
+		if len(b.hash)+len(data) > int(protocol.MaxMediaStreamBytes) || !b.rom.append(data, part.laneMap) {
+			return arcadeTooLarge()
+		}
+		b.hash = append(b.hash, data...)
+	}
+	return nil
+}
+
+func (b *arcadeBuild) fail(err error) {
+	if b.romIndex == 0 {
+		b.rom0Problem = err
+	} else if b.problem == nil {
+		b.problem = err
+	}
+}
+
+func (b *arcadeBuild) finishROM() error {
+	sum := md5.Sum(b.hash)
+	unchecked := b.romMD5 == "" || strings.EqualFold(b.romMD5, "none")
+	// The md5 of a ROM with no zip of its own is not enforced.
+	matches := b.romZIP == "" || strings.EqualFold(b.romMD5, hex.EncodeToString(sum[:]))
+	if !unchecked {
+		if !matches {
+			if b.romIndex != 0 || b.rom0Problem == nil {
+				b.fail(fmt.Errorf("ROM %d from %s does not match the MRA's md5: the set is a different MAME version",
+					b.romIndex, strings.ReplaceAll(b.romZIP, "|", " or ")))
+			}
+		} else if b.romIndex == 0 {
+			b.validROM0, b.rom0Problem = true, nil
+		}
+	}
+	if data := b.rom.bytes(); len(data) > 0 && (matches || unchecked) {
+		return b.add(uint8(b.romIndex), data)
+	}
+	return nil
+}
+
+func (b *arcadeBuild) stream() ([]byte, error) {
+	size := arcadeHeaderBytes + 8*len(b.downloads) + len(b.buttonNames) + len(b.buttonDefaults) + b.size
+	if size > int(protocol.MaxMediaStreamBytes) {
+		return nil, arcadeTooLarge()
+	}
+	stream := append(make([]byte, 0, size), arcadeMagic...)
+	for _, word := range []uint32{uint32(len(b.downloads)), uint32(len(b.buttonNames)), uint32(len(b.buttonDefaults)),
+		b.nvramIndex, b.nvramSize, 0} {
+		stream = binary.LittleEndian.AppendUint32(stream, word)
+	}
+	for _, download := range b.downloads {
+		stream = binary.LittleEndian.AppendUint32(stream, uint32(download.index))
+		stream = binary.LittleEndian.AppendUint32(stream, uint32(len(download.data)))
+	}
+	stream = append(append(stream, b.buttonNames...), b.buttonDefaults...)
+	for _, download := range b.downloads {
+		stream = append(stream, download.data...)
+	}
+	return stream, nil
+}
+
+// arcadeROM is one download as its parts fill it. Interleaved parts each
+// write some bytes of every unit, and each byte lane of the unit has its own
+// fill position; the first lane's is the ROM's length.
+type arcadeROM struct {
+	data  []byte
+	unit  int
+	lanes [8]int
+}
+
+func (r *arcadeROM) alignLanes() {
+	for i := range r.lanes {
+		r.lanes[i] = r.lanes[0]
+	}
+}
+
+func (r *arcadeROM) bytes() []byte { return r.data[:min(r.lanes[0], len(r.data))] }
+
+// append writes a part through its map: hex digit n of the map, from the
+// right, says which of the part's bytes (1 is the first) goes to byte n of
+// each unit. It reports whether the ROM still fits the stream.
+func (r *arcadeROM) append(data []byte, laneMap uint32) bool {
+	if laneMap == 0 {
+		laneMap = 1
+	}
+	lane := 0
+	for lane < r.unit && laneMap>>(4*lane)&0xf == 0 {
+		lane++
+	}
+	if lane >= r.unit {
+		return true // Main_MiSTer drops a part whose map is outside the unit.
+	}
+	var offsets []int
+	gaps := 0
+	for i := 0; i < r.unit; i++ {
+		if digit := int(laneMap >> (4 * i) & 0xf); digit != 0 {
+			offsets = append(offsets, lane+digit-1+gaps)
+		} else if len(offsets) > 0 {
+			gaps++
+		}
+	}
+	units := (len(data) + len(offsets) - 1) / len(offsets)
+	if units == 0 {
+		return true
+	}
+	end := r.lanes[lane] + (units-1)*r.unit + max(r.unit, slices.Max(offsets)+1)
+	if end > int(protocol.MaxMediaStreamBytes) {
+		return false
+	}
+	if end > len(r.data) {
+		r.data = append(r.data, make([]byte, end-len(r.data))...)
+	}
+	for at := r.lanes[lane]; len(data) > 0; at += r.unit {
+		for _, offset := range offsets {
+			if len(data) == 0 {
+				break
+			}
+			r.data[at+offset] = data[0]
+			data = data[1:]
+		}
+	}
+	r.lanes[lane] += units * r.unit
+	return true
+}
+
+// patch overwrites or XORs assembled bytes. Main_MiSTer ignores a patch that
+// runs past the ROM.
+func (r *arcadeROM) patch(offset int, data []byte, xor bool) {
+	rom := r.bytes()
+	if offset+len(data) > len(rom) {
+		return
+	}
+	for i, value := range data {
+		if xor {
+			value ^= rom[offset+i]
+		}
+		rom[offset+i] = value
+	}
+}
+
+// mraHex reads the hex pairs of a part, patch or switch default, separated by
+// any white space or commas. A last single digit is a byte of its own.
+func mraHex(text string) []byte {
+	digits := func(c byte) byte { return (c%32 + 9) % 25 }
+	separator := func(c byte) bool { return c == '\n' || c == '\r' || c == ' ' || c == ',' || c == '\t' }
+	var data []byte
+	for i := 0; i < len(text); {
+		if separator(text[i]) {
+			i++
+			continue
+		}
+		if i+1 == len(text) {
+			return append(data, digits(text[i]))
+		}
+		data = append(data, digits(text[i])<<4+digits(text[i+1]))
+		i += 2
+	}
+	return data
+}
+
+// cNumber is C's strtoul: the number a string starts with, or 0. Base 0
+// takes the 0x and 0 prefixes.
+func cNumber(text string, base int) int64 {
+	text = strings.TrimSpace(text)
+	negative := strings.HasPrefix(text, "-")
+	text = strings.TrimLeft(text, "+-")
+	hexadecimal := len(text) > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')
+	switch {
+	case hexadecimal && (base == 0 || base == 16):
+		text, base = text[2:], 16
+	case base == 0 && strings.HasPrefix(text, "0"):
+		base = 8
+	case base == 0:
+		base = 10
+	}
+	end := 0
+	for end < len(text) {
+		if _, err := strconv.ParseUint(text[end:end+1], base, 64); err != nil {
+			break
+		}
+		end++
+	}
+	value, _ := strconv.ParseInt(text[:end], base, 64)
+	if negative {
+		return -value
+	}
+	return value
+}
+
+// arcadeZips opens each set zip an MRA names once.
+type arcadeZips struct {
+	root    *os.Root
+	folders []string
+	opened  map[string]*arcadeZip
+}
+
+type arcadeZip struct {
+	file   *os.File
+	reader *zip.Reader
+	err    error
+}
+
+func newArcadeZips(root *os.Root, mraFolder string) *arcadeZips {
+	zips := &arcadeZips{root: root, opened: map[string]*arcadeZip{}}
+	for folder := mraFolder; ; folder = path.Dir(folder) {
+		zips.folders = append(zips.folders, folder)
+		if folder == "." || folder == "/" {
+			return zips
+		}
+	}
+}
+
+func (z *arcadeZips) Close() {
+	for _, opened := range z.opened {
+		if opened.file != nil {
+			_ = opened.file.Close()
+		}
+	}
+}
+
+func (z *arcadeZips) open(name string) (*zip.Reader, error) {
+	if opened, ok := z.opened[name]; ok {
+		return opened.reader, opened.err
+	}
+	opened := &arcadeZip{}
+	z.opened[name] = opened
+	candidates := make([]string, 0, 2*len(z.folders))
+	for _, folder := range z.folders {
+		if !strings.HasPrefix(name, "/") {
+			candidates = append(candidates, path.Join(folder, "mame", name))
+		}
+		candidates = append(candidates, path.Join(folder, name))
+	}
+	opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
+	for _, candidate := range candidates {
+		info, err := z.root.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		file, err := z.root.Open(candidate)
+		if err != nil {
+			opened.err = err
+			break
+		}
+		opened.file = file
+		opened.reader, opened.err = zip.NewReader(file, info.Size())
+		if opened.err != nil {
+			opened.err = fmt.Errorf("%s: %w", candidate, opened.err)
+		}
+		break
+	}
+	return opened.reader, opened.err
+}
+
+// read finds a part in the first of the zips that holds it, by CRC and then
+// by name, and returns the bytes its offset and length select.
+func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart) ([]byte, error) {
+	var missing, present []string
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		reader, err := z.open(name)
+		if errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, path.Base(name))
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		present = append(present, path.Base(name))
+		if member := arcadeMember(reader, part); member != nil {
+			return readArcadeMember(ctx, member, part)
+		}
+	}
+	switch {
+	case len(present) > 0:
+		return nil, fmt.Errorf("%s is not in %s", part.name, strings.Join(present, " or "))
+	case len(missing) > 0:
+		return nil, fmt.Errorf("%s is not in the library's mame folder", strings.Join(missing, " or "))
+	}
+	return nil, fmt.Errorf("the MRA names no zip for %s", part.name)
+}
+
+func arcadeMember(reader *zip.Reader, part arcadePart) *zip.File {
+	if part.crc != 0 {
+		for _, member := range reader.File {
+			if member.CRC32 == part.crc && !member.FileInfo().IsDir() {
+				return member
+			}
+		}
+	}
+	for _, member := range reader.File {
+		if strings.EqualFold(member.Name, part.name) && !member.FileInfo().IsDir() {
+			return member
+		}
+	}
+	return nil
+}
+
+func readArcadeMember(ctx context.Context, member *zip.File, part arcadePart) ([]byte, error) {
+	if member.UncompressedSize64 > uint64(protocol.PceCDMaxBytes) || uint64(part.offset) > member.UncompressedSize64 {
+		return nil, fmt.Errorf("%s is shorter than the MRA expects", member.Name)
+	}
+	size := int64(member.UncompressedSize64) - int64(part.offset)
+	if part.length > 0 {
+		size = min(size, int64(part.length))
+	}
+	if size > protocol.MaxMediaStreamBytes {
+		return nil, arcadeTooLarge()
+	}
+	file, err := member.Open()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", member.Name, err)
+	}
+	defer file.Close()
+	source := contextReader{ctx, file}
+	if _, err := io.CopyN(io.Discard, source, int64(part.offset)); err != nil {
+		return nil, fmt.Errorf("%s: %w", member.Name, err)
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(source, data); err != nil {
+		return nil, fmt.Errorf("%s: %w", member.Name, err)
+	}
+	return data, nil
+}

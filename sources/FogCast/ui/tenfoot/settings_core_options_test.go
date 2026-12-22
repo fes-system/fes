@@ -1,161 +1,213 @@
 package tenfoot
 
 import (
-	"errors"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func coreOptionTargets() []coreoptions.Target {
-	schema := coreoptions.Schema{Layout: "machine.v1", Options: []coreoptions.Option{
-		{Key: "port", Label: "I/O port", Group: "Audio", Help: "Match the port in the game.", Default: "a",
-			Choices: []coreoptions.Choice{{ID: "a", Label: "220h", Value: 0x220}, {ID: "b", Label: "240h", Value: 0x240}, {ID: "c", Label: "260h", Value: 0x260}}},
-	}}
-	disk := strings.Repeat("a", 64)
-	return []coreoptions.Target{
-		{CoreID: "other", CoreName: "Other", GameID: "solo", Title: "Standalone", Schema: schema},
-		{CoreID: "pc", CoreName: "Personal computer", GameID: "one", Title: "One", DiskID: disk, DiskName: "Work.img", Schema: schema},
-		{CoreID: "pc", CoreName: "Personal computer", GameID: "two", Title: "Two", DiskID: disk, DiskName: "Work.img", Schema: schema},
-	}
-}
-
-func TestCoreOptionsPanelCascadeAndReset(t *testing.T) {
-	targets := coreOptionTargets()
-	store := &testPreferenceStore{data: []byte(`{"kit_name":"Cabinet","menu_sounds":true}`)}
-	open := func() *App {
-		a := pairedKitSettingsApp(t)
-		if err := a.SetPreferenceStore(store); err != nil {
-			t.Fatal(err)
+func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
+	var mu sync.Mutex
+	region := uint(0)
+	refuse := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/core-options" {
+			http.NotFound(w, r)
+			return
 		}
-		a.SetCoreOptions(func() []coreoptions.Target { return targets })
-		a.games = []hostclient.Game{{ID: "two", Title: "Two", CoreID: "pc"}}
-		a.grid.SetCount(len(a.games))
-		a.HandleCommand(CmdSettings, time.Now())
-		focusSettingsRow(t, a, coreOptionPrefix+"port", time.Now())
-		return a
-	}
-	app := open()
-	press := func(c Command) { app.HandleCommand(c, time.Now()) }
-	expect := func(value, inherited string) {
-		t.Helper()
-		r := settingsRowByID(t, app, coreOptionPrefix+"port")
-		if r.Value != value || r.InheritedFrom != inherited || r.IsCustom != (inherited == "") || r.Badge != "Audio" || !strings.Contains(r.Description, "Match the port") {
-			t.Fatalf("option %v, want %s inherited from %q", r, value, inherited)
+		var req protocol.CoreOptionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
 		}
-	}
-	if got := settingsRowByID(t, app, coreOptionTitleRow).Value; got != "Two" {
-		t.Fatalf("did not open on focused game: %s", got)
-	}
-	expect("220h", "Default")
-	press(CmdFilterNext) // Game -> Core
-	press(CmdRight)
-	expect("240h", "")
-	press(CmdFilterNext) // Core -> Hard disk
-	if got := settingsRowByID(t, app, coreOptionScopeRow).Value; !strings.Contains(got, "Work.img") {
-		t.Fatalf("hard disk missing from scope: %s", got)
-	}
-	expect("240h", "Core")
-	press(CmdSelect)
-	expect("260h", "")
-	press(CmdFilterNext) // Hard disk -> Game
-	expect("260h", "Hard disk")
-	press(CmdRight)
-	expect("220h", "")
-	if !strings.Contains(app.Snapshot().Settings.Hint, "X reset") {
-		t.Fatal("missing reset hint")
-	}
-	app = open()
-	expect("220h", "")
-	press(CmdFilterPrev)
-	if r := settingsRowByID(t, app, coreOptionPrefix+"port"); !strings.Contains(r.Description, "220h") {
-		t.Fatal("editing disk should explain game's different launch value")
-	}
-	press(CmdFilterNext)
-	press(CmdSortCycle)
-	expect("260h", "Hard disk")
-	press(CmdUp)
-	press(CmdUp)
-	press(CmdLeft) // One shares the disk
-	expect("260h", "Hard disk")
-	press(CmdUp)
-	press(CmdRight) // Other core
-	expect("220h", "Default")
-	press(CmdDown)
-	press(CmdDown)
-	press(CmdRight)
-	if got := settingsRowByID(t, app, coreOptionScopeRow).Value; got != "This game" {
-		t.Fatalf("offered disk scope for a standalone entry: %q", got)
-	}
-	prefs, err := decodeTenfootPrefs(store.data)
-	if err != nil || prefs.KitName != "Cabinet" || !prefs.MenuSounds || len(prefs.CoreOptions) != 2 {
-		t.Fatalf("unrelated prefs lost or override not pruned: %s (%v)", store.data, err)
-	}
-}
-
-func TestCoreOptionsPanelRefreshAndSaveErrors(t *testing.T) {
-	app := pairedKitSettingsApp(t)
-	store := &testPreferenceStore{data: []byte("{}"), writeErr: errors.New("volume full")}
-	if err := app.SetPreferenceStore(store); err != nil {
-		t.Fatal(err)
-	}
-	var targets []coreoptions.Target
-	app.SetCoreOptions(func() []coreoptions.Target { return targets })
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Set != nil && refuse {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if req.Set != nil && req.Set.ID == 70 {
+			region = req.Set.Value
+		}
+		options := []protocol.CoreOption{{ID: 70, Label: "Region", Values: []string{"NTSC", "PAL"}, Value: region, NextLaunch: true}}
+		if region == 1 {
+			// A setting that shows only in PAL, ahead of the one in use.
+			options = append([]protocol.CoreOption{{ID: 20, Page: "Video", Label: "Border", Values: []string{"Off", "On"}, Disabled: true}}, options...)
+		}
+		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: options})
+	}))
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
-	if strings.Contains(settingsLabels(app.Snapshot()), "Core options") {
-		t.Fatal("empty editor exposed")
+	listed := func() bool {
+		for _, row := range app.Snapshot().Settings.Rows {
+			if row.ID == settingsSectionRowPrefix+settingsSectionCoreOptions {
+				return true
+			}
+		}
+		return false
 	}
-	leaveSettings(t, app, now)
-	targets = coreOptionTargets()
-	app.HandleCommand(CmdSettings, now)
-	focusSettingsRow(t, app, coreOptionPrefix+"port", now)
+	if listed() {
+		t.Fatal("Core settings listed with no game running")
+	}
+	app.mu.Lock()
+	app.session = hostclient.SessionResult{ID: "s", State: "active", GameID: "g", Target: "kit-a", TargetID: "target-a",
+		CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("b", 64), Generation: 15,
+			ABI: hostclient.SessionCoreABI{ID: "fes.mister-shell", Major: 1, Minor: 7}}}
+	app.mu.Unlock()
+	if !listed() {
+		t.Fatal("Core settings not listed for a MiSTer port")
+	}
+	app.mu.Lock()
+	app.openSettingsSectionLocked(settingsSectionCoreOptions)
+	app.mu.Unlock()
+	rowsAre := func(want string) func(Snapshot) bool {
+		return func(snap Snapshot) bool {
+			var got []string
+			for _, row := range snap.Settings.Rows {
+				got = append(got, row.Label+"="+row.Value)
+			}
+			return strings.Join(got, " ") == want
+		}
+	}
+	waitSnapshot(t, app, rowsAre("Region=NTSC"))
+	if row := app.Snapshot().Settings.Rows[0]; !strings.Contains(row.Description, "next time a game starts") {
+		t.Fatalf("a setting that waits for the next launch says %q", row.Description)
+	}
+	app.HandleCommand(CmdRight, now)
+	waitSnapshot(t, app, rowsAre("Border=Off Region=PAL"))
+	// The row in use stays in use when another appears above it.
+	if snap := app.Snapshot().Settings; snap.Rows[snap.Index].Label != "Region" {
+		t.Fatalf("focus moved to %+v", snap.Rows[snap.Index])
+	}
+	waitIdle := func() {
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return !app.coreOptions.busy
+		})
+	}
+	waitIdle()
+	// A greyed setting takes no choice.
+	app.HandleCommand(CmdUp, now)
+	app.HandleCommand(CmdRight, now)
+	app.mu.Lock()
+	busy := app.coreOptions.busy
+	app.mu.Unlock()
+	if busy {
+		t.Fatal("a greyed setting was sent to the core")
+	}
+	app.HandleCommand(CmdDown, now)
+	mu.Lock()
+	refuse = true
+	mu.Unlock()
 	app.HandleCommand(CmdLeft, now)
-	if s := app.Snapshot().Settings; !strings.Contains(s.Status, "volume full") || s.Rows[s.Index].IsCustom {
-		t.Fatalf("write failure did not restore previous value: %+v", s)
-	}
-	leaveSettings(t, app, now)
-	pending := &queuedPreferenceStore{data: store.data}
-	if err := app.SetPreferenceStore(pending); err != nil {
-		t.Fatal(err)
-	}
-	app.HandleCommand(CmdSettings, now)
-	focusSettingsRow(t, app, coreOptionPrefix+"port", now)
-	app.HandleCommand(CmdLeft, now)
-	if s := app.Snapshot().Settings; !strings.Contains(s.Hint, "waiting to save") || !s.Rows[s.Index].IsCustom || s.Rows[s.Index].Value != "260h" {
-		t.Fatalf("queued write should be applied and marked pending: %+v", s)
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return strings.HasPrefix(snap.Settings.Status, "Core settings: ") && rowsAre("Border=Off Region=PAL")(snap)
+	})
+	// The next game's settings are its own.
+	waitIdle()
+	app.mu.Lock()
+	app.session.CorePackage = nil
+	app.mu.Unlock()
+	if !rowsAre("Core settings=no game running")(app.Snapshot()) {
+		t.Fatalf("rows=%+v", app.Snapshot().Settings.Rows)
 	}
 }
 
-func TestCoreOptionsGameInfoShortcut(t *testing.T) {
-	app, _ := startNewHome(t, 1280, 720)
-	waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "Manic Miner") && roomTextHas(s, "Ready") })
-	app.HandleCommand(CmdSelect, time.Now())
-	info := waitFor(t, app, "selected release", func(s Snapshot) bool {
-		return s.Room.ID == gameInfoRoomID && s.Room.Destination.GameID != ""
-	})
-	target := coreOptionTargets()[0]
-	target.GameID = info.Room.Destination.GameID
-	target.Title = "Selected release"
-	app.SetCoreOptions(func() []coreoptions.Target { return []coreoptions.Target{target} })
-	app.HandleCommand(CmdSettings, time.Now())
-	if s := app.Snapshot().Settings; s.Section != settingsSectionCoreOptions || settingsRowByID(t, app, coreOptionScopeRow).Value != "This game" {
-		t.Fatalf("Settings did not open on this release: %+v", s)
+func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
+	// Exercise CmdSettings with an already-active port. The portal sends
+	// only the current game identity, regardless of what the shelf selected.
+	const gameID = "kit-release-7"
+	id := uint(70)
+	var mu sync.Mutex
+	one := uint(1)
+	option := protocol.CoreOption{ID: id, Label: "Palette", Page: "Video", Values: []string{"Normal", "Arcade", "Soft"}, Value: 1, CoreValue: &one}
+	var writes []protocol.CoreOptionsRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.CoreOptionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Valid() {
+			t.Errorf("bad settings request: %+v %v", req, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Set != nil {
+			writes = append(writes, req)
+			if req.Set.ID != id || req.GameID != "" && req.GameID != gameID {
+				t.Errorf("wrong target: %+v", req)
+			}
+			value := &req.Set.Value
+			if req.Reset {
+				value = nil
+			}
+			if req.GameID == gameID {
+				option.GameValue = value
+			} else {
+				option.CoreValue = value
+			}
+			option.Value = 0
+			if option.CoreValue != nil {
+				option.Value = *option.CoreValue
+			}
+			if option.GameValue != nil {
+				option.Value = *option.GameValue
+			}
+		}
+		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{GameID: gameID, Options: []protocol.CoreOption{option}})
+	}))
+	defer server.Close()
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	a.mu.Lock()
+	a.session = hostclient.SessionResult{State: "active", ID: "running", GameID: "shelf-entry", Target: "kit", TargetID: "test-kit",
+		CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("c", 64), Generation: 22, ABI: hostclient.SessionCoreABI{ID: "fes.mister-shell", Major: 1}}}
+	a.gpuParked = true
+	a.mu.Unlock()
+	press := func(cmd Command) { a.HandleCommand(cmd, time.Now()) }
+	press(CmdSettings)
+	if a.Snapshot().Settings.Open {
+		t.Fatal("opened while display was parked")
 	}
-	app.HandleCommand(CmdBack, time.Now())
-	if s := app.Snapshot().Settings; !s.Open || s.Section != settingsSectionList {
-		t.Fatal("shortcut lost the rest of Settings")
+	a.mu.Lock()
+	a.gpuParked = false
+	a.mu.Unlock()
+	press(CmdSettings)
+	expect := func(scope, value, source string) {
+		t.Helper()
+		waitSnapshot(t, a, func(s Snapshot) bool {
+			p := s.Settings
+			return p.Open && p.LiveCore && len(p.Rows) == 2 && p.Rows[0].Value == scope &&
+				p.Rows[1].Value == value && p.Rows[1].InheritedFrom == source && p.Rows[1].IsCustom == (source == "")
+		})
 	}
-	app.HandleCommand(CmdBack, time.Now())
-	app.HandleCommand(CmdDown, time.Now())
-	waitFor(t, app, "another release", func(s Snapshot) bool {
-		return s.Room.Destination.GameID != "" && s.Room.Destination.GameID != target.GameID
-	})
-	app.HandleCommand(CmdSettings, time.Now())
-	if s := app.Snapshot().Settings; !s.Open || s.Section != settingsSectionList {
-		t.Fatal("shortcut opened for a release with no options")
+	expect("This game", "Arcade", "Core")
+	press(CmdDown)
+	press(CmdLeft) // Pin zero so it can override a non-zero core choice.
+	expect("This game", "Normal", "")
+	press(CmdFilterPrev)
+	expect("Core", "Arcade", "")
+	press(CmdRight) // Edit the hidden parent independently.
+	expect("Core", "Soft", "")
+	press(CmdFilterNext)
+	expect("This game", "Normal", "")
+	press(CmdSortCycle)
+	expect("This game", "Soft", "Core")
+	press(CmdBack)
+	if a.Snapshot().Settings.Open {
+		t.Fatal("Back exposed kit settings during play")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(writes) != 3 || writes[0].GameID != gameID || writes[0].Set.Value != 0 || writes[0].Reset ||
+		writes[1].GameID != "" || writes[1].Set.Value != 2 || !writes[2].Reset || writes[2].GameID != gameID {
+		t.Fatalf("wrong scope or reset: %+v", writes)
 	}
 }

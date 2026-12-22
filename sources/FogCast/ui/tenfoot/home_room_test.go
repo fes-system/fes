@@ -211,7 +211,6 @@ func TestHomeRoomSurvivesPrefsSave(t *testing.T) {
 	if err := saveTenfootPrefs(path, tenfootPrefs{
 		SafeAreaPct: DefaultSafeAreaPct,
 		Layout:      "grid",
-		Home:        "rooms",
 		HomeRoom:    "main-menu",
 	}); err != nil {
 		t.Fatal(err)
@@ -227,7 +226,7 @@ func TestHomeRoomSurvivesPrefsSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.HomeRoom != "main-menu" || got.Home != "rooms" {
+	if got.HomeRoom != "main-menu" {
 		t.Fatalf("prefs after save %+v", got)
 	}
 	raw, err := os.ReadFile(path)
@@ -245,13 +244,12 @@ func TestHomeRoomFlagPrefEnvPrecedence(t *testing.T) {
 	if err := saveTenfootPrefs(path, tenfootPrefs{
 		SafeAreaPct: DefaultSafeAreaPct,
 		Layout:      "grid",
-		Home:        "rooms",
 		HomeRoom:    "from-pref",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	opts := Options{PrefsPath: path}.normalized()
-	if opts.HomeRoom != "from-pref" || opts.Home != "rooms" {
+	if opts.HomeRoom != "from-pref" {
 		t.Fatalf("pref %#v", opts.HomeRoom)
 	}
 	opts = Options{PrefsPath: path, HomeRoom: "from-flag"}.normalized()
@@ -280,7 +278,6 @@ func TestConfiguredAppAppliesHomeRoom(t *testing.T) {
 	opts := Options{
 		APIBase:   "http://127.0.0.1:9",
 		PrefsPath: path,
-		Home:      "rooms",
 		HomeRoom:  "main-menu",
 		Theme:     "default",
 		Width:     1280,
@@ -297,36 +294,10 @@ func TestConfiguredAppAppliesHomeRoom(t *testing.T) {
 	}
 }
 
-// Home is rooms on every backend. A saved "library" from the old Settings
-// switch is not read; only an explicit -home library (diagnostics) keeps it.
-func TestHomeIsRoomsUnlessDiagnosticFlag(t *testing.T) {
-	for _, tc := range []struct {
-		name, saved, flag string
-		set               bool
-		want              string
-	}{
-		{name: "unset", want: "rooms"},
-		{name: "saved library", saved: "library", want: "rooms"},
-		{name: "flag rooms", flag: "rooms", set: true, want: "rooms"},
-		{name: "flag library", flag: "library", set: true, want: "library"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "tenfoot.json")
-			if err := saveTenfootPrefs(path, tenfootPrefs{Home: tc.saved}); err != nil {
-				t.Fatal(err)
-			}
-			opts := Options{PrefsPath: path, Home: tc.flag, HomeSet: tc.set}.normalized()
-			if opts.Home != tc.want {
-				t.Fatalf("home = %q, want %q", opts.Home, tc.want)
-			}
-		})
-	}
-}
-
 func TestKitHomeDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
-	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
@@ -346,7 +317,7 @@ func TestKitHomeDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 
 func TestKitHomeAllCoresBackKeepsHome(t *testing.T) {
 	h := newRoomHost(t)
-	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
@@ -392,7 +363,7 @@ func TestConfiguredInstalledHomeRecoversStartupList(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Pong is held back from v1, so the fixture lists all cores.
-	opts := Options{GFX: "menu-display", APIBase: h.server.URL, Home: "rooms", HomeSet: true, AllCores: true, PrefsPath: prefs}.normalized()
+	opts := Options{GFX: "menu-display", APIBase: h.server.URL, AllCores: true, PrefsPath: prefs}.normalized()
 	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +410,7 @@ func TestThemeDefaultsToRetro(t *testing.T) {
 func TestKitHomeSearchTakesTypedText(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
-	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
@@ -476,7 +447,7 @@ func TestKitHomeSearchTakesTypedText(t *testing.T) {
 func TestBackWithNoRoomGoesHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
-	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())

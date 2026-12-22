@@ -26,6 +26,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
@@ -1337,7 +1338,17 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an
 // active fes.mister-shell session that declares fes.media.blob.
-func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) (result error) {
+func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) error {
+	cartridge, err := mistershell.ParseCartridge(data)
+	if err != nil {
+		return err
+	}
+	return s.loadMisterShellMedia(ctx, session, cartridge, protocol.DevelopmentMediaBinding{})
+}
+
+// The upload endpoint verifies a supplied library binding against the bytes
+// before taking the operation lock. A direct upload has no library binding.
+func (s *ProgramService) loadMisterShellMedia(ctx context.Context, session ProgramSession, cartridge mistershell.Cartridge, binding protocol.DevelopmentMediaBinding) (result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -1351,21 +1362,37 @@ func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session Progr
 	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
 		return computer.ErrArgument
 	}
+	data := cartridge.Game()
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(data)
+	}
+	// Stage the identity until the driver admits the swap. In particular,
+	// an incompatible memory clock must leave the running session usable.
+	next := p.settings
+	var resolve mistershell.OptionResolver
+	if next.target.CoreID != "" {
+		if binding.GameID == "" {
+			setCartridgeID(&next.target, sum)
+		} else {
+			next.target.GameID, next.target.Title = binding.GameID, binding.GameID
+		}
+		resolve = next.resolveMisterOptions
+	}
 	if err := p.pauseNetwork(ctx); err != nil {
 		return err
 	}
 	defer p.finishNetwork(&result)
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := m.LoadMedia(bounded, data); err != nil {
+	if err := m.LoadCartridge(bounded, cartridge, binding.Extension, resolve); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return err
 		}
 		return p.fail(err)
 	}
-	sum := sha256HexBytes(data)
+	p.settings = next
 	if p.settings.target.CoreID != "" {
-		setCartridgeID(&p.settings.target, sum)
 		if err := p.applyMisterOptions(bounded, m, view.Identity.PackageID, true); err != nil {
 			return p.fail(err)
 		}

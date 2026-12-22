@@ -209,35 +209,36 @@ func (s *launchSettings) removeOverrides(words []uint16) {
 	}
 }
 
-// Streamed cartridges have no library ID on the FileIO wire. Use the same
-// immutable identity for a retained anonymous cartridge and a stream.
+// Use the same immutable identity for an anonymous retained cartridge and an
+// anonymous stream. A bound stream uses its verified library game ID instead.
 func setCartridgeID(t *coreoptions.Target, sum string) {
 	t.GameID, t.Title = "media-"+sum, "Cartridge "+sum[:8]
 }
 
+// Use the exact same profile snapshot before and after the cartridge. The
+// driver replaces the previous selection even if this game has no picks.
+func (s *launchSettings) resolveMisterOptions(schema coreoptions.Schema) map[string]uint16 {
+	s.target.Schema = schema
+	values := make(map[string]uint16)
+	for _, o := range schema.Options {
+		if c, source := s.profiles.Resolve(s.target, coreoptions.Game, o); source != coreoptions.Factory {
+			values[o.Key] = c.Value
+		}
+	}
+	return values
+}
+
 // Before Start only unconditional fields are available. Refresh after FileIO
-// for game-specific switches. Replace the entire selection even if this game
-// has no picks, so switching cartridges also clears the previous game's DIPs.
+// for game-specific switches.
 func (p *programService) applyMisterOptions(ctx context.Context, m *mistershell.Driver, pkg string, afterMedia bool) error {
-	t := p.settings.target
-	if t.CoreID == "" {
+	if p.settings.target.CoreID == "" {
 		return nil
 	}
-	err := m.ConfigureOptions(ctx, func(schema coreoptions.Schema) map[string]uint16 {
-		t.Schema = schema
-		values := make(map[string]uint16)
-		for _, o := range schema.Options {
-			if c, source := p.settings.profiles.Resolve(t, coreoptions.Game, o); source != coreoptions.Factory {
-				values[o.Key] = c.Value
-			}
-		}
-		return values
-	})
-	if err != nil {
+	if err := m.ConfigureOptions(ctx, p.settings.resolveMisterOptions); err != nil {
 		return err
 	}
-	p.settings.target = t
 	if !afterMedia {
+		t := p.settings.target
 		p.viewMu.Lock()
 		defer p.viewMu.Unlock()
 		lib := &p.optionLibrary

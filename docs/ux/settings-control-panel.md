@@ -128,6 +128,18 @@ neither panel becomes a long list:
 - **CPU HDMI mode** (`cpu-hdmi-mode`): `Beam` (`beam`), `Stripe` (`stripe`),
   `Frame` (`frame`).
 
+### Core settings (`section-core-options`)
+[Core settings](../core-options.md) has its own scope selector. On DE25
+FesOS, pick a core and title or enter through Game info. Left/Right changes
+one setting, LB/RB switches between Core, Hard disk and This game where
+available, and X resets that setting to its parent. The inspector names
+the source, shows help and explains a more specific override.
+
+During a Linux MiSTer session the same section reads the running menu.
+The kit offers Core and, for a bound cartridge, This game. It applies most
+changes immediately and marks options that wait for the next launch.
+Back leaves the section without opening kit-wide settings over a game.
+
 ## Override cascade (`All Systems → System → Game`)
 
 Stored sparsely in `tenfoot.json` under `overrides`:
@@ -159,8 +171,8 @@ Stored sparsely in `tenfoot.json` under `overrides`:
   `Effective(system, game)` resolves `game override → system override → default`.
   Setting a field back to its inherited parent value automatically prunes the
   redundant override key, and empty override maps are pruned cleanly.
-- **Non-overridable sections** (`Folders`, `Firmware`, `Bluetooth`, `Network`,
-  `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
+- **Non-overridable sections** (`Folders`, `Firmware`, `Bluetooth`,
+  `Network`, `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
   kit-wide; opening one from a System/Game scope switches back to `All Systems`
   with an honest status message.
 - **Active Overrides view:** Reachable from the Scope bar or `Y` on the Control

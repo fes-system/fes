@@ -8,7 +8,8 @@ import (
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,
 // Settings map). Settings opens on the section list; a section is listed
-// only when it has rows, and Controllers only while a pad is attached. Library &
+// only when it has rows, Core settings for an installed profile or live port, and
+// Controllers only while a pad is attached. Library &
 // rooms holds the rows outside v1 and is listed with Show all cores.
 const (
 	settingsSectionList           = ""
@@ -32,7 +33,7 @@ const (
 var settingsSectionTitles = map[string]string{
 	settingsSectionDisplay:        "Display",
 	settingsSectionEffects:        "Screen FX",
-	settingsSectionCoreOptions:    "Core options",
+	settingsSectionCoreOptions:    "Core settings",
 	settingsSectionControllers:    "Controllers",
 	settingsSectionBluetooth:      "Bluetooth",
 	settingsSectionFolders:        "Games folders",
@@ -129,6 +130,7 @@ type SettingsRow struct {
 	IsCustom      bool
 	InheritedFrom string
 	Alert         bool
+	Disabled      bool
 }
 
 // SettingsSnapshot is the settings view shown by the renderer.
@@ -138,6 +140,7 @@ type SettingsSnapshot struct {
 	Section string
 	// Title is "Settings" on the Control Panel root, else the section's name.
 	Title               string
+	LiveCore            bool
 	Index               int
 	Rows                []SettingsRow
 	Loading             bool
@@ -197,9 +200,16 @@ func (a *App) settingsBlockedLocked() bool {
 
 func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
+		// During play only the running port's own menu is available.
+		// Never unpark the GPU or open kit-wide settings over a game.
+		if a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
+			!a.sessionDisplayUncertain && a.stopPhase != "stopping" && !a.developmentLoadingLocked() {
+			a.settingsOpen = true
+			a.openSettingsSectionLocked(settingsSectionCoreOptions)
+		}
 		return
 	}
-	hasGameOptions := a.refreshCoreOptionsLocked()
+	hasGameOptions := a.refreshCoreProfilesLocked()
 	a.searchOpen = false
 	a.closeCollectionOverlaysLocked()
 	a.closeFiltersLocked()
@@ -410,7 +420,11 @@ func (a *App) handleSettingsLocked(cmd Command) {
 		return
 	}
 	if a.settingsSection == settingsSectionCoreOptions {
-		a.handleCoreOptionsLocked(cmd, id)
+		if a.coreProfiles.provider != nil {
+			a.handleCoreProfilesLocked(cmd, id)
+		} else {
+			a.handleLiveCoreOptionsLocked(cmd, id)
+		}
 		return
 	}
 	if cmd == CmdSortCycle && settingsSectionOverridable(a.settingsSection) && a.settingsScopeKind != SettingsScopeDefault {
@@ -511,12 +525,15 @@ func (a *App) openSettingsSectionLocked(id string) {
 		return
 	}
 	a.settingsStatus = ""
-	if id == settingsSectionCoreOptions {
-		if err := a.loadCoreOptionsLocked(); err != nil {
-			a.settingsStatus = "Cannot read core options · " + err.Error()
+	if id == settingsSectionCoreOptions && a.coreProfiles.provider != nil {
+		if len(a.coreProfiles.cores) == 0 {
 			return
 		}
-	} else if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && !settingsSectionOverridable(id) {
+		if err := a.loadCoreProfilesLocked(); err != nil {
+			a.settingsStatus = "Cannot read core settings · " + err.Error()
+			return
+		}
+	} else if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && id != settingsSectionCoreOptions && !settingsSectionOverridable(id) {
 		a.settingsScopeKind = SettingsScopeDefault
 		a.settingsStatus = settingsSectionTitles[id] + " is kit-wide — switched to All Systems"
 	}
@@ -534,6 +551,9 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
 	}
+	if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
+		a.refreshCoreOptionsLocked()
+	}
 	if id == settingsSectionStorage {
 		a.refreshSettingsStorageLocked()
 	}
@@ -542,7 +562,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 // settingsBackLocked goes up one level, focusing the section it left, and
 // closes Settings from the section list.
 func (a *App) settingsBackLocked() {
-	if a.settingsSection == settingsSectionList {
+	if a.settingsSection == settingsSectionList || a.settingsSection == settingsSectionCoreOptions && a.session.State == "active" {
 		a.closeSettingsLocked()
 		return
 	}

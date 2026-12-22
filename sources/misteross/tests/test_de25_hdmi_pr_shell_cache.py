@@ -57,7 +57,7 @@ class FakeState:
             producer.QUARTUS_LOCK: _digest('quartus.lock'),
             producer.VENDOR_LOCK: _digest('vendor.lock'),
             STATIC_FILE: _digest('static-rtl'),
-            f'{SHELL}/persona_idle_b2.sdc': _digest('idle-sdc'),
+            f'{SHELL}/pr_audio_mux.v': _digest('audio-mux'),
             PONG_FILE: _digest('pong-v1'),
             PONG_WRAPPER: _digest('pong-wrapper-v1'),
             RISCV_FILE: _digest('riscv-v1'),

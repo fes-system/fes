@@ -55,6 +55,8 @@ enum class Operation {
 	capture_zx81_tape,
 	acknowledge_zx81_tape,
 	eject_media,
+	core_options,
+	set_core_option,
 	load_development_rbf,
 	stop,
 	stop_dreamcast,
@@ -66,6 +68,7 @@ struct Request {
 	Operation operation = Operation::status;
 	NativeCaptureRequest capture;
 	CpuHdmiRequest cpu_hdmi;
+	CoreOptionChange core_option;
 	HdmiPrShellRequest hdmi_pr_shell;
 	FrameCaptureSource capture_source = FrameCaptureSource::auto_select;
 	std::uint32_t audio_after_seq = 0;
@@ -164,7 +167,8 @@ std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr,
 	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
 	const FrameCaptureReply* frame_capture = nullptr,
-	const AudioCaptureReply* audio_capture = nullptr);
+	const AudioCaptureReply* audio_capture = nullptr,
+	const std::vector<CoreOption>* core_options = nullptr);
 
 } // namespace daemon
 } // namespace mister

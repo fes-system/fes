@@ -52,6 +52,16 @@ func TestMediaStreamWireShapeAndObservation(t *testing.T) {
 	}
 }
 
+func TestMediaStreamWireNamesTheFileExtension(t *testing.T) {
+	fixture := newSequenceSocketFixture(t, []string{""})
+	binding := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Stream: true, Extension: "fds"}
+	_, _ = NewClient(fixture.path).LoadMediaStream(context.Background(), "/tmp/private/media.bin", binding, 1)
+	want := `{"protocol":2,"operation":"load_media_stream","path":"/tmp/private/media.bin","expected_package_id":"` + strings.Repeat("a", 64) + `","expected_generation":9,"size":1,"extension":"fds"}`
+	if requests := fixture.wait(t); len(requests) != 1 || requests[0] != want {
+		t.Fatalf("requests=%v", requests)
+	}
+}
+
 func TestMediaStreamDecoderConsumesRuntimeSerializerFixtures(t *testing.T) {
 	lines := fixtureLines(t, "protocol-v2-media-stream-responses.jsonl")
 	if len(lines) != 3 {

@@ -11,7 +11,7 @@ library data. It illustrates the DE25 FesOS launcher.
 
 ## Editing a setting
 
-Open **Settings → Core options**. From **Game info**, opening Settings goes
+Open **Settings → Core settings**. From **Game info**, opening Settings goes
 straight to the selected game when it has options. The panel only appears
 when the backend can offer controls. Pick a core and title, then choose
 where the change belongs.
@@ -35,7 +35,7 @@ For example, set **Hard disk → Base port → 240h** and **This game → Interr
 → IRQ 5**. Another title on the same disk gets 240h and keeps its own
 interrupt. Press X on the first game's interrupt to follow the parent again.
 
-Changes apply on the **next launch**. The editor uses the existing preference
+On FesOS changes apply on the **next launch**. The editor uses the existing preference
 store and its pending-write indicator. A launch takes a snapshot, so editing
 a setting cannot change a running guest or alter what Stop saves. With no
 explicit pick, a restored PC keeps its existing machine word. The displayed
@@ -109,21 +109,43 @@ The core must implement the corresponding status bits. Standard finite
 ordinary options. Reset, actions, overlapping fields and unsupported
 encodings are excluded. This does not implement external arcade DIP files.
 
+### FesOS on DE25
+
 The first persistent launch discovers the menu. Return to Settings to edit
 it. Unconditional choices apply under reset on subsequent launches. The
-shell checks the live visibility mask after start and media load, then
-applies visible switches. An anonymous FileIO transfer identifies the
-cartridge by its full digest and reapplies that cartridge's settings after
-transfer. Discovery is in memory. Conditional rows and host-only targets
-are available for the latest launch. Saved choices survive reboot. A change
-to the bit range, label or ordered choices retires the previous field ID.
+shell checks the live visibility mask after start and media load.
+
+A library stream supplies a game ID and a base image digest. FesOS verifies
+the digest over the game bytes, excluding any boot ROMs in the FESBOOT1
+envelope. An anonymous upload uses the full digest as its identity.
+The driver selects the declared file type and applies the title's settings
+before FileIO. A post-load check applies newly visible switches. If a
+cartridge swap needs a different memory clock on NES, SNES or Neo Geo, stop
+and launch the new title. The rejected swap leaves the previous game intact.
+
+Discovery is in memory. Conditional rows and host-only targets are available
+for the latest launch. Saved choices survive reboot. A change to the bit
+range, label or ordered choices retires the previous field ID.
+
+### Linux MiSTer sessions
+
+Open **Core settings** while Tenfoot has the display during a running port
+session. Press **O** on a keyboard. Back returns to play controls. The kit
+offers **This game** when it has confirmed a library cartridge and **Core**
+for the shared defaults. Unavailable settings cannot be changed. Most changes
+apply immediately. The inspector identifies changes that wait until the next
+launch, including the region on cores that retune the memory clock.
+
+The Linux agent binds a title to a successful stream, a running instance,
+a package and a generation. After an agent restart the next bound stream
+restores title scope. It keeps existing per-core settings and saves separate
+[per-game files](mister-ports.md) on the kit. The two backends have their
+own stores. PC machine and hard disk profiles currently use FesOS.
 
 ## Rollout and verification
 
-This change wires the DE25 FesOS backend. Volatile development launches
-bypass preferences. Linux and other backends need a provider and a matching
-launch adapter before the panel will appear. Existing global Display and
-Screen FX overrides remain separate.
+Volatile FesOS development launches bypass preferences. Existing global
+Display and Screen FX overrides remain separate.
 
 Update catalog readers **before** enabling options on a shared feed. Old
 strict v2 readers reject an unknown field. Nightly staging requires

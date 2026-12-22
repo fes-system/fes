@@ -20,6 +20,7 @@ type statusOption struct {
 	option    coreoptions.Option
 	low, high int
 	gate      menuGate
+	retunes   bool
 }
 
 type menuGate struct {
@@ -74,6 +75,27 @@ func statusRange(code string) (low, high int, ok bool) {
 	return low, high, true
 }
 
+// Keep in step with libmister-runtime's UnsupportedOption and RetunesMemory.
+// The shell cannot provide these services and FES owns save and BIOS policy.
+func unsupportedOption(core, label string) bool {
+	switch strings.ToLower(label) {
+	case "autosave", "save to sdcard", "automount memory card 1", "savestates to sdcard",
+		"savestate slot", "autoincrement slot", "snac", "snac memcard",
+		"pause when osd is open", "pause when osd open", "cheats enabled", "aspect ratio":
+		return true
+	case "system type", "bios":
+		return strings.EqualFold(core, "NEOGEO")
+	}
+	return false
+}
+
+// These settings restart the SDRAM PLL, invalidating a loaded cartridge.
+func retunesMemory(core, label string) bool {
+	return strings.EqualFold(core, "NES") && strings.EqualFold(label, "System Type") ||
+		strings.EqualFold(core, "SNES") && strings.EqualFold(label, "Video Region") ||
+		strings.EqualFold(core, "NEOGEO") && strings.EqualFold(label, "Video Mode")
+}
+
 func parseOptions(config string) []statusOption {
 	// Ignore a trailing partial field if the core filled the response buffer.
 	fields := strings.Split(config, ";")
@@ -116,11 +138,14 @@ func parseOptions(config string) []statusOption {
 		for bit := lo; bit <= hi; bit++ {
 			claims[bit]++
 		}
-		if lo == 0 || (code[0] != 'O' && code[0] != 'o') || hi-lo >= 16 {
+		if lo == 0 || (code[0] != 'O' && code[0] != 'o') || hi-lo >= 8 {
 			continue
 		}
 		parts := strings.Split(labels, ",")
-		if len(parts) < 3 || len(parts)-1 > 1<<(hi-lo+1) || len(parts)-1 > 64 {
+		if end := slices.Index(parts[1:], ""); end >= 0 {
+			parts = parts[:end+1]
+		}
+		if unsupportedOption(fields[0], strings.TrimSpace(parts[0])) || len(parts) < 3 || len(parts)-1 > 1<<(hi-lo+1) || len(parts)-1 > 64 {
 			continue
 		}
 		// Bit numbers alone can be reused by an updated core. Include the
@@ -143,7 +168,7 @@ func parseOptions(config string) []statusOption {
 		if schema.Validate() != nil {
 			continue
 		}
-		candidates = append(candidates, statusOption{option: opt, low: lo, high: hi, gate: gate})
+		candidates = append(candidates, statusOption{option: opt, low: lo, high: hi, gate: gate, retunes: retunesMemory(fields[0], opt.Label)})
 	}
 	return slices.DeleteFunc(candidates, func(o statusOption) bool {
 		for _, count := range claims[o.low : o.high+1] {
@@ -169,7 +194,7 @@ func optionSchema(visible []statusOption) coreoptions.Schema {
 	return s
 }
 
-func (d *Driver) visibleOptions(ctx context.Context) ([]statusOption, error) {
+func (d *Driver) visibleOptions(ctx context.Context, beforeFile bool) ([]statusOption, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -178,7 +203,8 @@ func (d *Driver) visibleOptions(ctx context.Context) ([]statusOption, error) {
 	var readMask bool
 	for _, o := range d.options {
 		if o.gate != (menuGate{}) {
-			if !d.running {
+			// A replacement cartridge must never use its predecessor's DIP mask.
+			if !d.running || beforeFile {
 				continue
 			}
 			if !readMask {
@@ -200,18 +226,26 @@ func (d *Driver) visibleOptions(ctx context.Context) ([]statusOption, error) {
 	return visible, nil
 }
 
+// OptionResolver returns the explicit selections from a detached menu.
+type OptionResolver func(coreoptions.Schema) map[string]uint16
+
 // ConfigureOptions resolves and applies a replacement selection against a
 // single visibility snapshot. A changing mask cannot invalidate a selection
 // between discovery and the write. The resolver must not call the driver.
 // Before Start only unconditional fields are eligible and reset stays held.
 // A post-load update never pulses reset.
-func (d *Driver) ConfigureOptions(ctx context.Context, resolve func(coreoptions.Schema) map[string]uint16) error {
+func (d *Driver) ConfigureOptions(ctx context.Context, resolve OptionResolver) error {
 	if d == nil || ctx == nil || resolve == nil {
 		return computer.ErrArgument
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	visible, err := d.visibleOptions(ctx)
+	return d.configureOptions(ctx, resolve, false)
+}
+
+// Called with d.mu held after transfer admission or at a launch boundary.
+func (d *Driver) configureOptions(ctx context.Context, resolve OptionResolver, beforeFile bool) error {
+	visible, err := d.visibleOptions(ctx, beforeFile)
 	if err != nil {
 		return err
 	}
@@ -233,6 +267,25 @@ func (d *Driver) ConfigureOptions(ctx context.Context, resolve func(coreoptions.
 	}
 	if remaining != 0 {
 		return fmt.Errorf("%w: unknown or unavailable MiSTer option", computer.ErrArgument)
+	}
+	if d.fileSent {
+		// Freeze these bits even if the option has disappeared from the
+		// menu. A swap requiring a new clock must start a fresh session.
+		for _, o := range d.options {
+			if !o.retunes {
+				continue
+			}
+			for bit := o.low; bit <= o.high; bit++ {
+				i, mask := bit/16, uint16(1)<<(bit%16)
+				if (words[i]^d.statusWords[i])&mask == 0 {
+					continue
+				}
+				if beforeFile {
+					return fmt.Errorf("%w: relaunch the core to change %s before loading this cartridge", computer.ErrArgument, o.option.Label)
+				}
+				words[i] = (words[i] &^ mask) | (d.statusWords[i] & mask)
+			}
+		}
 	}
 	if words == d.statusWords {
 		return nil

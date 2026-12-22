@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +85,52 @@ func TestAPsxDiscLaunchesOnTheMisterShellPsxPort(t *testing.T) {
 	s.corePackages = directCDPackages{}
 	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeUnsupportedOperation {
 		t.Fatalf("no PSX package: %v", err)
+	}
+}
+
+func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	library := t.TempDir()
+	if err := os.WriteFile(filepath.Join(library, "Game.mra"),
+		[]byte(`<x><rbf>Pacman</rbf><rom index="0"><part>01 02</part></rom></x>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: library}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games %+v, %v", games, err)
+	}
+	if !s.PlatformLaunchable(protocol.ArcadePlatform) {
+		t.Fatal("arcade games are not launchable")
+	}
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{misterShellPort("nes", "mister.nes", true)}}
+	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeUnsupportedOperation || !strings.Contains(err.Error(), "mister.pacman") {
+		t.Fatalf("without its core: %v", err)
+	}
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{misterShellPort("nes", "mister.nes", true),
+		misterShellPort("pacman", "mister.pacman", true)}}
+	entry, err := s.directCDEntry(ctx, games[0])
+	if err != nil || entry.PackageID != "pacman" || entry.CoreID != "mister.pacman" {
+		t.Fatalf("entry = %+v, %v", entry, err)
+	}
+	media, digest, err := s.readDirectCD(ctx, games[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer media.Close()
+	data, err := io.ReadAll(media)
+	if err != nil || int64(len(data)) != media.size || !media.stream || digest == "" || string(data[:7]) != "FESMRA1" {
+		t.Fatalf("media %q (%d), %v", data, media.size, err)
 	}
 }

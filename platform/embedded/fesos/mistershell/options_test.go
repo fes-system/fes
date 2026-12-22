@@ -17,7 +17,7 @@ import (
 func (d *Driver) Options(ctx context.Context) (coreoptions.Schema, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	visible, err := d.visibleOptions(ctx)
+	visible, err := d.visibleOptions(ctx, false)
 	return optionSchema(visible), err
 }
 
@@ -98,6 +98,7 @@ func TestOptionStatusAcrossLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear(want[1:])
+	want[5] = 1 << 8 // The region must remain unchanged after FileIO.
 	checkStatus()
 }
 
@@ -173,5 +174,68 @@ func TestUnsupportedAndAliasedOptions(t *testing.T) {
 	}
 	if got := io.userCmds[before]; !slices.Equal(got, []uint16{0x1e, 1, 0, 0, 0, 0, 0, 0, 1 << 15}) {
 		t.Fatalf("last status bit: %x", got)
+	}
+}
+
+func TestShellServiceOptionsExcluded(t *testing.T) {
+	cfg := "NEOGEO;;O1,BIOS,A,B;O2,System Type,A,B;O3,AutoSave,No,Yes;O4,Save to SDCard,No,Yes;" +
+		"O5,Automount Memory Card 1,A,B;O6,Savestates to SDCard,A,B;O7,Savestate Slot,A,B;" +
+		"O8,Autoincrement Slot,A,B;O9,SNAC,A,B;OA,SNAC MemCard,A,B;OB,Pause when OSD is open,A,B;" +
+		"OC,Pause when OSD open,A,B;OD,Cheats Enabled,A,B;OE,Aspect ratio,A,B;OF,Video Mode,A,B,,C;"
+	got := parseOptions(cfg)
+	if len(got) != 1 || !got[0].retunes || len(got[0].option.Choices) != 2 {
+		t.Fatalf("unexpected Neo Geo options: %+v", got)
+	}
+}
+
+func TestProtectedClockAcrossFileIO(t *testing.T) {
+	for _, tc := range []struct{ core, option string }{
+		{"NES", "System Type"}, {"SNES", "Video Region"}, {"NEOGEO", "Video Mode"},
+	} {
+		t.Run(tc.core, func(t *testing.T) {
+			ctx := t.Context()
+			driver, io := openOptionDriver(t, tc.core+";;F,ROM;O[16:15],"+tc.option+",Auto,NTSC,PAL;O[17],Sound,Off,On;")
+			if err := driver.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			resolve := func(s coreoptions.Schema) map[string]uint16 {
+				return map[string]uint16{s.Options[0].Key: 2}
+			}
+			if err := driver.LoadCartridge(ctx, Cartridge{game: []byte{1, 2}}, "rom", resolve); err != nil {
+				t.Fatal(err)
+			}
+			if err := driver.ConfigureOptions(ctx, func(s coreoptions.Schema) map[string]uint16 {
+				return map[string]uint16{s.Options[0].Key: 1, s.Options[1].Key: 1}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := io.userCmds[len(io.userCmds)-1]; !slices.Equal(got, []uint16{0x1e, 0, 3, 0, 0, 0, 0, 0, 0}) {
+				t.Fatalf("post-transfer setting retuned the memory PLL: %x", got)
+			}
+			io.fileCmds = nil
+			reset := func(coreoptions.Schema) map[string]uint16 { return nil }
+			if err := driver.LoadCartridge(ctx, Cartridge{game: []byte{3}}, "rom", reset); !errors.Is(err, computer.ErrArgument) || len(io.fileCmds) != 0 {
+				t.Fatalf("accepted unsafe cartridge replacement: %v", err)
+			}
+		})
+	}
+}
+
+func TestCartridgeRejectsInvalidBootEnvelopeBeforeFileIO(t *testing.T) {
+	driver, io := openOptionDriver(t, "NES;;F,NESFDSNSF;")
+	header := "FESBOOT1"
+	for _, data := range []string{
+		header,
+		header + "\x00\x00\x00\x00",
+		header + "\x05\x00\x00\x00",
+		header + "\x01\x00\x00\x00",
+		header + "\x01\x00\x00\x00\x00\x01\x00\x00\x01\x00\x00\x00xy",
+		header + "\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00xy",
+		header + "\x01\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xffxy",
+		header + "\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00xy",
+	} {
+		if err := driver.LoadMedia(t.Context(), []byte(data)); !errors.Is(err, computer.ErrArgument) || len(io.fileCmds) != 0 {
+			t.Fatalf("invalid envelope %q reached FileIO: %v", data, err)
+		}
 	}
 }

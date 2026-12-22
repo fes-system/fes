@@ -52,7 +52,8 @@ type fakeMisterShellPort struct {
 
 	statusWords [8]uint16
 	joyWords    []uint32
-	fileCmds [][]uint16
+	fileCmds    [][]uint16
+	fileStatus  [8]uint16
 
 	reply          uint32
 	displayLayout  uint16
@@ -139,6 +140,9 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
 					}
 				} else {
+					if cp[0] == 0x55 {
+						f.fileStatus = f.statusWords
+					}
 					f.fileCmds = append(f.fileCmds, cp)
 				}
 				f.curCmd = nil
@@ -426,7 +430,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msPort := newFakeMisterShellPort("NES;;F,NES,Load *.NES;O[72:70],System Type,Auto,NTSC,PAL;H8O[73],DIP 1,Off,On;jn,A,B,Select,Start,X,Y,L,R;", true)
+	msPort := newFakeMisterShellPort("NES;;F,NESFDSNSF,Load *.NES;O[72:70],System Type,Auto,NTSC,PAL;H8O[73],DIP 1,Off,On;jn,A,B,Select,Start,X,Y,L,R;", true)
 	msCPU := &misterShellCPU{
 		reloadCPU: r.f.cpu,
 		msPort:    msPort,
@@ -511,6 +515,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	var caps protocol.TargetCapabilities
 	_ = json.NewDecoder(capResp.Body).Decode(&caps)
 	_ = capResp.Body.Close()
+	if !caps.MediaExtension {
+		t.Fatal("typed cartridge streams unavailable to the launcher")
+	}
 	if !slices.Contains(caps.ProgrammingProfiles, runtimeadmission.DE25MisterShellProfile) {
 		t.Fatalf("missing %s in capabilities profiles: %+v", runtimeadmission.DE25MisterShellProfile, caps.ProgrammingProfiles)
 	}
@@ -603,6 +610,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	msReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	msReq.Header.Set("Content-Type", "application/octet-stream")
 	msReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
+	// Even a bound stream cannot opt a volatile developer session into
+	// library preferences or add it to the editor.
+	mediaBind.GameID, mediaBind.BaseMediaID, mediaBind.Extension = "nes-demo", sha256HexBytes(rom), "nes"
 	mediaBind.SetHeaders(msReq.Header)
 	msResp, err := httpCli.Do(msReq)
 	if err != nil || msResp.StatusCode != http.StatusOK {
@@ -730,6 +740,11 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	// 9. An anonymous upload and the same bytes streamed over FileIO share
 	// a profile. Switching to another cartridge clears its predecessor's DIP.
 	opts.GameID = ""
+	// FDS launches carry the user's BIOS ahead of the game. The library
+	// digest covers the game, and the boot file must use its own index.
+	envelope := append([]byte("FESBOOT1"), 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0xaa, 0xbb)
+	envelope = append(envelope, rom...)
+	uploaded.Tape = envelope
 	anon := launch()
 	anonymous := backend.CoreOptionTargets()
 	if len(anonymous) != 1 || anonymous[0].GameID != "media-"+sha256HexBytes(rom) {
@@ -754,6 +769,56 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		}
 	}
 	if _, err := r.f.s.Return(ctx, stream); err != nil {
+		t.Fatal(err)
+	}
+
+	// 10. Run the same protocol as a FogCast library launch. The bound
+	// game overrides the core before FileIO. A digest mismatch or a hot
+	// swap that needs another SDRAM clock cannot change the active title.
+	pinOption(t, &picks, entry, coreoptions.Game, entry.Schema.Options[0].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	st, err = client.LoadLibraryCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes), pkgID)
+	if err != nil || st.CorePackage == nil {
+		t.Fatalf("load port for library stream: %v", err)
+	}
+	mediaBind.Generation = st.CorePackage.Generation
+	mediaBind.Extension = "fds"
+	upload := func(b protocol.DevelopmentMediaBinding) error {
+		_, err := client.LoadDevelopmentMedia(ctx, int64(len(envelope)), bytes.NewReader(envelope), b)
+		return err
+	}
+	msPort.fileCmds = nil
+	bad := mediaBind
+	bad.BaseMediaID = strings.Repeat("a", 64)
+	if err := upload(bad); err == nil || len(msPort.fileCmds) != 0 || msPort.statusWords[4] != 2<<6 {
+		t.Fatalf("bad digest changed hardware: err=%v status=%x", err, msPort.statusWords)
+	}
+	if err := upload(mediaBind); err != nil {
+		t.Fatal(err)
+	}
+	if len(msPort.fileCmds) < 6 || !slices.Equal(msPort.fileCmds[0], []uint16{0x55, 0}) ||
+		!slices.Equal(msPort.fileCmds[2], []uint16{0x54, 0xbbaa}) ||
+		!slices.Equal(msPort.fileCmds[4], []uint16{0x55, 1 | 1<<6}) ||
+		!slices.Equal(msPort.fileCmds[5], []uint16{0x56, 0x2e46, 0x4453}) {
+		t.Fatal("bound extension did not select NES core's FDS file type")
+	}
+	if msPort.fileStatus[4] != 1<<6 || msPort.statusWords[4] != 1<<6|1<<9 {
+		t.Fatalf("wrong region before transfer or DIP after it: pre=%x post=%x", msPort.fileStatus, msPort.statusWords)
+	}
+	other := mediaBind
+	other.GameID = "another-title"
+	msPort.fileCmds = nil
+	if err := upload(other); err == nil || !strings.Contains(err.Error(), "relaunch") || len(msPort.fileCmds) != 0 ||
+		msPort.statusWords[4] != 1<<6|1<<9 || target.Status().State != protocol.StateActive {
+		t.Fatalf("unsafe region swap: err=%v status=%x", err, msPort.statusWords)
+	}
+	if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != mediaBind.GameID {
+		t.Fatalf("lost the active game after rejecting swap: %+v", got)
+	}
+	if err := upload(mediaBind); err != nil {
+		t.Fatalf("previous session no longer usable: %v", err)
+	}
+	if _, err := client.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
