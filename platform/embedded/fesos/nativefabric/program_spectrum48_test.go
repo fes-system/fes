@@ -694,7 +694,8 @@ func testSharedShellApp(t *testing.T, backend *ProgramBackend, f *programMenuFix
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend}), 640, 480)
+	useLauncherRoom(t, app, nil, backend)
 	app.Start(ctx)
 	defer app.Stop()
 	wait := func(name string, check func(tenfoot.Snapshot) bool) {
@@ -709,12 +710,13 @@ func testSharedShellApp(t *testing.T, backend *ProgramBackend, f *programMenuFix
 		t.Fatalf("%s: App=%+v service=%+v", name, app.Snapshot().Session, f.s.Status())
 	}
 	ready := func(s tenfoot.Snapshot) bool {
-		return !s.Loading && len(s.Games) == 2 && s.Session.State == "idle" && f.s.Status().State == ProgramReady
+		return launcherReady(s) && s.Room.CachedGames == 2 && s.Session.State == "idle" && f.s.Status().State == ProgramReady
 	}
 	playing := func(s tenfoot.Snapshot) bool {
 		return s.Session.State == "active" && f.s.Status().State == ProgramRunning
 	}
 	wait("initial library", ready)
+	firstID := app.Snapshot().Room.Destination.GameID
 	owner := f.s.Status().Owner
 	selectBuild(false)
 	app.Press(tenfoot.CmdSelect, time.Now())
@@ -723,7 +725,7 @@ func testSharedShellApp(t *testing.T, backend *ProgramBackend, f *programMenuFix
 	app.Press(tenfoot.CmdStop, time.Now())
 	wait("first return", ready)
 	app.Press(tenfoot.CmdRight, time.Now())
-	wait("second selection", func(s tenfoot.Snapshot) bool { return s.Grid.Focus == 1 })
+	wait("second selection", func(s tenfoot.Snapshot) bool { return launcherReady(s) && s.Room.Destination.GameID != firstID })
 	selectBuild(true)
 	app.Press(tenfoot.CmdSelect, time.Now())
 	wait("second build", playing)
@@ -772,7 +774,7 @@ func testSharedShellApp(t *testing.T, backend *ProgramBackend, f *programMenuFix
 		t.Fatal("DMA fault did not restore the same owned menu", f.s.Status())
 	}
 	app.Press(tenfoot.CmdLeft, time.Now())
-	wait("first selection", func(s tenfoot.Snapshot) bool { return s.Grid.Focus == 0 })
+	wait("first selection", func(s tenfoot.Snapshot) bool { return s.Room.Destination.GameID == firstID })
 	selectBuild(false)
 	app.Press(tenfoot.CmdSelect, time.Now())
 	wait("post-fault relaunch", playing)

@@ -21,18 +21,6 @@ func (a *App) SetRooms(index *rooms.Index, dir string) {
 	a.roomsDir = dir
 }
 
-// SetHomeRooms selects the Home room (true) or the bare library (false) as
-// the screen shown at start. The bare library is only for diagnostic
-// harnesses that drive its grid; nothing in the product opens it.
-func (a *App) SetHomeRooms(on bool) {
-	if a == nil {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.homeRooms = on
-}
-
 // SetHomeRoom names the room opened as the root at start and for Home.
 // Empty, or an id that cannot be opened, uses the built-in Home.
 // The id is kept even when it fails the pack id rule so the fallback can
@@ -54,9 +42,6 @@ func (a *App) RoomOpen() bool {
 }
 
 func (a *App) showHomeLocked() {
-	if !a.homeRooms {
-		return
-	}
 	// Kit startup can spend tens of seconds waiting for the local host.
 	// Don't run a hidden room, issue library queries or start its retry
 	// clock until the host lets us show the menu.
@@ -117,9 +102,6 @@ func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreI
 func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) bool {
 	a.closeRoomLocked()
 	a.closeRoomOverlaysLocked()
-	a.closeFiltersLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	inst, err := a.newRoomInstanceLocked(pack, initialGameID, initialCoreID...)
 	if err != nil {
 		a.roomErr = err.Error()
@@ -152,7 +134,7 @@ func (a *App) loadRoomLocked(inst *rooms.Instance) {
 // reports false when Home is the diagnostic bare library, play already owns
 // the screen, or no Home pack can be opened.
 func (a *App) openHomeRoomAsRootLocked() bool {
-	if a == nil || !a.homeRooms || a.roomDuringPlay || a.sessionStopOfferedLocked() {
+	if a == nil || a.roomDuringPlay || a.sessionStopOfferedLocked() {
 		return false
 	}
 	// Until first-run setup is finished or skipped, every way Home (Start,
@@ -326,7 +308,6 @@ func (a *App) closeRoomLocked() {
 	if a.room == nil {
 		return
 	}
-	a.leaveBrowseActionsLocked()
 	id := a.room.ID()
 	a.room.Close()
 	a.room = nil
@@ -407,7 +388,7 @@ func roomHasWorkbenchFooter(id string) bool {
 }
 
 func (a *App) roomContentSizeLocked(id string) (int, int) {
-	w, h := a.grid.contentWidth(), a.grid.contentHeight()
+	w, h := a.screen.contentWidth(), a.screen.contentHeight()
 	if roomHasWorkbenchFooter(id) {
 		h = max(1, h-hardwareRoomFooterHeight)
 	}
@@ -439,8 +420,8 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		Title:         a.room.Title(),
 		Frame:         a.roomFrame,
 		Err:           a.roomErr,
-		OffsetX:       a.grid.contentLeft(),
-		OffsetY:       a.grid.contentTop(),
+		OffsetX:       a.screen.contentLeft(),
+		OffsetY:       a.screen.contentTop(),
 		Width:         w,
 		Height:        h,
 		Destination:   a.roomDestinationLocked(),
@@ -449,6 +430,8 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		ReducedMotion: a.room.ReducedMotion(),
 		DuringPlay:    a.roomDuringPlay,
 		Notice:        notice,
+		CachedGames:   a.room.CachedGameCount(),
+		Setup:         a.setupRoomOpenLocked(),
 	}
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
@@ -500,7 +483,6 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 	// created here. Drop queued grid covers before its scripts load, so
 	// workers do not decode hidden covers during its first callbacks.
 	// queueVisibleWork repeats this each frame while a room is on screen.
-	a.dropHiddenGridWorkLocked()
 	w, h := a.roomContentSizeLocked(pack.ID)
 	coreID := ""
 	if len(initialCoreID) > 0 {

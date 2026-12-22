@@ -11,7 +11,7 @@ import (
 var (
 	wbDesktopBG   = gfx.RGB(158, 164, 172) // classic steel grey
 	wbPanelBG     = gfx.RGB(174, 178, 184)
-	wbTitleActive = gfx.RGB(75, 110, 177)  // Workbench 2.0 cobalt blue
+	wbTitleActive = gfx.RGB(75, 110, 177) // Workbench 2.0 cobalt blue
 	wbTitleIdle   = gfx.RGB(140, 145, 154)
 	wbLight       = gfx.RGB(242, 242, 242) // top-left bevel highlight
 	wbShadow      = gfx.RGB(58, 61, 69)    // bottom-right bevel shadow

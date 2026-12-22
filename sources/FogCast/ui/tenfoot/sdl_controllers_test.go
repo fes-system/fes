@@ -41,7 +41,7 @@ func TestSDLControllersVirtualGamepadUIAndSwapAB(t *testing.T) {
 	}
 	defer quitSDLGamepadSubsystem()
 
-	app := newTestApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 
 	pads := newSDLPadSet()
@@ -170,14 +170,14 @@ func TestSDLControllersVirtualGamepadUIAndSwapAB(t *testing.T) {
 	_ = setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonSelect, false)
 	pollGamepads(app, pads, held, &stick, now.Add(220*time.Millisecond))
 
-	// Select then Start closes Settings without cycling layout.
-	layoutBefore := app.Snapshot().Grid.Mode
+	// Select then Start closes Settings; Select waits for the chord.
+	entry := sdlPadForTest(pads, id)
 	if err := setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonSelect, true); err != nil {
 		t.Fatal(err)
 	}
 	pollGamepads(app, pads, held, &stick, now.Add(240*time.Millisecond))
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("pressing Select with Settings chord enabled cycled layout eagerly: got %v, want %v", got, layoutBefore)
+	if !entry.selectPending {
+		t.Fatal("pressing Select with Settings chord enabled acted eagerly")
 	}
 	if err := setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonStart, true); err != nil {
 		t.Fatal(err)
@@ -188,30 +188,27 @@ func TestSDLControllersVirtualGamepadUIAndSwapAB(t *testing.T) {
 	if app.SettingsOpen() {
 		t.Fatal("Select -> Start did not close Settings on SDL pad")
 	}
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("Select -> Start chord changed layout from %v to %v", layoutBefore, got)
-	}
 	_ = setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonSelect, false)
 	_ = setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonStart, false)
 	pollGamepads(app, pads, held, &stick, now.Add(280*time.Millisecond))
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("unwinding Select -> Start changed layout from %v to %v", layoutBefore, got)
+	if entry.chordFired || entry.selectPending || entry.startPending {
+		t.Fatalf("unwinding Select -> Start left chord state: %+v", entry)
 	}
 
-	// A solo Select tap waits until release, then cycles layout normally.
+	// A solo Select tap waits until release, then is spent.
 	if err := setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonSelect, true); err != nil {
 		t.Fatal(err)
 	}
 	pollGamepads(app, pads, held, &stick, now.Add(300*time.Millisecond))
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("solo Select cycled layout before release: got %v, want %v", got, layoutBefore)
+	if !entry.selectPending {
+		t.Fatal("solo Select acted before release")
 	}
 	if err := setVirtualSDLButtonForTest(pads, id, remoteinput.ButtonSelect, false); err != nil {
 		t.Fatal(err)
 	}
 	pollGamepads(app, pads, held, &stick, now.Add(320*time.Millisecond))
-	if got := app.Snapshot().Grid.Mode; got == layoutBefore {
-		t.Fatalf("solo Select release did not cycle layout from %v", layoutBefore)
+	if entry.selectPending || app.SettingsOpen() {
+		t.Fatalf("solo Select release left chord state: %+v settings=%v", entry, app.SettingsOpen())
 	}
 
 	// A solo Start tap waits until release, then produces CmdQuit on desktop.

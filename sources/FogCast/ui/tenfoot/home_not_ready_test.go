@@ -81,11 +81,10 @@ func TestHomeRendersFourV1FamilyCatalogIconsAtBothResolutions(t *testing.T) {
 	}
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
 		host := newRoomHost(t)
-		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h, 50)
+		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h)
 		iconKeys := recordCatalogIcons(t, app.coreInfo)
 		app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 		app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-		app.SetHomeRooms(true)
 		app.SetHomeRoom(defaultHomeID)
 		app.SetKitLocal(&fakeLocalCores{cores: cores}, &fakePadFeed{})
 		app.Start(t.Context())

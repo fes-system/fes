@@ -315,6 +315,9 @@ func (r *Instance) CachedGame(id string) (hostclient.Game, bool) {
 	return g, ok
 }
 
+// CachedGameCount is how many host library entries the room has read.
+func (r *Instance) CachedGameCount() int { return len(r.games) }
+
 // Record cache writes so an older query being converted across frames cannot
 // replace a newer refresh or detail result for the same entry.
 func (r *Instance) cacheGame(id string, game hostclient.Game) {

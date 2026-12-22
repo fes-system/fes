@@ -132,9 +132,9 @@ type desktopWindow struct {
 	HorizOff    int
 
 	// System & Diagnostics fields.
-	Tab       string // "system", "storage", "network", "hardware", "boot"
-	Output    []string
-	CheckTag  string // "Idle", "Running", "CLEAN", "ISSUES"
+	Tab      string // "system", "storage", "network", "hardware", "boot"
+	Output   []string
+	CheckTag string // "Idle", "Running", "CLEAN", "ISSUES"
 }
 
 type desktopState struct {

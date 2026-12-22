@@ -189,7 +189,6 @@ func (a *App) factoryResetLocked() {
 	if a.preferenceStore != nil {
 		resetPrefs := tenfootPrefs{
 			SafeAreaPct: DefaultSafeAreaPct,
-			Layout:      LayoutGrid.String(),
 			KitName:     a.kitName,
 		}
 		data, err := encodeTenfootPrefs(resetPrefs)
@@ -227,7 +226,6 @@ func (a *App) factoryResetLocked() {
 	}
 	a.themeSpec = ""
 	a.setSafeAreaPctLocked(DefaultSafeAreaPct, false)
-	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
 	a.setPcMidiSynthLocked(true, false)

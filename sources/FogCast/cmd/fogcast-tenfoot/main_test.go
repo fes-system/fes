@@ -57,11 +57,11 @@ func TestParseArgsKitConfigPrecedence(t *testing.T) {
 
 func TestParseArgsSmokeAndAPI(t *testing.T) {
 	t.Parallel()
-	opts, err := parseArgs([]string{"-api", "http://127.0.0.1:8787", "-smoke", "-smoke-timeout", "12s", "-max-games", "50"})
+	opts, err := parseArgs([]string{"-api", "http://127.0.0.1:8787", "-smoke", "-smoke-timeout", "12s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opts.APIBase != "http://127.0.0.1:8787" || !opts.Smoke || opts.SmokeTimeout != 12*time.Second || opts.MaxGames != 50 {
+	if opts.APIBase != "http://127.0.0.1:8787" || !opts.Smoke || opts.SmokeTimeout != 12*time.Second {
 		t.Fatalf("opts = %#v", opts)
 	}
 }
@@ -133,17 +133,6 @@ func TestParseArgsGFX(t *testing.T) {
 	}
 	if opts.GFX != "fpga-stub" {
 		t.Fatalf("stub opts = %#v", opts)
-	}
-}
-
-func TestParseArgsLayout(t *testing.T) {
-	t.Parallel()
-	opts, err := parseArgs([]string{"-layout", "shelf"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !opts.LayoutSet || opts.Layout != "shelf" {
-		t.Fatalf("opts = %#v", opts)
 	}
 }
 

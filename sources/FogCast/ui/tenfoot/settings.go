@@ -197,9 +197,6 @@ func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
 		return
 	}
-	a.searchOpen = false
-	a.closeCollectionOverlaysLocked()
-	a.closeFiltersLocked()
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false

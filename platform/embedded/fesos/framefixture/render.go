@@ -6,7 +6,6 @@ package framefixture
 import (
 	"errors"
 	"image"
-	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -30,7 +29,7 @@ func Render(count int, present func(int, *image.RGBA) error, observe func(int, s
 		return err
 	}
 	defer presenter.Close()
-	app := tenfoot.NewApp(nil, 1280, 720, 100)
+	app := tenfoot.NewApp(nil, 1280, 720)
 	step := func(index int, phase string) {
 		if observe != nil {
 			observe(index, phase)
@@ -38,14 +37,13 @@ func Render(count int, present func(int, *image.RGBA) error, observe func(int, s
 	}
 	for index := 0; index < count; index++ {
 		step(index, "render_begin")
-		// Select and exercise the real command handler now that the bounded
-		// loader can retain its complete native program and runtime metadata.
+		// Exercise the real command handler: open Settings, then widen the
+		// safe area one step a frame, so every frame is laid out anew.
 		if index == 1 {
-			app.HandleCommand(tenfoot.CmdSearch, time.Unix(1, 0))
-			app.TypeText("ZX81", time.Unix(1, 0))
+			app.HandleCommand(tenfoot.CmdSettings, time.Unix(1, 0))
 		}
 		if index >= 2 {
-			app.TypeText(" "+strconv.Itoa(index), time.Unix(int64(index), 0))
+			app.HandleCommand(tenfoot.CmdSafeAreaIn, time.Unix(int64(index), 0))
 		}
 		snapshot := app.Snapshot()
 		if err = presenter.Draw(snapshot); err != nil {

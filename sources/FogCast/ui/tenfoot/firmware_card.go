@@ -386,7 +386,7 @@ func (p firmwareCardPlan) height() int {
 
 // firmwareCardRect is the card's paper inside the safe content area: as tall
 // as its copy, and full height for the licence page.
-func firmwareCardRect(g Grid, card FirmwareCardSnapshot) rectI {
+func firmwareCardRect(g Screen, card FirmwareCardSnapshot) rectI {
 	w := min(840, g.contentWidth()-48)
 	h := g.contentHeight() - 32
 	if !card.LicenceView {
@@ -401,7 +401,7 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 	if !card.Open {
 		return
 	}
-	g := snap.Grid
+	g := snap.Screen
 	r := firmwareCardRect(g, card)
 	x, y, w, h := r.X, r.Y, r.W, r.H
 	dimOutsidePanel(dev, g, rectI{x - 4, y - 4, w + 8, h + 8})

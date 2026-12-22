@@ -15,7 +15,7 @@ import (
 
 const roomTexturePrefix = "room:"
 
-func roomChromeFooterRows(g Grid) (statusY, hintY int) {
+func roomChromeFooterRows(g Screen) (statusY, hintY int) {
 	footerY := g.footerY()
 	return footerY - 42, footerY - 16
 }
@@ -167,7 +167,7 @@ func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuText
 		dev.Clear(background)
 		const text = "Starting FES…"
 		w := gfx.MeasureText(text, loungeStatePx)
-		x, y := (snap.Grid.Width-w)/2, (snap.Grid.Height-gfx.TextHeight(loungeStatePx))/2
+		x, y := (snap.Screen.Width-w)/2, (snap.Screen.Height-gfx.TextHeight(loungeStatePx))/2
 		drawTintedLabel(dev, labels, used, "room-starting", x, y, w+8, loungeStatePx, ink, text)
 		return
 	}
@@ -356,7 +356,7 @@ func drawFilePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	rows := snap.FirmwarePicker.Rows
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
 	if !snap.Session.MediaSelector {
-		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
+		dimOutsidePanel(dev, snap.Screen, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	}
 	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
 	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
@@ -405,7 +405,7 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	rows := snap.TapePicker.Rows
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
 	if !snap.Session.MediaSelector {
-		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
+		dimOutsidePanel(dev, snap.Screen, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	}
 	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
 	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
@@ -450,7 +450,7 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	// Rooms can draw their own hints and suppress ordinary status text.
 	// Give recovery instructions the entire footer on an opaque background.
 	if line := snap.Session.Notice; line != "" {
-		g := snap.Grid
+		g := snap.Screen
 		x, w := g.contentLeft(), g.contentWidth()
 		h := max(44, g.contentHeight()*7/100)
 		y := g.contentTop() + g.contentHeight() - h
@@ -482,7 +482,7 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		}
 		return
 	}
-	g := snap.Grid
+	g := snap.Screen
 	x, w := g.contentLeft(), g.contentWidth()
 	// This band ends before the destination pane. Its opaque surface keeps
 	// authored artwork from reducing the legibility of launcher controls.
@@ -592,7 +592,7 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 }
 
 func drawRoomError(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	g := snap.Grid
+	g := snap.Screen
 	contentW := g.contentWidth()
 	panelW := 760
 	if panelW > contentW-48 {

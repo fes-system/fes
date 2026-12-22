@@ -530,6 +530,5 @@ func (a *App) diskShelfChangedLocked(done string) {
 	if a.room != nil {
 		a.room.Resume()
 	}
-	a.reloadLocked()
 	a.loadDiskShelfLocked(done, done)
 }

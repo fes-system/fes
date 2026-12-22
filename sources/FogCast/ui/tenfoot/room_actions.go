@@ -111,12 +111,6 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 		a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 		return
 	}
-	for _, game := range a.games {
-		if game.ID == gameID {
-			a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
-			return
-		}
-	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}

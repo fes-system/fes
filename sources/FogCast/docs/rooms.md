@@ -318,8 +318,6 @@ each blended into the next with a 4×4 ordered dither rather than a smooth
 ramp. Build it at the logical size and let `gfx.image` scale it, so the dither
 lands on whole screen pixels. Gradients are shared between rooms (at most
 1280 on a side).
-While a room is open the launcher does not prefetch covers for the hidden
-library grid; grid cover decodes already started when the room opened finish.
 
 ### `library` (asynchronous; callbacks run on a later tick)
 

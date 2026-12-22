@@ -134,7 +134,7 @@ func (f *fakeDesktopFS) services() DesktopServices {
 
 func TestWorkbenchDesktopWindowManagerAppletsAndRender(t *testing.T) {
 	dfs := newFakeDesktopFS()
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	shellCmds := make(chan string, 16)
 	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
 		_, _ = io.WriteString(rw, "WB_SHELL_READY\r\n")
@@ -306,7 +306,7 @@ func TestWorkbenchEditorLoadGuardSessionIsolationAndSaveSerialization(t *testing
 		var writes atomic.Int32
 		var stored string
 
-		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
 		app.SetDesktopServices(DesktopServices{
 			Writable: func() bool { return true },
@@ -372,7 +372,7 @@ func TestWorkbenchEditorLoadGuardSessionIsolationAndSaveSerialization(t *testing
 		releaseFirstRead := make(chan struct{})
 		var calls atomic.Int32
 
-		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
 		app.SetDesktopServices(DesktopServices{
 			Writable: func() bool { return true },
@@ -424,7 +424,7 @@ func TestWorkbenchEditorLoadGuardSessionIsolationAndSaveSerialization(t *testing
 		var maxInFlight int
 		var savedPayloads []string
 
-		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
 		app.SetDesktopServices(DesktopServices{
 			Writable: func() bool { return true },
