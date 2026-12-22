@@ -58,7 +58,6 @@ module pcp5_system_exec (
     // mem_early_void: those sent and not yet used may have read too soon.
     // mem_early_write: a store, sent for a promise that it can be
     // committed. mem_early_intent: the load is a read-modify-write's.
-    input logic mem_early_enable,
     output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
     output logic [31:0] mem_early_addr,
     output logic [3:0] mem_early_be, mem_early_second,
@@ -337,7 +336,7 @@ module pcp5_system_exec (
         store_announced <= !reset && flat_active && flat_announce && mem_announce_write;
         store_committed <= !reset && mem_commit;
     end
-    wire commit_unsettled = cr0[31] && (store_announced || store_committed || mem_store_busy);
+    wire commit_unsettled = store_announced || store_committed || mem_store_busy;
     wire reclaim = (flat_active && irq_enter) ||
                    (!fast_fp_busy && !string_busy && !commit_unsettled && (awaiting_scalar ||
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
@@ -685,7 +684,7 @@ module pcp5_system_exec (
         .mem_commit(flat_store_commit),.mem_store_busy,.mem_store_room,.mem_early_write,.mem_early_intent,.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
 .mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
-        .mem_early_enable,.mem_early(flat_early),.mem_early_dual(flat_early_dual),
+        .mem_early(flat_early),.mem_early_dual(flat_early_dual),
         .mem_early_addr,.mem_early_be,.mem_early_second,.mem_early_hit,.mem_early_pair,.mem_early_void,
         .mem_ready,.mem_fault,.mem_late_ready,.mem_late_rdata,.fp_limit_fault(bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
