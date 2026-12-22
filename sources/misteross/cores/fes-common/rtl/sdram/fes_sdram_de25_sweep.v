@@ -142,9 +142,11 @@ module fes_sdram_de25_sweep #(
         tap <= TAKE[4:0] - 5'd1 - load_edge;
     end
 
+    // Both handoff paths stay built even where a fixed sample uses only one
+    // (noprune): their constraints check all 32 registers.
     (* preserve *) reg [15:0] dq_capture = 16'd0;
-    (* preserve *) reg [15:0] rise_q = 16'd0;
-    (* preserve *) reg [15:0] fall_q = 16'd0;
+    (* preserve, noprune *) reg [15:0] rise_q = 16'd0;
+    (* preserve, noprune *) reg [15:0] fall_q = 16'd0;
     reg [15:0] fall_r = 16'd0;
     always @(posedge cap_clk)
         dq_capture <= dq_i;

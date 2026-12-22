@@ -91,7 +91,9 @@ module fes_de25_ramtest_video #(
     generate
         if (SWEEP_CELLS > 0) begin : sweep_view
             (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] sweep_sync = 0;
-            (* preserve *) reg [SWEEP_W-1:0] sweep = 0;
+            // Whole even when FIXED shows only the sample (noprune): the
+            // result's crossing constraints check every bit.
+            (* preserve, noprune *) reg [SWEEP_W-1:0] sweep = 0;
             always @(posedge pixel_clk) begin
                 sweep_sync <= {sweep_sync[0], sweep_valid};
                 if (sweep_sync[1]) sweep <= sweep_result;
