@@ -106,7 +106,15 @@ records why ports are forks behind one versioned shell. The contract is
                          # (2.5 = a falling-edge register)
   controller_clock = 0   # the core PLL output that clocks the controller
   chips = 2              # optional, 1 if absent (1.7): both board chips
+  forwarded_clock = 3    # optional: the core PLL output altddio_out forwards,
+                         # when it is not the controller's clock
   ```
+
+  `forwarded_clock` is for a core that gives the chip a phase of its own (N64:
+  62.5 MHz at 3.556 ns). It is an output at the controller clock's rate and
+  half duty, in a PLL that is not retuned, and the word is taken on a rising
+  edge. `DRAM_CLK` then follows that output, and the read's multicycle goes to
+  the controller's clock, found by its output index.
 
   With `chips = 2` the component's `SDRAM_CHIPS` parameter is 2 and the
   core's `SDRAM_nCS` picks one of the two chips, as on MiSTer's 128 MB
