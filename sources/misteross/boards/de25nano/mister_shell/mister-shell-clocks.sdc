@@ -37,6 +37,8 @@ foreach {label source head} {
     window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
     audio_toggle {audio_toggle} {audio_toggle_sync[0]}
     audio_ack {audio_seen} {audio_ack_sync[0]}
+    audio_cap_toggle {audio_cap_toggle} {audio_cap_toggle_sync[0]}
+    audio_cap_ack {audio_cap_seen} {audio_cap_ack_sync[0]}
     file_commit_a {file_burst|commit_a} {file_burst|commit_a_sync[0]}
     file_commit_b {file_burst|commit_b} {file_burst|commit_b_sync[0]}
     file_done_a {file_burst|done_a} {file_burst|done_a_sync[0]}
@@ -130,6 +132,7 @@ foreach {label source sink minimum maximum} {
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
     audio_sample {core_signed core_left[*] core_right[*] core_mix[*]} {signed_q left_q[*] right_q[*] mix_q[*]} 35 35
+    audio_cap_sample {audio_cap_hold_l[*] audio_cap_hold_r[*]} {audio_cap_sys_l[*] audio_cap_sys_r[*]} 32 32
     window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
     window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {

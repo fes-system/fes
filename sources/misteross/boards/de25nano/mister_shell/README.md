@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.6)
+# DE25 MiSTer shell (`fes.mister-shell` 1.8)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -29,6 +29,9 @@ records why ports are forks behind one versioned shell. The contract is
   the core in reset), GPO, GPI, STATUS, the session-display DISPLAY and REPLY
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
   From 1.7 STATUS bit 7 says the image drives both SDRAM chips.
+  From 1.8 `AUDIO_CAP_CSR` (0x34) and `AUDIO_CAP_POP` (0x38) expose a 48 kHz
+  stereo `0x4143` audio capture FIFO (`fes_audio_capture_fifo`) matching the
+  PR shell's capture registers.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -61,7 +64,10 @@ records why ports are forks behind one versioned shell. The contract is
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
-  upstream's `audio_out.v` uses.
+  upstream's `audio_out.v` uses. From 1.8 the final stereo pair also crosses
+  into `clk_sys` via a closed-loop toggle handshake and feeds a 2048-deep
+  48 kHz `0x4143` capture FIFO (`AUDIO_CAP_CSR` `0x34`, `AUDIO_CAP_POP` `0x38`)
+  for network audio streaming.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`

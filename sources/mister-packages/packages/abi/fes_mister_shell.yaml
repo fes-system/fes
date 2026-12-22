@@ -31,7 +31,11 @@ description: >-
   drained. 1.7 adds the board's second SDRAM chip for a port whose reviewed
   SDRAM table asks for both: the core's SDRAM_nCS picks the chip, as on
   MiSTer's 128 MB module (DRAM_CS_n[1] its inverse), and STATUS
-  SDRAM_TWO_CHIPS says the image was built so. CLK_AUDIO, SD-SPI, UART's other pins,
+  SDRAM_TWO_CHIPS says the image was built so. 1.8 adds the 48 kHz stereo
+  0x4143 audio capture FIFO at AUDIO_CAP_CSR (0x34, read
+  {16'h4143, 1'b0, overflow, full, empty, level[11:0]}, write bit 0 to clear)
+  and AUDIO_CAP_POP (0x38, read packed signed-16 {L[15:0], R[15:0]}, or 0 when
+  empty), matching the PR shell's capture registers. CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -39,14 +43,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 7
+minor: 8
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010007
+    value: 0x00010008
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -79,6 +83,17 @@ constants:
     value: 0x2c
   - name: FesMisterShellFileCommitOffset
     value: 0x30
+  # 1.8: 48 kHz stereo audio capture FIFO (magic 0x4143).
+  - name: FesMisterShellAudioCapCsrOffset
+    value: 0x34
+  - name: FesMisterShellAudioCapPopOffset
+    value: 0x38
+  - name: FesMisterShellAudioCapMagic
+    value: 0x4143
+  - name: FesMisterShellAudioCapClear
+    value: 0x00000001
+  - name: FesMisterShellAudioCapLevelMask
+    value: 0x00000fff
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001

@@ -45,7 +45,9 @@ module file_bench #(
         .uart_valid(1'b0), .uart_overflow(1'b0), .uart_data(8'd0), .uart_pop(),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
-        .sdram_two_chips(1'b0)
+        .sdram_two_chips(1'b0),
+        .audio_cap_csr(32'd0), .audio_cap_pop_data(32'd0),
+        .audio_cap_clear(), .audio_cap_pop()
     );
     wire [31:0] core_gpo, core_gpi;
     fes_mister_gp_crossing gp_crossing (

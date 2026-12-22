@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.7 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.8 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it
@@ -30,7 +30,8 @@
 #include <vector>
 
 namespace {
-constexpr uint32_t kControl = 0x08, kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kPicture = 0x24, kUart = 0x28;
+constexpr uint32_t kControl = 0x08, kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20,
+                   kPicture = 0x24, kUart = 0x28, kAudioCapCsr = 0x34, kAudioCapPop = 0x38;
 constexpr uint32_t kWindowGrantBase = 0x80000000u, kWindowGrantSpan = 0x10000000u;
 constexpr uint32_t kCaptureOffset = 0x00A00000u;
 constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
@@ -401,6 +402,34 @@ int main(int argc, char** argv)
 		blends_seen |= match;
 	}
 	check(blends_seen == 0xfu, "not every AUDIO_MIX setting was heard");
+	// Verify the 1.8 0x4143 stereo audio capture FIFO on 0x34 / 0x38.
+	const uint32_t cap_csr0 = b.read(kAudioCapCsr);
+	check((cap_csr0 >> 16) == 0x4143u, "AUDIO_CAP_CSR magic mismatch: " + std::to_string(cap_csr0));
+	b.write(kAudioCapCsr, 1u);
+	const uint32_t cap_after_clear = b.read(kAudioCapCsr);
+	check((cap_after_clear >> 16) == 0x4143u, "AUDIO_CAP_CSR magic changed after clear");
+	check((cap_after_clear & 0xfffu) == 0u && ((cap_after_clear >> 12) & 1u) == 1u &&
+	      ((cap_after_clear >> 14) & 1u) == 0u, "AUDIO_CAP_CSR did not clear cleanly");
+	// Empty pop returns 0 without faulting.
+	check(b.read(kAudioCapPop) == 0u, "empty AUDIO_CAP_POP did not return 0");
+	// Run long enough for several exact 48 kHz frames (2083.33 clk_sys edges each).
+	for (int i = 0; i < 12000; ++i) b.sys_cycle();
+	const uint32_t cap_csr1 = b.read(kAudioCapCsr);
+	const uint32_t cap_level = cap_csr1 & 0xfffu;
+	check(cap_level >= 4u, "AUDIO_CAP_CSR did not accumulate 48 kHz stereo frames: level=" + std::to_string(cap_level));
+	bool saw_distinct_stereo = false;
+	for (uint32_t i = 0; i < cap_level; ++i) {
+		const uint32_t packed = b.read(kAudioCapPop);
+		const int16_t l = int16_t(packed >> 16);
+		const int16_t r = int16_t(packed & 0xffffu);
+		unsigned match = 0;
+		for (unsigned mix = 0; mix < 4; ++mix)
+			if (std::pair<int, int>(l, r) == blends[mix]) match = 1u << mix;
+		check(match != 0, "unexpected captured stereo pair " + std::to_string(l) + ", " + std::to_string(r));
+		if (l != r) saw_distinct_stereo = true;
+	}
+	check(saw_distinct_stereo, "0x4143 capture FIFO never delivered distinct L/R stereo samples");
+	check(b.read(kFault) == 0u, "AUDIO_CAP_CSR/POP set FAULT bits");
 	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
 	const uint32_t prev_reply = b.read(kReply);
 	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");

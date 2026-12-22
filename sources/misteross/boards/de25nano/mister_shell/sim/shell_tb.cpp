@@ -286,7 +286,7 @@ int main(int argc, char** argv)
 	Verilated::commandArgs(argc, argv);
 	Bench b;
 	check(b.read(kId) == 0x44324d53, "wrong transport identity");
-	check(b.read(kVersion) == 0x00010006, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x00010008, "wrong fes.mister-shell version");
 
 	// Release the core, then read the core magic as Main's first handshake does.
 	b.write(kControl, 1);

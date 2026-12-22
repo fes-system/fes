@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.7 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.8 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -131,7 +131,9 @@ module fes_de25_mister_shell #(
         .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
-        .sdram_two_chips(SDRAM_CHIPS == 2)
+        .sdram_two_chips(SDRAM_CHIPS == 2),
+        .audio_cap_csr(audio_cap_csr), .audio_cap_pop_data(audio_cap_pop_data),
+        .audio_cap_clear(audio_cap_clear), .audio_cap_pop(audio_cap_pop)
     );
 
     // The core is held in RESET until the host sets RUN and the HPS DDR
@@ -516,4 +518,57 @@ module fes_de25_mister_shell #(
         .avm_read(avm_read), .avm_byteenable(avm_byteenable), .avm_waitrequest(avm_waitrequest),
         .avm_readdata(avm_readdata), .avm_readdatavalid(avm_readdatavalid), .avm_response(avm_response)
     );
+
+    // --------------------------------------------------- audio capture FIFO (1.8)
+    // Cross the shell's final stereo {audio_left, audio_right} pair from
+    // machine_clk (50 MHz) into clk_sys (100 MHz) via a closed-loop toggle
+    // handshake, then sample at an exact 48,000 Hz strobe (3 / 6250 * 100 MHz)
+    // into the shared 0x4143 capture FIFO readable at 0x34 / 0x38.
+    (* preserve, dont_merge *) reg [15:0] audio_cap_hold_l = 16'd0, audio_cap_hold_r = 16'd0;
+    (* preserve, dont_merge *) reg audio_cap_toggle = 1'b0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_cap_ack_sync = 2'b00;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_cap_toggle_sync = 2'b00;
+    (* preserve, dont_merge *) reg audio_cap_seen = 1'b0;
+    (* preserve, dont_merge *) reg [15:0] audio_cap_sys_l = 16'd0, audio_cap_sys_r = 16'd0;
+    always @(posedge machine_clk) begin
+        audio_cap_ack_sync <= {audio_cap_ack_sync[0], audio_cap_seen};
+        if (audio_cap_toggle == audio_cap_ack_sync[1]) begin
+            audio_cap_hold_l <= audio_left;
+            audio_cap_hold_r <= audio_right;
+            audio_cap_toggle <= ~audio_cap_toggle;
+        end
+    end
+    always @(posedge clk_sys) begin
+        audio_cap_toggle_sync <= {audio_cap_toggle_sync[0], audio_cap_toggle};
+        if (audio_cap_toggle_sync[1] != audio_cap_seen) begin
+            audio_cap_sys_l <= audio_cap_hold_l;
+            audio_cap_sys_r <= audio_cap_hold_r;
+            audio_cap_seen <= audio_cap_toggle_sync[1];
+        end
+    end
+    reg [12:0] audio_cap_accum = 13'd0;
+    wire audio_cap_tick_48k = (audio_cap_accum >= 13'd6247);
+    always @(posedge clk_sys) begin
+        if (!reset_n || !run) audio_cap_accum <= 13'd0;
+        else audio_cap_accum <= audio_cap_tick_48k ? (audio_cap_accum - 13'd6247) : (audio_cap_accum + 13'd3);
+    end
+    wire audio_cap_clear, audio_cap_pop;
+    wire [31:0] audio_cap_pop_data;
+    wire [11:0] audio_cap_level;
+    wire audio_cap_full, audio_cap_empty, audio_cap_overflow;
+    fes_audio_capture_fifo #(.DEPTH(2048)) audio_capture_fifo (
+        .clk(clk_sys),
+        .rst(!reset_n || !run),
+        .clear(audio_cap_clear),
+        .push_tick(audio_cap_tick_48k && run),
+        .left_sample(audio_cap_sys_l),
+        .right_sample(audio_cap_sys_r),
+        .pop_valid(audio_cap_pop),
+        .pop_data(audio_cap_pop_data),
+        .level(audio_cap_level),
+        .full(audio_cap_full),
+        .empty(audio_cap_empty),
+        .overflow(audio_cap_overflow)
+    );
+    wire [31:0] audio_cap_csr = {16'h4143, 1'b0, audio_cap_overflow, audio_cap_full, audio_cap_empty, audio_cap_level};
 endmodule
