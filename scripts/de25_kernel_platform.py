@@ -297,8 +297,12 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--time-cap", type=int, default=7200)
     parser.add_argument("--container-runtime", default="docker")
-    parser.add_argument("--static-expansion", action="store_true",
-                        help="prepare the opt-in cold base/persona kernel; does not deploy or admit packages")
+    parser.add_argument(
+        "--static-expansion",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="enable CONFIG_FES_DE25_STATIC_EXPANSION and the de25-hdmi-pr-shell-v1 contract (default: enabled; pass --no-static-expansion to disable)",
+    )
     parser.add_argument("--sdm-containment", action="store_true",
                         help="prepare the unqualified kernel-epoch SDM stream block; no reset or buffer-reuse authority")
     parser.add_argument("--inside", help=argparse.SUPPRESS)
@@ -350,7 +354,7 @@ def main(argv=None):
                    f"type=volume,src={volume},dst=/build,volume-nocopy",
                    "--volume", f"{output}:/export", builder, "python3", "/src/scripts/de25_kernel_platform.py",
                    "--inside", revision, "--jobs", args.jobs,
-                   *(["--static-expansion"] if args.static_expansion else []),
+                   "--static-expansion" if args.static_expansion else "--no-static-expansion",
                    *(["--sdm-containment"] if args.sdm_containment else [])]
         run_container(command, args.container_runtime, name, output, args.time_cap)
         return 0

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -64,15 +63,10 @@ func (a *App) detailRemoveSubjectLocked() (hostclient.Game, bool) {
 	if !a.detailOpen || a.client == nil || a.roomDuringPlay {
 		return hostclient.Game{}, false
 	}
-	var game hostclient.Game
-	switch {
-	case a.room != nil:
-		game = a.roomDetail
-	case strings.TrimSpace(a.libraryDetail.ID) != "":
-		game = a.libraryDetail
-	case a.grid.Focus >= 0 && a.grid.Focus < len(a.games):
-		game = a.games[a.grid.Focus]
+	if a.room == nil {
+		return hostclient.Game{}, false
 	}
+	game := a.roomDetail
 	if game.ID == "" || (game.PackageID == "" && !a.scannedGameRemovableLocked()) {
 		return hostclient.Game{}, false
 	}
@@ -153,14 +147,11 @@ func (a *App) handleDetailRemoveConfirmLocked(cmd Command) bool {
 				a.dropRoomNavActionsLocked()
 			}
 		}
-		// The completed removal is real even if the user changed selection
-		// while waiting. Refresh without closing an unrelated Details pane.
+		// Rooms read the change from the host's library generation.
 		if sameDetail && deleteFile {
-			a.reloadCatalogWithNoticeLocked("Game deleted from the card.")
+			a.setLibraryNoticeLocked("Game deleted from the card.")
 		} else if sameDetail {
-			a.reloadCatalogWithNoticeLocked("Title removed. Saved data was kept.")
-		} else {
-			a.reloadCatalogLocked()
+			a.setLibraryNoticeLocked("Title removed. Saved data was kept.")
 		}
 	}()
 	return true

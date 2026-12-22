@@ -46,6 +46,8 @@ REQUIRED_CASES = frozenset((
     "diagnostics_clear_and_new_grant_have_no_stale_record",
     "diagnostics_invalid_packing_preserves_original_fault",
     "cold_poll_observes_display_ready_without_submission",
+    "refresh_mode_is_optional_and_checked",
+    "refresh_mode_refuses_reset_and_unlatched_request",
     "owner_cached_info_has_no_hardware_or_lifetime_effect",
     "build_identity_reports_hardware_words",
     "zero_build_identity_refuses_allocation",

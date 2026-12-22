@@ -458,7 +458,7 @@ def endpoint_build_identity(project, endpoint, hps, expected):
 def _verify_minimal_clocks_sdc(project):
     raw = (project / "fes_mailbox/clocks.sdc").read_text()
     for required in ("wr_gray", "rd_gray", "frame_end_toggle_pix", "drain_req_toggle_sys",
-                     "drain_ack_toggle_pix", "frame_arm_toggle_sys"):
+                     "drain_ack_toggle_pix", "frame_arm_toggle_sys", "mode_50_sys", "mode_50_pix"):
         if required not in raw:
             raise ValueError("minimal scanout clocks.sdc missing CDC target: " + required)
     if "clock_fault_meta" in raw:

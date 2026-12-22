@@ -3,8 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"io"
@@ -14,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
@@ -72,28 +73,19 @@ func TestAppPollsSessionParksAndStops(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 2 && !snap.Loading
-	})
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.CoverHits >= 1
-	})
 	if app.Snapshot().GPUParked {
 		t.Fatal("gpu parked while idle")
 	}
 
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.GPUParked && snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
 	snap := app.Snapshot()
-	if snap.CoverHits != 0 {
-		t.Fatalf("active cover hits = %d", snap.CoverHits)
-	}
 	if snap.Session.Title != "Mario" {
 		t.Fatalf("now playing title = %q", snap.Session.Title)
 	}
@@ -105,7 +97,7 @@ func TestAppPollsSessionParksAndStops(t *testing.T) {
 		t.Fatalf("chrome = %q", chrome)
 	}
 
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	app.Press(CmdRight, time.Now())
 	mu.Lock()
 	launchCount := launches
@@ -127,14 +119,6 @@ func TestAppPollsSessionParksAndStops(t *testing.T) {
 	}
 	if chrome := app.Snapshot().ChromeLine(); strings.Contains(chrome, "Now playing") {
 		t.Fatalf("soft-stop left playing chrome %q", chrome)
-	}
-
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.CoverHits >= 1
-	})
-	app.Press(CmdRight, time.Now())
-	if got, ok := app.Selected(); !ok || got.ID != "megadrive-sonic" {
-		t.Fatalf("browse after idle selected = %#v ok=%v", got, ok)
 	}
 }
 
@@ -161,12 +145,9 @@ func TestAppSessionPollObservesExternalStopAndPark(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
 
 	mu.Lock()
 	sessionJSON = `{"state":"active","game_id":"snes-mario","execution":"fpga_native"}`
@@ -191,37 +172,36 @@ func TestGPUParkRejectsPreParkCoverResults(t *testing.T) {
 	freshHandle := strings.Repeat("cd", 32)
 	staleImg := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	freshImg := image.NewRGBA(image.Rect(0, 0, 4, 4))
-	app := newTestApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600)
 	parent, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	app.ctx = parent
-	jobCtx := app.replaceLoadContextLocked()
+	app.replaceWorkContextLocked()
+	jobCtx := app.workCtx
 	mario := availableGame("snes-mario", "Mario", "snes")
-	app.games = []hostclient.Game{mario}
-	app.grid.SetCount(1)
 	app.covers[mario.ID] = &coverSlot{phase: coverArtwork, handle: staleHandle}
-	staleGen := app.loadGen
+	staleGen := app.workGen
 
 	app.session.State = "active"
 	app.syncGPUParkLocked()
 	if !app.gpuParked {
 		t.Fatal("session active should park")
 	}
-	if app.loadGen == staleGen {
+	if app.workGen == staleGen {
 		t.Fatal("park should advance cover generation")
 	}
 	if jobCtx.Err() == nil {
 		t.Fatal("park should cancel in-flight cover job context")
 	}
-	freshGen := app.loadGen
+	freshGen := app.workGen
 
 	app.session.State = "idle"
 	app.syncGPUParkLocked()
 	if app.gpuParked {
 		t.Fatal("idle session should unpark")
 	}
-	if app.loadGen != freshGen {
-		t.Fatalf("unpark changed loadGen %d -> %d", freshGen, app.loadGen)
+	if app.workGen != freshGen {
+		t.Fatalf("unpark changed loadGen %d -> %d", freshGen, app.workGen)
 	}
 
 	app.covers[mario.ID] = &coverSlot{phase: coverReady, handle: freshHandle, image: freshImg}
@@ -248,21 +228,6 @@ func TestGPUParkRejectsPreParkCoverResults(t *testing.T) {
 	slot := app.covers[mario.ID]
 	if slot == nil || slot.handle != freshHandle || slot.image != freshImg || slot.phase != coverReady {
 		t.Fatalf("stale artwork applied after unpark: %#v", slot)
-	}
-
-	app.covers = map[string]*coverSlot{}
-	app.details = map[string]shared.FocusDetail{}
-	app.queueVisibleWork(time.Now())
-	select {
-	case item := <-app.jobs:
-		if item.gen != freshGen {
-			t.Fatalf("post-unpark work gen = %d, want %d (pre-park %d)", item.gen, freshGen, staleGen)
-		}
-		if item.gameID != mario.ID {
-			t.Fatalf("queued game = %q", item.gameID)
-		}
-	default:
-		t.Fatal("unpark should queue replacement cover work")
 	}
 }
 
@@ -299,13 +264,10 @@ func TestAppStopKeyboardBindingAndBlockedLaunch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active"
 	})
@@ -326,7 +288,7 @@ func TestAppStopKeyboardBindingAndBlockedLaunch(t *testing.T) {
 
 func TestAppIgnoresStaleSessionPollAfterLaunch(t *testing.T) {
 	app, releaseHeldPoll := startHeldSessionApp(t, `{"state":"idle"}`)
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.GPUParked && snap.Session.State == "active"
 	})
@@ -373,7 +335,7 @@ func TestAppIgnoresStaleSessionPollAfterStop(t *testing.T) {
 		_, _ = io.WriteString(w, body)
 		return true
 	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.GPUParked && snap.Session.State == "active"
 	})
@@ -496,12 +458,9 @@ func startSessionApp(t *testing.T, mu *sync.Mutex, sessionJSON *string, sessionG
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
 	return app
 }
 
@@ -537,13 +496,10 @@ func TestAppDoesNotInventGameIDForGameLessActiveSession(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
@@ -591,13 +547,10 @@ func TestAppDoesNotKeepLaunchGameIDWhenPollOmitsIt(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
@@ -626,13 +579,10 @@ func TestAppFillsGameIDFromLaunchResponseOnly(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Launch.Phase == "ok" && snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
@@ -667,13 +617,10 @@ func TestAppStatusPrefersStopErrorAndProgressOverLaunchOK(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Launch.Phase == "ok" && snap.Session.State == "active"
 	})
@@ -810,7 +757,7 @@ func TestAppPollsSessionEventsIntoSofaList(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -870,7 +817,7 @@ func TestAppKitLeaseStripFromSelectedTarget(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -929,13 +876,10 @@ func TestAppSaveFailedStopLockoutRetryAndClear(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 2 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.GPUParked
 	})
@@ -960,7 +904,7 @@ func TestAppSaveFailedStopLockoutRetryAndClear(t *testing.T) {
 	mu.Unlock()
 	app.kickSessionPollLocked()
 	time.Sleep(50 * time.Millisecond)
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	app.Press(CmdRight, time.Now())
 	mu.Lock()
 	if launches != launchCount {
@@ -1000,11 +944,11 @@ func TestAppHistoricalSaveFailedDoesNotLockIdleSession(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Session.Events) >= 1
+		return len(snap.Session.Events) >= 1
 	})
 	snap := app.Snapshot()
 	if snap.Session.RetryStop || snap.Session.LaunchLocked || snap.GPUParked {
@@ -1044,13 +988,10 @@ func TestShellExitReleasesIdleRetainedLease(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	defer app.Stop()
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
@@ -1090,11 +1031,11 @@ func TestShellExitDoesNotReleaseActiveOrUnownedSession(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := NewClient(server.URL, server.Client())
 
-	active := newTestApp(client, 800, 600, 10)
+	active := newTestApp(client, 800, 600)
 	active.session.State = "active"
 	active.Stop()
 
-	idle := newTestApp(client, 800, 600, 10)
+	idle := newTestApp(client, 800, 600)
 	idle.session.State = "idle"
 	idle.Stop()
 
@@ -1107,7 +1048,7 @@ func TestShellExitDoesNotReleaseActiveOrUnownedSession(t *testing.T) {
 }
 
 func TestActiveSessionKeepsRetainedIdleLease(t *testing.T) {
-	app := newTestApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600)
 	app.retainedIdleLease = true
 	for _, state := range []string{"active", "launching"} {
 		app.applySessionLocked(hostclient.SessionResult{State: state, GameID: "nes-still", System: "nes"})
@@ -1193,13 +1134,10 @@ func assertShellExitReleasesRetainedGrant(t *testing.T, promote bool) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	defer app.Stop()
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})
@@ -1212,7 +1150,7 @@ func assertShellExitReleasesRetainedGrant(t *testing.T, promote bool) {
 		waitSnapshot(t, app, func(snap Snapshot) bool {
 			return snap.Session.State != "active"
 		})
-		app.Press(CmdSelect, time.Now())
+		launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 		waitSnapshot(t, app, func(snap Snapshot) bool {
 			return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 		})
@@ -1273,7 +1211,7 @@ func TestShellExitDoesNotEmptyBodyStopPromotedPlay(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 			app.retainedIdleLease = true
 			app.session.State = "idle"
 			app.Stop()
@@ -1311,7 +1249,7 @@ func TestShellExitReleasesInFlightSoftStop(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.session.State = "active"
 	app.session.GameID = "snes-mario"
 	app.Press(CmdBack, time.Now())
@@ -1403,7 +1341,7 @@ func assertShellExitReleaseRetries(t *testing.T, respond func(http.ResponseWrite
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.retainedIdleLease = true
 	app.session.State = "idle"
 	app.Stop()
@@ -1459,13 +1397,13 @@ func TestAppSaveFailedEventLocksLaunchUntilStop(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.RetryStop && snap.Session.LaunchLocked
 	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	mu.Lock()
 	if launches != 0 {
 		t.Fatalf("launch during save_failed lockout: %d", launches)
@@ -1518,14 +1456,11 @@ func TestSettingsReleaseKitFreesAnIdleLeaseAndLaunchesAgain(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
 	now := time.Now()
-	app.Press(CmdSelect, now)
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active"
 	})
@@ -1558,7 +1493,7 @@ func TestSettingsReleaseKitFreesAnIdleLeaseAndLaunchesAgain(t *testing.T) {
 		t.Fatalf("stop bodies = %#v", got)
 	}
 	leaveSettings(t, app, now)
-	app.Press(CmdSelect, now)
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active"
 	})
@@ -1592,7 +1527,7 @@ func TestSettingsReleaseKitLeavesARunningGameAndAFreeKit(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(func() {
 		app.mu.Lock()
@@ -1600,9 +1535,6 @@ func TestSettingsReleaseKitLeavesARunningGameAndAFreeKit(t *testing.T) {
 		app.stopResponseLost = false
 		app.mu.Unlock()
 		app.Stop()
-	})
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
 	})
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -1686,15 +1618,12 @@ func TestSettingsReleaseKitDoesNotStopAMenuLaunchAfterIdleObservation(t *testing
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	t.Cleanup(unblockRelease)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
 	now := time.Now()
-	app.Press(CmdSelect, now)
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active"
 	})
@@ -1714,7 +1643,7 @@ func TestSettingsReleaseKitDoesNotStopAMenuLaunchAfterIdleObservation(t *testing
 		t.Fatal("idle release did not post after reading the session")
 	}
 	leaveSettings(t, app, now)
-	app.Press(CmdSelect, now)
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	app.mu.Lock()
 	status := app.status
 	phase := app.launch.Phase
@@ -1744,7 +1673,7 @@ func TestSettingsReleaseKitDoesNotStopAMenuLaunchAfterIdleObservation(t *testing
 	if busy || kept {
 		t.Fatalf("release did not finish busy=%v retained=%v", busy, kept)
 	}
-	app.Press(CmdSelect, now)
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Session.State == "active" && snap.Session.GameID == "snes-mario"
 	})

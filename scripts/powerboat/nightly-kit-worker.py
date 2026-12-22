@@ -452,6 +452,7 @@ def accept(binding):
                     env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
                                DE25_VIDEO_MODE=video_mode,
+                               DE25_RUN_DIR=str(evidence),
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:

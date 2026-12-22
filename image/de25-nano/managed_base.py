@@ -123,10 +123,25 @@ def prepare_sdk(factory_key=None):
     image.run([destination / 'relocate-sdk.sh'])
 
 
+def verify_kernel_receipt(target, kernel):
+    """Require /usr/share/fes/kernel-modules.json to attest the persistent-shell kernel."""
+    if not owner.kernel.static_expansion_mode(kernel):
+        raise ValueError('managed DE25 image requires a persistent HDMI+PR shell owner kernel')
+    receipt = json.loads((Path(target) / 'usr/share/fes/kernel-modules.json').read_text())
+    if (receipt.get('kernel_image_sha256') != kernel['files']['Image']['sha256'] or
+            receipt.get('kernel_notes_sha256') != kernel['kernel_notes_sha256'] or
+            receipt.get('static_expansion_contract') != owner.kernel.STATIC_CONTRACT or
+            receipt.get('hdmi_pr_shell_contract') != owner.kernel.PERSISTENT_SHELL_CONTRACT):
+        raise ValueError('managed DE25 kernel receipt does not match persistent HDMI+PR shell kernel')
+    return receipt
+
+
 def post_build(target):
     target = Path(target).resolve(strict=True)
     inputs = json.loads(Path('/inputs/base-inputs.json').read_text())
     kernel = owner.selected_kernel(Path('/inputs/kernel'))
+    if not owner.kernel.static_expansion_mode(kernel):
+        raise ValueError('managed DE25 image requires a persistent HDMI+PR shell owner kernel')
     (target / 'etc/fes-board').write_text('de25-nano\n')
     additions = owner.root_changes({'fes_revision': inputs['fes_revision']}, kernel,
                                    inputs['fes_revision'], (target / 'etc/mdev.conf').read_bytes())
@@ -197,6 +212,7 @@ def verify_rootfs(directory):
         inputs = json.loads((directory / 'base-inputs.json').read_text())
         embedded = json.loads((target / 'usr/share/fes/managed-base.json').read_text())
         kernel = owner.selected_kernel(directory / 'kernel')
+        verify_kernel_receipt(target, kernel)
         if (embedded != {**inputs, 'classification': 'managed-base-intermediate',
                          'normal_runtime_admission': 'closed', 'factory_assembly': 'required',
                          'kernel_image_sha256': kernel['files']['Image']['sha256']}):

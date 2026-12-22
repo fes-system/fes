@@ -157,7 +157,6 @@ type SettingsSnapshot struct {
 	SafeAreaPct         float64
 	Surround            bool
 	DisplayModesEnabled bool
-	DisplayResolution   string
 	DisplayRefresh      string
 	CpuHdmiCRT          string
 	CpuHdmiScale        string
@@ -200,9 +199,6 @@ func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
 		return
 	}
-	a.searchOpen = false
-	a.closeCollectionOverlaysLocked()
-	a.closeFiltersLocked()
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false

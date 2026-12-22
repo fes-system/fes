@@ -60,8 +60,14 @@ module fes_dreamcast_wave_service_bridge (
     (* ramstyle = "M20K" *) logic [127+TAG_BITS:0] lines [0:(1<<CACHE_BITS)-1];
     logic [127+TAG_BITS:0] line_q;
     logic [(1<<CACHE_BITS)-1:0] valid_lines;
-    logic line_valid_q;
+    // The request and the validity bitmap both sample the acceptance
+    // edge. Select the saved index in LOOKUP, keeping the incoming address
+    // and arbitration out of the validity read mux. An invalidation on
+    // the acceptance edge still takes effect after this read snapshot.
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *)
+    logic [(1<<CACHE_BITS)-1:0] valid_snapshot;
     wire [CACHE_BITS-1:0] index = saved_word[4+:CACHE_BITS];
+    wire line_valid_q = valid_snapshot[index];
     wire hit = line_valid_q && line_q[127+TAG_BITS:128] == saved_word[20:4+CACHE_BITS];
     wire [6:0] lane = {saved_word[3:2], 5'b0};
     // Reserve validity at the original acknowledgement edge. No new
@@ -116,10 +122,9 @@ module fes_dreamcast_wave_service_bridge (
         request_sync <= {request_sync[0], request_level};
 
     always_ff @(posedge clk) begin
-        if (started) begin
+        valid_snapshot <= valid_lines;
+        if (started)
             line_q <= lines[word_address[4+:CACHE_BITS]];
-            line_valid_q <= valid_lines[word_address[4+:CACHE_BITS]];
-        end
         if (!reset && host_state == READ_REPLY && !saved_no_fill)
             lines[index] <= {saved_word[20:4+CACHE_BITS], reply_q};
         else if(demand_fill)

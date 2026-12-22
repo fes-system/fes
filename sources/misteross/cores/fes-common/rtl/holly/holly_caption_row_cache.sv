@@ -4,7 +4,10 @@
 // Keys are the raw canonical {xlo,xhi,ylo,yhi,ulo,uhi,vlo,vhi,Q} words in
 // order. Context policy identifies the exact viewport/arithmetic convention;
 // any unrepresented policy change must raise invalidate_all.
-module holly_caption_row_cache(
+module holly_caption_row_cache #(
+    // Set only when the caller defers invalidation until after service.
+    parameter bit DEFERRED_INVALIDATION = 1'b0
+) (
     input logic clk, reset, invalidate_all, cancel_visit,
 
     input logic context_valid,
@@ -128,30 +131,49 @@ module holly_caption_row_cache(
     assign report_valid = active && state==REPORT;
     assign report_ok = report_valid && fill_ok_q;
     assign report_shape_hit = report_valid && shape_hit_q;
-    assign lookup_out_valid = active && state==SERVE && lookup_pending;
+    // The visit controller qualifies this response with its own SERVE state.
+    // Keeping idle invalidation off that path avoids a decoder-to-depth dependency.
+    wire response_active = DEFERRED_INVALIDATION ? !(reset || cancel_visit) : active;
+    assign lookup_out_valid = response_active && state==SERVE && lookup_pending;
     assign close_ready = active && state==SERVE && (!lookup_pending || lookup_out_ready);
     assign lookup_ready = close_ready && !close_valid;
     wire take_lookup = lookup_valid && lookup_ready;
-    wire tag_read = active && state==TAG_READ;
+    wire read_tags = state==TAG_READ;
+    wire tag_read = active && read_tags;
     wire tag_scrub = active && state==SCRUB_TAGS;
     wire tag_publish = finish_fire && fill_finish_ok;
     // When a row starts, first clear the old tag so a decline after any
     // partial writes cannot make old resident data appear usable again.
     wire tag_write = tag_publish || fill_start || tag_scrub;
     wire [4:0] write_col = tag_write ? 5'd0 : word_count[4:0];
-    wire [4:0] read_col_u = tag_read ? 5'd0 : lookup_x;
-    wire [4:0] read_col_v = tag_read ? 5'd0 : lookup_y;
+    wire [4:0] read_col_u = read_tags ? 5'd0 : lookup_x;
+    wire [4:0] read_col_v = read_tags ? 5'd0 : lookup_y;
     wire [9:0] write_u = tag_write ? {tag_publish,4'd0,tile_x} : fill_word;
     wire [9:0] write_v = tag_write ? {tag_publish,6'd0,tile_y[4:2]} : fill_word;
     wire [1:0] write_row_u = tag_scrub ? {use_way,scrub_index[0]} : row_u;
     wire [3:0] write_row_v = tag_scrub ? {use_way,scrub_index} : row_v;
     wire write_row = word_fire || tag_publish || fill_start;
+
+    // In SERVE the sampler can replace a result on the cycle it consumes
+    // it. Start the RAM read from local state and address, before the
+    // downstream ready chain settles. Neither read state can write a row.
+    // Only an accepted read replaces the visible result. Save it when
+    // the next read might be ignored, including on a stall or cancel.
+    logic [9:0] ram_u, ram_v, held_u, held_v;
+    logic read_accepted;
+    assign texel_u = read_accepted ? ram_u : held_u;
+    assign texel_v = read_accepted ? ram_v : held_v;
     always_ff @(posedge clk) begin
         if(tag_scrub || (write_row && !fill_axis_q)) u_words[{tag_write,write_row_u,write_col}]<=write_u;
         if(tag_scrub || (write_row && fill_axis_q)) v_words[{tag_write,write_row_v,write_col}]<=write_v;
-        if(take_lookup || tag_read) begin
-            texel_u<=u_words[{tag_read,row_u,read_col_u}];
-            texel_v<=v_words[{tag_read,row_v,read_col_v}];
+        if(read_tags || state==SERVE) begin
+            ram_u <= u_words[{read_tags,row_u,read_col_u}];
+            ram_v <= v_words[{read_tags,row_v,read_col_v}];
+        end
+        read_accepted <= take_lookup || tag_read;
+        if(read_accepted) begin
+            held_u <= ram_u;
+            held_v <= ram_v;
         end
     end
 

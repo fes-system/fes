@@ -100,7 +100,7 @@ module fes_sh7091_scif (
     logic [5:0] port_control;
     logic [7:0] status, status_seen;
     logic overrun, overrun_seen;
-    logic [7:0] tx_fifo [0:15];
+    (* ramstyle = "M20K" *) logic [7:0] tx_fifo [0:15];
     logic [9:0] rx_fifo [0:15];
     logic [3:0] tx_head, tx_tail, rx_head, rx_tail;
     logic [4:0] tx_count, rx_count, next_tx_count, next_rx_count;
@@ -134,8 +134,25 @@ module fes_sh7091_scif (
     assign rx_get = read_byte && index == 5 && !reset_rx_fifo && rx_count != 0;
     assign rx_attempt = rx_valid && !reset_rx_fifo && !break_received;
     assign rx_put = rx_attempt && (rx_count < 16 || rx_get);
-    assign next_tx_count = tx_count + {4'b0, tx_put} - {4'b0, tx_get};
+    // Compute both candidate counts before the bus selects a FIFO operation.
+    // A simultaneous push and pop (including a full FIFO) keeps the count.
+    wire tx_inc = tx_put && !tx_get;
+    wire tx_dec = tx_get && !tx_put;
+    wire [4:0] tx_plus = tx_count + 5'd1;
+    wire [4:0] tx_minus = tx_count - 5'd1;
+    assign next_tx_count = tx_inc ? tx_plus : tx_dec ? tx_minus : tx_count;
+    wire tx_empty_next = !tx_put && (tx_count == 0 || (tx_get && tx_count == 1));
+    wire tx_low_next = tx_inc ? tx_plus <= tx_trigger :
+                       tx_dec ? tx_minus <= tx_trigger : tx_count <= tx_trigger;
     assign next_rx_count = rx_count + {4'b0, rx_put} - {4'b0, rx_get};
+    // Compare the registered count before the bus read strobe arrives.
+    // A get always makes room for a simultaneous receive, even when full.
+    // Without a get, a receive can cross the trigger only from one below.
+    wire rx_at_trigger = rx_count == rx_trigger;
+    wire rx_high_next = rx_count > rx_trigger ||
+                        (rx_at_trigger && (!rx_get || rx_attempt)) ||
+                        (rx_count == rx_trigger - 5'd1 && !rx_get && rx_attempt);
+    wire rx_last_get = rx_get && rx_count == 1 && !rx_attempt;
     assign rx_pin = fifo_control[0] ? txd : rx_sync;
     assign txd_enable = control[5] || port_control[1];
     assign txd = control[5] ? serial_pin : port_control[0];
@@ -279,19 +296,19 @@ module fes_sh7091_scif (
                 status[7] <= 1;
             if (tx_put && dma_access) begin
                 status[6] <= 0;
-                if (next_tx_count > tx_trigger)
+                if (!tx_low_next)
                     status[5] <= 0;
-            end else if (!control[5] || (!tx_busy && next_tx_count == 0))
+            end else if (!control[5] || (!tx_busy && tx_empty_next))
                 status[6] <= 1;
-            if (next_tx_count <= tx_trigger || reset_tx_fifo)
+            if (tx_low_next || reset_tx_fifo)
                 status[5] <= 1;
             if (break_received)
                 status[4] <= 1;
-            if (rx_get && dma_access && next_rx_count == 0)
+            if (rx_last_get && dma_access)
                 status[0] <= 0;
             else if (time_out && rx_count != 0 && rx_count < rx_trigger)
                 status[0] <= 1;
-            if (next_rx_count >= rx_trigger)
+            if (rx_high_next)
                 status[1] <= 1;
             else if (rx_get && dma_access)
                 status[1] <= 0;

@@ -49,6 +49,10 @@ public:
         return drive_.mount(path, false, strict);
     }
 
+    bool mount_image(const std::string& path, std::vector<uint8_t>& firmware) {
+        return drive_.mount_image(path, firmware);
+    }
+
     template<class Hash> uint64_t media_identity(Hash hash) const {
         return drive_.media_identity(hash);
     }
@@ -62,7 +66,7 @@ public:
         modem_.checkpoint(archive);
     }
 
-    template<class Io> bool poll(Io& io, uint64_t cycle, Transaction* observation = nullptr) {
+    template<class Io> bool poll(Io& io, uint64_t cycle, Transaction* observation = nullptr, bool audio_fifo = true) {
         if (observation)
             observation->valid = false;
         const uint32_t status = io.read(Status);
@@ -84,7 +88,7 @@ public:
         if (!(status & 1))
             return true;
 
-        const bool pcm = (status & 0x10) != 0;
+        const bool pcm = audio_fifo && (status & 0x10) != 0;
         const bool playing = drive_.playing();
         const bool paused = drive_.paused();
         const auto serial = drive_.play_serial();

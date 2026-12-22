@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type pickerDriveBackend struct{ root string }
@@ -191,7 +192,7 @@ func selectStorageKind(t *testing.T, a *App, kind string) {
 	a.HandleCommand(CmdSelect, time.Now())
 }
 func TestPairedKitSettingsRemembersUSBFolderWithoutHostSettings(t *testing.T) {
-	app := newTestApp(&Client{Client: hostclient.NewClient("http://127.0.0.1:1", nil), paired: true}, 1280, 720, 20)
+	app := newTestApp(&Client{Client: hostclient.NewClient("http://127.0.0.1:1", nil), paired: true}, 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	manager := pickerDriveManager(t)
 	app.driveManager = manager
@@ -257,11 +258,15 @@ func TestRemoteDriveBIOSPickerImportsExactBytes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(froggerRoomIndex(t), "")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
+	openTestRoom(t, app, "coleco")
+	waitFor(t, app, "frogger unavailable", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware
+	})
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "remote drive roots", func(s Snapshot) bool {
 		for _, r := range s.FirmwarePicker.Rows {
@@ -275,7 +280,9 @@ func TestRemoteDriveBIOSPickerImportsExactBytes(t *testing.T) {
 	waitFor(t, app, "remote BIOS folder", func(s Snapshot) bool { return !s.FirmwarePicker.Busy && s.FirmwarePicker.Path != "" })
 	selectNamedRow(t, app, "coleco.bios")
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "remote BIOS import", func(s Snapshot) bool { return !s.FirmwarePicker.Open && len(s.Games) == 1 && s.Games[0].FirmwareReady })
+	waitFor(t, app, "remote BIOS import", func(s Snapshot) bool {
+		return !s.FirmwarePicker.Open && s.Room.Destination.Availability == rooms.AvailReady
+	})
 	if host.importCount() != 1 || host.selectCount() != 1 {
 		t.Fatalf("imports=%d selections=%d", host.importCount(), host.selectCount())
 	}

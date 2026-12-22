@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
@@ -81,13 +84,13 @@ func decodeProgramCatalogMode(raw []byte, choices []packagestore.Request, allowE
 const LocalShellTriggerByte byte = 0x1d
 
 type ProgramSerialPlatform struct {
-	service             *ProgramService
-	read                func() (byte, bool)
-	ready               <-chan struct{}
-	inputReady          <-chan struct{}
-	emit                func(context.Context, []byte) error
-	decoder             input.Decoder
-	last                time.Time
+	service                *ProgramService
+	read                   func() (byte, bool)
+	ready                  <-chan struct{}
+	inputReady             <-chan struct{}
+	emit                   func(context.Context, []byte) error
+	decoder                input.Decoder
+	last                   time.Time
 	menuFrameInterval      time.Duration
 	previous               []byte
 	hasPrevState           bool
@@ -110,19 +113,55 @@ type ProgramSerialPlatform struct {
 	prevInstallerOwner     uint64
 	prevInstallerGen       uint64
 	prevInstallerState     ProgramServiceState
-	wakePending         bool
-	lifecycleTrace      bool
-	keyboardTrace       lifecycleKeyboardTrace
-	traceReports        int
-	bootSwitchEnabled   bool
-	bootSwitchMu        sync.Mutex
-	bootSwitchRequested bool
-	bootSwitchTarget    string
-	bootSwitchPersist   bool
-	devRebootRequested  bool
-	bootSwitchWake      chan struct{}
-	localShellMu        sync.Mutex
-	localShell          func(context.Context)
+	wakePending            bool
+	lifecycleTrace         bool
+	keyboardTrace          lifecycleKeyboardTrace
+	traceReports           int
+	bootSwitchEnabled      bool
+	bootSwitchMu           sync.Mutex
+	bootSwitchRequested    bool
+	bootSwitchTarget       string
+	bootSwitchPersist      bool
+	devRebootRequested     bool
+	bootSwitchWake         chan struct{}
+	localShellMu           sync.Mutex
+	localShell             func(context.Context)
+	catalog                func() []hostclient.Game
+	homeSeen               bool
+}
+
+// SetCatalog names the programs the serial state lists. Its focus is the
+// program the open room publishes: a title on Home's GAMES shelf or a
+// machine on its SYSTEMS wall.
+func (p *ProgramSerialPlatform) SetCatalog(catalog func() []hostclient.Game) { p.catalog = catalog }
+
+// homeShelf is the catalog's titles and the one the open room publishes.
+// Focus stays on the last published program while the room publishes none,
+// such as a core screen or a launch in progress.
+func (p *ProgramSerialPlatform) homeShelf(snapshot tenfoot.Snapshot) ([]string, int, bool) {
+	var games []hostclient.Game
+	if p.catalog != nil {
+		games = p.catalog()
+	}
+	titles := make([]string, len(games))
+	focus := -1
+	dest := snapshot.Room.Destination
+	for i, game := range games {
+		titles[i] = game.Title
+		if dest.GameID != "" && dest.GameID == game.ID {
+			focus = i
+		}
+	}
+	if focus < 0 {
+		focus = min(max(p.prevFocus, 0), max(len(titles)-1, 0))
+	}
+	// The catalog is loading until Home, the root room, has published what
+	// Confirm does and the App has read the session.
+	if snapshot.Room.Open && len(snapshot.Room.Parents) == 0 && snapshot.Room.Err == "" &&
+		dest.Kind != "" && snapshot.Session.State != "" {
+		p.homeSeen = true
+	}
+	return titles, focus, !p.homeSeen
 }
 
 func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool), emit func(context.Context, []byte) error) (*ProgramSerialPlatform, error) {
@@ -259,6 +298,41 @@ func (p *ProgramSerialPlatform) SetMenuFrameInterval(d time.Duration) {
 }
 
 func (p *ProgramSerialPlatform) wakeNext() { p.wakePending = true }
+
+// Local tenfoot UART keys 0..9 select release, Start, A, B, X, Y, up,
+// down, left, right. Only the multi-input loop has the live session handle.
+func (p *ProgramSerialPlatform) dreamcastTap(ctx context.Context, session ProgramSession, frame *tenfoot.PlatformInput) error {
+	if len(frame.Commands) != 0 || len(frame.Text) != 1 || frame.Text[0] < '0' || frame.Text[0] > '9' {
+		return nil
+	}
+	mask := [...]uint16{0, 1 << 7, 1 << 4, 1 << 5, 1 << 8, 1 << 9, 1, 2, 4, 8}[frame.Text[0]-'0']
+	frame.Text = ""
+	var drive dreamcastProgress
+	var source, presented, races, scaleNS uint64
+	err := p.service.controlService(ctx, session, func(state *programService) error {
+		if state.computer.dreamcast == nil {
+			return computer.ErrArgument
+		}
+		if err := state.computer.dreamcast.pad(dreamcastInput(mask, [2]int8{}), &drive); err != nil {
+			return err
+		}
+		state.cpuHdmi.mu.Lock()
+		if worker := state.cpuHdmi.worker; worker != nil {
+			stats := worker.Status()
+			source, presented = stats.SourceFramesObserved, stats.FramesPresented
+			races, scaleNS = stats.SlotRaces, stats.ScaleWrite.TotalNS
+		}
+		state.cpuHdmi.mu.Unlock()
+		return nil
+	}, nil)
+	if err != nil {
+		return err
+	}
+	return p.emit(ctx, []byte(fmt.Sprintf("FES_NATIVE_DREAMCAST_PAD generation=%d mask=%d polls=%d transactions=%d dma=%d status=%x last=%x phase=%d command=%x packet=%x fad=%d remaining=%d bytes=%d issued=%t task=%x sense=%x asc=%x errors=%d batch_us=%d gap_us=%d batches=%d expired=%d work_us=%d between_us=%d yield_us=%d reads=%d read_us=%d races=%d scale_us=%d source=%d presented=%d\n",
+		session.Generation(), mask, drive.Polls, drive.Transactions, drive.Consumed, drive.Status, drive.LastAddress, drive.Phase, drive.Command, drive.Packet, drive.FAD, drive.Remaining, drive.DataBytes, drive.Issued, drive.TaskStatus, drive.Sense, drive.ASC, drive.ReadFailures, drive.maxBatch.Microseconds(), drive.maxGap.Microseconds(),
+		drive.batches, drive.expired, drive.work.Microseconds(), drive.between.Microseconds(), drive.yield.Microseconds(), drive.storage.reads, drive.storage.elapsed.Microseconds(),
+		races, scaleNS/1000, source, presented)))
+}
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {
 	if ctx == nil {
@@ -436,29 +510,18 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 		p.stopQueued && time.Since(p.stopQueuedAt) >= 250*time.Millisecond {
 		p.stopQueued = false
 	}
+	titles, focus, loading := p.homeShelf(snapshot)
 	sameState := p.hasPrevState &&
-		p.prevFocus == snapshot.Grid.Focus &&
-		p.prevLoading == snapshot.Loading &&
-		p.prevLoadErr == snapshot.LoadErr &&
+		p.prevFocus == focus &&
+		p.prevLoading == loading &&
+		p.prevLoadErr == snapshot.Room.Err &&
 		p.prevSession == snapshot.Session.State &&
 		p.prevLaunch == snapshot.Launch.Phase &&
 		p.prevLaunchErr == snapshot.Launch.ErrorMessage &&
 		p.prevRetryStop == snapshot.Session.RetryStop &&
 		p.prevNative == serviceView &&
-		len(snapshot.Games) == len(p.prevTitles)
-	if sameState {
-		for i, e := range snapshot.Games {
-			if e.Title != p.prevTitles[i] {
-				sameState = false
-				break
-			}
-		}
-	}
+		slices.Equal(titles, p.prevTitles)
 	if !sameState {
-		titles := make([]string, len(snapshot.Games))
-		for i, e := range snapshot.Games {
-			titles[i] = e.Title
-		}
 		raw, err := json.Marshal(struct {
 			Scope       string               `json:"scope"`
 			Display     string               `json:"display"`
@@ -471,7 +534,7 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 			LaunchError string               `json:"launch_error"`
 			RetryStop   bool                 `json:"retry_stop"`
 			Native      ProgramServiceStatus `json:"native"`
-		}{"nano-tenfoot-serial-v1", "serial-state-only", titles, snapshot.Grid.Focus, snapshot.Loading, snapshot.LoadErr, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
+		}{"nano-tenfoot-serial-v1", "serial-state-only", titles, focus, loading, snapshot.Room.Err, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
 		if err != nil {
 			return err
 		}
@@ -483,9 +546,9 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 		}
 		p.hasPrevState = true
 		p.prevTitles = titles
-		p.prevFocus = snapshot.Grid.Focus
-		p.prevLoading = snapshot.Loading
-		p.prevLoadErr = snapshot.LoadErr
+		p.prevFocus = focus
+		p.prevLoading = loading
+		p.prevLoadErr = snapshot.Room.Err
 		p.prevSession = snapshot.Session.State
 		p.prevLaunch = snapshot.Launch.Phase
 		p.prevLaunchErr = snapshot.Launch.ErrorMessage

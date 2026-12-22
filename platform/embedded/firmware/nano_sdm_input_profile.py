@@ -57,7 +57,7 @@ RECOVERY_CONTRACT.update(format=24,scope='nano-source-rearm-terminal-cold-recove
 MENU_C=('nano_mac_phy.c','nano_mac_channel.c')
 MENU_H=('nano_mac_menu.inc','nano_mac_phy.h','nano_mac_phy_platform.inc','nano_mac_channel.h','generated/fes_embedded_c64_scope.h')
 C64_H=('nano_mac_c64.inc','nano_mac_c64_source.h')
-PR_H=('nano_pr_shell.inc','nano_pr_smc.inc','generated/fes_de25_pr_control.h')
+PR_H=('nano_pr_shell.inc','nano_pr_smc.inc','generated/fes_de25_pr_control.h','generated/fes_de25_hps_window.h')
 FILES=C64_H+MENU_C+MENU_H+PR_H+('nano_mac_coexist.inc','nano_mac_table_trial.inc','nano_mac_handoff.inc','nano_sdm_input_profile.py','nano_sdm_rearm_profile.py','sdm_input_vendor_service.c','sdm_input_vendor_mailbox.c','sdm_input_mailbox.h',
  'nano_sdm_source_platform.inc','nano_sdm_input_finish.inc','input_tables.c','input_tables.h','input_transfer.c','input_transfer.h',
  'input_transfer_service.c','input_transfer_service.h','sdm_input_probe_setup.c','sdm_input_probe_setup.h','command_queue.c','command_queue.h','source_retire.c','source_retire.h','nano_sdm_retire_platform.inc','nano_sdm_control_platform.inc','nano_sdm_control_mailbox.inc','nano_sdm_reader_profile.py','nano_sdm_reader.h','nano_sdm_reader.c','nano_sdm_reader_platform.inc','nano_sdm_release_platform.inc','nano_sdm_rearm_platform.inc','nano_sdm_recovery_platform.inc')

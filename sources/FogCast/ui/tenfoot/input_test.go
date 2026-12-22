@@ -3,7 +3,6 @@ package tenfoot
 import (
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -185,7 +184,7 @@ func TestRepeaterFiresAfterDelay(t *testing.T) {
 func TestKitHostControllerStartDoesNotQuit(t *testing.T) {
 	for _, state := range []string{"idle", "launching", "active", "stopping", "failed"} {
 		t.Run(state, func(t *testing.T) {
-			app := catalogApp(20)
+			app := catalogApp()
 			app.mu.Lock()
 			app.kitHost = true
 			app.session.State = state
@@ -207,14 +206,14 @@ func TestKitHostControllerStartDoesNotQuit(t *testing.T) {
 			}
 		})
 	}
-	app := catalogApp(20)
+	app := catalogApp()
 	if !applyPressed(app, map[Command]bool{CommandFromButton(ButtonStart): true}, map[Command]bool{}, time.Now()) {
 		t.Fatal("desktop Start no longer quits")
 	}
 }
 
 func TestKitHostMenuChordDoesNotQuitForeignSession(t *testing.T) {
-	app := catalogApp(2)
+	app := catalogApp()
 	app.mu.Lock()
 	app.kitHost = true
 	app.session.State = "active"
@@ -326,7 +325,7 @@ func TestApplyPressedRearmsRemainingDirection(t *testing.T) {
 	now := time.Unix(0, 0)
 
 	// Hold Right, also Down, release Down: Right is re-armed without an extra step.
-	app := catalogApp(20)
+	app := catalogApp()
 	held := map[Command]bool{}
 	if applyPressed(app, map[Command]bool{CmdRight: true}, held, now) {
 		t.Fatal("quit")
@@ -335,10 +334,6 @@ func TestApplyPressedRearmsRemainingDirection(t *testing.T) {
 	if applyPressed(app, map[Command]bool{CmdRight: true, CmdDown: true}, held, now) {
 		t.Fatal("quit")
 	}
-	focusAfterBoth := app.Snapshot().Grid.Focus
-	if focusAfterBoth <= 1 {
-		t.Fatalf("expected right+down focus > 1, got %d", focusAfterBoth)
-	}
 	now = now.Add(10 * time.Millisecond)
 	if applyPressed(app, map[Command]bool{CmdRight: true}, held, now) {
 		t.Fatal("quit")
@@ -346,15 +341,12 @@ func TestApplyPressedRearmsRemainingDirection(t *testing.T) {
 	if app.repeat.Held() != CmdRight {
 		t.Fatalf("after release down: held = %s want right", app.repeat.Held())
 	}
-	if got := app.Snapshot().Grid.Focus; got != focusAfterBoth {
-		t.Fatalf("re-arm moved focus %d -> %d", focusAfterBoth, got)
-	}
 	if got := app.Tick(now.Add(repeatDelay + time.Millisecond)); got != CmdRight {
 		t.Fatalf("right repeat = %s", got)
 	}
 
 	// Hold Right, also Down, release Right: Down is still held and must keep repeating.
-	app = catalogApp(20)
+	app = catalogApp()
 	held = map[Command]bool{}
 	now = time.Unix(0, 0)
 	if applyPressed(app, map[Command]bool{CmdRight: true}, held, now) {
@@ -364,16 +356,12 @@ func TestApplyPressedRearmsRemainingDirection(t *testing.T) {
 	if applyPressed(app, map[Command]bool{CmdRight: true, CmdDown: true}, held, now) {
 		t.Fatal("quit")
 	}
-	focusAfterBoth = app.Snapshot().Grid.Focus
 	now = now.Add(10 * time.Millisecond)
 	if applyPressed(app, map[Command]bool{CmdDown: true}, held, now) {
 		t.Fatal("quit")
 	}
 	if app.repeat.Held() != CmdDown {
 		t.Fatalf("after release right: held = %s want down", app.repeat.Held())
-	}
-	if got := app.Snapshot().Grid.Focus; got != focusAfterBoth {
-		t.Fatalf("re-arm moved focus %d -> %d", focusAfterBoth, got)
 	}
 	if got := app.Tick(now.Add(repeatDelay + time.Millisecond)); got != CmdDown {
 		t.Fatalf("down repeat = %s", got)
@@ -382,22 +370,15 @@ func TestApplyPressedRearmsRemainingDirection(t *testing.T) {
 
 func TestApplyPressedSelectWhileHeldDoesNotWalkFocus(t *testing.T) {
 	t.Parallel()
-	app := catalogApp(20)
+	app := catalogApp()
 	held := map[Command]bool{}
 	now := time.Unix(0, 0)
 	if applyPressed(app, map[Command]bool{CmdRight: true}, held, now) {
 		t.Fatal("quit")
 	}
-	focus := app.Snapshot().Grid.Focus
-	if focus != 1 {
-		t.Fatalf("focus after right = %d", focus)
-	}
 	now = now.Add(10 * time.Millisecond)
 	if applyPressed(app, map[Command]bool{CmdRight: true, CmdSelect: true}, held, now) {
 		t.Fatal("quit")
-	}
-	if got := app.Snapshot().Grid.Focus; got != focus {
-		t.Fatalf("select while held moved focus %d -> %d", focus, got)
 	}
 	if app.repeat.Held() != CmdRight {
 		t.Fatalf("held after select = %s want right", app.repeat.Held())
@@ -412,46 +393,25 @@ func TestApplyPressedSelectWhileHeldDoesNotWalkFocus(t *testing.T) {
 
 func TestHoldGateSelectShortAndLongPress(t *testing.T) {
 	t.Parallel()
-	app := catalogApp(5)
-	held := map[Command]bool{}
+	var g HoldGate
 	now := time.Unix(0, 0)
-	if applyPressed(app, map[Command]bool{CmdSelect: true}, held, now) {
-		t.Fatal("quit")
+	if !g.Begin(CmdSelect, now, true) {
+		t.Fatal("begin")
 	}
-	if app.Snapshot().ViewPicker {
-		t.Fatal("picker opened on down")
+	if got := g.Release(CmdSelect, now.Add(40*time.Millisecond)); got != CmdSelect {
+		t.Fatalf("short release = %s", got)
 	}
-	if app.Snapshot().Launch.Phase != "idle" {
-		t.Fatalf("select fired on down: %#v", app.Snapshot().Launch)
-	}
-	now = now.Add(40 * time.Millisecond)
-	if applyPressed(app, map[Command]bool{}, held, now) {
-		t.Fatal("quit")
-	}
-	if app.Snapshot().Launch.Phase != "error" {
-		t.Fatalf("short select should confirm, launch = %#v", app.Snapshot().Launch)
-	}
-
-	app = catalogApp(5)
-	held = map[Command]bool{}
-	now = time.Unix(0, 0)
-	if applyPressed(app, map[Command]bool{CmdSelect: true}, held, now) {
-		t.Fatal("quit")
-	}
-	if got := app.Tick(now.Add(longPressMin + time.Millisecond)); got != CmdViewPicker {
+	g.Begin(CmdSelect, now, true)
+	if got := g.Tick(now.Add(longPressMin + time.Millisecond)); got != CmdViewPicker {
 		t.Fatalf("long = %s", got)
 	}
-	if !app.Snapshot().ViewPicker {
-		t.Fatal("picker should open")
+	if got := g.Release(CmdSelect, now.Add(longPressMin+2*time.Millisecond)); got != CmdNone {
+		t.Fatalf("release after long = %s", got)
 	}
-	if applyPressed(app, map[Command]bool{}, held, now.Add(longPressMin+2*time.Millisecond)) {
-		t.Fatal("quit")
-	}
-	if app.Snapshot().Launch.Phase != "idle" {
-		t.Fatalf("long select launched: %#v", app.Snapshot().Launch)
-	}
-	if !app.Snapshot().ViewPicker {
-		t.Fatal("release should keep picker open")
+	// Releasing on the threshold before a tick is the long command, never Select.
+	g.Begin(CmdSelect, now, true)
+	if got := g.Release(CmdSelect, now.Add(longPressMin)); got != CmdViewPicker {
+		t.Fatalf("threshold release = %s", got)
 	}
 }
 
@@ -481,7 +441,7 @@ func TestHoldGateNorthLongPressFavorites(t *testing.T) {
 
 func TestHoldBeginNotesActivitySoAttractDoesNotStart(t *testing.T) {
 	t.Parallel()
-	app := catalogApp(3)
+	app := catalogApp()
 	app.attractIdle = 20 * time.Millisecond
 	app.attractIdleReady = true
 	app.lastInput = time.Unix(0, 0)
@@ -529,33 +489,8 @@ func TestHoldGateClearConcurrentWithBeginTick(t *testing.T) {
 	wg.Wait()
 }
 
-func TestHoldGateReleaseOnLongPressThresholdDoesNotSelect(t *testing.T) {
-	t.Parallel()
-	app := catalogApp(5)
-	held := map[Command]bool{}
-	now := time.Unix(0, 0)
-	if applyPressed(app, map[Command]bool{CmdSelect: true}, held, now) {
-		t.Fatal("quit")
-	}
-	if applyPressed(app, map[Command]bool{}, held, now.Add(longPressMin)) {
-		t.Fatal("quit")
-	}
-	if !app.Snapshot().ViewPicker {
-		t.Fatal("picker should open on threshold release")
-	}
-	if app.Snapshot().Launch.Phase != "idle" {
-		t.Fatalf("threshold release launched: %#v", app.Snapshot().Launch)
-	}
-}
-
-func catalogApp(n int) *App {
-	app := newTestApp(nil, 1280, 720, n)
-	app.games = make([]hostclient.Game, n)
-	for i := 0; i < n; i++ {
-		app.games[i] = hostclient.Game{ID: "g" + strconv.Itoa(i), Title: "Game"}
-	}
-	app.grid.SetCount(n)
-	return app
+func catalogApp() *App {
+	return newTestApp(nil, 1280, 720)
 }
 
 func TestRepeaterClearConcurrentWithInputAndTick(t *testing.T) {

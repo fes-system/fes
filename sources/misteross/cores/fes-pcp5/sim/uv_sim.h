@@ -37,8 +37,8 @@ struct Machine {
     bool pair_write = false;
     // How the memory answers a load sent from decode: with the bytes it held
     // on that clock, the earliest a real memory could have read them, a
-    // fixed count of clocks later. EarlyOff withholds early_enable.
-    enum { EarlyOff, EarlyNever, EarlyAlways, EarlyRandom } early_answers = EarlyAlways;
+    // fixed count of clocks later.
+    enum { EarlyNever, EarlyAlways, EarlyRandom } early_answers = EarlyAlways;
     // The stages a packet crosses between decode and execute.
     static constexpr unsigned TRANSIT = 2;
     static constexpr unsigned EARLY_CLOCKS = TRANSIT + 1;
@@ -90,7 +90,6 @@ struct Machine {
         cpu.mem_rdata = 0;
         cpu.mem_pair_done = 0;
         cpu.mem_second_rdata = 0;
-        cpu.early_enable = early_answers != EarlyOff;
         cpu.early_hit = 0;
         cpu.early_pair = 0;
         cpu.early_void = 0;
@@ -158,7 +157,6 @@ struct Machine {
         }
         if (cpu.early_announce) {
             ++early_sent;
-            check(early_answers != EarlyOff, "early load sent while disabled");
             unsigned n = cpu.early_be == 1 ? 1 : cpu.early_be == 3 ? 2 : 4;
             uint32_t at = cpu.early_addr, line = at & ~15u;
             early_seed = early_seed * 1664525u + 1013904223u;

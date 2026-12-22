@@ -114,9 +114,13 @@ def _authenticate_tools(root, *, cache_root=None):
     return {name: AuthenticatedTool(path, identities[name]) for name, path in paths.items()}
 
 
+_HOST_LICENSE = Path('.altera.quartus') / 'quartus2_lic.dat'
+_LICENSE_FILE_ENV = 'FES_DE25_QUARTUS_LICENSE_FILE'
+
+
 def _license_bytes(path):
-    # A local file is selected explicitly; ambient license/server settings never
-    # enter the controlled compiler environment. Refuse devices and linked files.
+    # Snapshot a selected local file. Ambient license servers never enter the
+    # controlled compiler environment. Refuse devices and linked files.
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024 * 1024:
@@ -130,12 +134,57 @@ def _license_bytes(path):
         return data
 
 
+def _existing_license_file(path):
+    try:
+        return Path(path).is_file()
+    except OSError:
+        return False
+
+
+def _ambient_local_license_files():
+    # FlexLM accepts colon-separated files and port@host servers. Keep only
+    # readable local files; servers stay excluded from the controlled env.
+    value = os.environ.get('LM_LICENSE_FILE', '')
+    for entry in value.split(os.pathsep):
+        entry = entry.strip()
+        if entry and '@' not in entry:
+            yield Path(entry)
+
+
+def selected_license_file(license_file=None):
+    """Choose the local Quartus license a DE25 compile should snapshot.
+
+    An explicit ``--license-file`` wins. Otherwise use
+    ``FES_DE25_QUARTUS_LICENSE_FILE``, a local file named by ``LM_LICENSE_FILE``,
+    or the host default ``~/.altera.quartus/quartus2_lic.dat``. Discovery reads
+    the caller's real home before the private build HOME replaces it. Missing
+    host files leave the previous online-lookup path unchanged.
+    """
+    if license_file is not None:
+        return Path(license_file)
+    configured = os.environ.get(_LICENSE_FILE_ENV)
+    if configured:
+        path = Path(configured)
+        if not path.is_absolute():
+            raise BuildError(_LICENSE_FILE_ENV + ' must be absolute')
+        return path
+    for candidate in _ambient_local_license_files():
+        if _existing_license_file(candidate):
+            return candidate
+    try:
+        host = Path.home() / _HOST_LICENSE
+    except (RuntimeError, OSError):
+        return None
+    return host if _existing_license_file(host) else None
+
+
 def execution_environment(home, tools, *, license_file=None):
     env = base_execution_environment(home, tools)
-    if license_file is not None:
+    selected = selected_license_file(license_file)
+    if selected is not None:
         # Snapshot the selected bytes once. Later source-file edits cannot change
         # the license the compile uses.
-        data = _license_bytes(license_file)
+        data = _license_bytes(selected)
         target = Path(home) / 'quartus-license.dat'
         with target.open('xb') as stream:
             stream.write(data)
@@ -578,7 +627,8 @@ def main(argv=None):
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--quartus-root', default=os.environ.get('QUARTUS_ROOTDIR', ''))
     parser.add_argument('--license-file', type=Path,
-                        help='explicit local Quartus license; private copy and hash are bound to execution')
+                        help='explicit local Quartus license; otherwise discover the host file. '
+                             'The private copy and hash are bound to execution')
     parser.add_argument('--vendor-archive', type=Path, default=os.environ.get('FES_DE25_VENDOR_ARCHIVE') or None)
     parser.add_argument('--cache-root', type=Path, help='shared producer API; Quartus uses the selected installed tools')
     parser.add_argument('--identity-version', type=int, choices=(2,), default=2)

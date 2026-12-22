@@ -7,18 +7,26 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'platform/embedded/nano'))
 from configuration_trace import START_PHASES,extract
-from test_nano_paired_tenfoot_trace import Model,paired
-from nano_program_fixtures import SPEC
+from nano_program_fixtures import LAUNCH,SPEC
 
 NOTE=b''.join(f'NOTICE:  FES_NANO_START phase={i} status={2 if i==7 else 0}\n'.encode() for i in (0,1,2,3,4,12,13,14,5,6,7,8,9,10,11))
 
 
-class Observed(Model):
+TRANSFER=re.compile(rb'(?m)^(?:NOTICE:[ \t]+)?FES_NANO_CORE_TRANSFER phase=start owner=([0-9a-f]+) generation=([0-9]+)[^\n]*\n')
+
+
+class Observed:
+    """A captured launch with START notes after its transfer start."""
     notes=NOTE
-    def configure(self,source):
-        raw=super().configure(source)
-        return re.sub(rb'(?m)^(?:NOTICE:[ \t]+)?FES_NANO_CORE_TRANSFER phase=start [^\n]+\n',
-                      lambda m:m[0]+self.notes,raw)
+    def __init__(self,initial=None):
+        self.initial=TRANSFER.sub(lambda m:m[0]+self.notes,LAUNCH) if initial is None else initial
+    def observe(self,initial=None):
+        raw=self.initial if initial is None else initial
+        start=TRANSFER.search(LAUNCH)
+        r=extract(raw,SPEC['configuration'],generation=int(start[2]),expected_owner=int(start[1],16))
+        if not r['complete'] or r['errors'] or not r['start_observation']['complete']:
+            raise ValueError(r['errors'] or 'START observation incomplete')
+        return r
 
 
 class Isolated(Observed):
@@ -47,13 +55,12 @@ class Tests(unittest.TestCase):
                 with self.subTest(phase=phase,notes=notes[:100]):
                     class Broken(Observed):pass
                     Broken.notes=notes
-                    with self.assertRaises(ValueError):Broken(True,'boot-keyboard').client()
+                    with self.assertRaises(ValueError):Broken().observe()
 
-    def test_complete_model_launch_return_cycle_preserves_required_evidence(self):
+    def test_complete_start_notes_are_accepted_with_the_captured_launch(self):
         for kind in (Observed,Isolated,Transported):
-            model=kind(True,'boot-keyboard');client=model.client();result=paired.exercise(client)
-            self.assertTrue(result['passed']);self.assertEqual(model.configurations,7)
-            self.assertEqual(client.menu.finish()['menu_sessions'],4)
+            with self.subTest(kind=kind.__name__):
+                self.assertTrue(kind().observe()['start_observation']['complete'])
 
     def test_transport_record_cannot_replace_or_contradict_the_original_evidence(self):
         raw=b'NOTICE:  FES_NANO_ISOLATION status=0\n'
@@ -71,7 +78,7 @@ class Tests(unittest.TestCase):
             with self.subTest(notes=notes[:160]):
                 class Broken(Observed):pass
                 Broken.notes=notes
-                with self.assertRaises(ValueError):Broken(True,'boot-keyboard').client()
+                with self.assertRaises(ValueError):Broken().observe()
 
     def test_distinct_timeout_origins_stay_failed_and_remain_distinguishable(self):
         cfg=SPEC['configuration'];owner=0x17;generation=4
@@ -102,7 +109,7 @@ class Tests(unittest.TestCase):
             with self.subTest(notes=notes[:80]):
                 class Broken(Observed):pass
                 Broken.notes=notes
-                with self.assertRaises(ValueError):Broken(True,'boot-keyboard').client()
+                with self.assertRaises(ValueError):Broken().observe()
 
     def test_missing_duplicate_malformed_or_failed_notes_cannot_complete_startup(self):
         lines=NOTE.splitlines(keepends=True)
@@ -113,20 +120,20 @@ class Tests(unittest.TestCase):
         for notes in bad:
             with self.subTest(notes=notes[:90]):
                 class Broken(Observed):pass
-                Broken.notes=notes;model=Broken(True,'boot-keyboard')
-                with self.assertRaises(ValueError):model.client()
+                Broken.notes=notes;model=Broken()
+                with self.assertRaises(ValueError):model.observe()
 
     def test_diagnostics_cannot_substitute_a_missing_original_transfer_marker(self):
-        model=Observed(True,'boot-keyboard')
+        model=Observed()
         for phase in (b'arm',b'start',b'write',b'poll',b'status',b'complete'):
             raw=re.sub(rb'(?m)^(?:NOTICE:[ \t]+)?FES_NANO_CORE_TRANSFER phase='+phase+rb' [^\n]+\n',b'',model.initial)
-            with self.subTest(phase=phase),self.assertRaises(ValueError):model.client(initial=raw)
+            with self.subTest(phase=phase),self.assertRaises(ValueError):model.observe(raw)
 
     def test_diagnostics_outside_start_are_rejected(self):
-        model=Observed(True,'boot-keyboard')
+        model=Observed()
         raw=model.initial.replace(NOTE,b'')
         for data in (NOTE+raw,raw+NOTE):
-            with self.subTest(tail=data[-30:]),self.assertRaises(ValueError):model.client(initial=data)
+            with self.subTest(tail=data[-30:]),self.assertRaises(ValueError):model.observe(data)
 
     def test_failed_vendor_prefix_stays_failed_with_raw_results_retained(self):
         cfg=SPEC['configuration'];owner=0x17;generation=4

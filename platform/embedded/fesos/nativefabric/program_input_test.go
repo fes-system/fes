@@ -278,7 +278,7 @@ func (p *programInputApp) Next(ctx context.Context) (tenfoot.PlatformInput, erro
 	view := p.app.Snapshot()
 	switch p.stage {
 	case 0:
-		if len(view.Games) > 0 && !view.Loading && p.fixture.s.Status().State == ProgramReady {
+		if launcherReady(view) && p.fixture.s.Status().State == ProgramReady {
 			p.source.reports = [][]byte{make([]byte, 8), {0, 0, 40, 0, 0, 0, 0, 0}}
 			p.stage = 1
 		}
@@ -316,10 +316,11 @@ func TestProgramInputFullTenfootUSBLaunchAndReturn(t *testing.T) {
 		t.Run(map[string]string{"": "cycles", "source": "input-failure", "close": "closure-failure"}[fault], func(t *testing.T) {
 			f, b, _ := backendFixture(t)
 			client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second})
-			app := tenfoot.NewApp(client, 640, 480, 100)
+			app := tenfoot.NewApp(client, 640, 480)
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
+			useLauncherRoom(t, app, nil, b)
 			device, err := gfx.NewSoftware(640, 480)
 			if err != nil {
 				t.Fatal(err)

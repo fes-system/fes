@@ -1,0 +1,21 @@
+`verilator_config
+// These fixtures seed the RAM, voice and DSP state through hierarchical
+// assignments. Only the wave test targets elaborate these additional writers.
+lint_off -rule MULTIDRIVEN -file "*fes_aica_wave_lookahead.sv" -match "*'read_valid'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_wave_lookahead.sv" -match "*'read_index'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_wave_lookahead.sv" -match "*'read_tag'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_wave_lookahead.sv" -match "*'valid'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_boot_io.sv" -match "*'phase'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_boot_io.sv" -match "*'master'"
+lint_off -rule MULTIDRIVEN -file "*wet_voice_mixer.sv" -match "*'key_bits'"
+lint_off -rule MULTIDRIVEN -file "*wet_voice_mixer.sv" -match "*'wanted'"
+lint_off -rule MULTIDRIVEN -file "*wet_voice_mixer.sv" -match "*'playing'"
+lint_off -rule MULTIDRIVEN -file "*aica_dsp_regs.sv" -match "*'program_words'"
+lint_off -rule MULTIDRIVEN -file "*banked_dsp.sv" -match "*'rbp_halfword'"
+lint_off -rule MULTIDRIVEN -file "*banked_dsp.sv" -match "*'rbl'"
+lint_off -rule MULTIDRIVEN -file "*banked_dsp.sv" -match "*'mdec'"
+lint_off -rule MULTIDRIVEN -file "*fes_aica_wave_lookahead.sv" -match "*'present'"
+// FPGA power-up state with clocked updates.
+lint_off -rule PROCASSINIT -file "*banked_dsp.sv" -match "*'wave_read_pending'"
+lint_off -rule PROCASSINIT -file "*fes_dreamcast_aica_wave_service.sv" -match "*'fab_rst'"
+lint_off -rule PROCASSINIT -file "*fes_dreamcast_aica_wave_service.sv" -match "*'sd_rst'"

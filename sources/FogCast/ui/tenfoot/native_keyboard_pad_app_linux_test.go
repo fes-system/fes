@@ -189,13 +189,13 @@ func TestNativeMappedPadSearchFencesBeforeFocusChanges(t *testing.T) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old := a.nativePadMappingFence
-	a.openSearchLocked()
-	if !a.searchOpen || !old.Revoked() {
-		t.Fatal("search transition did not synchronously revoke mapping")
+	a.openFirmwarePickerLocked(availableGame("coleco-dk", "Donkey Kong", "coleco"))
+	if !a.firmwarePickerOpen || !old.Revoked() {
+		t.Fatal("firmware picker transition did not synchronously revoke mapping")
 	}
 	barrier, ok := a.nativeMappedPad.next(1, b)
 	if !ok || !barrier.retire || barrier.device != (localhid.DeviceID{}) {
-		t.Fatal("search did not queue mapped retirement")
+		t.Fatal("firmware picker did not queue mapped retirement")
 	}
 }
 

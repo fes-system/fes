@@ -36,7 +36,7 @@ func TestPcMidiSynthSettingTogglesPersistsAndSyncs(t *testing.T) {
 	defer srv.Close()
 
 	prefsPath := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := NewApp(NewClient(srv.URL, srv.Client()), 1280, 720, 0)
+	app := NewApp(NewClient(srv.URL, srv.Client()), 1280, 720)
 	app.SetPrefsPath(prefsPath)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -84,7 +84,7 @@ func TestPcMidiSynthRapidTogglesSerializeToLatest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	app := NewApp(NewClient(srv.URL, srv.Client()), 1280, 720, 0)
+	app := NewApp(NewClient(srv.URL, srv.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

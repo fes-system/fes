@@ -9,6 +9,8 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
   [../ARCHITECTURE.md](../ARCHITECTURE.md)
 - **DE25-Nano SD launcher workflow:** [../nano/launcher.md](../nano/launcher.md)
 - **Board selection & schema-8 handoff:** [board/README.md](board/README.md)
+- **DE25 Dreamcast discs, video and controls** are covered in the
+  [native launcher guide](nativefabric/README.md#dreamcast-on-de25).
 
 Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 `make embedded`. Host `go test` runs need no opt-in and touch no hardware.
@@ -51,6 +53,8 @@ It writes only under a fresh `out/` directory and builds with `GOPROXY=off`,
 | `play` | `qemu` | Tenfoot Play/Return over `modelbackend` (ROMs, parts, errors, saves) |
 | `programfetch` | `qemu` (manual) | `nativefabric.ProgramSource.Fetch` over VirtIO/`lneto` HTTP (not in default CI set) |
 | `fpgaload` | `de25-nano` | Full DE25-Nano Tenfoot launcher image (paired MENU, USB, FAT32, EL3 SMCs) |
+
+Every `fpgaload` Tenfoot build, UART-only (`de25tenfootserial`) included, opens the Home room (`example.home`). Its `FES_NATIVE_TENFOOT_STATE` line lists the catalog titles, with focus on the program the open room publishes.
 
 ### Example: Tenfoot two-boot QEMU regression
 

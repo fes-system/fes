@@ -10,6 +10,15 @@ module fes_holly_mip_affine_tb;
     logic [3:0] bias, reduction;
     logic ready, out_valid;
     logic [1:0] uv_half = 0;
+    logic mip_mul, mip_y;
+    logic signed [18:0] mip_left, mip_right;
+    logic signed [46:0] mip_difference;
+    // The rasterizer lends its two registered area products to U/V setup.
+    wire signed [2:0][27:0] delta = mip_y ? ddy : ddx;
+    always_ff @(posedge clk) if (mip_mul) begin
+        assert ($signed(delta[0]) + $signed(delta[1]) + $signed(delta[2]) == 0);
+        mip_difference <= $signed(delta[0]) * mip_left - $signed(delta[1]) * mip_right;
+    end
     fes_holly_mip_affine dut (.*);
     task automatic submit(input logic [2:0] id);
         while (!ready) @(negedge clk);

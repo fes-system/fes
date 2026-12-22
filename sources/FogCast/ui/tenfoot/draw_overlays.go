@@ -8,71 +8,6 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
-func drawViewPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	panel, ok := viewPickerPanel(snap)
-	if !ok {
-		return
-	}
-	rows := viewPickerRows(snap)
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
-	loungeLine(dev, labels, used, x+16, y+10, panelW-32, 26, true, loungeText, "Library view")
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.ViewPickerIndex {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
-		}
-		label := rows[idx].Label
-		if label == "" {
-			label = rows[idx].ID
-		}
-		if rows[idx].ID == snap.Collection && !rows[idx].Create {
-			label = label + "  *"
-		}
-		if rows[idx].Member {
-			label = label + "  +"
-		}
-		drawFESLabel(dev, labels, used, fmt.Sprintf("view-%d", idx), x+20, rowY+7, panelW-40, 20, label)
-	}
-	drawFESLabel(dev, labels, used, "view-hint", x+16, y+panelH-22, panelW-32, 18, snap.padHint(viewPickerFooterHint(snap.Affinity)))
-}
-
-func drawCollectionMenu(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	menu := snap.CollectionMenu
-	panel, ok := collectionMenuPanel(snap)
-	if !ok {
-		return
-	}
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
-	title := strings.TrimSpace(menu.Title)
-	if title == "" {
-		title = "Collection"
-	}
-	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, title)
-	for i, row := range menu.Rows {
-		rowY := panel.rowY(i)
-		if !menu.Confirm && i == menu.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
-		}
-		drawFESLabel(dev, labels, used, fmt.Sprintf("cmenu-%d", i), x+20, rowY+7, panelW-40, 20, row)
-	}
-	hint := strings.TrimSpace(menu.Hint)
-	if hint == "" {
-		hint = collectionHintFor(snap.Affinity, menu.Confirm)
-	}
-	hint = snap.padHint(hint)
-	drawFESLabel(dev, labels, used, "cmenu-hint", x+16, y+panelH-24, panelW-32, 18, hint)
-}
-
 func drawSettings(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	drawSettingsControlPanel(dev, snap, labels, used)
 }
@@ -80,7 +15,7 @@ func drawSettings(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, u
 // The opaque settings panel overwrites its entire border and interior. Only
 // blend the visible backdrop; shading hidden pixels costs a full alpha pass
 // and cannot contribute to the resulting frame.
-func dimOutsidePanel(dev gfx.Device, grid Grid, panel rectI) {
+func dimOutsidePanel(dev gfx.Device, grid Screen, panel rectI) {
 	x, y := grid.contentLeft(), grid.contentTop()
 	right, bottom := x+grid.contentWidth(), y+grid.contentHeight()
 	x0, y0 := max(x, panel.X), max(y, panel.Y)
@@ -97,71 +32,15 @@ func dimOutsidePanel(dev gfx.Device, grid Grid, panel rectI) {
 	dev.SetBlend(gfx.BlendNone)
 }
 
-func drawFilters(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	panel, ok := filtersPanel(snap)
-	if !ok {
-		return
-	}
-	contentW := snap.Grid.contentWidth()
-	contentH := snap.Grid.contentHeight()
-	dev.SetBlend(gfx.BlendAlpha)
-	fillRect(dev, float32(snap.Grid.contentLeft()), float32(snap.Grid.contentTop()), float32(contentW), float32(contentH), 8, 8, 12, 180)
-	dev.SetBlend(gfx.BlendNone)
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	rows := snap.Filters.Rows
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
-	title := strings.TrimSpace(snap.Filters.Title)
-	if title == "" {
-		title = "Filters"
-	}
-	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, title)
-	labelW := 180
-	if labelW > panelW/2 {
-		labelW = panelW / 2
-	}
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.Filters.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
-		}
-		row := rows[idx]
-		label := row.Label
-		if row.Active {
-			label += "  *"
-		}
-		drawFESLabel(dev, labels, used, fmt.Sprintf("flt-l-%s-%d", row.ID, idx), x+20, rowY+8, labelW, 20, label)
-		if strings.TrimSpace(row.Value) != "" {
-			drawFESLabel(dev, labels, used, fmt.Sprintf("flt-v-%s-%d", row.ID, idx), x+20+labelW, rowY+8, panelW-labelW-40, 20, row.Value)
-		}
-	}
-	status := strings.TrimSpace(snap.Filters.Status)
-	if status == "" {
-		status = strings.TrimSpace(snap.Filters.Hint)
-	}
-	if status == "" {
-		status = filterHintFor(snap.Affinity, false)
-	}
-	status = snap.padHint(status)
-	for i, line := range gfx.WrapText(status, 18, panelW-32, 2) {
-		drawFESLabel(dev, labels, used, fmt.Sprintf("flt-status-%d", i), x+16, y+panelH-panel.FooterH+6+i*22, panelW-32, 18, line)
-	}
-}
-
 func drawOSK(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	geom, keys, ok := oskLayout(snap)
 	if !ok {
 		return
 	}
-	contentW := snap.Grid.contentWidth()
-	contentH := snap.Grid.contentHeight()
+	contentW := snap.Screen.contentWidth()
+	contentH := snap.Screen.contentHeight()
 	dev.SetBlend(gfx.BlendAlpha)
-	fillRect(dev, float32(snap.Grid.contentLeft()), float32(snap.Grid.contentTop()), float32(contentW), float32(contentH), 8, 8, 12, 180)
+	fillRect(dev, float32(snap.Screen.contentLeft()), float32(snap.Screen.contentTop()), float32(contentW), float32(contentH), 8, 8, 12, 180)
 	dev.SetBlend(gfx.BlendNone)
 	x, y, panelW, panelH := geom.X, geom.Y, geom.W, geom.H
 	keyH := geom.KeyH
@@ -198,10 +77,10 @@ func drawAttract(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuT
 	dev.BeginFrame()
 	dev.Clear(drawTheme(snap).AttractBackground)
 	used := map[string]struct{}{}
-	x := snap.Grid.contentLeft()
-	y := snap.Grid.contentTop()
-	w := snap.Grid.contentWidth()
-	h := snap.Grid.contentHeight()
+	x := snap.Screen.contentLeft()
+	y := snap.Screen.contentTop()
+	w := snap.Screen.contentWidth()
+	h := snap.Screen.contentHeight()
 	titleH := 56
 	stageH := h - titleH
 	if stageH < 1 {

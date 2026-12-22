@@ -700,6 +700,8 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    // A staged library image already contains firmware and the complete TOC.
+    std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
@@ -812,6 +814,15 @@ public:
   (void)ary;
   return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
  }
+ // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
+ // every later core. unsupported_interface: what is loaded now outputs 60 Hz
+ // only; a later core that offers the rate still gets it.
+ virtual Error SetDisplayRefresh(std::uint32_t hz) {
+  if (hz == 60u) return {};
+  return {ErrorCode::unsupported_interface, "HDMI output is fixed at 60 Hz", "menu"};
+ }
+ // The refresh rate the 720p raster was last given.
+ virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
   (void)frames;
@@ -1146,6 +1157,7 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
  Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
+ Error SetDisplayRefresh(std::uint32_t hz);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live

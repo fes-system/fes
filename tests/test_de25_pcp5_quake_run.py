@@ -638,6 +638,43 @@ class Kits(unittest.TestCase):
         self.assertEqual(run.SERIAL, "TRWU8CBL")
         session.assert_called_once()
 
+    def test_run_dir_alias_and_env_validation(self):
+        import importlib.util
+        import tempfile
+        pool_path = Path(run.__file__).with_name("de25_pool.py")
+        spec = importlib.util.spec_from_file_location("de25_pool_for_quake_test", pool_path)
+        pool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pool)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run-a"
+            other_dir = Path(tmp) / "run-b"
+            run_dir.mkdir()
+            other_dir.mkdir()
+            argv = ["--package", "p.fcore", "--package-sha256", "x", "--head", HEAD,
+                    "--branch", "b", "--run-dir", str(run_dir), "--dry-run"]
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                resolved, err = pool._resolve_job_run_dirs(["python3", "de25-pcp5-quake-run.py", *argv])
+                self.assertEqual(err, "")
+                self.assertEqual(resolved, run_dir.resolve())
+                with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                    session.return_value.execute.return_value = 0
+                    self.assertEqual(run.main(argv), 0)
+                    session.assert_called_once()
+                    self.assertEqual(session.call_args.args[0].evidence, run_dir.resolve())
+            with mock.patch.dict(os.environ, {"DE25_RUN_DIR": str(run_dir)}):
+                with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                    session.return_value.execute.return_value = 0
+                    self.assertEqual(run.main(argv), 0)
+                    session.assert_called_once()
+            for bad_env in (str(other_dir), "   "):
+                with self.subTest(env=bad_env), mock.patch.dict(os.environ, {"DE25_RUN_DIR": bad_env}):
+                    with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                        with self.assertRaises(SystemExit) as ctx:
+                            run.main(argv)
+                        self.assertEqual(ctx.exception.code, 2)
+                        session.assert_not_called()
+
 
 class State(Fixture):
     def state(self, native=NATIVE, lease="free", status="idle"):
