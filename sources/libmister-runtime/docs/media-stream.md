@@ -29,6 +29,10 @@ Protocol 2 adds this request without changing the top-level response envelope:
 {"protocol":2,"operation":"load_media_stream","path":"/absolute/media.bin","expected_package_id":"<64 lowercase hex characters>","expected_generation":1,"size":32768}
 ```
 
+An optional `extension` (one to eight lower-case letters or digits, no dot) is
+the streamed file's. A MiSTer core behind the DE25 shell takes the file as the
+type it names; other cores ignore it.
+
 Generation is a positive uint64; size is a positive uint32 bounded by 32 MiB
 and the actual endpoint maximum. The runtime checks exact active package and
 generation under the existing busy boundary before hardware access, and holds

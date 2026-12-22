@@ -8,15 +8,8 @@ namespace mister {
 namespace native {
 namespace {
 
-constexpr std::uint16_t kSdStatus = 0x16;      // UIO_GET_SDSTAT
-constexpr std::uint16_t kSectorRead = 0x17;    // UIO_SECTOR_RD: data to the core
-constexpr std::uint16_t kSectorWrite = 0x18;   // UIO_SECTOR_WR: data from the core
-constexpr std::uint16_t kSdMounted = 0x1c;     // UIO_SET_SDSTAT
-constexpr std::uint16_t kSdInfo = 0x1d;        // UIO_SET_SDINFO
 constexpr std::uint16_t kCdHeartbeat = 0x34;   // UIO_CD_GET
 constexpr unsigned kCdSlot = 1, kMemcardSlot = 2;
-// Main serves a request from one 16 KiB buffer.
-constexpr std::size_t kSdBufferBytes = 16384;
 constexpr std::uint32_t kRootDirectoryLba = kPsxLeadInSectors + 22;
 
 std::uint8_t Bcd(unsigned value)
@@ -165,40 +158,19 @@ MisterPsxDisc::MisterPsxDisc(Spi& spi, bool wide, std::unique_ptr<RawCdFile> med
 	game_id_ = MisterPsxGameId(read);
 }
 
-std::vector<std::uint16_t> MisterPsxDisc::Words(const std::uint8_t* data, std::size_t size) const
-{
-	std::vector<std::uint16_t> words;
-	words.reserve(wide_ ? (size + 1) / 2 : size);
-	for (std::size_t offset = 0; offset < size;) {
-		std::uint16_t word = data[offset++];
-		if (wide_ && offset < size) word |= std::uint16_t(data[offset++]) << 8;
-		words.push_back(word);
-	}
-	return words;
-}
-
 Error MisterPsxDisc::SendFile(std::uint8_t index, const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
 {
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < bytes.size(); offset += 4096) {
 		std::vector<std::uint16_t> words{0x54};
-		const auto data = Words(bytes.data() + offset, std::min<std::size_t>(4096, bytes.size() - offset));
+		const auto data = MisterIoWords(bytes.data() + offset, std::min<std::size_t>(4096, bytes.size() - offset), wide_);
 		words.insert(words.end(), data.begin(), data.end());
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
-}
-
-Error MisterPsxDisc::MountSlot(unsigned slot, std::uint64_t size, bool read_only, std::uint64_t deadline)
-{
-	Error error = spi_.Exchange(kUserIoTarget, {kSdInfo, std::uint16_t(size), std::uint16_t(size >> 16),
-		std::uint16_t(size >> 32), std::uint16_t(size >> 48)}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kUserIoTarget,
-		{kSdMounted, std::uint16_t((1u << slot) | (read_only ? 0x80 : 0))}, nullptr, deadline);
-	return error;
 }
 
 Error MisterPsxDisc::Mount(const std::vector<std::uint8_t>& bios, std::uint64_t deadline)
@@ -208,62 +180,45 @@ Error MisterPsxDisc::Mount(const std::vector<std::uint8_t>& bios, std::uint64_t 
 	Error error = SendFile(0xc0, bios, deadline);
 	if (error.ok()) error = SendFile(251, MisterPsxTrackInfo(media_->tracks(), media_->sectors(), region_, true),
 		deadline);
-	if (error.ok()) error = MountSlot(kMemcardSlot, kPsxMemcardBytes, false, deadline);
-	if (error.ok()) error = MountSlot(kCdSlot, std::uint64_t(media_->sectors() + kPsxLeadInSectors) * kRawSectorBytes,
+	if (error.ok()) error = MisterSdMount(spi_, kMemcardSlot, kPsxMemcardBytes, false, deadline);
+	if (error.ok()) error = MisterSdMount(spi_, kCdSlot, std::uint64_t(media_->sectors() + kPsxLeadInSectors) * kRawSectorBytes,
 		true, deadline);
 	return error;
+}
+
+std::size_t MisterPsxDisc::BlockBytes(unsigned slot, std::size_t core_block) const
+{
+	return slot == kCdSlot ? kRawSectorBytes : core_block;
+}
+
+void MisterPsxDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+{
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot == kCdSlot) {
+		for (std::size_t at = 0; at < data->size(); at += block)
+			MisterPsxReadSector(*media_, lba + std::uint32_t(at / block), data->data() + at);
+	} else if (slot == kMemcardSlot && offset < memcard_.size()) {
+		std::copy_n(memcard_.begin() + offset, std::min<std::uint64_t>(data->size(), memcard_.size() - offset),
+			data->begin());
+	}
+}
+
+Error MisterPsxDisc::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)
+{
+	// Only the memory card takes writes; the disc is read-only.
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot == kMemcardSlot && offset < memcard_.size())
+		std::copy_n(data.begin(), std::min<std::uint64_t>(data.size(), memcard_.size() - offset),
+			memcard_.begin() + offset);
+	return {};
 }
 
 Error MisterPsxDisc::Poll(std::uint64_t deadline)
 {
 	Error error = spi_.Exchange(kUserIoTarget, {kCdHeartbeat}, nullptr, deadline);
-	for (int request = 0; error.ok() && request < 4; ++request) {
-		std::vector<std::uint16_t> status;
-		error = spi_.Exchange(kUserIoTarget, {kSdStatus, 0, 0, 0}, &status, deadline);
-		if (!error.ok()) return error;
-		if (status.size() != 4) return {ErrorCode::io_failed, "short SD status reply", "transport"};
-		const std::uint16_t c = status[0];
-		const unsigned op = c & 3;
-		if (!(c & 0x8000) || !op) return {};
-		const unsigned slot = (c >> 2) & 0xf;
-		const std::uint32_t lba = status[2] | (std::uint32_t(status[3]) << 16);
-		const std::size_t block = slot == kCdSlot ? kRawSectorBytes : 128u << ((c >> 6) & 7);
-		std::size_t blocks = ((c >> 9) & 0x3f) + 1;
-		blocks = std::min(blocks, kSdBufferBytes / block);
-		const std::uint16_t ack = std::uint16_t(slot << 8);
-		std::vector<std::uint8_t> data(block * blocks, 0);
-		if (op == 2) {
-			std::vector<std::uint16_t> request(1 + (wide_ ? (data.size() + 1) / 2 : data.size()), 0), received;
-			request[0] = kSectorWrite | ack;
-			error = spi_.Exchange(kUserIoTarget, request, &received, deadline);
-			if (!error.ok()) return error;
-			if (received.size() != request.size()) return {ErrorCode::io_failed, "short SD write data", "transport"};
-			for (std::size_t i = 0, word = 1; i < data.size(); ++word) {
-				data[i++] = std::uint8_t(received[word]);
-				if (wide_ && i < data.size()) data[i++] = std::uint8_t(received[word] >> 8);
-			}
-			// Only the memory card takes writes; the disc is read-only.
-			const std::uint64_t offset = std::uint64_t(lba) * block;
-			if (slot == kMemcardSlot && offset < memcard_.size())
-				std::copy_n(data.begin(), std::min<std::uint64_t>(data.size(), memcard_.size() - offset),
-					memcard_.begin() + offset);
-			continue;
-		}
-		if (slot == kCdSlot) {
-			for (std::size_t i = 0; i < blocks; ++i)
-				MisterPsxReadSector(*media_, lba + i, data.data() + i * block);
-		} else if (slot == kMemcardSlot) {
-			const std::uint64_t offset = std::uint64_t(lba) * block;
-			if (offset < memcard_.size())
-				std::copy_n(memcard_.begin() + offset, std::min<std::uint64_t>(data.size(), memcard_.size() - offset),
-					data.begin());
-		}
-		// Even an unmounted slot gets its block, or the core waits forever.
-		std::vector<std::uint16_t> words{std::uint16_t(kSectorRead | ack)};
-		const auto payload = Words(data.data(), data.size());
-		words.insert(words.end(), payload.begin(), payload.end());
-		error = spi_.Exchange(kUserIoTarget, words, nullptr, deadline);
-	}
+	bool served = true;
+	for (int request = 0; error.ok() && served && request < 4; ++request)
+		error = MisterSdServe(spi_, wide_, *this, &served, deadline);
 	return error;
 }
 

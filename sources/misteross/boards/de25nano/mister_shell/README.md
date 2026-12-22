@@ -95,8 +95,8 @@ records why ports are forks behind one versioned shell. The contract is
   pins against the chip's data sheet. The read is the port's: see below.
 - **SDRAM read timing.** Which CAS latency the controller programs and which
   edge takes the word are the core's own design, so a port that drives
-  `SDRAM_*` declares them in a reviewed table in fes,
-  `config/port-sdram/<core_id>.toml`:
+  `SDRAM_*` declares them in a reviewed table in its fork,
+  `fes/sdram.toml`:
 
   ```toml
   version = 1
@@ -248,7 +248,7 @@ A port must meet all of these:
   `mister-shell-clocks.sdc` instead.
 - A port whose core needs constraints of its own (a multicycle on its SDRAM
   reads, a false path into one of its synchronisers) has them reviewed in
-  fes as `config/port-sdc/<core_id>.sdc`, beside its signoff table. The
+  its fork as `fes/port.sdc`, beside its signoff table `fes/signoff.toml`. The
   build appends that file to the shell's constraints, so it names the core's
   nodes as `"${base}|emu|..."`, and records its digest as the build
   parameter `port_sdc_sha256`. It names nodes inside `emu` only, and never
@@ -316,8 +316,8 @@ pass's clock against `CLK_50M`. Its verdict goes out once on `UART_TXD`
 ("SDRAM probe: match" or "mismatch"). On a kit its picture is blue while
 running, green when both passes matched at their rates and red otherwise, with
 its state bits in bands down the left. It is built as `mister.sdram-probe`,
-with reviewed constraints and an empty signoff table in `config/port-sdc` and
-`config/port-signoff`, as a kit-test package only.
+with reviewed constraints and an empty signoff table in its own `fes/`
+folder, as a kit-test package only.
 
 ## Runtime
 

@@ -467,6 +467,37 @@ func TestCoreMediaEntryPersistenceAndRollback(t *testing.T) {
 	}
 }
 
+// A file sent to the core as it is keeps any plain name with an extension: a
+// MiSTer core takes its type from it.
+func TestACoreFileKeepsTheNameThatTellsItsType(t *testing.T) {
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	pkg := strings.Repeat("a", 64)
+	disk, _, err := s.ImportCoreMedia(ctx, []byte("disk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.CreateCoreMediaEntry(ctx, "Disk", "mister.nes", pkg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, "", "blob", disk.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "Zelda", "a/Zelda.fds", `a\Zelda.fds`, "Zelda.f-s", "Zelda\n.fds"} {
+		if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, disk.MediaID, name); !errors.Is(err, ErrInvalidCoreMedia) {
+			t.Fatalf("name %q: %v", name, err)
+		}
+	}
+	named, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, disk.MediaID, "Zelda (Japan).FDS")
+	if slot, _ := named.Slot(0); err != nil || slot.Name != "Zelda (Japan).FDS" {
+		t.Fatalf("named = %+v, %v", named, err)
+	}
+	if err := ValidateSlotMedia(SlotMedia{Role: "disk", MediaID: disk.MediaID, Name: "Zelda.fds"}); !errors.Is(err, ErrInvalidCoreMedia) {
+		t.Fatalf("a disk drive took the name: %v", err)
+	}
+}
+
 func TestCoreEntryMediaNameFollowsItsSelection(t *testing.T) {
 	ctx := context.Background()
 	s, _ := mediaTestStore(t)

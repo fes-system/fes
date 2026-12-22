@@ -109,11 +109,13 @@ public:
  Error SetScanoutCrop(bool,std::uint64_t) override;
  Error RunBlit(std::uint32_t,std::uint32_t,std::uint8_t,std::uint64_t) override;
  Error ReadBlit(std::uint64_t,MenuBlitState*) override;
+ bool CanRecoverTransientUnderflow() const;
 private:
  Error BindLocked(const std::array<std::uint32_t,4>&,std::uint64_t,MenuDisplay*);
  Error SessionInfo(std::uint64_t,MenuDisplayInfo*);
  Error Deadline(std::uint64_t) const;
  Error Fault(Error);
+ bool IsRecoverableUnderflow(const De25MenuGrant&) const;
  Error Validate(const De25MenuGrant&) const;
  Error Refresh(std::uint64_t);
  Error ValidateRetirement(const De25MenuRetirement&) const;
@@ -138,7 +140,7 @@ private:
  std::uint32_t submitted_=0,completed_=0;
  std::uint8_t submitted_slot_=0,completed_slot_=0;
  bool activated_=false,bootstrapped_=false,exposure_possible_=false,reap_done_=false;
- bool faulted_=false,revoke_failed_=false;
+ bool faulted_=false,revoke_failed_=false,recoverable_underflow_=false;
  bool configuration_wait_=false,configuration_timeout_=false,configuration_retired_=false;
  Error revoke_error_;
 };

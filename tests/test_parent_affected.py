@@ -161,6 +161,20 @@ class ParentAffectedTests(unittest.TestCase):
             self.assertEqual(policy.parent_groups('tests/test_'+name+'.py'), {'acceptance'})
         self.assertIsNone(policy.parent_groups('scripts/pcxt_gameplay_capture.py'))
 
+    def test_de25_hil_validation_scripts_select_packages_and_acceptance_without_media(self):
+        for path in (
+            'scripts/de25_boot_screen.py',
+            'scripts/de25_conformance.py',
+            'scripts/de25_pc386_smoke.py',
+            'scripts/de25_quake_benchmark.py',
+            'scripts/pcxt_game_audio_capture.py',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(policy.parent_groups(path), frozenset({'packages', 'acceptance'}))
+                self.assertEqual(policy.select_groups([path]), {'policy', 'build', 'packages', 'acceptance'})
+        self.assertIn('test_de25_conformance', policy.PLATFORM_MODULES)
+        self.assertNotIn('test_de25_conformance', policy.platform_modules(['sources/FogCast/internal/hostapi/ui.go']))
+
     def test_v1_firmware_documentation_regressions_use_narrow_policy_group(self):
         path = 'tests/test_v1_firmware_licensing_doc.py'
         module = 'test_v1_firmware_licensing_doc'

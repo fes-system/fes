@@ -9,9 +9,7 @@ import (
 )
 
 func runMenuDisplay(ctx context.Context, opts Options) error {
-	if homeRooms, _ := parseHomePref(opts.Home); homeRooms {
-		go rooms.PrepareDrawAssets()
-	}
+	go rooms.PrepareDrawAssets()
 	dev, err := openChangeDrivenMenu(opts.MenuSocket)
 	if err != nil {
 		return err
