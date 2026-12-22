@@ -38,17 +38,19 @@ fit:
 CPU_HDMI_ARGS := --wet-wip-profile de25-wet-wip-v1 --mmu-off --holly-city \
 	--city-preserve-ta-reset --lean-telemetry --no-jtag-loader --cpu-hdmi
 
-.PHONY: project-cpu-hdmi synth-cpu-hdmi
-project-cpu-hdmi:
-	$(PYTHON) managed.py project $(CPU_HDMI_ARGS) --output "$(BUILD)/project-cpu-hdmi" \
+.PHONY: project-cpu-hdmi synth-cpu-hdmi project-playable synth-playable
+project-playable synth-playable: CPU_HDMI_ARGS += --playable
+project-cpu-hdmi project-playable:
+	$(PYTHON) managed.py project $(CPU_HDMI_ARGS) --output "$(BUILD)/$@" \
 		--vendor-archive "$(VENDOR_ARCHIVE)"
 
-synth-cpu-hdmi:
+synth-cpu-hdmi synth-playable:
 	mkdir -p "$(BUILD)"
 	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
 		--label de25-dreamcast-cpu-hdmi --cap-minutes 35 -- \
-		$(PYTHON) managed.py synth $(CPU_HDMI_ARGS) --output "$(BUILD)/synth-cpu-hdmi" \
+		$(PYTHON) managed.py synth $(CPU_HDMI_ARGS) \
+		--output "$(BUILD)/$@" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" \
 		$(if $(QUARTUS_LICENSE_FILE),--license-file "$(QUARTUS_LICENSE_FILE)")
 
@@ -106,6 +108,12 @@ test-gdrom-mailbox:
 		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox-lean/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-lean/diagnostic.gdi"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --assert --cc --exe --build -j 2 -Wall \
+		-DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K -DFES_DC_PLAYABLE \
+		--top-module fes_dreamcast_gdrom --Mdir "$(BUILD)/gdrom-mailbox-playable" \
+		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -DFES_DC_PLAYABLE -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox-playable/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-playable/playable.gdi"
 
 
 test-aica-boot-io:

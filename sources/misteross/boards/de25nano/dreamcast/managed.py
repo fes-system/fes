@@ -1,4 +1,4 @@
-"""Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
+"""Stage Dreamcast hardware in the managed DE25 shell."""
 from argparse import ArgumentParser
 from contextlib import ExitStack
 import hashlib
@@ -56,6 +56,10 @@ JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
 
 def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
     mmu_off = options.get("mmu_off", False)
+    if options.get("playable") and not (
+            options.get("cpu_hdmi") and mmu_off and options.get("city_preserve_ta_reset") and
+            not options.get("stub_serial") and not options.get("no_user_break")):
+        raise ValueError("the playable core requires CPU HDMI, TA reset, full serial and user break logic")
     if mmu_off and (profile != WET_WIP_PROFILE or options.get("mmu_cam_m20k") or package or
                     action not in (None, "project", "synth") or
                     not (options.get("city_renderer", options.get("holly_city")) and
@@ -137,10 +141,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, mmu_off=False, stub_serial=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
                  wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
-                 jtag_loader=True, lean_telemetry=False, no_user_break=False, cpu_hdmi=False):
+                 jtag_loader=True, lean_telemetry=False, no_user_break=False, cpu_hdmi=False, playable=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
     if cpu_hdmi and not mmu_off:
-        raise ValueError("CPU HDMI requires the MMU-off measurement profile")
+        raise ValueError("CPU HDMI requires the MMU-off profile")
     if not jtag_loader and wet_wip_profile is None:
         raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
     if lean_telemetry and wet_wip_profile is None:
@@ -309,7 +313,12 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"][dreamcast.NO_USER_BREAK_KEY] = dreamcast.NO_USER_BREAK_POLICY
     if stub_serial:
         fields["parameters"][dreamcast.STUB_SERIAL_KEY] = dreamcast.STUB_SERIAL_POLICY
-    return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
+    if playable:
+        fields["parameters"][signoff.PLAYABLE_KEY] = signoff.PLAYABLE_PROFILE
+    fields = with_identities(fields, root=ROOT, policy=DESIGN_V2)
+    if playable:
+        signoff.record_playable_profile(fields)
+    return encode_build_record(fields)
 
 
 def hps_read_fifo_storage(scanout, directory, *, apply=False):
@@ -549,7 +558,8 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
     if initial_sha != receipt.get("qsf_sha256") or local_sha != board["source_sha256"].get(local_qsf_name):
         raise ValueError("managed Dreamcast Holly reciprocal staged QSF digest changed")
     gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf,
-                    **({"cpu_hdmi": True} if params.get(cpu_capture.KEY) == cpu_capture.POLICY else {}))
+                    cpu_hdmi=params.get(cpu_capture.KEY) == cpu_capture.POLICY,
+                    playable=signoff.PLAYABLE_KEY in params)
     return {f"dreamcast/{rtl}": sampler_sha, f"dreamcast/{rom}": rom_sha, rom: rom_sha,
             "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha,
             **gouraud_hashes, **city_hashes}
@@ -672,7 +682,8 @@ def verify_icache_validity_inputs(project, fields, *, staged_qsf=None, previous_
         if hashlib.sha256(staged_qsf).hexdigest() != receipt.get("qsf_sha256"):
             raise ValueError("managed Dreamcast I-cache staged QSF digest changed")
         gapc_native_qsf(staged_qsf, combined_qsf, previous=previous_qsf,
-                        **({"cpu_hdmi": True} if parameters.get(cpu_capture.KEY) == cpu_capture.POLICY else {}))
+                        cpu_hdmi=parameters.get(cpu_capture.KEY) == cpu_capture.POLICY,
+                        playable=signoff.PLAYABLE_KEY in parameters)
     elif previous_qsf is not None:
         raise ValueError("I-cache native QSF verification requires the staged QSF")
     return digest
@@ -909,7 +920,7 @@ def gapc_qsf(local_qsf, shell_qsf, *, selected):
 
 
 
-def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False):
+def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=False):
     """Admit only the observed, monotonic native rewrite of an exact staged QSF."""
     selected_ips = GAPC_NATIVE_IP
     if cpu_hdmi:
@@ -944,17 +955,19 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False):
     # For the burst profile the producer groups the exact original block
     # after native IP generation. Match both whole-file identities and still
     # check every byte of the Quartus delta against the original selection.
-    block = ("\n".join(holly_city.BURST_SETTINGS) + "\n").encode()
+    block, staged_hash, fitted_hash = burst_assignments(playable)
+    if playable and not (cpu_hdmi and staged.endswith(block)):
+        raise ValueError("missing playable Dreamcast assignments")
     if staged.endswith(block) and cpu_hdmi:
-        if hashlib.sha256(staged).hexdigest() != BURST_STAGED_QSF:
+        if hashlib.sha256(staged).hexdigest() != staged_hash:
             raise ValueError("unexpected staged burst QSF")
         if actual != staged:
-            if hashlib.sha256(actual).hexdigest() != BURST_FITTED_QSF:
+            if hashlib.sha256(actual).hexdigest() != fitted_hash:
                 raise ValueError("unexpected burst QSF after native generation")
-            lines = lines[:-len(holly_city.BURST_SETTINGS)]
+            lines = lines[:-len(block.splitlines())]
             actual = actual.removesuffix(block)
             if previous is not None:
-                if hashlib.sha256(previous).hexdigest() != BURST_FITTED_QSF:
+                if hashlib.sha256(previous).hexdigest() != fitted_hash:
                     raise ValueError("unexpected pre-synthesis burst QSF")
                 previous = previous.removesuffix(block)
     last, opt, files = reviewed_delta(actual)
@@ -966,19 +979,29 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False):
 
 BURST_STAGED_QSF = "c9e22ab55a8728c104d08c1b9089ddc42522f4d0dc4f1065454597166324bc29"
 BURST_FITTED_QSF = "3106f05dc6b35862b4f459f47f7ea939b2d25c167dc5f94925f9e619f7af195f"
+PLAYABLE_STAGED_QSF = "c51fbf1b908fc30de9162a66a0b96ecea4fd2e4cc472352f8a9cb2acde3f2a16"
+PLAYABLE_FITTED_QSF = "5e27bf5f14142669773c270e03d052b2774766e464156704771af5931b82e6b2"
 
 
-def order_burst_settings(path, staged):
-    """Keep the original group intact at the end, following all generated IPs."""
+def burst_assignments(playable):
     block = ("\n".join(holly_city.BURST_SETTINGS) + "\n").encode()
+    if playable:
+        block = b"set_global_assignment -name VERILOG_MACRO FES_DC_PLAYABLE=1\n" + block
+        return block, PLAYABLE_STAGED_QSF, PLAYABLE_FITTED_QSF
+    return block, BURST_STAGED_QSF, BURST_FITTED_QSF
+
+
+def order_burst_settings(path, staged, *, playable=False):
+    """Keep the original group intact at the end, following all generated IPs."""
+    block, staged_hash, fitted_hash = burst_assignments(playable)
     native = path.read_bytes()
-    if (hashlib.sha256(staged).hexdigest() != BURST_STAGED_QSF or
+    if (hashlib.sha256(staged).hexdigest() != staged_hash or
             not staged.endswith(block) or staged.count(block) != 1 or native.count(block) != 1):
         raise ValueError("burst settings changed during IP generation")
     base = native.replace(block, b"")
     gapc_native_qsf(staged.removesuffix(block), base, cpu_hdmi=True)
     ordered = base + block
-    if hashlib.sha256(ordered).hexdigest() != BURST_FITTED_QSF:
+    if hashlib.sha256(ordered).hexdigest() != fitted_hash:
         raise ValueError("generated burst constraints differ from frozen project")
     path.write_bytes(ordered)
 
@@ -1004,7 +1027,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             mmu_cam_m20k=False, mmu_off=False, stub_serial=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
-            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False, no_user_break=False, cpu_hdmi=False):
+            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False, no_user_break=False, cpu_hdmi=False,
+            playable=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
     if not jtag_loader and wet_wip_profile is None:
         raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
@@ -1240,7 +1264,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             qsf += f"set_instance_assignment -name PRESERVE_REGISTER -to {target} ON\n"
             qsf += f"set_instance_assignment -name ALLOW_REGISTER_RETIMING -to {target} OFF\n"
     if city_renderer:
-        qsf += "\n".join(holly_city.BURST_SETTINGS) + "\n"
+        qsf += burst_assignments(playable)[0].decode()
     holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
     qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -1267,6 +1291,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if cpu_hdmi:
         receipt["dreamcast"]["host_access"] = "HPS boot mailbox and the granted CPU HDMI writer"
         receipt["dreamcast"][cpu_capture.KEY] = cpu_capture.POLICY
+        if playable:
+            receipt["dreamcast"][signoff.PLAYABLE_KEY] = signoff.PLAYABLE_PROFILE
         for name in ("fes_de25_min_scanout.v", "fes_de25_min_scanout_hw.tcl",
                      "fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh"):
             receipt["scanout"]["source_sha256"][name] = hps.digest(project / "fes_mailbox" / name)
@@ -1519,7 +1545,16 @@ def verify_wet_wip_inputs(project, fields):
     if (fields["parameters"].get("minimal_scanout") is not True or
             inputs["scanout"].get("minimal_scanout") is not True):
         raise ValueError("scanout selection differs from the wet build record")
-    if (not signoff.record_wet_profile(fields, diagnostic_only=True) or
+    if signoff.PLAYABLE_KEY in fields["parameters"] or signoff.PLAYABLE_KEY in receipt:
+        profile = signoff.record_playable_profile(fields)
+        if receipt.get(signoff.PLAYABLE_KEY) != signoff.PLAYABLE_PROFILE:
+            raise ValueError("playable Dreamcast staging profile changed")
+        if hashlib.sha256((project / "golden_top.qsf").read_bytes()).hexdigest() not in (
+                PLAYABLE_STAGED_QSF, PLAYABLE_FITTED_QSF):
+            raise ValueError("playable Dreamcast assignments changed")
+    else:
+        profile = signoff.record_wet_profile(fields, diagnostic_only=True)
+    if (not profile or
             receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
@@ -1628,6 +1663,10 @@ def build(args, scanout, archive, output):
                               **({"lean_telemetry": True} if lean_telemetry else {}),
                               **({"no_user_break": True} if no_user_break else {}),
                               **({"cpu_hdmi": True} if cpu_hdmi else {}))
+        if getattr(args, "playable", False):
+            if args.action != "synth" or args.package:
+                raise ValueError("playable synthesis requires independent package admission")
+            record_options["playable"] = True
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1652,7 +1691,8 @@ def build(args, scanout, archive, output):
                 city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
                 **({"lean_telemetry": True} if lean_telemetry else {}),
                 **({"no_user_break": True} if no_user_break else {}),
-                **({"cpu_hdmi": True} if cpu_hdmi else {}))
+                **({"cpu_hdmi": True} if cpu_hdmi else {}),
+                **({"playable": True} if getattr(args, "playable", False) else {}))
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1689,7 +1729,7 @@ def build(args, scanout, archive, output):
             scanout.generate(selected, combined, hps, display, tools["quartus"], version,
                              extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
             if fields["parameters"].get(holly_city.BURST_KEY) == holly_city.BURST_POLICY:
-                order_burst_settings(qsf_path, staged_qsf)
+                order_burst_settings(qsf_path, staged_qsf, playable=signoff.PLAYABLE_KEY in fields["parameters"])
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
             verify_mmu_cam_inputs(local.parent, fields)
@@ -1891,8 +1931,8 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
-    if cpu_capture.KEY in fields["parameters"]:
-        raise ValueError("CPU HDMI measurement records require independent package admission")
+    if {cpu_capture.KEY, signoff.PLAYABLE_KEY} & fields["parameters"].keys():
+        raise ValueError("CPU HDMI records require independent package admission")
     wet = signoff.record_wet_profile(fields)
     combined = wet and signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
     if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"] and combined is not True:
@@ -1975,8 +2015,13 @@ def parse_args(argv=None):
     parser.add_argument("--stub-serial", action="store_true",
                         help="Fit the wet profile with SCI and SCIF as register stubs; no signoff or package")
     parser.add_argument("--cpu-hdmi", action="store_true",
-                        help="Measure the fixed-slot CPU HDMI writer in the managed MMU-off profile")
+                        help="Select the fixed-slot CPU HDMI writer in the managed MMU-off profile")
+    parser.add_argument("--playable", action="store_true",
+                        help="Select the CPU HDMI library core without the render-history recorder")
     args = parser.parse_args(argv)
+    if args.playable and (args.action not in {"project", "synth"} or args.package or not args.cpu_hdmi or
+                          not args.city_preserve_ta_reset or args.stub_serial or args.no_user_break):
+        parser.error("--playable requires CPU HDMI staging or synthesis with TA reset, full serial and user break logic")
     if args.cpu_hdmi:
         args.mmu_off = True
     wet = args.wet_wip_profile is not None
@@ -2072,7 +2117,8 @@ def main():
                 **({"jtag_loader": False} if args.no_jtag_loader else {}),
                 **({"lean_telemetry": True} if args.lean_telemetry else {}),
                 **({"no_user_break": True} if args.no_user_break else {}),
-                **({"cpu_hdmi": True} if args.cpu_hdmi else {}))
+                **({"cpu_hdmi": True} if args.cpu_hdmi else {}),
+                **({"playable": True} if args.playable else {}))
 
 
 if __name__ == "__main__":

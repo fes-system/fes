@@ -854,6 +854,16 @@ public:
     // free-running counters. Every removed report reads as absent.
     void check_render_history() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+#ifdef FES_DC_PLAYABLE
+        dut_.running = 1;
+        dut_.trace_render = 1;
+        tick();
+        dut_.trace_render = 0;
+        tick();
+        for (unsigned slot : {0u, 1u, 511u})
+            for (unsigned i = 0x93; i <= 0x96; ++i)
+                assert(word((slot << 8) | i) == 0);
+#else
         assert(word(0x93) == 0x52434c31);
         dut_.running = 0;
         tick();
@@ -885,6 +895,7 @@ public:
         dut_.running = 0;
         tick();
         assert(word(0x94) == 0);
+#endif
     }
 
     void check_lean_telemetry() {

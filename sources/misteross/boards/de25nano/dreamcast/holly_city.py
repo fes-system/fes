@@ -341,7 +341,7 @@ MAIN_CPU_HDMI_SOURCES = {
     SH4 + "fes_sh4.sv": "18d729930aed9153332fd768745eea75dc3e6f8f197faedfa3ca85228a34822e",
 }
 BURST_RTL = {
-    SOUL_COMBAT_GDROM: "a03357ad2661ef90fa7d102073f839c44c6455fcb5a50a88af5947498e93a5ae",
+    SOUL_COMBAT_GDROM: "2a1bf94253a960191648ecd7a4b3e0caa5c1173067a9132437d9585c4cef7f42",
     BOARD + "fes_aica_wave_lookahead.sv": "f83345187128fdef9cc1f4b27698cf6b83c31d10835f6db3002f21109d5aab70",
     BOARD + "fes_aica_wave_store_queue.sv": "0af6156153713b7abdf55239a56f7cfcc0782fe3f00e3a7d0e8802e7695bf0dc",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "1413522c52b69ba8371056342d5fe3dd409305b351d358ef5b68a8c466b4a389",

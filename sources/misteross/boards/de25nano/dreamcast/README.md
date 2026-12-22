@@ -11,24 +11,40 @@ the FPGA project.
 To stage the hardware for inspection from the FES root, run
 
 ```sh
-make -C sources/misteross/boards/de25nano/dreamcast project-cpu-hdmi
+make -C sources/misteross/boards/de25nano/dreamcast project-playable
 ```
 
 Set `VENDOR_ARCHIVE` to the pinned DE25 resource ZIP if it lives elsewhere.
 The default output is
-`out/de25-dreamcast/project-cpu-hdmi/managed/combined/hps`.
+`out/de25-dreamcast/project-playable/managed/combined/hps`.
 Inspect `inputs.json` there and the files under `project/dreamcast`.
 Staging is offline. The project identity is for inspection only.
 
-Use `synth-cpu-hdmi` from a clean committed checkout for the licensed
-synthesis step. It enters the Pro scheduler and uses the same fixed
-seed-4 options. Set `QUARTUS_LICENSE_FILE` for a file-based license.
-The producer records the selected sources, generates IP and checks the
-CPU HDMI writer, read and write FIFOs, clocks and renderer inputs. Use
-a fresh `BUILD_DIR` for each trial. The measurement stops at synthesis.
-Packaging requires a separate fit, multicorner timing, placement review,
-HPS compatibility, assembly, seal and original-source readback. The
-ordinary `build --package` path rejects this profile.
+For a Linux and FesOS library build, run the following from a clean,
+committed checkout with a fresh `BUILD_DIR`. Set `QUARTUS_LICENSE_FILE`
+for a file-based license.
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast synth-playable
+```
+
+The target enters the Quartus Pro queue for seed 4. It records
+`dreamcast_playable=de25-cpu-hdmi-gdi-v1` before generating the embedded
+build ID. The profile fixes CPU HDMI, HPS-only boot, read-only GDI,
+the City renderer with TA reset, the direct-address SH-4, full serial
+and user break logic. The producer verifies both FIFO selections, the
+generated assignments and clocks. `FES_DC_PLAYABLE` removes the RCL1
+event recorder. Its four selectors read zero. The live counters remain.
+The `project-cpu-hdmi` and `synth-cpu-hdmi` measurement targets retain
+the recorder and cannot supply a playable package.
+
+The synthesis record is in `out/de25-dreamcast/synth-playable/build-inputs.json`
+by default. Complete the fit and multicorner timing on that project.
+The independent package reader must check the ordinary playable profile,
+the placement and all timing findings, HPS compatibility, assembly and
+the exact payload against the original sources before sealing. Verify
+the archive with that source checkout before installation. The generic
+`build --package` path rejects both CPU HDMI profiles.
 
 The reference is the sealed build `8239895393dc966533bab8a687a335e6`
 from source `6c19e6baec9fd4bfa6a99c86755cd51fe7342e7c`. Keep that
@@ -137,7 +153,7 @@ framebuffer output.
 
 ## Compact City Escape project
 
-Use `project-cpu-hdmi` above to select the City renderer. It stages the
+Use `project-playable` above to select the City renderer. It stages the
 Holly sources, the four-entry footprint queue, the exact City delta on the
 Gouraud sampler, the viewport ROM and two native floating-point IP inputs.
 The producer checks the TA reset policy and the fixed burst settings.
