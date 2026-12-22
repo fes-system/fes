@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,7 +26,7 @@ func (a *App) SetDesktopServices(svc DesktopServices) {
 }
 
 func (a *App) desktopBoundsLocked() (int, int) {
-	w, h := a.grid.Width, a.grid.Height
+	w, h := a.screen.Width, a.screen.Height
 	if w < 320 {
 		w = 1280
 	}
@@ -57,13 +61,27 @@ func (a *App) initDesktopLocked(now time.Time) {
 	} else {
 		d.writable = false
 	}
-	d.icons = []desktopIcon{
-		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/", X: wbIconStartX, Y: wbIconStartY},
-		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3", X: wbIconStartX, Y: wbIconStartY + (wbIconH + wbIconGapY)},
-		{ID: "shell", Label: "Shell", Kind: "shell", X: wbIconStartX, Y: wbIconStartY + 2*(wbIconH+wbIconGapY)},
-		{ID: "system", Label: "System", Kind: "system", X: wbIconStartX, Y: wbIconStartY + 3*(wbIconH+wbIconGapY)},
-		{ID: "fsck", Label: "DiskCheck", Kind: "fsck", X: wbIconStartX, Y: wbIconStartY + 4*(wbIconH+wbIconGapY)},
+	iconDefs := []desktopIcon{
+		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/"},
+		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3"},
+		{ID: "shell", Label: "Shell", Kind: "shell"},
+		{ID: "prefs", Label: "Prefs", Kind: "prefs"},
+		{ID: "packages", Label: "Packages", Kind: "packages"},
+		{ID: "logs", Label: "Logs", Kind: "logs"},
+		{ID: "system", Label: "System", Kind: "system"},
+		{ID: "fsck", Label: "DiskCheck", Kind: "fsck"},
 	}
+	ix, iy := wbIconStartX, wbIconStartY
+	for i := range iconDefs {
+		if i > 0 && iy+wbIconH > h-16 {
+			ix += wbIconW + 10
+			iy = wbIconStartY
+		}
+		iconDefs[i].X = ix
+		iconDefs[i].Y = iy
+		iy += wbIconH + wbIconGapY
+	}
+	d.icons = iconDefs
 	_ = now
 	a.openDesktopWindowLocked(winShell, "")
 }
@@ -104,6 +122,9 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-shell", Label: "Shell Terminal"},
 				{ID: "win-files-root", Label: "Files: FES:"},
 				{ID: "win-files-data3", Label: "Files: FESDATA3:"},
+				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
+				{ID: "win-packages", Label: "Packages & Cores"},
+				{ID: "win-logs", Label: "Logs (dmesg)"},
 				{ID: "win-system", Label: "System & Diagnostics"},
 				{ID: "win-fsck", Label: "Disk Check (fsck)"},
 				{Sep: true},
@@ -119,6 +140,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{Sep: true},
 				{ID: "tool-boot-linux", Label: "Boot -> Linux", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-reboot", Label: "Reboot Console", Disabled: a.desktopSvc.Exec == nil},
+				{ID: "tool-poweroff", Label: "Poweroff Console", Disabled: a.desktopSvc.Exec == nil},
 			},
 		},
 	}
@@ -194,7 +216,7 @@ func (a *App) findWindowByKindLocked(kind desktopWinKind, arg string) *desktopWi
 		if kind == winFiles && arg != "" && w.Path != arg {
 			continue
 		}
-		if kind == winEditor && arg != "" && w.FilePath != arg {
+		if (kind == winEditor || kind == winImage) && arg != "" && w.FilePath != arg {
 			continue
 		}
 		return w
@@ -262,7 +284,7 @@ func (a *App) clampWindowLocked(w *desktopWindow) {
 
 func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopWindow {
 	// Focus existing singleton/same-target window when present.
-	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winAbout || kind == winEditor {
+	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winPrefs || kind == winPackages || kind == winAbout || kind == winEditor || kind == winImage {
 		if existing := a.findWindowByKindLocked(kind, arg); existing != nil {
 			a.bringToFrontLocked(existing.ID)
 			return existing
@@ -298,7 +320,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			Title:  "Files: " + p,
 			X:      150 + off,
 			Y:      wbMenuBarH + 34 + off,
-			W:      minInt(740, sw-170),
+			W:      minInt(780, sw-170),
 			H:      minInt(480, sh-wbMenuBarH-60),
 			Path:   p,
 			Status: "Loading...",
@@ -337,7 +359,65 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			W:        minInt(720, sw-240),
 			H:        minInt(420, sh-wbMenuBarH-80),
 			CheckTag: "Idle",
-			Output:   []string{"Select an action above to check FAT32 (/) and ext4 (/fesdata3)."},
+			Output: []string{
+				"Select an action above to check FAT32 (/) and ext4 (/fesdata3).",
+				"Use 'Boot Repair' to run offline FAT32 repair on next boot before services start.",
+			},
+		}
+	case winPrefs:
+		w = &desktopWindow{
+			ID:    id,
+			Kind:  winPrefs,
+			Title: "Prefs & Control Panel",
+			X:     200 + off,
+			Y:     wbMenuBarH + 32 + off,
+			W:     minInt(780, sw-210),
+			H:     minInt(480, sh-wbMenuBarH-60),
+			Tab:   "network",
+		}
+	case winPackages:
+		w = &desktopWindow{
+			ID:    id,
+			Kind:  winPackages,
+			Title: "Packages & Cores",
+			X:     215 + off,
+			Y:     wbMenuBarH + 44 + off,
+			W:     minInt(780, sw-220),
+			H:     minInt(460, sh-wbMenuBarH-64),
+		}
+	case winLogs:
+		cmd := strings.TrimSpace(arg)
+		title := "Logs (dmesg)"
+		findMode := false
+		if strings.HasPrefix(cmd, "find ") {
+			title = "Find Results"
+			findMode = true
+		} else if cmd == "" {
+			cmd = "dmesg -n 200"
+		}
+		w = &desktopWindow{
+			ID:       id,
+			Kind:     winLogs,
+			Title:    title,
+			X:        220 + off,
+			Y:        wbMenuBarH + 36 + off,
+			W:        minInt(800, sw-230),
+			H:        minInt(480, sh-wbMenuBarH-64),
+			LogCmd:   cmd,
+			FindMode: findMode,
+		}
+	case winImage:
+		p := cleanDesktopPath(arg)
+		w = &desktopWindow{
+			ID:       id,
+			Kind:     winImage,
+			Title:    "Image: " + p,
+			X:        200 + off,
+			Y:        wbMenuBarH + 38 + off,
+			W:        minInt(760, sw-220),
+			H:        minInt(500, sh-wbMenuBarH-66),
+			FilePath: p,
+			Status:   "Loading...",
 		}
 	case winAbout:
 		w = &desktopWindow{
@@ -374,6 +454,14 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 		a.loadEditorWindowLocked(w.ID, w.FilePath)
 	case winSystem:
 		a.loadSystemTabLocked(w.ID, w.Tab)
+	case winPrefs:
+		a.loadPrefsTabLocked(w.ID, w.Tab)
+	case winPackages:
+		a.loadPackagesWindowLocked(w.ID)
+	case winLogs:
+		a.loadLogsWindowLocked(w.ID)
+	case winImage:
+		a.loadImageWindowLocked(w.ID, w.FilePath)
 	}
 	return w
 }
@@ -489,14 +577,6 @@ func (a *App) loadFilesWindowLocked(winID int, dirPath string) {
 	readDir := a.desktopSvc.ReadDir
 	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		entries, err := readDir(ctx, clean)
-		if err == nil {
-			sort.Slice(entries, func(i, j int) bool {
-				if entries[i].IsDir != entries[j].IsDir {
-					return entries[i].IsDir
-				}
-				return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
-			})
-		}
 		a.mu.Lock()
 		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
 			if err != nil {
@@ -506,6 +586,7 @@ func (a *App) loadFilesWindowLocked(winID int, dirPath string) {
 				win.Status = "Error"
 				return
 			}
+			sortDesktopEntries(entries, win.SortBySize)
 			win.Entries = entries
 			if win.Selected >= len(entries) {
 				win.Selected = maxInt(0, len(entries)-1)
@@ -515,6 +596,27 @@ func (a *App) loadFilesWindowLocked(winID int, dirPath string) {
 		})
 		a.mu.Unlock()
 	})
+}
+
+func sortDesktopEntries(entries []DesktopDirEntry, bySize bool) {
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].IsDir != entries[j].IsDir {
+			return entries[i].IsDir
+		}
+		if bySize && entries[i].Size != entries[j].Size {
+			return entries[i].Size > entries[j].Size
+		}
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+	})
+}
+
+func (a *App) openDesktopFileLocked(fullPath string) {
+	clean := cleanDesktopPath(fullPath)
+	if strings.HasSuffix(strings.ToLower(clean), ".png") {
+		a.openDesktopWindowLocked(winImage, clean)
+		return
+	}
+	a.openDesktopWindowLocked(winEditor, clean)
 }
 
 func (a *App) loadEditorWindowLocked(winID int, filePath string) {
@@ -732,8 +834,21 @@ func (a *App) runFSCheckLocked(winID int, cmd string) {
 		txt, rc := execFn(ctx, cmd)
 		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
 		tag := "CLEAN"
-		if rc != 0 || strings.Contains(txt, "ISSUES") {
+		switch {
+		case rc != 0 || strings.Contains(txt, "ISSUES"):
 			tag = "ISSUES"
+		case strings.HasPrefix(cmd, "fsck schedule"):
+			tag = "Scheduled"
+		case cmd == "fsck log":
+			tag = "Log"
+		case cmd == "fsck status":
+			if strings.Contains(txt, "pending: yes") || strings.Contains(txt, "pending: invalid") {
+				tag = "Scheduled"
+			} else {
+				tag = "OK"
+			}
+		case cmd == "fsck cancel":
+			tag = "OK"
 		}
 		a.mu.Lock()
 		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
@@ -821,6 +936,118 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			}
 			a.mu.Unlock()
 		}()
+	case "mkfile":
+		if val == "" || a.desktopSvc.WriteFile == nil {
+			return
+		}
+		target := joinDesktopPath(p.Path, val)
+		writeFn := a.desktopSvc.WriteFile
+		readDirFn := a.desktopSvc.ReadDir
+		readFileFn := a.desktopSvc.ReadFile
+		go func() {
+			ctx := context.Background()
+			exists := false
+			if readDirFn != nil {
+				dir := path.Dir(target)
+				base := path.Base(target)
+				if entries, err := readDirFn(ctx, dir); err == nil {
+					for _, e := range entries {
+						if e.Name == base {
+							exists = true
+							break
+						}
+					}
+				}
+			}
+			if !exists && readFileFn != nil {
+				if _, _, err := readFileFn(ctx, target, 1); err == nil {
+					exists = true
+				}
+			}
+			if exists {
+				a.mu.Lock()
+				if a.console.open && a.console.gen == desktopGen {
+					a.setDesktopToastLocked("Already exists: "+target, now)
+				}
+				a.mu.Unlock()
+				return
+			}
+			err := writeFn(ctx, target, []byte{})
+			a.mu.Lock()
+			if a.console.open && a.console.gen == desktopGen {
+				if err != nil {
+					a.setDesktopToastLocked("new file failed: "+err.Error(), now)
+				} else {
+					a.setDesktopToastLocked("Created "+target, now)
+					if activeFilesID != 0 {
+						if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+							a.loadFilesWindowLocked(fw.ID, fw.Path)
+						}
+					}
+					a.openDesktopWindowLocked(winEditor, target)
+				}
+			}
+			a.mu.Unlock()
+		}()
+	case "rename":
+		if val == "" {
+			return
+		}
+		dst := val
+		if !strings.HasPrefix(dst, "/") {
+			dst = joinDesktopPath(path.Dir(p.Path), dst)
+		}
+		src := p.Path
+		if a.desktopSvc.Rename != nil {
+			renFn := a.desktopSvc.Rename
+			go func() {
+				err := renFn(context.Background(), src, dst)
+				a.mu.Lock()
+				if a.console.open && a.console.gen == desktopGen {
+					if err != nil {
+						a.setDesktopToastLocked("rename failed: "+err.Error(), now)
+					} else {
+						a.setDesktopToastLocked("Renamed to "+dst, now)
+						if activeFilesID != 0 {
+							if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+								a.loadFilesWindowLocked(fw.ID, fw.Path)
+							}
+						}
+					}
+				}
+				a.mu.Unlock()
+			}()
+		} else if a.desktopSvc.Exec != nil {
+			qsrc, ok1 := shellQuoteArg(src)
+			qdst, ok2 := shellQuoteArg(dst)
+			if !ok1 || !ok2 {
+				a.setDesktopToastLocked("Invalid filename characters", now)
+				return
+			}
+			execFn := a.desktopSvc.Exec
+			cmd := "mv " + qsrc + " " + qdst
+			go func() {
+				out, rc := execFn(context.Background(), cmd)
+				a.mu.Lock()
+				if a.console.open && a.console.gen == desktopGen {
+					if rc != 0 {
+						msg := firstNonEmptyLine(out)
+						if msg == "" {
+							msg = fmt.Sprintf("rc=%d", rc)
+						}
+						a.setDesktopToastLocked("rename failed: "+msg, now)
+					} else {
+						a.setDesktopToastLocked("Renamed to "+dst, now)
+						if activeFilesID != 0 {
+							if fw, _ := a.findWindowLocked(activeFilesID); fw != nil && fw.Kind == winFiles {
+								a.loadFilesWindowLocked(fw.ID, fw.Path)
+							}
+						}
+					}
+				}
+				a.mu.Unlock()
+			}()
+		}
 	case "copy":
 		if val == "" || a.desktopSvc.CopyFile == nil {
 			return
@@ -854,7 +1081,7 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		}
 		target := p.Path
 		rmFn := a.desktopSvc.Remove
-		recursive := val == "r" || val == "dir"
+		recursive := p.Recursive
 		go func() {
 			err := rmFn(context.Background(), target, recursive)
 			a.mu.Lock()
@@ -880,9 +1107,446 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		if dest == "" {
 			dest = path.Dir(p.Path)
 		}
-		cmd := fmt.Sprintf("unzip %q -d %q", p.Path, dest)
-		a.runQuickToolLocked(cmd, "Unzip", now)
+		qsrc, ok1 := shellQuoteArg(p.Path)
+		qdst, ok2 := shellQuoteArg(dest)
+		if !ok1 || !ok2 {
+			a.setDesktopToastLocked("Invalid archive or destination path", now)
+			return
+		}
+		a.runQuickToolLocked("unzip "+qsrc+" -d "+qdst, "Unzip", now)
+	case "find":
+		if val == "" {
+			return
+		}
+		qdir, ok1 := shellQuoteArg(p.Path)
+		qglob, ok2 := shellQuoteArg(val)
+		if !ok1 || !ok2 {
+			a.setDesktopToastLocked("Invalid search pattern", now)
+			return
+		}
+		a.openDesktopWindowLocked(winLogs, "find "+qdir+" -name "+qglob)
+	case "log-filter":
+		if w, _ := a.findWindowLocked(p.WinID); w != nil && w.Kind == winLogs {
+			w.Filter = val
+			w.Scroll = 0
+			w.Selected = 0
+			a.applyLogFilterLocked(w)
+		}
+	case "prefs-exec":
+		if val == "" || p.ExecCmd == "" {
+			return
+		}
+		qArgs, ok := shellQuoteTokens(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid command arguments", now)
+			return
+		}
+		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "confirm":
+		if p.ExecCmd == "" {
+			return
+		}
+		if w, _ := a.findWindowLocked(p.WinID); w != nil {
+			switch w.Kind {
+			case winFSCheck:
+				a.runFSCheckLocked(w.ID, p.ExecCmd)
+				return
+			case winPackages:
+				a.runPackagesCmdLocked(w.ID, p.ExecCmd, now)
+				return
+			case winPrefs:
+				a.runPrefsExecLocked(w.ID, p.ExecCmd, now)
+				return
+			}
+		}
+		a.runQuickToolLocked(p.ExecCmd, p.Path, now)
 	}
+}
+
+func shellQuoteArg(s string) (string, bool) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", false
+	}
+	return strconv.Quote(s), true
+}
+
+func shellQuoteTokens(line string) (string, bool) {
+	if strings.ContainsAny(line, "\r\n\x00") {
+		return "", false
+	}
+	toks := strings.Fields(line)
+	if len(toks) == 0 {
+		return "", false
+	}
+	quoted := make([]string, len(toks))
+	for i, tok := range toks {
+		q, ok := shellQuoteArg(tok)
+		if !ok {
+			return "", false
+		}
+		quoted[i] = q
+	}
+	return strings.Join(quoted, " "), true
+}
+
+func (a *App) loadPrefsTabLocked(winID int, tab string) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winPrefs {
+		return
+	}
+	switch tab {
+	case "network", "ssh", "boot", "ntp":
+		w.Tab = tab
+	default:
+		w.Tab = "network"
+	}
+	w.Scroll = 0
+	if a.desktopSvc.Exec == nil {
+		w.Output = []string{"Shell command service unavailable."}
+		w.Status = "Unavailable"
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	curTab := w.Tab
+	w.Status = "Refreshing..."
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		var outLines []string
+		switch curTab {
+		case "network":
+			outLines = append(outLines, "$ net status")
+			txt, _ := execFn(ctx, "net status")
+			outLines = append(outLines, splitCleanLines(txt)...)
+		case "ssh":
+			outLines = append(outLines, "$ ssh status")
+			sshTxt, _ := execFn(ctx, "ssh status")
+			outLines = append(outLines, splitCleanLines(sshTxt)...)
+			netTxt, _ := execFn(ctx, "net status")
+			if ip := parseKVLine(netTxt, "Address:"); ip != "" {
+				user := parseKVLine(sshTxt, "Username:")
+				if user == "" {
+					user = "fes"
+				}
+				port := parseKVLine(sshTxt, "Port:")
+				hint := fmt.Sprintf("Connect: ssh %s@%s", user, ip)
+				if port != "" && port != "22" {
+					hint += " -p " + port
+				}
+				outLines = append(outLines, "", hint)
+			}
+			outLines = append(outLines, "", "Changes take effect on next reboot.")
+		case "boot":
+			outLines = append(outLines, "$ boot status")
+			txt, _ := execFn(ctx, "boot status")
+			outLines = append(outLines, splitCleanLines(txt)...)
+			outLines = append(outLines, "", "Switch/Reboot/Poweroff require confirmation.")
+		case "ntp":
+			outLines = append(outLines, "$ date")
+			dt, _ := execFn(ctx, "date")
+			outLines = append(outLines, splitCleanLines(dt)...)
+			outLines = append(outLines, "", "$ ntp status")
+			nt, _ := execFn(ctx, "ntp status")
+			outLines = append(outLines, splitCleanLines(nt)...)
+		}
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = outLines
+			win.Status = "Updated (" + curTab + ")"
+		})
+		a.mu.Unlock()
+	})
+}
+
+func parseKVLine(text, key string) string {
+	for _, ln := range splitCleanLines(text) {
+		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, key) {
+			return strings.TrimSpace(strings.TrimPrefix(ln, key))
+		}
+	}
+	return ""
+}
+
+func (a *App) runPrefsExecLocked(winID int, cmd string, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winPrefs {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Running: " + cmd
+	w.Scroll = 0
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = lines
+			win.Status = fmt.Sprintf("Done (rc=%d)", rc)
+			if rc == 0 {
+				a.setDesktopToastLocked("Completed: "+cmd, now)
+			} else {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+			}
+		})
+		a.mu.Unlock()
+	})
+}
+
+func parsePackageList(txt string) []DesktopPackageEntry {
+	var out []DesktopPackageEntry
+	for _, raw := range splitCleanLines(txt) {
+		if strings.TrimSpace(raw) == "" || strings.HasPrefix(strings.TrimSpace(raw), "(") {
+			continue
+		}
+		selected := strings.HasPrefix(raw, "*")
+		fields := strings.Fields(strings.TrimPrefix(raw, "*"))
+		if len(fields) < 3 {
+			continue
+		}
+		out = append(out, DesktopPackageEntry{
+			Selected:  selected,
+			CoreID:    fields[0],
+			Version:   fields[1],
+			PackageID: fields[2],
+		})
+	}
+	return out
+}
+
+func (a *App) loadPackagesWindowLocked(winID int) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winPackages {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		w.Status = "Unavailable"
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Loading packages..."
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		pkgTxt, pkgRC := execFn(ctx, "packages list")
+		coreTxt, _ := execFn(ctx, "core status")
+		pkgs := parsePackageList(pkgTxt)
+		coreLine := firstNonEmptyLine(coreTxt)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			if pkgRC != 0 {
+				win.ErrorMsg = firstNonEmptyLine(pkgTxt)
+				win.Packages = nil
+				win.Selected = 0
+				win.Status = "Error"
+				return
+			}
+			win.Packages = pkgs
+			if win.Selected >= len(pkgs) {
+				win.Selected = maxInt(0, len(pkgs)-1)
+			}
+			win.Scroll = 0
+			status := fmt.Sprintf("%d package(s)", len(pkgs))
+			if coreLine != "" {
+				status += " · " + coreLine
+			}
+			win.Status = status
+		})
+		a.mu.Unlock()
+	})
+}
+
+func (a *App) runPackagesCmdLocked(winID int, cmd string, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winPackages {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Running: " + cmd
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			if rc != 0 {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+				win.Status = fmt.Sprintf("Failed (rc=%d)", rc)
+				return
+			}
+			a.setDesktopToastLocked(firstNonEmptyLine(txt), now)
+			a.loadPackagesWindowLocked(winID)
+		})
+		a.mu.Unlock()
+	})
+}
+
+func (a *App) loadLogsWindowLocked(winID int) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winLogs {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.Output = []string{"Shell command service unavailable."}
+		w.Status = "Unavailable"
+		return
+	}
+	cmd := w.LogCmd
+	if cmd == "" {
+		cmd = "dmesg -n 200"
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Loading..."
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := splitCleanLines(txt)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			if rc != 0 {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+			}
+			win.RawLogs = lines
+			a.applyLogFilterLocked(win)
+		})
+		a.mu.Unlock()
+	})
+}
+
+func (a *App) applyLogFilterLocked(w *desktopWindow) {
+	if w == nil || w.Kind != winLogs {
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(w.Filter))
+	if q == "" {
+		w.Output = append([]string(nil), w.RawLogs...)
+	} else {
+		filtered := make([]string, 0, len(w.RawLogs))
+		for _, ln := range w.RawLogs {
+			if strings.Contains(strings.ToLower(ln), q) {
+				filtered = append(filtered, ln)
+			}
+		}
+		w.Output = filtered
+	}
+	if w.Selected >= len(w.Output) {
+		w.Selected = maxInt(0, len(w.Output)-1)
+	}
+	if w.Scroll >= len(w.Output) {
+		w.Scroll = 0
+	}
+	if q != "" {
+		w.Status = fmt.Sprintf("%d/%d line(s) matching %q", len(w.Output), len(w.RawLogs), w.Filter)
+	} else {
+		w.Status = fmt.Sprintf("%d line(s)", len(w.Output))
+	}
+}
+
+func (a *App) saveLogsWindowLocked(winID int, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winLogs {
+		return
+	}
+	if !a.desktopWritableLocked() {
+		w.ErrorMsg = "Storage is read-only."
+		return
+	}
+	if a.desktopSvc.WriteFile == nil {
+		w.ErrorMsg = "File writer unavailable."
+		return
+	}
+	target := "/FES/DMESG.LOG"
+	if w.FindMode {
+		target = "/FES/FIND.TXT"
+	}
+	payload := []byte(strings.Join(w.Output, "\n") + "\n")
+	writeFn := a.desktopSvc.WriteFile
+	desktopGen := a.console.gen
+	go func() {
+		err := writeFn(context.Background(), target, payload)
+		a.mu.Lock()
+		if a.console.open && a.console.gen == desktopGen {
+			if err != nil {
+				a.setDesktopToastLocked("Save failed: "+err.Error(), now)
+			} else {
+				a.setDesktopToastLocked("Saved "+target, now)
+				if lw, _ := a.findWindowLocked(winID); lw != nil && lw.Kind == winLogs {
+					lw.Status = fmt.Sprintf("Saved %d bytes to %s", len(payload), target)
+				}
+			}
+		}
+		a.mu.Unlock()
+	}()
+}
+
+func (a *App) loadImageWindowLocked(winID int, filePath string) {
+	clean := cleanDesktopPath(filePath)
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winImage {
+		return
+	}
+	w.FilePath = clean
+	w.Title = "Image: " + clean
+	w.Image = nil
+	w.ImgW = 0
+	w.ImgH = 0
+	w.Status = "Loading..."
+	if a.desktopSvc.ReadFile == nil {
+		w.ErrorMsg = "File reader unavailable."
+		w.Status = "Unavailable"
+		return
+	}
+	readFile := a.desktopSvc.ReadFile
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		data, truncated, err := readFile(ctx, clean, wbImageMaxSize)
+		var rgba *image.RGBA
+		var iw, ih int
+		if err == nil && truncated {
+			err = fmt.Errorf("image exceeds %d bytes limit", wbImageMaxSize)
+		}
+		if err == nil {
+			cfg, cfgErr := png.DecodeConfig(bytes.NewReader(data))
+			if cfgErr != nil {
+				err = fmt.Errorf("invalid PNG: %w", cfgErr)
+			} else if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > wbImageMaxDim || cfg.Height > wbImageMaxDim {
+				err = fmt.Errorf("PNG dimensions %dx%d exceed %dx%d cap", cfg.Width, cfg.Height, wbImageMaxDim, wbImageMaxDim)
+			} else {
+				decoded, decErr := png.Decode(bytes.NewReader(data))
+				if decErr != nil {
+					err = fmt.Errorf("decode PNG: %w", decErr)
+				} else {
+					iw, ih = cfg.Width, cfg.Height
+					if existing, ok := decoded.(*image.RGBA); ok {
+						rgba = existing
+					} else {
+						b := decoded.Bounds()
+						rgba = image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+						draw.Draw(rgba, rgba.Bounds(), decoded, b.Min, draw.Src)
+					}
+				}
+			}
+		}
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			if err != nil {
+				win.Image = nil
+				win.ErrorMsg = err.Error()
+				win.Status = "Image error"
+				return
+			}
+			win.Image = rgba
+			win.ImgW = iw
+			win.ImgH = ih
+			mode := "fit"
+			if win.ImgNative {
+				mode = "1:1"
+			}
+			win.Status = fmt.Sprintf("%dx%d PNG (%d bytes, %s)", iw, ih, len(data), mode)
+		})
+		a.mu.Unlock()
+	})
 }
 
 func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
@@ -921,6 +1585,7 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 			ErrorMsg:   w.ErrorMsg,
 			Path:       w.Path,
 			Selected:   w.Selected,
+			SortBySize: w.SortBySize,
 			FilePath:   w.FilePath,
 			HexMode:    w.HexMode,
 			Binary:     w.Binary,
@@ -931,9 +1596,18 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 			HorizOff:   w.HorizOff,
 			Tab:        w.Tab,
 			CheckTag:   w.CheckTag,
+			Filter:     w.Filter,
+			FindMode:   w.FindMode,
+			Image:      w.Image,
+			ImgW:       w.ImgW,
+			ImgH:       w.ImgH,
+			ImgNative:  w.ImgNative,
 		}
 		if len(w.Entries) > 0 {
 			ws.Entries = append([]DesktopDirEntry(nil), w.Entries...)
+		}
+		if len(w.Packages) > 0 {
+			ws.Packages = append([]DesktopPackageEntry(nil), w.Packages...)
 		}
 		if w.Kind == winEditor {
 			if w.HexMode {
@@ -949,10 +1623,11 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 	var promptSnap *DesktopPromptSnapshot
 	if d.prompt != nil {
 		promptSnap = &DesktopPromptSnapshot{
-			Kind:   d.prompt.Kind,
-			Title:  d.prompt.Title,
-			Value:  d.prompt.Value,
-			Cursor: d.prompt.Cursor,
+			Kind:        d.prompt.Kind,
+			Title:       d.prompt.Title,
+			Value:       d.prompt.Value,
+			Cursor:      d.prompt.Cursor,
+			ConfirmOnly: d.prompt.ConfirmOnly,
 		}
 	}
 	toast := ""

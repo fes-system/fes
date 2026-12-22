@@ -11,7 +11,7 @@ import (
 func TestSettingsBackdropOcclusionMatchesFullDimming(t *testing.T) {
 	rng := rand.New(rand.NewSource(318))
 	for _, size := range [][2]int{{1, 1}, {24, 17}, {257, 189}, {1280, 720}} {
-		g := Grid{Width: size[0], Height: size[1], Safe: insetsFromPct(size[0], size[1], 0.05)}
+		g := Screen{Width: size[0], Height: size[1], Safe: insetsFromPct(size[0], size[1], 0.05)}
 		plain, _ := gfx.NewSoftware(g.Width, g.Height)
 		optimized, _ := gfx.NewSoftware(g.Width, g.Height)
 		defer plain.Close()

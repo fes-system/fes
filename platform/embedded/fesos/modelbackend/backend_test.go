@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/internal/launchertest"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -100,18 +101,13 @@ func (p *scriptPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error
 	s := p.app.Snapshot()
 	view := p.backend.View()
 	input := tenfoot.PlatformInput{At: time.Now()}
-	if !s.Loading && len(s.Games) == len(p.entries) {
+	if focus := p.focusIndex(s); focus >= 0 && s.Room.CachedGames == len(p.entries) {
 		entry := p.entries[p.index]
 		switch p.stage {
 		case 0:
-			if s.Grid.Focus != p.index {
+			if focus != p.index {
 				command := tenfoot.CmdRight
-				columns := s.Grid.Columns
-				if p.index/columns > s.Grid.Focus/columns {
-					command = tenfoot.CmdDown
-				} else if p.index/columns < s.Grid.Focus/columns {
-					command = tenfoot.CmdUp
-				} else if p.index < s.Grid.Focus {
+				if p.index < focus {
 					command = tenfoot.CmdLeft
 				}
 				input.Commands = []tenfoot.Command{command}
@@ -160,6 +156,8 @@ func (p *scriptPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error
 				}
 				p.index++
 				p.stage = 0
+				// Back dismisses the launch error, as a person would.
+				input.Commands = []tenfoot.Command{tenfoot.CmdBack}
 				if p.caseDone != nil {
 					p.caseDone()
 				}
@@ -184,7 +182,7 @@ func (p *scriptPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error
 			if s.Session.State != "idle" || s.GPUParked || s.Session.RetryStop || view.Busy {
 				break
 			}
-			if s.Grid.Focus != p.index {
+			if p.focusIndex(s) != p.index {
 				return input, errors.New("stop lost selection")
 			}
 			if err := p.backend.Input(ctx, p.active.Status.CoreGeneration, "late"); !errors.Is(err, fabricmodel.ErrStale) {
@@ -209,6 +207,19 @@ func (p *scriptPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error
 	}
 	return input, nil
 }
+
+// focusIndex is the focused title's place in the configuration, which is
+// the launcher's order, or -1 while none is focused.
+func (p *scriptPlatform) focusIndex(s tenfoot.Snapshot) int {
+	id := launchertest.Focus(s)
+	for i, entry := range p.entries {
+		if id != "" && entry.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 func (p *scriptPlatform) Present(ctx context.Context, s tenfoot.Snapshot) error {
 	p.frames++
 	if p.frame != nil {
@@ -244,10 +255,11 @@ func TestTenfootLaunchReturnAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := tenfoot.NewApp(tenfoot.NewClient("http://model.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://model.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480)
 	if err = app.SetPreferenceStore(preferences{}); err != nil {
 		t.Fatal(err)
 	}
+	launchertest.Use(t, app)
 	p := &scriptPlatform{app: app, backend: backend, entries: config.Entries, device: device}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

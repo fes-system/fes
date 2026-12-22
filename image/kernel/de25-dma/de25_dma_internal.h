@@ -59,6 +59,7 @@ int fes_de25_dma_poll(struct file *file, struct fes_de25_dma_info *info);
 void fes_de25_dma_info(struct file *file, struct fes_de25_dma_info *info);
 void fes_de25_dma_info_owned(struct fes_de25_dma *grant, struct fes_de25_dma_info *info);
 int fes_de25_dma_diagnostics(struct file *file, struct fes_de25_dma_diagnostics *diagnostics);
+int fes_de25_dma_mode(struct file *file, struct fes_de25_dma_mode *mode);
 int fes_de25_dma_retirement(struct file *file, struct fes_de25_dma_retirement *retirement);
 int fes_de25_dma_binding(struct device *dev);
 

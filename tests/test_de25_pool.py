@@ -967,6 +967,77 @@ class De25PoolQueueTests(unittest.TestCase):
                                           claim_token="tok")
             self.assertIn("RESTORE_INCOMPLETE", text)
 
+    def test_489_powerboat_callers_pass_and_validate_explicit_run_dir(self) -> None:
+        import subprocess
+        scripts_dir = Path(__file__).resolve().parents[1] / "scripts/powerboat"
+        baseline_auto = (scripts_dir / "de25-baseline-auto.sh").read_text(encoding="utf-8")
+        self.assertIn('env DE25_RUN_DIR="$run" /bin/bash "$Q/hil-de25-core.sh"', baseline_auto)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            wrong_dir = root / "wrong"
+            run_dir.mkdir()
+            wrong_dir.mkdir()
+            seen = root / "seen.txt"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            (watch_dir / "result.txt").write_text("DONE\n")
+
+            lw_stub = root / "lw-start"
+            lw_stub.write_text(
+                "#!/bin/bash\n"
+                "shift 3\n"
+                '"$@" >/dev/null\n'
+                f'echo "{watch_dir}"\n'
+            )
+            lw_stub.chmod(0o755)
+
+            core_stub = root / "hil-de25-core.sh"
+            core_stub.write_text(
+                "#!/bin/bash\n"
+                f'printf "%s\\n" "${{DE25_RUN_DIR:-}}" > "{seen}"\n'
+                'echo PASS > "$5/verdict"\n'
+            )
+            core_stub.chmod(0o755)
+
+            env = dict(os.environ, LW_REPO="fes-system/fes", LW_PR="123", LW_HEAD="a" * 40,
+                       LW_START=str(lw_stub), FES_NIGHTLY_HIL_DE25_CORE=str(core_stub))
+            env.pop("DE25_RUN_DIR", None)
+            proc = subprocess.run(
+                ["bash", str(scripts_dir / "hil-de25-watch.sh"), "CBL", "123", "a" * 40, str(root / "build"), str(run_dir)],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(seen.read_text(encoding="utf-8").strip(), str(run_dir))
+
+            core_script = (scripts_dir / "hil-de25-core.sh").read_text(encoding="utf-8")
+            start = core_script.index('if [ "${DE25_POOL_HELD:-0}" = 1 ]; then')
+            end = core_script.index("\nelse\n", start)
+            guard = core_script[start:end] + "\nfi\n"
+            status_file = root / "STATUS.md"
+            status_file.write_text("## KIT D25 FREE (baseline verified)\n")
+            mismatch = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", guard],
+                env=dict(os.environ, DE25_POOL_HELD="1", DE25_SERIAL="TRWU8CBL",
+                         SERIAL="TRWU8CBL", D=str(run_dir), DE25_RUN_DIR=str(wrong_dir),
+                         STATUS=str(status_file)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(mismatch.returncode, 3, mismatch.stdout + mismatch.stderr)
+            self.assertIn("DE25_RUN_DIR mismatch", mismatch.stdout + mismatch.stderr)
+            self.assertEqual((run_dir / "verdict").read_text(encoding="utf-8").strip(), "NOTSTARTED")
+
+            (run_dir / "verdict").unlink()
+            match = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", guard],
+                env=dict(os.environ, DE25_POOL_HELD="1", DE25_SERIAL="TRWU8CBL",
+                         SERIAL="TRWU8CBL", D=str(run_dir), DE25_RUN_DIR=str(run_dir),
+                         STATUS=str(status_file)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(match.returncode, 0, match.stdout + match.stderr)
+
     def test_discover_boards_from_status_dir_with_three_kits(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-discover-") as tmp:
             root = Path(tmp)

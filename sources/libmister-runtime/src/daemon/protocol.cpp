@@ -31,6 +31,22 @@ using detail::StringMember;
 Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 {
 	Error error;
+	if (Find(root, "image_path")) {
+		const char* const keys[] = {"protocol", "operation", "package_path", "package_id", "image_path"};
+		const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+		if (!HasOnly(root, keys, 5, &error) ||
+			!StringMember(root, "package_path", &path, &error) ||
+			!StringMember(root, "package_id", &id, &error) ||
+			!StringMember(root, "image_path", &image, &error))
+			return error;
+		if (!Path(*path) || !PackageID(*id) || !Path(*image))
+			return Invalid("invalid staged Dreamcast launch request");
+		parsed->operation = Operation::load_dreamcast_core;
+		parsed->package_path = *path;
+		parsed->package_id = *id;
+		parsed->dreamcast = {"", "", "", *image};
+		return {};
+	}
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"bios_path", "gdi_path", "flash_path"};
 	if (!HasOnly(root, fields, 7, &error)) return error;
@@ -68,6 +84,18 @@ Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "refresh_hz"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	std::uint64_t hz = 0;
+	if (!Generation(Find(root, "refresh_hz"), &hz) || (hz != 50 && hz != 60))
+		return Invalid("display_refresh refresh_hz must be 50 or 60");
+	parsed->refresh_hz = static_cast<std::uint32_t>(hz);
+	parsed->operation = Operation::display_refresh;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -233,7 +261,7 @@ Error ParseSetController(const json::Value& root, Request* parsed)
 		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
 		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
 		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
-		buttons->integer_value > FesApplicationControllerButtonMask ||
+		buttons->integer_value > kControllerButtonMask ||
 		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
 		keypad->integer_value > FesApplicationControllerKeypadMask)
 		return Invalid("invalid controller snapshot");
@@ -276,8 +304,14 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 	Error error;
 	const char* const fields[] = {"protocol", "operation", "path",
 		"expected_package_id", "expected_generation", "size",
-		"game_id", "base_media_id", "data_root"};
-	if (!HasOnly(root, fields, 9, &error)) return error;
+		"game_id", "base_media_id", "data_root", "extension"};
+	if (!HasOnly(root, fields, 10, &error)) return error;
+	if (Find(root, "extension")) {
+		const std::string* extension = nullptr;
+		if (!StringMember(root, "extension", &extension, &error)) return error;
+		if (!native::ValidMediaExtension(*extension)) return Invalid("invalid media file extension");
+		parsed->media_query.extension = *extension;
+	}
 	if (Find(root, "game_id") || Find(root, "base_media_id") || Find(root, "data_root")) {
 		const std::string *game = nullptr, *base = nullptr, *directory = nullptr;
 		if (!StringMember(root, "game_id", &game, &error) ||
@@ -471,6 +505,30 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		: insert ? Operation::insert_media : Operation::eject_media;
 	parsed->expected_package_id = *package;
 	parsed->media_unit = static_cast<std::uint8_t>(unit->integer_value);
+	return {};
+}
+
+Error ParseCoreOptions(const json::Value& root, bool set, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "expected_package_id",
+		"expected_generation", "id", "value"};
+	if (!HasOnly(root, fields, set ? 6 : 4, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+	if (!PackageID(*package) || !Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		parsed->expected_generation == 0)
+		return Invalid("invalid core settings binding");
+	if (set) {
+		const auto* id = Find(root, "id");
+		const auto* value = Find(root, "value");
+		if (!BoundedInteger(id, 1, 127) || !BoundedInteger(value, 0, 255))
+			return Invalid("invalid core setting");
+		parsed->core_option.id = static_cast<unsigned>(id->integer_value);
+		parsed->core_option.value = static_cast<unsigned>(value->integer_value);
+	}
+	parsed->operation = set ? Operation::set_core_option : Operation::core_options;
+	parsed->expected_package_id = *package;
 	return {};
 }
 
@@ -818,6 +876,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "display_refresh")
+		return ParseDisplayRefresh(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
@@ -851,6 +911,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseSetKeyboardHid(root, parsed);
 	if (operation == "acknowledge_zx81_tape" || operation == "capture_zx81_tape")
 		return ParseZx81TapeOperation(root, operation == "capture_zx81_tape", parsed);
+	if (operation == "core_options" || operation == "set_core_option")
+		return ParseCoreOptions(root, operation == "set_core_option", parsed);
 	if (operation == "insert_media" || operation == "eject_media" ||
 		operation == "insert_library_media" || operation == "save_media")
 		return ParseMediaUnitOperation(root, operation, parsed);

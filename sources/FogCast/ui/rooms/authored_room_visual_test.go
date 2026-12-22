@@ -84,7 +84,7 @@ func TestGridLabelsKeepControlledSurface(t *testing.T) {
 			if plate.Kind != OpRect || plate.Color.A != 255 || op.X < plate.X || op.Y < plate.Y || op.X+float32(op.MaxW) > plate.X+plate.W || op.Y+th > plate.Y+plate.H {
 				t.Fatalf("title lacks a controlled surface: title=%+v plate=%+v", op, plate)
 			}
-			if contrastRatio(op.Color, plate.Color) < 4.5 {
+			if ContrastRatio(op.Color, plate.Color) < 4.5 {
 				t.Fatalf("title contrast changed with selected card: title=%+v plate=%+v", op, plate)
 			}
 			return

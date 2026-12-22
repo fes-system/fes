@@ -179,6 +179,7 @@ func defaultOpenDE25SessionDisplayBackend(_ context.Context, p *programService, 
 			Yield:       yieldFn,
 			Timeout:     timeout,
 			MaxPolls:    maxPolls,
+			Output:      &scanout.HDMIOutput,
 		},
 	}, nil
 }

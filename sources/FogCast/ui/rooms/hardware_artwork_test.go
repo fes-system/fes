@@ -3,8 +3,6 @@ package rooms
 import (
 	"testing"
 	"time"
-
-	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func hasZX81Artwork(f Frame) bool {
@@ -82,7 +80,7 @@ func TestHardwareRoomArtworkRepaintRestartsAfterFocusReturns(t *testing.T) {
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
 	r.Step(now.Add(32 * time.Millisecond))
-	r.Hover("back")
+	r.Hover("firmware")
 	r.Step(now.Add(48 * time.Millisecond)) // discard the unfinished scene
 	r.Hover("socket")                      // return to its focus
 	r.Step(now.Add(64 * time.Millisecond))
@@ -107,12 +105,12 @@ func TestHardwareRoomArtworkAndFocusChangeRedrawTogether(t *testing.T) {
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
-	r.Hover("back")
+	r.Hover("firmware")
 	redrawn := r.Step(now.Add(32 * time.Millisecond))
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !hasZX81Artwork(redrawn) || !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
+	if !hasZX81Artwork(redrawn) || !workshopFocused(t, redrawn, "Firmware") || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("artwork and focus change did not appear together")
 	}
 }
@@ -151,13 +149,13 @@ func TestHardwareRoomArtworkRepaintDiscardsStaleScene(t *testing.T) {
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
 	r.Step(now.Add(32 * time.Millisecond))
-	r.Hover("back")
+	r.Hover("firmware")
 	r.Step(now.Add(48 * time.Millisecond))
 	redrawn := r.Step(now.Add(64 * time.Millisecond))
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
+	if !workshopFocused(t, redrawn, "Firmware") || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("staged stale picture replaced the new focus")
 	}
 }

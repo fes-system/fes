@@ -17,7 +17,7 @@ enum class Operation {
 	native_capture,
 	cpu_hdmi,
 	hdmi_pr_shell,
- configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,
+ configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,display_refresh,
 	status,
 	inspect_core,
 	load_core,
@@ -55,6 +55,8 @@ enum class Operation {
 	capture_zx81_tape,
 	acknowledge_zx81_tape,
 	eject_media,
+	core_options,
+	set_core_option,
 	load_development_rbf,
 	stop,
 	stop_dreamcast,
@@ -66,6 +68,7 @@ struct Request {
 	Operation operation = Operation::status;
 	NativeCaptureRequest capture;
 	CpuHdmiRequest cpu_hdmi;
+	CoreOptionChange core_option;
 	HdmiPrShellRequest hdmi_pr_shell;
 	FrameCaptureSource capture_source = FrameCaptureSource::auto_select;
 	std::uint32_t audio_after_seq = 0;
@@ -100,6 +103,7 @@ struct Request {
  MenuDraw menu_draw;
  std::vector<std::int16_t> menu_audio_pcm;
  bool visible=false,launcher_focus=false;
+ std::uint32_t refresh_hz=0;
 	std::uint8_t media_unit = 0;
 	MediaDataBinding media_binding;
 	// inspect_media_data and discard_media_data name a saved record directly.
@@ -164,7 +168,8 @@ std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr,
 	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
 	const FrameCaptureReply* frame_capture = nullptr,
-	const AudioCaptureReply* audio_capture = nullptr);
+	const AudioCaptureReply* audio_capture = nullptr,
+	const std::vector<CoreOption>* core_options = nullptr);
 
 } // namespace daemon
 } // namespace mister

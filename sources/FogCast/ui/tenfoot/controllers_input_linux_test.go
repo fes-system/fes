@@ -198,7 +198,7 @@ func TestLearnerRouteRefreshesDuringPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := newTestApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPadInfo(fd, PadInfo{Name: "USB Gamepad", GUID: testPadGUID, Player: 1})
 	app.mu.Lock()
 	app.settingsOpen = true
@@ -349,7 +349,7 @@ func TestLearningStartsAfterTheStickComesHome(t *testing.T) {
 }
 
 func TestNativePadSelectStartOpensSettingsWhenNoGuide(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720)
 	pad := superFamicomPad(nil)
 	in := &nativeInput{
 		fd:            7,
@@ -385,12 +385,11 @@ func TestNativePadSelectStartOpensSettingsWhenNoGuide(t *testing.T) {
 		t.Fatal("releasing chord quit")
 	}
 
-	// Select then Start closes Settings without cycling layout.
-	layoutBefore := app.Snapshot().Grid.Mode
+	// Select then Start closes Settings; Select waits for the chord.
 	in.button(app, ButtonBack, 1, now)
 	_ = ins.applyButtons(app, now)
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("pressing Select with Settings chord enabled cycled layout eagerly: got %v, want %v", got, layoutBefore)
+	if !in.menuSelectDown || !in.menuSelectPending {
+		t.Fatalf("Select with the Settings chord enabled did not wait: %+v", in)
 	}
 	in.button(app, ButtonStart, 1, now)
 	if ins.applyButtons(app, now) {
@@ -399,29 +398,23 @@ func TestNativePadSelectStartOpensSettingsWhenNoGuide(t *testing.T) {
 	if app.SettingsOpen() {
 		t.Fatal("Select -> Start did not close Settings")
 	}
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("Select -> Start chord changed layout from %v to %v", layoutBefore, got)
-	}
 	in.button(app, ButtonBack, 0, now)
 	in.button(app, ButtonStart, 0, now)
 	_ = ins.applyButtons(app, now)
 	if in.menuChordFired || in.menuSelectDown || in.menuSelectPending || in.menuStartDown || in.menuStartPending {
 		t.Fatalf("stale chord state remained after release: %+v", in)
 	}
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("unwinding Select -> Start changed layout from %v to %v", layoutBefore, got)
-	}
 
-	// A solo Select tap waits until release, then cycles layout normally.
+	// A solo Select tap waits until release, then is spent.
 	in.button(app, ButtonBack, 1, now)
 	_ = ins.applyButtons(app, now)
-	if got := app.Snapshot().Grid.Mode; got != layoutBefore {
-		t.Fatalf("solo Select cycled layout before release: got %v, want %v", got, layoutBefore)
+	if !in.menuSelectPending {
+		t.Fatal("solo Select acted before release")
 	}
 	in.button(app, ButtonBack, 0, now)
 	_ = ins.applyButtons(app, now)
-	if got := app.Snapshot().Grid.Mode; got == layoutBefore {
-		t.Fatalf("solo Select release did not cycle layout from %v", layoutBefore)
+	if in.menuSelectDown || in.menuSelectPending || app.SettingsOpen() {
+		t.Fatalf("solo Select release left chord state: %+v settings=%v", in, app.SettingsOpen())
 	}
 
 	// A solo Start tap waits until release, then produces CmdQuit on desktop.

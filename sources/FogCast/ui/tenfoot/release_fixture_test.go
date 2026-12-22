@@ -42,8 +42,8 @@ func recordReleaseFixture(store *coreinfo.Store) {
 
 // newTestApp is NewApp with the release plan recorded, so the default view
 // lists the v1 and v2 cores.
-func newTestApp(client *Client, width, height, maxGames int) *App {
-	app := NewApp(client, width, height, maxGames)
+func newTestApp(client *Client, width, height int) *App {
+	app := NewApp(client, width, height)
 	app.roomBudget = testRoomBudget()
 	dir, err := os.MkdirTemp(releaseFixtureDir, "app-*")
 	if err != nil {
@@ -74,7 +74,7 @@ func configuredTestApp(opts Options) (*App, error) {
 }
 
 func TestStrictReleaseScopeHidesCoresWithoutEntries(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := NewApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	if !app.coreReleased("fes.zx81") || !app.coreReleased("fes.sms") {
 		t.Fatal("an app with no catalog store (TamaGo) filtered its cores")

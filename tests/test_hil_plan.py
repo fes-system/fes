@@ -110,12 +110,19 @@ class HilPlanTest(unittest.TestCase):
 
     def test_de25_boot_screen_classifier_is_offline_validation_tooling(self):
         planner = hil_module()
-        path = 'scripts/de25_boot_screen.py'
-        result = planner.plan([path], texts={})
-        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
-        self.assertEqual(result['rows'][0]['class'], 'none')
-        mixed = planner.plan([path, 'image/buildroot/config'], texts={})
-        self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+        for path in (
+            'scripts/de25_boot_screen.py',
+            'scripts/de25_conformance.py',
+            'scripts/de25_pc386_smoke.py',
+            'scripts/de25_quake_benchmark.py',
+            'scripts/pcxt_game_audio_capture.py',
+        ):
+            with self.subTest(path=path):
+                result = planner.plan([path], texts={})
+                self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+                self.assertEqual(result['rows'][0]['class'], 'none')
+                mixed = planner.plan([path, 'image/buildroot/config'], texts={})
+                self.assertEqual(mixed['decision'], 'FULL_IMAGE')
 
     def test_pyproject_toml_has_no_deployed_consumer(self):
         planner = hil_module()

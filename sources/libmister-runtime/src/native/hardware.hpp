@@ -213,6 +213,8 @@ public:
 		std::uint32_t size) override;
     Error InsertLibraryComputerMedia(std::uint8_t, const std::string&, std::uint32_t,
         const std::string&, const MediaDataBinding&) override;
+	Error CoreOptions(std::vector<CoreOption>* options) override;
+	Error SetCoreOption(unsigned id, unsigned value) override;
 	Error EjectComputerMedia(std::uint8_t unit) override;
 	Error CaptureZx81Tape(const std::string& path) override;
 	Error AcknowledgeZx81Tape() override;

@@ -48,9 +48,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var hardDisk *hardDiskSource
 	var floppies []*floppySource
 	var cd *cdSource
+	var gd *catalog.PceCDImage
 	var imageSHA string
 	defer func() {
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
+		if gd != nil {
+			resultErr = errors.Join(resultErr, gd.Close())
+		}
 		for _, f := range floppies {
 			resultErr = errors.Join(resultErr, f.Close())
 		}
@@ -88,6 +92,17 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
+		}
+		if entry.CoreID == protocol.DreamcastCore {
+			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
+				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
+			}
+			gd, err = s.readDreamcast(ctx, entry.GameID, snap.directCD != nil)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
 		}
 		if inspection.Descriptor.Format == 5 && entry.FirmwareRequired {
 			return coreLoadSource{}, protocol.FirmwareAdmissionError("static packages contain sealed firmware; a later firmware upload is unsupported")
@@ -283,7 +298,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil}, nil
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil,
+			typedMedia: misterTypedMedia(inspection.Descriptor, launchMedia)}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
 	response := protocol.CachedLaunchResponse{Status: status}
@@ -329,15 +345,16 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 		binding.Stream = media.stream
-		// The DE10 upstream-binary profiles keep cartridge saves per game. A
-		// MiSTer port behind the DE25 shell shares their core ids but not their
-		// save path, so the profile, not the id, decides. The Neo Geo port's
-		// binding only lets its cartridge pass the stream's 32 MiB.
+		// The DE10 upstream-binary profiles and the ports behind the DE25
+		// MiSTer shell keep cartridge saves per game.
 		profile := status.CorePackage.ProgrammingProfile
 		if media.stream && (profile == "mister-megadrive-v1" || profile == "mister-gameboy-v1" || profile == "mister-snes-v1" || profile == "mister-nes-v1" || profile == "mister-pce-v1" || profile == protocol.MegaCDProfile ||
 			(profile == "mister-gba-v1" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes)) ||
-			protocol.MisterPsxActive(status.CorePackage) || protocol.MisterNeoGeoActive(status.CorePackage)) {
+			protocol.MisterShellActive(status.CorePackage)) {
 			binding.GameID, binding.BaseMediaID = entry.GameID, media.mediaID
+		}
+		if media.stream && protocol.MisterShellActive(status.CorePackage) {
+			binding.Extension = media.extension
 		}
 		mediaCtx := ctx
 		var mediaCancel context.CancelFunc
@@ -464,7 +481,11 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
-	// machine binds an AT or XT launch to its game and media.
+	dreamcast         *catalog.PceCDImage
+	// typedMedia says a streamed file loads only as the type its extension
+	// names, so the kit must read that extension.
+	typedMedia bool
+	// machine binds staged launch media to its library game.
 	// hardDisk uploads that disk when the kit does not hold it yet.
 	machine *protocol.LibraryMachineBinding
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than

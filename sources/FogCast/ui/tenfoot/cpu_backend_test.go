@@ -14,7 +14,7 @@ import (
 )
 
 func cpuSceneApp() *App {
-	app := newTestApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // A command used by the pixel test cannot contact a real host.
 	app.ctx = ctx
@@ -22,7 +22,6 @@ func cpuSceneApp() *App {
 	app.status = "Ready"
 	for i := 0; i < 48; i++ {
 		id := fmt.Sprintf("game-%02d", i)
-		app.games = append(app.games, availableGame(id, "A game with a cover", "sms"))
 		img := image.NewRGBA(image.Rect(0, 0, 160, 224))
 		for p := 0; p < len(img.Pix); p += 4 {
 			img.Pix[p], img.Pix[p+1], img.Pix[p+2], img.Pix[p+3] = uint8(i*5), 80, 120, 255
@@ -30,14 +29,13 @@ func cpuSceneApp() *App {
 		app.covers[id] = &coverSlot{phase: coverReady, image: img}
 		app.details[id] = shared.FocusDetail{Title: "A game with a cover"}
 	}
-	app.grid.SetCount(len(app.games))
 	return app
 }
 
 // Includes model update, Snapshot and the real warmed renderer; no network,
 // decoding or physical presentation. ARM runs show the remaining idle cost.
 func BenchmarkCPUBackend(b *testing.B) {
-	for _, scene := range []string{"Static", "Navigation", "Settings", "SettingsNavigation", "Room", "Attract"} {
+	for _, scene := range []string{"Static", "Settings", "SettingsNavigation", "Room", "Attract"} {
 		for _, cached := range []bool{false, true} {
 			backend := "Immediate"
 			if cached {
@@ -59,9 +57,6 @@ func BenchmarkCPUBackend(b *testing.B) {
 				defer destroyTextures(dev, labels)
 				now := time.Now()
 				frame := func(i int) {
-					if scene == "Navigation" {
-						app.grid.Focus = i % min(12, app.grid.Columns*app.grid.VisibleRows)
-					}
 					if scene == "SettingsNavigation" {
 						app.settingsIndex = i % len(app.settingsRowsLocked())
 					}
@@ -116,8 +111,6 @@ func TestCachedCPURendererTracksVisibleAppChanges(t *testing.T) {
 	}
 	check()
 	check()
-	app.HandleCommand(CmdRight, time.Now())
-	check()
 	app.HandleCommand(CmdSettings, time.Now())
 	check()
 	check()
@@ -139,11 +132,7 @@ func TestCachedCPURendererTracksVisibleAppChanges(t *testing.T) {
 	check()
 	app.status = "Status while settings open"
 	check()
-	app.covers[app.games[0].ID].image = image.NewRGBA(image.Rect(0, 0, 160, 224))
-	check()
-	app.SetLayout(LayoutList)
-	check()
-	app.SetLayout(LayoutShelf)
+	app.covers["game-00"].image = image.NewRGBA(image.Rect(0, 0, 160, 224))
 	check()
 	decorate = func(snap *Snapshot) {
 		snap.Settings.Rows[0].Value = "Changed setting"
@@ -160,13 +149,9 @@ func TestCachedCPURendererTracksVisibleAppChanges(t *testing.T) {
 	app.HandleCommand(CmdBack, time.Now())
 	check()
 	// Same slot receives asynchronously decoded new artwork.
-	app.covers[app.games[0].ID].image = image.NewRGBA(image.Rect(0, 0, 160, 224))
+	app.covers["game-00"].image = image.NewRGBA(image.Rect(0, 0, 160, 224))
 	check()
 	app.status = "New connection status"
-	check()
-	app.SetLayout(LayoutList)
-	check()
-	app.SetLayout(LayoutShelf)
 	check()
 	frameImage := app.covers["game-01"].image
 	frameSeq := 1

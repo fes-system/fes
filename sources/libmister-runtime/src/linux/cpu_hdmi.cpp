@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <iterator>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -71,7 +72,12 @@ constexpr std::size_t kFormatTokenWord = 10;           // TRAILER + 5 lo32
 constexpr std::size_t kFormatMagicWord = 11;           // TRAILER + 5 hi32
 constexpr std::uint32_t kRasterBeaconMagic = 0x52415354u; // RAST
 constexpr std::uint32_t kRasterTotalLines = 750u;
-constexpr std::uint64_t kRasterLineNs = 22222ull;      // 720p60: 16.6667 ms / 750 lines
+// One raster line: 22222 ns at 720p60, 26666 ns at 720p50 (750 lines either way).
+constexpr std::uint64_t RasterLineNs(std::uint32_t refresh_hz)
+{
+	return 1000000000ull / (static_cast<std::uint64_t>(refresh_hz) * kRasterTotalLines);
+}
+static_assert(RasterLineNs(60) == 22222ull && RasterLineNs(50) == 26666ull, "720p raster line time");
 constexpr std::uint64_t kBeamHazardTimeoutNs = 25000000ull;
 
 constexpr std::uint32_t kScanoutSlotCount = 2;
@@ -218,7 +224,8 @@ struct RasterEstimator {
 	std::uint64_t anchor_ns = 0;
 	std::uint32_t last_raw_v = 0;
 
-	std::uint32_t Update(const volatile std::uint32_t* slot0_trailer, std::uint64_t now_ns)
+	std::uint32_t Update(const volatile std::uint32_t* slot0_trailer, std::uint64_t now_ns,
+		std::uint32_t refresh_hz)
 	{
 		std::uint32_t frame = 0;
 		std::uint32_t v = 0;
@@ -232,7 +239,7 @@ struct RasterEstimator {
 			anchor_ns = now_ns;
 		}
 		const std::uint64_t elapsed_ns = (now_ns >= anchor_ns) ? (now_ns - anchor_ns) : 0;
-		const std::uint64_t delta_lines = std::min<std::uint64_t>(20u, elapsed_ns / kRasterLineNs);
+		const std::uint64_t delta_lines = std::min<std::uint64_t>(20u, elapsed_ns / RasterLineNs(refresh_hz));
 		return static_cast<std::uint32_t>((anchor_v + delta_lines) % kRasterTotalLines);
 	}
 };
@@ -376,6 +383,7 @@ class LinuxCpuHdmiBackend final : public CpuHdmiBackend {
 public:
 	explicit LinuxCpuHdmiBackend(Hardware& hardware) : hardware_(hardware) {}
 	~LinuxCpuHdmiBackend() override { Close(); }
+	std::uint32_t RefreshHz() const override { return hardware_.DisplayRefreshHz(); }
 
 	Error Open(CpuHdmiMapping* mapping) override
 	{
@@ -1558,10 +1566,7 @@ Error CpuHdmiWorker::InitOverlayStorageLocked(bool initial_visible)
 	overlay_memfd_ = -1;
 	overlay_map_ = nullptr;
 #endif
-	const std::size_t words =
-		static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight;
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.assign(words, 0u);
 		buf.view = {};
 	}
 	std::lock_guard<std::mutex> lock(overlay_mutex_);
@@ -1591,8 +1596,6 @@ void CpuHdmiWorker::TeardownOverlayStorage()
 	}
 #endif
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.clear();
-		buf.pixels.shrink_to_fit();
 		buf.view = {};
 	}
 	overlay_visible_ = false;
@@ -1656,16 +1659,26 @@ Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info
 			overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
 	}
 
+	static_assert(CpuHdmiScaler::kOverlayWidth == CpuHdmiScaler::kOutWidth &&
+		CpuHdmiScaler::kOverlayHeight == CpuHdmiScaler::kOutHeight,
+		"overlay buffer geometry must match output frame");
 	OverlaySlotBuffer& target = overlay_buffers_[free_idx];
+	constexpr std::size_t kOverlayWords =
+		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * CpuHdmiScaler::kOverlayHeight;
+	if (!target.pixels) {
+		target.pixels.reset(new (std::nothrow) std::uint32_t[kOverlayWords]);
+		if (!target.pixels)
+			return {ErrorCode::io_failed, "failed to allocate CPU HDMI overlay buffer", "menu"};
+	}
 	const std::size_t row_bytes =
 		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * sizeof(std::uint32_t);
 	for (unsigned oy = 0; oy < CpuHdmiScaler::kOverlayHeight; ++oy) {
 		std::memcpy(
-			target.pixels.data() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
+			target.pixels.get() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
 			slot_src + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayStrideWords,
 			row_bytes);
 	}
-	CpuHdmiScaler::AnalyzeOverlay(target.pixels.data(), CpuHdmiScaler::kOverlayWidth, &target.view);
+	CpuHdmiScaler::AnalyzeOverlay(target.pixels.get(), CpuHdmiScaler::kOverlayWidth, &target.view);
 
 	std::uint32_t seq = 0;
 	{
@@ -2299,7 +2312,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			? ChooseNewestFrame(mapping, initial.data(), last_presented, &frame)
 			: ChooseStripeCandidate(mapping, initial.data(), last_presented, &seen_progress, &frame);
 
-		(void)raster.Update(mapping.capture_trailers[0], NowNs());
+		(void)raster.Update(mapping.capture_trailers[0], NowNs(), backend_->RefreshHz());
 		if (!seen_progress) {
 			for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
 				if (ReadCaptureProgress(mapping.capture_trailers[i]).valid) {
@@ -2597,7 +2610,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 
 				const std::uint64_t now_ns = NowNs();
-				const std::uint32_t est_v = raster.Update(mapping.capture_trailers[0], now_ns);
+				const std::uint32_t est_v = raster.Update(mapping.capture_trailers[0], now_ns,
+					backend_->RefreshHz());
 				int chosen_a = -1;
 				int chosen_b = -1;
 				bool any_ready = false;

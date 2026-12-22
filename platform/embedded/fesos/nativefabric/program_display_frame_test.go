@@ -51,6 +51,7 @@ func (b *testCaptureBackend) Close()                                        {}
 func (b *testCaptureBackend) ReadPalette(int, *[256]uint32)                 {}
 func (b *testCaptureBackend) BackSlot() (uint8, error)                      { return b.backSlot, nil }
 func (b *testCaptureBackend) SetScanoutCrop(bool) error                     { return nil }
+func (b *testCaptureBackend) RefreshHz() uint32 { return 60 }
 func (b *testCaptureBackend) SetPresenterSuppressed(bool) error             { return nil }
 func (b *testCaptureBackend) CleanScanoutRange(int, uintptr)                {}
 func (b *testCaptureBackend) WriteFence()                                   {}

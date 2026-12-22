@@ -6,8 +6,9 @@ the existing FogCast public host API over HTTP. It does not own catalog,
 content transfer, or `/dev/MiSTer_cmd`. Tenfoot is the sole interactive UI, and host
 management goes through Tenfoot or the HTTP host API (`/` serves only a
 minimal read-only status page). Fullscreen living-room use applies a local TV overscan inset and idle
-stills-or-video attract from the host playlist. Browse layouts are cover grid
-(default), shelf/carousel, and list. Proposed composition readiness (a core
+stills-or-video attract from the host playlist. Every screen is a room
+([Rooms](#rooms)): Home is the GAMES / SYSTEMS room `example.home`, and there
+is no Library grid. Proposed composition readiness (a core
 package is not by itself Ready) is in
 [`launch-composition.md`](../launch-composition.md).
 
@@ -41,7 +42,7 @@ Linux sysroot). Native-on-Linux is the supported path.
 
 ## 2D graphics device
 
-Cover grid, labels, attract, now-playing, and session preview draw through
+Rooms, labels, attract, now-playing, and session preview draw through
 `ui/gfx.Device`, a small 2D bitmap API:
 
 - frame lifecycle: `BeginFrame` / `Clear` / `Present`
@@ -127,8 +128,6 @@ bin/fogcast-tenfoot -height 480
 bin/fogcast-tenfoot -api http://127.0.0.1:8787
 bin/fogcast-tenfoot -safe-area 0.05
 bin/fogcast-tenfoot -safe-area 0
-bin/fogcast-tenfoot -layout shelf
-bin/fogcast-tenfoot -layout list
 bin/fogcast-tenfoot -no-attract
 bin/fogcast-tenfoot -smoke -api http://host.docker.internal:8787
 FOGCAST_API=http://127.0.0.1:8787 bin/fogcast-tenfoot
@@ -170,19 +169,10 @@ can pass `-safe-area 0`. `-` / `=` nudge the inset by 0.5 percentage points
 `/media/fat/fogcast/state/FogCast/`. Inner cover
 padding is unchanged and sits inside that gutter.
 
-Sofa layout defaults to **grid**. `-layout shelf` or `-layout list` override
-the saved pref for that run; gamepad **Select/View** (SDL Back) and
-keyboard `l` cycle grid → shelf → list → grid. The choice is stored
-in the same `tenfoot.json` as `layout`. Shelf is one row of larger covers:
-Left/Right move one title, Up/Down jump by a visible page of covers. List is
-vertical rows with a thumb, title, and system: Up/Down move one row, Left/Right
-jump by a visible page of rows. Launch, stop, browse, favorites, search, views,
-sort, platform, detail pane, GPU park, attract, and safe-area keep working in
-every layout.
-
 Attract mode starts after the host `idle_seconds` from
-`GET /api/v1/library/attract` (default 60s) with no input, no modal search/view
-picker, filter overlay, or settings overlay, and no active host session. The client hydrates that
+`GET /api/v1/library/attract` (default 60s) with no input, no on-screen
+keyboard or settings overlay, Home at the root of the room stack, and no
+active host session. The client hydrates that
 idle threshold before arming the timer. A sofa settings PATCH of
 `attract_idle_seconds` updates the same idle timer. Playlist rows with a `video` handle play first (Darwin
 AVFoundation, including the track `preferredTransform`; Linux optional ffmpeg
@@ -199,100 +189,56 @@ attract does not launch the attract title on release. `-smoke` implies
 `-no-attract`. Linux without `ffmpeg` skips the video download and keeps the
 stills fallback. GUI video smoke on a Linux display is NEED.
 
-USB keyboard is first-class browse/nav on the SDL path (no gamepad required):
-arrows move focus, Enter launches or confirms, Esc backs out, Tab opens search
-(or confirms an open search; Shift+Tab opens filters, or pages an OSK). In the
-detail pane Tab cycles screenshots when more than one is present, otherwise it
-launches; Shift+Tab steps back. USB mouse/pointer is first-class on the same
-path: hover moves focus, and primary click activates (launch on the shelf or
-detail pane, type/confirm on the search OSK). Clicking empty space does not
-launch the previously focused title. Keyboard and mouse coexist; a gamepad is
-not required. Letter shortcuts already patterned stay. On-screen hints and
-focus ownership follow the last-used keyboard, mouse, or gamepad. Plugging a
-keyboard, mouse, or gamepad claims affinity without restarting tenfoot; unplug
-returns hints to a remaining device. While
-an attached play session is live, sofa keys forward to
-`POST /api/v1/session/input/event` instead of the focus graph (ZX81 still uses
-the matrix), pointer browse does not steal that session, and a foreign kit
-lease fails closed.
+USB keyboard is first-class on the SDL path (no gamepad required): arrows
+(or WASD; S is Stop, not down) move focus, Enter or Space confirms, Esc or
+Backspace backs out, Tab / Shift+Tab are the room's next and previous tab,
+`[` / `]` its previous and next filter, `x` its sort, `/` or `f` search, `i`
+details, `h` Home, `o` settings, `-` / `=` nudge the overscan inset and `q`
+quits. Other letter shortcuts reach the open room as its own inputs. USB
+mouse/pointer is first-class on the same path: hover moves focus and primary
+click is Confirm. Clicking empty space does not launch the previously
+focused title. Keyboard and mouse coexist. On-screen hints and focus
+ownership follow the last-used keyboard, mouse, or gamepad. Plugging a
+keyboard, mouse, or gamepad claims affinity without restarting tenfoot;
+unplug returns hints to a remaining device. While an attached play session is
+live, keys forward to `POST /api/v1/session/input/event` instead of the room
+(ZX81 still uses the matrix); in play Escape stays in the game, Backspace
+stops legacy input sessions, and `s` stays a core key while play HID is
+attached. Pointer input does not steal that session, and a foreign kit lease
+fails closed.
 
-Gamepad remains a supported control path (d-pad / left stick to move, South/A to
-launch, East/B to back, Start to quit, Select/View to cycle layout, Guide to
-open the sofa settings overlay). Sofa opens every SDL gamepad and reads the
-positions SDL's mapping gives it; to remap a pad here, give SDL a mapping in
-`SDL_GAMECONTROLLERCONFIG`. Down from the last row (or last shelf/list
-page) opens the focused title's detail pane; Up or East/B returns to browse.
-Left/Right in the pane cycle screenshots. South/A still launches, East/B still
-stops a live session, Start still quits, Guide still opens settings, North/Y
-still opens search, and Select/View still cycles layout.
-Shoulders cycle the platform filter
-(All, then each host platform). West/X tap cycles sort (title, recently added,
-system) while browsing. Hold West/X opens the sofa filter overlay (genre,
-year, region, hide prerelease, hide hacks). Keyboard `g` (or Shift+Tab)
-toggles the same overlay. D-pad moves rows, South/A confirms, East/B backs out of a list
-or closes. Genre and year options come from `GET /api/v1/library/facets`;
-region uses the web dump-region tokens (USA, Japan, Europe, …, Other). Empty
-facet lists still offer Any plus an honest empty hint. Changing a facet
-reloads the catalog; Clear restores unfiltered browse and keeps platform,
-collection, sort, and search. Hide toggles are session-local (not stored in
-`tenfoot.json`) and default off. Shoulders stay platforms; they are not
-rebound to filters. Select/View still cycles layout, Guide still opens
-settings, North/Y still opens search, and hold North still favorites.
-While an FPGA-native session is now-playing, West/X
-attaches or detaches remote input; East/B remains Stop, Start remains Quit,
-and Guide remains settings. Hold West does not open filters while now-playing. On Recent, West/X cycles last played, title, and
-system; on Recently
-added it cycles recently added and system, matching the host. North/Y opens
-search with a gamepad on-screen keyboard (letters/digits, space, backspace,
-clear, done). D-pad moves keys, South/A types the focused key, shoulders
-switch letters/symbols, East/B clears a non-empty query or closes, Done or
-physical Enter applies the pending query. A physical keyboard still types in
-parallel. Select/View layout cycle and overscan nudge are ignored while the
-OSK is open; Guide dismisses it and opens settings. Hold South/A (≥450ms) to
-open the library view list (All, Continue, Favorites, Recent, Unplayed,
-Recently added, then custom
-shelves, then **New collection...**); d-pad moves, South/A opens the
-highlighted view or starts a collection name OSK on New collection, East
-cancels. On a **custom** shelf, West/X adds or removes the focused title
-(optimistic; a failed host call reverts and shows a short status line).
-North/Y opens manage (Rename / Delete). Rename uses the same gamepad OSK,
-prefilled. Delete asks for South confirm / East cancel. Favorites and other
-smart rails are not renamed or deleted. After deleting the active custom
-shelf, the sofa returns to All. Attract does not arm while the view picker,
-manage/confirm, name OSK, search OSK, filter overlay, settings overlay, or an in-flight
-remote-input attach/detach is open. Hold
-North/Y on the grid to favorite or unfavorite the focused title. While a host session is active,
-East/B stops it (`POST /api/v1/session/stop` with `retain_lease: true`) and keeps the kit lease while the shell stays up. Guide settings **Release kit** posts the idle release (an empty-body Stop when the service is idle, or `release_idle` when a play still survives) and leaves the menu open. The menu does not start a game until that post finishes, including after settings closes. A running game keeps settings closed. Start, Q, or closing the window quits the app. That exit waits for an in-flight Soft-stop, then releases the idle grant the same way. A failed release is retried before the process exits.
-West/X attaches or detaches remote input when the session is `active` with
-`execution=fpga_native` and input is not `starting` or `reconnecting`. Browse
-header and now-playing chrome prefix `host unreachable`, `kit unreachable`, or
-`kit not ready` from `GET /api/v1/health` (and `GET /api/v1/status` 503
-`TARGET_UNAVAILABLE`) so a down kit is obvious inside the TV safe-area.
-USB keyboard browse/nav: arrows/WASD (S is stop, not down),
-Enter to launch (or confirm search), Esc/Backspace to back. In active play Escape stays in the game, and Backspace stops legacy input sessions; both go to HID-keyboard cores. Letter `s` stays a ZX81/core key while play HID is attached.
-Tab to open search (Shift+Tab opens filters; Tab confirms an open search),
-Q to quit, `[` / `]` for platform, `x` for sort (or add/remove on a custom
-shelf while the view picker is open; attach/detach while now-playing), `/` or `f` for search (or manage a
-custom shelf while the picker is open), `c` / Shift+`c` to cycle views,
-`v` to favorite, `l` to cycle layout,
-`o` to open settings, `g` to open the filter overlay, `-` / `=` to nudge the overscan inset. Down arrow still
-moves focus when idle, and opens the detail pane from the last row. USB mouse
-browse/nav: move the pointer over a cover, list row, overlay row, or OSK key to
-focus it; primary click launches or confirms. Mac tenfoot
-is bring-up; the target product path is Pi kit tenfoot with a real USB keyboard
-and mouse.
+Gamepad remains a supported control path: d-pad / left stick move, South/A
+confirms, East/B backs out, LB/RB switch the room's tabs, West/X is the
+room's sort, North/Y opens details, Start quits and Guide opens settings.
+Sofa opens every SDL gamepad and reads the positions SDL's mapping gives it;
+to remap a pad here, give SDL a mapping in `SDL_GAMECONTROLLERCONFIG`. Text
+fields use a gamepad on-screen keyboard (letters/digits, space, backspace,
+clear, done); a physical keyboard still types in parallel. While a host
+session is active, East/B stops it (`POST /api/v1/session/stop` with
+`retain_lease: true`) and keeps the kit lease while the shell stays up. Guide
+settings **Release kit** posts the idle release (an empty-body Stop when the
+service is idle, or `release_idle` when a play still survives) and leaves the
+menu open. The menu does not start a game until that post finishes,
+including after settings closes. A running game keeps settings closed.
+Start, Q, or closing the window quits the app. That exit waits for an
+in-flight Soft-stop, then releases the idle grant the same way. A failed
+release is retried before the process exits. West/X attaches or detaches
+remote input when the session is `active` with `execution=fpga_native` and
+input is not `starting` or `reconnecting`. Room and now-playing chrome prefix
+`host unreachable`, `kit unreachable`, or `kit not ready` from
+`GET /api/v1/health` (and `GET /api/v1/status` 503 `TARGET_UNAVAILABLE`) so a
+down kit is obvious inside the TV safe-area. Mac tenfoot is bring-up; the
+target product path is Pi kit tenfoot with a real USB keyboard and mouse.
 
 ## Sofa settings
 
 Guide (keyboard `o`) opens a gamepad-first overlay inside the TV
 safe-area. Up/Down move rows, Left/Right change the focused row, South/A
 confirms, East/B closes. Attract does not arm while the overlay is open.
-Select/View still cycles layout and `-` / `=` still nudge overscan, including
-while the overlay is closed.
+`-` / `=` still nudge overscan, including while the overlay is closed.
 
 Local prefs write immediately to `tenfoot.json`:
 
-- Layout (`grid` / `shelf` / `list`)
 - Safe-area inset
 - Attract on/off (local gate only). `-no-attract` and
   `FOGCAST_TENFOOT_NO_ATTRACT` still force attract off for debug and smoke.
@@ -330,8 +276,8 @@ active.
 
 On Mac, run from a GUI terminal for the Cocoa window. On Linux, use a session
 with X11 or Wayland for windowed/fullscreen. Headless agent sessions fall
-back to SDL's dummy video driver; the cover grid, gamepad path, and host
-launch still run.
+back to SDL's dummy video driver; Home, the gamepad path, and host launch
+still run.
 
 Automated proof against a live host (Mac mini; same flags on Linux):
 
@@ -341,40 +287,15 @@ make tenfoot-smoke
 
 ## Host API used
 
-- `GET /api/v1/platforms`, retried with backoff if the first fetch fails.
-  The chrome status reports `platform list failed` until a list arrives;
-  shoulders retry immediately while that error is set.
-- `GET /api/v1/library/collections` for custom shelves. Smart rails are
-  `continue`, `favorites`, `recents`, `unplayed`, and `recently_added`.
-- `PUT` / `DELETE /api/v1/library/collections/{id}/{gameId}` with an empty
-  body adds or removes the focused title on a custom shelf. Unmembership
-  while that shelf is the active view reloads the catalog, matching
-  Favorites after a successful add or remove.
-- `PUT /api/v1/library/collections/{id}?name=...` with an empty body creates
-  or renames a custom shelf. The sofa derives a lowercase ASCII slug from
-  the OSK name (web `uniqueCollectionID`) and does not send reserved ids
-  (`all`, `favorites`, `recents`, `continue`, `unplayed`, `recently_added`,
-  `recently-added`).
-- `DELETE /api/v1/library/collections/{id}` removes a custom shelf.
-- `GET /api/v1/library/facets` for genre and year lists (`{genres, years}`).
-  Empty or missing arrays are treated as empty. The endpoint does not return
-  regions; tenfoot uses the same dump-region tokens as the browser shell
-  (`usa`, `japan`, `europe`, `world`, `brazil`, `korea`, `asia`,
-  `australia`, `france`, `germany`, `spain`, `italy`, `canada`, `other`).
-- `GET /api/v1/games?grouped=1&availability=ready` with optional `collection`,
-  `platform`, `sort` (`title`, `recently_added`, `platform`), `q`, `genre`,
-  `year`, `region`, `hide_prerelease=1`, and `hide_hacks=1`. Tenfoot
-  keeps `availability=ready` even when the web home rails omit it, so an empty
-  sofa collection can still list titles in the browser. Recent (`collection=recents`)
-  omits `sort` for last-played order; Title and System send `sort=title` /
-  `sort=platform`. Recently added defaults to `sort=recently_added` (the host
-  rewrites empty/title to that order) and still accepts System. Catalog `cover`
-  handles load artwork directly; prefetched titles do not wait on presentation
-  metadata. A later view, platform, sort, search, or filter reload cancels the in-flight
-  games request and cover artwork/presentation work for the superseded
-  generation. Each game may include `favorite` and `collections`.
-- `PUT` / `DELETE /api/v1/library/favorites/{id}` toggles the focused title.
-  Unfavoriting while the Favorites view is active reloads that collection.
+- Rooms read the library through their `library` API
+  ([rooms](../rooms.md#library-asynchronous-callbacks-run-on-a-later-tick)):
+  `GET /api/v1/games/window` for Home's shelves and the system view,
+  `GET /api/v1/library/releases?game_key=` for a game's Play-on list,
+  `GET /api/v1/games/{id}`, `GET /api/v1/platforms` and
+  `GET /api/v1/library/collections`. Catalog `cover` handles load artwork
+  directly.
+- `PUT` / `DELETE /api/v1/library/favorites/{id}` toggles a title's favourite
+  from Game info.
 - `GET /api/v1/library/edition-preferences` hydrates household room edition
   choices (`{preferences:[{query,platform,game_id,chosen_at},…]}`) from
   `libraryuser`. `PUT /api/v1/library/edition-preferences` with
@@ -383,7 +304,6 @@ make tenfoot-smoke
 - `GET /api/v1/presentation/games/{id}` for the focused title's detail pane
   (title, platform, year, genre, studio, players, summary, screenshot handles,
   and provider attribution). Empty studio, players, and summary are omitted.
-  Catalog `region` from `GET /api/v1/games` joins the meta line when present.
   Optional `marquee_id`, `series`, `related` / `related_ids`, and `collection`
   decode when present. A ready `marquee_id` paints under the header; the kit
   filters the loaded catalog for siblings and hides the Series row at the
@@ -522,9 +442,8 @@ or `o` opens Settings).
 `FOGCAST_HOME_ROOM`) opens that room as the root at start and for Home.
 There is no Settings row for the id. Back at that root room keeps it
 open. A missing or invalid id falls back to the built-in GAMES / SYSTEMS
-Home without putting the id on screen. `-home library` keeps the bare
-library grid for diagnostic harnesses that still drive it; nothing in the
-product opens it.
+Home without putting the id on screen. Nothing in the product opens the
+old Library grid; `-home` accepts only `rooms`.
 When several editions match, Confirm and Details force a choice unless a
 household preference is already saved (`libraryuser` via the edition-preferences
 host API). A title with a missing required BIOS is **Unavailable**; Confirm
@@ -540,15 +459,6 @@ available offline. Scripts are sandboxed Lua that record a display list
 replayed through `gfx.Device`, so rooms work on every backend. See
 [rooms](../rooms.md) for the pack format, Lua API, stdlib widgets and
 budgets.
-
-## Library views
-
-Library views cycle All and the web smart rails (Continue, Favorites, Recent,
-Unplayed, Recently added), then any custom collections from the host. Hold A
-opens that list plus **New collection...**. Custom shelves can be created,
-renamed, and deleted from the sofa with the gamepad OSK; Favorites and other
-reserved smart ids stay non-renamable and non-deletable. The active layout
-only changes how that list is drawn and moved, not which titles load.
 
 ## GPU park
 
@@ -568,8 +478,7 @@ leak GPU after teardown. Stop
 and Quit still work while parked. Retry-Stop lockout after `save_failed` or a
 failed Stop keeps the GPU parked and launch locked until Stop succeeds. On
 idle (stop success, poll, or media exit observed through the status poll) the
-current layout resumes and textures are uploaded again for the visible/prefetch
-window. Attract does not run while parked; after idle it may start again.
+open room resumes and its textures are uploaded again. Attract does not run while parked; after idle it may start again.
 Preview stops on unpark, session Stop, app close, attract entry, and any
 overlay that needs GPU.
 

@@ -307,6 +307,27 @@ static void spectrum_cases(void)
     uint64_t std_reply[4];
     fes_nano_configuration_prepare(&f.configuration,17,1,0,std_reply);
     assert(std_reply[0] && f.configuration.failed && !f.program.bound && !f.completions);
+    for(unsigned mode=0;mode<5;mode++) {
+        role_init(&f);
+        if(mode!=1)assert(!fes_nano_program_enable_shared_core_shell(&f.program));
+        role_request(&f,FES_NANO_PROGRAM_ROLE_STANDARD,128,0,9);
+        put32(f.wire+FES_NANO_PROGRAM_ROLE_OFFSET,mode==4 ? 7U : 6U);
+        if(mode==2)put32(f.wire+FES_NANO_PROGRAM_ROLE_OFFSET+4,FES_NANO_PROGRAM_PR_SHELL_ABI);
+        if(mode==3)f.rom_wire[0]=1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        if(!mode) {
+            transfer(&f,0);
+            assert(f.program.dreamcast && f.program.role==FES_NANO_PROGRAM_ROLE_STANDARD &&
+                   fes_nano_program_has_spectrum48_resources(&f.program));
+            role_request(&f,FES_NANO_PROGRAM_ROLE_STANDARD,128,0,11);
+            transfer(&f,1);
+            assert(!f.program.dreamcast);
+            continue;
+        }
+#endif
+        fes_nano_configuration_prepare(&f.configuration,17,1,0,std_reply);
+        assert(std_reply[0] && f.configuration.failed && !f.program.bound && !f.completions);
+    }
     puts("PASS 4 menu/Spectrum configuration cycles and 11 fail-closed Spectrum role cases");
 }
 

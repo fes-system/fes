@@ -246,7 +246,16 @@ func (v *HPSContextVerifier) prepareProgramConfiguration(control, configuration 
 		return HPSBootObservation{}, err
 	}
 	if program != nil && program.role != 0 {
-		header, _, err = encodeRoleProgramBinding(source, m, program.role, program.rom)
+		// The standard lifecycle is shared, but EL3 must know which live
+		// mailbox to verify before opening and closing the data bridge.
+		role := program.role
+		if program.dreamcast {
+			if role != programRoleStandard {
+				return HPSBootObservation{}, errors.New("native fabric: invalid Dreamcast shell")
+			}
+			role = programRoleDreamcast
+		}
+		header, _, err = encodeRoleProgramBinding(source, m, role, program.rom)
 		if err != nil {
 			return HPSBootObservation{}, err
 		}

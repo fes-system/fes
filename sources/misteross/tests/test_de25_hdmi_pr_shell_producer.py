@@ -3970,6 +3970,31 @@ int main(int argc, char** argv) {
                 ctext = (repo_root / rel).read_text(encoding='utf-8')
                 self.assertIn(expected_iface, ctext, msg=f'{rel} interface_sha256 pin drifted from {expected_iface}')
 
+    def test_static_fit_only_hold_guardband_leaves_signoff_unchanged(self):
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        sdc = (shell_dir / 'clocks_b2_static.sdc').read_text(encoding='utf-8')
+        guard = 'if {$::quartus(nameofexecutable) eq "quartus_fit"} {'
+        self.assertEqual(sdc.count(guard), 1)
+        block = sdc.split(guard, 1)[1].split('}', 1)[0]
+        for pair in (
+            '-from $static_video_clock -to $static_sys_clock 0.040',
+            '-from $static_sys_clock -to $static_audio_clock 0.040',
+            '-from $static_i2s_word_clock -to $static_audio_clock 0.040',
+        ):
+            self.assertIn(
+                f'set_clock_uncertainty -hold -add -enable_same_physical_edge {pair}',
+                block,
+            )
+        self.assertNotIn('fault_v_pix', sdc)
+        self.assertNotIn('fault_h_pix', sdc)
+        self.assertNotIn('fault_lane_pix', sdc)
+        self.assertNotIn('fault_', sdc.split(guard, 1)[1])
+        self.assertNotIn('set_min_delay', sdc.split(guard, 1)[1])
+        self.assertNotIn('set_false_path', sdc.split(guard, 1)[1])
+        # Verify clocks_min.sdc still enforces set_min_delay 0.000 on frame_end_meta untouched.
+        clocks_min = (MISTEROSS / 'boards/de25nano/scanout/clocks_min.sdc').read_text(encoding='utf-8')
+        self.assertIn('set_min_delay 0.000 -from $launches -to $captures', clocks_min)
+
 
 if __name__ == '__main__':
     unittest.main()

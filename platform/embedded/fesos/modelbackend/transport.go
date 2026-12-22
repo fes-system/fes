@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -61,11 +62,23 @@ func (b *Backend) RoundTrip(request *http.Request) (*http.Response, error) {
 		}
 		return response(request, r.status, r.body), nil
 	case request.Method == "GET" && path == "/api/v1/games":
-		games := []hostclient.Game{}
-		for _, entry := range b.entries {
-			games = append(games, hostclient.Game{ID: entry.ID, Title: entry.Title, System: "model", Execution: "fpga_model", State: "available", RootOnline: true, Launchable: true})
+		wire = map[string]any{"games": b.games("")}
+	case request.Method == "GET" && path == "/api/v1/games/window":
+		// Home's shelf. Every model title is one game, in configuration
+		// order (sort and filters are ignored), so the Play diagnostic can
+		// find a title's place on the shelf.
+		games := b.games("")
+		total := len(games)
+		offset, _ := strconv.Atoi(request.URL.Query().Get("offset"))
+		offset = min(max(offset, 0), total)
+		end := total
+		if limit, err := strconv.Atoi(request.URL.Query().Get("limit")); err == nil && limit > 0 {
+			end = min(offset+limit, total)
 		}
-		wire = map[string]any{"games": games}
+		wire = hostclient.GameWindowPage{Games: games[offset:end], Total: total, Offset: offset, LetterOffsets: map[string]int{}}
+	case request.Method == "GET" && path == "/api/v1/library/releases":
+		key := request.URL.Query().Get("game_key")
+		wire = map[string]any{"game_key": key, "releases": b.games(key)}
 	case path == "/api/v1/platforms":
 		wire = map[string]any{"platforms": []any{}}
 	case path == "/api/v1/library/collections":
@@ -85,4 +98,17 @@ func (b *Backend) RoundTrip(request *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return response(request, status, body), nil
+}
+
+// games lists the model titles as host games, or only the one whose game
+// key is key. Each title is its own game and release, ready to play.
+func (b *Backend) games(key string) []hostclient.Game {
+	games := []hostclient.Game{}
+	for _, entry := range b.entries {
+		if key != "" && entry.ID != key {
+			continue
+		}
+		games = append(games, hostclient.Game{ID: entry.ID, GameKey: entry.ID, Title: entry.Title, System: "model", Execution: "fpga_model", State: "available", RootOnline: true, Launchable: true})
+	}
+	return games
 }

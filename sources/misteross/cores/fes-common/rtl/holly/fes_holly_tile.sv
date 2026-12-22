@@ -50,6 +50,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     wire [9:0] command_address = {cmd_y, cmd_x};
 
     logic [31:0] base_depth;
+    // Each clear initializes an aligned group, including owner and modifier state.
+    localparam bit QUAD = BLENDING && VIS_PAIR && TAG_LANES == 4;
+    localparam int LG = QUAD ? 2 : 1;
     logic depth_equal, keep_depth;
     logic signed [31:0] dx, dy;
     (* multstyle = "dsp" *) logic signed [37:0] x_offset, y_offset;
@@ -175,19 +178,19 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                         pixels[color_address] <= color_data;
                 end
             end else begin : paired
-                logic parity_q;
-                logic [1:0][31:0] color_q;
+                logic [LG-1:0] parity_q;
+                logic [(1<<LG)-1:0][31:0] color_q;
                 always_ff @(posedge clk)
-                    if (render_read || output_read) parity_q <= color_read_address[0];
+                    if (render_read || output_read) parity_q <= color_read_address[LG-1:0];
                 assign read_color[bank] = color_q[parity_q];
-                for (genvar parity = 0; parity < 2; ++parity) begin : lane
-                    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [512];
-                    wire scalar_bank_write = color_write && draw_bank == 1'(bank) && color_address[0] == 1'(parity);
-                    wire pair_bank_write = parity == 1 && pair_write && draw_bank == 1'(bank);
-                    wire [8:0] bank_write_address = pair_bank_write ? address[9:1] : color_address[9:1];
+                for (genvar parity = 0; parity < (1<<LG); ++parity) begin : lane
+                    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024>>LG];
+                    wire scalar_bank_write = color_write && draw_bank == 1'(bank) && ((QUAD && state == CLEAR) || color_address[LG-1:0] == LG'(parity));
+                    wire pair_bank_write = (parity % 2) != 0 && (address[LG-1:0] | LG'(1)) == LG'(parity) && pair_write && draw_bank == 1'(bank);
+                    wire [9-LG:0] bank_write_address = pair_bank_write ? address[9:LG] : color_address[9:LG];
                     always_ff @(posedge clk) begin
-                        if ((render_read || output_read) && color_read_address[0] == 1'(parity))
-                            color_q[parity] <= pixels[color_read_address[9:1]];
+                        if ((render_read || output_read) && color_read_address[LG-1:0] == LG'(parity))
+                            color_q[parity] <= pixels[color_read_address[9:LG]];
                         if (scalar_bank_write || pair_bank_write)
                             pixels[bank_write_address] <= color_data;
                     end
@@ -268,7 +271,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                     bits_hit=receiver_value;
                 end
             end
-            fes_holly_shadow_bits bits (
+            fes_holly_shadow_bits #(.QUAD_CLEAR(QUAD)) bits (
                 .clk,.reset,.in_valid(bits_in),.in_ready(bits_ready),.in_op(bits_op),
                 .in_address(bits_in_address),.in_hit(bits_hit),.out_valid(bits_valid),
                 .out_ready(consume_mask),.out_address(bits_address),.out_shade(bits_shade)
@@ -336,21 +339,21 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 if (!reset && depth_write) depths[address] <= write_depth;
             end
         end else begin : paired_depth
-            logic parity_q;
-            logic [1:0][31:0] depth_q;
+            logic [LG-1:0] parity_q;
+            logic [(1<<LG)-1:0][31:0] depth_q;
             always_ff @(posedge clk)
-                if (depth_read_enable) parity_q <= depth_read_address[0];
+                if (depth_read_enable) parity_q <= depth_read_address[LG-1:0];
             assign pixel_depth = depth_q[parity_q];
-            assign pair_old_depth = depth_q[1];
-            for (genvar parity = 0; parity < 2; ++parity) begin : lane
-                (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [512];
-                wire scalar_bank_write = !reset && depth_write && address[0] == 1'(parity);
-                wire pair_bank_write = parity == 1 && pair_write;
+            assign pair_old_depth = depth_q[parity_q | LG'(1)];
+            for (genvar parity = 0; parity < (1<<LG); ++parity) begin : lane
+                (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024>>LG];
+                wire scalar_bank_write = !reset && depth_write && ((QUAD && state == CLEAR) || address[LG-1:0] == LG'(parity));
+                wire pair_bank_write = (parity % 2) != 0 && (address[LG-1:0] | LG'(1)) == LG'(parity) && pair_write;
                 always_ff @(posedge clk) begin
-                    if (depth_read_enable && (depth_read_address[0] == 1'(parity) || (parity == 1 && pair_accepted)))
-                        depth_q[parity] <= depths[depth_read_address[9:1]];
+                    if (depth_read_enable && (depth_read_address[LG-1:0] == LG'(parity) || ((depth_read_address[LG-1:0] | LG'(1)) == LG'(parity) && pair_accepted)))
+                        depth_q[parity] <= depths[depth_read_address[9:LG]];
                     if (scalar_bank_write || pair_bank_write)
-                        depths[address[9:1]] <= pair_bank_write ? pair_depth : write_depth;
+                        depths[address[9:LG]] <= pair_bank_write ? pair_depth : write_depth;
                 end
             end
         end
@@ -391,7 +394,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         end else begin : banked_owner
             for (genvar n = 0; n < 4; n++) begin : bank
                 (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [256];
-                wire scalar_bank_write = !reset && depth_write && address[1:0] == 2'(n);
+                wire scalar_bank_write = !reset && depth_write && ((QUAD && state == CLEAR) || address[1:0] == 2'(n));
                 wire pair_bank_write = (n % 2) != 0 && pair_write && address[1] == (n >= 2);
                 always_ff @(posedge clk) begin
                     if (tag_read) tag_data[n] <= owners[tag_address[9:2]];
@@ -520,8 +523,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                     endcase
                 end
                 CLEAR: begin
-                    address <= address + 10'd1;
-                    if (&address)
+                    address <= address + (QUAD ? 10'd4 : 10'd1);
+                    if (QUAD ? &address[9:2] : &address)
                         state <= IDLE;
                 end
                 MULTIPLY: state <= INTERPOLATE;

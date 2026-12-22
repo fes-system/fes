@@ -37,12 +37,9 @@ type Options struct {
 	Fullscreen       bool
 	Hidden           bool
 	Smoke            bool
-	MaxGames         int
 	SmokeTimeout     time.Duration
 	SafeAreaPct      float64
 	SafeAreaSet      bool
-	Layout           string
-	LayoutSet        bool
 	NoAttract        bool
 	NoAttractSet     bool
 	PrefsPath        string
@@ -76,10 +73,6 @@ type Options struct {
 	// Empty falls back to tenfoot.json rooms_dir, FOGCAST_ROOMS, then
 	// <config>/FogCast/rooms.
 	RoomsDir string
-	// Home is "rooms", the default, or "library" with HomeSet for
-	// diagnostic harnesses that drive the bare library grid.
-	Home    string
-	HomeSet bool
 	// HomeRoom is a room id opened as the root room at start and for Home.
 	// Empty falls back to tenfoot.json home_room, then FOGCAST_HOME_ROOM. An
 	// empty, missing or invalid id uses the built-in GAMES / SYSTEMS Home.
@@ -98,13 +91,12 @@ type Options struct {
 	Surround            bool
 	PcMidiSynth         bool
 	PcMidiSynthExplicit bool
-	DisplayModes      bool
-	DisplayResolution string
-	DisplayRefresh    string
-	CpuHdmiMode       string
-	CpuHdmiCRT        string
-	CpuHdmiScale      string
-	Overrides         SettingsOverrides
+	DisplayModes        bool
+	DisplayRefresh      string
+	CpuHdmiMode         string
+	CpuHdmiCRT          string
+	CpuHdmiScale        string
+	Overrides           SettingsOverrides
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
@@ -150,9 +142,6 @@ func (o Options) normalized() Options {
 	if o.Height <= 0 {
 		o.Height = 720
 	}
-	if o.MaxGames <= 0 {
-		o.MaxGames = defaultMaxGames
-	}
 	if o.Smoke && o.SmokeTimeout <= 0 {
 		o.SmokeTimeout = 45 * time.Second
 	}
@@ -160,9 +149,6 @@ func (o Options) normalized() Options {
 		o.Hidden = true
 		o.NoAttract = true
 		o.NoAttractSet = true
-		if o.MaxGames > 400 {
-			o.MaxGames = 400
-		}
 		o.APIHost = smokeAPIHost(o.APIBase, o.APIHost)
 	} else {
 		o.APIHost = strings.TrimSpace(o.APIHost)
@@ -182,10 +168,6 @@ func (o Options) normalized() Options {
 		o.SafeAreaPct = DefaultSafeAreaPct
 	}
 	o.SafeAreaPct = clampSafeAreaPct(o.SafeAreaPct)
-	if !o.LayoutSet && prefsErr == nil {
-		o.Layout = prefs.Layout
-	}
-	o.Layout = parseLayout(o.Layout).String()
 	if envTruthy(os.Getenv("FOGCAST_TENFOOT_NO_ATTRACT")) {
 		o.NoAttract = true
 		o.NoAttractSet = true
@@ -239,13 +221,6 @@ func (o Options) normalized() Options {
 		o.UpdateChannel = strings.TrimSpace(prefs.UpdateChannel)
 	}
 	o.UpdateChannel = normalizeUpdateChannel(o.UpdateChannel)
-	// Only an explicit -home library (diagnostic harnesses) keeps the bare
-	// library; tenfoot.json's old home choice is no longer read.
-	if rooms, ok := parseHomePref(o.Home); ok && o.HomeSet {
-		o.Home = homePrefValue(rooms)
-	} else {
-		o.Home = homePrefValue(true)
-	}
 	o.HomeRoom = strings.TrimSpace(o.HomeRoom)
 	if o.HomeRoom == "" && prefsErr == nil {
 		o.HomeRoom = strings.TrimSpace(prefs.HomeRoom)
@@ -268,15 +243,13 @@ func (o Options) normalized() Options {
 	o.PcMidiSynth = prefsErr != nil || prefs.PcMidiSynth == nil || *prefs.PcMidiSynth
 	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
-		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
 		o.DisplayRefresh = normalizeDisplayRefresh(prefs.DisplayRefresh)
 		o.CpuHdmiMode = normalizeCpuHdmiMode(prefs.CpuHdmiMode)
 		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
 		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
 		o.Overrides = prefs.Overrides.Clone()
 	} else {
-		o.DisplayResolution = "auto"
-		o.DisplayRefresh = "auto"
+		o.DisplayRefresh = displayRefresh60
 		o.CpuHdmiMode = "beam"
 		o.CpuHdmiCRT = "none"
 		o.CpuHdmiScale = "bilinear"
@@ -375,7 +348,7 @@ func configuredApp(opts Options) (*App, error) {
 	if !opts.KitHost {
 		auth = launcherHTTPClient(opts.APIToken, opts.TargetID)
 	}
-	app := NewApp(NewClient(opts.APIBase, auth).withAPIHost(opts.APIHost), opts.Width, opts.Height, opts.MaxGames)
+	app := NewApp(NewClient(opts.APIBase, auth).withAPIHost(opts.APIHost), opts.Width, opts.Height)
 	app.kitHost = opts.KitHost
 	app.managedKitSoftware = opts.KitHost && os.Getenv("FES_SOFTWARE_MANAGED") == "1"
 	app.kitV2InputDisabled = opts.KitHost && opts.NativeKeyboardV2 && !nativeKeyboardInputEnabled(opts)
@@ -410,12 +383,9 @@ func configuredApp(opts Options) (*App, error) {
 		fmt.Fprintf(os.Stderr, "tenfoot: %v\n", roomErr)
 	}
 	app.SetRooms(roomIndex, opts.RoomsDir)
-	homeRooms, _ := parseHomePref(opts.Home)
-	app.SetHomeRooms(homeRooms)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.SetDebugHUD(opts.DebugHUD)
 	app.SetPrefsPath(opts.prefsPath())
-	app.SetLayout(parseLayout(opts.Layout))
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetMenuSounds(opts.MenuSounds)
@@ -425,7 +395,6 @@ func configuredApp(opts Options) (*App, error) {
 	app.pcMidiSynthExplicit = opts.PcMidiSynthExplicit
 	app.mu.Unlock()
 	app.SetDisplayModesEnabled(opts.DisplayModes)
-	app.SetDisplayResolution(opts.DisplayResolution)
 	app.SetDisplayRefresh(opts.DisplayRefresh)
 	app.SetCpuHdmiMode(opts.CpuHdmiMode)
 	app.SetCpuHdmiCRT(opts.CpuHdmiCRT)
@@ -441,9 +410,8 @@ func configuredApp(opts Options) (*App, error) {
 	app.configureCatalogService(opts)
 	// menu-display is the kit entry.
 	if backend, err := gfx.ParseBackend(opts.GFX); err == nil && backend == gfx.BackendMenuDisplay {
-		// A rooms Home on the kit opens first-run setup until it is
-		// finished or skipped.
-		app.SetFirstRun(homeRooms)
+		// The kit opens first-run setup until it is finished or skipped.
+		app.SetFirstRun(true)
 		targetID := opts.TargetID
 		if opts.KitHost {
 			targetID = ""

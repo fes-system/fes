@@ -153,7 +153,7 @@ func (p *nativeAppPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, er
 	case 0:
 		// A refresh can retain old rows while loading. Select is deliberately
 		// ignored in that state; wait for the same ready view as a real user.
-		if len(s.Games) > 0 && !s.Loading {
+		if launcherReady(s) {
 			input.Commands = []tenfoot.Command{tenfoot.CmdSelect}
 			p.stage = 1
 		}
@@ -222,10 +222,11 @@ func TestProgramBackendFullTenfootAppLaunchAndReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480)
 	if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 		t.Fatal(err)
 	}
+	useLauncherRoom(t, app, nil, b)
 	p := &nativeAppPlatform{app: app, service: f.s, device: device, backend: b, fixture: f}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -249,10 +250,11 @@ func TestProgramBackendTenfootNativeFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer device.Close()
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480, 100)
+			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480)
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
+			useLauncherRoom(t, app, nil, b)
 			p := &nativeAppPlatform{app: app, service: f.s, device: device, failure: failure, fixture: f}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()

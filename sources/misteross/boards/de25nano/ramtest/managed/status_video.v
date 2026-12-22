@@ -17,7 +17,9 @@
 // red where none did; then the window's width and start and the chosen
 // sample, in decimal picoseconds after the DRAM_CLK edge that launches the
 // word. The machine side holds the result from sweep_valid until reset; this
-// side copies it while the synchronised sweep_valid is high.
+// side copies it while the synchronised sweep_valid is high. A fixed-capture
+// model (FIXED) runs no sweep: it says so, and its result marks its one cell
+// in the grid, with that cell's span and the sample below.
 module fes_de25_ramtest_video #(
     // The board SDRAM's rate and CAS latency, 14 characters (" 52 MHZ CAS 2").
     parameter [8*14-1:0] LABEL = " 52 MHZ CAS 2 ",
@@ -25,6 +27,7 @@ module fes_de25_ramtest_video #(
     parameter integer SWEEP_CELLS = 0,
     parameter integer SWEEP_ROW_CELLS = 30,
     parameter integer SWEEP_CLOCK_MIN = 2,
+    parameter integer FIXED = 0,
     // Derived; do not override.
     parameter integer SWEEP_W = SWEEP_CELLS > 0 ? 2 * SWEEP_CELLS + 61 : 1
 ) (
@@ -224,14 +227,18 @@ module fes_de25_ramtest_video #(
             5'd18: begin line = {"FPGA LPDDR NOT TESTED", {15{8'd32}}}; ink_rgb = 24'ha0a0a0; end
             5'd19: begin line = {"HPS LPDDR NOT TESTED", {16{8'd32}}}; ink_rgb = 24'ha0a0a0; end
             5'd21: line = {"NUMBERS ARE HEX", {21{8'd32}}};
-            5'd23: if (SWEEP_CELLS > 0)
+            5'd23: if (SWEEP_CELLS > 0 && FIXED != 0)
+                line = {"FIXED READ PHASE NO SWEEP", {11{8'd32}}};
+            else if (SWEEP_CELLS > 0)
                 line = sweep_shown ? {"READ WINDOW SWEEP", {19{8'd32}}} :
                                        {"READ WINDOW SWEEP RUNNING", {11{8'd32}}};
             5'd24, 5'd25, 5'd26, 5'd27:
                 if (SWEEP_CELLS > 0 && sweep_shown && eye_row < SWEEP_CELLS / SWEEP_ROW_CELLS)
                     line = {"CK", hex(SWEEP_CLOCK_MIN[3:0] + eye_row[3:0]), {33{8'd32}}};
             5'd28: if (SWEEP_CELLS > 0 && sweep_shown) begin
-                if (sweep_found)
+                if (FIXED != 0)
+                    line = {"CELL ", decimal5(window_width), " PS FROM ", decimal5(window_start), " PS", {9{8'd32}}};
+                else if (sweep_found)
                     line = {"WINDOW ", decimal5(window_width), " PS FROM ", decimal5(window_start), " PS", {7{8'd32}}};
                 else begin
                     line = {"NO READ WINDOW FOUND", {16{8'd32}}};

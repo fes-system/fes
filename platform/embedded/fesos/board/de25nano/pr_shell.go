@@ -241,6 +241,7 @@ func (b *PRShellScanoutBackend) Start(ctx context.Context, buildWords [4]uint32)
 		Yield:       func() { time.Sleep(200 * time.Microsecond) },
 		Timeout:     2 * time.Second,
 		MaxPolls:    200000,
+		Output:      &scanout.HDMIOutput,
 	})
 	if err != nil {
 		fmt.Printf("FES_NATIVE_PR_SHELL_SCANOUT_ERR step=open err=%v\n", err)

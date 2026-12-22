@@ -93,11 +93,16 @@ module fes_dreamcast_aica_wave_service (
     wire [31:0] br_data,look_data;
     wire [127:0] accepted_fill_data;
     wire looked,look_wait,look_wait_raw;
-    wire mixer_look,mixer_lookup_hit,queue_line_busy,local_line_busy;
-    assign looked=!mixer_look && mixer_lookup_hit;
-    assign look_wait=!mixer_look && look_wait_raw;
+    wire mixer_look,mixer_lookup_hit,bus_lookup_hit,queue_line_busy,local_line_busy;
+    // Select the tag before loader, G2 and pending store checks. Only
+    // global voice and valid DSP requests can consume a non-local lookup.
+    // The full arbitration still gates want and local_voice_ready.
+    wire bus_lookup=wave_voice_owned || (valid && wave_owner==2'd3);
+    assign looked=bus_lookup && bus_lookup_hit;
+    assign look_wait=bus_lookup && look_wait_raw;
     wire global_voice=valid && !write && wave_voice_owned && wave_owner==2'd2;
-    wire [20:2] lookup_word=mixer_look ? voice_word : word_address;
+    wire [20:2] lookup_word={bus_lookup ? word_address[20:4] : voice_word[20:4],
+                            mixer_look ? voice_word[3:2] : word_address[3:2]};
     wire [16:0] mixer_line=voice_word[20:4];
     assign local_line_busy=(valid && write && word_address[20:4]==mixer_line) ||
                            (arm_store_pending && arm_store_line==mixer_line) ||
@@ -111,10 +116,10 @@ module fes_dreamcast_aica_wave_service (
     assign mixer_look=look_enable && !loader_owner && !loader_valid && !audio_muted && !voice_group_conflict &&
                       !(valid&&wave_owner==2'd3) && !wave_voice_owned &&
                       voice_probe && !local_line_busy;
-    assign local_voice_ready=mixer_look && voice_demand && mixer_lookup_hit;
+    assign local_voice_ready=voice_demand && mixer_lookup_hit;
     assign local_voice_data=look_data;
     wire [31:0] prefetch_issues,prefetch_hits,prefetch_snoops;
-    wire store_valid,store_write,store_no_fill,look_allowed,store_snoop;
+    wire store_valid,store_write,store_no_fill,look_allowed,look_fill,store_snoop;
     wire [20:2] store_word,store_snoop_word;
     wire [3:0] store_mask,store_occupancy,store_max;
     wire [31:0] store_wdata,store_posts,store_drains,store_forwards,store_barriers;
@@ -126,7 +131,9 @@ module fes_dreamcast_aica_wave_service (
         else if(br_done)loader_owner<=0;
         else if(started)loader_owner<=loader_offer;
     end
-    assign loader_started=started&&loader_offer;
+    // A loader offer already implies bridge valid. Qualify its grant
+    // directly so the boot FSM need not wait for demand-hit arbitration.
+    assign loader_started=loader_offer && initialized && bridge_idle;
     assign loader_done=br_done&&loader_owner;
     assign loader_rdata=br_data;
     assign done=!loader_owner && (group_forward || arch_done);
@@ -134,9 +141,9 @@ module fes_dreamcast_aica_wave_service (
     fes_aica_wave_store_queue storeq(.clk,
       .voice_line(mixer_line),.voice_line_conflict(queue_line_busy),
       .reset(transport_fab),.soft_reset(audio_muted),.quiescent(store_quiescent),.direct_owner_live,.enable(POST_DSP_STORES && store_enable),
-      .valid(valid&&!loader_owner&&(!group_busy || (!write&&!group_probe_conflict&&!group_forward))),.write,.dsp_owner(wave_owner==2'd3),
+      .valid(valid&&!loader_owner&&(!group_busy || (!write&&!group_probe_conflict))),.write,.dsp_owner(wave_owner==2'd3),
       .word_address,.mask,.wdata,.done(arch_done),.rdata(arch_rdata),
-      .look_hit(looked),.look_wait,.look_data,.look_allowed,
+      .look_hit(looked),.look_wait,.look_data,.look_allowed,.look_fill,
       .bridge_valid(store_valid),.bridge_write(store_write),.bridge_no_fill(store_no_fill),.bridge_word(store_word),
       .bridge_mask(store_mask),.bridge_wdata(store_wdata),
       .bridge_started(started&&!loader_offer),.bridge_done(br_done&&!loader_owner),
@@ -150,7 +157,7 @@ module fes_dreamcast_aica_wave_service (
          .valid(loader_offer || store_valid),
         .write(loader_offer ? loader_write : store_write),.no_fill(!loader_offer&&store_no_fill),.word_address(loader_offer ? loader_word : store_word),
         .mask(loader_offer ? loader_mask : store_mask),.wdata(loader_offer ? loader_data : store_wdata),
-        .demand_fill(looked&&look_allowed&&bridge_idle&&!transport_fab&&!store_valid&&!loader_offer&&!loader_owner),.demand_fill_word(word_address),.demand_fill_data(accepted_fill_data),
+        .demand_fill(look_fill&&bridge_idle&&!transport_fab&&!loader_offer&&!loader_owner),.demand_fill_word(word_address),.demand_fill_data(accepted_fill_data),
         .started,.done(br_done),.idle(bridge_idle),.initialized(bridge_initialized),.rdata(br_data),.phy_initialized(phy_initialized && !transport_sd),
         .req_valid(origin_valid),.req_write(origin_write),.req_addr(origin_addr),
         .req_wdata(origin_wdata),.req_be(origin_be),.req_ready(origin_ready),
@@ -175,7 +182,7 @@ module fes_dreamcast_aica_wave_service (
       .save_slot(voice_slot),
       .save_position(voice_pos),
       .save_held_key(voice_held),
-      .want(mixer_look || (global_voice && look_allowed && look_enable)),
+      .local_want(mixer_look),.want(global_voice && look_allowed && look_enable),
       .dsp_want(wave_owner==2'd3 && look_allowed && look_enable),
       .dsp_idle(dsp_idle_hint),.dsp_program(dsp_active_hint),
       .dsp_cfg_we(dsp_cfg_hint),.dsp_cfg_bank(dsp_bank_hint),
@@ -187,7 +194,7 @@ module fes_dreamcast_aica_wave_service (
       .cached_invalidate(voice_cache_invalidate),
       .cached_word(voice_word),
       .demand_word(lookup_word),.committed_write(store_snoop),.committed_word(store_snoop_word),
-      .hit(mixer_lookup_hit),.waiting(look_wait_raw),.data(look_data),.demand_fill_data(accepted_fill_data),
+      .local_hit(mixer_lookup_hit),.hit(bus_lookup_hit),.waiting(look_wait_raw),.data(look_data),.demand_fill_data(accepted_fill_data),
       .legacy_valid(origin_valid),.legacy_write(origin_write),.legacy_addr(origin_addr),
       .legacy_wdata(origin_wdata),.legacy_be(origin_be),.legacy_ready(origin_ready),
       .legacy_rd_valid(origin_rd_valid),.legacy_rd_data(origin_rd_data),

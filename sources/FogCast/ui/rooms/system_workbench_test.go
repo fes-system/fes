@@ -597,7 +597,7 @@ func assertRowContrast(t *testing.T, frame Frame) {
 				plate = under.Color
 			}
 		}
-		ratio := contrastRatio(op.Color, plate)
+		ratio := ContrastRatio(op.Color, plate)
 		if ratio < 7 {
 			t.Fatalf("text %q contrast %.2f against plate #%02x%02x%02x", op.Text, ratio, plate.R, plate.G, plate.B)
 		}

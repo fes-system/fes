@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -37,9 +38,11 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/targethttp"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
@@ -118,6 +121,7 @@ type framePlatform struct {
 	uartIRQ       bool
 	localShell    func(context.Context)
 	keyboard      *input.USBKeyboard
+	client        *tenfoot.Client
 	lastFrame     time.Time
 	lastState     string
 	ready         bool
@@ -287,40 +291,89 @@ func (p *framePlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) 
 		}
 	}
 	if p.model != nil {
-		data, _ := json.Marshal(map[string]any{"focus": snapshot.Grid.Focus, "columns": snapshot.Grid.Columns, "session": snapshot.Session.State, "launch": snapshot.Launch.Phase, "launch_game": snapshot.Launch.GameID, "retry": snapshot.Session.RetryStop, "parked": snapshot.GPUParked, "backend": p.model.View()})
+		data, _ := json.Marshal(map[string]any{"room": snapshot.Room.ID, "game": homeGame(snapshot), "session": snapshot.Session.State, "launch": snapshot.Launch.Phase, "launch_game": snapshot.Launch.GameID, "retry": snapshot.Session.RetryStop, "parked": snapshot.GPUParked, "backend": p.model.View()})
 		if string(data) != p.lastModel {
 			fmt.Printf("FES_PLAY_STATE %s\n", data)
 			p.lastModel = string(data)
 		}
 	}
 	p.seq++
-	state := fmt.Sprintf("titles=%d focus=%d layout=%s loading=%t error=%q", len(snapshot.Games), snapshot.Grid.Focus, snapshot.Grid.Mode, snapshot.Loading, snapshot.LoadErr)
+	dest := snapshot.Room.Destination
+	state := fmt.Sprintf("room=%s kind=%s game=%s safe=%d label=%q", orDash(snapshot.Room.ID), orDash(string(dest.Kind)), orDash(dest.GameID), safePermille(snapshot.SafeAreaPct), dest.Label)
 	if state != p.lastState {
 		fmt.Printf("FES_FRAME seq=%d %s\n", p.seq, state)
 		p.lastState = state
 	}
-	if !p.ready && !snapshot.Loading && snapshot.LoadErr == "" && len(snapshot.Games) > 0 {
+	if !p.ready && homeShowsTitle(snapshot) {
 		p.ready = true
-		ids := make([]string, len(snapshot.Games))
-		for i, game := range snapshot.Games {
-			ids[i] = game.ID
-		}
-		catalog, _ := json.Marshal(ids)
-		fmt.Printf("FES_CATALOG ids=%s\n", catalog)
-		if p.network != nil {
-			fmt.Printf("FES_NETWORK_STATS %+v\n", p.network.Stats())
-			if irqs := p.network.IRQCount(); irqs > 0 {
-				fmt.Printf("FES_NET_IRQ_STATS irqs=%d\n", irqs)
-			}
-		}
-		if g := board.GIC(); g != nil {
-			if wakeups := g.IdleWakeups(); wakeups > 0 {
-				fmt.Printf("FES_GIC_IDLE_READY wakeups=%d\n", wakeups)
-			}
-		}
-		fmt.Println("FES_TENFOOT_READY")
+		go p.reportReady(ctx)
 	}
 	return nil
+}
+
+// homeGame is the game Home's shelf has focused and publishes for Play,
+// or "" when focus is elsewhere or the title is not one ready game.
+func homeGame(snapshot tenfoot.Snapshot) string {
+	if snapshot.Room.ID != homeRoomID || snapshot.Room.Destination.Kind != "game" {
+		return ""
+	}
+	return snapshot.Room.Destination.GameID
+}
+
+// homeShowsTitle reports that Home has read the catalog and focused a
+// title on its GAMES shelf.
+func homeShowsTitle(snapshot tenfoot.Snapshot) bool {
+	if snapshot.Room.ID != homeRoomID || snapshot.Room.Err != "" {
+		return false
+	}
+	dest := snapshot.Room.Destination
+	return (dest.Kind == "game" || dest.Kind == "unresolved") && dest.Label != "" && dest.Label != "No games here yet"
+}
+
+const homeRoomID = "example.home"
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func safePermille(pct float64) int { return int(math.Round(pct * 1000)) }
+
+// reportReady lists the catalog through the guest's own client once Home
+// shows it, so the runner can compare the IDs with the host's scanner.
+func (p *framePlatform) reportReady(ctx context.Context) {
+	ids := []string{}
+	query := hostclient.GameListQuery{Availability: "all"}
+	for {
+		games, next, err := p.client.ListGames(ctx, query)
+		if err != nil {
+			fmt.Printf("FES_CATALOG_ERROR %q\n", err)
+			return
+		}
+		for _, game := range games {
+			ids = append(ids, game.ID)
+		}
+		if next == "" {
+			break
+		}
+		query.Cursor = next
+	}
+	catalog, _ := json.Marshal(ids)
+	fmt.Printf("FES_CATALOG ids=%s\n", catalog)
+	if p.network != nil {
+		fmt.Printf("FES_NETWORK_STATS %+v\n", p.network.Stats())
+		if irqs := p.network.IRQCount(); irqs > 0 {
+			fmt.Printf("FES_NET_IRQ_STATS irqs=%d\n", irqs)
+		}
+	}
+	if g := board.GIC(); g != nil {
+		if wakeups := g.IdleWakeups(); wakeups > 0 {
+			fmt.Printf("FES_GIC_IDLE_READY wakeups=%d\n", wakeups)
+		}
+	}
+	fmt.Println("FES_TENFOOT_READY")
 }
 
 func buildQEMUShellConfig(
@@ -833,7 +886,10 @@ func run() (result error) {
 		}
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
-	app := tenfoot.NewApp(client, width, height, 400)
+	app := tenfoot.NewApp(client, width, height)
+	// The built-in Home is the only start screen; setup is not run here.
+	rooms.PrepareDrawAssets()
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
@@ -865,8 +921,8 @@ func run() (result error) {
 	if err := app.SetPreferenceStore(preferenceStore{volume}); err != nil {
 		return fmt.Errorf("load preferences: %w", err)
 	}
-	fmt.Printf("FES_PREFERENCES_LOADED layout=%s\n", app.Snapshot().Grid.Mode)
-	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, frameCapture: frameCapture, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
+	fmt.Printf("FES_PREFERENCES_LOADED safe=%d\n", safePermille(app.Snapshot().SafeAreaPct))
+	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, client: client, device: device, display: screen, frameCapture: frameCapture, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
 }
 
 func main() {

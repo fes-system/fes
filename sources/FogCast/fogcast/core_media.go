@@ -179,7 +179,7 @@ type coreEntryMediaNameCatalog interface {
 // chosen under. It changes no launch input; a stale selection is a conflict.
 func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expectedPackage string, unit uint8, mediaID, name string) (catalog.CoreEntry, error) {
 	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) ||
-		protocol.ValidateDigest(mediaID) != nil || !catalog.AdmitCoreEntryMediaName(name) {
+		protocol.ValidateDigest(mediaID) != nil || !catalog.AdmitSlotMediaName("blob", name) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	store, ok := s.catalog.(coreEntryMediaNameCatalog)
@@ -199,6 +199,8 @@ type coreEntryMedia struct {
 	mediaID string
 	size    int64
 	stream  bool
+	// extension is the file's own, when its name is known.
+	extension string
 	// unit names the fes.computer media unit a removable disk is inserted
 	// into; selected writable ST disks are included in ROM activation before
 	// CPU release. Nil keeps the launch-time load_media delivery.
@@ -268,7 +270,7 @@ func (s *Service) validateCoreEntrySlots(ctx context.Context, descriptor corepac
 }
 
 func (s *Service) validateCoreSlotForEntry(ctx context.Context, descriptor corepackage.Descriptor, unit uint8, role, id string) error {
-	media, err := s.readCoreEntrySlot(ctx, descriptor, unit, role, id)
+	media, err := s.readCoreEntrySlot(ctx, descriptor, unit, role, id, "")
 	if err != nil || media == nil {
 		return err
 	}
@@ -281,7 +283,7 @@ func (s *Service) readCoreEntrySlots(ctx context.Context, descriptor corepackage
 	}
 	out := make([]*coreEntryMedia, 0, len(entry.Media))
 	for _, slot := range entry.Media {
-		m, err := s.readCoreEntrySlot(ctx, descriptor, slot.Unit, slot.Role, slot.MediaID)
+		m, err := s.readCoreEntrySlot(ctx, descriptor, slot.Unit, slot.Role, slot.MediaID, slot.Name)
 		if err != nil {
 			return nil, errors.Join(err, closeCoreEntryMediaList(out))
 		}
@@ -307,7 +309,9 @@ func savedZx81TapeRole(descriptor corepackage.Descriptor, role string) string {
 	return protocol.CassetteRole
 }
 
-func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.Descriptor, unit uint8, role, id string) (*coreEntryMedia, error) {
+// readCoreEntrySlot opens one slot's medium. name is the file name it was
+// imported under, or empty.
+func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.Descriptor, unit uint8, role, id, name string) (*coreEntryMedia, error) {
 	if role == "" && id == "" {
 		return nil, nil
 	}
@@ -386,7 +390,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 		reader, size = io.NopCloser(bytes.NewReader(image)), int64(len(image))
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
-	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), unit: capability.Unit}
+	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), extension: protocol.MediaExtension(name), unit: capability.Unit}
 	withBoot, err := withMisterBootROMs(descriptor, s.misterBootROMs, entryMedia)
 	if err != nil {
 		return nil, errors.Join(err, entryMedia.Close())

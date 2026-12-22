@@ -105,7 +105,7 @@ claims require a supported operation and evidence.
 
 Use the existing [frame trace](../../sources/FogCast/docs/frame-trace.md) and
 archive DeanoC/fes#811. Record cold first entry and
-warm repeated navigation separately for Home shelf/routes, Library grid/list,
+warm repeated navigation separately for Home shelf/routes, Game info,
 Details and Workshop. Include the trace's per-stage and input-to-picture
 p50/p95, sample counts, exact artifacts and any omitted cases. Distinguish
 script time, raster work and transport/scanout before proposing another

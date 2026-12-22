@@ -36,20 +36,6 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "library-reload" {
-		if len(args) != 1 {
-			fmt.Fprintln(stderr, "usage: fogcast-tenfoot library-reload")
-			return 2
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := tenfoot.RequestLibraryReload(ctx); err != nil {
-			fmt.Fprintf(stderr, "library reload: %v\n", err)
-			return 1
-		}
-		fmt.Fprintln(stdout, "library reload complete")
-		return 0
-	}
 	if len(args) > 0 && (args[0] == "room-install" || args[0] == "room-rollback" || args[0] == "room-export") {
 		return roomCommand(args, stdout, stderr)
 	}
@@ -156,10 +142,8 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 	height := fs.Int("height", 720, "window height")
 	fullscreen := fs.Bool("fullscreen", false, "run fullscreen")
 	smoke := fs.Bool("smoke", false, "run the automated smoke and exit")
-	maxGames := fs.Int("max-games", 0, "optional catalog cap")
 	timeout := fs.Duration("smoke-timeout", 45*time.Second, "smoke deadline")
 	safeArea := fs.Float64("safe-area", tenfoot.DefaultSafeAreaPct, "TV overscan inset as a fraction of each edge (0-0.2)")
-	layout := fs.String("layout", "grid", "sofa layout: grid, shelf, or list")
 	envNoAttract := envTruthy("FOGCAST_TENFOOT_NO_ATTRACT")
 	noAttract := fs.Bool("no-attract", envNoAttract, "disable attract mode")
 	themeSpec := fs.String("theme", "", "classic/default, neon/arcade, sofa-dim/night, or JSON/TOML path (default classic)")
@@ -169,10 +153,13 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 	menuSocket := fs.String("menu-socket", "", "runtime menu socket for -gfx menu-display")
 	debugHUD := fs.Bool("debug-hud", envTruthy("FOGCAST_DEBUG_HUD"), "paint the optional corner overlay (flight, lease gen/ttl, last error)")
 	roomsDir := fs.String("rooms", envOr("FOGCAST_ROOMS", ""), "room pack directory (default <config>/FogCast/rooms; embedded examples are always available)")
-	home := fs.String("home", "", "rooms (default), or library for diagnostic harnesses that drive the bare library grid")
+	home := fs.String("home", "rooms", "rooms, the only Home (accepted so older kit images that pass -home rooms still start)")
 	homeRoom := fs.String("home-room", "", "room id opened at start and for Home (default tenfoot.json home_room, else FOGCAST_HOME_ROOM, else the built-in Home)")
 	if err := fs.Parse(args); err != nil {
 		return tenfoot.Options{}, err
+	}
+	if h := strings.ToLower(strings.TrimSpace(*home)); h != "" && h != "rooms" {
+		return tenfoot.Options{}, fmt.Errorf("-home %q: only rooms is supported (the Library grid is gone)", *home)
 	}
 	var launcher launcherconfig.Config
 	if c, err := launcherconfig.Load(*configPath); err == nil {
@@ -182,25 +169,17 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 	tokenValue := firstNonempty(flagValue(fs, "token"), getenv("FOGCAST_TOKEN"), launcher.Token)
 	targetValue := firstNonempty(flagValue(fs, "target-id"), getenv("FOGCAST_TARGET_ID"), launcher.TargetID)
 	safeAreaSet := false
-	layoutSet := false
 	noAttractSet := envNoAttract
 	debugHUDSet := envTruthy("FOGCAST_DEBUG_HUD")
-	homeSet := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "safe-area" {
 			safeAreaSet = true
-		}
-		if f.Name == "layout" {
-			layoutSet = true
 		}
 		if f.Name == "no-attract" {
 			noAttractSet = true
 		}
 		if f.Name == "debug-hud" {
 			debugHUDSet = true
-		}
-		if f.Name == "home" {
-			homeSet = true
 		}
 	})
 	return tenfoot.Options{
@@ -216,12 +195,9 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 		Height:           *height,
 		Fullscreen:       *fullscreen,
 		Smoke:            *smoke,
-		MaxGames:         *maxGames,
 		SmokeTimeout:     *timeout,
 		SafeAreaPct:      *safeArea,
 		SafeAreaSet:      safeAreaSet,
-		Layout:           *layout,
-		LayoutSet:        layoutSet,
 		NoAttract:        *noAttract,
 		NoAttractSet:     noAttractSet,
 		Theme:            *themeSpec,
@@ -232,8 +208,6 @@ func parseArgsWithEnv(args []string, getenv func(string) string) (tenfoot.Option
 		DebugHUD:         *debugHUD,
 		DebugHUDSet:      debugHUDSet,
 		RoomsDir:         *roomsDir,
-		Home:             *home,
-		HomeSet:          homeSet,
 		HomeRoom:         strings.TrimSpace(*homeRoom),
 	}, nil
 }

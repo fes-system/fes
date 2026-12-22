@@ -45,6 +45,11 @@ type rasterEstimator struct {
 	lastRawV    uint32
 }
 
+// rasterLineNS is one of the 750 lines: 22222 ns at 60 Hz, 26666 ns at 50 Hz.
+func rasterLineNS(refreshHz uint32) uint64 {
+	return uint64(time.Second) / (uint64(refreshHz) * rasterTotalLines)
+}
+
 func (r *rasterEstimator) update(b Backend, nowNS uint64) uint32 {
 	magic := b.ReadTrailerWord(0, beaconMagicWord)
 	if magic != RasterBeaconMagic {
@@ -65,7 +70,7 @@ func (r *rasterEstimator) update(b Backend, nowNS uint64) uint32 {
 	if nowNS >= r.anchorNS {
 		elapsed = nowNS - r.anchorNS
 	}
-	deltaLines := elapsed / rasterLineNS
+	deltaLines := elapsed / rasterLineNS(b.RefreshHz())
 	if deltaLines > 20 {
 		deltaLines = 20
 	}
@@ -329,7 +334,9 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	if w.backend == nil {
 		return errors.New("cpuhdmi: nil backend")
 	}
-	_ = w.Stop(ctx)
+	if err := w.Stop(ctx); err != nil {
+		return err
+	}
 
 	cfg = cfg.normalized()
 	mapping, err := w.backend.Open()
@@ -374,7 +381,9 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 // Stop requests shutdown and waits until the worker restores presenter state and exits.
 func (w *Worker) Stop(ctx context.Context) error {
 	w.mu.Lock()
-	if !w.running {
+	// A failing worker can have cleared running while it is still closing
+	// the backend. Its mapping must remain owned until that close finishes.
+	if w.doneCh == nil {
 		w.mu.Unlock()
 		return nil
 	}

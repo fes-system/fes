@@ -973,26 +973,38 @@ def normalise(text: str) -> str:
     return "".join(ch for ch in text.upper() if ch.isalnum())
 
 
-def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int = 4) -> list[tuple[int, int]]:
+def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int | None = None) -> list[tuple[int, int]]:
     """Bands of scanlines that carry text, found by colour edges along each line.
 
     Borders and plain fields give a handful of edges per line; a line through
     characters gives many.  Bands are padded and clipped to the frame.
     """
+    if width <= 0 or len(raw) < 3 * width:
+        return []
     height = len(raw) // (3 * width)
+    small = height < 500
+    step = 3 if small else 6
+    min_height = 5 if small else 8
+    if pad is None:
+        pad = 0 if small else 4
     inked = []
     for y in range(height):
         row = raw[y * width * 3:(y + 1) * width * 3]
         edges = 0
-        for x in range(6, width * 3 - 2, 6):
-            edges += abs(row[x] - row[x - 6]) + abs(row[x + 1] - row[x - 5]) + abs(row[x + 2] - row[x - 4]) > 96
+        for x in range(step, width * 3 - 2, step):
+            edges += (
+                abs(row[x] - row[x - step])
+                + abs(row[x + 1] - row[x - step + 1])
+                + abs(row[x + 2] - row[x - step + 2])
+                > 96
+            )
         inked.append(edges >= min_edges)
     runs, start = [], None
     for y, ink in enumerate(inked + [False]):
         if ink and start is None:
             start = y
         elif not ink and start is not None:
-            if y - start >= 8:
+            if y - start >= min_height:
                 runs.append((start, y))
             start = None
     if not runs:
@@ -1013,35 +1025,58 @@ def tesseract(png: Path, psm: int) -> str:
     return subprocess.run(["tesseract", str(png), "-", "--psm", str(psm)], capture_output=True, text=True).stdout
 
 
+def _ffmpeg_filter(src: Path, dest: Path, filt: str) -> None:
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-vf", filt, str(dest)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+    )
+
+
 def ocr(path: Path) -> str:
     """Every reading of the frame, joined: the whole frame as captured,
-    inverted and at half size, then each text row on its own.  Tesseract
-    misreads blocky machine fonts in a full-screen layout (a reverse-video
-    line can swallow the line below it) but reads them reliably one row at
-    a time."""
+    inverted and scaled as appropriate for its resolution, then each text row
+    on its own.  Tesseract misreads blocky machine fonts in a full-screen
+    layout (a reverse-video line can swallow the line below it) but reads them
+    reliably one row at a time."""
     work = path.with_suffix(".ocr")
     work.mkdir(exist_ok=True)
     texts = []
     dims = png_dimensions(path)
-    filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
-    if dims is not None and dims[1] < 500:
-        filters.extend([
+    small = dims is not None and dims[1] < 500
+    if small:
+        scale = 4 if dims[1] < 360 else 2
+        filters = [
+            "format=gray",
+            "format=gray,negate",
             "scale=iw*2:ih*2:flags=neighbor,format=gray",
             "scale=iw*2:ih*2:flags=neighbor,format=gray,negate",
-        ])
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize",
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize,negate",
+        ]
+    else:
+        filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
     for n, filt in enumerate(filters):
         png = work / f"frame-{n}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
+        _ffmpeg_filter(path, png, filt)
         texts.append(tesseract(png, 6))
     raw = rgb(path)
     width = dims[0] if dims is not None else (1920 if len(raw) >= 1920 * 1080 * 3 else 1280)
     for top, bottom in text_rows(raw, width):
-        png = work / f"row-{top:04d}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf",
-                        f"crop=iw:{bottom - top}:0:{top},format=gray", str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
-        texts.append(tesseract(png, 7))
+        crop = f"crop=iw:{bottom - top}:0:{top}"
+        if not small:
+            png = work / f"row-{top:04d}.png"
+            _ffmpeg_filter(path, png, f"{crop},format=gray")
+            texts.append(tesseract(png, 7))
+            continue
+        row_filters = (
+            f"{crop},format=gray,normalize,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+            f"{crop},format=gray,normalize,negate,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+        )
+        for k, filt in enumerate(row_filters):
+            png = work / f"row-{top:04d}-{k}.png"
+            _ffmpeg_filter(path, png, filt)
+            texts.append(tesseract(png, 7))
     return "\n".join(texts)
 
 

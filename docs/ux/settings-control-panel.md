@@ -5,7 +5,7 @@
 `drawSettings` with a vintage icon-grid Control Panel aligned with the live
 late-90s `Retro()` look (`sources/FogCast/ui/theme/theme.go`,
 `sources/FogCast/ui/rooms/stdlib/retro.lua`), while adding dedicated DE25
-Screen FX, upcoming HDMI Resolution & Refresh Rate (Hz) controls, and a
+Screen FX, HDMI refresh rate (Hz) control, and a
 three-tier **All Systems → System → Game** override cascade.
 
 ## Design principles
@@ -25,8 +25,8 @@ three-tier **All Systems → System → Game** override cascade.
 3. **Capability-honest across DE25 and DE10.** DE25 exposes live AArch64 NEON
    CPU HDMI screen effects (`Off`, `Scanlines`, `Aperture grille`,
    `Shadow mask`, `CRT full`, `Bilinear`/`Nearest` scale, and
-   `Beam`/`Stripe`/`Frame` sync) and EDID-verified Resolution / Refresh Rate
-   selection with a 15-second revert guard. Boards without those capabilities
+   `Beam`/`Stripe`/`Frame` sync) and a 50/60 Hz output rate with a 15-second
+   revert guard. Boards without those capabilities
    keep their honest hardware options (for example, DE10's CRAM-linked
    Direct/Scanlines FPGA video part and fixed `1280×720` HDMI).
 4. **Transparent overrides without mystery state.** A three-tier linear cascade
@@ -101,11 +101,16 @@ Opening an icon tile displays a two-column bevelled sheet inside the same
 ## Display modes & DE25 CPU Screen Effects
 
 ### Display (`section-display`)
-- **Resolution** (`resolution`): Read-only fixed menu output (`1280×720`) by
-  default until hardware HDMI mode switching lands. Setting
-  `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` enables the experimental
-  `Auto`, `1280×720`, `1920×1080`, `2560×1440` selector and **Refresh rate**
-  (`refresh-rate`: `Auto (match core)`, `50 Hz`, `60 Hz`, `70 Hz`).
+- **Resolution** (`resolution`): Read-only fixed output (`1280×720`).
+- **Refresh rate** (`refresh-rate`, DE25): `60 Hz` or `50 Hz (PAL)`, applied to
+  the running output at once and to every core started later. A game's or
+  system's override applies while that game runs. Picking 50 Hz for the whole
+  kit waits 15 seconds for `A keep / B revert` and is saved only when kept: the
+  kit cannot read the TV's EDID, so a TV that shows nothing comes back by
+  itself. A core sealed without output modes stays at 60 Hz and says so. The
+  row is hidden until sealed cores carry the modes; show it with
+  `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` on Linux or a FesOS build with
+  `--display-modes`.
 - **Safe area** (`safe-area`): `0%–20%` (`0.5%` steps), reflected live in the
   preview monitor.
 - **Theme** (`theme`): Kit-wide front-end theme (`Retro`, `Paper`, `Arcade`,
@@ -127,6 +132,14 @@ neither panel becomes a long list:
   (`nearest`).
 - **CPU HDMI mode** (`cpu-hdmi-mode`): `Beam` (`beam`), `Stripe` (`stripe`),
   `Frame` (`frame`).
+
+### Core settings (`section-core-options`)
+Present only while a MiSTer port runs. One row per setting of the core's own
+menu, in its order, with the page as the description. Left/Right changes a value
+and the core takes it at once, or at the next launch where the description says
+so (the region on NES, SNES and Neo Geo). A greyed row is one the core does not offer with
+this game. The kit keeps the choices per core, so the section has no override
+scope.
 
 ## Override cascade (`All Systems → System → Game`)
 
@@ -152,15 +165,15 @@ Stored sparsely in `tenfoot.json` under `overrides`:
 }
 ```
 
-- **Overridable keys:** `display_resolution`, `display_refresh`, `surround`,
+- **Overridable keys:** `display_refresh`, `surround`,
   `cpu_hdmi_mode`, `cpu_hdmi_crt`, `cpu_hdmi_scale` (extensible to `sound` and
   `controllers` as those controls land).
 - **Effective resolution at launch / live sync:**
   `Effective(system, game)` resolves `game override → system override → default`.
   Setting a field back to its inherited parent value automatically prunes the
   redundant override key, and empty override maps are pruned cleanly.
-- **Non-overridable sections** (`Folders`, `Firmware`, `Bluetooth`, `Network`,
-  `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
+- **Non-overridable sections** (`Core settings`, `Folders`, `Firmware`, `Bluetooth`,
+  `Network`, `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
   kit-wide; opening one from a System/Game scope switches back to `All Systems`
   with an honest status message.
 - **Active Overrides view:** Reachable from the Scope bar or `Y` on the Control

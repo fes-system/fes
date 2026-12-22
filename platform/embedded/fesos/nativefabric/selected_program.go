@@ -217,6 +217,8 @@ type selectedProgram struct {
 	standardCore     bool
 	standardScanout  bool
 	misterShell      bool
+	dreamcast        bool
+	disc             *dreamcastDisc
 	hasHPSWindow     bool
 	hasAtaPaged      bool
 	hasFirmware      bool
@@ -252,9 +254,9 @@ func (l *ProgramLoader) Preflight(selection *packagestore.Selection) (*StoredCon
 		if l.de25Standard {
 			return l.preflightDE25Standard(selection)
 		}
-	case de25MisterShellProfile:
+	case de25MisterShellProfile, runtimeadmission.DE25LinuxDreamcastProfile:
 		if l.de25Standard {
-			return l.preflightDE25MisterShell(selection)
+			return l.preflightDE25Direct(selection)
 		}
 	}
 	p := l.platform

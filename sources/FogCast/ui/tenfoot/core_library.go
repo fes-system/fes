@@ -318,8 +318,6 @@ func (a *App) loadCoreSetupLocked(install bool) {
 					row.ArtifactState = "installed"
 				}
 			}
-			// The installed core's existing entries are playable now.
-			a.reloadLocked()
 		}
 		a.coreLibrary.Setup = &setup
 		a.coreLibrary.ROMs = map[string]string{}
@@ -723,7 +721,7 @@ func (a *App) createCoreLibraryGameLocked() {
 	for i := range selections {
 		sel := &selections[i]
 		media = append(media, hostclient.SlotMedia{Unit: sel.Unit, Role: sel.Role, MediaID: sel.MediaID})
-		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (sel.Role != protocol.DiskRole && sel.Role != protocol.CassetteRole) {
+		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (sel.Role != protocol.DiskRole && sel.Role != protocol.CassetteRole && sel.Role != "blob") {
 			sel.Disks = nil
 		}
 		totalDisks += len(sel.Disks)
@@ -769,6 +767,5 @@ func (a *App) createCoreLibraryGameLocked() {
 				a.room.Resume()
 			}
 		}
-		a.reloadLocked()
 	})
 }

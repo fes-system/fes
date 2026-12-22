@@ -522,6 +522,11 @@ s = s.replace(old_ready, old_ready + """
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
+              and s1.get("center_sha") != (HOME or {}).get("center_sha"))
+    elif VID.startswith(("http://", "https://")):
+        ok = (bool(s1) and s1.get("settled") is True
+              and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
+              and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))""", 1)
 compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
@@ -530,6 +535,13 @@ PY
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  if [ -n "${DE25_RUN_DIR:-}" ]; then
+    python3 - "$D" "$DE25_RUN_DIR" <<'PY' || { echo "DE25_RUN_DIR mismatch ($DE25_RUN_DIR != $D)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+import os, sys
+if not sys.argv[2].strip() or os.path.realpath(sys.argv[1]) != os.path.realpath(sys.argv[2]):
+    raise SystemExit(1)
+PY
+  fi
   last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
   case "$last" in
     *"KIT D25 FREE (baseline verified)"*|*"KIT D25 IN USE ($SERIAL) — owner de25-pool-run"*) ;;

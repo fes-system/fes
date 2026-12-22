@@ -46,7 +46,8 @@ private:
 		const MediaDataInspection* media = nullptr, const NativeCaptureStatus* capture = nullptr,
 		const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
 		const FrameCaptureReply* frame_capture = nullptr,
-		const AudioCaptureReply* audio_capture = nullptr);
+		const AudioCaptureReply* audio_capture = nullptr,
+		const std::vector<CoreOption>* core_options = nullptr);
 
 	Runtime& runtime_;
 	const std::string version_;

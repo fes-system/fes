@@ -77,9 +77,8 @@ module pcp5_uv #(
     output logic [31:0] mem_second_wdata,
     input wire mem_pair_done,
     input wire [31:0] mem_second_rdata,
-    // A load sent as its packet leaves decode, ahead of every older packet,
-    // while early_enable. It asks only for bytes that can be read at once
-    // and without effect; anything else is no hit and the packet requests
+    // A load sent as its packet leaves decode, ahead of every older packet.
+    // It asks only for bytes that can be read at once and without effect; anything else is no hit and the packet requests
     // the load itself in execute. The answer is on early_hit and mem_rdata
     // exactly EARLY_CLOCKS later, with early_pair and mem_second_rdata for
     // the second of an early_dual load. A request's reply on that clock is
@@ -91,7 +90,6 @@ module pcp5_uv #(
     // be committed: the page is translated, writable and already written,
     // and the bytes are RAM in one line. early_intent: the load is a
     // read-modify-write's, and its hit promises its store as well.
-    input wire early_enable,
     output logic early_announce, early_dual, early_write, early_intent,
     output logic [31:0] early_addr,
     output logic [3:0] early_be, early_second,
@@ -1180,7 +1178,7 @@ module pcp5_uv #(
         head.counter = pc_counter;
         // A load, the read of a read-modify-write or of a PUSH m, or a
         // store, which is sent for its promise.
-        head.early = early_enable && head.mem;
+        head.early = head.mem;
         // LEA has no immediate, and execute adds its displacement from there.
         head.u.displacement = '0;
         head.v.displacement = '0;
@@ -1515,7 +1513,7 @@ module pcp5_uv #(
         assert (patches_v == (u.memory && u.store &&
                               ((12'(u_addr - vpc) < {8'b0,v.len}) ||
                                (12'(vpc - u_addr) < (u.byte_size ? 12'd1 : u.word_size ? 12'd2 : 12'd4)))));
-        assert (!early_enable || load_announce == (announce && !announce_write));
+        assert (load_announce == (announce && !announce_write));
         // A store is committed on the clock after its announcement, and a
         // reply never comes with the answer a store has yet to read.
         assert (!mem_commit || (mem_write && !committed && !redirect_valid));

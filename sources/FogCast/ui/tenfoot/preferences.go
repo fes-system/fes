@@ -48,7 +48,6 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.preferenceStore = store
 	a.prefsWriteWarned = false
 	a.setSafeAreaPctLocked(prefs.SafeAreaPct, false)
-	a.setLayoutLocked(parseLayout(prefs.Layout), false)
 	a.attractPrefEnabled = prefsAttractEnabled(prefs)
 	a.attractDisabled = !a.attractPrefEnabled || a.attractForcedOff
 	if a.attractDisabled {
@@ -62,8 +61,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setSurroundLocked(prefs.Surround == nil || *prefs.Surround, false)
 	a.pcMidiSynthExplicit = prefs.PcMidiSynth != nil
 	a.setPcMidiSynthLocked(prefs.PcMidiSynth == nil || *prefs.PcMidiSynth, false)
-	a.setDisplayResolutionLocked(prefs.DisplayResolution, false)
-	a.setDisplayRefreshLocked(prefs.DisplayRefresh, false)
+	a.setDisplayRefreshLocked(prefs.DisplayRefresh)
 	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)
 	a.setCpuHdmiCRTLocked(prefs.CpuHdmiCRT, false)
 	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)

@@ -587,6 +587,98 @@ void StopExposureDrainsGrantWithoutReapingOwner() {
  assert(o.clock.now>=start+2&&o.grant_revokes==3&&o.reaps==0&&o.allocated);
  assert(m.Revoke().ok()&&o.reaps==1&&!o.allocated&&!o.grant_open);
 }
+void TransientUnderflowRecoverabilityAndFailClosed() {
+ // 1. Pure transient underflow (0x59 / 0x8 / underflows=1 / state=0x6) marks
+ //    CanRecoverTransientUnderflow() true while still failing all live calls
+ //    until the caller explicitly Revoke()s and re-Bind()s.
+ {
+  Operations o;LinuxDe25Menu m(o.clock,o);Start(m,o);
+  assert(!m.CanRecoverTransientUnderflow());
+  o.poll_error=true;
+  o.state.state=2|4;
+  o.state.hardware_status=FesDe25ScanoutStatusConfigured|FesDe25ScanoutStatusDrained|
+   FesDe25ScanoutStatusFault|FesDe25ScanoutStatusDisplayReady;
+  o.state.hardware_errors=FesDe25ScanoutErrorUnderflow;
+  o.state.underflows=1;
+  o.state.outstanding=0;
+  MenuDisplayInfo info;
+  assert(!m.ReadInfo(o.clock.now+100,&info).ok());
+  assert(m.CanRecoverTransientUnderflow());
+  // Repeated calls stay failed with no auto-recovery, and keep recoverability latched.
+  int peer=-1;
+  assert(!m.ReadInfo(o.clock.now+100,&info).ok());
+  assert(!m.PollScanout(o.clock.now+100,&info).ok());
+  assert(!m.Share(&peer).ok()&&peer==-1);
+  assert(!m.Submit(1,1,o.clock.now+100).ok());
+  assert(o.reaps==0&&o.allocations==1&&m.CanRecoverTransientUnderflow());
+  // Explicit Revoke -> Bind -> Activate -> Configure -> Enable clears it cleanly.
+  assert(m.Revoke().ok());
+  assert(!m.CanRecoverTransientUnderflow());
+  o.poll_error=false;
+  Start(m,o);
+  assert(!m.CanRecoverTransientUnderflow()&&o.reaps==1&&o.allocations==2);
+  assert(m.Submit(1,1,o.clock.now+100).ok());
+  Complete(m,o,1);
+  assert(m.Revoke().ok());
+ }
+ // 2. Non-underflow, combined, missing-DISPLAY_READY, unauthenticated, late, or
+ //    session-controlled faults must never advertise recoverability.
+ for(unsigned kind=0;kind<11;++kind) {
+  Operations o;SessionControl gp(o);
+  LinuxDe25Menu m(o.clock,o);
+  if(kind==10) {
+   assert(m.Bind(build,100,&gp).ok()&&m.Activate(true,false).ok()&&m.Configure(100).ok()&&m.Enable(100).ok());
+  } else {
+   Start(m,o);
+  }
+  o.poll_error=true;
+  o.state.state=2|4;
+  o.state.hardware_status=FesDe25ScanoutStatusConfigured|FesDe25ScanoutStatusDrained|
+   FesDe25ScanoutStatusFault|FesDe25ScanoutStatusDisplayReady;
+  o.state.hardware_errors=FesDe25ScanoutErrorUnderflow;
+  o.state.underflows=1;
+  o.state.outstanding=0;
+  if(kind==0)o.state.hardware_status|=FesDe25ScanoutStatusClockFault;
+  if(kind==1)o.state.hardware_errors=FesDe25ScanoutErrorResponse;
+  if(kind==2)o.state.hardware_errors=FesDe25ScanoutErrorUnderflow|FesDe25ScanoutErrorResponse;
+  if(kind==3)o.state.hardware_status&=~FesDe25ScanoutStatusDisplayReady;
+  if(kind==4)o.wrong_build=true;
+  if(kind==5)o.wrong_generation=true;
+  if(kind==6)o.info_error=true;
+  if(kind==7)o.poll_error_delay=1000;
+  if(kind==8)o.state.underflows=0;
+  if(kind==9)o.state.state|=16; // Unknown state bit.
+  MenuDisplayInfo info;
+  assert(!m.ReadInfo(o.clock.now+100,&info).ok());
+  assert(!m.CanRecoverTransientUnderflow());
+  assert(m.Revoke().ok());
+ }
+ // 3. Validate() failure on a successful Poll() with underflow-only status also
+ //    marks recoverability, and a response error does not.
+ {
+  Operations o;LinuxDe25Menu m(o.clock,o);Start(m,o);
+  o.state.hardware_status=FesDe25ScanoutStatusConfigured|FesDe25ScanoutStatusDrained|
+   FesDe25ScanoutStatusFault|FesDe25ScanoutStatusDisplayReady;
+  o.state.hardware_errors=FesDe25ScanoutErrorUnderflow;
+  o.state.underflows=1;
+  MenuDisplayInfo info;
+  assert(!m.PollScanout(o.clock.now+100,&info).ok());
+  assert(m.CanRecoverTransientUnderflow());
+  assert(m.Revoke().ok());
+  assert(!m.CanRecoverTransientUnderflow());
+ }
+ {
+  Operations o;LinuxDe25Menu m(o.clock,o);Start(m,o);
+  o.state.hardware_status=FesDe25ScanoutStatusConfigured|FesDe25ScanoutStatusDrained|
+   FesDe25ScanoutStatusFault|FesDe25ScanoutStatusDisplayReady;
+  o.state.hardware_errors=FesDe25ScanoutErrorResponse;
+  o.state.underflows=1;
+  MenuDisplayInfo info;
+  assert(!m.PollScanout(o.clock.now+100,&info).ok());
+  assert(!m.CanRecoverTransientUnderflow());
+  assert(m.Revoke().ok());
+ }
+}
 
 }
 void VerifyDisplayedSlot()
@@ -632,4 +724,37 @@ void VerifyDisplayedSlot()
 #endif
 }
 
-int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}
+void RefreshIsRememberedAndAppliedToEveryAllocation() {
+ Operations o;o.refresh_offered=true;LinuxDe25Menu m(o.clock,o);
+ // Chosen with nothing bound: kept for the next allocation.
+ assert(m.SetRefresh(50,o.clock.now+100).ok()&&o.refreshes.empty()&&m.RefreshHz()==60);
+ Start(m,o);assert(o.refreshes==std::vector<std::uint32_t>({50})&&m.RefreshHz()==50);
+ // Live: neither the allocation nor its frames change.
+ const auto published=o.published.size();const auto generation=o.state.generation;
+ assert(m.SetRefresh(60,o.clock.now+100).ok()&&m.RefreshHz()==60);
+ assert(m.SetRefresh(50,o.clock.now+100).ok()&&m.RefreshHz()==50);
+ assert(o.published.size()==published&&o.state.generation==generation&&o.allocations==1);
+ assert(!m.SetRefresh(70,o.clock.now+100).ok()&&!m.SetRefresh(0,o.clock.now+100).ok()&&m.RefreshHz()==50);
+ assert(m.Submit(1,1,o.clock.now+100).ok());Complete(m,o,1);
+ // The next core's scanout starts at 60 Hz and is given the rate again, and
+ // a persistent shell that kept 50 is told 60 when that is the choice.
+ assert(m.Revoke().ok());o.refreshes.clear();Start(m,o);
+ assert(o.refreshes==std::vector<std::uint32_t>({50}));
+ assert(m.Revoke().ok());assert(m.SetRefresh(60,o.clock.now+100).ok());o.refreshes.clear();Start(m,o);
+ assert(o.refreshes==std::vector<std::uint32_t>({60})&&m.RefreshHz()==60);
+}
+void RefreshOnA60HzCoreDoesNotStopIt() {
+ Operations o;LinuxDe25Menu m(o.clock,o);
+ assert(m.SetRefresh(50,o.clock.now+100).ok());Start(m,o);
+ assert(m.RefreshHz()==60);
+ assert(m.SetRefresh(50,o.clock.now+100).code==ErrorCode::unsupported_interface&&m.RefreshHz()==60);
+ assert(m.SetRefresh(60,o.clock.now+100).ok());
+ assert(m.Submit(1,1,o.clock.now+100).ok());Complete(m,o,1);
+ // The refused rate still reaches a later core that offers it.
+ assert(m.SetRefresh(50,o.clock.now+100).code==ErrorCode::unsupported_interface);
+ assert(m.Revoke().ok());o.refresh_offered=true;Start(m,o);assert(m.RefreshHz()==50);
+ // A transport failure is a failure, not "60 Hz only".
+ Operations x;x.refresh_error=true;LinuxDe25Menu broken(x.clock,x);
+ assert(broken.Bind(build,x.clock.now+100).code==ErrorCode::io_failed);
+}
+int main(){RefreshIsRememberedAndAppliedToEveryAllocation();RefreshOnA60HzCoreDoesNotStopIt();VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();TransientUnderflowRecoverabilityAndFailClosed();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}
