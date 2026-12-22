@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -115,11 +116,13 @@ func TestCreateUInputGamepadConfiguresExactIdentityCapabilitiesAndRecords(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents := make([]byte, 32)
-	binary.LittleEndian.PutUint16(wantEvents[8:10], 1)
-	binary.LittleEndian.PutUint16(wantEvents[10:12], 0x132)
-	binary.LittleEndian.PutUint32(wantEvents[12:16], 1)
-	// The second zero-valued record is EV_SYN/SYN_REPORT.
+	// The kernel takes whole input_event records only, so their size follows
+	// the native long. The second, all zero, is EV_SYN/SYN_REPORT.
+	timeBytes := 2 * strconv.IntSize / 8
+	wantEvents := make([]byte, 2*(timeBytes+8))
+	binary.LittleEndian.PutUint16(wantEvents[timeBytes:], 1)
+	binary.LittleEndian.PutUint16(wantEvents[timeBytes+2:], 0x132)
+	binary.LittleEndian.PutUint32(wantEvents[timeBytes+4:], 1)
 	if !bytes.Equal(data[1116:], wantEvents) {
 		t.Fatalf("C event records = %x, want %x", data[1116:], wantEvents)
 	}
@@ -203,14 +206,10 @@ func TestOpenUInputPreservesLegacyKeyboardAndSelectMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data) != 64 {
-		t.Fatalf("legacy event bytes = %d, want 64", len(data))
-	}
-	if code := binary.LittleEndian.Uint16(data[10:12]); code != 30 {
-		t.Fatalf("legacy KeyA code = %d, want 30", code)
-	}
-	if code := binary.LittleEndian.Uint16(data[42:44]); code != 314 {
-		t.Fatalf("legacy Select code = %d, want 314", code)
+	want := append(append(inputEvent(evKey, 30, 1), inputEvent(evSyn, synReport, 0)...),
+		append(inputEvent(evKey, 314, 1), inputEvent(evSyn, synReport, 0)...)...)
+	if !bytes.Equal(data, want) {
+		t.Fatalf("legacy KeyA and Select records = %x, want %x", data, want)
 	}
 }
 
@@ -347,7 +346,9 @@ func TestSNESNativeButtonsEmitAndReleaseExactLinuxRecords(t *testing.T) {
 		}
 		after, _ := os.ReadFile(path)
 		events := after[len(before):]
-		if len(events) != 64 || binary.LittleEndian.Uint16(events[10:12]) != linux || binary.LittleEndian.Uint32(events[12:16]) != 1 || binary.LittleEndian.Uint16(events[42:44]) != linux || binary.LittleEndian.Uint32(events[44:48]) != 0 {
+		want := append(append(inputEvent(evKey, linux, 1), inputEvent(evSyn, synReport, 0)...),
+			append(inputEvent(evKey, linux, 0), inputEvent(evSyn, synReport, 0)...)...)
+		if !bytes.Equal(events, want) {
 			t.Fatalf("wire %d events %x", wire, events)
 		}
 	}

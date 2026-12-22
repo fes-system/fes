@@ -92,6 +92,8 @@ public:
 	virtual Error ServiceConsole(std::uint64_t, std::vector<ConsoleLine>*) { return {}; }
 	virtual Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "computer media unavailable", "request"}; }
+	// Whether the core keeps a battery save for this file.
+	virtual bool KeepsSave(const std::vector<std::uint8_t>&) { return false; }
 	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
 	virtual Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t)

@@ -137,12 +137,12 @@ void TestControllerSnapshotRequest()
 {
 	const std::string prefix = "{\"protocol\":2,\"operation\":\"set_controller\",\"package_id\":\"" + std::string(64, 'a') + "\",\"expected_generation\":7,";
 	Request request;
-	assert(Parse(prefix + "\"port\":1,\"buttons\":255,\"keypad\":4095}", &request).ok());
+	assert(Parse(prefix + "\"port\":1,\"buttons\":4095,\"keypad\":4095}", &request).ok());
 	assert(request.operation == Operation::set_controller && request.controller_port == 1);
-	assert(request.controller_buttons == 255 && request.controller_keypad == 4095);
+	assert(request.controller_buttons == 4095 && request.controller_keypad == 4095);
 	assert(request.expected_generation == 7);
 	for (const auto& fields : {"\"port\":2,\"buttons\":0,\"keypad\":0}",
-		"\"port\":0,\"buttons\":256,\"keypad\":0}",
+		"\"port\":0,\"buttons\":4096,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0,\"keypad\":4096}",
 		"\"port\":-1,\"buttons\":0,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0}",
@@ -1369,6 +1369,40 @@ void TestComputerOperationRequests()
 	}
 }
 
+void TestCoreOptionsAreReadAndSet()
+{
+	const std::string id(64, 'a');
+	Request request;
+	const std::string read = "{\"protocol\":2,\"operation\":\"core_options\",\"expected_package_id\":\"" + id +
+		"\",\"expected_generation\":7}";
+	assert(Parse(read, &request).ok() && request.operation == Operation::core_options);
+	assert(request.expected_package_id == id && request.expected_generation == 7);
+	const std::string set = "{\"protocol\":2,\"operation\":\"set_core_option\",\"expected_package_id\":\"" + id +
+		"\",\"expected_generation\":7,\"id\":70,\"value\":4}";
+	assert(Parse(set, &request).ok() && request.operation == Operation::set_core_option);
+	assert(request.core_option.id == 70 && request.core_option.value == 4);
+	for (const auto& replacement : std::vector<std::pair<std::string, std::string>>{
+		{"\"id\":70", "\"id\":0"}, {"\"id\":70", "\"id\":128"}, {"\"value\":4", "\"value\":256"},
+		{"\"value\":4", "\"value\":-1"}, {",\"value\":4", ""}, {"set_core_option", "core_options"},
+		{"\"expected_generation\":7", "\"expected_generation\":0"}}) {
+		auto bad = set;
+		bad.replace(bad.find(replacement.first), replacement.first.size(), replacement.second);
+		ExpectError(bad, ErrorCode::invalid_request);
+	}
+
+	mister::CoreOption first, second;
+	first.id = 70; first.value = 1; first.label = "System \"Type\""; first.values = {"Auto", "PAL"};
+	second.id = 47; second.page = "Audio & Video"; second.label = "Palette"; second.values = {"A", "B"};
+	second.disabled = second.next_launch = true;
+	const std::vector<mister::CoreOption> options = {first, second};
+	const std::string encoded = mister::daemon::EncodeResponse(2, true, Status{}, "v1", nullptr, nullptr, nullptr, nullptr, nullptr,
+		nullptr, nullptr, nullptr, nullptr, &options);
+	assert(encoded.find(",\"core_options\":[{\"id\":70,\"label\":\"System \\\"Type\\\"\",\"values\":[\"Auto\",\"PAL\"],\"value\":1},"
+		"{\"id\":47,\"page\":\"Audio & Video\",\"label\":\"Palette\",\"values\":[\"A\",\"B\"],\"value\":0,\"disabled\":true,\"next_launch\":true}]") !=
+		std::string::npos);
+	assert(mister::daemon::EncodeResponse(2, true, Status{}, "v1").find("core_options") == std::string::npos);
+}
+
 std::string SlotTuple(const std::string& package, const std::string& slots)
 {
 	const std::string digest(64, 'e');
@@ -2123,6 +2157,7 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 
 int main(int argc, char** argv)
 {
+	TestCoreOptionsAreReadAndSet();
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
  TestCaptureFrameProtocol();
