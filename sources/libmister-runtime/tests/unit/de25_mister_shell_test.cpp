@@ -125,6 +125,7 @@ public:
 	bool Burst() const { return (version & 0xffffu) >= 6; }
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
+		if (deaf) return;
 		if (!(now & FesMisterShellGpCoreIdStrobeMask)) { gpi = FesMisterShellCoreMagic; return; }
 		const std::uint32_t base = (FesMisterShellGpVersion << FesMisterShellGpVersionShift) |
 			(wide ? FesMisterShellGpWideMask : 0);
@@ -232,6 +233,8 @@ public:
 	std::vector<std::uint16_t> bank;
 	int commits = 0;
 	bool file_busy = false;
+	// The core takes each word and answers none.
+	bool deaf = false;
 	// 1.7: STATUS SDRAM_TWO_CHIPS, and the last UIO_SET_MEMSZ word.
 	bool two_chips = false, memsz_in_reset = false;
 	std::uint16_t memsz = 0;
@@ -390,6 +393,29 @@ void TestAMissingMagicTimesOut()
 	} silent(fake, clock);
 	De25MisterShellSpi quiet(silent, clock);
 	assert(quiet.SynchronizeCore(50).code == mister::ErrorCode::core_mismatch);
+}
+
+void TestAStalledWaitNamesWhatItWaitedFor()
+{
+	struct Advancing final : Clock {
+		std::uint64_t NowMs() const override { return now += 10; }
+		mutable std::uint64_t now = 0;
+	};
+	const auto stalled = [](FakeShell& fake, const std::string& message) {
+		Advancing clock;
+		De25MisterShellSpi shell(fake, clock);
+		assert(shell.Identify(0, 1000).ok() && shell.SynchronizeCore(1000).ok());
+		if (message.find("GPO") != std::string::npos) fake.busy = 1000; else fake.deaf = true;
+		const mister::Error error = shell.Exchange(kUserIoTarget, {0x14}, nullptr, clock.now + 200);
+		assert(error.code == mister::ErrorCode::io_failed && error.phase == "transport");
+		assert(error.message == message);
+	};
+	// The core's clock has stopped: the last word stays in flight.
+	FakeShell stopped;
+	stalled(stopped, "deadline exceeded: the core has not taken the last GPO word, GPO 0x80000000");
+	// The core runs, but its acknowledge never follows the strobe.
+	FakeShell deaf;
+	stalled(deaf, "deadline exceeded: the core has not acknowledged a word, GPI 0x00040000");
 }
 
 void TestConfigurationStringStopsAtItsFirstZero()
@@ -1528,6 +1554,7 @@ int main()
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();
+	TestAStalledWaitNamesWhatItWaitedFor();
 	TestConfigurationStringStopsAtItsFirstZero();
 	TestTheConsoleReturnsTheCoresFinishedLines();
 	TestOverflowCutsTheBufferedFragment();

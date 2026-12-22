@@ -82,6 +82,10 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		return
 	}
 	if a.console.open {
+		if a.console.desktop.initialized {
+			a.handleDesktopCommandLocked(cmd, now)
+			return
+		}
 		switch cmd {
 		case CmdBack:
 			a.closeConsoleLocked()
@@ -289,6 +293,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickThemeRevertLocked(now)
 	a.tickDisplayRefreshLocked(now)
 	a.tickSetupLocked(now)
+	a.tickDevModeLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.tickAttractLocked(now)
