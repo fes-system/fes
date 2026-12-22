@@ -123,7 +123,7 @@ func drawRetroListFooter(dev gfx.Device, labels map[string]gpuTexture, used map[
 	inner := panel.W - 16*s
 	hintY := panel.Y + panel.H - 4*s - step
 	if status = strings.TrimSpace(status); status != "" {
-		y := panel.Y + panel.H - panel.FooterH + 4
+		y := panel.Y + panel.H - panel.FooterH + 4*s
 		for i, line := range gfx.WrapTextWeight(status, l.px(firmwareCardText, body), inner, 2, body) {
 			if y+step > hintY {
 				break
