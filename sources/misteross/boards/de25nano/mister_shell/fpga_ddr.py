@@ -40,6 +40,9 @@ DIRECTORY = "fes_fpga_ddr"
 SOURCES = {SHELL + "fpga_ddr.py", SHELL + RTL, SHELL + BOARD_RTL, SHELL + SDC,
            BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl"}
 RECORD = "fpga_ddr"
+# The clock bridges ../ramtest/emif-b.tcl adds. Platform Designer writes them
+# at generation, beside a project of its own that it names after the script.
+BRIDGES = tuple(f"ip/{SYSTEM}/{SYSTEM}_{name}.ip" for name in ("fabric100", "control50"))
 # (port, conduit role, direction, width), as the shell component exports them.
 CONDUIT = (("clk", "Output", 1), ("calibrated", "Input", 1), ("controller_ready", "Input", 1),
            ("awvalid", "Output", 1), ("awready", "Input", 1), ("awaddr", "Output", 30), ("awlen", "Output", 8),
@@ -235,6 +238,7 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
         raise ValueError("GHRD LPDDR4 bank B pin assignments are missing")
     qsf += "\n# The board's FPGA-only LPDDR4 (mister_shell/fpga_ddr.py).\n"
     for kind, name in (("QSYS_FILE", SYSTEM + ".qsys"), ("IP_FILE", controller.as_posix()), ("IP_FILE", reset),
+                       *(("IP_FILE", name) for name in BRIDGES),
                        ("SYSTEMVERILOG_FILE", "axil_driver_calibration.sv"), ("VERILOG_FILE", BOARD_RTL)):
         qsf += f"set_global_assignment -name {kind} {DIRECTORY}/{name}\n"
     qsf_path.write_text(qsf)
@@ -265,8 +269,11 @@ def generate_system(project, hps, tool):
     memory = project / DIRECTORY
     log = project.parent / "fpga-ddr-integration.log"
     hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script", "--script=" + PREPARE], memory, log)
-    if re.search(r"\bError:", log.read_text()) or not (memory / (SYSTEM + ".qsys")).is_file():
-        raise ValueError("Platform Designer made no LPDDR4 system; retained " + str(log))
+    made = {path.relative_to(memory).as_posix() for path in (memory / "ip" / SYSTEM).glob("*.ip")}
+    if (re.search(r"\bError:", log.read_text()) or not (memory / (SYSTEM + ".qsys")).is_file() or
+            made != set(BRIDGES)):
+        raise ValueError("Platform Designer made no LPDDR4 system, or other IP than its two clock bridges; "
+                         "retained " + str(log))
 
 
 def verify(output, hps, sha, machine_record):
