@@ -22,7 +22,8 @@ module hdmi_pr_realcore_slot_idle (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0] PERSONA_ID = 32'hc0030001;
 
@@ -59,7 +60,8 @@ module hdmi_pr_realcore_slot_idle (
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
-            audio_sample   <= 16'd0;
+            audio_left     <= 16'd0;
+            audio_right    <= 16'd0;
             win_address    <= 28'd0;
             win_burstcount <= 8'd0;
             win_read       <= 1'b0;
@@ -84,7 +86,8 @@ module hdmi_pr_realcore_slot_idle (
                 end
             end
             gpi          <= gpo_q ^ counter ^ PERSONA_ID ^ {28'd0, grant_q, win_wait_q, win_rvalid_q, win_wresp_q} ^ win_rdata_fold;
-            audio_sample <= (req_q && addr_q == 8'hff) ? gpo_q[15:0] : 16'd0;
+            audio_left   <= (req_q && addr_q == 8'hff) ? gpo_q[15:0]  : 16'd0;
+            audio_right  <= (req_q && addr_q == 8'hff) ? gpo_q[31:16] : 16'd0;
 
             if (req_q && addr_q == 8'hff) begin
                 win_address    <= gpo_q[27:0] ^ counter[27:0];
