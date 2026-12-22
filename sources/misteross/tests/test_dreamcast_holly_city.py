@@ -104,6 +104,26 @@ class HollyCityTest(unittest.TestCase):
                 del incomplete[path]
                 with self.assertRaisesRegex(ValueError, "burst renderer source set|City Escape source record"):
                     holly_city.record_fields(incomplete, preserve_ta_reset=True)
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        for variant in holly_city.BURST_SOURCE_VARIANTS:
+            selected = sources | variant
+            self.assertIs(holly_city.soul_combat_sources(selected), variant)
+            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True), record)
+            board = holly_city.board_source_hashes(selected, hps_only_loader=True)
+            fitted = holly_city.fitted_source_hashes(selected)
+            for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
+                         "fes_holly_frame.sv", "fes_holly_opaque.sv"):
+                path = holly_city.HOLLY + name
+                self.assertEqual(board[name], variant[path])
+                self.assertEqual(fitted["dreamcast/" + name], variant[path])
+                if variant[path] != sources[path]:
+                    for mixed in (sources | {path: variant[path]}, selected | {path: sources[path]}):
+                        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                            holly_city.record_fields(mixed, preserve_ta_reset=True)
+        tampered = sources | {ta: "0" * 64}
+        self.assertIsNone(holly_city.soul_combat_sources(tampered))
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.record_fields(tampered, preserve_ta_reset=True)
 
     def test_burst_clamp_sources_must_match_as_a_set(self):
         sources = self.burst_sources()

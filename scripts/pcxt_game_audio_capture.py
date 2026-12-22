@@ -12,9 +12,10 @@ import wave
 class AudioError(RuntimeError): pass
 MAX_PROGRESS_STALL_NS = 8_000_000_000
 KIT_CAPTURE = {
-    'A': {'card': 'S3', 'raw': 'usb-GENKI_ShadowCast_3_KT044001-video-index0',
-          'loop': 'fes-shadowcast-hil', 'service': 'fes-shadowcast-fanout.service',
-          'usb': ('32ed', '3701', 'KT044001')},
+    # Kit A's MS2109 is on clawz. Powerboat's fes-shadowcast-hil pulls the
+    # LAN video stream; there is no local USB capture or ALSA card for Kit A.
+    'A': {'loop': 'fes-shadowcast-hil', 'service': 'fes-shadowcast-fanout.service',
+          'bridge': 'clawz', 'stream': 'http://192.168.10.172:8092/stream'},
     'B': {'card': 'D4KPRO', 'raw': 'usb-ASUS_4KPRO_802B003090700329-video-index0',
           'loop': 'fes-4kpro-hil', 'service': 'fes-4kpro-fanout.service',
           'usb': ('0b05', '1ab9', '802B003090700329')},
@@ -34,9 +35,19 @@ def kit_capture(kit):
     except (KeyError, TypeError):
         raise AudioError('unsupported kit capture mapping') from None
 
+def local_kit_capture(kit):
+    """Return a mapping that can bind local Powerboat USB video and ALSA audio."""
+    expected = kit_capture(kit)
+    if all(key in expected for key in ('card', 'raw', 'usb')):
+        return expected
+    bridge = expected.get('bridge')
+    if bridge:
+        raise AudioError('Kit '+str(kit)+' has no local Powerboat audio capture; HDMI is bridged from '+bridge)
+    raise AudioError('Kit '+str(kit)+' has no local Powerboat audio capture')
+
 def capture_identity(kit, *, sysroot=Path('/sys'), procroot=Path('/proc'), devroot=Path('/dev'), runner=subprocess.run):
     """Bind ALSA and fanout video to one expected physical USB capture card."""
-    expected = kit_capture(kit)
+    expected = local_kit_capture(kit)
     raw = devroot/'v4l/by-id'/expected['raw']
     loop = devroot/'v4l/by-id'/expected['loop']
     def usb(node):
@@ -78,7 +89,7 @@ def capture_identity(kit, *, sysroot=Path('/sys'), procroot=Path('/proc'), devro
 
 class AudioRecorder:
     def __init__(self, evidence, kit):
-        expected = kit_capture(kit)
+        expected = local_kit_capture(kit)
         self.evidence = Path(evidence)
         self.device = 'hw:CARD='+expected['card']+',DEV=0'
         self.kit = kit

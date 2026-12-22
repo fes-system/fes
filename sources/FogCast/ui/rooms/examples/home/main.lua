@@ -19,6 +19,7 @@
 --
 -- LB/RB switch tabs; the tab used last opens next time. Up from the top
 -- row reaches the header routes: Settings, and Get More with a catalog.
+-- A kit in developer mode adds Hold kit (room.dev_mode).
 -- While setup is unfinished (room.setup.unfinished) a Finish setup banner
 -- takes the Continue slot. Home is the root: Back here stays here. GUIDE
 -- opens Settings as everywhere. The kit name is at the footer's right end.
@@ -68,6 +69,26 @@ local tab = saved.tab == "SYSTEMS" and 2 or 1
 
 -- Header routes focus, on either tab.
 local in_menu, menu_i = false, 1
+
+-- In developer mode the header also has Hold kit, or Release kit while held,
+-- and the footer says who has the kit. dev_word is that footer text, empty
+-- off developer mode; refresh_dev follows changes made outside this room.
+local dev_word = ""
+local function refresh_dev()
+  local dev = room.dev_mode and room.dev_mode()
+  local had = MENU[1].id == "hold"
+  if dev and not had then table.insert(MENU, 1, { id = "hold" }) menu_i = menu_i + 1 end
+  if had and not dev then table.remove(MENU, 1) menu_i = math.max(1, menu_i - 1) end
+  if not dev then
+    dev_word = ""
+    return had
+  end
+  local was, was_label = dev_word, MENU[1].label
+  MENU[1].label = dev.hold and "Release kit" or "Hold kit"
+  dev_word = dev.user ~= "" and ("In use by " .. dev.user) or (dev.hold and "Held for you" or "Open to tests")
+  if dev.hold and dev.user ~= "" then dev_word = dev_word .. ", then yours" end
+  return not had or was ~= dev_word or was_label ~= MENU[1].label
+end
 
 -- GAMES state. area is "continue" (the banner while setup is unfinished),
 -- "rail" or "shelf". filter_i always names the active library filter;
@@ -196,6 +217,8 @@ local function publish_menu()
   local item = MENU[menu_i]
   if item.id == "catalog" then
     destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
+  elseif item.id == "hold" then
+    destination.set{ kind = "action", action = "kit_hold", label = item.label, status = dev_word }
   else
     destination.set{ kind = "action", action = "settings", label = "Settings" }
   end
@@ -441,6 +464,7 @@ end
 
 function update()
   F.update()
+  if refresh_dev() then publish() end
   if query_due and room.time >= query_due then
     query_due = nil
     shelf_i = 1
@@ -898,7 +922,9 @@ local function header(grid)
 end
 
 local function kit_name()
-  return room.kit_name and room.kit_name() or ""
+  local name = room.kit_name and room.kit_name() or ""
+  if dev_word == "" then return name end
+  return name == "" and dev_word or (name .. "  " .. dev_word)
 end
 
 -- The banner names the setup steps Skip setup left, in words.
@@ -1217,7 +1243,7 @@ function draw()
   painted = { w = room.width, h = room.height, name = name, covers = {}, icons = {} }
   local grid = g()
   retro.background(grid)
-  if in_menu then header(grid) else gfx.segment("header|" .. tab, header, grid) end
+  if in_menu then header(grid) else gfx.segment("header|" .. tab .. "|" .. (dev_word ~= "" and MENU[1].label or ""), header, grid) end
   if tab == 2 then draw_systems(grid) else draw_games(grid) end
   gfx.paint({ { "c", th().background } })
 end
