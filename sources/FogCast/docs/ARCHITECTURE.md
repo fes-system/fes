@@ -1526,9 +1526,11 @@ Factory Coleco format-4 packages link the 8 KiB BIOS and 16 KiB cartridge into
 the RBF at launch and do not expose a live media unit. Home and F12 during
 Coleco play open the `example.coleco-arcade` title selector over the running
 session. On a kit display plane, the room is drawn and accepts pointer input
-while it has focus. A selected title says that the running cartridge is fixed
-and that Stop is required before choosing another; Confirm cannot launch over the active
-session. This catalog route remains the Home/F12 action and Coleco does not fall
+while it has focus. It draws in the retro look with its own legend
+(`destination_panel = "none"`); the launcher's status goes on the right of
+the room's retro footer bar (`drawRetroFooterStatus`, as for every no-panel
+room) and says that the running cartridge is fixed and that Stop is required
+before choosing another; Confirm cannot launch over the active session. This catalog route remains the Home/F12 action and Coleco does not fall
 through to the ZX81-only `example.hardware` workbench. With the Coleco room
 closed, Guide opens **Change media** directly on the kit display plane as a
 cartridge picker. Back at the picker roots returns to play in one step without

@@ -3,13 +3,11 @@
 -- package's core id as well as title (game ids are path-derived). Missing
 -- titles are skipped so the room still opens when only some are installed.
 -- Loading results never move the player's selection.
-local List = require "widgets.list"
-local color = require "util.color"
+local retro = require "retro"
 
 local PLATFORM = "coleco"
 local CORE_ID = "fes.coleco"
 local CORE_PLATFORM = "fpga"
-local DEST = 180
 local TMS = { "#21c842", "#54fcfc", "#e54c4c", "#e6c547" }
 
 local CABINETS = {
@@ -20,7 +18,9 @@ local CABINETS = {
   { id = "frog",  label = "Frogger",      search = "Frogger",      note = "Get across the road and the river." },
 }
 
-local list
+local items = {}
+local focus = 1
+local art = {}
 local resolving = 0
 local status = "searching the library..."
 
@@ -43,11 +43,11 @@ local function visible()
 end
 
 local function publish()
-  if resolving > 0 and not (list and list:selected()) then
+  if resolving > 0 and not items[focus] then
     destination.set{ kind = "unresolved", label = "ColecoVision Arcade", resolving = true }
     return
   end
-  local item = list and list:selected()
+  local item = items[focus]
   if not item then
     destination.set{ kind = "unresolved", label = "ColecoVision Arcade" }
     return
@@ -65,20 +65,19 @@ local function publish()
 end
 
 local function show_found()
-  local items = visible()
+  items = visible()
   local want = store.get("focus", CABINETS[1].id)
-  list:set_items(items)
   for i, item in ipairs(items) do
     if item.id == want then
-      list.focus = i
+      focus = i
       break
     end
   end
-  list:clamp()
+  focus = math.max(1, math.min(focus, #items))
   if #items == 0 then
     status = "no Coleco arcade titles in this library yet"
   else
-    status = #items .. " cabinets"
+    status = #items == 1 and "1 cabinet" or (#items .. " cabinets")
   end
   publish()
 end
@@ -93,11 +92,7 @@ local function resolve(cab)
       if result.state ~= "missing" and kept and #kept > 0 then
         cab.matches = kept
         cab.game = result.game
-        if result.game then
-          cab.cover = image.cover(result.game.id)
-        elseif kept[1] then
-          cab.cover = image.cover(kept[1].id)
-        end
+        cab.shown = result.game or kept[1]
       end
     end
     if resolving == 0 then show_found() else publish() end
@@ -105,51 +100,38 @@ local function resolve(cab)
 end
 
 function load()
-  local h = math.max(56, room.height - 110 - DEST)
-  list = List.new{
-    id = "cabinets",
-    x = 32,
-    y = 110,
-    w = math.min(560, room.width - 320),
-    h = h,
-    row_h = 56,
-    size = 22,
-    items = {},
-  }
+  art = retro.cover_art()
   publish()
   for _, cab in ipairs(CABINETS) do
     resolve(cab)
   end
 end
 
+local function move(i)
+  if not items[i] then return false end
+  focus = i
+  store.set("focus", items[i].id)
+  publish()
+  return true
+end
+
 function on_input(cmd)
-  if list and list:input(cmd) then
-    local item = list:selected()
-    if item then store.set("focus", item.id) end
-    publish()
-    return true
-  end
+  if cmd == "up" then return move(focus - 1) or #items > 0 end
+  if cmd == "down" then return move(focus + 1) or #items > 0 end
   return false
 end
 
-function on_hover(id)
-  if list and list:on_hover(id) then
-    local item = list:selected()
-    if item then store.set("focus", item.id) end
-    publish()
-  end
+local function cabinet_hit(id)
+  local n = tonumber(string.match(id or "", "^cab:(%d+)$"))
+  return n ~= nil and move(n)
 end
 
-function on_activate(id)
-  if list and list:on_activate(id) then
-    local item = list:selected()
-    if item then store.set("focus", item.id) end
-    publish()
-  end
-end
+function on_hover(id) cabinet_hit(id) end
+function on_activate(id) cabinet_hit(id) end
 
 function on_resume()
-  local item = list and list:selected()
+  art = retro.cover_art()
+  local item = items[focus]
   if item and item.game then
     destination.play_history(item.game)
   end
@@ -157,27 +139,45 @@ function on_resume()
 end
 
 function draw()
-  local w, h = room.width, room.height
-  gfx.clear(room.theme.background)
-  gfx.rect(0, 0, w, 96, color.shade(room.theme.background, 0.7))
-  gfx.rect(0, 96, w, 4, room.theme.accent)
+  local g = retro.grid()
+  local t = room.theme
+  gfx.clear(t.background)
+  retro.background(g)
+  retro.rect(g, 0, 0, g.w, 20, t.header_bar)
+  retro.rect(g, 0, 20, g.w, 1, t.secondary)
+  retro.text(g, "FES", 8, 6, { face = "pixel", color = t.highlight, on = "header_bar" })
+  retro.text(g, "COLECOVISION ARCADE", 8 + retro.measure(g, "FES", 8, "pixel") + 12, 6, { face = "pixel", color = t.secondary, on = "header_bar", dim = true })
+  -- The TMS9918 palette chips mark the machine.
   for i, c in ipairs(TMS) do
-    gfx.rect(32 + (i - 1) * 28, 36, 20, 20, c)
+    retro.rect(g, g.w - 8 - (5 - i) * 12, 6, 8, 8, c)
   end
-  gfx.text("COLECOVISION", 160, 16, { size = 34, bold = true, color = room.theme.accent })
-  gfx.text("ARCADE CABINET", 160, 56, { size = 14, color = "#c8b88a" })
-  gfx.text(status, w - 32, 38, { size = 16, align = "right", color = "#c8b88a" })
-  if list then
-    list:draw{ label = function(item) return item.label end, background = "#1c1810", focus_color = room.theme.accent, focus_text = "#14110c", color = "#f0e6c8" }
+
+  local x, y, w, h = 24, 30, g.w - 48, g.h - 30 - 24
+  retro.bevel(g, x, y, w, h)
+  retro.text(g, retro.fit(g, status, w - 16), x + 8, y + 6, { color = t.on_accent, on = "raised", dim = true })
+  local item = items[focus]
+  local cw, ch = 120, 160
+  local lx, lw = x + 8, w - cw - 32
+  local ry = y + 24
+  for i, cab in ipairs(items) do
+    if ry + 18 > y + h - 8 then break end
+    local on = i == focus
+    if on then retro.select_bar(g, lx, ry, lw, 18) end
+    retro.text(g, cab.label, lx + 4, ry + 1, { color = t.on_accent, on = on and "highlight" or "raised", max_w = lw - 8 })
+    retro.hit(g, "cab:" .. i, lx, ry, lw, 18)
+    if on then retro.focus(g, lx, ry, lw, 18) end
+    ry = ry + 22
   end
-  local item = list and list:selected()
-  if item and item.cover and item.cover.ready then
-    local cw, ch = 160, 210
-    local cx = w - cw - 48
-    local cy = 130
-    gfx.rect(cx - 8, cy - 8, cw + 16, ch + 16, room.theme.accent)
-    gfx.image(item.cover, cx, cy, cw, ch)
+  if item then
+    local cx = x + w - cw - 8
+    retro.cover(g, item.shown or { title = item.label, system = "coleco", core_id = CORE_ID }, cx, y + 8, cw, ch, art)
+    local ny = y + 8 + ch + 6
+    for _, line in ipairs(retro.wrap(g, item.note or "", cw, nil, math.max(1, math.floor((y + h - 4 - ny) / 12)))) do
+      retro.text(g, line, cx, ny, { color = t.on_accent, on = "raised" })
+      ny = ny + 12
+    end
   end
-  gfx.rect(0, h - 8, w, 8, "#6b3e26")
-  publish()
+  -- "Choose", not "Play": while a cartridge runs FES refuses the launch and
+  -- says why in this footer.
+  retro.footer(g, #items > 0 and "A Choose   B Back" or "B Back")
 end

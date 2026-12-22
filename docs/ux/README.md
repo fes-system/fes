@@ -470,6 +470,17 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   read-only explanation when that capability is absent. Physical runtime
   ownership remains unchanged.
 
+## Coleco cartridge picker: retro restyle
+
+`example.coleco-arcade`, the in-play title selector for a running Coleco
+cartridge, uses the retro look (2026-12): FES header with the TMS9918 chips,
+the found cabinets as a list, box art or cover and the cabinet note, and its
+own legend (A Choose, B Back). It draws its own panel (`destination_panel =
+"none"`). The launcher's status for any no-panel room now sits on the right
+of the room's retro footer bar, in an ink that reads on it, so it no longer
+covers the legend; here it says the running cartridge is fixed. Capture in
+[references/coleco](references/coleco/).
+
 ## Get More: retro restyle
 
 `example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
