@@ -88,6 +88,8 @@ constants:
   # ASPECT (1.8): [30:29] the rotation (1.9), [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
   - name: FesMisterShellAspectOffset
     value: 0x34
+  # 0x38 and 0x3c are taken by the audio capture FIFO (PR 891, minor 1.10);
+  # [30:29] of ASPECT by the rotation (PR 850, 1.9). The block is then full.
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001
