@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Bench for fes_mister_dc_blocker.v (sim.py --audio): no sound comes out of a
-// constant input, wherever it rests; a tone keeps its size; a full-scale step
-// saturates instead of wrapping.
+// constant input, wherever it rests, nor out of a core's first step to its
+// running level; a tone keeps its size; a full-scale step saturates instead of
+// wrapping.
 #include "Vfes_mister_dc_blocker.h"
 #include "verilated.h"
 #include <algorithm>
@@ -12,6 +13,7 @@
 namespace {
 constexpr int kTick = 1042;
 constexpr int kRate = 48000;
+constexpr int kSettle = (1 << 20) / kTick + 2;
 
 void check(bool ok, const char* what)
 {
@@ -41,6 +43,13 @@ struct Bench {
 		clear();
 		t.hold = 0;
 	}
+	// Past the first move and its settling time, at rest at `value`.
+	void start(int value)
+	{
+		reset(value ? 0 : 1);
+		for (int i = 0; i < kSettle; ++i) sample(value);
+		check(low == 0 && high == 0, "a core's first step is heard");
+	}
 };
 } // namespace
 
@@ -53,14 +62,22 @@ int main(int argc, char** argv)
 		for (int i = 0; i < 100; ++i) b.sample(rest);
 		check(b.low == 0 && b.high == 0, "a core at rest is not silent after reset");
 	}
+	// A core starts long after its reset, and moves to its running level then:
+	// the NES goes from -32768 to -7537. That is silent, and sound follows.
+	b.reset(-32768);
+	for (int i = 0; i < kRate / 4; ++i) b.sample(-32768);
+	for (int i = 0; i < kSettle; ++i) b.sample(-7537);
+	check(b.low == 0 && b.high == 0, "a core's step to its running level is heard");
+	b.sample(-7537 + 5000);
+	check(b.high > 4900, "sound does not start once the core has settled");
 	// The rest level moves without a reset.
-	b.reset(0);
+	b.start(0);
 	for (int i = 0; i < kRate / 2; ++i) b.sample(-32768);
 	b.clear();
 	for (int i = 0; i < 100; ++i) b.sample(-32768);
 	check(b.low >= -1 && b.high <= 1, "a constant input does not settle to silence");
 	// Full-scale 440 Hz around the bottom-half centre an unsigned core may use.
-	b.reset(-32768);
+	b.start(-32768);
 	auto tone = [&](int samples) {
 		for (int i = 0; i < samples; ++i)
 			b.sample(-16384 + int(std::lround(12000 * std::sin(2 * M_PI * 440 * i / kRate))));
@@ -70,7 +87,7 @@ int main(int argc, char** argv)
 	tone(4800);
 	std::printf("440 Hz, 12000 peak around -16384: %d to %d\n", b.low, b.high);
 	check(std::abs(b.high - 12000) < 60 && std::abs(b.low + 12000) < 60, "a tone changed size or stayed off centre");
-	b.reset(-32768);
+	b.start(-32768);
 	b.sample(32767);
 	check(b.high == 32767 && b.low == 0, "a full-scale step wrapped");
 	std::printf("fes.mister-shell audio bench: PASS\n");

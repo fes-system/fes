@@ -64,6 +64,8 @@ records why ports are forks behind one versioned shell. The contract is
   upstream's `audio_out.v` uses. As there, a DC blocker
   (`fes_mister_dc_blocker.v`) then takes out the level a core rests at, which
   is the bottom of the range for one with unsigned samples (`AUDIO_S` = 0).
+  It also hides the step a core makes to its running level when its game
+  starts: sound begins 21 ms after the core's output first moves.
   `sim.py --audio` is its bench.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
