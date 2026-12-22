@@ -76,6 +76,12 @@ Claim and run:
 ~/lander-hilq/de25_pool.py --owner <name> --needs-video no --wait --run -- <command>
 ```
 
+Before it claims a FREE kit, the pool reads `fogcast/dev-mode.json` from the
+kit over SSH. If the person at the kit holds it, or has turned developer mode
+off, the kit takes no new job and a waiting job stays in the queue. A kit
+without that file, or one that does not answer, is claimed as before. While the
+job runs, the kit's Home screen shows the `--owner` name.
+
 `--needs-video` values, from `de25_pool.py`:
 
 | Value | Routing |
@@ -94,7 +100,7 @@ default to capture-capable unless listed in `DE25_NO_CAPTURE_KITS`.
 `DE25_CAPTURE_KITS` is the highest-precedence allowlist. Record a moved
 physical switch with `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in
 the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
-`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 
 `--wait --run` holds both ledger locks, writes the enclosing
 `de25-pool-run` claim, and exports `DE25_POOL_HELD=1`, `DE25_SERIAL`,

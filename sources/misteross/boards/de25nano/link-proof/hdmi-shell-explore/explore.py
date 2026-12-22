@@ -365,7 +365,7 @@ wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_
 wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
-wire [15:0] slot_audio_sample, mux_latched_audio_left, mux_latched_audio_right;
+wire [15:0] slot_audio_left, slot_audio_right, mux_latched_audio_left, mux_latched_audio_right;
 assign pr_audio_cap_left  = mux_latched_audio_left;
 assign pr_audio_cap_right = mux_latched_audio_right;
 wire [127:0] slot_core_req, pr_latched_core_rsp;
@@ -381,7 +381,8 @@ fes_hdmi_pr_shell_bus pr_bus_inst (
 fes_hdmi_pr_audio_mux pr_audio_mux_inst (
     .clk_sys(system_clk_100_internal),
     .pr_frozen(pr_frozen),
-    .slot_audio_sample(slot_audio_sample),
+    .slot_audio_left(slot_audio_left),
+    .slot_audio_right(slot_audio_right),
     .menu_audio_left(pr_menu_audio_left),
     .menu_audio_right(pr_menu_audio_right),
     .menu_audio_active(pr_menu_audio_active),
@@ -423,7 +424,8 @@ fes_de25_machine_audio fes_audio_inst (
     .win_readdata(slot_win_readdata),
     .win_readdatavalid(slot_win_readdatavalid),
     .win_writeresponsevalid(slot_win_writeresponsevalid),
-    .audio_sample(slot_audio_sample)
+    .audio_left(slot_audio_left),
+    .audio_right(slot_audio_right)
 );
 endmodule
 """
