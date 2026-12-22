@@ -11,6 +11,10 @@
 // Serial frame: start 0, eight data bits LSB first, a control flag, stop 1.
 // Control codes: 0 a new pass starts and the earlier bytes are void, 1 all 256
 // bytes were sent, 2 no EDID arrived, 3 the transmitter did not acknowledge.
+//
+// Its clears are built in logic: Quartus otherwise drives register clears from
+// state bits in both polarities, which signoff refuses (LNT-30023).
+(* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *)
 module fes_de25_edid_reader #(
     parameter [15:0] QUARTER = 16'd125,       // 50 MHz cycles in a quarter SCL period: 100 kHz
     parameter [22:0] WAIT = 23'd5000000,      // 100 ms between a request and each check
