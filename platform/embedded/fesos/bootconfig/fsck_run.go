@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // FSCheckFATSummary carries FAT32 check/repair counters without coupling bootconfig to package fat.
@@ -91,6 +92,12 @@ func RunPendingFSCheck(
 		Ran:     true,
 		Request: req,
 	}
+	// Always use a fresh bounded cleanup context so log persistence, clearing the
+	// one-shot request, and return-target updates still succeed if the checker
+	// context timed out or was cancelled.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cleanupCancel()
+
 	if loadErr != nil {
 		out.Err = loadErr
 		out.Issues = 1
@@ -98,8 +105,8 @@ func RunPendingFSCheck(
 			"FES offline boot storage repair\nresult=ERROR\nissue: invalid %s: %v\nrequest_cleared=true\n",
 			FSCheckReqPath, loadErr,
 		)
-		_ = SaveFSCheckLog(ctx, fsys, out.LogText)
-		_, _ = ClearFSCheckRequest(ctx, fsys)
+		_ = SaveFSCheckLog(cleanupCtx, fsys, out.LogText)
+		_, _ = ClearFSCheckRequest(cleanupCtx, fsys)
 		if flush != nil {
 			_ = flush()
 		}
@@ -198,32 +205,41 @@ func RunPendingFSCheck(
 	}
 
 	out.LogText = b.String()
-	saveErr := SaveFSCheckLog(ctx, fsys, out.LogText)
-	if _, clearErr := ClearFSCheckRequest(ctx, fsys); clearErr != nil && out.Err == nil {
+	saveErr := SaveFSCheckLog(cleanupCtx, fsys, out.LogText)
+	if _, clearErr := ClearFSCheckRequest(cleanupCtx, fsys); clearErr != nil && out.Err == nil {
 		out.Err = fmt.Errorf("clear %s: %w", FSCheckReqPath, clearErr)
 	}
 	if saveErr != nil && out.Err == nil {
 		out.Err = fmt.Errorf("save %s: %w", FSCheckLogPath, saveErr)
 	}
 
+	wantRebootToLinux := false
 	if req.Return == OSLinux {
+		var selectErr error
 		cfg, src, cfgErr := Load(fsys)
 		if cfgErr == nil && src == "file" && cfg.Default == OSLinux {
-			if _, err := ClearNextIfTarget(ctx, fsys, OSFesOS); err != nil && out.Err == nil {
-				out.Err = err
+			_, selectErr = ClearNextIfTarget(cleanupCtx, fsys, OSFesOS)
+		} else {
+			_, selectErr = SelectOS(cleanupCtx, fsys, OSLinux, false)
+		}
+		if selectErr != nil {
+			if out.Err == nil {
+				out.Err = selectErr
 			}
 		} else {
-			if _, err := SelectOS(ctx, fsys, OSLinux, false); err != nil && out.Err == nil {
-				out.Err = err
-			}
+			wantRebootToLinux = true
 		}
-		out.RebootToLinux = true
 	}
 
+	flushErr := error(nil)
 	if flush != nil {
-		if flushErr := flush(); flushErr != nil && out.Err == nil {
+		flushErr = flush()
+		if flushErr != nil && out.Err == nil {
 			out.Err = flushErr
 		}
+	}
+	if wantRebootToLinux && flushErr == nil {
+		out.RebootToLinux = true
 	}
 	return out
 }

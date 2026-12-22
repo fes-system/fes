@@ -216,4 +216,40 @@ func TestRunPendingFSCheckNoOpAndRepairAndCorrupt(t *testing.T) {
 	if cfg.Default != OSLinux || cfg.Next != "" {
 		t.Fatalf("expected default=linux next='', got %+v", cfg)
 	}
+
+	// 5. Checker timeout still persists log, clears request, and updates return OS via live cleanup context.
+	m = newMemFS()
+	_ = Save(ctx, m, Config{Default: OSFesOS})
+	_ = SaveFSCheckRequest(ctx, m, FSCheckRequest{Target: FSCheckTargetFAT, Return: OSLinux})
+	expiredCtx, cancel := context.WithCancel(context.Background())
+	out = RunPendingFSCheck(expiredCtx, m, func() error { m.flushes++; return nil },
+		func(context.Context) (FSCheckFATSummary, error) {
+			cancel()
+			return FSCheckFATSummary{}, context.DeadlineExceeded
+		}, nil)
+	if !out.Ran || !errors.Is(out.Err, context.DeadlineExceeded) || !out.RebootToLinux {
+		t.Fatalf("unexpected timeout outcome: %+v", out)
+	}
+	if _, present, _ := LoadFSCheckRequest(m); present {
+		t.Fatalf("timed-out request must still be cleared")
+	}
+	if logText, present, _ := LoadFSCheckLog(m); !present || !strings.Contains(logText, "result=ERROR") {
+		t.Fatalf("expected ERROR log after timeout, got present=%t %q", present, logText)
+	}
+	cfg, _, _ = Load(m)
+	if cfg.Next != OSLinux {
+		t.Fatalf("expected next=linux persisted after timeout, got %+v", cfg)
+	}
+
+	// 6. Flush failure must suppress RebootToLinux when return selection may not be persisted.
+	m = newMemFS()
+	_ = Save(ctx, m, Config{Default: OSFesOS})
+	_ = SaveFSCheckRequest(ctx, m, FSCheckRequest{Target: FSCheckTargetFAT, Return: OSLinux})
+	out = RunPendingFSCheck(ctx, m, func() error { return errors.New("flush failed") },
+		func(context.Context) (FSCheckFATSummary, error) {
+			return FSCheckFATSummary{Clean: true}, nil
+		}, nil)
+	if out.RebootToLinux || out.Err == nil {
+		t.Fatalf("expected RebootToLinux=false on flush error, got %+v", out)
+	}
 }
