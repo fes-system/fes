@@ -193,10 +193,12 @@ module fes_de25_ramtest_standard #(
     // after lock, which is its ready. The PHY takes the cell from registers
     // loaded once the stepper is ready, as a sweep's cell is, so its capture
     // path is the sweep models' whole, both edges' handoffs included; the
-    // SDRAM leaves reset 2^17 clocks later (sdram_reset_n above).
+    // SDRAM leaves reset 2^17 clocks later (sdram_reset_n above). The
+    // registers are kept whole (preserve): folded to the one value they
+    // reach, synthesis would drop the other edge's handoff.
     localparam integer FIXED_CAPTURE = 1;
-    reg [7:0] cap_phase_use = 8'd0;
-    reg [3:0] cap_clock_use = 4'd0;
+    (* preserve *) reg [7:0] cap_phase_use = 8'd0;
+    (* preserve *) reg [3:0] cap_clock_use = 4'd0;
     always @(posedge machine_clk)
         if (pll_ready) begin
             cap_phase_use <= `FES_RAMTEST_FIXED_PHASE;
