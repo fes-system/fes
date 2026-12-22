@@ -26,7 +26,7 @@ func TestSystemRoomRetroRender(t *testing.T) {
 			game.CoreID = "fes.c64"
 			h.games = []hostclient.Game{game}
 			h.mu.Unlock()
-			app := newTestApp(NewClient(h.server.URL, h.server.Client()), size.w, size.h, 50)
+			app := newTestApp(NewClient(h.server.URL, h.server.Client()), size.w, size.h)
 			app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 			app.SetTheme(theme.Retro())
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
@@ -49,8 +49,8 @@ func TestSystemRoomRetroRender(t *testing.T) {
 			if !s.Room.NoPanel {
 				t.Fatal("the in-game menu should draw its own panel")
 			}
-			if s.Room.Height != s.Grid.contentHeight() {
-				t.Fatalf("room height %d, want the whole content box %d (no workbench footer)", s.Room.Height, s.Grid.contentHeight())
+			if s.Room.Height != s.Screen.contentHeight() {
+				t.Fatalf("room height %d, want the whole content box %d (no workbench footer)", s.Room.Height, s.Screen.contentHeight())
 			}
 			for _, want := range []string{"COMMODORE 64 SETUP", "SELECTED EXPANSION CARDS", "A Choose", "B Back"} {
 				if !roomTextHas(s, want) {

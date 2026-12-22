@@ -319,10 +319,11 @@ func testProgramTapeApp(t *testing.T, initial bool) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480)
 	if err = app.SetPreferenceStore(nativePreferences{}); err != nil {
 		t.Fatal(err)
 	}
+	useLauncherRoom(t, app, nil, backend)
 	platform := &nativeAppPlatform{app: app, service: f.s, device: device, fixture: f}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -379,10 +380,11 @@ func testProgramTapeAppFailure(t *testing.T, initial bool) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480)
 	if err = app.SetPreferenceStore(nativePreferences{}); err != nil {
 		t.Fatal(err)
 	}
+	useLauncherRoom(t, app, nil, backend)
 	platform := &nativeAppPlatform{app: app, service: f.s, device: device, fixture: f, failure: "launch"}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

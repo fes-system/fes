@@ -339,7 +339,10 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	}}, nil
 }
 
-func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selection) (*StoredConfigurationPlan, error) {
+// A direct (format 2) package shares the full-configuration transfer with
+// the standard shell. Its actual device protocol is chosen only after
+// inspecting and admitting the retained archive.
+func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (*StoredConfigurationPlan, error) {
 	i := selection.Inspection()
 	d := i.Descriptor
 	compat, err := runtimeadmission.NewDE25Compatibility()
@@ -349,11 +352,19 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 	if err := compat.CheckArchive(selection.Archive(), i.PackageID); err != nil {
 		return nil, err
 	}
-	if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
+	dreamcast := d.Target.ProgrammingProfile == protocol.DreamcastProfile
+	if dreamcast {
+		if !protocol.DeclaresDreamcast(d) || !l.de25StandardScanout {
+			return nil, errors.New("native fabric: Dreamcast requires the CPU HDMI package and standard scanout platform")
+		}
+		if len(selection.Tape()) != 0 && selection.TapeFormat() != packagestore.DreamcastGDIFormat {
+			return nil, errors.New("native fabric: Dreamcast requires a GDI descriptor")
+		}
+	} else if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
 		return nil, err
 	}
 	if d.Format != 2 || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
-		return nil, errors.New("native fabric: DE25 MiSTer shell format-2 package cannot carry linked ROMs or disks")
+		return nil, errors.New("native fabric: DE25 direct package cannot carry linked ROMs or disks")
 	}
 	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
 
@@ -366,7 +377,7 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 			return nil, err
 		}
 		if !bytes.Equal(metadata, shell.raw) {
-			return nil, errors.New("native fabric: selection differs from DE25 MiSTer shell record")
+			return nil, errors.New("native fabric: selection differs from DE25 direct package record")
 		}
 	} else {
 		if d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
@@ -406,7 +417,7 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 	if i.PackageID != r.PackageID || d.Build.ID != r.BuildID ||
 		d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
 		d.Payload.Size != int64(r.CoreSize) || d.Payload.SHA256 != r.CoreSHA256 {
-		return nil, errors.New("native fabric: selection differs from DE25 MiSTer shell record")
+		return nil, errors.New("native fabric: selection differs from DE25 direct package record")
 	}
 	if payload == nil {
 		key := preflightCacheKey{
@@ -434,7 +445,10 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 		}
 	}
 
-	tape := selection.Tape()
+	var tape []byte
+	if !dreamcast {
+		tape = selection.Tape()
+	}
 	var media0BaseSHA string
 	if len(tape) != 0 {
 		declaresBlob := false
@@ -466,7 +480,8 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
-		misterShell:      true,
+		misterShell:      !dreamcast,
+		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,
 		identity:         id,
@@ -483,6 +498,12 @@ func (l *ProgramLoader) preflightDE25MisterShell(selection *packagestore.Selecti
 		descriptor:    d,
 		tape:          tape,
 		media0BaseSHA: media0BaseSHA,
+	}
+	if dreamcast {
+		// Native capture owns the window at 0x10400. The GD-ROM mailbox
+		// follows that window, separate from the computer GP aperture.
+		p.computer.CPUBase = dreamcastBase
+		p.computer.Span = dreamcastSpan
 	}
 	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
 	return &StoredConfigurationPlan{state: &storedConfigurationPlan{

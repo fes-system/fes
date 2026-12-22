@@ -1061,6 +1061,8 @@ void TestLinuxBackendTogglesPresenterSuppression()
 			current_crop = crop_960;
 			return {};
 		}
+		std::uint32_t DisplayRefreshHz() const override { return refresh_hz; }
+		std::uint32_t refresh_hz = 60;
 		int cap_fd = -1;
 		int scan_fd = -1;
 		bool fail_suppress_after_claim = false;
@@ -1076,6 +1078,9 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(backend->Open(&map).ok());
 	assert(hw.current);
 	assert((hw.history == std::vector<bool>{true}));
+	assert(backend->RefreshHz() == 60u);
+	hw.refresh_hz = 50;
+	assert(backend->RefreshHz() == 50u); // the raster estimate follows the live rate
 	assert(backend->SetScanoutCrop(true).ok() && hw.current_crop);
 	assert(backend->SetScanoutCrop(false).ok() && !hw.current_crop);
 	assert((hw.crop_history == std::vector<bool>{true, false}));

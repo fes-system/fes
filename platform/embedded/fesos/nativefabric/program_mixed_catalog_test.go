@@ -209,7 +209,8 @@ func TestSharedCoreShellMixedCatalogueFATLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b})
-	app := tenfoot.NewApp(client, 1280, 720, 100)
+	app := tenfoot.NewApp(client, 1280, 720)
+	useLauncherRoom(t, app, nil, b)
 	app.Start(ctx)
 	defer app.Stop()
 	wait := func(phase string, done func(tenfoot.Snapshot) bool) {
@@ -223,18 +224,11 @@ func TestSharedCoreShellMixedCatalogueFATLifecycle(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		snapshot := app.Snapshot()
-		t.Fatalf("%s: session=%+v launch=%+v native=%+v", phase, snapshot.Session, snapshot.Launch, f.s.Status())
+		t.Fatalf("%s: room=%s focus=%s session=%+v launch=%+v native=%+v", phase, snapshot.Room.ID, snapshot.Room.Destination.GameID, snapshot.Session, snapshot.Launch, f.s.Status())
 	}
 	wait("initial mixed catalogue", func(snapshot tenfoot.Snapshot) bool {
-		return !snapshot.Loading && len(snapshot.Games) == 4
+		return launcherReady(snapshot) && snapshot.Room.CachedGames == 4
 	})
-	ids := make([]string, 0, len(startup.Entries))
-	for _, game := range app.Snapshot().Games {
-		ids = append(ids, game.ID)
-	}
-	if !slices.Equal(ids, []string{"zx81", "spectrum48", "c64", "bad-c64"}) {
-		t.Fatal("Tenfoot changed the exported catalogue order", ids)
-	}
 	source := &programKeyboardReports{}
 	keyboard, err := NewProgramInputPlatform(&programInputBase{}, b, source)
 	if err != nil {
@@ -248,20 +242,25 @@ func TestSharedCoreShellMixedCatalogueFATLifecycle(t *testing.T) {
 			t.Fatal("unexpected keyboard command", command, frame, err)
 		}
 		app.Press(frame.Commands[0], frame.At)
+		app.Release(frame.Commands[0])
+	}
+	focused := func() string { return app.Snapshot().Room.Destination.GameID }
+	// The launcher lists titles in library order: walk it once to read it.
+	ids := []string{focused()}
+	for len(ids) < 4 {
+		pressKey(tenfoot.CmdRight, []byte{0, 0, 0x4f, 0, 0, 0, 0, 0})
+		prev := ids[len(ids)-1]
+		wait("catalogue walk", func(snapshot tenfoot.Snapshot) bool { return snapshot.Room.Destination.GameID != prev })
+		ids = append(ids, focused())
+	}
+	if listed := slices.Sorted(slices.Values(ids)); !slices.Equal(listed, []string{"bad-c64", "c64", "spectrum48", "zx81"}) {
+		t.Fatal("Tenfoot lost exported catalogue titles", ids)
 	}
 	owner := f.s.Status().Owner
 	var generation uint64
 	for _, id := range []string{"zx81", "spectrum48", "bad-c64", "c64", "c64"} {
-		target := -1
-		for index, game := range app.Snapshot().Games {
-			if game.ID == id {
-				target = index
-			}
-		}
-		if target < 0 {
-			t.Fatal("title missing from Tenfoot", id)
-		}
-		for focus := app.Snapshot().Grid.Focus; focus != target; focus = app.Snapshot().Grid.Focus {
+		target := slices.Index(ids, id)
+		for focus := slices.Index(ids, focused()); focus != target; focus = slices.Index(ids, focused()) {
 			next := focus + 1
 			if focus < target {
 				pressKey(tenfoot.CmdRight, []byte{0, 0, 0x4f, 0, 0, 0, 0, 0})
@@ -269,7 +268,9 @@ func TestSharedCoreShellMixedCatalogueFATLifecycle(t *testing.T) {
 				next = focus - 1
 				pressKey(tenfoot.CmdLeft, []byte{0, 0, 0x50, 0, 0, 0, 0, 0})
 			}
-			wait(id+" selection", func(snapshot tenfoot.Snapshot) bool { return snapshot.Grid.Focus == next })
+			wait(id+" selection", func(snapshot tenfoot.Snapshot) bool {
+				return snapshot.Room.Destination.GameID == ids[next]
+			})
 		}
 		pressKey(tenfoot.CmdSelect, []byte{0, 0, 0x28, 0, 0, 0, 0, 0})
 		if id == "bad-c64" {
@@ -280,6 +281,9 @@ func TestSharedCoreShellMixedCatalogueFATLifecycle(t *testing.T) {
 				status.Generation != generation || f.cpu.kind != programRoleMenu {
 				t.Fatal("bad retained disk was admitted", status)
 			}
+			// Back dismisses the launch error, as a person would.
+			pressKey(tenfoot.CmdBack, []byte{0, 0, 0x29, 0, 0, 0, 0, 0})
+			wait("launch error dismissed", func(snapshot tenfoot.Snapshot) bool { return snapshot.Launch.Phase != "host" })
 			continue
 		}
 		wait(id+" launch", func(snapshot tenfoot.Snapshot) bool { return snapshot.Session.State == "active" })

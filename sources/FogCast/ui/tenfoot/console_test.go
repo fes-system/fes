@@ -39,7 +39,7 @@ func TestTermScreenVT100Basics(t *testing.T) {
 }
 
 func TestAppConsoleLifecycleAndDrawing(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
 		_, _ = io.WriteString(rw, "READY\r\n")
 		r := bufio.NewReader(rw)

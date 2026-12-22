@@ -29,12 +29,13 @@ type inputBatcher interface {
 	WithInputBatch(uint64, func(computer.IO) error) error
 }
 
-// The native C64 uses fixed live apertures in the same session.
+// Optional fixed live apertures available on the same board transport.
 type c64LiveBatcher interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
 	WithC64PickerBatch(uint64, func(computer.IO) error) error
 	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
 	WithMisterShellBatch(uint64, func(computer.IO) error) error
+	WithDreamcastBatch(uint64, func(computer.IO) error) error
 }
 
 type menuCSRBatcher interface {

@@ -7,8 +7,8 @@ module fes_dreamcast_live_video_tb;
     logic [1:0] fb_depth = 2'b01;
     logic [29:0] fb_size = 30'h00177d3f;
     logic [23:0] fb_address = 24'h10;
-    logic [10:0] h = 0;
-    logic [9:0] v = 10'd724;
+    logic [10:0] h;
+    logic [9:0] v;
     wire hdmi_vs = v >= 10'd725 && v < 10'd730;
     always @(posedge pixel_clk) begin
         if (h == 11'd1649) begin
@@ -25,17 +25,32 @@ module fes_dreamcast_live_video_tb;
     wire [24:0] memory_address;
     wire [7:0] memory_length;
     wire memory_valid, memory_response_ready;
-    reg memory_response_valid = 0;
+    reg memory_response_valid;
     reg [255:0] memory_data;
-    logic [5:0] memory_delay = 0, cycle = 0;
-    logic [24:0] response_address = 0;
-    logic [7:0] beats_left = 0;
+    logic [5:0] memory_delay, cycle;
+    logic [24:0] response_address;
+    logic [7:0] beats_left;
     wire memory_ready = memory_delay == 0 && !memory_response_valid && cycle[2:0] != 3'b000;
     wire last_response = beats_left == 0;
-    int video_bursts = 0, partial_bursts = 0, xrgb_beats = 0, rgb24_beats = 0;
+    int video_bursts, partial_bursts, xrgb_beats, rgb24_beats;
     wire guest_ready, guest_response_valid;
-    reg guest_outstanding = 0;
-    int guest_returns = 0;
+    reg guest_outstanding;
+    int guest_returns;
+    initial begin
+        h = 0;
+        v = 10'd724;
+        memory_response_valid = 0;
+        memory_delay = 0;
+        cycle = 0;
+        response_address = 0;
+        beats_left = 0;
+        video_bursts = 0;
+        partial_bursts = 0;
+        xrgb_beats = 0;
+        rgb24_beats = 0;
+        guest_outstanding = 0;
+        guest_returns = 0;
+    end
     always @(posedge memory_clk) begin
         assert (!video_fault) else $fatal(1, "unexpected Bank B read fault");
         if (guest_ready) begin
@@ -60,7 +75,7 @@ module fes_dreamcast_live_video_tb;
         .pixel_stream_ready(1'b1), .video_select, .video_de, .video_rgb
     );
     fes_dreamcast_video_read reader (
-        .clk(memory_clk), .reset(memory_reset), .guest_address(25'h1000020),
+        .clk(memory_clk), .reset(memory_reset), .guest_address(25'h1000020), .guest_length(8'd0),
         .guest_valid(!memory_reset && !guest_outstanding), .guest_response_ready(1'b1),
         .guest_ready, .guest_response_valid, .video_read, .video_address, .video_beats_after_first, .video_ready,
         .video_fault, .video_pixels, .memory_address, .memory_length, .memory_valid, .memory_response_ready,

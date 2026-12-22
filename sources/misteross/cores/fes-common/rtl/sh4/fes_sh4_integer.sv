@@ -32,8 +32,20 @@ module fes_sh4_integer (
     logic [15:0] high_left, high_right;
     logic [32:0] sum;
     logic divide_q;
-    logic [4:0] shift_right;
-    logic signed [32:0] right_operand;
+    // Shared bidirectional barrel across the existing EXECUTE and
+    // INTEGER_RESULT edges. Reverse for a right shift and complement
+    // around the zero-filling barrel to implement arithmetic sign fill.
+    wire shift_rightward = rhs[31];
+    wire shift_fill = shift_rightward && kind == SHAD && lhs[31];
+    wire [4:0] shift_count = shift_rightward ? 5'd0 - rhs[4:0] : rhs[4:0];
+    logic [31:0] shift_source, shift_partial, shifted_value;
+    logic [2:0] shift_high;
+    logic shift_right_q, shift_fill_q, shift_full_q;
+    wire [31:0] scaled = shift_partial << {shift_high, 2'b0};
+    for (genvar i=0; i<32; i++) begin : shift_direction
+        assign shift_source[i] = (shift_rightward ? lhs[31-i] : lhs[i]) ^ shift_fill;
+        assign shifted_value[i] = (shift_right_q ? scaled[31-i] : scaled[i]) ^ shift_fill_q;
+    end
 
     always_comb begin
         casez (instruction)
@@ -108,7 +120,11 @@ module fes_sh4_integer (
             low_saved <= low_add;
             high_left <= left_add[31:16];
             high_right <= right_add[31:16];
-            shift_right <= 5'b0 - rhs[4:0];
+            shift_partial <= shift_source << shift_count[1:0];
+            shift_high <= shift_count[4:2];
+            shift_right_q <= shift_rightward;
+            shift_fill_q <= shift_fill;
+            shift_full_q <= shift_rightward && rhs[4:0] == 0;
         end
     end
     assign {high_add, unused_high_bit} = {1'b0, high_left, low_saved[16]} + {1'b0, high_right, 1'b1};
@@ -117,7 +133,7 @@ module fes_sh4_integer (
     // DIV1 chooses addition/subtraction using the old Q and M, then derives
     // the new Q using the dividend sign and the carry or borrow of that step.
     assign divide_q = lhs[31] ^ sum[32] ^ is_m;
-    assign right_operand = $signed({kind == SHAD && lhs[31], lhs});
+
 
     always_comb begin
         result = 32'b0;
@@ -190,14 +206,7 @@ module fes_sh4_integer (
             SHLR8: result = lhs >> 8;
             SHLL16: result = lhs << 16;
             SHLR16: result = lhs >> 16;
-            SHAD, SHLD: begin
-                if (!rhs[31])
-                    result = lhs << rhs[4:0];
-                else if (rhs[4:0] == 0)
-                    result = {32{right_operand[32]}};
-                else
-                    result = 32'(right_operand >>> shift_right);
-            end
+            SHAD, SHLD: result = shift_full_q ? {32{shift_fill_q}} : shifted_value;
             default: write_gpr = 1'b0;
         endcase
     end

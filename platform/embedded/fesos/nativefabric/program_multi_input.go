@@ -113,6 +113,8 @@ type ProgramMultiInputPlatform struct {
 	prRetryMouse          *usbhub.MouseUpdate
 	nativeControllers     bool
 	misterShell           bool
+	dreamcast             bool
+	stick                 [2]int8
 	nativeMouse           bool
 	multiMedia            bool
 	sessionDisplayCapable bool
@@ -387,6 +389,11 @@ func (p *ProgramMultiInputPlatform) Next(ctx context.Context) (tenfoot.PlatformI
 	if err != nil {
 		return frame, err
 	}
+	if serial, ok := p.base.(*ProgramSerialPlatform); ok && p.dreamcast && !p.overlayFocused && !p.returnRequested {
+		if err := serial.dreamcastTap(ctx, p.session, &frame); err != nil && !errors.Is(err, ErrProgramSession) && !errors.Is(err, ErrProgramBusy) {
+			return p.handleInputFault(err)
+		}
+	}
 	events, err := p.poll(ctx, false)
 	if err != nil {
 		return p.handleInputFault(err)
@@ -433,6 +440,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 		}
 	}
 	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
+	p.stick = [2]int8{}
 	return nil
 }
 
@@ -478,16 +486,25 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 	return p.neutralizeMouse(ctx)
 }
 
-func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, next [usbhub.MaxPlayerPorts]uint16) error {
+func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, states []usbhub.GamepadPadState) error {
+	next := p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)
+	var stick [2]int8
+	if p.dreamcast {
+		for _, st := range states {
+			if st.Player == 1 {
+				stick = [2]int8{int8(st.LeftX >> 8), int8(st.LeftY >> 8)}
+			}
+		}
+	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
-		if next[port] == p.ctrlPorts[port] {
+		if next[port] == p.ctrlPorts[port] && (port != 0 || stick == p.stick) {
 			continue
 		}
 		var err error
 		if p.prActive {
 			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
 		} else {
-			err = p.backend.service.ControllerButtons(ctx, p.session, port, next[port])
+			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], stick)
 		}
 		if err != nil {
 			return err
@@ -495,5 +512,6 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, ne
 		p.ctrlPorts[port] = next[port]
 	}
 	p.ctrlPorts = next
+	p.stick = stick
 	return nil
 }

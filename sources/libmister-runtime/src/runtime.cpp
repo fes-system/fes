@@ -637,6 +637,18 @@ public:
   return hardware_.PlayMenuAudio(pcm48k_stereo.data(), pcm48k_stereo.size() / 2u);
  }
 
+ Error SetDisplayRefresh(std::uint32_t hz)
+ {
+  if (hz != 50u && hz != 60u) return Invalid("display refresh must be 50 or 60 Hz");
+  {
+   std::lock_guard<std::mutex> lock(mutex_);
+   if (!started_ || stopping_) return Busy("runtime is not started");
+  }
+  // The display owner serializes this against a launch that is binding it, so
+  // a rate chosen mid-launch is not lost.
+  return hardware_.SetDisplayRefresh(hz);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -843,7 +855,7 @@ public:
 			const auto& info = package->info();
 			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
 				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
-				Error{ErrorCode::unsupported_interface, "use the opt-in Dreamcast load with BIOS and GDI", "admission"};
+				Error{ErrorCode::unsupported_interface, "select Dreamcast firmware and optional disc", "admission"};
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3230,12 +3242,16 @@ Error Runtime::BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame
 Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus) {return impl_->SetSessionDisplay(package_id,generation,visible,launcher_focus);}
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
+Error Runtime::SetDisplayRefresh(std::uint32_t hz) {return impl_->SetDisplayRefresh(hz);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
+	if (!files.image_path.empty()) {
+		if (!ValidAbsolutePath(files.image_path) || !files.bios_path.empty() || !files.gdi_path.empty() || !files.flash_path.empty())
+			return Invalid("staged Dreamcast media must be a single absolute path");
+	} else if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,

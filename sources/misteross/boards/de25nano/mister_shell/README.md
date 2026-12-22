@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.9)
+# DE25 MiSTer shell (`fes.mister-shell` 1.10)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -38,6 +38,9 @@ records why ports are forks behind one versioned shell. The contract is
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
   From 1.7 STATUS bit 7 says the image drives both SDRAM chips, and from 1.8
   ASPECT holds the picture shape, and from 1.9 the rotation.
+  From 1.10 `AUDIO_CAP_CSR` (0x38) and `AUDIO_CAP_POP` (0x3c) expose a 48 kHz
+  stereo `0x4143` audio capture FIFO (`fes_audio_capture_fifo`) matching the
+  PR shell's capture registers.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -87,6 +90,10 @@ records why ports are forks behind one versioned shell. The contract is
   one with unsigned samples (`AUDIO_S` = 0). It also hides the step a core
   makes to its running level when its game starts: sound begins 84 ms after
   the core's output first moves.
+  From 1.10 the final stereo pair also crosses into `clk_sys` via a
+  closed-loop toggle handshake and feeds a 2048-deep 48 kHz `0x4143` capture
+  FIFO (`AUDIO_CAP_CSR` `0x38`, `AUDIO_CAP_POP` `0x3c`) for network audio
+  streaming.
   `sim.py --audio` runs their benches.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the

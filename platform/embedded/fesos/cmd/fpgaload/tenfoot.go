@@ -54,6 +54,10 @@ var nativeProgramPlatform tenfoot.Platform
 const tenfootSerialLinked = true
 
 var expectedC64DiskSwap string
+
+// expectedDisplayModes is "1" in a build that offers the 50 Hz output setting
+// (run.py --display-modes), as FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES is on Linux.
+var expectedDisplayModes string
 var expectedLifecycleTrace string
 
 func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore.Store, lease *sdcontrol.Session) {
@@ -120,20 +124,22 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	if err == nil && programWritableVol != nil {
-		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSFesOS); clearErr != nil {
-			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
-		} else if cleared {
-			if flushErr := programWritableVol.Flush(); flushErr != nil {
-				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
-			} else {
-				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
+		if !bootFSCheckRebootToLinux {
+			if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSFesOS); clearErr != nil {
+				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
+			} else if cleared {
+				if flushErr := programWritableVol.Flush(); flushErr != nil {
+					fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
+				} else {
+					fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=fesos")
+				}
 			}
 		}
 		initialBootCfg, initialBootSrc, initialBootErr = bootconfig.Load(programWritableVol)
 		initialTrialCfg, initialTrialPresent, initialTrialErr = bootconfig.LoadTrial(programWritableVol)
 		initialBackupAvail = programWritableVol.HasValidDualBootBackup()
 	}
-	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
+	if err == nil && !bootFSCheckRebootToLinux && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
 		id, seedErr := store.RotateBootID(ctx)
 		if seedErr == nil {
 			programCardBootID = id.String()
@@ -151,7 +157,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	var openedPkgStore *agentapi.FATPackageStore
-	if programWritableFS != nil {
+	if programWritableFS != nil && !bootFSCheckRebootToLinux {
 		var pkgErr error
 		openedPkgStore, pkgErr = agentapi.OpenFATPackageStore(context.Background(), programWritableFS, agentapi.FATPackageStoreConfig{})
 		if pkgErr != nil {
@@ -199,6 +205,31 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	if err != nil {
 		panic(err)
+	}
+	if bootFSCheckRebootToLinux {
+		if paired {
+			parkCtx, parkCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if parkErr := programService.ParkMenu(parkCtx); parkErr != nil {
+				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN park=%v\n", parkErr)
+			}
+			parkCancel()
+		}
+		if usbErr := closeProgramUSB(); usbErr != nil {
+			fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN usb=%v\n", usbErr)
+		}
+		if lease != nil {
+			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN quiesce=%v\n", qErr)
+			}
+		}
+		fmt.Println("FES_NATIVE_BOOT_FSCK_REBOOT target=linux")
+		if shutdownWorkers != nil {
+			shutdownWorkers()
+		}
+		if resetErr := de25nano.Reset(); resetErr != nil {
+			panic(resetErr)
+		}
+		return
 	}
 	if err := programService.AttachPreferences(startup.Preferences); err != nil {
 		panic(err)
@@ -488,10 +519,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
-	app := tenfoot.NewApp(client, width, height, 400)
+	app := tenfoot.NewApp(client, width, height)
 	if firmwarePRSession != nil {
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
+	app.SetDisplayRefreshSetter(setDisplayRefresh)
+	app.SetDisplayModesEnabled(expectedDisplayModes == "1")
 	if len(startup.Themes) > 0 {
 		app.SetInstalledThemes(startup.Themes)
 	}
@@ -558,7 +591,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	})
 	uiHomeRoom = startup.Preferences.NativeHomeRoom()
 	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
-	app.SetHomeRooms(true)
 	app.SetFirstRun(true)
 	app.SetHomeRoom(uiHomeRoom)
 	var platform tenfoot.Platform = serialPlatform
@@ -970,6 +1002,14 @@ func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObserva
 	}
 	_, err = fmt.Printf("FES_NATIVE_MENU_STATE %s\n", raw)
 	e.lastEmit = time.Now()
+	return err
+}
+
+func setDisplayRefresh(_ context.Context, hz int) error {
+	err := scanout.HDMIOutput.Set(hz)
+	if errors.Is(err, scanout.ErrRefreshUnsupported) {
+		return tenfoot.ErrDisplayRefreshUnsupported
+	}
 	return err
 }
 

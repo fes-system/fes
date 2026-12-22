@@ -10,22 +10,28 @@ import (
 )
 
 func TestPairedSDLKeyboardNavigationRemainsAvailable(t *testing.T) {
-	app := pointerCatalog(8)
+	app := pointerApp()
 	defer app.Stop()
 	app.client = NewClient("http://127.0.0.1:1", nil)
 	app.client.paired = true
-	before := app.Snapshot().Grid.Focus
-	// SDL keycode for Right is its scancode with the SDL scancode mask.
-	if dispatchSyntheticSDLKey(app, 1, 1<<30|79, 79, true, time.Now()) {
+	app.mu.Lock()
+	app.settingsOpen = true
+	before := app.settingsIndex
+	app.mu.Unlock()
+	// SDL keycode for Down is its scancode with the SDL scancode mask.
+	if dispatchSyntheticSDLKey(app, 1, 1<<30|81, 81, true, time.Now()) {
 		t.Fatal("paired SDL navigation quit")
 	}
-	if after := app.Snapshot().Grid.Focus; after == before {
-		t.Fatalf("paired SDL Right did not navigate from %d", before)
+	app.mu.Lock()
+	after := app.settingsIndex
+	app.mu.Unlock()
+	if after == before {
+		t.Fatalf("paired SDL Down did not navigate from %d", before)
 	}
 }
 
 func TestSDLKitRemovalCannotQueueOldKeyboardDuringDisplayTransition(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	defer app.Stop()
 	feed := &fakePadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)

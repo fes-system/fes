@@ -886,11 +886,10 @@ func run() (result error) {
 		}
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
-	app := tenfoot.NewApp(client, width, height, 400)
+	app := tenfoot.NewApp(client, width, height)
 	// The built-in Home is the only start screen; setup is not run here.
 	rooms.PrepareDrawAssets()
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
-	app.SetHomeRooms(true)
 	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)

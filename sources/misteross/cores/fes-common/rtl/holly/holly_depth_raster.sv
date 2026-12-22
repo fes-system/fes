@@ -3,6 +3,7 @@
 // while setup computes the gradients and the TA reader fetches the next draw.
 module holly_depth_raster (
     input logic clk, reset, request, submit, clipped, lookahead,
+    input logic depth_offer, depth_present, depth_drop,
     output logic loaded,
     output logic [3:0] raw_address,
     input logic [31:0] raw_data,
@@ -28,11 +29,16 @@ module holly_depth_raster (
     wire clip_rounded = clip_significand[7] && (|clip_significand[6:0] || clip_significand[8]);
     wire [31:0] clip_float = clip_zero ? 32'd0 :
         {1'b0,clip_exponent,clip_significand[30:8]} + 32'(clip_rounded);
-    wire load_word = state == FEED || (state == CLIP_SHIFT && clip_complete);
+    logic early;
+    logic [3:0] returned_address;
+    wire discard = early && depth_drop;
+    wire waiting = state == FEED && early && !depth_present;
+    wire load_word = (state == FEED && !waiting) || (state == CLIP_SHIFT && clip_complete);
     // The pending visibility triangle uses setup while the active
     // triangle keeps its exact plane through the last sampling transfer.
-    wire start = request && state == IDLE && can_start &&
-                 (lookahead || (!busy && !(plane_valid && !bypass && walk_valid)));
+    wire speculate = depth_offer && !depth_drop;
+    wire start = state == IDLE && can_start && (speculate ||
+                 (request && (lookahead || (!busy && !(plane_valid && !bypass && walk_valid)))));
     logic use_saved, saved_valid, saved_failed;
     logic [159:0] saved_plane;
     wire active_valid = use_saved ? saved_valid : plane_valid;
@@ -42,24 +48,36 @@ module holly_depth_raster (
         use_saved ? saved_plane : {x0,y0,q0,gradient_x,gradient_y};
     always_ff @(posedge clk) begin
         if (reset || submit) use_saved <= 0;
-        else if (start) begin
-            use_saved <= 1;
+        // A rejected draw can be followed by another speculative load
+        // before the current span drains. Keep its original plane.
+        else if (start) use_saved <= 1;
+
+        // Track the current plane up to and including the launch edge.
+        // Only the one-bit selector needs the late lookahead decision.
+        if (!use_saved) begin
             saved_valid <= plane_valid;
             saved_failed <= failed;
             saved_plane <= {x0,y0,q0,gradient_x,gradient_y};
         end
     end
-    assign raw_address = state == IDLE ? 4'd0 : prefetch;
+    assign raw_address = state == IDLE ? 4'd0 : waiting ? returned_address : prefetch;
+    always_ff @(posedge clk) begin
+        returned_address <= raw_address;
+        if (reset || discard || submit) early <= 0;
+        else if (start) early <= speculate;
+    end
     assign loaded = state == LOADED;
     always_ff @(posedge clk) begin
-        if (reset) state <= IDLE;
+        if (reset || discard) state <= IDLE;
         else case (state)
-            IDLE: if (start) begin
-                state <= clipped ? CLIP_LOAD : FEED;
+            IDLE: begin
+                // raw_address is zero here. Prepare its successor even
+                // while the request waits for the current plane to retire.
+                if (start) state <= clipped ? CLIP_LOAD : FEED;
                 prefetch <= 4'd1;
                 sent <= 0;
             end
-            FEED: if (load_ready && sent == 8) state <= LOADED;
+            FEED: if (load_word && load_ready && sent == 8) state <= LOADED;
             CLIP_LOAD: begin
                 // The clipped fan is already in screen-space fixed point.
                 // Its rare conversions share this small normalizer.
@@ -86,7 +104,7 @@ module holly_depth_raster (
             sent <= sent + 1'b1;
         end
     end
-    holly_depth_setup setup(.clk, .reset, .cancel(1'b0), .start, .ready(can_start),
+    holly_depth_setup setup(.clk, .reset, .cancel(discard), .start, .ready(can_start),
         .load_ready, .plane_valid, .failed, .load_valid(load_word), .load_data(state == CLIP_SHIFT ? clip_float : raw_data),
         .x0, .y0, .q0, .gradient_x, .gradient_y);
 
@@ -157,14 +175,19 @@ module holly_depth_raster (
     assign second_depth = bypass ? constant_depth : positive_depth(second_value);
     assign weights = bypass ? walk_weights : weight_head;
 `ifdef VERILATOR
-    assert property (@(posedge clk) disable iff (reset) start && !lookahead |-> !lane_busy && !enqueue);
+    assert property (@(posedge clk) disable iff (reset) start && !lookahead && !speculate |-> !lane_busy && !enqueue);
     assert property (@(posedge clk) disable iff (reset) lane_busy |-> active_valid);
-    assert property (@(posedge clk) disable iff (reset) start |-> !use_saved && !submit);
+    assert property (@(posedge clk) disable iff (reset) start |-> !submit);
     assert property (@(posedge clk) disable iff (reset)
-        start && (walk_valid && !bypass || lane_busy) |=>
+        start && !use_saved && (walk_valid && !bypass || lane_busy) |=>
         use_saved && {saved_valid,saved_failed,saved_plane} ==
                      $past({plane_valid,failed,x0,y0,q0,gradient_x,gradient_y}));
-    assert property (@(posedge clk) disable iff (reset) state==FEED |-> load_ready);
+    assert property (@(posedge clk) disable iff (reset) state==FEED && !discard |-> load_ready);
+    assert property (@(posedge clk) disable iff (reset) use_saved && !submit |=>
+        use_saved && $stable({saved_valid,saved_failed,saved_plane}));
+    assert property (@(posedge clk) disable iff (reset)
+        early && state==FEED && load_word |-> depth_present && returned_address == sent + sent/3);
+    assert property (@(posedge clk) disable iff (reset) discard |-> !submit && use_saved);
     assert property (@(posedge clk) disable iff (reset) dequeue |-> weight_head==weight_data[reader]);
     assert property (@(posedge clk) disable iff (reset) bypass |-> !lane_busy);
 `endif

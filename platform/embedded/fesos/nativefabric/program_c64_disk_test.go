@@ -202,7 +202,8 @@ func testTenfootNativeC64DiskSwap(t *testing.T, failSwap, scoped bool) {
 		t.Fatal(err)
 	}
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b})
-	app := tenfoot.NewApp(client, 1280, 720, 100)
+	app := tenfoot.NewApp(client, 1280, 720)
+	useLauncherRoom(t, app, nil, b)
 	app.Start(ctx)
 	defer app.Stop()
 	wait := func(phase string, done func(tenfoot.Snapshot) bool) {
@@ -219,7 +220,7 @@ func testTenfootNativeC64DiskSwap(t *testing.T, failSwap, scoped bool) {
 		t.Fatalf("%s: session=%+v launch=%+v native=%+v", phase, snapshot.Session, snapshot.Launch, f.s.Status())
 	}
 	wait("initial C64 catalogue", func(snapshot tenfoot.Snapshot) bool {
-		return !snapshot.Loading && len(snapshot.Games) == 1 && snapshot.Games[0].ID == "c64"
+		return launcherReady(snapshot) && snapshot.Room.Destination.GameID == "c64"
 	})
 	source := &programKeyboardReports{}
 	keyboard, err := NewProgramInputPlatform(&programInputBase{}, b, source)

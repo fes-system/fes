@@ -177,6 +177,7 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
 } // namespace
 
 int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
     const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
     const bool scene = (argc == 3 || argc == 4) && std::string(argv[1]) == "--scene";
     if (!scene && !snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
@@ -200,6 +201,9 @@ int main(int argc, char** argv) {
         renderer.region_snoop = 0;
         renderer.region_snoop_line = 0;
         renderer.row_pending = 0;
+        renderer.bin_unretired = 0;
+        renderer.dual_enable = 0;
+        renderer.second_ready = 0;
         renderer.list_init = 0;
         renderer.render_context = 0;
         renderer.start = 0;

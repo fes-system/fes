@@ -19,9 +19,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'e5719d0b4845ae2b3b2f8290cfb8251fd0836af634e4c32c45a854525106f667',
+        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '6046168ac54dfb1a8e6415591963e81c42b4f82ad7dd7f3596beb040ba760acc',
+        '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -105,6 +105,13 @@ ASPECT = ('Core to transport: the picture shape and rotation (fes.mister-shell 1
           'toggle in seen. Bounded to 10 ns '
           'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree arrives 3-5 ns after '
           'CLOCK1_50; setup is bounded by set_max_delay.')
+AUDIO_CAP_SAMPLE = ('Machine to transport: held stereo audio capture sample bundle '
+                    '(audio_cap_hold_l, audio_cap_hold_r -> audio_cap_sys_l, audio_cap_sys_r, fes.mister-shell 1.10). '
+                    'fes_de25_mister_shell.v loads audio_cap_hold_* in machine_clk only while '
+                    'audio_cap_toggle equals its synchronised echo audio_cap_ack_sync[1] and flips '
+                    'audio_cap_toggle afterward, holding all 32 bits until clk_sys copies them into '
+                    'audio_cap_sys_* after two-stage audio_cap_toggle_sync and flips audio_cap_seen back. '
+                    'Bounded to 10 ns net/data/skew/max delay and 0 ns min delay.')
 FILE_COUNT = ('Transport to core: the file burst\'s bank word counts (fes.mister-shell 1.6). '
               'fes_mister_file_burst.v writes count_a or count_b in clk_sys with the bank\'s FILE_COMMIT and '
               'flips that bank\'s commit toggle in the same write; the transport refuses FILE_DATA and '
@@ -211,6 +218,10 @@ BASES = (
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
     crossing('CDC-50001', 'aspect', reg('aspect|core_shape[*]'), reg('aspect|shape_q[*]'),
              (CORE, SYS), None, BUNDLE_SDC, ASPECT),
+    crossing('CDC-50001', 'audio-cap-sample',
+             '(?:%s|%s)' % (reg('audio_cap_hold_l[*]'), reg('audio_cap_hold_r[*]')),
+             '(?:%s|%s)' % (reg('audio_cap_sys_l[*]'), reg('audio_cap_sys_r[*]')),
+             (MACHINE, SYS), 32, BUNDLE_SDC, AUDIO_CAP_SAMPLE),
     crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
              (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
     crossing('CDC-50006', 'file-count-b', reg('file_burst|count_b[*]'), reg('file_burst|held_b[*]'),

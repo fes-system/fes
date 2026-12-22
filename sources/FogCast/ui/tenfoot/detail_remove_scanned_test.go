@@ -28,22 +28,22 @@ func TestDetailRemoveDeletesScannedGameOnlyOnTheKit(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	app := removeTestApp(NewClient(server.URL, server.Client()))
+	app := removeTestApp(t, NewClient(server.URL, server.Client()))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.ctx = ctx
-	app.games[0] = hostclient.Game{ID: "sms-sonic", Title: "Sonic", System: "sms"}
+	app.roomDetail = hostclient.Game{ID: "sms-sonic", Title: "Sonic", System: "sms"}
 	app.mu.Lock()
 	if app.startDetailRemovalLocked() {
 		app.mu.Unlock()
 		t.Fatal("desktop launcher offered to delete a scanned game")
 	}
 	app.kitDisplay = true
-	if !app.handleDetailLocked(CmdSortCycle) || app.detailRemoveID != "sms-sonic" || !app.detailSnapshotLocked().RemoveDeletesFile {
+	if !app.handleRoomDetailLocked(CmdSortCycle) || app.detailRemoveID != "sms-sonic" || !app.detailSnapshotLocked().RemoveDeletesFile {
 		app.mu.Unlock()
 		t.Fatal("kit did not offer to delete the scanned game's file")
 	}
-	app.handleDetailLocked(CmdSelect)
+	app.handleRoomDetailLocked(CmdSelect)
 	app.mu.Unlock()
 	select {
 	case path := <-paths:

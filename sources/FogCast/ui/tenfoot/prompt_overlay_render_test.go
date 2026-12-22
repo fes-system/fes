@@ -34,15 +34,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name: "collection menu",
-			slot: "cmenu-hint",
-			draw: drawCollectionMenu,
-			set: func(snap *Snapshot) string {
-				snap.CollectionMenu = CollectionMenuSnapshot{Open: true, Title: "Collections", Rows: []string{"All"}, Hint: "A open  B back"}
-				return snap.CollectionMenu.Hint
-			},
-		},
-		{
 			name: "launch overlay",
 			slot: "launch-ov-hint",
 			draw: drawLaunchOverlay,
@@ -50,16 +41,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				snap.Room.Open = true
 				snap.Launch.Phase = "launching"
 				return launchOverlayCopy(*snap).Hint
-			},
-		},
-		{
-			name: "view picker",
-			slot: "view-hint",
-			draw: drawViewPicker,
-			set: func(snap *Snapshot) string {
-				snap.ViewPicker = true
-				snap.PickerRows = []LibraryView{{ID: "all", Label: "All"}}
-				return viewPickerFooterHint(snap.Affinity)
 			},
 		},
 		{
@@ -79,25 +60,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			set: func(snap *Snapshot) string {
 				snap.Settings = SettingsSnapshot{Open: true, Title: "Settings", Rows: []SettingsRow{{ID: "test", Label: "Test"}}}
 				return settingsDefaultHint(snap.Affinity, "close")
-			},
-		},
-		{
-			name: "filters footer",
-			slot: "flt-status-",
-			draw: drawFilters,
-			set: func(snap *Snapshot) string {
-				hint := "A select  B back"
-				snap.Filters = FilterSnapshot{Open: true, Title: "Filters", Rows: []FilterRow{{ID: "genre", Label: "Genre"}}, Hint: hint}
-				return hint
-			},
-		},
-		{
-			name: "filters default footer",
-			slot: "flt-status-",
-			draw: drawFilters,
-			set: func(snap *Snapshot) string {
-				snap.Filters = FilterSnapshot{Open: true, Title: "Filters", Rows: []FilterRow{{ID: "genre", Label: "Genre"}}}
-				return filterHintFor(snap.Affinity, false)
 			},
 		},
 		{
@@ -148,9 +110,9 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name:        "firmware card hint",
-			keyFragment: "|18|r|",
-			draw:        drawFirmwareCard,
+			name: "firmware card hint",
+			slot: "fwc-hint",
+			draw: drawFirmwareCard,
 			set: func(snap *Snapshot) string {
 				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, LicenceView: true}
 				return firmwareCardHint(snap.Affinity, snap.FirmwareCard)
@@ -180,14 +142,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				return playingRoomLabel(snap.Session) + " · " + hardwareRoomWord(snap.Affinity)
 			},
 		},
-		{
-			name:        "action button prompt",
-			keyFragment: "Play",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-				loungeButton(snap, dev, labels, used, 20, 20, loungeButtonH, "A", "Play", true)
-			},
-			set: func(*Snapshot) string { return "A  Play" },
-		},
 	}
 	families := []struct {
 		name   string
@@ -200,10 +154,10 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 	for _, panel := range panels {
 		for _, family := range families {
 			t.Run(panel.name+"/"+family.name, func(t *testing.T) {
-				app := newTestApp(nil, 1280, 720, 100)
+				app := newTestApp(nil, 1280, 720)
 				snap := app.Snapshot()
-				snap.Grid.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
-				snap.Grid.Layout(1280, 720)
+				snap.Screen.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
+				snap.Screen.Layout(1280, 720)
 				snap.Affinity = InputGamepad
 				snap.Prompts = NewPadPrompts(family.family, nil)
 				rawHint := panel.set(&snap)

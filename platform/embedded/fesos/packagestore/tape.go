@@ -5,6 +5,7 @@ import (
 	"bytes"
 
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -13,6 +14,10 @@ import (
 const MaxRetainedTapeBytes = 16 << 10
 
 const C64DiskFormat = "c64-d64"
+
+// DreamcastGDIFormat retains only the table. The GD-ROM worker reads adjacent
+// tracks from the shared SD lease after reconfiguration.
+const DreamcastGDIFormat = "dreamcast-gdi"
 
 const SpectrumTapeFormat = "spectrum-tape"
 const MaxRetainedSpectrumTapeBytes = 64 << 10
@@ -56,6 +61,8 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedTapeBytes
 	case C64DiskFormat:
 		return int(cg.FesComputerC64DiskBytes)
+	case DreamcastGDIFormat:
+		return dreamcast.MaxGDIBytes
 	case SpectrumTapeFormat:
 		return MaxRetainedSpectrumTapeBytes
 	case SpectrumFullTapeFormat:

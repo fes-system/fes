@@ -52,7 +52,7 @@ func run() error {
 		return err
 	}
 	defer presenter.Close()
-	app := tenfoot.NewApp(nil, 1280, 720, 100)
+	app := tenfoot.NewApp(nil, 1280, 720)
 	window := memory{make([]byte, *stride*720)}
 	for i := range window.data {
 		window.data[i] = 0xa5 // Padding must never be copied as pixels.

@@ -1,7 +1,7 @@
 diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 --- a/fes_holly_texture.sv
 +++ b/fes_holly_texture.sv
-@@ -1,7 +1,7 @@
+@@ -1,11 +1,18 @@
  // Sample direct, VQ, indexed and YUV422 textures through the 64-bit VRAM aperture.
  // Texture coordinates are signed Q14. Weight each one by edge * reciprocal W
  // before dividing by the sum, so interpolation works on perspective geometry.
@@ -10,7 +10,18 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      output logic perspective_dividing,
      input  logic clk, reset, invalidate_all, write_valid,
      input  logic [24:2] write_word,
-@@ -27,12 +27,30 @@
+     input  logic [2:0] write_span,
++    input logic bank_id, retiring, join_setup,
++    input logic interpolate_shade,
++    input logic [3:0] width_base, height_base,
++    input logic [11:0] vq_index_page,
++    output logic joined_launch,
++    output logic footprint_push,
++    input logic [2:0][17:0] front_u,front_v,
+     input  logic fragment_valid,
+     output logic fragment_ready,
+     input  logic [2:0][34:0] weights,
+@@ -27,12 +34,34 @@
      input  logic mip_pending,
      input logic [31:0] project_q,
      input  logic [1:0] project_parity,
@@ -26,6 +37,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    input logic signed [17:0] geom_u_center,geom_v_center,
      input  logic [2:0][31:0] vertex_colors,
      input  logic [2:0][31:0] vertex_offsets,
++    output logic [63:0] ordinary_color,
 +    output logic shade_request_valid,
 +    input  logic shade_request_ready,
 +    output logic [2:0][23:0] shade_request_weights,
@@ -39,12 +51,60 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    output logic caption_req_fire,
 +    output logic [4:0] caption_req_x, caption_req_y,
 +    output logic caption_result_ready,
++    input logic dual_enable, second_ready,
++    output logic second_valid,
++    output logic [28:0] second_address,
      output logic read_valid,
      input  logic read_ready,
      output logic [28:0] read_address,
-@@ -85,10 +103,17 @@
+@@ -42,6 +71,7 @@
+     output logic [31:0] color,
+     output logic [7:0] fog_alpha
+ );
++    wire [22:0] index_origin = {vq_index_page,material[7:0],3'b0};
+     typedef enum logic [2:0] {
+         WAIT_UV, FETCH, SHADE, ROW_SUM, QUAD_ROW1
+     } sample_state_t;
+@@ -50,9 +80,16 @@
+     divider_state_t divider_state;
+     typedef logic signed [44:0] uv_sum_t;
+     typedef logic [43:0] division_t;
++`ifdef VERILATOR
+     wire constant_shade = vertex_colors[0] == vertex_colors[1] && vertex_colors[0] == vertex_colors[2] &&
+                           vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
+-    wire interpolate_shade = packed_gouraud && !constant_shade;
++    always_ff @(posedge clk) if (!reset && (fragment_valid || setup_head || take_uv || decoded_vq_read)) begin
++        assert(interpolate_shade==(packed_gouraud && !constant_shade));
++        assert(width_base==4'd3+{1'b0,material[57:55]});
++        assert(height_base==4'd3+{1'b0,material[54:52]});
++        assert(index_origin=={material[19:0],3'b0}+23'd2048);
++    end
++`endif
+     wire use_full = interpolate_shade || (vq && !bilinear);
+     wire point_mode = !vq && !bilinear && !interpolate_shade;
+     wire bilinear_stream = bilinear && !interpolate_shade;
+@@ -71,11 +108,11 @@
+     wire common_top = !(|(color_diff & 32'h80808080)) && !(|(offset_diff & 32'h80808080));
+     logic [1:0] load_prefix;
+     logic [3:0] divide_digit;
+-    logic [25:0] divisor, load_divisor;
+-    logic [1:0][44:0] load_uv;
++    logic [25:0] divisor;
++    uv_sum_t saved_v;
++    logic [6:0] ordinary;
++    wire full_load = ordinary[0];
+     logic signed [1:0][17:0] fixed_uv;
+-    // The full divider still has a registered load boundary.
+-    (* preserve *) logic full_load;
+     wire full_dividing = divider_state == DIVIDING;
+     logic signed [19:0] tex_u, tex_v;
+     logic signed [14:0] sample_u, sample_v;
+@@ -83,12 +120,19 @@
+     typedef logic [4:0] mip_token_t;
+     mip_token_t prepared_lod[3],head_lod;
      logic fetch_local;
-     logic [3:0] fetch_width;
+-    logic [3:0] fetch_width;
++    logic [3:0] fetch_width, fetch_height;
      logic [22:0] fetch_vq_base;
 -    wire project_context = TOKEN_MIP && geom_enable &&
 -        vq && bilinear && mipmapped && !linear_texture && uv_half==0 &&
@@ -64,16 +124,32 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire need_fast = project_context && bilinear_stream && bilinear_valid[1];
      wire need_full = project_context && divider_state==COORDINATES;
      logic project_done;
-@@ -97,9 +122,64 @@
+@@ -97,9 +141,79 @@
      wire project_start=need_full&&!mip_pending;
      wire project_take=full_owned&&take_full;
      logic qfull,qempty;
 -    logic [20:0] qhead;
 +    logic [29:0] qhead;
-+    wire signed [5:0] sorted_exp=geom_exp;
++    // Split FP depth conversion from perspective scaling. The reservation
++    // travels in qfifo. Sample the complete payload on the same edge,
++    // including the controls that may change on a span boundary.
++    wire extra_q=geom_road && !geom_sorted && geom_small && geom_uv_shift[2:1]==2'b01;
++    logic [31:0] depth_q;
++    logic signed [5:0] sorted_exp;
++    logic [7:0] pack_quad;
++    logic [1:0] pack_parity;
++    logic pack_extra,pack_wide;
++    always_ff @(posedge clk) begin
++        depth_q<=project_q;
++        sorted_exp<=geom_exp;
++        pack_quad<=project_quad;
++        pack_parity<=project_parity;
++        pack_extra<=extra_q;
++        pack_wide<=geom_sorted || geom_road;
++    end
 +    wire [5:0] q_amount=sorted_exp[5] ? 6'(-sorted_exp) : 6'(sorted_exp);
 +    // Mirror both ends for a left shift so both cases share one barrel.
-+    wire [32:0] q_unshifted={project_q,1'b0};
++    wire [32:0] q_unshifted={depth_q,1'b0};
 +    wire [32:0] q_reverse,q_unmirror;
 +    wire [32:0] q_right_guard=(sorted_exp[5] ? q_reverse:q_unshifted)>>q_amount;
 +    for(genvar bitn=0;bitn<33;bitn++) begin : q_direction
@@ -81,7 +157,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        assign q_unmirror[bitn]=q_right_guard[32-bitn];
 +    end
 +    wire [19:0] q_limit=20'hfffff>>q_amount;
-+    wire q_left_good=!(|project_q[31:20]) && !(|(project_q[19:0]&~q_limit));
++    wire q_left_good=!(|depth_q[31:20]) && !(|(depth_q[19:0]&~q_limit));
 +    wire [19:0] q_right_min=q_right_guard[20:1]+{19'd0,q_right_guard[0]};
 +    wire q_right_good=!(|q_right_guard[32:21]) && !(&q_right_guard[20:0]);
 +    wire [19:0] prepared_q=sorted_exp[5] ? q_unmirror[20:1]:q_right_min;
@@ -89,11 +165,10 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    // The sorted pass needs the full quad position. An opaque winner
 +    // only needs parity. Use one position bit for Q when a centered
 +    // 128-wide texture has at least two positive UV scale bits.
-+    wire extra_q=geom_road && !geom_sorted && geom_small && geom_uv_shift[2:1]==2'b01;
-+    wire q_present=project_q!=0 && packed_q_in_domain && (!prepared_q[19] || extra_q);
-+    wire [19:0] q_payload=(geom_sorted || geom_road) ? {q_present,prepared_q[18:0]} :
-+                      {1'b0,|project_q[31:18],project_q[17:0]};
-+    wire [7:0] q_position={project_quad[7:1],extra_q ? prepared_q[19] : project_quad[0]};
++    wire q_present=depth_q!=0 && packed_q_in_domain && (!prepared_q[19] || pack_extra);
++    wire [19:0] q_payload=(pack_wide) ? {q_present,prepared_q[18:0]} :
++                      {1'b0,|depth_q[31:18],depth_q[17:0]};
++    wire [7:0] q_position={pack_quad[7:1],pack_extra ? prepared_q[19] : pack_quad[0]};
      wire qtrack=TOKEN_MIP && geom_track;
      wire new_fragment=fragment_valid && fragment_ready;
 +    wire caption_mode=caption_direct && point_mode && linear_texture && !mipmapped;
@@ -130,7 +205,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
      // One early vote per qualified reciprocal output, even if the global
      // stream cannot advance for a texture hold. Q follows that early
-@@ -110,7 +190,7 @@
+@@ -110,7 +224,7 @@
      wire early_local=early_valid && project_context;
      wire early_offer=early_local && !early_launched && !mip_pending && !geom_wait && !qempty && !full_owned;
      logic early_ready,fast_valid;
@@ -139,7 +214,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire early_fire=early_offer && early_ready;
      wire early_wait=early_valid && (geom_wait || mip_pending ||
                                        (early_local && !early_launched && !early_fire));
-@@ -134,7 +214,7 @@
+@@ -134,7 +248,7 @@
              if(stream_advance) early_launched<=0;
              else if(early_fire) early_launched<=1;
              if(fast_push) begin
@@ -148,14 +223,19 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  fast_wr<=fast_wr+1'b1;
              end
              if(fast_pop) fast_rd<=fast_rd+1'b1;
-@@ -148,43 +228,98 @@
+@@ -148,48 +262,106 @@
  
      wire qpop=qtrack && ((take_full&&!full_owned)||full_fire||early_fire||
                          (bilinear_stream&&stream_advance&&bilinear_valid[1]&&!need_fast));
--    fes_holly_plod_qfifo qfifo(.clk,.reset,.clear(geom_clear),.push(qtrack&&new_fragment),
--        .pop(qpop),.data({project_parity,|project_q[31:18],project_q[17:0]}),.full(qfull),.empty(qempty),.head(qhead));
-+    fes_holly_plod_qfifo #(.DATA_W(30)) qfifo(.clk,.reset,.clear(geom_clear),.push(qtrack&&legacy_fragment),
-+        .pop(qpop),.data({q_position,project_parity,q_payload}),.full(qfull),.empty(qempty),.head(qhead));
+-    // Reserve capacity on acceptance and present the matching Q and parity
+-    // on the next clock, just as the pipelined depth converter does.
+-    logic [20:0] queued_q;
+-    always_ff @(posedge clk) if (qtrack && new_fragment)
+-        queued_q <= {project_parity, |project_q[31:18], project_q[17:0]};
+-    fes_holly_plod_qfifo qfifo(.clk, .reset, .clear(geom_clear), .reserve(qtrack && new_fragment),
+-        .pop(qpop), .data(queued_q), .full(qfull), .empty(qempty), .head(qhead));
++    fes_holly_plod_qfifo #(.DATA_W(30)) qfifo(.clk,.reset,.clear(geom_clear),.reserve(qtrack&&legacy_fragment),
++        .pop(qpop),.data({q_position,pack_parity,q_payload}),.full(qfull),.empty(qempty),.head(qhead));
      // A material context uses either streaming or full coordinates. A
      // full launch owns the shared leaf until its result is taken from
      // the original divider slot, retaining that exact winner Q head.
@@ -174,9 +254,11 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 -    wire [63:0] take_interpolated_color = full_owned ? full_color_q : interpolated_color;
 -    wire take_full_zero = full_owned ? full_zero_q : (divisor == 0);
 -    wire full_offer=project_start && !qempty && !full_owned && !geom_wait && !vote_reset;
-+    wire [1:0][17:0] take_fixed_uv = overlap_mode ? (overlap_live_head ? fixed_uv : overlap_uv[overlap_read]) : saved_full ? full_uv_q : fixed_uv;
-+    wire [63:0] take_interpolated_color = saved_full ? full_color_q : shade_response_color;
-+    wire take_full_zero = overlap_mode ? (overlap_live_head ? divisor == 0 : overlap_zero[overlap_read]) : saved_full ? full_zero_q : (divisor == 0);
++    wire [63:0] pipe_color;
++    wire [1:0][17:0] pipe_uv;
++    wire [1:0][17:0] take_fixed_uv = overlap_mode ? pipe_uv : saved_full ? full_uv_q : fixed_uv;
++    wire [63:0] take_interpolated_color = overlap_mode ? pipe_color : saved_full ? full_color_q : shade_response_color;
++    wire take_full_zero = overlap_mode ? pipe_den[5] == 0 : saved_full ? full_zero_q : (divisor == 0);
 +    // A handoff into the mip voter also consumes this UV token's shade.
 +    // Once owned, the saved shade is independent of the next divider job.
 +    wire full_shade_ready = !interpolate_shade || shade_response_valid;
@@ -236,7 +318,13 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +`endif
 +`ifdef VERILATOR
 +    assert property (@(posedge clk) disable iff (reset)
-+        qtrack && legacy_fragment && geom_sorted |-> q_position==project_quad);
++        qtrack && legacy_fragment && geom_sorted && !geom_clear |=> q_position==$past(project_quad));
++    // The setup pipeline must keep an uncommitted first word from
++    // delaying an otherwise eligible launch.
++    assert property (@(posedge clk) disable iff (vote_reset)
++        qfifo.pending && qempty |->
++            !(early_local && !early_launched && !mip_pending && !geom_wait && !full_owned) &&
++            !(project_start && !full_owned && !geom_wait && full_shade_ready));
 +    assert property (@(posedge clk) disable iff (reset)
 +        (early_fire || full_fire) && extra_q |-> geom_mate && !geom_sorted &&
 +            width_base==7 && vq && uv_half==0 && texture_format==1);
@@ -268,7 +356,33 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  `ifdef VERILATOR
      int unsigned cnt_early,cnt_late,cnt_serial,cnt_serial_block,cnt_late_block;
      int unsigned cnt_early_wait,cnt_qfull,cnt_fast_full,cnt_held_tail,cnt_context,peak_fast;
-@@ -285,9 +420,9 @@
+@@ -258,20 +430,21 @@
+     wire prep_index_local = TOKEN_MIP && bilinear_stream && prepared_lod[1][4];
+     wire head_local = TOKEN_MIP && head_lod[4];
+     wire fetch_token_local = TOKEN_MIP && fetch_local;
+-    wire [3:0] width_base = 4'd3 + {1'b0, material[57:55]};
+     wire [3:0] prep_uv_w = prep_uv_local ? width_base - fast_pick[3:0] : width_log;
+     wire [3:0] prep_wrap_w = prep_wrap_local ? width_base - prepared_lod[0][3:0] : width_log;
+     wire [3:0] prep_wrap_h = prep_wrap_local ? prep_wrap_w : height_log;
+     wire [3:0] head_w = head_local ? width_base - head_lod[3:0] : width_log;
+     wire [3:0] head_h = head_local ? head_w : height_log;
+-    wire [3:0] fetch_w = fetch_token_local ? fetch_width : width_log;
+-    wire [3:0] fetch_h = fetch_token_local ? fetch_w : height_log;
++    // The accepted descriptor already contains the per-level dimensions.
++    // Hold both across every tap, including a change of retirement bank.
++    wire [3:0] fetch_w = fetch_width;
++    wire [3:0] fetch_h = fetch_height;
+     wire [9:0] prep_wrap_um = mask_for(prep_wrap_w);
+     wire [9:0] prep_wrap_vm = mask_for(prep_wrap_h);
+     wire [9:0] fetch_um = mask_for(fetch_w);
+     wire [9:0] fetch_vm = mask_for(fetch_h);
+     wire [22:0] head_vq_base = head_local ?
+-        {material[19:0],3'b0} + 23'd2048 + 23'(mip_blocks(head_w)) : vq_index_base;
++        index_origin + 23'(mip_blocks(head_w)) : vq_index_base;
+     wire [22:0] following_vq_base = fetch_token_local ? fetch_vq_base : vq_index_base;
+ 
+     function automatic logic [9:0] mask_for(input logic [3:0] w);
+@@ -290,9 +463,10 @@
          end
          if(reset) fetch_local<=0;
          else if(take_uv) begin
@@ -277,16 +391,18 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 -            fetch_vq_base<=head_vq_base;
 +            fetch_local<=filter_desc.local_mip;
 +            fetch_width<=filter_desc.w;
++            fetch_height<=filter_desc.h;
 +            fetch_vq_base<=filter_desc.vq_base;
          end
      end
      logic bilinear, flip_u, flip_v, clamp_u, clamp_v;
-@@ -303,17 +438,25 @@
+@@ -308,17 +482,26 @@
      wire packed_texture = indexed_texture || yuv;
      logic [23:0] word_address;
      logic [15:0] texel;
 -    logic cache_texel_valid;
 +    logic cache_texel_valid, raw_cache_valid;
++    logic return_clean;
 +    logic [15:0] raw_cache_texel;
 +    logic [3:1][15:0] raw_cache_adjacent;
      logic [15:0] cache_texel;
@@ -309,7 +425,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic footprint_valid, footprint_pending, footprint_fill;
      logic [3:0][15:0] footprint_data;
      wire footprint_hit = footprint_pending && footprint_valid && !write_valid && !invalidate_all;
-@@ -321,7 +464,7 @@
+@@ -326,7 +509,7 @@
      wire vq_second_half = vq && vq_pair && response_tap != 0;
      logic [3:1][1:0] vq_quad_lanes;
      logic [3:1][15:0] adjacent_texels;
@@ -318,17 +434,65 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic [3:1][3:0] quad_offsets;
      logic [1:0][31:0] quad_row1;
      logic [31:0] expanded_texel;
-@@ -348,7 +491,7 @@
+@@ -343,7 +526,6 @@
+     logic [3:0] point_zero;
+     logic [31:0] point_colors [4];
+     logic [2:0] point_buffered;
+-    logic [31:0] filtered_color;
+     logic output_pending;
+     logic stream_advance, stream_accept;
+     logic [4:0] bilinear_valid;
+@@ -353,9 +535,9 @@
      logic [2:0] bilinear_zero;
      logic [9:0] stream_u, stream_v, first_right, first_lower;
      logic [19:0] stream_index;
 -    logic first_quad, first_vq_column, first_vq_row;
 +    logic first_quad, first_pair, first_pair_x, first_vq_column, first_vq_row;
      logic [3:1][3:0] first_offsets;
-     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
+-    logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
++    logic row_valid, vertical_valid, bilinear_shade_valid;
      logic [31:0] blend_face;
-@@ -371,17 +514,110 @@
-     wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
+     logic [31:0] blend_offset, shade_offset;
+     logic [63:0] filter_metadata [4];
+@@ -363,40 +545,181 @@
+     logic [31:0] vertical_row0, vertical_row1;
+     logic [5:0] vertical_fraction, vertical_inverse;
+     wire output_ready = !output_pending || color_ready;
+-    wire shade_ready = !bilinear_shade_valid || output_ready;
+-    wire blend_ready = !blend_valid || shade_ready;
+-    wire vertical_ready = !vertical_valid || blend_ready;
++    // The product and offset registers form the bilinear output slot.
++    // Saturation is combinational and both operands freeze on a stall.
++    wire [31:0] product_color;
++    wire shade_ready = !bilinear_shade_valid || color_ready;
++    wire vertical_ready = !vertical_valid || shade_ready;
+     wire row_ready = !row_valid || vertical_ready;
+     logic quad_tail;
+     wire handoff_quad = sample_state == QUAD_ROW1 && row_ready;
+-    wire launch_vertical = (sample_state == ROW_SUM || quad_tail) && row_ready;
++    // Retain material ownership through the last palette or YUV response.
++    wire packed_stream = bilinear && packed_texture && !mipmapped && !vq && !linear_texture;
++    wire streaming = packed_stream || (bilinear && !packed_texture && !vq && !linear_texture);
++    wire queue_space, queue_full_quad, queue_offer, probe_grant, probe_hit;
++    wire [3:0][3:0] stream_offsets;
++    wire [3:0][7:0] stream_chroma;
++    wire [21:0] queue_request;
++    wire [3:0][15:0] queue_pixels;
++    wire [81:0] raw_meta;
++    // Snapshot one complete footprint on pop. Decode the upper pair,
++    // then the lower pair. A stalled lower pair owns all row state.
++    logic [73:0] queue_meta;
++    logic [1:0] pair_phase;
++    wire pair_done = pair_phase == 2;
++    wire pair_space = pair_phase == 0 || (pair_done && row_ready);
++    wire queue_pop = streaming && queue_full_quad && pair_space && !reset;
++    wire launch_vertical = (pair_done || sample_state == ROW_SUM || quad_tail) && row_ready;
+     wire advance_vertical = row_valid && vertical_ready;
+-    wire advance_blend = vertical_valid && blend_ready;
+-    wire advance_shade = blend_valid && shade_ready;
+-    wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
++    wire advance_shade = vertical_valid && shade_ready;
++    wire output_push = sample_state == SHADE && output_ready;
      wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
                           (sample_state == ROW_SUM && row_ready) || handoff_quad;
 -    wire take_full = (full_owned ? project_done : (divider_state == COORDINATES && !need_full)) && filter_accept && !mip_pending && !geom_wait;
@@ -348,11 +512,33 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    logic [1:0] descriptor_count;
 +    logic descriptor_read, descriptor_write;
 +    wire descriptor_valid = descriptor_count != 0;
-+    wire filter_launch = filter_accept && !reset;
++`ifdef VERILATOR
++    int back_to_back, arrived, starve_row, offered_row, held_row;
++    logic prev_admit;
++    always_ff @(posedge clk) begin
++        prev_admit <= !reset && streaming && descriptor_pop;
++        if(!reset && streaming && descriptor_valid) begin
++            if (descriptor_pop) begin
++                arrived++;
++                if(prev_admit) back_to_back++;
++            end
++            if(queue_space) offered_row++; else held_row++;
++            if(queue_space && !descriptor_pop) starve_row++;
++        end
++    end
++    final $display("ADMIT count=%d consecutive=%d space=%d held=%d delay=%d",arrived,back_to_back,offered_row,held_row,starve_row);
++`endif
++    // Map one horizontal pair per cycle. The head owns the saved
++    // top row until the bottom row and the queue grant coincide.
++    logic bottom;
++    wire filter_launch = (streaming ? bottom && queue_space : filter_accept) && !reset;
 +    wire descriptor_pop = descriptor_valid && filter_launch;
 +    wire sample_slot_ready = caption_vq_mode ? filter_launch :
 +                             descriptor_count < 2 || descriptor_pop;
-+    wire descriptor_bypass = !descriptor_valid && filter_launch;
++    // Streaming tap mapping always starts at a registered FIFO head.
++    // Other filters retain their immediate handoff on an empty queue.
++    wire descriptor_bypass = !streaming && !descriptor_valid && filter_launch;
++    wire sample_descriptor_t stream_desc = descriptors[descriptor_read];
 +    wire descriptor_push = (take_full || take_bilinear) && !descriptor_bypass;
 +    assign filter_desc = descriptor_valid ? descriptors[descriptor_read] : incoming_desc;
 +    always_comb begin
@@ -418,7 +604,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +                   queued,dequeued,bypassed,full_cycles,held_release,ahead_peak,queue_vq,queue_packed,queue_local,queue_direct);
 +`endif
 +    wire live_full_ready = divider_state == COORDINATES && !need_full && full_shade_ready;
-+    wire take_full = (overlap_mode ? overlap_uv_valid && shade_response_valid :
++    wire take_full = (overlap_mode ? pipe_valid[6] :
 +                      full_owned ? project_done : (direct_full_valid || live_full_ready)) &&
 +                      sample_slot_ready && !mip_pending && !geom_wait &&
 +                      (!caption_vq_mode || caption_result_valid);
@@ -429,24 +615,76 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    wire take_bilinear = bilinear_stream && bilinear_valid[4] && sample_slot_ready && !mip_pending &&
                           (!TOKEN_MIP || bilinear_can_step);
 -    wire take_uv = take_full || take_bilinear;
-+    wire take_uv = descriptor_pop || (descriptor_bypass && (take_full || take_bilinear));
++    wire take_descriptor = descriptor_pop || (descriptor_bypass && (take_full || take_bilinear));
++    assign footprint_push = streaming && descriptor_pop && !mipmapped;
++    wire take_uv = take_descriptor && !streaming;
 +    wire filter_take_full = take_uv && !filter_desc.stream;
 +    wire filter_take_stream = take_uv && filter_desc.stream;
++    // A ready quad owns the free row slot even before its successor
++    // is accepted. Without a successor, ROW_SUM refreshes the same slot.
++    // With one, quad_tail keeps this copy until the row is published.
++    wire load_blend = handoff_quad || (launch_vertical && !quad_tail);
      wire early_quad_take = handoff_quad && take_uv;
      always_ff @(posedge clk) quad_tail <= !reset && early_quad_take;
-     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
+-    wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
 -    wire filter_quad = vq ? footprint_hit || vq_quad || vq_second_half : quad_mode;
++    // Full single taps capture the expanded return in left_texel on FETCH.
++    // SHADE commits the product and offset together when the sink has room.
++    wire issue_product = advance_shade || point_response || output_push;
 +    wire line_pair_first = !vq && line_pair_mode && response_tap == 0 && !footprint_hit;
 +    wire line_pair_second = !vq && line_pair_mode && response_tap == 1;
 +    wire filter_quad = footprint_hit || (vq ? vq_quad || vq_second_half : quad_mode || line_pair_second);
      wire quad_response = sample_state == FETCH && texel_valid && filter_quad;
      wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                             (filter_quad || response_tap[0]);
-@@ -406,12 +642,10 @@
+     logic [5:0] fraction, inverse_fraction;
+-    logic [7:0] filtered_lane [4];
+-    // Each bilinear lane registers one sum of two products per filter stage.
+-    logic [13:0] filter_sum [4], vertical_sum [4];
++    logic [31:0] ordinary_a, ordinary_b;
++    logic [4:0] ordinary_fraction;
++    wire [31:0] horizontal_color;
+     (* multstyle = "dsp" *) logic [17:0] shade_product [4];
+ 
+-    function automatic logic [9:0] wrap_coord(
++`ifdef VERILATOR
++    function automatic logic [9:0] original_wrap(
+         input logic signed [14:0] coordinate,
+         input logic [9:0] mask,
+         input logic [3:0] size_log,
+@@ -411,12 +734,38 @@
          return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
      endfunction
  
 -    function automatic logic [23:0] direct_address(input logic [19:0] idx);
++`endif
++    // Wrap adjacent taps with one mirror and clamp decision. At a
++    // mirror boundary the second tap repeats the first. The signed
++    // 15-bit increment wraps to the negative endpoint at positive max.
++    function automatic logic [19:0] wrap_pair(
++        input logic signed [14:0] coordinate,
++        input logic [9:0] mask,
++        input logic clamp, flip
++    );
++        logic [9:0] a,b;
++        logic edge_hit, reverse_axis, above;
++        edge_hit = &(coordinate[9:0] | ~mask);
++        reverse_axis = flip && |(coordinate[10:0] & ({mask,1'b1} ^ {1'b0,mask}));
++        above = |coordinate[14:10] || |(coordinate[9:0] & ~mask);
++        a = (coordinate[9:0] ^ {10{reverse_axis}}) & mask;
++        b = ((coordinate[9:0]+10'd1) ^ {10{reverse_axis}}) & mask;
++        if (edge_hit && flip) b=a;
++        if (clamp) begin
++            if (coordinate[14]) begin a=0; b=0; end
++            else begin
++                if (above) a=mask;
++                if (above || edge_hit) b=mask;
++                if (&coordinate[13:0]) b=0;
++            end
++        end
++        return {b,a};
++    endfunction
++
 +    function automatic logic [23:0] direct_address(input logic [21:0] base, input logic [19:0] idx);
          logic [19:0] offset;
          offset = !indexed_texture ? idx : texture_format == 1 ? idx >> 2 : idx >> 1;
@@ -457,7 +695,38 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      endfunction
  
      function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
-@@ -481,81 +715,13 @@
+@@ -457,113 +806,35 @@
+         endcase
+     endfunction
+ 
+-    // Decide the high quotient bit first, then the low bit. Keep the
+-    // full intermediate remainder until both decisions are made.
+-    function automatic division_t divide_two_bits(
+-        input division_t partial,
+-        input logic [25:0] den
+-    );
+-        logic [28:0] trial_high, trial_low;
+-        logic [27:0] shifted, high_rest, remainder;
+-        logic unused_high;
+-        shifted = partial[43:16];
+-        trial_high = {1'b0,shifted} - {2'b0,den,1'b0};
+-        high_rest = trial_high[28] ? shifted : trial_high[27:0];
+-        trial_low = {1'b0,high_rest} - {3'b0,den};
+-        remainder = trial_low[28] ? high_rest : trial_low[27:0];
+-        unused_high = &{1'b0,remainder[27:26]};
+-        return {remainder[25:0],partial[15:0],!trial_high[28],!trial_low[28]};
+-    endfunction
+-
+     function automatic division_t initial_dividend(input uv_sum_t n);
+         return n[44] ? -division_t'(n) : division_t'(n);
+     endfunction
+ 
+     assign {bilinear, flip_u, flip_v, clamp_u, clamp_v} = material[62:58];
+-    assign width_log = (4'd3 + {1'b0, material[57:55]}) - (mipmapped ? mip_drop : 4'd0);
+-    assign height_log = mipmapped ? width_log : 4'd3 + {1'b0, material[54:52]};
++    assign width_log = width_base - (mipmapped ? mip_drop : 4'd0);
++    assign height_log = mipmapped ? width_log : height_base;
+     assign minor_log = width_log < height_log ? width_log : height_log;
      assign width_mask = (10'b1 << width_log) - 1'b1;
      assign height_mask = (10'b1 << height_log) - 1'b1;
      assign minor_mask = (10'b1 << minor_log) - 1'b1;
@@ -540,110 +809,312 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    // Divisor zero still consumes an ordered shade reply; the face/offset
 +    // fallback uses the original UV divider's zero flag below.
 +    assign shade_response_ready = !reset && interpolate_shade &&
-+                                  (overlap_mode ? overlap_pop : (direct_full_release || full_fire ||
++                                  (!overlap_mode && (direct_full_release || full_fire ||
 +                                   (take_full && !full_owned && !queue_full_mode)));
      // Per-fragment setup advances as a unit under downstream pressure, with
      // separate registers for the coarse/fine normalization and DSP products.
-     logic [6:0] setup_valid;
-@@ -570,11 +736,93 @@
+-    logic [6:0] setup_valid;
++    logic [6:0] setup_valid, setup_bank;
++    // The depth multiply consumes the new vertex bank at input. Select
++    // U/V again at stage four, then stop before the shared mode decoder.
++    wire back_id = bank_id ^ retiring;
++    wire setup_head = setup_valid[6] && (setup_bank[6]==back_id || join_setup);
++    assign joined_launch = setup_valid[6] && setup_bank[6]!=back_id && setup_advance;
++    wire [2:0][17:0] setup_u = setup_bank[3]==back_id ? u : front_u;
++    wire [2:0][17:0] setup_v = setup_bank[3]==back_id ? v : front_v;
++    always_ff @(posedge clk) if(setup_advance) setup_bank<={setup_bank[5:0],bank_id};
+     logic setup_advance;
+     logic [2:0][58:0] weighted, coarse_input;
+     logic [58:0] combined_weights, combined_coarse;
+@@ -574,20 +845,236 @@
+     logic [2:0][23:0] normalized_weights, product_weights, pair_weights, sum_weights;
      (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
      uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
-     logic [25:0] weight_pair, denominator;
+-    logic [25:0] weight_pair, denominator;
 -    wire full_release = full_fire || (take_full && !full_owned);
-+    wire full_release = overlap_uv_finish || direct_full_release || full_fire || (take_full && !full_owned && !queue_full_mode);
++    logic [25:0] denominator;
++    wire full_release = direct_full_release || full_fire || (take_full && !full_owned && !queue_full_mode);
      wire full_ready = divider_state == DIVIDER_IDLE || full_release;
 -    wire start_full = setup_valid[6] && use_full && full_ready;
 -    assign setup_advance = !setup_valid[6] || (use_full ? full_ready : stream_accept);
 -    assign fragment_ready = setup_advance && !reset && (!qtrack || !qfull || qpop);
+-    assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
+-    // The point stream has constant vertex attributes. In the full
+-    // path carry the offset alpha with the very same output handshake.
+-    logic [7:0] filtered_fog_alpha;
+-    always_ff @(posedge clk) if (output_push)
+-        filtered_fog_alpha <= bilinear ? shade_offset[31:24] : sample_offset[31:24];
+-    assign fog_alpha = point_mode ? vertex_offsets[0][31:24] : filtered_fog_alpha;
+-    assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
 +    wire full_start_ready = full_ready && (!interpolate_shade || shade_request_ready) &&
 +                            (!caption_vq_mode || caption_req_ready);
-+        // Ready-to-join tickets remain in launch order even if the second
-+    // division has a shorter prefix or the second shade completes first.
++    // The setup register owns the entire fragment until its final
++    // slice is issued. An output stall freezes the phase and all data.
 +    wire overlap_mode = queue_full_mode && !caption_vq_mode;
-+    logic [1:0] overlap_count;
-+    logic overlap_read, overlap_write;
-+    logic [1:0] overlap_done, overlap_zero;
-+    logic [1:0][1:0][17:0] overlap_uv;
++    logic [6:0] pipe_valid;
 +    wire overlap_pop = overlap_mode && take_full;
-+    wire overlap_space = overlap_count < 2 || overlap_pop;
-+    wire overlap_launch = !reset && setup_valid[6] && overlap_mode &&
-+                          overlap_space && full_ready && shade_request_ready;
-+    logic divider_ticket;
-+    wire overlap_uv_finish = overlap_mode && divider_state == COORDINATES;
-+    wire overlap_live_head = overlap_uv_finish && divider_ticket == overlap_read;
-+    wire overlap_uv_valid = overlap_count != 0 && (overlap_live_head || overlap_done[overlap_read]);
++    // Point and constant-colour bilinear issue on alternating stream
++    // advances. A held stream stops all six divider stages together.
++    wire pipe_step = !pipe_valid[6] || overlap_pop;
++    wire axis_step = use_full ? pipe_step : stream_advance;
++    wire issue_stream_v = !use_full && point_phase;
++    wire second_half = pipe_valid[0];
++    wire issue_ready = pipe_step && second_half;
++    wire overlap_launch = !vote_reset && setup_head && overlap_mode && pipe_step && !second_half;
++    wire [17:0] axis_result;
++    logic [31:0] shade_result;
++    logic [17:0] first_u;
++    logic [31:0] first_color;
++    assign pipe_uv = {axis_result, first_u};
++    assign pipe_color = {shade_result, first_color};
++    logic [25:0] pipe_den [6];
++    wire [1:0] prefix_in = denominator == 0 ? 2'd0 :
++        (&uv_skip_two) && (!interpolate_shade || common_top) ? 2'd2 :
++        (&uv_skip_one) ? 2'd1 : 2'd0;
 +    always_ff @(posedge clk) begin
-+        if (vote_reset) begin
-+            overlap_count <= 0;
-+            overlap_read <= 0;
-+            overlap_write <= 0;
-+        end else begin
-+            if (overlap_launch) overlap_write <= !overlap_write;
-+            if (overlap_pop) overlap_read <= !overlap_read;
-+            case ({overlap_launch,overlap_pop})
-+                2'b10: overlap_count <= overlap_count + 1'b1;
-+                2'b01: overlap_count <= overlap_count - 1'b1;
-+                default: ;
-+            endcase
++        if(vote_reset) pipe_valid<='0;
++        else if(pipe_step) pipe_valid<={pipe_valid[5:0],overlap_launch};
++        if(axis_step) begin
++            if(pipe_valid[5] || ordinary[5] || (!use_full && !point_phase)) first_u <= axis_result;
++            if(pipe_valid[5] || ordinary[5]) begin
++                first_color <= shade_result;
++            end
++            pipe_den[0]<=issue_stream_v ? pipe_den[0] : full_load ? divisor : denominator;
++            for(int i=1;i<6;i++) pipe_den[i]<=pipe_den[i-1];
 +        end
 +    end
-+    // One UV datapath can release a finished result into its ticket
-+    // while shade catches up, and accept a second input on the same edge.
++    // Build the reciprocal seed during setup, two advances before
++    // accepting U. The RAM and multiply hold with the setup token.
++    wire [25:0] early_den = {2'b0,product_weights[0]} +
++        {2'b0,product_weights[1]} + {2'b0,product_weights[2]};
++    wire [25:0] early_norm = early_den << norm_shift(early_den);
++    (* ramstyle="M20K" *) logic [24:0] uv_seed_rom [512];
++    initial $readmemh("uv-reciprocal.hex",uv_seed_rom);
++    logic [24:0] uv_seed, uv_base;
++    logic [25:0] den_q, norm_q;
++    (* multstyle="dsp" *) logic [50:0] seed_product;
++    always_ff @(posedge clk) if (setup_advance) begin
++        uv_seed <= uv_seed_rom[early_norm[24:16]];
++        den_q <= early_den;
++        norm_q <= early_norm;
++        seed_product <= norm_q * uv_seed;
++        uv_base <= uv_seed;
++    end
++    begin: fast_axis
++        wire signed [44:0] n=(issue_stream_v || full_load) ? saved_v : second_half ? v_sum : u_sum;
++        wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
++        (* multstyle="dsp" *) logic [50:0] newton_product;
++        logic [24:0] seed_d;
++        logic reuse;
++        logic [25:0] reciprocal;
++        logic [43:0] mag, mag_d, mag_r;
++        logic [5:0] sign_q;
++        logic [2:0] ptr;
++        (* ramstyle="M20K, no_rw_check" *) logic [43:0] scratch [8];
++        (* multstyle="dsp" *) logic [47:0] product_lo, product_hi;
++        wire [47:0] upper_product = product_hi + {22'b0,product_lo[47:22]};
++        wire unused_product_bits = &{1'b0,product_lo[21:0],upper_product[47:46],upper_product[25:0]};
++        logic [17:0] qhat, q_mul, q_remainder;
++        (* multstyle="dsp" *) logic [43:0] q_times_den;
++        logic [43:0] residual;
++        wire [17:0] corrected = q_remainder + 18'(residual >= {18'b0,pipe_den[5]});
++        always_ff @(posedge clk) begin
++            if (reset) ptr<=0;
++            else if(axis_step) ptr<=ptr+1'b1;
++            if(axis_step) begin
++                sign_q <= {sign_q[4:0],n[44]};
++                mag <= initial_dividend(n);
++                newton_product <= uv_base * missing;
++                seed_d <= uv_base;
++                reuse <= issue_stream_v || full_load || second_half;
++                // The second issue uses exactly the preceding U scale.
++                if (!reuse) reciprocal <= {1'b0,seed_d} + 26'(newton_product >> 25);
++                mag_d <= mag;
++                scratch[ptr] <= mag;
++                mag_r <= scratch[ptr-3'd3];
++                product_lo <= mag_d[21:0] * reciprocal;
++                product_hi <= mag_d[43:22] * reciprocal;
++                case (norm_shift(pipe_den[2]))
++                    2'd0: qhat<=upper_product[45:28];
++                    2'd1: qhat<=upper_product[44:27];
++                    default: qhat<=upper_product[43:26];
++                endcase
++                q_times_den <= qhat * pipe_den[3];
++                q_mul <= qhat;
++                residual <= mag_r - q_times_den;
++                q_remainder <= q_mul;
++            end
++        end
++        assign axis_result=pipe_den[5]==0 ? 18'b0 : sign_q[5] ? -corrected : corrected;
++`ifdef VERILATOR
++        logic [17:0] exact_uv [6];
++        logic [5:0] exact_valid;
++        always_ff @(posedge clk) begin
++            if(reset) exact_valid<=0;
++            else if(axis_step) begin
++                logic [25:0] scale;
++                scale=issue_stream_v ? pipe_den[0] : full_load ? divisor : denominator;
++                exact_valid<={exact_valid[4:0],ordinary_start || overlap_launch || second_half ||
++                    full_load || (stream_accept && setup_head) || (issue_stream_v && point_valid[0])};
++                exact_uv[0]<=scale==0 ? 18'd0 : 18'($signed(n)/$signed({19'b0,scale}));
++                for(int i=1;i<6;i++) exact_uv[i]<=exact_uv[i-1];
++                if(exact_valid[5]) assert(exact_uv[5]==axis_result)
++                    else $fatal(1,"axis got=%h expected=%h",axis_result,exact_uv[5]);
++            end
++        end
++`endif
++    end
++    // Ordinary setup advances on U. Keep those same three weights
++    // through the offset issue and retain the result until release.
++    logic [2:0][23:0] saved_weights;
++    wire [2:0][23:0] color_weights = full_load ? saved_weights : sum_weights;
++    logic [31:0] ordinary_offset;
 +    always_ff @(posedge clk) begin
-+        if (vote_reset) begin
-+            overlap_done <= 0;
-+            divider_ticket <= 0;
-+        end else begin
-+            if (overlap_uv_finish) begin
-+                overlap_uv[divider_ticket] <= fixed_uv;
-+                overlap_zero[divider_ticket] <= divisor == 0;
-+                overlap_done[divider_ticket] <= 1;
-+            end
-+            if (overlap_pop) overlap_done[overlap_read] <= 0;
-+            if (overlap_launch) begin
-+                divider_ticket <= overlap_write;
-+                overlap_done[overlap_write] <= 0;
-+            end
++        if (start_full && !overlap_mode) saved_weights <= sum_weights;
++        if (ordinary[6]) ordinary_offset <= shade_result;
++    end
++    assign ordinary_color = {ordinary_offset,first_color};
++    // A lower reciprocal estimate plus one exact threshold test
++    // produces the quotient at the same six-advance boundary. One
++    // seed lookup serves all four components of each issued half.
++    (* ramstyle="M20K" *) logic [11:0] color_seeds [512];
++    initial $readmemh("color-seeds.hex", color_seeds);
++    function automatic logic [1:0] norm_shift(input logic [25:0] den);
++        return den[25] ? 2'd0 : den[24] ? 2'd1 : 2'd2;
++    endfunction
++    logic [11:0] seed;
++    logic [1:0] cursor;
++    wire [8:0] seed_bin = 9'((pipe_den[0] << norm_shift(pipe_den[0])) >> 16);
++    always_ff @(posedge clk) begin
++        if (reset) cursor <= 0;
++        else if (pipe_step) cursor <= cursor+1'b1;
++        if (pipe_step) seed <= color_seeds[seed_bin];
++    end
++    for(genvar b=0;b<4;b++) begin: fast_channel
++        logic [31:0] products[3];
++        logic [33:0] sum;
++        wire [2:0][31:0] channels = (second_half || full_load) ? vertex_offsets : vertex_colors;
++        for(genvar vtx=0;vtx<3;vtx++) begin: dot
++            always_ff @(posedge clk) if(pipe_step)
++                products[vtx]<=channels[vtx][8*b+:8]*color_weights[vtx];
++        end
++        (* ramstyle="M20K, no_rw_check" *) logic [33:0] history[4];
++        logic [33:0] exact;
++        (* multstyle="dsp" *) logic [25:0] estimate_product;
++        (* multstyle="dsp" *) logic [33:0] threshold;
++        logic [7:0] estimate, base;
++        wire [8:0] next_estimate = {1'b0,estimate}+9'd1;
++        // The circular store reads a numerator two advances after
++        // writing it. Both ports stop with the multiplier pipeline.
++        always_ff @(posedge clk) if(pipe_step) begin
++            sum<={2'b0,products[0]}+{2'b0,products[1]}+{2'b0,products[2]};
++            history[cursor] <= sum;
++            exact <= history[cursor ^ 2'd2];
++            estimate_product <= sum[33:20] * seed;
++            case (norm_shift(pipe_den[2]))
++                2'd0: estimate<=estimate_product[24:17];
++                2'd1: estimate<=estimate_product[23:16];
++                default: estimate<=estimate_product[22:15];
++            endcase
++            threshold <= next_estimate * pipe_den[3];
++            base <= estimate;
++            shade_result[8*b+:8] <= pipe_den[4]==0 ? 8'b0 : base + 8'(exact>=threshold);
 +        end
 +    end
 +`ifdef VERILATOR
-+    assert property (@(posedge clk) disable iff (reset)
-+        geom_clear |-> overlap_count == 0 && !overlap_launch);
-+    assert property (@(posedge clk) disable iff (reset)
-+        overlap_pop |-> overlap_uv_valid && shade_response_valid);
-+    assert property (@(posedge clk) disable iff (reset)
-+        overlap_count != 0 |-> overlap_mode && overlap_count <= 2);
-+    int unsigned ov_launches,ov_returns,ov_ahead,ov_full,ov_uv_only,ov_shade_only;
-+    always_ff @(posedge clk) if (!reset) begin
-+        if (overlap_launch) ov_launches++;
-+        if (overlap_pop) ov_returns++;
-+        if (overlap_launch && overlap_count != 0 && !overlap_pop) ov_ahead++;
-+        if (overlap_count == 2) ov_full++;
-+        if (overlap_mode && overlap_uv_valid && !shade_response_valid) ov_uv_only++;
-+        if (overlap_mode && overlap_count != 0 && !overlap_uv_valid && shade_response_valid) ov_shade_only++;
++    logic [99:0] expected_pipe[7];
++    always_ff @(posedge clk) if(pipe_step) begin
++        for(int i=1;i<7;i++) expected_pipe[i]<=expected_pipe[i-1];
++        if(overlap_launch) begin
++            expected_pipe[0][17:0]<=denominator==0 ? 0 : 18'($signed(u_sum)/$signed({19'b0,denominator}));
++            expected_pipe[0][35:18]<=denominator==0 ? 0 : 18'($signed(v_sum)/$signed({19'b0,denominator}));
++            for(int b=0;b<8;b++) begin
++                logic [33:0] total;
++                total=0;
++                for(int vtx=0;vtx<3;vtx++)
++                    total+=34'(sum_weights[vtx])*34'(b<4 ? vertex_colors[vtx][8*(b%4)+:8] : vertex_offsets[vtx][8*(b%4)+:8]);
++                expected_pipe[0][36+b*8+:8]<=denominator==0 ? 0 : 8'(total/34'(denominator));
++            end
++        end
 +    end
-+    final $display("UV_SHADE_OVERLAP launches=%0d returns=%0d ahead=%0d full=%0d uv_only=%0d shade_only=%0d",
-+                   ov_launches,ov_returns,ov_ahead,ov_full,ov_uv_only,ov_shade_only);
++    int launched,returned,consecutive,held,feed_gap,peak;
++    bit was_launch;
++    always @(posedge clk) if(!reset) begin
++        if(second_half) assert(setup_valid[6] && setup_head && overlap_mode);
++        if(pipe_valid[6]) assert({pipe_color,pipe_uv}===expected_pipe[6])
++            else $fatal(1,"UV shade expected %h got %h",expected_pipe[6],{pipe_color,pipe_uv});
++        assert(!geom_clear || pipe_valid==0);
++        assert(!(|pipe_valid) || overlap_mode);
++        if(overlap_launch) launched++;
++        if(overlap_pop) returned++;
++        if(was_launch && overlap_launch) consecutive++;
++        was_launch<=overlap_launch;
++        if(!pipe_step) held++;
++        if((|pipe_valid) && pipe_step && !setup_head) feed_gap++;
++        if($countones(pipe_valid)>peak) peak=$countones(pipe_valid);
++    end
++    final $display("UV6 launches=%0d returns=%0d consecutive=%0d held=%0d feed_gap=%0d peak=%0d",launched,returned,consecutive,held,feed_gap,peak);
 +`endif
-+    wire start_full = setup_valid[6] && use_full && (overlap_mode ? overlap_launch : full_start_ready);
-+    assign shade_request_valid = !reset && setup_valid[6] && use_full && (overlap_mode ? overlap_space && full_ready : full_ready) && interpolate_shade;
++    wire start_full = setup_head && use_full && (overlap_mode ? overlap_launch : full_start_ready);
++    assign shade_request_valid = !reset && setup_head && use_full && !overlap_mode && full_ready && interpolate_shade;
 +    assign shade_request_weights = sum_weights;
-+    assign setup_advance = !setup_valid[6] || (use_full ? (overlap_mode ? overlap_space && full_ready && shade_request_ready : full_start_ready) : stream_accept);
++    assign setup_advance = !setup_valid[6] || (setup_head && (use_full ? (overlap_mode ? issue_ready : full_start_ready) : stream_accept));
 +
 +`ifdef VERILATOR
 +    assert property (@(posedge clk) disable iff (reset)
 +        shade_request_valid && !shade_request_ready |=>
 +        shade_request_valid && $stable(shade_request_weights));
 +    assert property (@(posedge clk) disable iff (reset)
-+        (start_full && interpolate_shade || overlap_launch) |-> shade_request_valid && shade_request_ready);
++        (start_full && interpolate_shade && !overlap_mode) |-> shade_request_valid && shade_request_ready);
 +    assert property (@(posedge clk) disable iff (reset)
 +        shade_response_ready |-> shade_response_valid);
 +`endif
 +    assign fragment_ready = !reset && (caption_mode ? caption_req_ready : setup_advance && (!qtrack || !qfull || qpop));
-     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
-     // The point stream has constant vertex attributes. In the full
-     // path carry the offset alpha with the very same output handshake.
-@@ -606,7 +854,7 @@
++    assign color_valid = !reset && (point_mode ? point_buffered != 0 : bilinear ? bilinear_shade_valid : output_pending);
++    assign fog_alpha = point_mode ? vertex_offsets[0][31:24] : shade_offset[31:24];
++    assign color = point_mode ? point_colors[point_read_slot] : product_color;
+     always_ff @(posedge clk) begin
+         if (reset) output_pending <= 0;
+         else if (output_push || color_ready) output_pending <= output_push;
+@@ -601,17 +1088,41 @@
+         assign occupied_groups[group] = |grouped_weights[8*group+:8];
+     end
+     for (genvar i = 0; i < 3; ++i) begin : perspective
++        // A 59-bit weight needs only a 31-bit window. Scale two
++        // limbs in parallel using the low two bits of the byte count.
++        // For shifts of 32 or more only the bottom limb survives.
++        wire [58:0] raw_weight = coarse_input[i];
++        wire [24:0] byte_scale = 25'd1 << {group_shift[1:0],3'b0};
++        (* multstyle="dsp" *) wire [51:0] low_bytes = raw_weight[26:0]*byte_scale;
++        (* multstyle="dsp" *) wire [51:0] mid_bytes = raw_weight[53:27]*byte_scale;
++        wire [30:0] upper_window = {7'b0,low_bytes[51:28]} | mid_bytes[31:1] |
++            (group_shift==0 ? {raw_weight[58:54],26'b0} : 31'b0);
++        wire [30:0] byte_window = group_shift[2] ? {low_bytes[26:0],4'b0} : upper_window;
++
++        // A common one-hot scale makes the two partial products
++        // disjoint. They can use the two small multipliers of a DSP.
++        wire [30:0] window_q = coarse_weight[i];
++        wire [7:0] bit_scale = 8'd1 << bit_shift;
++        (* multstyle="dsp" *) wire [23:0] low_bits = window_q[15:0]*bit_scale;
++        (* multstyle="dsp" *) wire [22:0] high_bits = window_q[30:16]*bit_scale;
++        wire [23:0] bit_window = {8'b0,low_bits[22:7]} | {high_bits[14:0],9'b0};
++`ifdef VERILATOR
++        always_ff @(posedge clk) if (!reset && setup_advance) begin
++            assert(byte_window==31'((coarse_input[i] << {group_shift, 3'b0}) >> 28));
++            assert(bit_window==24'((coarse_weight[i] << bit_shift) >> 7));
++        end
++`endif
+         always_ff @(posedge clk) if (setup_advance) begin
+             weighted[i] <= weights[i] * depth[i];
+-            coarse_weight[i] <= 31'((coarse_input[i] << {group_shift, 3'b0}) >> 28);
+-            normalized_weights[i] <= 24'((coarse_weight[i] << bit_shift) >> 7);
+-            u_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(u[i]);
+-            v_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(v[i]);
++            coarse_weight[i] <= byte_window;
++            normalized_weights[i] <= bit_window;
++            u_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(setup_u[i]);
++            v_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(setup_v[i]);
+         end
      end
      always_ff @(posedge clk) begin
          if (reset) setup_valid <= 0;
@@ -652,30 +1123,88 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
          if (setup_advance) begin
              coarse_input <= weighted;
-@@ -648,8 +896,9 @@
-                 divisor <= load_divisor;
+@@ -624,59 +1135,46 @@
+             v_pair <= uv_sum_t'(v_product[0]) + uv_sum_t'(v_product[1]);
+             u_tail <= uv_sum_t'(u_product[2]);
+             v_tail <= uv_sum_t'(v_product[2]);
+-            weight_pair <= {2'b0, product_weights[0]} + {2'b0, product_weights[1]};
+             u_sum <= u_pair + u_tail;
+             v_sum <= v_pair + v_tail;
+-            denominator <= weight_pair + {2'b0, pair_weights[2]};
++            denominator <= den_q;
+         end
+     end
+ 
+-    // Varying Gouraud colors share the iterative divider's weights. The
+-    // constant-shade paths instead stream the same radix-four arithmetic.
++    // Ordinary requests release setup immediately, so retain V for
++    // the second issue. U and V return at +6 and +7. Preserve the
++    // prefix-dependent release at +8..+10 and hold both until taken.
++    wire ordinary_start = start_full && !overlap_mode;
++    logic [17:0] ordinary_v;
++    assign fixed_uv = {ordinary_v, first_u};
+     always_ff @(posedge clk) begin
+         if (reset) begin
+-            full_load <= 0;
+-            load_prefix <= 0;
++            ordinary <= '0;
+             divider_state <= DIVIDER_IDLE;
+         end else begin
+-            full_load <= start_full;
+-            if (start_full) begin
+-                // Mark the divider busy at handoff. Its local datapath load
+-                // pulse must not directly gate the upstream raster handshake.
++            ordinary <= {ordinary[5:0], ordinary_start};
++            if (ordinary_start || stream_accept) saved_v <= v_sum;
++            if (ordinary_start) begin
+                 divider_state <= DIVIDING;
+-                load_uv <= {v_sum, u_sum};
+-                load_divisor <= denominator;
+-                load_prefix <= denominator == 0 ? 2'd0 :
+-                    (&uv_skip_two) && (!interpolate_shade || common_top) ? 2'd2 :
+-                    (&uv_skip_one) ? 2'd1 : 2'd0;
++
++                divisor <= denominator;
++                load_prefix <= prefix_in;
+             end else if (full_load) begin
+-                divisor <= load_divisor;
                  divide_digit <= 4'd8 - {2'b0, load_prefix};
              end else if (full_dividing) begin
--                divide_digit <= divide_digit - 1'b1;
+                 divide_digit <= divide_digit - 1'b1;
 -                if (divide_digit == 0) divider_state <= COORDINATES;
-+                divide_digit <= divide_digit - (overlap_mode && divide_digit != 0 ? 4'd2 : 4'd1);
-+                if (divide_digit == 0 || (overlap_mode && divide_digit == 1))
++                if (divide_digit == 0)
 +                    divider_state <= COORDINATES;
              end else if (full_release) begin
                  divider_state <= DIVIDER_IDLE;
              end
-@@ -667,7 +916,9 @@
-                     default: partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
-                 endcase
-             end else if (full_dividing) begin
--                partial <= divide_two_bits(partial, divisor);
-+                partial <= overlap_mode && divide_digit != 0 ?
-+                    divide_two_bits(divide_two_bits(partial, divisor),divisor) :
-+                    divide_two_bits(partial, divisor);
-             end
++            if (ordinary[6]) ordinary_v <= axis_result;
          end
-         assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -partial[17:0] : partial[17:0]);
-@@ -691,9 +942,40 @@
+     end
+-    for (genvar axis = 0; axis < 2; ++axis) begin : divide_uv
+-        division_t partial;
+-        logic negative;
+-        always_ff @(posedge clk) begin
+-            if (full_load) begin
+-                negative <= load_uv[axis][44];
+-                case (load_prefix)
+-                    2'd2: partial <= initial_dividend(uv_sum_t'(load_uv[axis])) << 4;
+-                    2'd1: partial <= initial_dividend(uv_sum_t'(load_uv[axis])) << 2;
+-                    default: partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
+-                endcase
+-            end else if (full_dividing) begin
+-                partial <= divide_two_bits(partial, divisor);
+-            end
+-        end
+-        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -partial[17:0] : partial[17:0]);
+-    end
++`ifdef VERILATOR
++    always_ff @(posedge clk) if (!reset && (ordinary_start || (|ordinary)))
++        assert (pipe_step && !(|pipe_valid) && !overlap_mode);
++`endif
+ 
+     // Three two-cycle pairs and one tail digit leave four low Q14 bits.
+     // The address and texture pipes can retire independently of the UV pairs.
+@@ -696,13 +1194,52 @@
      assign point_issue = point_mode && point_request && cache_ready;
      // LOD is constant until this span's fragments have retired. Leave the
      // UV stages running until the first token would use the texture size.
@@ -683,8 +1212,16 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    assign point_advance = !caption_mode && (!point_address_valid || !point_request_count[1]) &&
                             (!mip_pending || !point_tail_valid);
 -    assign point_enqueue = point_mode && point_address_valid && point_advance;
-+    assign caption_result_ready=!reset && (caption_vq_mode ? take_full :
++    // A VQ caption uses the non-streaming filter and has no projected
++    // mip or interpolated shade. Keep the divider and saved token checks.
++    wire caption_vq_return = filter_accept && !mip_pending && !geom_wait && caption_result_valid &&
++                             (full_owned ? project_done : (direct_full_valid || divider_state==COORDINATES));
++    assign caption_result_ready=!reset && (caption_vq_mode ? caption_vq_return :
 +                                                          caption_mode && !point_request_count[1]);
++`ifdef VERILATOR
++    assert property (@(posedge clk) caption_result_ready ==
++        (!reset && (caption_vq_mode ? take_full : caption_mode && !point_request_count[1])));
++`endif
 +    assign point_enqueue = caption_mode ? caption_result_valid && caption_result_ready :
 +                           point_mode && point_address_valid && point_advance;
 +    wire [19:0] caption_index=(20'(caption_result_v)<<width_log) | 20'(caption_result_u);
@@ -718,7 +1255,63 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      assign stream_advance = point_mode ? point_advance :
                              bilinear_stream && (!bilinear_valid[4] || take_bilinear) && bilinear_can_step;
      assign stream_accept = stream_advance && !point_phase;
-@@ -750,7 +1032,7 @@
+-    assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[3:0]) ||
++    assign perspective_dividing = (|pipe_valid) || full_dividing || (stream_advance && ((|point_valid[3:0]) ||
+                                   (bilinear_stream && (point_tail_valid || bilinear_valid[0]))));
+     always_ff @(posedge clk) begin
+         if (reset) begin
+@@ -710,7 +1247,7 @@
+             point_phase <= 0;
+         end else if (stream_advance) begin
+             point_phase <= !point_phase;
+-            if (!point_phase) point_valid <= {point_valid[3:0], setup_valid[6]};
++            if (!point_phase) point_valid <= {point_valid[3:0], setup_head};
+         end
+         if (reset || !bilinear_stream) bilinear_valid <= 0;
+         else if (stream_advance) bilinear_valid <= {bilinear_valid[3:0], point_tail_valid};
+@@ -726,12 +1263,39 @@
+     logic reciprocal_valid, reciprocal_zero;
+     logic [1:0][17:0] reciprocal_uv, held_uv;
+     logic held_zero;
++    // U and V reach the shared axis output at +6 and +7. Keep the
++    // old +9 transfer to the LOD ballot and the +10 held coordinate.
++    logic [36:0] stream_pair;
++    always_ff @(posedge clk) if (stream_advance) begin
++        stream_pair <= {pipe_den[5]==0,axis_result,first_u};
++        {reciprocal_zero,reciprocal_uv} <= stream_pair;
++    end
++    assign reciprocal_valid = point_valid[4] && point_phase;
++`ifdef VERILATOR
++    logic [36:0] wanted[9];
++    always_ff @(posedge clk) if(stream_advance) begin
++        for(int i=1;i<9;i++) wanted[i]<=wanted[i-1];
++        wanted[0]<={denominator==0,denominator==0 ? 18'd0 : 18'($signed(v_sum)/$signed({19'b0,denominator})),denominator==0 ? 18'd0 : 18'($signed(u_sum)/$signed({19'b0,denominator}))};
++        if(!reset && point_valid[2] && !point_phase) assert(axis_result==wanted[5][17:0])
++            else $fatal(1,"U wanted=%h got=%h",wanted[5][17:0],axis_result);
++        if(!reset && point_valid[3] && point_phase) assert({pipe_den[5]==0,axis_result,first_u}==wanted[6])
++            else $fatal(1,"pair wanted=%h got=%h",wanted[6],{pipe_den[5]==0,axis_result,first_u});
++    end
++    wire check_valid, check_zero;
++    wire [1:0][17:0] check_uv;
+     uv_reciprocal_pipe reciprocal_pipe(
+         .clk, .reset, .advance(stream_advance),
+-        .input_valid(stream_accept && setup_valid[6]),
++        .input_valid(stream_accept && setup_head),
+         .denominator, .numerator({v_sum, u_sum}),
+-        .output_valid(reciprocal_valid), .output_zero(reciprocal_zero), .uv(reciprocal_uv)
++        .output_valid(check_valid), .output_zero(check_zero), .uv(check_uv)
+     );
++    always_ff @(posedge clk) if (!reset) begin
++        assert(check_valid == reciprocal_valid);
++        if (check_valid) assert({check_zero,check_uv} == {reciprocal_zero,reciprocal_uv})
++            else $fatal(1,"expected=%h got=%h phase=%b pv=%b full=%b", {check_zero,check_uv},{reciprocal_zero,reciprocal_uv},point_phase,point_valid,use_full);
++        if (use_full) assert(!(|point_valid[3:0]));
++    end
++`endif
+     // Reciprocal output is ready one advance before the stock consumer
+     // needs it, and unqualified data can replace it on the next edge.
+     // Hold each qualified token through both original tail samples.
+@@ -755,7 +1319,7 @@
          point_wrapped_zero <= point_integer_zero;
          point_index_zero <= point_wrapped_zero;
          point_address_zero <= point_index_zero;
@@ -727,7 +1320,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      end
      always_ff @(posedge clk) begin
          if (reset) begin
-@@ -759,8 +1041,8 @@
+@@ -764,8 +1328,8 @@
              point_request_read <= 0;
          end else begin
              if (point_enqueue) begin
@@ -738,7 +1331,29 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  point_request_write <= !point_request_write;
              end
              if (point_issue)
-@@ -857,27 +1139,49 @@
+@@ -795,9 +1359,11 @@
+         15'($signed(point_integer[0])) >>> (4'd10-width_log) : $signed(bilinear_u[0][19:5]);
+     wire signed [14:0] stream_y = point_mode ?
+         15'($signed(point_integer[1])) >>> (4'd10-height_log) : $signed(bilinear_v[0][19:5]);
++    wire [19:0] prep_x_pair=wrap_pair(stream_x,prep_wrap_um,clamp_u,flip_u);
++    wire [19:0] prep_y_pair=wrap_pair(stream_y,prep_wrap_vm,clamp_v,flip_v);
+     always_ff @(posedge clk) if (stream_advance) begin
+-        stream_u <= wrap_coord(stream_x, prep_wrap_um, prep_wrap_w, clamp_u, flip_u);
+-        stream_v <= wrap_coord(stream_y, prep_wrap_vm, prep_wrap_h, clamp_v, flip_v);
++        stream_u <= prep_x_pair[9:0];
++        stream_v <= prep_y_pair[9:0];
+         stream_index <= prep_index_local ? square_index(stream_u, stream_v) : texture_index(stream_u, stream_v);
+     end
+ 
+@@ -856,33 +1422,59 @@
+             bilinear_v[i] <= bilinear_v[i-1];
+         end
+         bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor_zero[1]};
+-        first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, prep_wrap_um, prep_wrap_w, clamp_u, flip_u);
+-        first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, prep_wrap_vm, prep_wrap_h, clamp_v, flip_v);
++        first_right <= prep_x_pair[19:10];
++        first_lower <= prep_y_pair[19:10];
+         first_vq_column <= stream_u[9:1] == first_right[9:1];
          first_vq_row <= stream_v[9:1] == first_lower[9:1];
          first_quad <= !packed_texture && !linear_texture && direct_word_base[3:0] == 0 &&
                        stream_u[9:2] == first_right[9:2] && stream_v[9:2] == first_lower[9:2];
@@ -764,22 +1379,30 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [1:0] address_tap;
 -    wire [1:0] fetch_tap = vq ? address_tap : request_count[1:0];
 -    wire use_fetch_size = vq;
+-    wire [9:0] next_u = wrap_coord(sample_u + 15'(fetch_tap[0]),
+-        use_fetch_size ? fetch_um : width_mask, use_fetch_size ? fetch_w : width_log, clamp_u, flip_u);
+-    wire [9:0] next_v = wrap_coord(sample_v + 15'(fetch_tap[1]),
+-        use_fetch_size ? fetch_vm : height_mask, use_fetch_size ? fetch_h : height_log, clamp_v, flip_v);
+-    wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, fetch_um, fetch_w, clamp_u, flip_u);
+-    wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, fetch_vm, fetch_h, clamp_v, flip_v);
+-    wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
 +    wire [1:0] fetch_tap = vq ? address_tap :
 +                           line_pair_mode && !line_pair_x ? {request_count[0],1'b0} : request_count[1:0];
-+    wire use_fetch_size = vq || fetch_direct_local;
++
 +    // Address taps from the registered filter coordinates. The VQ RAM
 +    // read can then issue without waiting for the full-divider handoff.
-     wire [9:0] next_u = wrap_coord(sample_u + 15'(fetch_tap[0]),
--        use_fetch_size ? fetch_um : width_mask, use_fetch_size ? fetch_w : width_log, clamp_u, flip_u);
-+        use_fetch_size ? fetch_um : width_mask,
-+        use_fetch_size ? fetch_w : width_log, clamp_u, flip_u);
-     wire [9:0] next_v = wrap_coord(sample_v + 15'(fetch_tap[1]),
--        use_fetch_size ? fetch_vm : height_mask, use_fetch_size ? fetch_h : height_log, clamp_v, flip_v);
-+        use_fetch_size ? fetch_vm : height_mask,
-+        use_fetch_size ? fetch_h : height_log, clamp_v, flip_v);
-     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, fetch_um, fetch_w, clamp_u, flip_u);
-     wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, fetch_vm, fetch_h, clamp_v, flip_v);
--    wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
++    wire [19:0] fetch_x_pair=wrap_pair(sample_u,fetch_um,clamp_u,flip_u);
++    wire [19:0] fetch_y_pair=wrap_pair(sample_v,fetch_vm,clamp_v,flip_v);
++    wire [9:0] right_u=fetch_x_pair[19:10], lower_v=fetch_y_pair[19:10];
++    wire [9:0] next_u=fetch_tap[0] ? right_u : fetch_x_pair[9:0];
++    wire [9:0] next_v=fetch_tap[1] ? lower_v : fetch_y_pair[9:0];
++`ifdef VERILATOR
++    always_ff @(posedge clk) if (!reset && sample_state==FETCH) begin
++        assert(!fetch_token_local || vq || fetch_direct_local);
++        assert(next_u==original_wrap(sample_u+15'(fetch_tap[0]),vq||fetch_direct_local ? fetch_um : width_mask,vq||fetch_direct_local ? fetch_w : width_log,clamp_u,flip_u));
++        assert(next_v==original_wrap(sample_v+15'(fetch_tap[1]),vq||fetch_direct_local ? fetch_vm : height_mask,vq||fetch_direct_local ? fetch_h : height_log,clamp_v,flip_v));
++    end
++`endif
 +    wire [2:0] tap_count = line_pair_mode ? 3'd2 : bilinear && !quad_mode ? 3'd4 : 3'd1;
      assign advance_address = !vq && sample_state == FETCH && (!address_valid[2] || cache_ready);
  
@@ -796,7 +1419,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Each level follows all smaller levels. Direct textures use four
      // halfwords per equivalent VQ block, apart from the padded 1x1 level.
      function automatic logic [16:0] mip_blocks(input logic [3:0] log_size);
-@@ -895,6 +1199,31 @@
+@@ -900,6 +1492,31 @@
              default: return 17'h15556;
          endcase
      endfunction
@@ -828,7 +1451,16 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [16:0] mip_offset = mipmapped ? mip_blocks(width_log) : 17'd0;
      wire single_texel = width_log == 0;
      wire [18:0] mip_texels = single_texel ? 19'd3 : {mip_offset,2'b0};
-@@ -938,8 +1267,8 @@
+@@ -907,7 +1524,7 @@
+                                      texture_format == 1 ? mip_texels >> 2 : mip_texels >> 1;
+     always_ff @(posedge clk) begin
+         direct_word_base <= {material[19:0],2'b0} + {3'b0,direct_mip_offset};
+-        vq_index_base <= {material[19:0],3'b0} + 23'd2048 + {6'b0,mip_offset};
++        vq_index_base <= index_origin + {6'b0,mip_offset};
+     end
+ 
+     // One byte indexes a 2x2 codebook entry. Both reads use the same
+@@ -943,8 +1560,8 @@
      logic decoded_read_valid, decoded_fill_allowed;
      // The first stream index and its wrapped filter footprint are already
      // registered when the filter accepts a constant-color bilinear sample.
@@ -839,7 +1471,71 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire decoded_vq_read = early_vq || fold_vq_address || (vq && sample_state == FETCH && vq_state == VQ_ADDRESS);
      // Given the stored high tag, this fold permutes the six low bits.
      function automatic logic [VQ_DECODED_BITS-1:0] decoded_slot(input logic [22:0] byte_addr);
-@@ -1039,12 +1368,12 @@
+@@ -967,7 +1584,7 @@
+     // in one register and drop them on any VRAM write or cache invalidation.
+     always_ff @(posedge clk) begin
+         if (reset || invalidate_all || write_valid) vq_memo_valid <= 0;
+-        else if (vq && sample_state == FETCH && vq_state == VQ_INDEX_WAIT && cache_texel_valid) begin
++        else if (return_clean && vq && sample_state == FETCH && vq_state == VQ_INDEX_WAIT && cache_texel_valid) begin
+             vq_memo_valid <= 1;
+             vq_memo_address <= vq_index_byte[22:1];
+             vq_memo_data <= cache_texel;
+@@ -1033,7 +1650,7 @@
+ 
+     always_ff @(posedge clk) begin
+         if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
+-        else if (vq_block_fill) begin
++        else if (vq_block_fill && return_clean) begin
+             vq_block_valid[vq_block_replace] <= 1;
+             vq_block_tag[vq_block_replace] <= vq_book_address;
+             vq_block_data[vq_block_replace] <= vq_block_return;
+@@ -1041,18 +1658,59 @@
+         end else if (vq_block_reuse)
+             vq_block_recent <= vq_block_way;
+     end
++    // Register the current index result independently of the following
++    // tap's slot collision. A decoded hit needs no codebook transaction.
++    // After issue, hold the address until a subsequent index is returned.
++    wire [15:0] book_indices = vq_state == VQ_INDEX ? vq_memo_data : cache_texel;
++    wire [7:0] book_entry = vq_index_byte[0] ? book_indices[15:8] : book_indices[7:0];
++    wire book_load = (vq_state == VQ_INDEX && !decoded_vq_hit && vq_memo_hit) ||
++                     (vq_state == VQ_INDEX_WAIT && cache_texel_valid);
++    always_ff @(posedge clk) if (book_load)
++        vq_book_address <= material[19:0] + 20'(book_entry);
++`ifdef VERILATOR
++    assert property (@(posedge clk) disable iff (reset)
++        vq && sample_state == FETCH && !footprint_hit && book_load |->
++        !fold_vq_address && !early_vq);
++    assert property (@(posedge clk) disable iff (reset)
++        vq && sample_state == FETCH && !footprint_hit && vq_state == VQ_TEXEL |->
++        $stable(vq_book_address) || $past(book_load));
++    always_ff @(posedge clk) if (!reset && vq && sample_state == FETCH && !fetch_token_local)
++        assert(fetch_w == width_log && fetch_h == height_log);
++`endif
++    // Only a completed tap can fold into the next index lookup. A
++    // pending read or a stalled request never needs the slot comparison.
++    wire vq_cancel = reset || !vq || sample_state != FETCH || footprint_hit;
++    wire vq_state_t after_tap = fold_vq_address ? VQ_INDEX : VQ_ADDRESS;
++    always_ff @(posedge clk) begin
++        if (!reset && early_vq) vq_state <= VQ_INDEX;
++        else if (vq_cancel) vq_state <= VQ_ADDRESS;
++        else case (vq_state)
++            VQ_ADDRESS: vq_state <= VQ_INDEX;
++            VQ_INDEX: if (decoded_vq_hit) vq_state <= after_tap;
++                      else if (vq_memo_hit) vq_state <= VQ_TEXEL;
++                      else if (cache_ready) vq_state <= VQ_INDEX_WAIT;
++            VQ_INDEX_WAIT: if (cache_texel_valid) vq_state <= VQ_TEXEL;
++            VQ_TEXEL: if (vq_block_reuse) vq_state <= after_tap;
++                      else if (cache_ready) vq_state <= VQ_TEXEL_WAIT;
++            VQ_TEXEL_WAIT: if (cache_texel_valid) vq_state <= after_tap;
++            default: vq_state <= VQ_ADDRESS;
++        endcase
++    end
++`ifdef VERILATOR
++    assert property (@(posedge clk) disable iff (reset)
++        !early_vq && !vq_cancel && fold_vq_address |->
++        decoded_vq_hit || vq_block_reuse || vq_block_fill);
++`endif
      always_ff @(posedge clk) begin
          if (!reset && early_vq) begin
              vq_index_byte <= early_vq_byte;
@@ -853,57 +1549,311 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            vq_pair_x <= !filter_desc.vq_column;
              for (int i = 1; i <= 3; i++)
 -                vq_quad_lanes[i] <= head_w==0 ? 2'b11 : first_offsets[i][1:0];
+-            vq_state <= VQ_INDEX;
+-        end else if (reset || !vq || sample_state != FETCH || footprint_hit) begin
+-            vq_state <= VQ_ADDRESS;
 +                vq_quad_lanes[i] <= filter_desc.w==0 ? 2'b11 : filter_desc.offsets[i][1:0];
-             vq_state <= VQ_INDEX;
-         end else if (reset || !vq || sample_state != FETCH || footprint_hit) begin
-             vq_state <= VQ_ADDRESS;
-@@ -1102,21 +1431,31 @@
++        end else if (vq_cancel) begin
+             vq_quad <= 0;
+             vq_pair <= 0;
+         end else if (fold_vq_address) begin
+@@ -1063,72 +1721,69 @@
+             vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
+             vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
+             vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
+-            vq_state <= VQ_INDEX;
+-        end else case (vq_state)
+-            VQ_ADDRESS: begin
+-                vq_index_byte <= vq_next_index_byte;
+-                // The 1x1 VQ mip data occupies the bottom-right texel of
+-                // its codebook entry. Every filter tap must use that lane.
+-                vq_lane <= fetch_w==0 ? 2'b11 : vq_index[1:0];
+-                // Twiddled VQ shares one index across a 2x2 block. Its
+-                // four codebook lanes are aligned within one cache line.
+-                // Use wrapped coordinates so clamp, flip and edge behavior
+-                // stays identical to the separate-tap path.
+-                vq_quad <= bilinear && !linear_texture && response_tap == 0 && same_vq_column && same_vq_row;
+-                if (response_tap == 0) begin
+-                    vq_pair <= bilinear && !linear_texture && (same_vq_column != same_vq_row);
+-                    vq_pair_x <= !same_vq_column;
+-                end
+-                vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
+-                vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
+-                vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
+-                vq_state <= VQ_INDEX;
+-            end
+-            VQ_INDEX: if (decoded_vq_hit) vq_state <= VQ_ADDRESS;
+-                      else if (vq_memo_hit) begin
+-                vq_book_address <= material[19:0] + 20'(vq_index_byte[0] ? vq_memo_data[15:8] : vq_memo_data[7:0]);
+-                vq_state <= VQ_TEXEL;
+-            end else if (cache_ready) vq_state <= VQ_INDEX_WAIT;
+-            VQ_INDEX_WAIT: if (cache_texel_valid) begin
+-                vq_book_address <= material[19:0] + 20'(vq_index_byte[0] ? cache_texel[15:8] : cache_texel[7:0]);
+-                vq_state <= VQ_TEXEL;
++        end else if (vq_state == VQ_ADDRESS) begin
++            vq_index_byte <= vq_next_index_byte;
++            // The 1x1 VQ mip data occupies the bottom-right texel of
++            // its codebook entry. Every filter tap must use that lane.
++            vq_lane <= fetch_w==0 ? 2'b11 : vq_index[1:0];
++            // Twiddled VQ shares one index across a 2x2 block. Its
++            // four codebook lanes are aligned within one cache line.
++            // Use wrapped coordinates so clamp, flip and edge behavior
++            // stays identical to the separate-tap path.
++            vq_quad <= bilinear && !linear_texture && response_tap == 0 && same_vq_column && same_vq_row;
++            if (response_tap == 0) begin
++                vq_pair <= bilinear && !linear_texture && (same_vq_column != same_vq_row);
++                vq_pair_x <= !same_vq_column;
++            end
++            vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
++            vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
++            vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
+             end
+-            VQ_TEXEL: if (vq_block_reuse) vq_state <= VQ_ADDRESS;
+-                      else if (cache_ready) vq_state <= VQ_TEXEL_WAIT;
+-            VQ_TEXEL_WAIT: if (cache_texel_valid) vq_state <= VQ_ADDRESS;
+-            default: vq_state <= VQ_ADDRESS;
+-        endcase
+     end
+ 
+     wire [23:0] direct_request = point_mode ? point_requests[point_request_read] : word_address;
+-    wire cache_request = vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH;
++    wire cache_request = streaming ? queue_offer : vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH;
+     // The cache can take its next request on the same edge that registers
+     // the previous response. Hold the lane across misses and backpressure.
      logic [1:0] active_lane, response_lane;
      always_ff @(posedge clk) begin
          if (cache_request && cache_ready) active_lane <= direct_request[1:0];
      end
-     assign response_lane = active_lane;
+-    assign response_lane = active_lane;
++
      // YUV shares U/V across a horizontal pair. The partner lies in this
      // same cache line at x XOR 1, bit 1 of a twiddled texel index.
      wire [3:0] partner = direct_request[5:2] ^ (linear_texture ? 4'd1 : 4'd2);
+-    logic unused_second_valid, unused_probe_grant, unused_probe_hit;
+-    logic [28:0] unused_second_address;
+-    logic [3:0][7:0] unused_stream_chroma;
 +    // Adjacent lower texel in the same Morton line as this column.
 +    wire [3:0] column_partner = {direct_request[5],quad_offsets[2][2],direct_request[3],quad_offsets[2][0]};
 +    wire [3:0] row_partner = {quad_offsets[1][3],direct_request[4],quad_offsets[1][1],direct_request[2]};
 +    wire [3:0] linear_partner = {pitch_eights[0] ? direct_request[5] : quad_offsets[1][3], quad_offsets[1][2:0]};
 +    wire [3:0] pair_partner = linear_texture ? linear_partner : line_pair_x ? column_partner : row_partner;
      fes_holly_texture_cache cache (
+-        .dual_enable(1'b0), .second_ready(1'b0),
+-        .second_valid(unused_second_valid), .second_address(unused_second_address),
+-        .probe_enable(1'b0), .probe_grant(unused_probe_grant), .probe_hit(unused_probe_hit),
+-        .stream_offsets('0), .stream_chroma(unused_stream_chroma),
          .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
          .request_valid(cache_request), .request_ready(cache_ready),
-         .request_address(vq ? vq_address : direct_request[23:2]),
+-        .request_address(vq ? vq_address : direct_request[23:2]),
 -        .request_quad(vq ? vq_state == VQ_TEXEL : yuv || (!point_mode && quad_mode)),
 -        .request_adjacent(vq ? vq_quad_offsets : yuv ? {8'd0,partner} : quad_offsets),
 -        .response_valid(cache_texel_valid), .response_data(cache_texel), .response_adjacent(cache_adjacent),
++        .probe_enable(streaming),.probe_grant,.probe_hit,.stream_offsets,.stream_chroma,
++        .request_address(streaming ? queue_request : vq ? vq_address : direct_request[23:2]),
 +        .request_quad(vq ? vq_state == VQ_TEXEL : yuv || (!point_mode && (quad_mode || line_pair_mode))),
 +        .request_adjacent(vq ? vq_quad_offsets : yuv ? {8'd0,partner} :
 +                          line_pair_mode ? {8'd0,pair_partner} : quad_offsets),
 +        .response_valid(raw_cache_valid), .response_data(raw_cache_texel), .response_adjacent(raw_cache_adjacent),
++        .dual_enable,.second_ready,.second_valid,.second_address,
          .read_valid, .read_ready, .read_address, .read_data
      );
  
-+    assign cache_texel_valid = raw_cache_valid;
-+    assign cache_texel = raw_cache_texel;
-+    assign cache_adjacent = raw_cache_adjacent;
++    // Register the direct and VQ return before lane selection and filtering.
++    // The active lane belongs to this response even on a new acceptance.
++    // Streaming has its own four-entry return queue on the raw line.
++    always_ff @(posedge clk) begin
++        // A snoop at capture already cleared local validity. Do not
++        // repopulate either VQ store from the delayed response.
++        return_clean <= !invalidate_all && !write_valid;
++        cache_texel_valid <= !reset && raw_cache_valid && !streaming;
++        response_lane <= active_lane;
++        cache_texel <= raw_cache_texel;
++        cache_adjacent <= raw_cache_adjacent;
++    end
 +
      // Expand to ARGB8888 before filtering so alpha follows the same taps as RGB.
      function automatic logic [31:0] expand_texel(input logic [15:0] pixel, input logic [1:0] format);
          case (format)
-@@ -1169,8 +1508,8 @@
+@@ -1140,49 +1795,152 @@
+                              pixel[7:4], pixel[7:4], pixel[3:0], pixel[3:0]};
+         endcase
+     endfunction
++    // Assemble the wrapped footprint from this descriptor's mip dimensions.
++    // The projected 1x1 level has a three-halfword pad.
++    wire [18:0] level_offset = stream_desc.w==0 ? 19'd3 : {mip_blocks(stream_desc.w),2'b0};
++    wire [21:0] level_base = mipmapped ?
++        {material[19:0],2'b0} + {3'b0,level_offset} : {material[19:0],2'b0};
++    wire [3:0][21:0] queue_addresses;
++    wire [3:0][1:0] queue_lanes;
++    wire [3:0][7:0] partners;
++    logic [1:0][25:0] lower_pair;
++    logic [1:0][15:0] direct_pair;
++    logic [1:0][31:0] palette_pair;
++    wire [31:0] palette_color = palette_pair[0];
++    wire stream_yuv = packed_stream && yuv;
++    // The pair owns its decode mode from pop through the lower row.
++    // The palette format is an independent register and remains live.
++    logic pair_indexed;
++    logic [1:0] pair_format;
++    wire pair_yuv = !pair_indexed && pair_format == 3;
++    wire use_pair = pair_phase != 0;
++    wire [1:0][31:0] yuv_pair, tap_pair;
++    wire [31:0] yuv_color = yuv_pair[0];
++    wire [1:0][9:0] stream_index_addr;
++    wire [1:0][24:0] current_yuv;
++    for (genvar n=0;n<2;n++) begin: decode_pair
++        wire [25:0] raw = queue_pop ? {raw_meta[74+2*n+:2],partners[n],queue_pixels[n]} : lower_pair[n];
++        wire [1:0] lane=raw[25:24];
++        assign current_yuv[n]={raw[25],raw[23:0]};
++        assign stream_index_addr[n]=texture_format==1 ?
++            {palette_bank,raw[{1'b0,lane,2'b00}+:4]} :
++            {palette_bank[5:4],raw[{1'b0,lane[0],3'b000}+:8]};
++        always_ff @(posedge clk) begin
++            if (queue_pop) lower_pair[n]<={raw_meta[78+2*n+:2],partners[n+2],queue_pixels[n+2]};
++            if (queue_pop || pair_phase==1) direct_pair[n]<=raw[15:0];
++        end
++        wire [15:0] word16 = pair_indexed ? palette_pair[n][15:0] : direct_pair[n];
++        assign tap_pair[n] = pair_yuv ? yuv_pair[n] :
++            pair_indexed && palette_format==3 ? palette_pair[n] :
++            expand_texel(word16,pair_indexed ? palette_format : pair_format);
++    end
++    wire [1:0][9:0] tap_x=wrap_pair($signed(stream_desc.u[19:5]),mask_for(stream_desc.w),clamp_u,flip_u);
++    wire [1:0][9:0] tap_y=wrap_pair($signed(stream_desc.v[19:5]),mask_for(stream_desc.h),clamp_v,flip_v);
++    wire [9:0] row_y=tap_y[bottom];
++    logic [1:0][23:0] top_row;
++    always_ff @(posedge clk) begin
++        if(reset || descriptor_pop) bottom<=0;
++        else if(streaming && descriptor_valid) bottom<=1;
++    end
++    for(genvar j=0;j<2;j++) begin: map_columns
++        wire [19:0] offset=stream_desc.direct_local ? square_index(tap_x[j],row_y) : twiddled_index(tap_x[j],row_y);
++        wire [23:0] mapped=direct_address(level_base,offset);
++        always_ff @(posedge clk) if(!bottom) top_row[j]<=mapped;
++        assign {queue_addresses[j],queue_lanes[j]}=top_row[j];
++        assign {queue_addresses[j+2],queue_lanes[j+2]}=mapped;
++    end
++    for(genvar t=0;t<4;t++) begin: map_taps
++`ifdef VERILATOR
++        wire [19:0] expected_offset=stream_desc.direct_local ? square_index(tap_x[t%2],tap_y[t/2]) :
++                twiddled_index(tap_x[t%2],tap_y[t/2]);
++        always_ff @(posedge clk) if (!reset && streaming && descriptor_pop)
++            assert({queue_addresses[t],queue_lanes[t]}==direct_address(level_base,expected_offset));
++`endif
++    end
++    wire reuse_stream;
++    wire [3:0] ordinary_store;
++    wire [3:0][15:0] ordinary_pixels;
++    holly_footprints footprints (
++        .identical(reuse_stream), .ordinary_store, .ordinary_pixels, .ordinary_last(footprint_data),
++        .clk,.reset,.flush(invalidate_all),.snoop(write_valid),.write_word,.write_span,
++        .push(streaming && descriptor_pop),.space(queue_space),.address(queue_addresses),
++        .metadata({queue_lanes,stream_desc.face,stream_desc.offset,stream_desc.u[4:0],stream_desc.v[4:0]}),
++        .offer(queue_offer),.grant(streaming && cache_request && cache_ready),.probe_grant,
++        .request(queue_request),.reply(streaming && raw_cache_valid),.probe_hit,
++        .chosen(stream_offsets),.picked({raw_cache_adjacent,raw_cache_texel}),.companion(stream_chroma),
++        .complete(queue_full_quad),.pop(queue_pop),.pixels(queue_pixels),.partners,.head(raw_meta));
+     // One synchronous palette port services point samples and each of the
+     // four filter taps. The bank takes six bits for PAL4 and two for PAL8.
+     wire [9:0] palette_index = texture_format == 1 ?
+         {palette_bank, cache_texel[{response_lane,2'b00}+:4]} :
+         {palette_bank[5:4], response_lane[0] ? cache_texel[15:8] : cache_texel[7:0]};
+-    logic [31:0] palette_color;
+-    // Infer a single word with four byte enables. Palette colours persist
+-    // while VQ requests refill the texture cache.
++    always_ff @(posedge clk) begin
++        if (reset) pair_phase <= 0;
++        else if (queue_pop) begin
++            pair_phase <= 1;
++            queue_meta <= raw_meta[73:0];
++            pair_format <= texture_format;
++            pair_indexed <= indexed_texture;
++        end else if (pair_phase == 1) pair_phase <= 2;
++        else if (row_ready) pair_phase <= 0;
++    end
++`ifdef VERILATOR
++    assert property (@(posedge clk) disable iff (reset)
++        pair_phase != 0 |-> streaming && !cache_texel_valid && !horizontal_pair);
++    assert property (@(posedge clk) disable iff (reset)
++        use_pair |-> {pair_indexed,pair_format} == {indexed_texture,texture_format});
++    assert property (@(posedge clk) disable iff (reset)
++        (first_row_pending || launch_vertical || pair_phase == 1) |-> use_pair == streaming);
++    assert property (@(posedge clk) disable iff (reset)
++        pair_done && !row_ready |=> pair_done && $stable({queue_meta,tap_pair}));
++`endif
++    // Two synchronous reads share one byte-enabled palette write.
++    // Port zero also supplies point and nonstreaming textures.
+     (* ramstyle = "M20K, no_rw_check" *) logic [3:0][7:0] palette [1024];
+     always_ff @(posedge clk) begin
+         for (int lane = 0; lane < 4; ++lane)
+             if (palette_wstrb[lane])
+                 palette[palette_word][lane] <= palette_data[lane*8+:8];
+-        palette_color <= palette[palette_index];
++        if (!pair_done || row_ready) begin
++            palette_pair[0] <= palette[packed_stream ? stream_index_addr[0] : palette_index];
++            palette_pair[1] <= palette[stream_index_addr[1]];
++        end
      end
-     wire [31:0] yuv_color = {8'hff, saturate(luma + 10'(red_delta)),
-                              saturate(luma - 10'(green_delta)), saturate(luma + 10'(blue_delta))};
+ 
+     // A signed chroma component is in [-128,127]. Share the factor
+     // of eleven, retaining the exact arithmetic shifts before saturation.
+     // The three deltas are in [-220,218] and luma adds at most 255.
+-    wire odd_x = linear_texture ? response_lane[0] : response_lane[1];
+-    wire [7:0] u_byte = odd_x ? cache_adjacent[1][7:0] : cache_texel[7:0];
+-    wire [7:0] v_byte = odd_x ? cache_texel[7:0] : cache_adjacent[1][7:0];
+-    wire signed [7:0] chroma_u = {~u_byte[7], u_byte[6:0]};
+-    wire signed [7:0] chroma_v = {~v_byte[7], v_byte[6:0]};
+-    wire signed [11:0] u11 = chroma_u * 12'sd11;
+-    wire signed [11:0] v11 = chroma_v * 12'sd11;
+-    logic signed [8:0] red_delta, green_delta, blue_delta;
+-    logic signed [9:0] luma;
+-    function automatic logic [7:0] saturate(input logic signed [9:0] channel);
+-        return channel[9] ? 8'd0 : channel[8] ? 8'd255 : channel[7:0];
+-    endfunction
+     logic converted_valid;
+-    always_ff @(posedge clk) begin
++    always_ff @(posedge clk)
+         converted_valid <= !reset && packed_texture && cache_texel_valid;
+-        luma <= {2'd0, cache_texel[15:8]};
+-        red_delta <= 9'(v11 >>> 3);
+-        green_delta <= 9'((14'(u11) + (14'(v11) <<< 1)) >>> 5);
+-        blue_delta <= 9'((15'(u11) * 15'sd10) >>> 6);
+-    end
+-    wire [31:0] yuv_color = {8'hff, saturate(luma + 10'(red_delta)),
+-                             saturate(luma - 10'(green_delta)), saturate(luma + 10'(blue_delta))};
 -    assign texel_valid = vq ? footprint_hit || local_vq || vq_block_fill :
 -                         packed_texture ? converted_valid : cache_texel_valid;
++    for (genvar n=0;n<2;n++) begin: convert_pair
++        wire [15:0] convert_pixel = (n==1 || stream_yuv) ? current_yuv[n][15:0] : cache_texel;
++        wire [7:0] convert_partner = (n==1 || stream_yuv) ? current_yuv[n][23:16] : cache_adjacent[1][7:0];
++        wire odd_x = (n==1 || stream_yuv) ? current_yuv[n][24] : linear_texture ? response_lane[0] : response_lane[1];
++        wire [7:0] u_byte = odd_x ? convert_partner : convert_pixel[7:0];
++        wire [7:0] v_byte = odd_x ? convert_pixel[7:0] : convert_partner;
++        wire signed [7:0] chroma_u = {~u_byte[7], u_byte[6:0]};
++        wire signed [7:0] chroma_v = {~v_byte[7], v_byte[6:0]};
++        wire signed [11:0] u11 = chroma_u * 12'sd11;
++        wire signed [11:0] v11 = chroma_v * 12'sd11;
++        logic signed [8:0] red_delta, green_delta, blue_delta;
++        logic signed [9:0] luma;
++        function automatic logic [7:0] saturate(input logic signed [9:0] channel);
++            return channel[9] ? 8'd0 : channel[8] ? 8'd255 : channel[7:0];
++        endfunction
++        always_ff @(posedge clk) begin
++            if (!pair_done || row_ready) begin
++                luma <= {2'd0, convert_pixel[15:8]};
++                red_delta <= 9'(v11 >>> 3);
++                green_delta <= 9'((14'(u11) + (14'(v11) <<< 1)) >>> 5);
++                blue_delta <= 9'((15'(u11) * 15'sd10) >>> 6);
++            end
++        end
++        assign yuv_pair[n] = {8'hff, saturate(luma + 10'(red_delta)),
++                                 saturate(luma - 10'(green_delta)), saturate(luma + 10'(blue_delta))};
++    end
 +    assign texel_valid = footprint_hit || (vq ? local_vq || vq_block_fill :
 +                                           packed_texture ? converted_valid : cache_texel_valid);
      assign expanded_texel = indexed_texture ?
          (palette_format == 3 ? palette_color : expand_texel(palette_color[15:0], palette_format)) :
          yuv ? yuv_color : expand_texel(texel, texture_format);
-@@ -1178,25 +1517,32 @@
+@@ -1190,107 +1948,215 @@
      // A gathered quad feeds its first row on arrival, then its captured
      // second row. Release the fetch slot when both rows enter the vertical
      // stage, so filtering and shading can finish during the next lookup.
@@ -931,24 +1881,34 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Fractions, color format and shading belong to the new fragment. Only
      // the address mapping and unwrapped integer origin identify the raw four taps.
 -    wire [33:0] footprint_config = {material[19:0], material[61:58], head_w, head_h,
-+    // The previous four raw texels can also serve a direct bilinear
-+    // request. Separate VQ and direct layouts and local mip addressing.
-+    wire [35:0] footprint_config = {vq, filter_desc.direct_local, material[19:0], material[61:58], filter_desc.w, filter_desc.h,
-                                     linear_texture, mipmapped};
+-                                    linear_texture, mipmapped};
 -    logic [33:0] previous_config;
 -    wire footprint_match = footprint_valid && footprint_config == previous_config &&
 -                           tex_u[19:5] == sample_u && tex_v[19:5] == sample_v;
 -    wire footprint_response = vq && bilinear && sample_state == FETCH && texel_valid && !footprint_hit;
-+    logic [35:0] previous_config;
-+    // Packed responses need the index lane or the chroma partner. A raw
-+    // halfword footprint cannot reproduce those conversions.
-+    wire footprint_match = !packed_texture && footprint_valid && footprint_config == previous_config &&
-+                           filter_desc.u[19:5] == sample_u && filter_desc.v[19:5] == sample_v;
+-    always_ff @(posedge clk) begin
+-        if (take_uv) previous_config <= footprint_config;
++    // The previous four raw texels can also serve a direct bilinear
++    // request. Separate VQ and direct layouts and local mip addressing.
++    // A logical key can miss aliases across wrap boundaries. It must
++    // never forward across layouts, palette packing or address changes.
++    // Fraction, shade, palette bank and direct color expansion occur later.
++    wire [1:0] packing = !indexed_texture ? 0 : texture_format==1 ? 1 : 2;
++    wire [38:0] footprint_config = {streaming,packing,vq,filter_desc.direct_local,
++        material[19:0],material[61:58],filter_desc.w,filter_desc.h,linear_texture,mipmapped};
++    logic [38:0] previous_config;
++    wire same_origin = footprint_config == previous_config &&
++        filter_desc.u[19:5] == sample_u && filter_desc.v[19:5] == sample_v;
++    logic history_valid;
++    assign reuse_stream = history_valid && same_origin;
++    wire footprint_match = !packed_texture && footprint_valid && same_origin;
 +    wire footprint_response = bilinear && sample_state == FETCH && texel_valid && !footprint_hit;
-     always_ff @(posedge clk) begin
-         if (take_uv) previous_config <= footprint_config;
++    always_ff @(posedge clk) begin
++        if (take_descriptor) previous_config <= footprint_config;
++        if (reset) history_valid <= 0;
++        else if (take_descriptor) history_valid <= 1;
          if (reset || write_valid || invalidate_all) begin
-@@ -1204,9 +1550,9 @@
+             footprint_pending <= 0;
              footprint_valid <= 0;
              footprint_fill <= 0;
          end else if (take_uv) begin
@@ -961,18 +1921,40 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end else begin
              footprint_pending <= 0;
              if (footprint_response && footprint_fill && (filter_quad || (&response_tap)))
-@@ -1214,13 +1560,22 @@
+                 footprint_valid <= 1;
          end
-         if (footprint_response && filter_quad)
-             footprint_data <= gathered;
+-        if (footprint_response && filter_quad)
+-            footprint_data <= gathered;
 -        else if (footprint_response && !vq_first_half)
-+        else if (footprint_response && !vq_first_half && !line_pair_first)
-             footprint_data[response_tap] <= texel;
-     end
-     assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
-                       filter_quad ? expand_texel(quad_tl, texture_format) : left_texel;
-     assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
-                       filter_quad ? expand_texel(quad_tr, texture_format) : expanded_texel;
+-            footprint_data[response_tap] <= texel;
+-    end
+-    assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
+-                      filter_quad ? expand_texel(quad_tl, texture_format) : left_texel;
+-    assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
+-                      filter_quad ? expand_texel(quad_tr, texture_format) : expanded_texel;
++    end
++    // Only the ordinary filter writes this bank while the queue is idle.
++    assign ordinary_store = !footprint_response ? 0 : filter_quad ? 4'hf :
++        vq_first_half || line_pair_first ? 0 : 4'b0001 << response_tap;
++    assign ordinary_pixels = filter_quad ? gathered : {4{texel}};
++    always_ff @(posedge clk) if (take_descriptor) begin
++        sample_u <= filter_desc.u[19:5];
++        sample_v <= filter_desc.v[19:5];
++    end
++    // Register the selected texels before the horizontal multiply. The lower
++    // pair keeps its own weight across an early handoff to the next quad.
++    // Hold all three operands when the vertical stage stalls in ROW_SUM.
++    always_ff @(posedge clk) begin
++        if (horizontal_pair || sample_state == QUAD_ROW1) begin
++            ordinary_a <= sample_state == QUAD_ROW1 ? quad_row1[0] :
++                          filter_quad ? expand_texel(quad_tl, texture_format) : left_texel;
++            ordinary_b <= sample_state == QUAD_ROW1 ? quad_row1[1] :
++                          filter_quad ? expand_texel(quad_tr, texture_format) : expanded_texel;
++            ordinary_fraction <= fraction_u;
++        end
++    end
++    assign filter_a = use_pair ? tap_pair[0] : ordinary_a;
++    assign filter_b = use_pair ? tap_pair[1] : ordinary_b;
 +    `ifdef VERILATOR
 +    assert property (@(posedge clk) disable iff (reset)
 +        footprint_hit |-> sample_state == FETCH && response_tap == 0 &&
@@ -983,9 +1965,209 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        invalidate_all || write_valid |=> !footprint_hit);
 +    `endif
      assign inverse_fraction = 6'd32 - fraction;
-     assign fraction = {1'b0, fraction_u};
+-    assign fraction = {1'b0, fraction_u};
++    assign fraction = {1'b0, use_pair ? queue_meta[9:5] : ordinary_fraction};
      always_ff @(posedge clk) begin
-@@ -1330,16 +1685,23 @@
+         if (reset) begin
+             row_valid <= 0;
+             vertical_valid <= 0;
+-            blend_valid <= 0;
+             bilinear_shade_valid <= 0;
+             metadata_write <= 0;
+             metadata_read <= 0;
+         end else begin
+             if (row_ready) row_valid <= launch_vertical;
+             if (vertical_ready) vertical_valid <= row_valid;
+-            if (blend_ready) blend_valid <= vertical_valid;
+-            if (shade_ready) bilinear_shade_valid <= blend_valid;
++            if (shade_ready) bilinear_shade_valid <= vertical_valid;
+             if (launch_vertical) metadata_write <= metadata_write + 1'b1;
+-            if (advance_blend) metadata_read <= metadata_read + 1'b1;
++            if (advance_vertical) metadata_read <= metadata_read + 1'b1;
+         end
+         // A ready row stage is empty by the next edge when a quad
+         // launches its last horizontal multiply. Install that fraction and
+         // metadata early, but mark the row valid only when both sums arrive.
+-        if (early_quad_take || (launch_vertical && !quad_tail)) begin
+-            vertical_fraction <= {1'b0, fraction_v};
+-            vertical_inverse <= 6'd32 - {1'b0, fraction_v};
+-        end
++        if (load_blend) begin
++            vertical_fraction <= {1'b0, streaming ? queue_meta[4:0] : fraction_v};
++            vertical_inverse <= 6'd32 - {1'b0, streaming ? queue_meta[4:0] : fraction_v};
++        end
++        // Ordinary pairs reach the DSP one cycle after selection. Streaming
++        // pairs are already registered. Both use the same upper-row slot.
++        if (first_row_pending || pair_phase == 1)
++            row0 <= horizontal_color;
+         if (launch_vertical) begin
+             vertical_row0 <= row0;
+-            for (int i = 0; i < 4; ++i) vertical_row1[8*i+:8] <= filtered_lane[i];
++            vertical_row1 <= horizontal_color;
+         end
+         if (advance_shade) shade_offset <= blend_offset;
++        else if (output_push) shade_offset <= sample_offset;
+     end
+ 
+-    // At most the row and multiply stages have unread shade metadata.
+-    // Buffer the values rather than copying them through those stages.
++    // Carry the operation and alpha flags into the product stage. Filtered
++    // faces enter on the vertical handshake. Single-tap fetches have a
++    // descriptor, while point requests retain the same material until the
++    // last position retires. Their zero flags remain per response slot.
++    logic shade_point, shade_filter, shade_modulate, shade_decal;
++    logic shade_no_texture_alpha, shade_no_vertex_alpha, point_packed;
++    wire start_single = take_uv && !bilinear;
+     always_ff @(posedge clk) begin
+-        if (early_quad_take || (launch_vertical && !quad_tail)) filter_metadata[metadata_write] <= {face, sample_offset};
+-        if (advance_blend) {blend_face, blend_offset} <= filter_metadata[metadata_read];
++        if (advance_vertical || start_single || point_issue) begin
++            shade_point <= point_issue;
++            shade_filter <= advance_vertical;
++            shade_modulate <= shade_instruction[0];
++            shade_decal <= shade_instruction == 2;
++            shade_no_texture_alpha <= ignore_texture_alpha;
++            shade_no_vertex_alpha <= ignore_vertex_alpha;
++        end
++        if (point_issue) point_packed <= packed_gouraud;
++    end
++
++    // Read face and offset alongside the vertical multiply. A stalled
++    // sum holds those exact operands until the shade stage accepts it.
++    always_ff @(posedge clk) begin
++        if (load_blend) filter_metadata[metadata_write] <= streaming ? queue_meta[73:10] : {face, sample_offset};
++        if (advance_vertical) {blend_face, blend_offset} <= filter_metadata[metadata_read];
+     end
+ `ifdef VERILATOR
+     assert property (@(posedge clk) disable iff (reset)
++        bilinear && color_valid && !color_ready |=> color_valid && $stable({color,fog_alpha}));
++    assert property (@(posedge clk) disable iff (reset)
+         quad_tail |-> row_ready && !row_valid && sample_state == FETCH);
+     assert property (@(posedge clk) disable iff (reset)
+-        early_quad_take && advance_blend |-> metadata_read != metadata_write);
++        early_quad_take && advance_vertical |-> metadata_read != metadata_write);
+     // Verify that the metadata reads and writes have the same ordering
+     // and occupancy as the two filter stages they bypass.
+     assert property (@(posedge clk) disable iff (reset)
+-        metadata_write - metadata_read == 2'(row_valid) + 2'(vertical_valid));
++        metadata_write - metadata_read == 2'(row_valid));
+ `endif
+ 
+     logic [31:0] blended_texel;
+-    wire [31:0] sampled = direct_texel ? expanded_texel : blended_texel;
+-    wire decal_alpha = shade_instruction == 2;
+-    wire [8:0] texture_alpha = ignore_texture_alpha || &sampled[31:24] ?
++    // Point mode excludes VQ. Its continuous responses use the ordinary
++    // cache lane directly, keeping the codebook mux off the multiplier.
++    wire [31:0] point_texel = indexed_texture ?
++        (palette_format == 3 ? palette_color : expand_texel(palette_color[15:0], palette_format)) :
++        yuv ? yuv_color : expand_texel(cache_texel, texture_format);
++    wire [31:0] sampled = shade_point ? point_texel : shade_filter ? blended_texel : left_texel;
++    // The point bank remains the owner until dequeue. Streamed faces
++    // already travel with the vertical sums, and face holds the single tap.
++    wire [31:0] product_face = shade_point ?
++        (point_packed && !point_zero[point_response_slot] ? vertex_colors[0] : material[51:20]) :
++        shade_filter ? blend_face : face;
++`ifdef VERILATOR
++    logic [31:0] single_witness;
++    always_ff @(posedge clk)
++        if (sample_state == FETCH && texel_valid && !bilinear)
++            single_witness <= expanded_texel;
++    assert property (@(posedge clk) disable iff(reset)
++        output_push |-> sampled == single_witness);
++    assert property (@(posedge clk) disable iff(reset)
++        output_pending && !color_ready |=> output_pending && $stable({color,fog_alpha}));
++    // Compare each consumed operand with the pre-pipeline source, including stalls.
++    always_ff @(posedge clk) if (!reset) begin
++        assert ($onehot0({advance_vertical,start_single,point_issue}));
++        if (issue_product) begin
++            assert ({shade_point,shade_filter} == {point_mode,bilinear});
++            assert ({shade_modulate,shade_decal} == {shade_instruction[0],shade_instruction==2});
++            assert ({shade_no_texture_alpha,shade_no_vertex_alpha} ==
++                    {ignore_texture_alpha,ignore_vertex_alpha});
++            if (point_response) assert (sampled == expanded_texel);
++            if (advance_shade) assert (sampled == blended_texel);
++            assert (product_face == (point_mode ?
++                (packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0] : material[51:20]) :
++                bilinear ? blend_face : face));
++        end
++        if (point_product) assert (point_mode && shade_point);
++        if (output_push) assert (!bilinear && !point_mode);
++    end
++`endif
++    wire decal_alpha = shade_decal;
++    wire [8:0] texture_alpha = shade_no_texture_alpha || &sampled[31:24] ?
+                                9'd256 : {1'b0, sampled[31:24]};
+     // Both decal modes use the same weights across all three RGB lanes.
+     // Only DECAL_ALPHA needs an additive vertex term.
+     wire [8:0] decal_texture_weight = decal_alpha ? texture_alpha : 9'd256;
+-    wire [8:0] decal_vertex_weight = 9'd256 - decal_texture_weight;
++    // The alpha byte expands 255 to 256. Compute the complementary
++    // vertex weight independently of the opaque and forced-alpha select.
++    wire [7:0] decal_byte = sampled[31:24];
++    wire use_vertex = decal_alpha && !shade_no_texture_alpha && !(&decal_byte);
++    // Two's complement flips every bit above the least significant one.
++    wire [8:0] decal_complement;
++    assign decal_complement[0] = decal_byte[0];
++    for (genvar i = 1; i < 8; i = i + 1)
++        assign decal_complement[i] = decal_byte[i] ^ (|decal_byte[i-1:0]);
++    assign decal_complement[8] = !(|decal_byte);
++    wire [8:0] decal_vertex_weight = use_vertex ? decal_complement : 9'd0;
+     for (genvar i = 0; i < 4; ++i) begin : channels
+         // Quartus honours multstyle only on a net that a multiplier drives.
+         // The registered sum of each pair then fits one sum-of-two DSP block.
+@@ -1300,31 +2166,28 @@
+         assign filter_term_b = filter_b[8*i+:8] * fraction;
+         assign vertical_term_a = vertical_row0[8*i+:8] * vertical_inverse;
+         assign vertical_term_b = vertical_row1[8*i+:8] * vertical_fraction;
+-        assign filtered_lane[i] = 8'(filter_sum[i] >> 5);
+-        wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
+-            packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
++        wire [13:0] horizontal_sum = filter_term_a + filter_term_b;
++        assign horizontal_color[i*8+:8] = horizontal_sum[12:5];
++        wire [7:0] shade_lane = product_face[8*i+:8];
+         wire [8:0] vertex_factor = (&shade_lane) ? 9'd256 : {1'b0, shade_lane};
+         logic [8:0] shaded;
++        assign product_color[8*i+:8] = shaded[8] ? 8'hff : shaded[7:0];
+         if (i < 3) begin : rgb
+             assign channel_a = {1'b0, sampled[8*i+:8]};
+-            assign channel_b = shade_instruction[0] ? vertex_factor : decal_texture_weight;
++            assign channel_b = shade_modulate ? vertex_factor : decal_texture_weight;
+             wire [7:0] rgb_lane = shade_product[i][15:8];
+-            wire [7:0] offset_lane = point_mode ? vertex_offsets[0][8*i+:8] :
+-                                     bilinear ? shade_offset[8*i+:8] : sample_offset[8*i+:8];
++            wire [7:0] offset_lane = point_product ? vertex_offsets[0][8*i+:8] :
++                                     shade_offset[8*i+:8];
+             assign shaded = {1'b0, rgb_lane} + {1'b0, offset_lane};
+         end else begin : alpha
+             assign channel_a = decal_alpha ? 9'd256 : texture_alpha;
+-            assign channel_b = ignore_vertex_alpha ? 9'd256 : vertex_factor;
++            assign channel_b = shade_no_vertex_alpha ? 9'd256 : vertex_factor;
+             assign shaded = shade_product[i][16:8];
+         end
+         always_ff @(posedge clk) begin
+-            if (horizontal_pair || sample_state == QUAD_ROW1)
+-                filter_sum[i] <= filter_term_a + filter_term_b;
+             if (advance_vertical)
+-                vertical_sum[i] <= vertical_term_a + vertical_term_b;
+-            if (advance_blend)
+-                blended_texel[8*i+:8] <= 8'(vertical_sum[i] >> 5);
+-            if (advance_shade || direct_texel) begin
++                blended_texel[8*i+:8] <= 8'((vertical_term_a + vertical_term_b) >> 5);
++            if (issue_product) begin
+                 // Add both products before discarding the fractional byte.
+                 // The existing next stage adds the offset and saturates.
+                 if (i < 3)
+@@ -1332,8 +2195,6 @@
+                 else
+                     shade_product[i] <= channel_a * channel_b;
+             end
+-            if (output_push)
+-                filtered_color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
+             if (point_product)
+                 point_colors[point_write_slot][8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
+         end
+@@ -1342,16 +2203,23 @@
      // Run coordinate addressing, cache lookups and filtering while the
      // perspective stage works on the following fragment.
      always_ff @(posedge clk) begin
@@ -1014,7 +2196,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end else if (advance_address) begin
              address_valid <= {address_valid[1:0], request_count < tap_count};
              if (request_count < tap_count) begin
-@@ -1349,16 +1711,23 @@
+@@ -1361,23 +2229,28 @@
                  // Morton block. Compare wrapped coordinates so flips,
                  // clamping and edges retain the same address semantics.
                  if (request_count == 0) begin
@@ -1042,7 +2224,14 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end
      end
  
-@@ -1376,10 +1745,10 @@
+     always_ff @(posedge clk) begin
+         first_row_pending <= !reset && horizontal_pair && (filter_quad || !response_tap[1]);
+-        if (first_row_pending)
+-            for (int i = 0; i < 4; ++i) row0[8*i+:8] <= filtered_lane[i];
+         if (reset) begin
+             sample_state <= WAIT_UV;
+         end else begin
+@@ -1388,10 +2261,10 @@
                      response_tap <= response_tap + 1'b1;
                      if (!bilinear) begin
                          sample_state <= SHADE;
@@ -1057,7 +2246,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                      end else if (quad_response) begin
                          quad_row1[0] <= expand_texel(quad_bl, texture_format);
                          quad_row1[1] <= expand_texel(quad_br, texture_format);
-@@ -1394,11 +1763,10 @@
+@@ -1406,11 +2279,10 @@
                  default: sample_state <= WAIT_UV;
              endcase
              if (take_uv) begin
@@ -1068,12 +2257,21 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 -                {sample_v, fraction_v} <= tex_v;
 +                face <= filter_desc.face;
 +                sample_offset <= filter_desc.offset;
-+                {sample_u, fraction_u} <= filter_desc.u;
-+                {sample_v, fraction_v} <= filter_desc.v;
++                fraction_u <= filter_desc.u[4:0];
++                fraction_v <= filter_desc.v[4:0];
                  response_tap <= 0;
                  sample_state <= FETCH;
              end
-@@ -1429,15 +1797,44 @@
+@@ -1418,6 +2290,8 @@
+     end
+ endmodule
+ 
++`ifdef VERILATOR
++// Differential reference for the nine-advance output contract.
+ // Private arithmetic prototype. A legal nonzero denominator has at
+ // least one of bits 25:23 set, and each numerator magnitude <= den*2^17.
+ /* verilator lint_off DECLFILENAME */
+@@ -1441,15 +2315,44 @@
      (* multstyle = "dsp" *) logic [50:0] newton_product;
      wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
      logic [25:0] reciprocal;
@@ -1121,7 +2319,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              r0 <= seeds[normalized[24:16]];
              norm0 <= normalized;
              seed_product <= norm0 * r0;
-@@ -1445,39 +1842,36 @@
+@@ -1457,39 +2360,38 @@
              newton_product <= r0_product * missing;
              r0_delta <= r0_product;
              reciprocal <= {1'b0, r0_delta} + 26'(newton_product >> 25);
@@ -1168,3 +2366,5 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end
      end
  endmodule
++
++`endif

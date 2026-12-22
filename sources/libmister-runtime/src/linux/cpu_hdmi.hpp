@@ -55,6 +55,7 @@ public:
 		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
 	}
 	virtual CpuHdmiPicture Picture() { return {}; }
+	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
 std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
