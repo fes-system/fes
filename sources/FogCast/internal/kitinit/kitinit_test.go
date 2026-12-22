@@ -17,9 +17,9 @@ func TestServiceIsNotPartOfTheKitSoftware(t *testing.T) {
 	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "bundle")
 	t.Setenv("KEPT", "yes")
 	dir := t.TempDir()
-	script, pidFile := filepath.Join(dir, "service"), filepath.Join(dir, "pid")
+	script, pidFile, envFile := filepath.Join(dir, "service"), filepath.Join(dir, "pid"), filepath.Join(dir, "env")
 	// The service stays behind after the script ends.
-	body := "#!/bin/sh\n[ \"$1\" = restart ] || exit 1\nsleep 30 &\necho $! >" + pidFile + "\n"
+	body := "#!/bin/sh\n[ \"$1\" = restart ] || exit 1\nenv >" + envFile + "\nsleep 30 &\necho $! >" + pidFile + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -35,12 +35,12 @@ func TestServiceIsNotPartOfTheKitSoftware(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer syscall.Kill(pid, syscall.SIGKILL)
-	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	env, err := os.ReadFile(envFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(env), "FES_SOFTWARE_") || !strings.Contains(string(env), "KEPT=yes") {
-		t.Fatalf("service environment: %q", env)
+		t.Fatal("the service has a FES_SOFTWARE_ variable, or lost another one")
 	}
 	group, err := syscall.Getpgid(pid)
 	if err != nil || group == syscall.Getpgrp() {
