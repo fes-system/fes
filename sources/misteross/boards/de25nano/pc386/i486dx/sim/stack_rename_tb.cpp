@@ -452,6 +452,53 @@ void overlap_directed() {
         e.issue({0x5d8}); // FSTP ST(0) empty
         e.snapshot();
     }
+    // Codex P1 regression: tiny underflow reaching p4 (rnd_stall) while an
+    // independent younger arithmetic op occupies p1.
+    {
+        Bus b("ovl-rnd-stall-indep-p1");
+        b.issue(fld(0x41200000u)); // ST(2) = 10.0
+        b.issue(fld(0x40400000u)); // ST(1) = 3.0
+        b.issue(fld(0x00800000u)); // ST(0) = 2^-126
+        b.drain();
+        for (int k = 0; k < 7; ++k) b.issue({0x0c8}); // 2^-16128
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16254
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16380
+        b.drain();
+        // Issue tiny multiply (hits rnd_stall 3 cycles later in p4), then
+        // immediately FXCH to unrelated registers and issue independent ops
+        // so one occupies p1 on the exact cycle rnd_stall asserts.
+        b.issue({0x00d, 1, 0x3d800000u}); // ST(0) = 2^-16384 (tiny -> rnd_stall)
+        b.issue(fxch(1));                  // bring 3.0 to ST(0)
+        b.issue({0x005, 1, 0x3fc00000u}); // ST(0) += 1.5 (p3)
+        b.issue(fxch(2));                  // bring 10.0 to ST(0)
+        b.issue({0x00d, 1, 0x40000000u}); // ST(0) *= 2.0 (p2)
+        b.issue(fxch(1));                  // swap back
+        b.issue({0x005, 1, 0x40a00000u}); // independent add (p1 during rnd_stall!)
+        b.snapshot();
+    }
+    // Codex P2 regression: DC arithmetic with occupied ST(0) and empty ST(i)
+    // must leave ST(i) occupied with real indefinite and IE|SF set.
+    {
+        Bus b("ovl-dc-empty-dst");
+        b.issue(fld(0x3f800000u)); // ST(0) = 1.0 only
+        b.drain();
+        b.issue({0x4c1}); // DC C1: FADD ST(1), ST(0) (ST(1) empty)
+        b.snapshot();
+        if (((b.top.tw_o >> (2 * ((b.top.sw_o >> 11) + 1 & 7))) & 3u) == 3u)
+            throw std::runtime_error("DC FADD into empty ST(1) left destination empty");
+        if ((b.top.sw_o & 0x41u) != 0x41u)
+            throw std::runtime_error("DC FADD into empty ST(1) did not set IE|SF");
+
+        Bus b2("ovl-dc-empty-dst-mul");
+        b2.issue(fld(0x40000000u)); // ST(0) = 2.0 only
+        b2.drain();
+        b2.issue({0x4ca}); // DC CA: FMUL ST(2), ST(0) (ST(2) empty)
+        b2.snapshot();
+        if (((b2.top.tw_o >> (2 * ((b2.top.sw_o >> 11) + 2 & 7))) & 3u) == 3u)
+            throw std::runtime_error("DC FMUL into empty ST(2) left destination empty");
+        if ((b2.top.sw_o & 0x41u) != 0x41u)
+            throw std::runtime_error("DC FMUL into empty ST(2) did not set IE|SF");
+    }
 }
 }
 

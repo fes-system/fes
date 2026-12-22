@@ -277,8 +277,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign rf_wr_tag = p4_rf_wr ? p4_rf_tag : (q_push ? h_free_tag : physical_write);
     assign rf_wr_val = p4_rf_wr ? p4_rf_val : (q_push ? q_push_val : rw_val);
     always_ff @(posedge clk) begin
-        ra_val <= rf_a[ra_ptag];
-        rb_val <= rf_b[rb_ptag];
+        if (!(p1_valid && !p1.is_scalar && (rnd_stall || mul_stall))) begin
+            ra_val <= rf_a[ra_ptag];
+            rb_val <= rf_b[rb_ptag];
+        end
         ra_live <= ra_idx;
         if (reset)
             for (int n = 0; n < N_PHYS; n++) cls_bits[n] <= 2'b01;
@@ -2118,7 +2120,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 q_captured <= 0;
                 q_clear_c1 <= 0;
             end
-            if ((q_active && seq == A_CAP && (cur_op_raw[10:8] == 3'b000 || cur_op_raw[10:8] == 3'b100) && !empty[top]) || q_early_pop)
+            if ((q_active && seq == A_CAP && ((cur_op_raw[10:8] == 3'b000 && !empty[top]) || (cur_op_raw[10:8] == 3'b100 && !empty[top + cur_i]))) || q_early_pop)
                 q_captured <= 1;
             if (q_can_bypass && (q_push || q_swap)) q_clear_c1 <= 1;
             if (q_active && seq == S_APPLY) begin
