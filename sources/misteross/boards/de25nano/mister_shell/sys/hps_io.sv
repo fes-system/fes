@@ -974,11 +974,13 @@ reg [23:0] vid_fclks = 0;
 reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
 reg [3:0] resto = 0;
 reg calch = 0;
+// ce_pix clears this and enables calch. Keep the clear in the counter's logic:
+// one net on both a clear and an enable is what LNT-30010 refuses.
+(* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [7:0] pcnt;
 always @(posedge clk_vid) begin
 	integer hcnt;
 	integer vcnt;
 	integer ccnt;
-	reg [7:0] pcnt;
 	reg [7:0] de_v;
 	reg [15:0] de_h;
 
