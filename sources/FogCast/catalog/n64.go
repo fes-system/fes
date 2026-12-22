@@ -104,19 +104,18 @@ func OpenN64(ctx context.Context, libraryRoot, cartPath, biosDir string) (_ *Pce
 	prefix := binary.LittleEndian.AppendUint32([]byte("FESBOOT1"), count)
 	prefix = append(append(prefix, entries...), roms...)
 	image.Size = int64(len(prefix)) + info.Size()
-	reader := func() io.Reader {
-		return io.MultiReader(bytes.NewReader(prefix), io.NewSectionReader(file, 0, info.Size()))
-	}
+	// The digest is the cartridge's own: the runtime keeps a game's save under
+	// it, so other boot ROMs find the same save.
 	hash := sha256.New()
-	read, err := io.Copy(hash, contextReader{ctx, reader()})
+	read, err := io.Copy(hash, contextReader{ctx, io.NewSectionReader(file, 0, info.Size())})
 	if err != nil {
 		return nil, err
 	}
-	if read != image.Size {
+	if read != info.Size() {
 		return nil, io.ErrUnexpectedEOF
 	}
 	image.Digest = hex.EncodeToString(hash.Sum(nil))
-	image.Reader = reader()
+	image.Reader = io.MultiReader(bytes.NewReader(prefix), io.NewSectionReader(file, 0, info.Size()))
 	return image, nil
 }
 

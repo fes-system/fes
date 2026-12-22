@@ -55,8 +55,8 @@ func TestN64StreamPutsTheBootROMsAheadOfTheCartridge(t *testing.T) {
 	if int64(len(data)) != image.Size || len(data) != head+2*n64BootROMBytes+len(cart) {
 		t.Fatalf("size %d, declared %d", len(data), image.Size)
 	}
-	if sum := sha256.Sum256(data); image.Digest != hex.EncodeToString(sum[:]) {
-		t.Fatal("digest is not the stream's")
+	if sum := sha256.Sum256(cart); image.Digest != hex.EncodeToString(sum[:]) {
+		t.Fatal("digest is not the cartridge's, which its save is kept under")
 	}
 	if string(data[:8]) != "FESBOOT1" {
 		t.Fatalf("magic %q", data[:8])

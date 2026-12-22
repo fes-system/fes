@@ -844,7 +844,8 @@ void TestANewN64SaveHasFormattedPaks()
 
 constexpr const char* kN64Config = "N64;SS3E000000:200000;FS1,N64z64n64v64;-;R[40],Reload Backup RAM;R[41],Save Backup RAM;"
 	"P1,Video & Audio;P1O[8:7],Stereo Mix,None,25%,50%,100%;P2,System settings;P2O[68:65],CIC,6101,6102;"
-	"P3,Debug settings;P3O[93],Instr Cache,On,Off;J1,A,B,Start,L,R,Z;";
+	"P3,Debug settings;P3O[93],Instr Cache,On,Off;J1,A,B,Start,L,R,Z,C Up,C Right,C Down,C Left,Softreset;"
+	"jn,A,B,Start,L,R,Select,-,-,X,Y;";
 
 void TestTheN64CoreGetsItsGamesSettingsBeforeTheRom()
 {
@@ -873,6 +874,15 @@ void TestTheN64CoreGetsItsGamesSettingsBeforeTheRom()
 	// Bits 64-79: CIC 1 (6102) and a 4 Kbit EEPROM. Pad 1 has no pak.
 	const auto& status = fake.status;
 	assert(status[4] == (1u << 1 | 1u << 11) && status[5] == 0 && status[3] == 0);
+	// The port's jn line puts Z on Select, C Down on X and C Left on Y.
+	const std::pair<std::uint16_t, std::uint16_t> pads[] = {{kMisterShellPadA, 1u << 4}, {kMisterShellPadB, 1u << 5},
+		{kMisterShellPadStart, 1u << 6}, {kMisterShellPadL, 1u << 7}, {kMisterShellPadR, 1u << 8},
+		{kMisterShellPadSelect, 1u << 9}, {kMisterShellPadX, 1u << 12}, {kMisterShellPadY, 1u << 13}};
+	for (const auto& pad : pads) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(kN64Config)) if (entry.first & pad.first) bits |= entry.second;
+		assert(bits == pad.second);
+	}
 	// The loader decides the boot chip, so FES does not offer it, nor the debug page.
 	const auto options = MisterOptions(kN64Config, 0);
 	assert(options.size() == 1 && options[0].label == "Stereo Mix");
