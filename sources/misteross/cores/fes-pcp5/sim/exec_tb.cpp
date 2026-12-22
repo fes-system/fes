@@ -22,6 +22,10 @@ struct Machine : GuestMemory {
         step();
         rtl.reset = 0;
     }
+    // The early port's answers, each a fixed count of clocks after it was
+    // asked: a load's bytes as they were then, or a store's promise.
+    struct Early { bool hit=false, pair=false; uint32_t data=0, second=0; };
+    std::array<Early,3> early{};
     void step(const std::function<void(const Vpcp5_exec&)>& inspect = {}) {
         rtl.clk = 0;
         rtl.eval();
@@ -34,10 +38,27 @@ struct Machine : GuestMemory {
         uint32_t addr = rtl.mem_addr;
         rtl.mem_fault = addr == fault_addr;
         rtl.mem_rdata = rtl.mem_late_rdata = addr <= mem.size()-4 ? word(addr) : 0;
+        rtl.mem_store_room = 1;
+        const Early due = early[0];
+        early = {early[1],early[2],Early{}};
+        rtl.mem_early_hit = due.hit && !(rtl.mem_valid && rtl.mem_ready && !rtl.mem_write);
+        rtl.mem_early_pair = rtl.mem_early_hit && due.pair;
+        if (rtl.mem_early_hit) { rtl.mem_rdata = due.data; rtl.mem_second_rdata = due.second; }
         rtl.eval();
+        if (rtl.mem_commit) {   // taken at once, and given no reply
+            rtl.mem_ready = rtl.mem_late_ready = 0;
+            rtl.eval();
+            check(rtl.mem_commit && rtl.mem_valid && rtl.mem_write && !rtl.mem_fault,"a commit without its store");
+        }
+        if (rtl.mem_early) {
+            const uint32_t from = rtl.mem_early_addr, second = (from & ~15u) | rtl.mem_early_second;
+            const unsigned size = rtl.mem_early_be == 15 ? 4 : rtl.mem_early_be == 3 ? 2 : 1;
+            if ((from & 15) + size <= 16 && from != fault_addr && (from | 15) < mem.size() - 4)
+                early[2] = {true,bool(rtl.mem_early_dual),word(from),word(second)};
+        }
         if (inspect) inspect(rtl);
         bool fp_outstanding = rtl.fp_busy;
-        if (rtl.mem_valid && rtl.mem_ready && !rtl.mem_fault) {
+        if (rtl.mem_valid && (rtl.mem_ready || rtl.mem_commit) && !rtl.mem_fault) {
             check(addr <= mem.size()-4,"data access out of bounds");
             if (rtl.mem_write) for (unsigned i = 0; i < 4; i++)
                 if (rtl.mem_be & (1u<<i)) mem.at(addr+i) = rtl.mem_wdata >> (8*i);
@@ -305,6 +326,7 @@ static void check_store_forwarding() {
         Machine m;
         m.word(0x700,serial ? 0x037e : 0x037f);
         m.bytes({0xd9,0x2d}); m.imm(0x700); // FLDCW
+        m.bytes({0xd9,0xe8}); m.fistp(0x910); m.bytes({0x9b}); // the page is promised from here on
         m.bytes({0xd9,0xe8,0xd9,0xe8,0xd8,0xc1}); // FLD1; FLD1; FADD ST,ST(1)
         m.fistp(0x900);
         m.bytes({0x9b,0x0f,0x0b});
@@ -325,8 +347,9 @@ static void check_store_forwarding() {
         }
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
-        // A conversion that raises nothing unmasked stores on the clock its operand returns.
-        check(store_cycle==value_cycle && store_busy,"x87 conversion did not store its forwarded operand");
+        // A conversion that raises nothing unmasked is announced on the clock its operand
+        // returns, its page being promised, and committed on the next.
+        check(store_cycle==value_cycle+1 && store_busy,"x87 conversion did not store its forwarded operand");
     }
 }
 
