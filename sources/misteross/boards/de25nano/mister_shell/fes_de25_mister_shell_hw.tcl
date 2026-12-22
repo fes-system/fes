@@ -117,7 +117,8 @@ add_interface clock_fault conduit end
 add_interface_port clock_fault clock_fault export Input 1
 add_interface audio conduit end
 set_interface_property audio associatedClock machine_clk
-add_interface_port audio audio_sample sample Output 16
+add_interface_port audio audio_left left Output 16
+add_interface_port audio audio_right right Output 16
 add_interface_port audio exec_reset reset Output 1
 # The core's SDRAM_* on the board's SDRAM pins. The core drives DQ and its
 # output enable itself, so DQ is one inout to the pins; the masks are

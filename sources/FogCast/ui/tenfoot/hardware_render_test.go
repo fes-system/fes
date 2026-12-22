@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 type hardwareRenderServices struct {
@@ -111,6 +113,7 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 					selectedPack.FS = hardwareMissingArtwork{pack.FS}
 				}
 				app := newTestApp(nil, size.w, size.h)
+				app.SetTheme(theme.Retro())
 				app.session = *data.Session
 				app.roomDuringPlay = scene == "running" || scene == "overlay"
 				if scene == "overlay" {
@@ -123,7 +126,7 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 					app.menuDisplay, app.sessionDisplay = display, protocol.SessionDisplayFocused
 				}
 				w, h := app.roomContentSizeLocked(hardwareRoomID)
-				inst, err := rooms.New(selectedPack, rooms.Options{Width: w, Height: h, Services: hardwareRenderServices{snapshot: data}, Index: index, Budget: hardwareRenderTestBudget()})
+				inst, err := rooms.New(selectedPack, rooms.Options{Width: w, Height: h, Services: hardwareRenderServices{snapshot: data}, Index: index, Budget: hardwareRenderTestBudget(), Theme: theme.Retro()})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -311,22 +314,27 @@ func assertRoomPlanePixels(t *testing.T, img *image.RGBA, room RoomSnapshot, ove
 	if translucent < total/2 || opaque < total/20 {
 		t.Fatalf("overlay coverage: %d translucent, %d opaque of %d", translucent, opaque, total)
 	}
-	// The workshop's 1120x630 layout, scaled into the room content box.
-	scale := min(float64(room.Width)/1120, float64(room.Height)/630)
+	// The workshop's integer-scaled retro grid (stdlib retro.lua), placed
+	// in the room content box the way examples/hardware/main.lua does.
+	scale := max(1, math.Floor(min(float64(room.Width)/512, float64(room.Height)/300)))
+	gw, gh := math.Floor(float64(room.Width)/scale), math.Floor(float64(room.Height)/scale)
+	ox := math.Floor((float64(room.Width) - gw*scale) / 2)
+	oy := math.Floor((float64(room.Height) - gh*scale) / 2)
 	at := func(x, y float64) color.RGBA {
-		px := float64(room.OffsetX) + (float64(room.Width)-1120*scale)/2 + x*scale
-		py := float64(room.OffsetY) + (float64(room.Height)-630*scale)/2 + y*scale
-		return img.RGBAAt(int(px), int(py))
+		return img.RGBAAt(int(float64(room.OffsetX)+ox+x*scale), int(float64(room.OffsetY)+oy+y*scale))
 	}
-	scrim := color.RGBA{15, 19, 18, 200} // #141918 at alpha 200, premultiplied
-	if got := img.RGBAAt(2, 2); got != scrim {
-		t.Fatalf("margin pixel %+v, want premultiplied scrim %+v", got, scrim)
+	scrim := color.RGBA{6, 6, 12, 200} // #080810 at alpha 200, premultiplied
+	// Right of the status line, under the title: bare room background.
+	if got := at(gw-3, 50); got != scrim {
+		t.Fatalf("room background %+v, want premultiplied scrim %+v", got, scrim)
 	}
-	if got := at(100, 300); got != scrim {
+	shelf := gh - 102 // top of the expansion shelf cards
+	lw := math.Floor(gw * 0.48)
+	if got := at(8+math.Floor(lw*0.2), shelf-18-30); got != scrim {
 		t.Fatalf("machine card area %+v, want the scrim over the machine", got)
 	}
 	// A shelf card's fill sits directly on the scrim.
-	if got := at(240, 538); got.A != 255 {
+	if got := at(11, shelf+27); got.A != 255 {
 		t.Fatalf("shelf card surface %+v is not solid", got)
 	}
 }

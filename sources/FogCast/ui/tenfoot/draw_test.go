@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -61,7 +62,9 @@ func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 	}
 }
 
-func TestNoPanelRoomFooterStatusUsesDarkInk(t *testing.T) {
+// The status sits on the right of the room's retro footer bar, in an ink
+// that reads on the theme's footer colour.
+func TestNoPanelRoomFooterStatusReadsOnTheFooterBar(t *testing.T) {
 	grid := testDrawGrid()
 	const status = "Host is unreachable."
 	snap := Snapshot{
@@ -83,8 +86,12 @@ func TestNoPanelRoomFooterStatusUsesDarkInk(t *testing.T) {
 		}
 		for _, call := range rec.Calls {
 			if call.Op == "DrawMask" && call.Mask == label.mask {
-				if call.Color != loungeText {
-					t.Fatalf("no-panel footer status ink = %+v, want dark FES ink %+v", call.Color, loungeText)
+				bar := drawTheme(snap).FooterBar
+				if contrast := wcagContrast(call.Color, bar); contrast < 4.5 {
+					t.Fatalf("no-panel footer status ink %+v on footer bar %+v: contrast %.2f", call.Color, bar, contrast)
+				}
+				if x := call.X; x < snap.Room.OffsetX+snap.Room.Width/2 {
+					t.Fatalf("status starts at x=%d, over the room's legend on the left half", x)
 				}
 				return
 			}
@@ -382,4 +389,22 @@ func TestMediaSelectorLeavesMachinePixelsVisible(t *testing.T) {
 	if !ok || img.RGBAAt(panel.X+2, panel.Y+2).A != 255 {
 		t.Fatal("media panel must remain opaque")
 	}
+}
+
+func wcagContrast(a, b gfx.Color) float64 {
+	lum := func(c gfx.Color) float64 {
+		ch := func(v uint8) float64 {
+			s := float64(v) / 255
+			if s <= 0.04045 {
+				return s / 12.92
+			}
+			return math.Pow((s+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+	}
+	la, lb := lum(a), lum(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
 }
