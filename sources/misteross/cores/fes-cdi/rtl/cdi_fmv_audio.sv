@@ -37,6 +37,17 @@
 //     while running with no more than 1792 bytes buffered (4096, the
 //     buffer, less 2304: a unit). Bit 15 once, running, when the end code
 //     has come since the start and the level is 0.
+//   - AISR bit 8, the decoder dry: once each time the level runs down to 0
+//     and no payload comes for a frame's time after it (26 ms: 1152 samples
+//     at 44.1 kHz), when the frame after the last would be wanted. madriv,
+//     once it has given its last unit, waits for it to stop the play and,
+//     if the title asked (its bit 3), to signal it; without it a countdown
+//     stops the play and no signal comes. Mad Dog II goes on from a film
+//     only when it has both that and the video's end. It must come apart
+//     from bit 15, and after it: madriv makes one signal of the bits it
+//     reads together, and The 7th Guest takes no signal with bit 3 in it
+//     for the stream's end. ADSR (h202) is not driven: its bit 8, which
+//     madriv also looks at, reads as written.
 // The model takes a word of the stream at once; here a byte counts the
 // clock after it leaves the demux, a few clocks after its register write.
 // So an h200 write waits in the registers until every byte before it is
@@ -134,6 +145,8 @@ module cdi_fmv_audio #(
     logic [31:0] avr_rem;
     logic [15:0] atim;
     logic [31:0] unit_wait;                  // clocks until a unit may be asked again
+    localparam int DRY = HZ / 1000 * 26;     // a frame's time
+    logic [31:0] dry_wait;                   // clocks until the decoder is dry (0: not waiting)
 
     wire take = in_valid && in_ready;
     wire is_acmd = a_write && a_off == 14'h200;
@@ -156,6 +169,9 @@ module cdi_fmv_audio #(
         if (unit_wait != 32'd0) unit_wait <= unit_wait - 32'd1;
         if (running) begin
             if (!started && first_known && mapped && ca_known && !to_start[19]) started <= 1'b1;
+            if (dry_wait != 32'd0) dry_wait <= dry_wait - 32'd1;
+            if (dry_wait == 32'd1) a_set[8] <= 1'b1;
+            if (level != '0 && lvl == '0) dry_wait <= 32'(DRY);
             if (end_seen && !end_done && lvl == '0) begin a_set[15] <= 1'b1; end_done <= 1'b1; end
             if (lvl <= UNIT_ROOM && unit_wait == 32'd0) begin
                 a_set[11] <= 1'b1;
@@ -164,7 +180,7 @@ module cdi_fmv_audio #(
         end
         // The stream's payload.
         if (dm_valid) begin
-            any_payload <= 1'b1;
+            any_payload <= 1'b1; dry_wait <= '0;
             lvl = lvl + LW'(HZL);
             if (dm_pts_valid && !first_known) begin first_known <= 1'b1; first_pts <= dm_pts; end
             // (the header's 32 bits end with this byte: sync, layer II, then the bit rate's index)
@@ -178,12 +194,12 @@ module cdi_fmv_audio #(
         if (is_acmd && a_value == 16'h0002) running <= 1'b1;
         if (is_acmd && a_value == 16'h0001) begin
             running <= 1'b0; fed <= 1'b0; level <= '0; started <= 1'b0; first_known <= 1'b0;
-            end_seen <= 1'b0; end_done <= 1'b0;
+            end_seen <= 1'b0; end_done <= 1'b0; dry_wait <= '0;
         end
         if (reset) begin
             a_set <= '0; a_avr <= '0; avr_rem <= '0; atim <= '0; ca_now <= '0; ca_rem <= '0; ca_known <= 1'b0;
             running <= 1'b0; fed <= 1'b0; any_payload <= 1'b0; started <= 1'b0; end_seen <= 1'b0; end_done <= 1'b0;
-            level <= '0; unit_wait <= '0; first_known <= 1'b0; first_pts <= '0; hdr <= '0; drain <= '0;
+            level <= '0; unit_wait <= '0; dry_wait <= '0; first_known <= 1'b0; first_pts <= '0; hdr <= '0; drain <= '0;
         end
     end
 

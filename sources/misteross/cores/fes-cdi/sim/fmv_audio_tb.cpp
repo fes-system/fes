@@ -16,7 +16,8 @@
 // map of the driver's clock, and a reset now and then come at random; the
 // map is now and then set to start the audio some clocks ahead. The stream
 // is fed in bursts while the level is low, and now and then not at all for
-// a while after an end code.
+// a while after an end code or as it plays, with more, some of those times,
+// in the frame's time after it ran out.
 //
 // Checks, every clock: the AISR bits set and AVR; that `drained` is up only
 // with no payload byte in the demux. And that every rule was reached.
@@ -108,6 +109,7 @@ struct Twin {
     uint64_t acc = 0;                   // AVR x HZ
     uint16_t atim = 0;
     int64_t a_next = 0;                 // the clock a unit may next be asked in
+    int64_t dry_at = -1;                // the clock the decoder is dry in, if nothing comes before it
     int64_t ca_w = 0, ca_w_clk = 0;
     uint64_t first_pts = 0;
     uint32_t hdr = 0, bitrate = 0;
@@ -234,7 +236,7 @@ int main(int argc, char **argv) {
     Vcdi_fmv_audio top;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
     long bad_set = 0, bad_avr = 0, bad_drained = 0, bad_ready = 0;
-    long units = 0, ends = 0, starts = 0, waited_starts = 0, restarts = 0, runs = 0, avr_ticks = 0, resets = 0, rates = 0, end_codes = 0, payload = 0;
+    long units = 0, ends = 0, dry = 0, dry_after_end = 0, refilled = 0, starts = 0, waited_starts = 0, restarts = 0, runs = 0, avr_ticks = 0, resets = 0, rates = 0, end_codes = 0, payload = 0;
     Twin s;
     std::vector<Byte> stream; size_t at = 0;
     uint64_t next_pts = rnd();
@@ -242,7 +244,7 @@ int main(int argc, char **argv) {
     int burst = 0, quiet = 0;
     top.reset = 1; top.in_valid = 0; top.a_write = 0; top.mapped = 0; top.map_scr = 0; top.map_clock = 0;
     clock(); clock();
-    for (int64_t c = 0; c < 20000000; ++c) {
+    for (int64_t c = 0; c < 80000000; ++c) {
         const bool reset = c == 0 || chance(5000000);
         if (reset && c) ++resets;
         // ---- This clock's inputs.
@@ -253,8 +255,11 @@ int main(int argc, char **argv) {
         if (burst) --burst;
         if (quiet) --quiet;
         if (offer && stream[at].kind == END && chance(2)) { burst = 0; quiet = range(1000, 400000); }
+        // (and a pause as it plays, so that it runs out; then now and then more just in time)
+        if (s.started && !burst && !quiet && s.level < 1500 * HZ && chance(8000)) quiet = range(1000, 200000);
+        if (s.dry_at >= 0 && quiet && chance(40000)) { quiet = 0; burst = range(200, 6000); }
         top.in_valid = offer; top.in_data = offer ? stream[at].b : 0;
-        bool w = !reset && chance(3000); unsigned off = 0, value = 0;
+        bool w = !reset && chance(s.started ? 20000 : 3000); unsigned off = 0, value = 0;
         if (w) {
             const int pick = range(0, 9);
             if (pick < 3) { off = 0x200; value = chance(4) ? 0x0001 : 0x0002; }
@@ -294,11 +299,14 @@ int main(int argc, char **argv) {
                 const int32_t d = int32_t(((uint32_t(now) - clock_of(s.first_pts, map_scr, map_clock)) & 0xfffff) << 12) >> 12;
                 if (d >= 0) { n.started = true; ++starts; }
             }
+            if (c == s.dry_at) { n.a_set |= 0x0100; n.dry_at = -1; ++dry; dry_after_end += s.end_done; }
+            if (s.level > 0 && lvl == 0) n.dry_at = c + 26 * (HZ / 1000);
             if (s.end_seen && !s.end_done && lvl == 0) { n.a_set |= 0x8000; n.end_done = true; ++ends; }
             if (lvl <= (4096 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * HZ / 1000; ++units; }
         }
         if (s.held && s.held_byte.kind == PAYLOAD) {
             n.any_payload = true; lvl += HZ; ++payload;
+            refilled += n.dry_at >= 0; n.dry_at = -1;
             if (s.held_byte.pts_valid && !s.first_known) { n.first_known = true; n.first_pts = s.held_byte.pts; }
             if (!s.bitrate) {
                 n.hdr = s.hdr << 8 | s.held_byte.b;
@@ -310,7 +318,7 @@ int main(int argc, char **argv) {
         n.level = lvl;
         if (w && off == 0x200 && value == 0x0002) { n.running = true; ++runs; }
         if (w && off == 0x200 && value == 0x0001) {
-            n.running = false; n.fed = false; n.level = 0; n.started = false; n.first_known = false; n.end_seen = false; n.end_done = false; ++restarts;
+            n.running = false; n.fed = false; n.level = 0; n.started = false; n.first_known = false; n.end_seen = false; n.end_done = false; n.dry_at = -1; ++restarts;
         }
         n.held = offer; if (offer) n.held_byte = stream[at];
         if (n.avr() != s.avr()) ++avr_ticks;
@@ -323,12 +331,12 @@ int main(int argc, char **argv) {
         if (top.a_set != s.a_set && ++bad_set <= 5) std::printf("     AISR set %04x at %lld, twin %04x\n", unsigned(top.a_set), (long long)c, unsigned(s.a_set));
         if (top.a_avr != s.avr() && ++bad_avr <= 5) std::printf("     AVR %u at %lld, twin %u\n", unsigned(top.a_avr), (long long)c, s.avr());
     }
-    std::printf("     %ld payload bytes, %ld runs, %ld restarts, %ld resets, %ld starts (%ld maps set ahead), %ld units, %ld ends of %ld end codes,\n"
-                "     %ld AVR ticks, %ld bit rates found\n", payload, runs, restarts, resets, starts, waited_starts, units, ends, end_codes, avr_ticks, rates);
+    std::printf("     %ld payload bytes, %ld runs, %ld restarts, %ld resets, %ld starts (%ld maps set ahead), %ld units, %ld times dry (%ld after an end; %ld filled in time), %ld ends of %ld end codes,\n"
+                "     %ld AVR ticks, %ld bit rates found\n", payload, runs, restarts, resets, starts, waited_starts, units, dry, dry_after_end, refilled, ends, end_codes, avr_ticks, rates);
     check("the AISR bits set every clock as the twin's", bad_set == 0, std::to_string(bad_set));
     check("AVR every clock as the twin's", bad_avr == 0, std::to_string(bad_avr));
     check("drained only with no payload byte in the demux, and every byte taken", bad_drained == 0 && bad_ready == 0, std::to_string(bad_drained) + " " + std::to_string(bad_ready));
-    check("the bench reached every rule", units > 500 && ends > 10 && starts > 50 && waited_starts > 10 && restarts > 20 && resets > 1 && avr_ticks > 10000 && rates > 1,
-          "units " + std::to_string(units) + " ends " + std::to_string(ends) + " starts " + std::to_string(starts) + " restarts " + std::to_string(restarts) + " resets " + std::to_string(resets));
+    check("the bench reached every rule", units > 500 && dry > 10 && dry_after_end > 5 && refilled > 5 && ends > 10 && starts > 50 && waited_starts > 10 && restarts > 20 && resets > 1 && avr_ticks > 10000 && rates > 1,
+          "units " + std::to_string(units) + " dry " + std::to_string(dry) + " after an end " + std::to_string(dry_after_end) + " filled " + std::to_string(refilled) + " ends " + std::to_string(ends) + " starts " + std::to_string(starts) + " restarts " + std::to_string(restarts) + " resets " + std::to_string(resets));
     return failures ? 1 : 0;
 }
