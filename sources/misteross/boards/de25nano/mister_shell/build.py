@@ -220,21 +220,29 @@ def block_initialisers(text):
     Quartus Pro 26.3 applies that value on every clock, with or without
     `static`, so the register cannot hold anything. A `for` header's and an
     `automatic` variable's initial value mean what they say, and are left out."""
-    lines, line, depth, parens = [], 1, 0, 0
-    always = begins = declares = False
+    lines, line, depth, parens, cases = [], 1, 0, 0, 0
+    always = ended = begins = declares = False
     for match in VERILOG_TOKEN.finditer(text):
         token = match.group()
         if token == "\n" or token.startswith(("//", "/*")):
             line += token.count("\n")
             continue
         if not depth:
-            # An always block without begin holds one statement and no declaration.
+            # The always block's one statement may be an if with else branches or a
+            # case, so it goes on after a branch's `;` or `end`.
+            if ended and not token.startswith("`"):
+                always, ended = always and token == "else", False
             if token in ("always", "always_ff", "always_comb", "always_latch"):
-                always = True
+                always, cases = True, 0
             elif always and not parens and token == "begin":
-                depth, begins, always = 1, True, False
+                depth, begins = 1, True
+            elif always and token in ("case", "casex", "casez"):
+                cases += 1
+            elif always and token == "endcase":
+                cases -= 1
+                ended = not cases
             elif token == ";" and not parens:
-                always = False
+                ended = not cases
             parens += (token == "(") - (token == ")")
             continue
         if parens:
@@ -245,6 +253,7 @@ def block_initialisers(text):
             depth, begins = depth + 1, True
         elif token == "end":
             depth, begins, declares = depth - 1, True, False
+            ended = not depth and not cases
         elif token == ";":
             begins, declares = True, False
         elif declares:

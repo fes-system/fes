@@ -404,6 +404,13 @@ proc set_false_path {args} {lappend ::cuts $args}
                                " static reg d = 0;", " int e = 5;", "end"), [2, 4, 5])
         self.assertEqual(lines("always_ff @(posedge clk) begin", " reg [24:1] last[3] = '{'1,'1,'1};",
                                " if(x) begin", "  reg y = 1;", " end", " reg z = 0;", "end"), [2, 4, 6])
+        # Later branches of an always block that has no begin of its own.
+        self.assertEqual(lines("always @(posedge clk) if(en) q <= d;", "else begin reg x = 0; end", "reg y = 0;"), [2])
+        self.assertEqual(lines("always @(posedge clk) if(en) begin q <= d; end", "else if(b) q <= 0;",
+                               "else begin reg x = 0; end", "initial begin reg y = 0; end"), [3])
+        self.assertEqual(lines("always @(posedge clk) if(en) q <= d;", "`ifdef X", "else begin reg x = 0; end", "`endif"), [3])
+        self.assertEqual(lines("always @(posedge clk) case(a)", "0: q <= d;", "1: begin reg x = 0; end",
+                               "default: begin reg y = 0; end", "endcase", "initial begin reg z = 0; end"), [3, 4])
         # Module level, initial blocks, functions, for headers, automatic and
         # plain assignments are fine, and comments and strings are not code.
         self.assertEqual(lines("reg a = 0;", "initial begin", " integer i = 0;", "end",
