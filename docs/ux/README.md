@@ -470,6 +470,14 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   read-only explanation when that capability is absent. Physical runtime
   ownership remains unchanged.
 
+## Get More: retro restyle
+
+`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
+THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+a detail panel, and its own legend (A install/apply, Y remove or cancel, X
+refresh, B back). It publishes no destination, so Confirm and Y reach the
+room. Captures in [references/get-more](references/get-more/).
+
 ## Remaining validation and later decisions
 
 - Observe Checking and Needs a choice on the native target path with controlled

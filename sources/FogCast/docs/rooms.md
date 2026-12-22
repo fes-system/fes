@@ -703,6 +703,7 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for ZX81, ZX80, TS1000 and TS1500. |
 | `example.coleco-arcade` | Internal Coleco title selector over a running Coleco session without live media. It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library. |
+| `example.catalog` | **Get More** (Settings and Home's header route): CORES / ROOMS / THEMES / ACTIVITY tabs (LB/RB), core class filters, a list with a detail panel and its own legend, in the retro look. `destination_panel = "none"` and no destination, so Confirm and Y act in the room: install/apply/cancel and remove/cancel. Folder onboarding after a core install is a modal in the room. |
 
 Only Home, Systems and independently installed presentation rooms appear in the
 room/default-start pickers. Setup templates open from Systems or the active

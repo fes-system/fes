@@ -6260,6 +6260,14 @@ folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
 
+`example.catalog` (**Get More**) draws in the retro look with
+`destination_panel = "none"` and publishes no destination (`destination.clear`),
+so Confirm (install, apply or cancel) and Y (remove an installed core, or
+cancel its job) reach the room instead of the launcher's destination and
+details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+refreshes the snapshot, and tabs, core filters and list rows are pointer hit
+regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
+
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
 with installed `.toml`/`.json` theme packs in `themes_dir` or RAM-preloaded
