@@ -109,9 +109,6 @@ type tenfootPrefs struct {
 	ThemesDir      string  `json:"themes_dir,omitempty"`
 	UpdateChannel  string  `json:"update_channel,omitempty"`
 	DebugHUD       bool    `json:"debug_hud,omitempty"`
-	// Home is not read by Tenfoot any more. It stays in the record so a
-	// rewrite keeps the key TamaGo's bootstrap reads (ResolveNativeHome).
-	Home string `json:"home,omitempty"`
 	// HomeRoom is the room id opened at start and for Home. Empty uses the
 	// built-in Home.
 	HomeRoom string `json:"home_room,omitempty"`
@@ -158,24 +155,6 @@ type tenfootPrefs struct {
 	// path Start picked.
 	SetupStep   string `json:"setup_step,omitempty"`
 	SetupGuided bool   `json:"setup_guided,omitempty"`
-}
-
-func homePrefValue(rooms bool) string {
-	if rooms {
-		return "rooms"
-	}
-	return "library"
-}
-
-func parseHomePref(s string) (rooms bool, ok bool) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "rooms", "room":
-		return true, true
-	case "library", "grid":
-		return false, true
-	default:
-		return false, false
-	}
 }
 
 func defaultPrefsPath() string {

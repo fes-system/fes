@@ -129,7 +129,7 @@ foreach {label source sink minimum maximum} {
     capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
-    audio_sample {core_signed core_left[*] core_right[*]} {signed_q left_q[*] right_q[*]} 33 33
+    audio_sample {core_signed core_left[*] core_right[*] core_mix[*]} {signed_q left_q[*] right_q[*] mix_q[*]} 35 35
     window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
     window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {

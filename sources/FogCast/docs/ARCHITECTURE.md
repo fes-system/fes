@@ -456,15 +456,40 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
+zips they read. A launch resolves the installed `mister.<rbf>` package from
+the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
+in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
+name from the zips, inline hex, offset, length and repeat, interleave maps,
+patches, md5 checks with the fallback to a second index 0 ROM, and the default
+DIP switches last (index 254). The result is one FESMRA1 stream, with the
+MRA's own button names and defaults and its NVRAM index and size, which the
+runtime sends to the core while holding it in reset. An unbound stream limits
+a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
+are not saved.
+
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
-declares (`mister.gba`: `gba_bios`). `readCoreEntrySlot` puts them ahead
+declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
+files only and required there). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
 is the file alone and the core keeps its built-in firmware. The ROMs count
 against the stream's 32 MiB limit, so a file that fills it is refused with
 them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
+A MiSTer core takes a file as the type its extension names (the NES core:
+`.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
+under, and the launch sends its extension with the stream
+(`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
+picked; from the command line, `core-entry` takes `MEDIA_ID=NAME` and
+`core-media-name` names a selected file. A file without a known name goes as
+the core's first type. Kit software that reads the extension reports
+`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
+in `misterTypedFiles`, the host checks it and refuses a kit without it, since
+that kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -1501,9 +1526,11 @@ Factory Coleco format-4 packages link the 8 KiB BIOS and 16 KiB cartridge into
 the RBF at launch and do not expose a live media unit. Home and F12 during
 Coleco play open the `example.coleco-arcade` title selector over the running
 session. On a kit display plane, the room is drawn and accepts pointer input
-while it has focus. A selected title says that the running cartridge is fixed
-and that Stop is required before choosing another; Confirm cannot launch over the active
-session. This catalog route remains the Home/F12 action and Coleco does not fall
+while it has focus. It draws in the retro look with its own legend
+(`destination_panel = "none"`); the launcher's status goes on the right of
+the room's retro footer bar (`drawRetroFooterStatus`, as for every no-panel
+room) and says that the running cartridge is fixed and that Stop is required
+before choosing another; Confirm cannot launch over the active session. This catalog route remains the Home/F12 action and Coleco does not fall
 through to the ZX81-only `example.hardware` workbench. With the Coleco room
 closed, Guide opens **Change media** directly on the kit display plane as a
 cartridge picker. Back at the picker roots returns to play in one step without
@@ -1933,8 +1960,11 @@ Stop. A rejected changed-session action triggers a refresh; a subsequent
 explicit Stop uses the refreshed identity. Returning to a reused room calls
 its resume hook immediately, retaining navigation focus while refreshing the
 host snapshot. Failed saves and lost Stop responses retain their existing
-retry behavior. Before its first full picture, the workbench prewarms its
-standard description wrapping at the same text size used for display.
+retry behavior. It draws in the retro look on stdlib retro's integer grid
+(`destination_panel = "none"`, its own FES header and A Choose / B Back
+legend). Before its first full picture, the workbench prewarms its standard
+description wrapping and dry-runs its upper half once, so the first presented
+upper half measures no text.
 See [hardware rooms](../../../docs/hardware-rooms.md) for the complete scope.
 
 When an entry has no selected expansion and its package lacks session display,
@@ -2045,8 +2075,13 @@ The hardware room drops an in-flight snapshot when a newer read is queued, so
 the older result cannot replace the requested machine before the follow-up read.
 Closing the room saves the current navigation selection. Unsupported core IDs
 are shown as unsupported instead of being treated as ZX81.
-All three workbench room IDs reserve the native 52 px status/hint footer
-below their Lua content, keeping that chrome clear of the action rows.
+The workbench draws in the retro look (`destination_panel = "none"`): a
+three-column action grid with Start first and its own legend (A Choose,
+B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
+Disabled actions are sunk rather than faded. The rooms get the whole content
+box; `roomFooterStatus` gives the system and hardware rooms
+`hardwareRoomStatus` (session, health, lease and media feedback such as Tape
+armed), drawn on the right of the retro footer bar.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
@@ -2214,9 +2249,11 @@ Home (optional `home_room` id) are local to the tenfoot process (CLI
 `-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
 `-home-room` and optional `tenfoot.json` prefs). Start and Home open
 `home_room` as the root; if it is unset or cannot open, the built-in Home
-(`example.home`) opens. There is no room picker. `-home library` keeps the
-bare library grid only for diagnostic harnesses that drive it; the old
-`tenfoot.json` `home` choice is not read.
+(`example.home`) opens. There is no room picker. The old `tenfoot.json`
+`home` choice is not read, and `-home` accepts only `rooms`, which older kit
+images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
+`home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
+`"home":"library"` no longer selects the Library grid.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -3570,7 +3607,7 @@ coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
 ## Native kit launcher
 
-The kit UI is `fogcast-tenfoot -gfx menu-display -home rooms`. The base-image
+The kit UI is `fogcast-tenfoot -gfx menu-display`. The base-image
 supervisor starts it after the runtime and agent, and starts the kit host during
 activation so the launcher can check for an existing session before its first
 frame. `ui/launcherconfig` reads the
@@ -4502,6 +4539,12 @@ Coleco package omits `fes.keyboard`, so its pad does not pass through the old
 controller-to-ZX81-matrix translation. Packages that still declare
 `fes.keyboard` retain that translation.
 
+A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
+two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
+have twelve buttons, so X, Y, L and R reach it too; on every other ports core
+those four are unsupported controls. `protocol.ControllerPorts` decides this
+from the shell ABI, never from the core ID.
+
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
 `POST /api/v1/session/input/event` and paired launcher's existing NDJSON stream
@@ -4547,7 +4590,8 @@ The native target controller selects `controllerPortsSink` from a fresh runtime
 capability observation under its existing input lifecycle lock. For ports cores
 it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot:
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
-bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`, `#`.
+bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
+MiSTer port only; keypad bits are 0–9, `*`, `#`.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
@@ -5663,6 +5707,26 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
+the settings of the core's own menu across `POST /v1/session/core-options`
+(target agent under kit-lease and maintenance guards) and `POST
+/api/v1/session/core-options` (host API, bound as for CPU HDMI and open to the
+paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
+one choice first. Both answer with every setting the core shows now, because one
+choice can show, hide or grey others. They are backed by Protocol 2
+`core_options` and `set_core_option`. The agent keeps each choice that is not the
+core's default under the kit's core-data root in `options/<core_id>.json`, by
+page, label and value, not by status bit. For a streamed file on such a package
+it sets them before `load_media_stream` and again after it, for settings the core
+shows only once a game is loaded. The driver refuses a setting while the core
+greys it out, and the replay skips one until another choice or the game enables
+it. One marked `next_launch` (the region of a
+core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+reported, but reaches the core only before the next launch's file, because a
+game does not survive the change. A setting that is gone, refused or unreadable
+is recorded in diagnostics and never fails the launch. Tenfoot lists them in
+**Settings › Core settings**, which is present only while a MiSTer port runs.
+
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
@@ -6205,6 +6269,14 @@ machine plays from files (the Games step's rows) and any other system with a
 folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
+
+`example.catalog` (**Get More**) draws in the retro look with
+`destination_panel = "none"` and publishes no destination (`destination.clear`),
+so Confirm (install, apply or cancel) and Y (remove an installed core, or
+cancel its job) reach the room instead of the launcher's destination and
+details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+refreshes the snapshot, and tabs, core filters and list rows are pointer hit
+regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

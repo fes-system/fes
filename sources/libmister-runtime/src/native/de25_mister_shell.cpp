@@ -3,9 +3,11 @@
 #include "native/de25_mister_shell.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/mister_neogeo.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -620,17 +622,31 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
 			const std::size_t comma = entry.find(',');
 			if (comma == std::string::npos) return false;
-			std::string extension = entry.substr(comma + 1, 3);
-			extension.erase(extension.find_last_not_of(' ') + 1);
-			if (extension.empty() || extension.find_first_of("*?,") != std::string::npos) return false;
+			// Three letters each, padded with spaces, up to the next comma.
+			const std::string list = entry.substr(comma + 1, entry.find(',', comma + 1) - comma - 1);
+			std::vector<std::string> extensions;
+			for (std::size_t from = 0; from < list.size(); from += 3) {
+				std::string extension = list.substr(from, 3);
+				extension.erase(extension.find_last_not_of(' ') + 1);
+				if (extension.empty() || extension.find_first_of("*?") != std::string::npos) break;
+				extensions.push_back(extension);
+			}
+			if (extensions.empty()) return false;
 			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
-			found->extension = extension;
+			found->extensions = std::move(extensions);
 			found->opens_save = opens_save;
 			return found->slot < 64;
 		}
 		++position;
 	}
 	return false;
+}
+
+std::size_t MisterExtensionIndex(const MisterFileEntry& entry, const std::string& extension)
+{
+	for (std::size_t index = 0; index < entry.extensions.size() && index < 4; ++index)
+		if (CaseEqual(entry.extensions[index], extension.substr(0, 3).c_str())) return index;
+	return 0;
 }
 
 bool MisterSaveTrigger(const std::string& config, std::uint32_t mask, MisterSaveEntry* found)
@@ -676,13 +692,134 @@ bool MisterSaveTrigger(const std::string& config, std::uint32_t mask, MisterSave
 	return false;
 }
 
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config)
+namespace {
+// The bits an O or o entry names: one or two bit letters, [n], or [high:low].
+bool OptionBits(const std::string& name, bool upper, unsigned* low, unsigned* width)
+{
+	int first = -1, last = -1;
+	if (name.size() >= 3 && name.front() == '[' && name.back() == ']') {
+		int numbers[2] = {0, -1}, count = 0;
+		bool digit = false;
+		for (std::size_t at = 1; at + 1 < name.size(); ++at) {
+			if (name[at] == ':' && digit && count == 0) {
+				numbers[++count] = 0;
+				digit = false;
+			} else if (name[at] >= '0' && name[at] <= '9' && numbers[count] < 128) {
+				numbers[count] = numbers[count] * 10 + (name[at] - '0');
+				digit = true;
+			} else {
+				return false;
+			}
+		}
+		if (!digit) return false;
+		last = numbers[0];
+		first = count ? numbers[1] : last;
+	} else if (name.size() == 1 || name.size() == 2) {
+		first = StatusBit(name.front());
+		last = StatusBit(name.back());
+		if (first >= 0 && last >= 0 && upper) { first += 32; last += 32; }
+	}
+	// Bit 0 is reset, and no menu offers more than 256 choices.
+	if (first < 1 || last < first || last > 127 || last - first > 7) return false;
+	*low = unsigned(first);
+	*width = unsigned(last - first + 1);
+	return true;
+}
+
+// Settings that act on hardware or services FES does not have, that FES decides
+// itself (when a save is written), or that nothing here follows (the picture's
+// shape). The Neo Geo's system and BIOS come from the user's files.
+bool UnsupportedOption(const std::string& core, const std::string& label)
+{
+	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
+		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
+		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled", "Aspect ratio"};
+	const auto is = [&](const char* name) { return CaseEqual(label, name); };
+	return std::any_of(std::begin(names), std::end(names), is) ||
+		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
+}
+
+// The region settings of the cores that make the memory clock with the PLL they
+// retune for the region. The SDRAM restarts with that PLL.
+bool RetunesMemory(const std::string& core, const std::string& label)
+{
+	return (CaseEqual(core, "NES") && CaseEqual(label, "System Type")) ||
+		(CaseEqual(core, "SNES") && CaseEqual(label, "Video Region")) ||
+		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode"));
+}
+
+void SetField(std::array<std::uint16_t, 8>* status, const MisterOption& option, unsigned value)
+{
+	for (unsigned at = 0; at < option.width; ++at) {
+		const unsigned bit = option.low + at;
+		const auto flag = std::uint16_t(1u << (bit % 16));
+		(*status)[bit / 16] = std::uint16_t(((*status)[bit / 16] & ~flag) | ((value >> at & 1u) ? flag : 0));
+	}
+}
+} // namespace
+
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask)
+{
+	std::vector<MisterOption> options;
+	std::string pages[10];
+	std::bitset<128> used;
+	const std::vector<std::string> fields = ConfigFields(config);
+	for (std::size_t index = 2; index < fields.size(); ++index) {
+		std::string entry = fields[index];
+		MisterOption option;
+		bool hidden = false;
+		while (entry.size() > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd')) {
+			const int bit = StatusBit(entry[1]);
+			const bool set = bit >= 0 && (mask >> bit) & 1u;
+			if (entry[0] == 'H') hidden = hidden || set;
+			if (entry[0] == 'h') hidden = hidden || !set;
+			if (entry[0] == 'D') option.disabled = option.disabled || set;
+			if (entry[0] == 'd') option.disabled = option.disabled || !set;
+			entry.erase(0, 2);
+		}
+		if (entry.size() > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9') {
+			std::string& page = pages[entry[1] - '0'];
+			if (entry[2] == ',') {
+				page = entry.substr(3);
+				continue;
+			}
+			option.page = page;
+			entry.erase(0, 2);
+		}
+		if (hidden || entry.empty() || (entry[0] != 'O' && entry[0] != 'o')) continue;
+		std::vector<std::string> parts;
+		for (std::size_t start = 0;;) {
+			const std::size_t comma = entry.find(',', start);
+			parts.push_back(entry.substr(start, comma == std::string::npos ? comma : comma - start));
+			if (comma == std::string::npos) break;
+			start = comma + 1;
+		}
+		// An empty value ends the list, as in Main_MiSTer's menu.
+		if (parts.size() < 3 || !OptionBits(parts[0].substr(1), entry[0] == 'o', &option.low, &option.width)) continue;
+		option.label = parts[1];
+		option.values.assign(parts.begin() + 2, std::find(parts.begin() + 2, parts.end(), std::string()));
+		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
+		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label)) continue;
+		bool taken = false;
+		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
+		if (taken) continue;
+		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) used[bit] = true;
+		option.retunes = RetunesMemory(fields.front(), option.label);
+		options.push_back(option);
+	}
+	return options;
+}
+
+std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+	const std::string& button_names, const std::string& button_defaults)
 {
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
 		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
+	// Main_MiSTer takes C and D for the pad's third and fourth buttons.
 	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
-		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
-		{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"c", kMisterShellPadX}, {"y", kMisterShellPadY},
+		{"d", kMisterShellPadY}, {"l", kMisterShellPadL}, {"r", kMisterShellPadR},
+		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
 	auto field = [&](const char* prefix) {
 		for (std::size_t start = 0; start <= config.size();) {
 			std::size_t end = config.find(';', start);
@@ -693,23 +830,40 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 		}
 		return std::string();
 	};
-	std::string names = field("jn,");
-	if (names.empty()) names = field("J1,");
-	if (names.empty()) names = field("J,");
-	std::uint32_t joystick_bit = 1u << 4;
-	for (std::size_t start = 0; start <= names.size() && joystick_bit; joystick_bit <<= 1) {
-		std::size_t end = names.find(',', start);
-		if (end == std::string::npos) end = names.size();
-		std::string name = names.substr(start, std::min(end, names.find('|', start)) - start);
-		for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+	auto split = [](const std::string& list) {
+		std::vector<std::string> items;
+		for (std::size_t start = 0; !list.empty() && start <= list.size();) {
+			std::size_t end = list.find(',', start);
+			if (end == std::string::npos) end = list.size();
+			// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
+			std::string item = list.substr(start, std::min(end, list.find_first_of("|(", start)) - start);
+			item.erase(0, item.find_first_not_of(' '));
+			item.erase(item.find_last_not_of(' ') + 1);
+			for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
+			if (item == "lt" || item == "rt") item.pop_back();
+			items.push_back(std::move(item));
+			start = end + 1;
+		}
+		return items;
+	};
+	std::string named = button_names;
+	if (named.empty()) named = field("J1,");
+	if (named.empty()) named = field("J,");
+	const std::vector<std::string> names = split(named);
+	const std::vector<std::string> defaults = split(button_defaults.empty() ? field("jn,") : button_defaults);
+	std::size_t given = 0;
+	const std::size_t count = std::min<std::size_t>(names.empty() ? defaults.size() : names.size(), 28);
+	for (std::size_t button = 0; button < count; ++button) {
+		// A button named "-" keeps its joystick bit but has no default of its own.
+		if (!names.empty() && names[button] == "-") continue;
+		const std::string name = defaults.empty() ? names[button] : given < defaults.size() ? defaults[given] : "";
+		++given;
 		for (const auto& entry : pad) {
 			// A pad button drives one core button: the first that names it.
 			const bool used = std::any_of(map.begin(), map.end(),
 				[&](const auto& m) { return m.first == entry.bit; });
-			if (name == entry.name && !used) map.push_back({entry.bit, joystick_bit});
+			if (name == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
 		}
-		if (end == names.size()) break;
-		start = end + 1;
 	}
 	return map;
 }
@@ -766,8 +920,9 @@ void De25MisterShellCoreDriver::BeginSession()
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = wide_ = false;
+	shell_seen_ = identified_ = wide_ = file_sent_ = false;
 	status_.fill(0);
+	chosen_.fill(0);
 	config_.clear();
 	joystick_.clear();
 	uart_line_.clear();
@@ -794,6 +949,57 @@ Error De25MisterShellCoreDriver::PulseStatus(unsigned bit, std::uint64_t deadlin
 	const Error error = SendStatus(false, int(bit), deadline);
 	const Error cleared = SendStatus(false, -1, deadline);
 	return error.ok() ? cleared : error;
+}
+
+Error De25MisterShellCoreDriver::Options(std::vector<CoreOption>* options, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	options->clear();
+	if (!identified_) return Unidentified();
+	std::uint16_t mask = 0;
+	const Error error = OsdMask(&mask, deadline);
+	if (!error.ok()) return error;
+	for (MisterOption& option : MisterOptions(config_, mask)) {
+		CoreOption state;
+		state.id = option.low;
+		for (unsigned at = 0; at < option.width; ++at) {
+			const unsigned bit = option.low + at;
+			state.value |= unsigned(chosen_[bit / 16] >> (bit % 16) & 1u) << at;
+		}
+		state.page = std::move(option.page);
+		state.label = std::move(option.label);
+		state.values = std::move(option.values);
+		state.disabled = option.disabled;
+		state.next_launch = option.retunes && file_sent_;
+		options->push_back(std::move(state));
+	}
+	return {};
+}
+
+Error De25MisterShellCoreDriver::SetOption(unsigned low, unsigned value, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	std::uint16_t mask = 0;
+	const Error masked = OsdMask(&mask, deadline);
+	if (!masked.ok()) return masked;
+	for (const MisterOption& option : MisterOptions(config_, mask)) {
+		if (option.low != low) continue;
+		if (option.disabled) return {ErrorCode::invalid_request, "the core has this setting greyed out now", "input"};
+		if (value >= option.values.size()) break;
+		if (!option.retunes || !file_sent_) {
+			const auto previous = status_;
+			SetField(&status_, option, value);
+			const Error error = Status(false, deadline);
+			if (!error.ok()) {
+				status_ = previous;
+				return error;
+			}
+		}
+		SetField(&chosen_, option, value);
+		return {};
+	}
+	return {ErrorCode::invalid_request, "the core has no such setting or value", "input"};
 }
 
 Error De25MisterShellCoreDriver::OsdMask(std::uint16_t* mask, std::uint64_t deadline)
@@ -866,21 +1072,39 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 	return {shell_.SetRun(false, deadline), true, {}};
 }
 
-CoreDriverResult De25MisterShellCoreDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
+CoreDriverResult De25MisterShellCoreDriver::NeutralizeButtons(const CoreDriverContext&, std::uint64_t deadline)
 {
-	return SetButtons(context, 0, deadline);
+	Error error;
+	for (std::uint8_t port = 0; error.ok() && port < kMisterShellPorts; ++port)
+		error = SetController(port, 0, 0, deadline);
+	return {error, true, {}};
 }
 
 CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
 {
+	return {SetController(0, map, 0, deadline), true, {}};
+}
+
+Error De25MisterShellCoreDriver::SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad,
+	std::uint64_t deadline)
+{
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!identified_) return {Unidentified(), false, {}};
+	if (!identified_) return Unidentified();
+	if (port >= kMisterShellPorts || (buttons & ~kControllerButtonMask) != 0 || keypad != 0)
+		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	// A pad cannot hold opposite directions, and some games misbehave on them.
+	constexpr std::uint16_t across = kMisterShellPadLeft | kMisterShellPadRight,
+		along = kMisterShellPadUp | kMisterShellPadDown;
+	if ((buttons & across) == across) buttons &= std::uint16_t(~across);
+	if ((buttons & along) == along) buttons &= std::uint16_t(~along);
 	std::uint32_t joystick = 0;
 	for (const auto& entry : joystick_)
-		if (map & entry.first) joystick |= entry.second;
-	// Upstream's joystick 0: the low word, then the high word.
-	return {shell_.Exchange(kUserIoTarget, {0x02, std::uint16_t(joystick), std::uint16_t(joystick >> 16)},
-		nullptr, deadline), true, {}};
+		if (buttons & entry.first) joystick |= entry.second;
+	// UIO_JOYSTICK0 and UIO_JOYSTICK1: the low word, then the high word.
+	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
+		std::uint16_t(joystick >> 16)}, nullptr, deadline);
+	if (!error.ok()) error.phase = "input";
+	return error;
 }
 
 void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)
@@ -927,6 +1151,12 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	return SendGame(bytes, nullptr, deadline);
 }
 
+void De25MisterShellCoreDriver::NameMedia(const std::string& extension)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	extension_ = extension;
+}
+
 bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -935,6 +1165,10 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
+	// An FDS game saves by writing its disk; an NSF has nothing to save.
+	const std::string& type = entry.extensions[MisterExtensionIndex(entry, extension_)];
+	if (CaseEqual(type, "FDS")) return true;
+	if (CaseEqual(type, "NSF")) return false;
 	// The NES core offers its save for every cartridge, battery or not; Main
 	// writes none until the game does. The iNES header says which has one: a
 	// battery (byte 6 bit 1) or a Vs. System board (byte 7).
@@ -986,7 +1220,9 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 {
 	if (!identified_) return Unidentified();
 	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	file_sent_ = true;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
+	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
 	MisterBootLoad boot;
 	Error error = MisterBootPlan(bytes, &boot);
 	if (error.ok()) error = SendTime(deadline);
@@ -1002,9 +1238,10 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	MisterFileEntry entry;
 	if (!MisterFirstFileEntry(config_, mask, &entry))
 		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
-	// user_io_file_tx: the index is the extension's position (the first, 0)
-	// above the slot, then the name's extension with its dot, upper case.
-	const std::string name = "." + entry.extension;
+	// user_io_file_tx: the index is the extension's position above the slot
+	// (user_io_ext_idx), then the extension with its dot, upper case.
+	const std::size_t type = MisterExtensionIndex(entry, extension_);
+	const std::string name = "." + entry.extensions[type];
 	auto letter = [&](std::size_t at) {
 		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
 	};
@@ -1015,7 +1252,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	std::vector<std::uint8_t> snes;
 	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(stream_file);
 	const std::vector<std::uint8_t>& file = snes.empty() ? stream_file : snes;
-	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
+	error = shell_.Exchange(kFileIoTarget, {0x55, std::uint16_t(type << 6 | entry.slot)}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
 		nullptr, deadline);
@@ -1043,12 +1280,12 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 Error De25MisterShellCoreDriver::SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size,
 	std::uint64_t deadline)
 {
-	// user_io_set_index, then the bytes in 4 KiB steps between
-	// user_io_set_download(1) and (0), as LoadMedia sends a file.
+	// user_io_set_index, then the bytes between user_io_set_download(1) and
+	// (0), as LoadMedia sends a file.
 	Error error = shell_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < size;) {
-		const std::size_t end = std::min(size, offset + 4096);
+		const std::size_t end = std::min(size, offset + kFileCommandBytes);
 		std::vector<std::uint16_t> words{0x54};
 		while (offset < end) {
 			std::uint16_t word = data[offset++];
@@ -1088,7 +1325,7 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 	if (!error.ok()) return error;
 	// Main_MiSTer holds the core in reset through the load, and the core
 	// latches its system type (bit 1, MVS) there.
-	status_[0] = load.mvs ? 0x2 : 0;
+	status_[0] = std::uint16_t((status_[0] & ~0x2) | (load.mvs ? 0x2 : 0));
 	error = Status(true, deadline);
 	// On an image with both chips, Main's UIO_SET_MEMSZ for a 128 MB module
 	// (sdram_sz: bit 15 a known size, 3 the 128 MB code), which the core
@@ -1119,6 +1356,22 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 	// The core runs once the load is whole, as after neogeo_romset_tx.
 	if (error.ok()) error = Status(false, deadline);
 	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& stream, std::uint64_t deadline)
+{
+	MisterArcadeLoad load;
+	Error error = MisterArcadePlan(stream, &load);
+	if (!error.ok()) return error;
+	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
+	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
+	// these cores do not reset on a download themselves.
+	error = Status(true, deadline);
+	for (const MisterArcadeDownload& download : load.downloads) {
+		if (!error.ok()) return error;
+		error = SendFile(download.index, stream.data() + download.offset, download.size, deadline);
+	}
+	return error.ok() ? Status(false, deadline) : error;
 }
 
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,

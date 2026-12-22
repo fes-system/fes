@@ -90,10 +90,10 @@ foreach {label src dst} {
     wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}
     rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}
 } {
-    set src_regs [_min_scanout_logical_regs $min_base [list $src] 12 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
+    set src_regs [_min_scanout_logical_regs $min_base [list $src] 13 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
     set dst_regs [get_registers "${min_base}|${dst}"]
     set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
-    if {[get_collection_size $dst_regs] != 12 || [get_collection_size $dst_pins] != 12} {
+    if {[get_collection_size $dst_regs] != 13 || [get_collection_size $dst_pins] != 13} {
         error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
     }
     set_false_path -from $src_regs -to $dst_pins

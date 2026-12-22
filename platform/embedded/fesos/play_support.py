@@ -11,19 +11,48 @@ def events(text):
     return [json.loads(line) for line in re.findall(r"FES_MODEL_EVENT ([^\r\n]+)\r?\n", text)]
 
 
+# Home's GAMES shelf at 1280x720: pages of two rows of five covers, in the
+# model backend's title order. Right at the end of a row turns to the next
+# page (same row, clamped to its last cover); left at the start of a row
+# turns back.
+SHELF_COLS, SHELF_ROWS = 5, 2
+
+
+def shelf_key(current, target):
+    per_page = SHELF_COLS * SHELF_ROWS
+    if target // per_page != current // per_page:
+        return "right" if target > current else "left"
+    row, col = divmod(current % per_page, SHELF_COLS)
+    want_row, want_col = divmod(target % per_page, SHELF_COLS)
+    if want_row != row:
+        return "down" if want_row > row else "up"
+    return "right" if want_col > col else "left"
+
+
+def focus_title(guest, order, game_id, timeout):
+    """Move Home's shelf focus to game_id, one key per observed step."""
+    target = order.index(game_id)
+    for _ in range(4 * len(order) + 8):
+        guest.wait(lambda t: states(t)[-1]["game"] in order, timeout, "Home focus on a model title")
+        current = states(guest.text)[-1]["game"]
+        if current == game_id:
+            return
+        guest.press(shelf_key(order.index(current), target))
+        guest.wait(lambda t: states(t)[-1]["game"] in order and states(t)[-1]["game"] != current,
+                   timeout, "next model title")
+    raise RuntimeError("Home shelf did not reach " + game_id)
+
+
 def exercise(guest, entries, timeout):
+    order = [entry["id"] for entry in entries]
     guest.wait(lambda t: "FES_TENFOOT_READY" in t and bool(states(t)), timeout, "model catalog")
     if "FES_MODEL_BACKEND_READY" not in guest.text or "FES_USB_READY" not in guest.text:
         raise RuntimeError("model backend or USB startup missing")
+    guest.wait(lambda t: states(t)[-1]["game"] in order, timeout, "Home focus on a model title")
     shots = [guest.screenshot("catalog")]
     results = []
-    for index, entry in enumerate(entries):
-        while states(guest.text)[-1]["focus"] != index:
-            current = states(guest.text)[-1]
-            focus, columns = current["focus"], current["columns"]
-            key = "down" if index // columns > focus // columns else "up" if index // columns < focus // columns else "left" if index < focus else "right"
-            guest.press(key)
-            guest.wait(lambda t: states(t)[-1]["focus"] != focus, timeout, "next model title")
+    for entry in entries:
+        focus_title(guest, order, entry["id"], timeout)
         before = states(guest.text)[-1]["backend"]
         guest.press("ret")
         success = entry["check"] in ("return", "retry")
@@ -61,7 +90,8 @@ def exercise(guest, entries, timeout):
                 guest.press("esc")
             guest.wait(lambda t: states(t)[-1]["session"] == "idle" and not states(t)[-1]["parked"] and not states(t)[-1]["retry"] and not states(t)[-1]["backend"]["Busy"], timeout, "return to launcher")
             guest.wait(lambda t: t.count("FES_MODEL_STALE_INPUT PASS") > stale_input and t.count("FES_MODEL_STALE_FRAME PASS") > stale_frame, timeout, "stale generation rejection")
-            if states(guest.text)[-1]["focus"] != index:
+            guest.wait(lambda t: states(t)[-1]["game"] != "", timeout, "Home focus after return")
+            if states(guest.text)[-1]["game"] != entry["id"]:
                 raise RuntimeError("return lost the selected title")
         else:
             if entry["check"] == "preserve":
@@ -71,6 +101,10 @@ def exercise(guest, entries, timeout):
                 raise RuntimeError("failed activation published a package")
             if any(e.get("game") == entry["id"] and e.get("operation") == "release_model" and e["status"]["State"] == "running_model" for e in events(guest.text)):
                 raise RuntimeError("failed activation released a model core before recovery")
+            # Home shows the refusal over the shelf; B dismisses it.
+            shots.append(guest.screenshot(entry["id"] + "-refused"))
+            guest.press("esc")
+            guest.wait(lambda t: states(t)[-1]["launch"] not in ("error", "host"), timeout, "refusal dismissed")
         shots.append(guest.screenshot(entry["id"] + "-returned"))
         results.append({"id": entry["id"], "check": entry["check"], "outcome": "returned" if success else "rejected", "state": states(guest.text)[-1]})
     # Go through tenfoot's own exit and let its idle release finish before the

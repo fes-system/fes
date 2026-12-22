@@ -455,6 +455,14 @@ public:
         std::uint32_t size, const std::string& root, const MediaDataBinding& binding) override {
         return hardware_->InsertLibraryComputerMedia(unit,path,size,root,binding);
     }
+	Error CoreOptions(std::vector<CoreOption>* options) override
+	{
+		return hardware_->CoreOptions(options);
+	}
+	Error SetCoreOption(unsigned id, unsigned value) override
+	{
+		return hardware_->SetCoreOption(id, value);
+	}
 	Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		return hardware_->EjectComputerMedia(unit);

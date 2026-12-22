@@ -279,7 +279,7 @@ public:
 
 private:
 	struct OverlaySlotBuffer {
-		std::vector<std::uint32_t> pixels;
+		std::unique_ptr<std::uint32_t[]> pixels;
 		CpuHdmiOverlayView view;
 	};
 

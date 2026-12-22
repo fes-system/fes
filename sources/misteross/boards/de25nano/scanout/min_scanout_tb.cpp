@@ -720,6 +720,48 @@ static void test_midframe_response_stall_and_deep_credits() {
               << max_outstanding << ")\n";
 }
 
+static void test_midframe_150us_response_stall() {
+    DualClockEndpoint e;
+    e.response_latency = 4;
+    e.check_pixels = true;
+    e.visible_slot = 1;
+    Descriptor d;
+    d.sequence = 1;
+    d.slot = 1;
+    e.submit(d);
+
+    bool reached_midframe = false;
+    for (unsigned i = 0; i < 400000; ++i) {
+        e.step_sys_cycles(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__pix_state == 2 &&
+            e.dut.rootp->fes_de25_min_scanout__DOT__v >= 100) {
+            reached_midframe = true;
+            break;
+        }
+    }
+    require(reached_midframe, "did not reach mid-frame active scanout for 150 us stall");
+
+    // Simulate a 150 us (15000 clk_sys cycles) DDR read-response stall: exceeds the
+    // 13690-14188 cycle gaps that underflowed the 2048-beat FIFO in #750.
+    e.responses = false;
+    unsigned max_outstanding = 0;
+    for (unsigned i = 0; i < 15000; ++i) {
+        e.step_sys_cycles(1);
+        const unsigned out = unsigned(e.dut.rootp->fes_de25_min_scanout__DOT__outstanding);
+        require(out <= 511u, "outstanding exceeded 511 beats during 150 us stall");
+        if (out > max_outstanding) max_outstanding = out;
+    }
+    require(max_outstanding > 256u, "expected >256 in-flight beats during 150 us stall");
+
+    e.responses = true;
+    auto done = e.wait_displayed(1);
+    equal(done.errors(), 0, "150 us midframe stall must not error");
+    equal(done.underflows(), 0, "150 us midframe stall must not underflow");
+    e.stop_and_drain();
+    std::cout << "PASS midframe_150us_response_stall (max_outstanding="
+              << max_outstanding << ")\n";
+}
+
 static void check_mode(DualClockEndpoint& e, unsigned line, unsigned porch, const char* name) {
     // The frame in flight finishes at the old rate, the next VSYNC interval may
     // span the switch, and the two after it must be exact.
@@ -791,6 +833,7 @@ int main(int argc, char** argv) {
         test_midframe_stop_and_4kib_boundaries();
         test_underflow_stop_drain_clear_restart();
         test_midframe_response_stall_and_deep_credits();
+        test_midframe_150us_response_stall();
         test_consecutive_60hz_and_crop960();
         test_display_modes();
         std::cout << "PASS fes_de25_min_scanout dual-clock Verilator suite\n";

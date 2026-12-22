@@ -76,10 +76,6 @@ type Options struct {
 	// Empty falls back to tenfoot.json rooms_dir, FOGCAST_ROOMS, then
 	// <config>/FogCast/rooms.
 	RoomsDir string
-	// Home is "rooms", the default, or "library" with HomeSet for
-	// diagnostic harnesses that drive the bare library grid.
-	Home    string
-	HomeSet bool
 	// HomeRoom is a room id opened as the root room at start and for Home.
 	// Empty falls back to tenfoot.json home_room, then FOGCAST_HOME_ROOM. An
 	// empty, missing or invalid id uses the built-in GAMES / SYSTEMS Home.
@@ -98,12 +94,12 @@ type Options struct {
 	Surround            bool
 	PcMidiSynth         bool
 	PcMidiSynthExplicit bool
-	DisplayModes      bool
-	DisplayRefresh    string
-	CpuHdmiMode       string
-	CpuHdmiCRT        string
-	CpuHdmiScale      string
-	Overrides         SettingsOverrides
+	DisplayModes        bool
+	DisplayRefresh      string
+	CpuHdmiMode         string
+	CpuHdmiCRT          string
+	CpuHdmiScale        string
+	Overrides           SettingsOverrides
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
@@ -238,13 +234,6 @@ func (o Options) normalized() Options {
 		o.UpdateChannel = strings.TrimSpace(prefs.UpdateChannel)
 	}
 	o.UpdateChannel = normalizeUpdateChannel(o.UpdateChannel)
-	// Only an explicit -home library (diagnostic harnesses) keeps the bare
-	// library; tenfoot.json's old home choice is no longer read.
-	if rooms, ok := parseHomePref(o.Home); ok && o.HomeSet {
-		o.Home = homePrefValue(rooms)
-	} else {
-		o.Home = homePrefValue(true)
-	}
 	o.HomeRoom = strings.TrimSpace(o.HomeRoom)
 	if o.HomeRoom == "" && prefsErr == nil {
 		o.HomeRoom = strings.TrimSpace(prefs.HomeRoom)
@@ -407,8 +396,7 @@ func configuredApp(opts Options) (*App, error) {
 		fmt.Fprintf(os.Stderr, "tenfoot: %v\n", roomErr)
 	}
 	app.SetRooms(roomIndex, opts.RoomsDir)
-	homeRooms, _ := parseHomePref(opts.Home)
-	app.SetHomeRooms(homeRooms)
+	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.SetDebugHUD(opts.DebugHUD)
 	app.SetPrefsPath(opts.prefsPath())
@@ -437,9 +425,8 @@ func configuredApp(opts Options) (*App, error) {
 	app.configureCatalogService(opts)
 	// menu-display is the kit entry.
 	if backend, err := gfx.ParseBackend(opts.GFX); err == nil && backend == gfx.BackendMenuDisplay {
-		// A rooms Home on the kit opens first-run setup until it is
-		// finished or skipped.
-		app.SetFirstRun(homeRooms)
+		// The kit opens first-run setup until it is finished or skipped.
+		app.SetFirstRun(true)
 		targetID := opts.TargetID
 		if opts.KitHost {
 			targetID = ""

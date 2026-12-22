@@ -603,6 +603,26 @@ public:
 	std::string hdmi_pr_shell_last_firmware_path;
 	bool hdmi_pr_shell_last_window = false;
 	std::uint64_t hdmi_pr_shell_last_generation = 0;
+	std::vector<mister::CoreOption> core_options;
+	std::vector<std::pair<unsigned, unsigned>> core_option_changes;
+	mister::Error core_options_result;
+	std::function<void()> on_core_options;
+	mister::Error CoreOptions(std::vector<mister::CoreOption>* options) override
+	{
+		if (on_core_options) on_core_options();
+		if (core_options_result.ok()) *options = core_options;
+		return core_options_result;
+	}
+	mister::Error SetCoreOption(unsigned id, unsigned value) override
+	{
+		core_option_changes.push_back({id, value});
+		for (auto& option : core_options)
+			if (option.id == id && value < option.values.size()) {
+				option.value = value;
+				return {};
+			}
+		return {mister::ErrorCode::invalid_request, "no such setting", "input"};
+	}
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;

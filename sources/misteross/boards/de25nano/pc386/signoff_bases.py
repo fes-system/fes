@@ -53,9 +53,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '8663057163a9cc6864924ddfa49988063a0e046da3aad6b9f969fa0e0081a477',
+        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
     'boards/de25nano/scanout/clocks_min.sdc':
-        'e45d596e6402860b4a80527e0fab0332bd83dc6502f89f1db01205e40ad442c2',
+        '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
 }
 
 
@@ -182,7 +182,7 @@ MIN_SCANOUT_SDC = (
     'source [file join [file dirname [info script]] clocks.sdc]',
 )
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 13-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')

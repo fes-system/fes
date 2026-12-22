@@ -7,7 +7,7 @@ module fes_de25_min_scanout #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [7:0] MAX_BURST_BEATS = 8'd64,
     parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511,
-    parameter integer FIFO_ADDR_BITS = 11,
+    parameter integer FIFO_ADDR_BITS = 12,
     parameter [31:0] FIXED_GRANT_BASE = 32'd0,
     parameter [0:0] COMPLETE_FRAME_ACK = 1'b0,
     parameter [0:0] CROP_RESET_SYNC = 1'b0
@@ -374,7 +374,7 @@ module fes_de25_min_scanout #(
     wire [15:0] diag_cmd_eff_max  = (diag_cmd_next > diag_cmd_max) ? diag_cmd_next : diag_cmd_max;
 
     wire [FIFO_ADDR_BITS+12:0] fifo_used_ext = {12'd0, fifo_used_sys};
-    wire [11:0] fifo_used_cap = fifo_used_ext[11:0];
+    wire [11:0] fifo_used_cap = (|fifo_used_ext[FIFO_ADDR_BITS+12:12]) ? 12'hfff : fifo_used_ext[11:0];
     wire        submit_accepted_now = submit_command && (new_errors == 32'd0);
     wire        will_enable = video_enable || submit_accepted_now;
 

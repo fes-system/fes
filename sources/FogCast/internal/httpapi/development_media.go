@@ -26,6 +26,10 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 					binding.GameID, binding.BaseMediaID = games[0], bases[0]
 				}
 			}
+			if extensions := r.Header.Values(protocol.MediaExtensionHeader); len(extensions) != 0 {
+				binding.Extension = extensions[0]
+				valid = valid && len(extensions) == 1 && binding.Extension != "" && binding.Valid()
+			}
 			limit = binding.StreamTransportLimit()
 		}
 		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > limit {

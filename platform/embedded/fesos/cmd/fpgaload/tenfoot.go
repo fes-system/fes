@@ -562,16 +562,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 			return "FES Kit"
 		})
-		if useRooms, homeRoom := startup.Preferences.ResolveNativeHome(); useRooms {
-			startup.Preferences.PromoteBootstrapHome(homeRoom, allCores)
-			app.SetHomeRooms(true)
-			app.SetFirstRun(true)
-			uiHome = "rooms"
-			if homeRoom != "" {
-				app.SetHomeRoom(homeRoom)
-				uiHomeRoom = homeRoom
-			}
-		}
+		uiHomeRoom = startup.Preferences.NativeHomeRoom()
+		startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
+		app.SetHomeRooms(true)
+		app.SetFirstRun(true)
+		app.SetHomeRoom(uiHomeRoom)
+		uiHome = "rooms"
 	}
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"

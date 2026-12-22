@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/sha256.hpp"
 
@@ -11,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -128,11 +130,14 @@ public:
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
+			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x22 || command == 0x24) times.push_back(word);
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
 			if (command == 0x02 && count == 2) joystick_high = word;
+			if (command == 0x03 && count == 1) second = word;
+			if (command == 0x03 && count == 2) second_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
@@ -190,7 +195,9 @@ public:
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
+	std::uint16_t second = 0xffff, second_high = 0xffff;
 	std::vector<std::uint16_t> status_words;
+	std::array<std::uint16_t, 8> status{};
 	bool dropped = false, video_ready = true;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
@@ -275,6 +282,17 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(joystick("SMS;;J1,Fire 1,Fire 2,Pause;", kMisterShellPadA | kMisterShellPadStart) == 0);
 	assert(joystick("GB;;J1,A,B,Select,Start;", kMisterShellPadStart | kMisterShellPadB) == 0xa0);
 	assert(joystick("X;;J,a,b;", kMisterShellPadB) == 0x20);
+	// A "-" button keeps its bit and takes no jn entry; C is the third button.
+	const std::string gaps = "GAPS;;J1,Fire,-,-,Start,Coin;jn,A,Start,C;";
+	assert(joystick(gaps, kMisterShellPadA) == 0x10 && joystick(gaps, kMisterShellPadStart) == 0x80);
+	assert(joystick(gaps, kMisterShellPadX) == 0x100);
+	// jn entries past the core's buttons drive nothing.
+	assert(joystick("X;;J1,Fire;jn,A,B;", kMisterShellPadB) == 0);
+	// The SNES core's own list: notes in brackets, and LT and RT for L and R.
+	const std::string snes = "SNES;;J1,A(SS Fire),B(SS Cursor),X(SS TurboSw),Y(SS Pause),LT(SS Cursor),RT(SS Fire),Select,Start;V,v1";
+	const std::uint16_t snes_pad[] = {kMisterShellPadA, kMisterShellPadB, kMisterShellPadX, kMisterShellPadY,
+		kMisterShellPadL, kMisterShellPadR, kMisterShellPadSelect, kMisterShellPadStart};
+	for (unsigned button = 0; button < 8; ++button) assert(joystick(snes, snes_pad[button]) == 0x10u << button);
 
 	FakeShell fake;
 	fake.config = nes;
@@ -287,8 +305,18 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.Identify(context, 100).error.ok());
 	assert(driver.SetButtons(context, kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
 	assert(fake.joystick == 0x0480 && fake.joystick_high == 0);
+	assert(fake.second == 0xffff);
+	// The second port is the core's joystick 1, with the same buttons.
+	assert(driver.SetController(1, kMisterShellPadA | kMisterShellPadL, 0, 100).ok());
+	assert(fake.second == 0x0110 && fake.second_high == 0 && fake.joystick == 0x0480);
+	// Opposite directions cancel.
+	assert(driver.SetController(1, kMisterShellPadLeft | kMisterShellPadRight | kMisterShellPadUp, 0, 100).ok());
+	assert(fake.second == 0x0008);
+	assert(driver.SetController(2, 0, 0, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetController(0, 0x1000, 0, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
-	assert(fake.joystick == 0 && fake.joystick_high == 0);
+	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()
@@ -515,25 +543,31 @@ void TestTheFirstFileEntryIsWhereMainSendsAFile()
 {
 	MisterFileEntry entry;
 	assert(MisterFirstFileEntry("NES;SS3E000000:200000,UART31250,MIDI;FS,NESFDSNSF;H1F2,BIN,Load FDS BIOS;-;", 0, &entry));
-	assert(entry.slot == 1 && entry.extension == "NES");
+	assert(entry.slot == 1 && (entry.extensions == std::vector<std::string>{"NES", "FDS", "NSF"}));
 	// Hidden entries and other pages' entries are not counted; separators
 	// never are.
 	assert(MisterFirstFileEntry("Core;;-;H3O1,A,B;P1,Audio;P1O2,C,D;O3,E,F;F,BINROM,Load;", 1u << 3, &entry));
-	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(entry.slot == 3 && (entry.extensions == std::vector<std::string>{"BIN", "ROM"}));
 	// A file entry on another page counts there (Template_MiSTer's d0P1F1).
 	assert(MisterFirstFileEntry("Template;;-;O[2],TV Mode,NTSC,PAL;P1,Test Page 1;P1-;P1O[5],Opt,Off,On;d0P1F1,BIN;", 0, &entry));
-	assert(entry.slot == 1 && entry.extension == "BIN");
+	assert(entry.slot == 1 && entry.extensions[0] == "BIN");
 	assert(MisterFirstFileEntry("Core;;O1,A,B;P2,Media;P2O2,C,D;P2F,ROM;", 0, &entry));
-	assert(entry.slot == 2 && entry.extension == "ROM");
+	assert(entry.slot == 2 && entry.extensions[0] == "ROM");
 	// A visible h<n> entry counts.
 	assert(MisterFirstFileEntry("Core;;h3O1,A,B;FC,GB;", 1u << 3, &entry));
-	assert(entry.slot == 2 && entry.extension == "GB");
+	assert(entry.slot == 2 && entry.extensions[0] == "GB");
 	// An entry hidden by the mask is not the first file entry.
 	assert(MisterFirstFileEntry("Core;;H2F,ROM;F3,BIN;", 1u << 2, &entry));
-	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(entry.slot == 3 && entry.extensions[0] == "BIN");
 	assert(!MisterFirstFileEntry("Template;;O1,Aspect ratio,4:3,16:9;", 0, &entry));
 	// A wildcard extension names no file type to send.
 	assert(!MisterFirstFileEntry("Core;;F,*;", 0, &entry));
+	// The file's extension picks its place in the list, on three letters.
+	assert(MisterFirstFileEntry("SNES;;FS1,SFCSMCBINBS ;", 0, &entry));
+	assert((entry.extensions == std::vector<std::string>{"SFC", "SMC", "BIN", "BS"}));
+	assert(MisterExtensionIndex(entry, "sfc") == 0 && MisterExtensionIndex(entry, "smc") == 1);
+	assert(MisterExtensionIndex(entry, "bs") == 3 && MisterExtensionIndex(entry, "binary") == 2);
+	assert(MisterExtensionIndex(entry, "") == 0 && MisterExtensionIndex(entry, "zip") == 0);
 }
 
 void IdentifyAndStart(De25MisterShellCoreDriver& driver, const CoreDescriptor& descriptor)
@@ -563,6 +597,18 @@ void TestAFileGoesToTheFirstEntryAsMainSendsIt()
 	assert((fake.files[4] == std::vector<std::uint16_t>{0x53, 0}));
 	assert((fake.gpo & FesMisterShellGpFileSelectMask) == 0);
 	assert(!fake.dropped);
+
+	// A named file goes as its own type, and an unknown one as the first.
+	fake.files.clear();
+	driver.NameMedia("fds");
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1 << 6 | 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e46, 0x4453}));
+	fake.files.clear();
+	driver.NameMedia("bin");
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e4e, 0x4553}));
 }
 
 // From 1.6 the data words of a file go through the shell's burst, a bank at
@@ -987,6 +1033,74 @@ void TestATwoChipImageGivesTheNeoGeoCore128MB()
 	assert(shell.SdramChips(&chips).ok() && chips == 1);
 }
 
+// An FESMRA1 stream of the given downloads.
+std::vector<std::uint8_t> ArcadeStream(const std::string& names, const std::string& defaults,
+	const std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>>& downloads)
+{
+	std::vector<std::uint8_t> stream(kMisterArcadeHeaderBytes + 8 * downloads.size(), 0);
+	std::memcpy(stream.data(), kMisterArcadeMagic, 8);
+	PutLe32(&stream, 8, std::uint32_t(downloads.size()));
+	PutLe32(&stream, 12, std::uint32_t(names.size()));
+	PutLe32(&stream, 16, std::uint32_t(defaults.size()));
+	stream.insert(stream.end(), names.begin(), names.end());
+	stream.insert(stream.end(), defaults.begin(), defaults.end());
+	for (std::size_t i = 0; i < downloads.size(); ++i) {
+		PutLe32(&stream, kMisterArcadeHeaderBytes + 8 * i, downloads[i].first);
+		PutLe32(&stream, kMisterArcadeHeaderBytes + 8 * i + 4, std::uint32_t(downloads[i].second.size()));
+		stream.insert(stream.end(), downloads[i].second.begin(), downloads[i].second.end());
+	}
+	return stream;
+}
+
+void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
+{
+	FakeShell fake;
+	// An arcade core names no file entry, and its own buttons.
+	fake.config = "A.PACMAN;;J1,Fire,Start 1P,Start 2P,Coin;jn,A,Start,Select,R;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+	const auto stream = ArcadeStream("Jump,-,Start,Coin", "B,Start,R",
+		{{1, {5}}, {0, {1, 2, 3}}, {254, {0xc9, 0xff, 0, 0, 0, 0, 0, 0}}});
+	assert(driver.LoadMedia(stream, 100).ok());
+	assert((fake.files == std::vector<std::vector<std::uint16_t>>{
+		{0x55, 1}, {0x53, 0xff}, {0x54, 5}, {0x53, 0},
+		{0x55, 0}, {0x53, 0xff}, {0x54, 1, 2, 3}, {0x53, 0},
+		{0x55, 254}, {0x53, 0xff}, {0x54, 0xc9, 0xff, 0, 0, 0, 0, 0, 0}, {0x53, 0}}));
+	// Reset is held from before the first download until after the last.
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.SetButtons(context, kMisterShellPadB | kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
+	assert(fake.joystick == (0x10 | 0x40 | 0x80));
+}
+
+void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
+{
+	MisterArcadeLoad load;
+	const auto good = ArcadeStream("Fire", "A", {{0, {1, 2}}});
+	assert(MisterArcadePlan(good, &load).ok());
+	assert(load.button_names == "Fire" && load.button_defaults == "A");
+	assert(load.downloads.size() == 1 && load.downloads[0].offset == good.size() - 2 && load.downloads[0].size == 2);
+	// A game without ROMs still sends its switches, or nothing.
+	assert(MisterArcadePlan(ArcadeStream("", "", {}), &load).ok() && load.downloads.empty());
+	for (std::size_t size = 0; size < good.size(); ++size)
+		assert(!MisterArcadePlan({good.begin(), good.begin() + std::ptrdiff_t(size)}, &load).ok());
+	auto bad = good;
+	bad.push_back(0);
+	assert(!MisterArcadePlan(bad, &load).ok());
+	for (const std::size_t word : {8u, 12u, 16u, 28u, 36u}) {
+		bad = good;
+		PutLe32(&bad, word, 0xffffffffu);
+		assert(!MisterArcadePlan(bad, &load).ok());
+	}
+	assert(!MisterArcadePlan(ArcadeStream("", "", {{256, {1}}}), &load).ok());
+	assert(!MisterArcadePlan(ArcadeStream("", "", {{0, {}}}), &load).ok());
+}
+
 // A one-track FESPSX1 disc: the BIOS, then ten data sectors.
 std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
 {
@@ -1170,6 +1284,15 @@ void TestOnlyAFileWithBatteryRamKeepsASave()
 	rom[6] = 0; rom[7] = 0x01;
 	assert(driver.KeepsSave(rom));
 	assert(!driver.KeepsSave({'N', 'E', 'S', 0x1a}));
+	// A Famicom disk is its own save; an NSF has none.
+	rom[7] = 0;
+	driver.NameMedia("fds");
+	assert(driver.KeepsSave(rom));
+	driver.NameMedia("nsf");
+	assert(!driver.KeepsSave(rom));
+	driver.NameMedia("nes");
+	assert(!driver.KeepsSave(rom));
+	rom[6] = 0x02;
 	// A file entry that opens no save, or a core that cannot write one back.
 	for (const char* config : {"SNES;;F1,SFC;D0RD,Save Backup RAM;", "SNES;;FS1,SFC;"}) {
 		fake.config = config;
@@ -1218,8 +1341,77 @@ void TestTheSaveImageGrowsToWhatTheCoreWrites()
 	assert(save.WriteSd(0, 2048, 512, block).code == mister::ErrorCode::save_failed);
 }
 
+void TestTheCoresMenuSettingsAreReadAndSet()
+{
+	const char* config = "NES;SS3E000000:200000;FS,NESFDSNSF;-;O[72:70],System Type,Auto,NTSC,PAL,Dendy,Vs.;"
+		"oI,Autosave,On,Off;P1,Audio & Video;P1-;P1oFH,Palette,Kitrinx,Smooth,Wavebeam;H1P1OP,Extra Sprites,Off,On;"
+		"h1P1OP,More Sprites,No,Yes;D2OUV,Audio Enable,Both,Internal,Cart Expansion,None,Extra;O0,Reset,Off,On;"
+		"O[200],Bad,Off,On;OA,One,Only;P2oJK,SNAC,Off,Controllers;R0,Reset;V,v1";
+	const auto options = MisterOptions(config, 0);
+	assert(options.size() == 4);
+	assert(options[0].low == 70 && options[0].width == 3 && options[0].label == "System Type" &&
+		options[0].page.empty() && options[0].values.size() == 5 && options[0].values[4] == "Vs.");
+	// o names the upper 32 bits, on the page its P entry titled.
+	assert(options[1].low == 47 && options[1].width == 3 && options[1].page == "Audio & Video");
+	// Of two entries on one bit, the one the core shows.
+	assert(options[2].low == 25 && options[2].label == "Extra Sprites");
+	assert(MisterOptions(config, 2)[2].label != "Extra Sprites");
+	// No more values than the bits can hold, and greyed when the core says so.
+	assert(options[3].low == 30 && options[3].values.size() == 4 && !options[3].disabled);
+	assert(MisterOptions(config, 4)[3].disabled);
+	// The Neo Geo's loader sets its system; another core's is the user's choice.
+	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0).size() == 1);
+	// Nothing follows a core's picture shape yet.
+	assert(MisterOptions("SNES;;P1o01,Aspect Ratio,Original,Full Screen;", 0).empty());
+
+	FakeShell fake;
+	fake.config = config;
+	SteppingClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	std::vector<CoreOption> states;
+	assert(!driver.Options(&states, ~0ull).ok() && !driver.SetOption(70, 1, ~0ull).ok());
+	assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+	assert(driver.Options(&states, ~0ull).ok() && states.size() == 4 && states[0].value == 0);
+	assert(states[1].id == 47 && states[1].page == "Audio & Video" && states[1].label == "Palette" && states[1].values.size() == 3);
+	assert(driver.SetOption(70, 4, ~0ull).ok() && driver.SetOption(47, 2, ~0ull).ok());
+	assert(fake.status[4] == (4u << 6) && fake.status[3] == 1 && fake.status[0] == 0);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 4 && states[1].value == 2);
+	assert(driver.SetOption(70, 1, ~0ull).ok() && fake.status[4] == (1u << 6) && fake.status[3] == 1);
+	// A value or setting the menu does not offer changes nothing.
+	assert(!driver.SetOption(70, 5, ~0ull).ok() && !driver.SetOption(71, 1, ~0ull).ok() && !driver.SetOption(0, 1, ~0ull).ok());
+	assert(fake.status[4] == (1u << 6));
+	// Nor does one the core greys out, until it is offered again.
+	const auto greyed = fake.status[1];
+	fake.osd_mask = 4;
+	assert(driver.Options(&states, ~0ull).ok() && states[3].disabled && !driver.SetOption(30, 1, ~0ull).ok());
+	assert(fake.status[1] == greyed);
+	fake.osd_mask = 0;
+	assert(driver.SetOption(30, 1, ~0ull).ok() && fake.status[1] == (greyed | 1u << 14));
+	// A game keeps its region: that setting retunes the memory clock under it.
+	assert(driver.Options(&states, ~0ull).ok() && !states[0].next_launch);
+	assert(driver.LoadMedia({1, 2, 3}, ~0ull).ok());
+	const auto running = fake.status[4];
+	assert(driver.SetOption(70, 2, ~0ull).ok() && fake.status[4] == running);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 2 && states[0].next_launch && !states[1].next_launch);
+	// Another choice still reaches the core, without the one that waits.
+	assert(driver.SetOption(47, 1, ~0ull).ok() && fake.status[2] == (1u << 15) && fake.status[4] == running);
+	// The next session starts from the core's defaults.
+	driver.BeginSession();
+	assert(driver.Identify(context, ~0ull).error.ok());
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && !states[0].next_launch && fake.status[4] == 0);
+	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
+		assert(MisterOptions(retunes, 0).at(0).retunes);
+	// The PSX retunes only its video clock.
+	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
+}
+
 int main()
 {
+	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
 	TestOnlyAFileWithBatteryRamKeepsASave();
@@ -1253,6 +1445,8 @@ int main()
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
+	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");
