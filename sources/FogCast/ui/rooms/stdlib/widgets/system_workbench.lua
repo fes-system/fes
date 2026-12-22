@@ -44,15 +44,18 @@ local function appearance()
   BODY = T.body_face or "regular"
   -- The inks this room uses, worked out once per appearance.
   K = {}
-  K.highlight_background = ink(T.highlight, "background")
+  -- Over a running machine the page is the dark scrim, not the theme's
+  -- background, so text on it is read against the scrim.
+  local page = overlay and "#080810" or "background"
+  K.highlight_background = ink(T.highlight, page)
   K.highlight_header_bar = ink(T.highlight, "header_bar")
   K.highlight_surface = ink(T.highlight, "surface")
   K.on_accent_highlight = ink(T.on_accent, "highlight")
   K.on_accent_raised = ink(T.on_accent, "raised")
-  K.secondary_background_dim = ink(T.secondary, "background", true)
+  K.secondary_background_dim = ink(T.secondary, page, true)
   K.secondary_header_bar_dim = ink(T.secondary, "header_bar", true)
   K.secondary_surface_dim = ink(T.secondary, "surface", true)
-  K.text_background = ink(T.text, "background")
+  K.text_background = ink(T.text, page)
   K.text_footer_bar = ink(T.text, "footer_bar")
   K.text_surface = ink(T.text, "surface")
 end
