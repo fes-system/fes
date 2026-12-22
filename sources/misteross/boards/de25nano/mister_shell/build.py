@@ -224,9 +224,11 @@ def block_initialisers(text):
     always = ended = begins = declares = False
     for match in VERILOG_TOKEN.finditer(text):
         token = match.group()
+        line += token.count("\n")
         if token == "\n" or token.startswith(("//", "/*")):
-            line += token.count("\n")
             continue
+        if re.match(r"end\s*:", token):
+            token = "end"               # its closing label says nothing here
         if not depth:
             # The always block's one statement may be an if with else branches or a
             # case, so it goes on after a branch's `;` or `end`.
@@ -333,7 +335,7 @@ OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
 # What block_initialisers reads of Verilog: a comment or string to skip, the
 # words that open and close blocks, and the marks a declaration can follow.
 VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`(?:ifdef|ifndef|elsif)[ \t]+\w+'
-                           r'|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
+                           r'|\bend\s*:\s*\w+|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
 VARIABLE_TYPES = {"reg", "logic", "bit", "integer", "int", "byte", "shortint", "longint", "time"}
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
