@@ -35,7 +35,7 @@ RTL = "fes_mister_lpddr.v"
 BOARD_RTL = "fes_mister_lpddr_board.v"
 SDC = "fpga-ddr.sdc"
 SYSTEM = "fes_mister_emif_b"
-PREPARE = "prepare-fpga-ddr.tcl"
+PREPARE = "prepare_fpga_ddr.tcl"  # qsys-script names a Quartus project after it: no "-"
 DIRECTORY = "fes_fpga_ddr"
 SOURCES = {SHELL + "fpga_ddr.py", SHELL + RTL, SHELL + BOARD_RTL, SHELL + SDC,
            BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl"}
