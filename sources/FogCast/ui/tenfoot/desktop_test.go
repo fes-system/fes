@@ -1039,6 +1039,27 @@ func TestWorkbenchGamepadResizeTaskbarAndHardware(t *testing.T) {
 		t.Fatal("expected Input Tester to render connected TestPad")
 	}
 
+	// Shrunk Shell window keeps the live prompt/cursor row visible instead of clipping.
+	rec = gfx.Recorder{}
+	shrunk := DesktopSnapshot{
+		ShellLines: []string{"l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "PROMPT$ "},
+		ShellRow:   10,
+		ShellCol:   8,
+	}
+	drawShellWindowBody(&rec, wbRect{X: 0, Y: 0, W: 300, H: 80}, shrunk)
+	foundPrompt, foundCursor := false, false
+	for _, call := range rec.Calls {
+		if strings.Contains(call.Text, "PROMPT$") {
+			foundPrompt = true
+		}
+		if call.Op == "FillRect" && call.Color == wbTermCursor {
+			foundCursor = true
+		}
+	}
+	if !foundPrompt || !foundCursor {
+		t.Fatalf("expected shrunk shell to show live prompt & cursor (prompt=%t cursor=%t)", foundPrompt, foundCursor)
+	}
+
 	// Render full desktop through Software gfx device.
 	dev, err := gfx.NewSoftware(1280, 720)
 	if err != nil {

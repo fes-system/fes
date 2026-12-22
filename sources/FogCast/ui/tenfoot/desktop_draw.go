@@ -365,17 +365,27 @@ func drawShellWindowBody(dev gfx.Device, body wbRect, d DesktopSnapshot) {
 	ty := body.Y + 6
 	maxRows := maxInt(1, (body.H-12)/lineH)
 	maxCols := maxInt(1, (body.W-16)/charW)
-	for i, ln := range d.ShellLines {
-		if i >= maxRows {
-			break
+	start := 0
+	if len(d.ShellLines) > maxRows {
+		if d.ShellScroll > 0 {
+			start = len(d.ShellLines) - maxRows
+		} else if d.ShellRow >= maxRows {
+			start = d.ShellRow - maxRows + 1
+			if start > len(d.ShellLines)-maxRows {
+				start = len(d.ShellLines) - maxRows
+			}
 		}
+	}
+	for i := 0; i < maxRows && start+i < len(d.ShellLines); i++ {
+		ln := d.ShellLines[start+i]
 		if ln != "" {
 			dev.DebugText(tx, ty+i*lineH, truncText(ln, maxCols), scale)
 		}
 	}
-	if d.ShellScroll == 0 && d.ShellRow >= 0 && d.ShellRow < maxRows {
+	cursorRow := d.ShellRow - start
+	if d.ShellScroll == 0 && cursorRow >= 0 && cursorRow < maxRows {
 		cx := tx + d.ShellCol*charW
-		cy := ty + d.ShellRow*lineH
+		cy := ty + cursorRow*lineH
 		if cx+charW <= body.X+body.W-4 {
 			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy), W: float32(charW), H: float32(8 * scale)}, wbTermCursor)
 		}
