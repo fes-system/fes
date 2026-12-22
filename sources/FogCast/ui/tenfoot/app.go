@@ -379,6 +379,7 @@ type App struct {
 	displayEDIDBusy          bool
 	displayEDIDAt            time.Time
 	displayLacks50           bool
+	displayEDIDSeen          string
 	settingsOverrides        SettingsOverrides
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string

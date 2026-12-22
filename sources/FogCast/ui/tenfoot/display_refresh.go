@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -106,6 +107,14 @@ func (a *App) pollDisplayEDIDLocked(now time.Time) {
 		}
 		display, err := edid.Parse(raw)
 		a.displayLacks50 = err == nil && !display.Supports720p(50)
+		seen := "tenfoot: display EDID unknown; offering 50 and 60 Hz"
+		if err == nil {
+			seen = fmt.Sprintf("tenfoot: display EDID %q lists 720p50=%t 720p60=%t", display.MonitorName, display.Supports720p(50), display.Supports720p(60))
+		}
+		if seen != a.displayEDIDSeen {
+			a.displayEDIDSeen = seen
+			fmt.Fprintln(os.Stderr, seen)
+		}
 		if a.displayLacks50 {
 			a.revertDisplayRefreshLocked()
 		}
