@@ -95,6 +95,9 @@ func runEarlyBootFSCheck(writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume
 	fmt.Printf("FES_NATIVE_BOOT_FSCK_DONE clean=%t orphans=%d repairs=%d issues=%d target=%s return=%s\n",
 		clean, out.Orphans, out.Repairs, out.Issues, out.Request.Target, out.Request.Return)
 	if out.RebootToLinux {
+		if usbErr := closeProgramUSB(); usbErr != nil {
+			fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN usb=%v\n", usbErr)
+		}
 		if lease != nil {
 			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
 				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN quiesce=%v\n", qErr)
