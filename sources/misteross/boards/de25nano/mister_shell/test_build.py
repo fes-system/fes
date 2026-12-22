@@ -1449,7 +1449,7 @@ foreach c $::CALLS {puts $c}
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
 
-    def test_signoff_bases_cover_audio_cap_crossing(self):
+    def test_an_audio_cap_finding_is_refused(self):
         from boards.de25nano.scanout import machine_findings as mf
         sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
         prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
@@ -1467,10 +1467,11 @@ foreach c $::CALLS {puts $c}
             "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
             + rows
         )
-        cap_bases = [b for b in signoff_bases.BASES if b["name"] == "audio-cap-sample"]
-        entries = mf.review(cdc, sdc_text, cap_bases, mf.PORT_POLICY)
-        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
-        self.assertEqual(by_rule, {"CDC-50001": {"audio-cap-sample": 32}})
+        # Quartus reports no finding on this crossing, so none is reviewed: a
+        # fit that does report one is refused.
+        with self.assertRaises(mf.BuildError):
+            mf.review(cdc, sdc_text, signoff_bases.BASES, mf.PORT_POLICY)
+        self.assertFalse([b for b in signoff_bases.BASES if "audio_cap" in str(b["match"])])
         self.assertIn("audio_cap_toggle {audio_cap_toggle} {audio_cap_toggle_sync[0]}", sdc_text)
         self.assertIn("audio_cap_ack {audio_cap_seen} {audio_cap_ack_sync[0]}", sdc_text)
         self.assertIn("audio_cap_sample {audio_cap_hold_l[*] audio_cap_hold_r[*]} {audio_cap_sys_l[*] audio_cap_sys_r[*]} 32 32", sdc_text)
