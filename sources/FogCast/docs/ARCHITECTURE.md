@@ -2214,9 +2214,11 @@ Home (optional `home_room` id) are local to the tenfoot process (CLI
 `-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
 `-home-room` and optional `tenfoot.json` prefs). Start and Home open
 `home_room` as the root; if it is unset or cannot open, the built-in Home
-(`example.home`) opens. There is no room picker. `-home library` keeps the
-bare library grid only for diagnostic harnesses that drive it; the old
-`tenfoot.json` `home` choice is not read.
+(`example.home`) opens. There is no room picker. The old `tenfoot.json`
+`home` choice is not read, and `-home` accepts only `rooms`, which older kit
+images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
+`home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
+`"home":"library"` no longer selects the Library grid.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -3570,7 +3572,7 @@ coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
 ## Native kit launcher
 
-The kit UI is `fogcast-tenfoot -gfx menu-display -home rooms`. The base-image
+The kit UI is `fogcast-tenfoot -gfx menu-display`. The base-image
 supervisor starts it after the runtime and agent, and starts the kit host during
 activation so the launcher can check for an existing session before its first
 frame. `ui/launcherconfig` reads the
