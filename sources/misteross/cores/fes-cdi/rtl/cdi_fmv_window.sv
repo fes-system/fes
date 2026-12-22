@@ -36,9 +36,13 @@
 //
 // How: each line's pixels are read from the picture store a line ahead,
 // into one of two line buffers: the luminance words of the picture's row
-// the window covers, then the chrominance rows' (one burst of up to 15
-// words at a time, on its own read port, held until rd_ack, the words on
-// rd_valid in order with any latency). While a line is shown, its pixels
+// the window covers, then the chrominance rows', in bursts of up to 15
+// words on its own read port (each held until rd_ack, the words on rd_valid
+// in the order asked, with any latency). The next burst is asked as soon as
+// one is acknowledged, before its words are in, so a line does not wait for
+// the memory's latency once a burst: The 7th Guest's film, 368 pixels wide
+// over a busy base picture, took longer than a line's time when each burst
+// waited for the last one's words. While a line is shown, its pixels
 // are made one a clock into a short queue ahead of the MCD212, so the
 // switch adds no delay: a shown pixel takes the queue's head in its own
 // clock. Line k is fetched once line k - 2 has been shown (the first two
@@ -139,27 +143,33 @@ module cdi_fmv_window (
     logic [9:0] lines_shown;                 // lines shown this field
 
     // ---- The fetch.
-    typedef enum logic [2:0] {F_IDLE, F_PLACE, F_PLAN, F_ASK, F_TAKE} fstate_t;
+    typedef enum logic [1:0] {F_IDLE, F_PLACE, F_PLAN, F_FETCH} fstate_t;
     fstate_t     fs;
     logic [9:0]  f_line;                     // the line being fetched (or next); the lines before it are fetched
-    logic        f_again;                    // a field started: fetch from its first line once the burst is in
-    logic [1:0]  seg;                        // 0 luminance, 1 Cb, 2 Cr
+    logic        f_again;                    // a field started: fetch from its first line once what is asked is in
     logic [8:0]  f_row;                      // the line's picture row
     logic [8:1]  f_last;                     // the last picture pixel the window needs (its pair)
-    logic [7:0]  w_at, w_end;                // the segment's next word and its last (in its row)
+    // Of the asking and of the words coming in: the segment (0 luminance, 1 Cb, 2 Cr), its next word and its
+    // last (in its row).
+    logic        a_on;                       // more of the line to ask for
+    logic [1:0]  a_seg, seg;
+    logic [7:0]  a_at, a_end, w_at, w_end;
     logic [23:0] row_y, row_cb, row_cr;      // each row's first word
-    logic [3:0]  left;                       // words of the burst still to come
+    logic [8:0]  owed;                       // words acknowledged and still to come (a line's at most: 496)
     logic        f_sel;
     wire  [16:0] want_last = 17'(f_sx) + 17'(f_ww);
+    wire  [3:0]  a_n = a_end - a_at >= 8'd14 ? 4'd15 : 4'(a_end - a_at + 8'd1);
+    wire         a_seg_end = a_end - a_at < 8'd15;
     always_ff @(posedge clk) begin
         rd_req <= rd_req && !rd_ack;
         if (rd_valid) begin
             if (seg == 2'd0) begin y_even[{f_sel, w_at}] <= rd_data[7:0]; y_odd[{f_sel, w_at}] <= rd_data[15:8]; end
             else if (seg == 2'd1) begin cb_even[{f_sel, w_at[6:0]}] <= rd_data[7:0]; cb_odd[{f_sel, w_at[6:0]}] <= rd_data[15:8]; end
             else begin cr_even[{f_sel, w_at[6:0]}] <= rd_data[7:0]; cr_odd[{f_sel, w_at[6:0]}] <= rd_data[15:8]; end
-            w_at <= w_at + 8'd1;
-            left <= left - 4'd1;
+            if (w_at != w_end) w_at <= w_at + 8'd1;
+            else begin seg <= seg + 2'd1; w_at <= {1'b0, f_sx[8:2]}; w_end <= {1'b0, f_last[8:2]}; end
         end
+        owed <= owed + (rd_req && rd_ack ? 9'(rd_len) : 9'd0) - (rd_valid && owed != 9'd0 ? 9'd1 : 9'd0);
         unique case (fs)
             F_IDLE: if (f_again) begin f_again <= 1'b0; f_line <= '0; end
                     else if (f_line <= lines_shown + 10'd1 && f_line != 10'h3FF) fs <= F_PLACE;
@@ -176,26 +186,25 @@ module cdi_fmv_window (
                 row_cb <= f_base + 24'(f_mbw) * 24'(f_mbh) * 24'd128 + 24'(f_row[8:1]) * 24'({f_mbw, 2'd0});
                 row_cr <= f_base + 24'(f_mbw) * 24'(f_mbh) * 24'd160 + 24'(f_row[8:1]) * 24'({f_mbw, 2'd0});
                 seg <= 2'd0; w_at <= f_sx[8:1]; w_end <= f_last;
-                fs <= F_ASK;
+                a_on <= 1'b1; a_seg <= 2'd0; a_at <= f_sx[8:1]; a_end <= f_last;
+                fs <= F_FETCH;
             end
-            F_ASK: if (f_again) fs <= F_IDLE;      // (no burst under way: start the field's fetch)
-            else begin
-                rd_req <= 1'b1;
-                rd_addr <= (seg == 2'd0 ? row_y : seg == 2'd1 ? row_cb : row_cr) + 24'(w_at);
-                rd_len <= w_end - w_at >= 8'd14 ? 4'd15 : 4'(w_end - w_at + 8'd1);
-                left <= w_end - w_at >= 8'd14 ? 4'd15 : 4'(w_end - w_at + 8'd1);
-                fs <= F_TAKE;
+            F_FETCH: if (a_on && !f_again) begin
+                if (!rd_req || rd_ack) begin
+                    rd_req <= 1'b1;
+                    rd_addr <= (a_seg == 2'd0 ? row_y : a_seg == 2'd1 ? row_cb : row_cr) + 24'(a_at);
+                    rd_len <= a_n;
+                    if (!a_seg_end) a_at <= a_at + 8'd15;
+                    else begin a_seg <= a_seg + 2'd1; a_at <= {1'b0, f_sx[8:2]}; a_end <= {1'b0, f_last[8:2]}; a_on <= a_seg != 2'd2; end
+                end
+            end else if (!rd_req && owed == 9'd0) begin
+                // (a field started under way: the rest is not asked, and the line does not count)
+                if (!f_again) f_line <= f_line + 10'd1;
+                fs <= F_IDLE;
             end
-            F_TAKE: if (!rd_req && left == 4'd0) begin
-                if (f_again) fs <= F_IDLE;
-                else if (w_at <= w_end) fs <= F_ASK;
-                else if (seg != 2'd2) begin seg <= seg + 2'd1; w_at <= {1'b0, f_sx[8:2]}; w_end <= {1'b0, f_last[8:2]}; fs <= F_ASK; end
-                else begin f_line <= f_line + 10'd1; fs <= F_IDLE; end
-            end
-            default: fs <= F_IDLE;
         endcase
         if (take) f_again <= 1'b1;
-        if (reset) begin fs <= F_IDLE; rd_req <= 1'b0; f_again <= 1'b0; f_line <= '0; left <= '0; seg <= '0; end
+        if (reset) begin fs <= F_IDLE; rd_req <= 1'b0; f_again <= 1'b0; f_line <= '0; owed <= '0; seg <= '0; a_on <= 1'b0; end
     end
     // The lines fetched this field (none until the fetch has started again on its first).
     wire [9:0] fetched = f_again ? 10'd0 : f_line;

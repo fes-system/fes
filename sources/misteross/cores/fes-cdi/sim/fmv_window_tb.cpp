@@ -5,7 +5,8 @@
 // picture offsets at random (empty, past the picture, past the screen, over
 // the whole screen), pictures of every size in seven stores (and sizes past
 // their stores, as a refused sequence header leaves), a memory that
-// answers the window's reads with a random latency. The registers and the
+// answers the window's reads with a random latency, taking a burst while
+// the last one's words are still to come. The registers and the
 // picture given change at any clock; the window takes them at a field's
 // start, some fields straight after a line, with a fetch under way. The
 // stores not shown are rewritten while the window reads. Six seeds, each a
@@ -15,7 +16,8 @@
 // switch's output is the twin's plane pixel where ext_video is high and the
 // MCD212's own elsewhere (and the MCD212's own outside shown pixels);
 // field_start a clock after vsync rises; no read outside the field's store;
-// `late` never set with a memory fast enough. Then fields with a memory too
+// `late` never set with a memory fast enough. Then the widest picture with a
+// memory far away: every line in time. Then fields with a memory too
 // slow: `late` set, and each line the twin's pixels until it shows the
 // border, the border from there on.
 //
@@ -83,9 +85,12 @@ uint32_t plane_pixel(const Field &f, unsigned x, unsigned L, bool &inside) {
 
 Vcdi_fmv_window top;
 uint64_t now = 0;
-// The memory: one burst at a time, its words after a latency, with gaps.
-std::deque<uint16_t> burst;
-int delay = 0;
+// The memory: each burst's words after a latency, in order, with gaps; the next burst taken
+// while up to IN_FLIGHT words are still to come, or (one_at_a_time) none.
+struct Word { uint16_t data; uint64_t ready; };
+std::deque<Word> burst;
+const size_t IN_FLIGHT = 48;
+bool one_at_a_time = false;
 int lat_lo = 1, lat_hi = 12;
 long reads_outside = 0;
 Field field;                        // the field being shown
@@ -180,8 +185,9 @@ void clock(const Video &v) {
     top.clk = 0; top.eval();
     // The memory.
     if (top.rd_req && !asking) { asking = true; asked_at = now; }
-    if (top.rd_req && burst.empty() && delay == 0 && !chance(3)) {
+    if (top.rd_req && (one_at_a_time ? burst.empty() : burst.size() + top.rd_len <= IN_FLIGHT) && !chance(3)) {
         top.rd_ack = 1;
+        const uint64_t ready = now + 1 + uint64_t(range(lat_lo, lat_hi));
         const uint32_t lo = field.base, hi = field.base + store_words(field.g);
         for (unsigned k = 0; k < top.rd_len; ++k) {
             const uint32_t a = (top.rd_addr + k) & 0xFFFFFF;
@@ -189,14 +195,11 @@ void clock(const Video &v) {
             if ((!field.valid || a < lo || a >= hi) && !before_ok) {
                 if (!reads_outside++) { char b[160]; std::snprintf(b, sizeof b, "word %06x, store %06x-%06x, at %llu", a, lo, hi, (unsigned long long)now); outside_detail = b; }
             }
-            burst.push_back(a < MEM_WORDS ? mem[a] : 0);
+            burst.push_back({a < MEM_WORDS ? mem[a] : uint16_t(0), ready});
         }
-        delay = range(lat_lo, lat_hi);
         asking = false;
-    } else if (!burst.empty()) {
-        if (delay) --delay;
-        else if (!chance(4)) { top.rd_valid = 1; top.rd_data = burst.front(); burst.pop_front(); }
     }
+    if (!burst.empty() && burst.front().ready <= now && !chance(4)) { top.rd_valid = 1; top.rd_data = burst.front().data; burst.pop_front(); }
     top.eval();
 
     // field_start: a clock after vsync rises.
@@ -336,12 +339,17 @@ int main(int argc, char **argv) {
     check("coverage: picture, pairs, the right edge, border, sizes, a field begun mid-fetch" + at, inside_px > 100000 && inside_odd > 50000 &&
           inside_clamp > 0 && border_px > 100000 && fields_valid > FIELDS / 2 && size_mismatch > 0 && size_past > 0 && fetch_at_take > 0);
 
-    // A memory too slow.
-    slow = true; lat_lo = 60; lat_hi = 140;
+    // The widest picture over the whole screen, first with a memory far away that takes the next
+    // burst while the last one's words are on their way (a burst at a time would need twice a
+    // line's time), then with one too slow.
+    slow = true; lat_lo = 80; lat_hi = 100;
     regs.y = 0; regs.x = 0; regs.h = 0xFFFF; regs.w = 384; regs.sy = 0; regs.sx = 0; plane.valid = true;
     // (a picture of the widest, in a store not shown)
     plane.store = field.base == base[0] ? 1 : 0;
     { Geom &g = geom[plane.store]; g.mbw = 31; g.mbh = 31; g.width = 496; g.height = 496; for (uint32_t k = 0; k < store_words(g); ++k) mem[base[plane.store] + k] = uint16_t(rnd()); }
+    for (int f = 0; f < 3; ++f) run_field(768, 60, 300, false);
+    check("every line in time with a memory far away" + at, !top.late && late_lines == 0 && bad == 0, std::to_string(late_lines) + " lines late " + first_bad);
+    one_at_a_time = true; lat_lo = 60; lat_hi = 140;
     for (int f = 0; f < 3; ++f) run_field(768, 60, 300, false);
     check("late: set with a memory too slow" + at, top.late && late_lines > 0, std::to_string(late_lines) + " lines");
     check("late: each line the twin's pixels, then the border" + at, late_bad == 0 && bad == 0, first_late_bad + first_bad);
