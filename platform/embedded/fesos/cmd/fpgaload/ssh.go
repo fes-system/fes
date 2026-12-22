@@ -528,7 +528,11 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 						return err
 					}
 					cfg, _, _ := bootconfig.Load(programWritableVol)
-					if cfg.Default != bootconfig.OSFesOS && cfg.Next != bootconfig.OSFesOS {
+					effectiveNext := cfg.Default
+					if cfg.Next != "" {
+						effectiveNext = cfg.Next
+					}
+					if effectiveNext != bootconfig.OSFesOS {
 						if _, err := bootconfig.SelectOS(rCtx, programWritableVol, bootconfig.OSFesOS, false); err != nil {
 							return err
 						}

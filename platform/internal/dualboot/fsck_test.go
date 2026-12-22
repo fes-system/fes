@@ -45,6 +45,14 @@ func TestFSCheckRequestAndScheduleLifecycle(t *testing.T) {
 		t.Fatalf("unexpected boot config: cfg=%+v src=%s err=%v", cfg, src, err)
 	}
 
+	// Empty (0-byte) FSCK.LOG must be returned without io.EOF error.
+	if err := os.WriteFile(filepath.Join(fesDir, "FSCK.LOG"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, hasLog, err := ReadFSCheckLogFile(dir); err != nil || !hasLog || got != "" {
+		t.Fatalf("empty FSCK.LOG: got=%q hasLog=%t err=%v", got, hasLog, err)
+	}
+
 	// Write a mock FSCK.LOG and read status back.
 	if err := os.WriteFile(filepath.Join(fesDir, "FSCK.LOG"), []byte("result=CLEAN\n"), 0o644); err != nil {
 		t.Fatal(err)

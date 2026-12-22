@@ -5,6 +5,7 @@ package dualboot
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,12 +269,11 @@ func ReadFSCheckLogFile(bootDir string) (string, bool, error) {
 		return "", true, err
 	}
 	defer f.Close()
-	buf := make([]byte, FSCheckLogMaxBytes)
-	n, err := f.Read(buf)
-	if err != nil && n == 0 {
+	raw, err := io.ReadAll(io.LimitReader(f, FSCheckLogMaxBytes))
+	if err != nil {
 		return "", true, err
 	}
-	return string(buf[:n]), true, nil
+	return string(raw), true, nil
 }
 
 // ReadFSCheckStatus inspects pending FES/FSCK.REQ and last FES/FSCK.LOG beneath bootDir.
