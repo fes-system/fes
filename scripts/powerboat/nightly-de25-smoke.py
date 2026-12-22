@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Record software under the DE25 kit claim (J8G as D25, or CBL) and apply registered nightly checks."""
+"""Record software under a DE25 kit claim and apply registered nightly checks."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 
 out = Path(os.environ["C_OUT"])
 kit = os.environ.get("C_KIT")
-if kit not in ("D25", "CBL"):
-    raise SystemExit("DE25 nightly adapter requires C_KIT=D25 or CBL")
+if not isinstance(kit, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", kit) or kit in ("A", "B"):
+    raise SystemExit(f"DE25 nightly adapter requires a DE25 kit short name, got {kit!r}")
 
 # Match the DE10 receipt: capture both installed software and the binaries
 # currently running under the claim. The DE25 runner has already installed and

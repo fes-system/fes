@@ -33,7 +33,7 @@ SPEC = {
     "entity": "hdmi_pr_realcore_slot_486sx",
     "capture": "pc386-native",
 }
-SHELL_FILES = ("persona_486sx_wrapper.v", "persona_486sx_b2.sdc")
+SHELL_FILES = ("persona_486sx_wrapper.v",)
 
 
 def source_roots() -> set[str]:
@@ -156,7 +156,6 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / "cores/fes-common/generated/fes_application.vh",
         SHELL_RTL / "persona_486sx_wrapper.v",
-        SHELL_RTL / "persona_486sx_b2.sdc",
     ):
         shutil.copyfile(src_path, dst / src_path.name)
 
@@ -171,5 +170,4 @@ def stage_sources(project: Path, output: Path) -> str:
     ):
         qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_486sx/{v}')
     qsf_lines.append('set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|cpu_q16"')
-    qsf_lines.append('set_global_assignment -name SDC_FILE fes_486sx/persona_486sx_b2.sdc')
     return "\n".join(qsf_lines) + "\n"

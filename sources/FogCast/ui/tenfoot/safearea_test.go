@@ -391,7 +391,7 @@ func TestPersistentConfigDirKeepsReadableReadOnlyState(t *testing.T) {
 		t.Fatalf("warning = %q", warn.String())
 	}
 	opts := Options{}.normalized()
-	if opts.Layout != "shelf" || opts.SafeAreaPct != 0.08 || opts.Home != "rooms" {
+	if opts.Layout != "shelf" || opts.SafeAreaPct != 0.08 {
 		t.Fatalf("loaded opts = %#v", opts)
 	}
 	prefsPath := defaultPrefsPath()

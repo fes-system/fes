@@ -115,6 +115,6 @@ PLLs. No core trains its capture yet.
   keep them equal to `parts.toml`. The shell refuses a port controller clock
   above 100 MHz at CAS 2 or 166.667 MHz at CAS 3.
 - MiSTer ports describe their controller's read in
-  `config/port-sdram/<core_id>.toml` ([MiSTer ports](mister-ports.md), the
+  their fork's `fes/sdram.toml` ([MiSTer ports](mister-ports.md), the
   [shell README](../sources/misteross/boards/de25nano/mister_shell/README.md));
   the shell writes the read constraints from it.

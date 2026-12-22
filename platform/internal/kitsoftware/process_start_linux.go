@@ -213,7 +213,7 @@ func (c *ProcessController) Start(ctx context.Context, id string, r Request) err
 }
 
 func launcherArgs() []string {
-	return []string{"-config", "/media/fat/fogcast/launcher.json", "-gfx", "menu-display", "-menu-socket", "/run/mister-runtime.sock", "-input", "auto", "-home", "rooms", "-api", "http://127.0.0.1:8787", "-kit-host"}
+	return []string{"-config", "/media/fat/fogcast/launcher.json", "-gfx", "menu-display", "-menu-socket", "/run/mister-runtime.sock", "-input", "auto", "-api", "http://127.0.0.1:8787", "-kit-host"}
 }
 
 // nativeStatusProbe is injected only by in-package tests. Production always

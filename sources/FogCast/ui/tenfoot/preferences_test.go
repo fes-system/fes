@@ -71,7 +71,7 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	const guid = "0300cb231f08000001e4000010010000"
 	initial := tenfootPrefs{
 		SafeAreaPct: 0.08, Layout: "shelf", AttractEnabled: boolPtr(false),
-		Home: "rooms", HomeRoom: " arcade ",
+		HomeRoom:      " arcade ",
 		ReducedMotion: true, Surround: boolPtr(false), Theme: "preserved-theme", UpdateChannel: "experimental",
 		Controllers: map[string]inputmap.Profile{guid: {Preset: inputmap.PresetSwapAB}},
 	}
@@ -183,7 +183,6 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 		AttractEnabled:   boolPtr(false),
 		Theme:            theme.NameNight,
 		UpdateChannel:    "nightly",
-		Home:             "rooms",
 		HomeRoom:         "computers",
 		ReducedMotion:    true,
 		Surround:         boolPtr(false),

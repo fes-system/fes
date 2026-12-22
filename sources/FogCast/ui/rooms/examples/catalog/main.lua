@@ -14,22 +14,9 @@ local CORE_FILTERS = {
   { id = "arcade", label = "Arcade" },
 }
 
-local rt = (room and room.theme) or {}
-local function col(v, fallback)
-  if type(v) == "string" and v ~= "" then return v end
-  return fallback
-end
+local retro = require "retro"
 
-local C = {
-  bg = col(rt.background, "#F4F0E8"),
-  surface = col(rt.surface, "#FFFCF5"),
-  raised = col(rt.raised, "#E9E6DC"),
-  text = col(rt.text, "#243631"),
-  secondary = col(rt.secondary, "#53625A"),
-  divider = col(rt.divider, "#CECFC0"),
-  accent = col(rt.accent, "#235A46"),
-  on_accent = col(rt.on_accent, "#FCFCF3"),
-}
+local function th() return room.theme or {} end
 
 local tab_i = 1
 local filter_i = 1
@@ -111,28 +98,10 @@ local function clamp_selection()
   return items
 end
 
+-- Get More draws its own status and button legend (destination_panel =
+-- "none") and publishes no destination, so Confirm and Y reach the room.
 local function publish_destination()
-  local items = current_items()
-  local item = items[selected_i]
-  local tab = TABS[tab_i].id
-  if not item then
-    destination.set{ kind = "unresolved", label = "Get More", status = status_msg ~= "" and status_msg or "Browse cores, rooms, and themes." }
-    return
-  end
-  local label = item.label or item.title or item.target_id or "Get More"
-  local detail = status_msg
-  if detail == "" then
-    if tab == "cores" then
-      detail = item.installed and "Installed" or (item.status_reason ~= "" and item.status_reason or (item.origin or ""))
-    elseif tab == "themes" then
-      detail = item.active and "Active theme" or (item.installed and "Installed · Select to apply" or "Select to install")
-    elseif tab == "rooms" then
-      detail = item.installed and "Installed" or "Select to install"
-    else
-      detail = item.phase or ""
-    end
-  end
-  destination.set{ kind = "unresolved", label = label, status = detail }
+  destination.clear()
 end
 
 local process_ready_queue
@@ -407,7 +376,7 @@ function on_input(cmd)
     rooms.back()
     return true
   end
-  if cmd == "page_left" or cmd == "l1" then
+  if cmd == "filter_prev" then
     tab_i = ((tab_i - 2) % #TABS) + 1
     selected_i = 1
     scroll_i = 1
@@ -415,7 +384,7 @@ function on_input(cmd)
     publish_destination()
     return true
   end
-  if cmd == "page_right" or cmd == "r1" then
+  if cmd == "filter_next" then
     tab_i = (tab_i % #TABS) + 1
     selected_i = 1
     scroll_i = 1
@@ -497,175 +466,261 @@ function on_input(cmd)
   return false
 end
 
-function draw()
-  local w, h = room.width, room.height
-  gfx.clear(C.bg)
+-- Pointer: tabs, core filters and list rows are hit regions. Hover moves
+-- focus; a click on the focused row does what A does.
+local function set_tab(i)
+  if i == tab_i then return end
+  tab_i = i
+  selected_i = 1
+  scroll_i = 1
+  if focus == "filters" and TABS[tab_i].id ~= "cores" then focus = "list" end
+end
 
-  -- Top bar
-  gfx.rect(0, 0, w, 64, C.surface)
-  gfx.rect(0, 63, w, 1, C.divider)
-  gfx.text("Get More", 32, 18, { size = 24, bold = true, color = C.text })
-
-  local tx = 180
-  for i, tab in ipairs(TABS) do
-    local selected = (i == tab_i)
-    local bw = 112
-    local bg = selected and C.accent or C.raised
-    local fg = selected and C.on_accent or C.text
-    if focus == "tabs" and selected then
-      gfx.rect(tx - 2, 14, bw + 4, 36, C.text)
+local function pointer(id, activate)
+  if onboarding ~= nil then return end
+  local kind, n = string.match(id or "", "^(%a+):(%d+)$")
+  n = tonumber(n)
+  if not n then return end
+  if kind == "tab" and TABS[n] then
+    focus = "tabs"
+    set_tab(n)
+  elseif kind == "filter" and CORE_FILTERS[n] then
+    focus = "filters"
+    if filter_i ~= n then
+      filter_i = n
+      selected_i = 1
+      scroll_i = 1
     end
-    gfx.rect(tx, 16, bw, 32, bg)
-    gfx.text(tab.label, tx + 14, 23, { size = 15, bold = selected, color = fg })
-    tx = tx + bw + 10
+  elseif kind == "row" and current_items()[n] then
+    local again = focus == "list" and selected_i == n
+    focus = "list"
+    selected_i = n
+    if activate and again then trigger_primary() end
   end
+end
 
-  local content_y = 80
-  if TABS[tab_i].id == "cores" then
-    local fx = 32
-    for i, f in ipairs(CORE_FILTERS) do
-      local selected = (i == filter_i)
-      local bw = (#f.label * 9) + 26
-      if focus == "filters" and selected then
-        gfx.rect(fx - 2, 76, bw + 4, 32, C.text)
+function on_hover(id) pointer(id, false) end
+function on_activate(id) pointer(id, true) end
+
+local function item_title(item)
+  return item.label or item.title or item.target_id or item.id or ""
+end
+
+-- The row's right-hand word and its second line.
+local function row_text(tab, item)
+  if tab == "cores" then
+    return status_badge(item), origin_badge(item.origin) .. "  ·  v" .. (item.version or "")
+  elseif tab == "rooms" or tab == "themes" then
+    return item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size)),
+      "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")
+  end
+  return item.phase or "", (item.kind or "") .. "  ·  " .. fmt_size(item.downloaded) .. " / " .. fmt_size(item.total)
+end
+
+-- The footer legend: what A and Y do for the selected item.
+local function legend(tab, sel)
+  local a = ""
+  local y = ""
+  if sel then
+    if tab == "cores" then
+      if active_job_for("core", sel.core_id) then
+        y = "Y Cancel"
+      elseif sel.status == "ready" then
+        a = sel.installed and "A Reinstall" or "A Install"
+        if sel.installed and snap.can_remove_core then y = "Y Remove" end
       end
-      gfx.rect(fx, 78, bw, 28, selected and C.accent or C.raised)
-      gfx.text(f.label, fx + 13, 84, { size = 14, bold = selected, color = selected and C.on_accent or C.text })
-      fx = fx + bw + 8
+    elseif tab == "themes" then
+      if not sel.active then a = (sel.installed and not sel.update_available) and "A Apply" or "A Install" end
+    elseif tab == "rooms" then
+      a = sel.installed and "A Reinstall" or "A Install"
+    else
+      a, y = "A Cancel", "Y Cancel"
     end
-    content_y = 120
   end
+  local parts = {}
+  if a ~= "" then parts[#parts + 1] = a end
+  if y ~= "" then parts[#parts + 1] = y end
+  parts[#parts + 1] = "X Refresh"
+  parts[#parts + 1] = "LB/RB Tab"
+  parts[#parts + 1] = "B Back"
+  return table.concat(parts, "   ")
+end
 
-  local list_w = math.floor(w * 0.50)
-  local list_h = h - content_y - 24
-  local det_x = 32 + list_w + 20
-  local det_w = w - det_x - 32
-
-  gfx.rect(32, content_y, list_w, list_h, C.surface)
-  gfx.rect(det_x, content_y, det_w, list_h, C.surface)
-
-  local items = clamp_selection()
-  if loading and #items == 0 then
-    gfx.text("Loading catalog...", 52, content_y + 24, { size = 16, color = C.secondary })
-    return
+local function detail(g, t, tab, sel, x, y, w, h)
+  local tw = w - 16
+  local ty = y + 8
+  for _, line in ipairs(retro.wrap(g, item_title(sel), tw, "pixel", 2)) do
+    retro.text(g, line, x + 8, ty, { face = "pixel", color = t.highlight, on = "surface" })
+    ty = ty + 11
   end
-  if load_err ~= nil and #items == 0 then
-    gfx.text("Catalog unavailable", 52, content_y + 24, { size = 18, bold = true, color = C.text })
-    gfx.text(tostring(load_err), 52, content_y + 54, { size = 14, color = C.secondary })
-    return
+  ty = ty + 4
+  local meta
+  if tab == "cores" then
+    meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
+  elseif tab == "jobs" then
+    meta = "Status: " .. (sel.phase or "")
+  else
+    meta = "by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size)
   end
-  if #items == 0 then
-    gfx.text("Nothing listed here yet.", 52, content_y + 24, { size = 16, color = C.secondary })
-    return
+  retro.text(g, retro.fit(g, meta, tw), x + 8, ty, { color = t.secondary, on = "surface", dim = true })
+  ty = ty + 14
+  local desc = sel.description or ""
+  if tab == "jobs" then desc = (sel.error and sel.error ~= "") and ("Error: " .. sel.error) or "" end
+  local room_lines = math.max(1, math.floor((y + h - 40 - ty) / 10))
+  for _, line in ipairs(retro.wrap(g, desc, tw, nil, math.min(6, room_lines))) do
+    retro.text(g, line, x + 8, ty, { color = t.text, on = "surface" })
+    ty = ty + 10
   end
+  if tab == "cores" then
+    if sel.system_menu_label and sel.system_menu_label ~= "" then
+      ty = ty + 4
+      retro.text(g, retro.fit(g, "Includes system UI: " .. sel.system_menu_label, tw), x + 8, ty, { color = t.secondary, on = "surface", dim = true })
+      ty = ty + 10
+    end
+    if sel.status_reason and sel.status_reason ~= "" then
+      ty = ty + 4
+      for _, line in ipairs(retro.wrap(g, sel.status_reason, tw, nil, 2)) do
+        retro.text(g, line, x + 8, ty, { color = t.highlight, on = "surface" })
+        ty = ty + 10
+      end
+    end
+  elseif tab == "themes" and sel.active then
+    retro.text(g, "Currently active", x + 8, y + h - 18, { face = "pixel", color = t.highlight, on = "surface" })
+  end
+end
 
-  local row_h = 52
-  local visible = math.max(1, math.floor((list_h - 16) / row_h))
-  if selected_i >= scroll_i + visible then
-    scroll_i = selected_i - visible + 1
+local function onboarding_box(g, t)
+  local f = onboarding.folders[onboarding.index]
+  if not f then return end
+  retro.rect(g, 0, 21, g.w, g.h - 38, "#08081099")
+  local mw = math.min(360, g.w - 48)
+  local mh = 112
+  local mx = math.floor((g.w - mw) / 2)
+  local my = math.floor((g.h - mh) / 2)
+  retro.bevel(g, mx, my, mw, mh)
+  retro.rect(g, mx + 2, my + 2, mw - 4, 14, t.header_bar)
+  local tw = mw - 16
+  retro.text(g, retro.fit(g, "Games found for " .. (onboarding.label or onboarding.core_id or ""), tw, "pixel"), mx + 8, my + 5, { face = "pixel", color = t.highlight, on = "header_bar" })
+  local ty = my + 22
+  retro.text(g, retro.fit(g, string.format("Found %d games in %s", f.game_count or 0, f.label or f.path), tw), mx + 8, ty, { color = t.on_accent, on = "raised" })
+  ty = ty + 12
+  retro.text(g, retro.fit(g, f.path or "", tw), mx + 8, ty, { color = t.on_accent, on = "raised", dim = true })
+  ty = ty + 12
+  if #onboarding.folders > 1 then
+    retro.text(g, string.format("Folder %d of %d  ·  Left/Right switch", onboarding.index, #onboarding.folders), mx + 8, ty, { color = t.on_accent, on = "raised", dim = true })
+    ty = ty + 12
+  end
+  if onboarding.err and onboarding.err ~= "" then
+    for _, line in ipairs(retro.wrap(g, "Error: " .. onboarding.err, tw, nil, 2)) do
+      retro.text(g, line, mx + 8, ty, { color = t.on_accent, on = "raised" })
+      ty = ty + 10
+    end
+  end
+  retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
+end
+
+function draw()
+  local g = retro.grid()
+  local t = th()
+  gfx.clear(t.background)
+  retro.background(g)
+  retro.rect(g, 0, 0, g.w, 20, t.header_bar)
+  retro.rect(g, 0, 20, g.w, 1, t.secondary)
+  retro.text(g, "FES", 8, 6, { face = "pixel", color = t.highlight, on = "header_bar" })
+  retro.text(g, "GET MORE", 8 + retro.measure(g, "FES", 8, "pixel") + 12, 6, { face = "pixel", color = t.secondary, on = "header_bar", dim = true })
+
+  -- Tabs: LB/RB move between them from anywhere.
+  local tx = 8
+  local ty = 26
+  for i, tab in ipairs(TABS) do
+    local label = string.upper(tab.label)
+    local bw = retro.measure(g, label, 8, "pixel") + 16
+    local on = i == tab_i
+    if on then
+      retro.select_bar(g, tx, ty, bw, 14)
+    else
+      retro.bevel(g, tx, ty, bw, 14)
+    end
+    retro.text(g, label, tx + 8, ty + 3, { face = "pixel", color = t.on_accent, on = on and "highlight" or "raised" })
+    retro.hit(g, "tab:" .. i, tx, ty, bw, 14)
+    if focus == "tabs" and on then retro.focus(g, tx, ty, bw, 14) end
+    tx = tx + bw + 6
   end
 
   local tab = TABS[tab_i].id
-  for idx = scroll_i, math.min(#items, scroll_i + visible - 1) do
-    local item = items[idx]
-    local ry = content_y + 8 + ((idx - scroll_i) * row_h)
-    local active = (focus == "list" and idx == selected_i)
-    local row_bg = active and C.accent or C.raised
-    local row_fg = active and C.on_accent or C.text
-    local sub_fg = active and C.on_accent or C.secondary
-
-    gfx.rect(40, ry, list_w - 16, row_h - 6, row_bg)
-    local title = item.label or item.title or item.target_id or item.id
-    local right_tag = ""
-    local sub = ""
-    if tab == "cores" then
-      right_tag = status_badge(item)
-      sub = origin_badge(item.origin) .. "  ·  v" .. (item.version or "")
-    elseif tab == "rooms" or tab == "themes" then
-      right_tag = item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size))
-      sub = "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")
-    else
-      right_tag = item.phase or ""
-      sub = (item.kind or "") .. "  ·  " .. fmt_size(item.downloaded) .. " / " .. fmt_size(item.total)
+  local top = 48
+  if tab == "cores" then
+    local fx = 8
+    for i, f in ipairs(CORE_FILTERS) do
+      local fw = retro.measure(g, f.label) + 12
+      local on = i == filter_i
+      retro.bevel(g, fx, top, fw, 16, { fill = on and t.surface or t.raised, inset = on })
+      retro.text(g, f.label, fx + 6, top + 1, { color = on and t.highlight or t.on_accent, on = on and "surface" or "raised" })
+      retro.hit(g, "filter:" .. i, fx, top, fw, 16)
+      if focus == "filters" and on then retro.focus(g, fx, top, fw, 16) end
+      fx = fx + fw + 6
     end
-    gfx.text(title, 54, ry + 8, { size = 16, bold = true, color = row_fg })
-    gfx.text(sub, 54, ry + 28, { size = 13, color = sub_fg })
-    gfx.text(right_tag, 40 + list_w - 130, ry + 15, { size = 13, bold = true, color = row_fg })
+    top = top + 22
   end
 
-  -- Detail panel
-  local sel = items[selected_i]
-  if sel then
-    local dy = content_y + 20
-    local dx = det_x + 20
-    local title = sel.label or sel.title or sel.target_id or sel.id
-    gfx.text(title, dx, dy, { size = 22, bold = true, color = C.text })
-    dy = dy + 34
-    if tab == "cores" then
-      gfx.text(origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size), dx, dy, { size = 14, color = C.secondary })
-      dy = dy + 28
-      if sel.description and sel.description ~= "" then
-        gfx.text(sel.description, dx, dy, { size = 14, color = C.text })
-        dy = dy + 28
-      end
-      if sel.system_menu_label and sel.system_menu_label ~= "" then
-        gfx.text("Includes system UI: " .. sel.system_menu_label, dx, dy, { size = 14, color = C.secondary })
-        dy = dy + 24
-      end
-      if sel.status_reason and sel.status_reason ~= "" then
-        gfx.text(sel.status_reason, dx, dy, { size = 14, bold = true, color = C.accent })
-        dy = dy + 26
-      end
-      local primary_hint = sel.installed and "A Reinstall / Update" or "A Install"
-      if sel.status ~= "ready" then primary_hint = "Unavailable on current runtime" end
-      local sec_hint = (sel.installed and snap.can_remove_core) and "  ·  X Remove" or ""
-      gfx.text(primary_hint .. sec_hint .. "  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
-    elseif tab == "themes" then
-      gfx.text("by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size), dx, dy, { size = 14, color = C.secondary })
-      dy = dy + 28
-      gfx.text(sel.description or "", dx, dy, { size = 14, color = C.text })
-      local act = sel.active and "Currently active" or (sel.installed and "A Apply theme" or "A Install theme")
-      gfx.text(act .. "  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
-    elseif tab == "rooms" then
-      gfx.text("by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size), dx, dy, { size = 14, color = C.secondary })
-      dy = dy + 28
-      gfx.text(sel.description or "", dx, dy, { size = 14, color = C.text })
-      local act = sel.installed and "A Reinstall room" or "A Install room"
-      gfx.text(act .. "  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
-    else
-      gfx.text("Status: " .. (sel.phase or ""), dx, dy, { size = 15, bold = true, color = C.text })
-      dy = dy + 26
-      if sel.error and sel.error ~= "" then
-        gfx.text("Error: " .. sel.error, dx, dy, { size = 14, color = C.secondary })
-      end
-      gfx.text("A / X Cancel active job  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
+  local bottom = g.h - 17 - 14
+  local lw = math.floor(g.w * 0.55) - 12
+  local dx = 8 + lw + 8
+  local dw = g.w - 8 - dx
+  local ph = bottom - top
+  retro.bevel(g, 8, top, lw, ph, { fill = t.surface, inset = true })
+  retro.bevel(g, dx, top, dw, ph, { fill = t.surface, inset = true })
+
+  local items = clamp_selection()
+  local empty
+  if loading and #items == 0 then
+    empty = "Loading catalog…"
+  elseif load_err ~= nil and #items == 0 then
+    empty = "Catalog unavailable: " .. tostring(load_err)
+  elseif #items == 0 then
+    empty = "Nothing listed here yet."
+  end
+  if empty then
+    for i, line in ipairs(retro.wrap(g, empty, lw - 16, nil, 3)) do
+      retro.text(g, line, 16, top + 8 + (i - 1) * 10, { color = t.secondary, on = "surface", dim = true })
     end
+  else
+    local row_h = 24
+    local visible = math.max(1, math.floor((ph - 8) / row_h))
+    if selected_i >= scroll_i + visible then scroll_i = selected_i - visible + 1 end
+    if selected_i < scroll_i then scroll_i = selected_i end
+    local rw = lw - 12
+    for idx = scroll_i, math.min(#items, scroll_i + visible - 1) do
+      local item = items[idx]
+      local ry = top + 4 + (idx - scroll_i) * row_h
+      local chosen = idx == selected_i
+      local under = "surface"
+      if chosen then
+        retro.select_bar(g, 14, ry, rw, row_h - 2)
+        under = "highlight"
+      end
+      local tag, sub = row_text(tab, item)
+      local tag_w = retro.measure(g, tag) + 4
+      local ink = chosen and t.on_accent or t.text
+      retro.text(g, retro.fit(g, item_title(item), rw - tag_w - 12), 18, ry, { color = ink, on = under })
+      retro.text(g, tag, 14 + rw - 4, ry, { color = ink, on = under, align = "right" })
+      retro.text(g, retro.fit(g, sub, rw - 8), 18, ry + 10, { color = chosen and t.on_accent or t.secondary, on = under, dim = true })
+      retro.hit(g, "row:" .. idx, 14, ry, rw, row_h - 2)
+      if chosen and focus == "list" then retro.focus(g, 14, ry, rw, row_h - 2) end
+    end
+    if #items > visible then
+      retro.text(g, string.format("%d-%d of %d", scroll_i, math.min(#items, scroll_i + visible - 1), #items), 8 + lw - 6, bottom - 12, { color = t.secondary, on = "surface", dim = true, align = "right" })
+    end
+    local sel = items[selected_i]
+    if sel then detail(g, t, tab, sel, dx, top, dw, ph) end
   end
 
-  if onboarding ~= nil then
-    local f = onboarding.folders[onboarding.index]
-    if f then
-      local mw = math.min(720, w - 80)
-      local mh = 220
-      local mx = math.floor((w - mw) / 2)
-      local my = math.floor((h - mh) / 2)
-      gfx.rect(mx - 2, my - 2, mw + 4, mh + 4, C.divider)
-      gfx.rect(mx, my, mw, mh, C.surface)
-      gfx.rect(mx, my, mw, 6, C.accent)
-
-      local tx = mx + 24
-      gfx.text("Games found for " .. (onboarding.label or onboarding.core_id), tx, my + 24, { size = 20, bold = true, color = C.text })
-      local count_text = string.format("Found %d games in %s", f.game_count or 0, f.label or f.path)
-      gfx.text(count_text, tx, my + 62, { size = 16, bold = true, color = C.accent })
-      gfx.text(f.path or "", tx, my + 90, { size = 13, color = C.secondary })
-      if #onboarding.folders > 1 then
-        gfx.text(string.format("Folder %d of %d  ·  Left/Right switch", onboarding.index, #onboarding.folders), tx, my + 116, { size = 13, color = C.secondary })
-      end
-      if onboarding.err and onboarding.err ~= "" then
-        gfx.text("Error: " .. onboarding.err, tx, my + 142, { size = 13, bold = true, color = C.text })
-      end
-      local action_hint = onboarding.busy and "Adding folder and scanning..." or "A Scan now  ·  B Dismiss"
-      gfx.text(action_hint, tx, my + mh - 36, { size = 14, bold = true, color = C.accent })
-    end
+  -- Status line above the footer: the last action's result.
+  local status = status_msg
+  if status == "" and loading then status = "Checking the catalog…" end
+  if status ~= "" then
+    retro.text(g, retro.fit(g, status, g.w - 16), 8, bottom + 1, { color = t.text, on = "background" })
   end
+  retro.footer(g, legend(tab, items[selected_i]))
+  if onboarding ~= nil then onboarding_box(g, t) end
 end

@@ -60,8 +60,16 @@ RULES = [
         'scripts/bundle.py', 'scripts/core_catalog.py', 'scripts/nightly_qualification.py',
         'scripts/archive_validation.py',
     )],
-    # This offline capture classifier reads saved frames and does not access a kit.
-    ('scripts/de25_boot_screen.py', 'none', None),
+    # Host-side HIL capture, conformance, smoke, and benchmark tools: they read
+    # frames/audio or drive the FogCast CLI/API from the host and deploy zero
+    # bytes to kit images, bundles, or core packages.
+    *[(path, 'none', None) for path in (
+        'scripts/de25_boot_screen.py',
+        'scripts/de25_conformance.py',
+        'scripts/de25_pc386_smoke.py',
+        'scripts/de25_quake_benchmark.py',
+        'scripts/pcxt_game_audio_capture.py',
+    )],
     # Powerboat's HILQ seal and D25 run scripts, and the plan that picks which
     # registered DE25 packages a head seals. They drive Quartus and the kit
     # from the host and deploy no bytes themselves; the packages they build are

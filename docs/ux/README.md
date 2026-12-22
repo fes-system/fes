@@ -481,6 +481,14 @@ of the room's retro footer bar, in an ink that reads on it, so it no longer
 covers the legend; here it says the running cartridge is fixed. Capture in
 [references/coleco](references/coleco/).
 
+## Get More: retro restyle
+
+`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
+THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+a detail panel, and its own legend (A install/apply, Y remove or cancel, X
+refresh, B back). It publishes no destination, so Confirm and Y reach the
+room. Captures in [references/get-more](references/get-more/).
+
 ## Remaining validation and later decisions
 
 - Observe Checking and Needs a choice on the native target path with controlled
