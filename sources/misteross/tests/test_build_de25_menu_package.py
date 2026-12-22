@@ -154,6 +154,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         # These retained reports predate the numerical video-output profile.
         # Keep that historical fixture explicit; production records select it.
         fields = json.loads(record)
+        fields['parameters'].pop('edid')
         fields['parameters'].pop('hdmi_video_timing_policy')
         fields['parameters'].pop('hdmi_output_reset_review_policy')
         fields['parameters'].pop('minimal_scanout_cdc_review_policy')
@@ -247,6 +248,29 @@ class DE25MenuPackageTests(unittest.TestCase):
             except producer.BuildError:
                 continue
             self.assertFalse(evidence['package_timing_admission'])
+
+    def test_edid_reader_registers_are_required_in_its_builds_and_refused_elsewhere(self):
+        directory = self.root.parent / 'reports'
+        plain = self.async_reports(directory)['inventory.tsv']
+        review = producer.async_inputs.review_reports
+        inventory = directory / 'inventory.tsv'
+        reader = 'fes_video_inst|g_edid.reader|'
+        with self.assertRaises(producer.BuildError):
+            review(directory, edid=True)
+        fitted = plain.replace('HDMI_I2C_SDA\tstage1-fanout\t', f'HDMI_I2C_SDA\tstage1-fanout\t{reader}sda_sample,')
+        fitted = fitted.replace('HDMI_TX_INT\tstage1-fanout\t', f'HDMI_TX_INT\tstage1-fanout\t{reader}busy,{reader}irq_n_seen,')
+        inventory.write_text(fitted)
+        self.assertIn(reader + 'sda_sample', review(directory, edid=True)['HDMI_I2C_SDA']['consumers'])
+        with self.assertRaises(producer.BuildError):
+            review(directory)
+        for before, after in (('sda_sample', 'received[0]'), ('sda_sample', 'busy'), ('irq_n_seen', 'state[0]'),
+                              ('|busy', '|busy,' + reader + 'busy~DUPLICATE'), (reader + 'busy,', ''),
+                              ('hdmi_config|u0|ACK2', 'hdmi_config|u0|ACK4')):
+            with self.subTest(mutation=after):
+                self.assertIn(before, fitted)
+                inventory.write_text(fitted.replace(before, after))
+                with self.assertRaises(producer.BuildError):
+                    review(directory, edid=True)
 
     def test_actual_fit_with_ack_copies_keeps_only_the_reviewed_logical_consumers(self):
         directory = self.root.parent / 'reports'
