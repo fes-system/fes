@@ -1066,7 +1066,7 @@ def main(argv=None):
     parser.add_argument("--package-sha256", required=True)
     parser.add_argument("--head", required=True, help="the 40-hex revision the package was built from")
     parser.add_argument("--branch", required=True, help="the branch the head was built from, named in the ledger")
-    parser.add_argument("--evidence", type=Path, required=True, help="a fresh directory for this session")
+    parser.add_argument("--evidence", "--run-dir", dest="evidence", type=Path, required=True, help="a fresh directory for this session")
     parser.add_argument("--drives", type=Path, default=Path(os.environ.get("FES_DE25_PC386_DRIVES", DRIVES)),
                         help="the directory holding the pinned bench.img")
     parser.add_argument("--sound-on", action="store_true", help="after the muted arm, run one audible arm")
@@ -1094,6 +1094,12 @@ def main(argv=None):
         args.kit = held[0]
     use_kit(args.kit)
     args.evidence = args.evidence.resolve()
+    env_run_dir = os.environ.get("DE25_RUN_DIR", "")
+    if env_run_dir:
+        if not env_run_dir.strip():
+            parser.error("DE25_RUN_DIR is set but blank")
+        if Path(env_run_dir).expanduser().resolve() != args.evidence:
+            parser.error(f"DE25_RUN_DIR ({env_run_dir}) disagrees with --evidence/--run-dir ({args.evidence})")
 
     def interrupt(number, _frame):
         raise Interrupted(signal.Signals(number).name)

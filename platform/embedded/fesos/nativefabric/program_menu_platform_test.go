@@ -150,6 +150,7 @@ func TestMenuProgramFullTenfootDisplayCoreReturnAndFailures(t *testing.T) {
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
+			useLauncherRoom(t, app, serial, backend)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			err = tenfoot.RunPlatform(ctx, app, device, platform)

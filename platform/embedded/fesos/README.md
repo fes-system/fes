@@ -52,6 +52,8 @@ It writes only under a fresh `out/` directory and builds with `GOPROXY=off`,
 | `programfetch` | `qemu` (manual) | `nativefabric.ProgramSource.Fetch` over VirtIO/`lneto` HTTP (not in default CI set) |
 | `fpgaload` | `de25-nano` | Full DE25-Nano Tenfoot launcher image (paired MENU, USB, FAT32, EL3 SMCs) |
 
+Every `fpgaload` Tenfoot build, UART-only (`de25tenfootserial`) included, opens the Home room (`example.home`). Its `FES_NATIVE_TENFOOT_STATE` line lists the catalog titles, with focus on the program the open room publishes.
+
 ### Example: Tenfoot two-boot QEMU regression
 
 ```sh
