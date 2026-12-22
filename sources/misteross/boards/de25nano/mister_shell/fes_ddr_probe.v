@@ -4,6 +4,8 @@
 // counters each: test; first word minimum, average (x16), maximum; average
 // time of the whole pattern (x16); reads over 64 clocks; reads over 128.
 // Times are in clk periods, from the clock after the request is raised.
+// Controls in logic: one state bit must not both clear one register and enable another (LNT-30010).
+(* altera_attribute = "-name AUTO_CLOCK_ENABLE_RECOGNITION OFF; -name ALLOW_SYNCH_CTRL_USAGE OFF" *)
 module fes_ddr_probe (
 	input  wire        clk, reset,
 	input  wire        DDRAM_BUSY, DDRAM_DOUT_READY,

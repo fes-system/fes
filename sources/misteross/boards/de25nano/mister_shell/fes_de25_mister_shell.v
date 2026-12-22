@@ -170,6 +170,7 @@ module fes_de25_mister_shell #(
     );
 
     wire clk_video, ce_pixel, vga_de, vga_hs, vga_vs, vga_f1;
+    wire core_ce, core_de, core_hs, core_vs; // TRIAL: the core's own raster
     wire [7:0] vga_r, vga_g, vga_b;
     wire [12:0] video_arx, video_ary;
     wire [15:0] audio_l, audio_r;
@@ -192,13 +193,14 @@ module fes_de25_mister_shell #(
         .file_selected(file_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
-        .out_vs(video_vs), .core_vs(vga_vs)
+        .out_vs(video_vs), .core_vs(core_vs)
     );
     // Upstream's order: {f1, HDMI_TX_VS, clk_100m, clk_ihdmi, ce_hpix,
     // hde_emu, hhs_fix, hvs_fix, io_wait, clk_sys, io_fpga, io_uio, io_strobe,
     // io_wide, io_din, io_dout}. The core's hps_io drives io_wait, clk_sys,
     // io_wide and io_dout; the shell drives the rest.
-    assign hps_bus[45:38] = {vga_f1, video_vs, clk_sys, clk_video, ce_pixel, vga_de, vga_hs, vga_vs};
+    // TRIAL: hps_io keeps measuring the core's own raster, not the probe's.
+    assign hps_bus[45:38] = {vga_f1, video_vs, clk_sys, clk_video, core_ce, core_de, core_hs, core_vs};
     assign hps_bus[35:33] = {io_fpga, io_uio, io_strobe};
     assign hps_bus[31:16] = io_din;
 
@@ -223,8 +225,8 @@ module fes_de25_mister_shell #(
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
         .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
-        .CLK_VIDEO(clk_video), .CE_PIXEL(), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
-        .VGA_R(), .VGA_G(), .VGA_B(), .VGA_HS(), .VGA_VS(), .VGA_DE(),
+        .CLK_VIDEO(clk_video), .CE_PIXEL(core_ce), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
+        .VGA_R(), .VGA_G(), .VGA_B(), .VGA_HS(core_hs), .VGA_VS(core_vs), .VGA_DE(core_de),
         .VGA_F1(vga_f1), .VGA_SL(), .VGA_SCALER(), .VGA_DISABLE(),
         .HDMI_WIDTH(12'd1280), .HDMI_HEIGHT(12'd720), .HDMI_FREEZE(), .HDMI_BLACKOUT(), .HDMI_BOB_DEINT(),
         .LFB_FMT(6'd0), .LFB_BASE(32'd0), .LFB_WIDTH(12'd0), .LFB_HEIGHT(12'd0), .LFB_STRIDE(14'd0),

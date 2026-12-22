@@ -27,6 +27,7 @@ foreach {label source head} {
     capture_line {capture|wr_toggle} {capture|rd_toggle_sync[0]}
     capture_ack {capture|rd_ack} {capture|wr_ack_sync[0]}
     execution {exec_reset_source} {display|execution_sync[0]}
+    ddr_probe_reset {exec_reset_source} {ddr_probe|rst_sync[0]}
     hdmi_vsync {display|memory|hdmi_vsync_toggle} {hdmi_vsync_sync[0]}
     hdmi_line16 {display|memory|hdmi_line16_toggle} {hdmi_line16_sync[0]}
     window_drained {window_control|drained_source} {window_control|drained_sync[0]}
