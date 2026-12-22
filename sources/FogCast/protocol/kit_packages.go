@@ -60,4 +60,8 @@ type TargetCapabilities struct {
 	Platform            string       `json:"platform"`
 	ProgrammingProfiles []string     `json:"programming_profiles"`
 	ABIs                []RuntimeABI `json:"abis"`
+	// MediaExtension reports that MediaExtensionHeader picks the type a file
+	// is loaded as. Kit software without it takes every file as the core's
+	// first type.
+	MediaExtension bool `json:"media_extension,omitempty"`
 }

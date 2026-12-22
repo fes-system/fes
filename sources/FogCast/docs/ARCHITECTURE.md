@@ -471,7 +471,10 @@ A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). A file without a known name goes as the
-core's first type.
+core's first type. Kit software that reads the extension reports
+`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
+in `misterTypedFiles`, the host checks it and refuses a kit without it, since
+that kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is

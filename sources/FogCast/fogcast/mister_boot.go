@@ -2,10 +2,12 @@ package fogcast
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -65,6 +67,36 @@ func misterBootROMIDs() []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// misterTypedFiles lists, per MiSTer port, the file types the core tells
+// apart from its first one. Kit software that ignores a file's extension
+// would load them as that first type.
+var misterTypedFiles = map[string][]string{
+	"mister.nes": {"fds", "nsf"},
+}
+
+// misterTypedMedia reports whether a launch streams one of misterTypedFiles.
+func misterTypedMedia(descriptor corepackage.Descriptor, launch []*coreEntryMedia) bool {
+	return descriptor.ABI.ID == "fes.mister-shell" && slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
+		return media != nil && media.stream && slices.Contains(misterTypedFiles[descriptor.Core.ID], media.extension)
+	})
+}
+
+// requireMediaExtension refuses a kit whose software would load the file as
+// the wrong type, before the kit changes anything.
+func requireMediaExtension(ctx context.Context, client serviceClient) error {
+	if target, ok := client.(targetCapabilitiesClient); ok {
+		capabilities, err := target.Capabilities(ctx)
+		if err != nil {
+			return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		}
+		if capabilities.MediaExtension {
+			return nil
+		}
+	}
+	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
+		Message: "the kit software cannot load this file type; update the kit software"}
 }
 
 const misterBootMagic = "FESBOOT1"

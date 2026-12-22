@@ -283,7 +283,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil}, nil
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil,
+			typedMedia: misterTypedMedia(inspection.Descriptor, launchMedia)}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
 	response := protocol.CachedLaunchResponse{Status: status}
@@ -465,6 +466,9 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
+	// typedMedia says a streamed file loads only as the type its extension
+	// names, so the kit must read that extension.
+	typedMedia bool
 	// machine binds an AT or XT launch to its game and media.
 	// hardDisk uploads that disk when the kit does not hold it yet.
 	machine *protocol.LibraryMachineBinding
