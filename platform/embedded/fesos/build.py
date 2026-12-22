@@ -593,6 +593,17 @@ def panic_reboot_option(program, enabled, selected, tenfoot):
     return True
 
 
+def display_modes_option(enabled, tenfoot_serial, hdmi_bus):
+    """Validate the experimental 50 Hz output setting in Tenfoot."""
+    if type(enabled) is not bool or enabled and not tenfoot_serial:
+        raise ValueError('--display-modes requires --tenfoot-serial')
+    # The --hdmi-bus driver fixes the ADV7513 to VIC 4, so a 50 Hz picture
+    # would be announced as 60 Hz. The FPGA's own setup leaves the VIC automatic.
+    if enabled and hdmi_bus is not None:
+        raise ValueError('--display-modes cannot be combined with --hdmi-bus')
+    return enabled
+
+
 def verify_menu_arena_option(program, enabled, tenfoot):
     if enabled is None:
         enabled = False
@@ -954,9 +965,6 @@ def build(args):
     if type(tenfoot_serial) is not bool or tenfoot_serial and not selected_programs:
         raise ValueError('--tenfoot-serial requires the selected native program service')
     c64_disk_swap = getattr(args, 'c64_disk_swap', False)
-    display_modes = getattr(args, 'display_modes', False)
-    if display_modes and not tenfoot_serial:
-        raise ValueError('--display-modes requires --tenfoot-serial')
     if c64_disk_swap and not (getattr(args, 'shared_core_shell', False) and getattr(args, 'c64_d64', None) and tenfoot_serial):
         raise ValueError('--c64-disk-swap requires shared-shell serial Tenfoot with an initial C64 D64')
     lifecycle_trace = getattr(args, 'lifecycle_trace', False)
@@ -978,6 +986,7 @@ def build(args):
         getattr(args, 'hdmi_bus', None), getattr(args, 'hdmi_clock_hz', 0),
         getattr(args, 'hdmi_addr', ''), getattr(args, 'hdmi_audio', False),
     )
+    display_modes = display_modes_option(getattr(args, 'display_modes', False), tenfoot_serial, hdmi_bus)
     network_dhcp, network_dhcp_hostname, network_sntp_server, network_sntp_port, network_allow_100m, network_recover_link_flap = network_runtime_options(
         args.program, dict(profile, network=net), selected_programs, tenfoot_serial,
         getattr(args, 'network_dhcp', False), getattr(args, 'network_dhcp_hostname', ''),

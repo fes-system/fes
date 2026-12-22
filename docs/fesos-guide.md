@@ -78,7 +78,8 @@ defaults to `multi` unless `--c64-disk-swap` is set, in which case it
 defaults to `boot-keyboard`. `--pr-shell` alone opts in to the persistent
 HDMI+PR shell (`de25-hdmi-pr-shell-v1`). Persona switching is
 [DE25 PR-shell personas](de25-pr-shell-personas.md). `--display-modes` offers
-the experimental 50 Hz output setting in Tenfoot.
+the experimental 50 Hz output setting in Tenfoot. It cannot be
+combined with `--hdmi-bus`, whose driver announces 60 Hz.
 
 SD boot trials need no separate human approval. Flash, JTAG and QSPI
 writes still need the owner's direct message. Exact-head DE25 kit HIL
