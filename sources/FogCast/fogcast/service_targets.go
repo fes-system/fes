@@ -435,6 +435,19 @@ func (s *Service) TargetConfigForName(name string) TargetConfig {
 	return targetByName(s.targets, name)
 }
 
+// ConfiguredTargets returns clones of all configured targets with credentials stripped.
+func (s *Service) ConfiguredTargets() []TargetConfig {
+	s.targetMu.RLock()
+	defer s.targetMu.RUnlock()
+	out := make([]TargetConfig, len(s.targets))
+	for i, t := range s.targets {
+		t.Agent = ""
+		t.AgentSet = false
+		out[i] = t
+	}
+	return out
+}
+
 // PairedTargetKitLeaseStatus reads only the lease for an enabled target ID.
 // Callers on the paired listener must supply the ID authenticated by pairing.
 func (s *Service) PairedTargetKitLeaseStatus(ctx context.Context, targetID string) (kitlease.Status, error) {

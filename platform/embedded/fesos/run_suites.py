@@ -37,7 +37,6 @@ class RunContext:
     preferences: object
     ready: object
     free_tcp_port: object
-    layout_next: dict
     package_directory: object
     package_cases: list
     tenfoot_package_archives: list
@@ -348,7 +347,7 @@ def run_play_program(ctx):
     for path in sorted(ctx.package_directory.iterdir()):
         ctx.checked("copy-" + path.name, ["mcopy", "-i", disk, path, "::FES/" + path.name])
     initial = output / "preferences-initial.json"
-    initial.write_bytes(json.dumps({"home": "library", "attract_enabled": False, "layout": "grid"}).encode().ljust(4096, b" "))
+    initial.write_bytes(json.dumps({"attract_enabled": False}).encode().ljust(4096, b" "))
     ctx.checked("write-prefs", ["mcopy", "-i", disk, initial, "::FES/PREFS.JSON"])
     boot = output / "boot.json"
     boot.write_text(json.dumps({"model": True, "input": "usb"}) + "\n")
@@ -607,9 +606,10 @@ def run_tenfoot_program(ctx):
         "ssh_allow_fallback_entropy": True,
     }
     initial_mtime = ctx.prepare_disk(ctx.prepare_host(), extra_boot=agent_boot)
-    initial = record["initial_preferences"].get("layout", "grid")
-    if initial not in ctx.layout_next:
-        raise RuntimeError("unsupported initial layout in existing disk")
+    # The persisted setting this check changes is the safe area, in
+    # thousandths: "=" widens it by 5 and "-" narrows it (0 to 200).
+    initial = round(float(record["initial_preferences"].get("safe_area_pct", 0.05)) * 1000)
+    nudge_key, expected = ("equal", initial + 5) if initial + 5 <= 200 else ("minus", initial - 5)
     screenshots = record["screenshots"] = []
     boot_started = datetime.now(timezone.utc)
     with contextlib.ExitStack() as port_holds:
@@ -678,17 +678,16 @@ def run_tenfoot_program(ctx):
                 record["local_shell"] = {"trigger": "ctrl-]", "uart_check": "passed"}
             guest.press("right")
             record["input_events"] = [{"source": args.input, "key": "right"}]
-            guest.wait(lambda text: any(f["seq"] > first["seq"] and f["focus"] != first["focus"]
+            guest.wait(lambda text: any(f["seq"] > first["seq"] and f["label"] != first["label"]
                                         for f in frames(text)), args.timeout, "keyboard right navigation")
             screenshots.append(guest.screenshot("right"))
             count = guest.text.count("FES_PREFERENCES_SAVED")
-            expected = ctx.layout_next[initial]
-            guest.press("l")
-            record["input_events"].append({"source": args.input, "key": "l"})
-            guest.wait(lambda text: any(f["layout"] == expected for f in frames(text)) and
+            guest.press(nudge_key)
+            record["input_events"].append({"source": args.input, "key": nudge_key})
+            guest.wait(lambda text: any(f["safe"] == expected for f in frames(text)) and
                        text.count("FES_PREFERENCES_SAVED") > count,
-                       args.timeout, "changed layout and saved preferences")
-            screenshots.append(guest.screenshot("layout"))
+                       args.timeout, "changed safe area and saved preferences")
+            screenshots.append(guest.screenshot("safe-area"))
         record["first_boot_frames"] = frames(guest.text)
     if not args.interactive:
         pcap_bytes = (output / "boot-1" / "network.pcap").read_bytes()
@@ -705,8 +704,8 @@ def run_tenfoot_program(ctx):
     record["preferences_timestamps"]["after_first_boot_utc"] = saved_mtime.isoformat()
     record["disk"]["after_first_boot_sha256"] = ctx.sha(disk)
     if not args.interactive:
-        if saved.get("layout") != expected:
-            raise RuntimeError("FAT32 preference file does not contain selected layout")
+        if round(float(saved.get("safe_area_pct", -1)) * 1000) != expected:
+            raise RuntimeError("FAT32 preference file does not contain the changed safe area")
         # FAT32 timestamps have 2-second granularity; require the guest write
         # to land within the live boot window (and advance past the 1980 seed
         # on fresh disks) so reused post-2020 disks cannot mask a stale mtime.
@@ -720,7 +719,7 @@ def run_tenfoot_program(ctx):
         if record["disk"]["created"] and saved_mtime <= initial_mtime:
             raise RuntimeError(f"FAT32 preference timestamp did not advance past {initial_mtime.isoformat()}")
         if len({s["sha256"] for s in screenshots}) != 3:
-            raise RuntimeError("QMP screenshots did not change with navigation and layout")
+            raise RuntimeError("QMP screenshots did not change with navigation and safe area")
         extracted_ota = output / "extracted-ota-image.bin"
         ctx.checked("read-ota-image", ["mcopy", "-o", "-i", disk, f"::FES/OTA/SLOT{target_slot}/IMAGE.BIN", extracted_ota])
         if ctx.sha(extracted_ota) != ota_sha:
@@ -784,9 +783,9 @@ def run_tenfoot_program(ctx):
         reboot_prefs, reboot_mtime = ctx.preferences("preferences-after-reboot")
         record["reboot_preferences"] = reboot_prefs
         record["preferences_timestamps"]["after_reboot_utc"] = reboot_mtime.isoformat()
-        if record["reboot_preferences"].get("layout") != expected:
-            raise RuntimeError("saved layout was not retained across reboot")
-        record["persistence"] = "verified FAT32 write, PL031 wall-clock timestamp, fresh QEMU boot, loaded preference and displayed layout"
+        if round(float(record["reboot_preferences"].get("safe_area_pct", -1)) * 1000) != expected:
+            raise RuntimeError("saved safe area was not retained across reboot")
+        record["persistence"] = "verified FAT32 write, PL031 wall-clock timestamp, fresh QEMU boot, loaded preference and displayed safe area"
     record["disk"]["final_sha256"] = ctx.sha(disk)
     record["termination"] = "runner quit its QEMU process(es) through QMP; not guest shutdown evidence"
 

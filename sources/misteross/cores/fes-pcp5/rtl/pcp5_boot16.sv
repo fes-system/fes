@@ -137,7 +137,7 @@ package pcp5_scalar_decode;
                       ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
         h.bit_scan = h.op==8'h0f && h.mr[7:1]==7'h5e;
         h.memory_alu = h.mr[7:6]!=3 && (h.group_incdec || h.alu_binary || h.alu_group || h.imm_test || h.binary_test || h.unary_group);
-        h.double_shift = !h.address_prefix && h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]==3;
+        h.double_shift = h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]==3;
         // SHLD and SHRD into memory.
         h.memory_double = h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]!=3;
         h.imul_two = h.op==8'h0f && h.mr==8'haf;
@@ -868,9 +868,6 @@ module pcp5_boot16 (
     wire [1:0] bit_action=bit_imm ? after_mr[4:3] : mr[4:3]; // BT, BTS, BTR, BTC
     wire memory_bit_write=memory_bit && bit_action!=0;
     wire [4:0] bit_index=(bit_imm ? bytes[28:24] : data_b[4:0]) & {wide,4'hf};
-    // With a register ModR/M, the segment prefix selects no memory operand.
-    wire reg_only_data=cpuid || aad || bit_register || ((binary_test || op[7:2]==6'b100010 || alu_binary || alu_group ||
-                        group_incdec || imm_test || unary_group) && mr[7:6]==3 && !code32 && !pm);
     wire register_from_memory=alu_binary && op[1];
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     logic [4:0] length;
@@ -1010,8 +1007,6 @@ module pcp5_boot16 (
     // code whatever reaches it: the pipes take x87 opcodes that have no
     // prefix, and refuse the forms the shared unit does not run from them.
     wire sequencer_x87=op[7:3]==5'b11011 || op==8'h9b;
-    // A conditional jump has no operand in memory: a segment prefix changes nothing.
-    wire short_jcc=op[7:4]==4'h7;
     wire sequencer_x87_memory=sequencer_x87 && op!=8'h9b && mr[7:6]!=3;
     logic [7:0] scalar_x87_opcode, scalar_x87_modrm;
     // FLDENV, FNSTENV, FRSTOR and FNSAVE. The unit moves the 28-byte
@@ -2290,8 +2285,6 @@ module pcp5_boot16 (
         if (far_pair && pair_beat && !mem_checked && mem_disp32[15:0]==16'hffff) range_error=1;
         if (!stack_addr32 && ((phase==PUSH_STACK && !(pm && code32)) || (!pm && phase==NEAR_TRANSFER && branch_call)) &&
             push_wraps) range_error=1;
-        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && (!memory_alu || (seg_id[2] && !checked_alu && pm)) && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !cmpxchg8b && !bound && !hint && !short_jcc) supported=0;
-        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !invlpg && !string_transfer && !lods && !all_stack && !loop_branch && !exchange && !hint && op!=8'h90) supported=0;
         // The last byte of an element passes its segment's limit.
         // Fold unchecked 16-bit string and first-EA past16() checks into segment_span_permits.
         span_permits=segment_span_permits(

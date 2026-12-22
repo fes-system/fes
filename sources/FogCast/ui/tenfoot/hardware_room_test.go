@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,6 +29,7 @@ import (
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const colecoFormat4HILPackageID = "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c"
@@ -332,6 +335,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 
 	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetTheme(theme.Retro())
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "") // Uses the production embedded coleco-arcade/main.lua.
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -370,20 +374,36 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if !strings.Contains(snap.HeaderHint(), "Stop") {
 		t.Fatalf("active-session selector hint omits Stop guidance: %q", snap.HeaderHint())
 	}
-	if got := renderRoomLabelSource(t, snap, "room-status"); got != "" {
-		t.Fatalf("running room footer exposed routine health and lease detail: %q", got)
+	// The room draws its own legend; the launcher's footer status says the
+	// running cartridge is fixed, never routine health or lease detail.
+	if !snap.Room.NoPanel {
+		t.Fatal("Coleco selector should draw its own panel")
 	}
-	statusY, hintY := roomChromeFooterRows(snap.Grid)
-	if hintY-statusY < gfx.TextHeight(14)+4 {
-		t.Fatalf("footer status and hint rows overlap: statusY=%d hintY=%d", statusY, hintY)
-	}
-	if got := renderRoomLabelSource(t, snap, "rd-status"); got != colecoRunningDestinationStatus {
-		t.Fatalf("rendered destination status = %q, want %q", got, colecoRunningDestinationStatus)
-	}
-	if got := renderRoomLabelSource(t, snap, "rd-action"); got != colecoRunningDestinationAction || strings.Contains(got, "Play") {
-		t.Fatalf("rendered destination action = %q, want Stop guidance", got)
+	if got := renderRoomLabelSource(t, snap, "nopanel-status"); got != colecoRunningDestinationStatus {
+		t.Fatalf("running room footer status = %q, want %q", got, colecoRunningDestinationStatus)
 	}
 
+	if dir := strings.TrimSpace(os.Getenv("FES_ROOM_SCREENSHOT_DIR")); dir != "" {
+		dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		presentFrame(dev, snap, map[string]gpuTexture{}, map[string]gpuTexture{}, false)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Create(filepath.Join(dir, "coleco-running-1280x720.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(file, dev.Snapshot())
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	app.HandleCommand(CmdDetails, time.Now())
 	details := app.Snapshot()
 	if !details.Detail.Open || details.DetailPlay.Status != colecoRunningDestinationStatus {
@@ -405,10 +425,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if confirmed.Room.Notice != colecoCartridgeSessionStatus {
 		t.Fatalf("Confirm refusal notice = %q, want %q", confirmed.Room.Notice, colecoCartridgeSessionStatus)
 	}
-	if got := renderRoomLabelSource(t, confirmed, "rd-status"); got != colecoRunningDestinationStatus {
-		t.Fatalf("rendered status after Confirm = %q, want %q", got, colecoRunningDestinationStatus)
-	}
-	if got := renderRoomLabelSource(t, confirmed, "room-status"); got != colecoCartridgeSessionStatus {
+	if got := renderRoomLabelSource(t, confirmed, "nopanel-status"); got != colecoCartridgeSessionStatus {
 		t.Fatalf("rendered Confirm refusal = %q, want %q", got, colecoCartridgeSessionStatus)
 	}
 }

@@ -12,7 +12,7 @@
 // for sim.py --sdram and a diagnostic build of the SDRAM pins and the PLL
 // retune, not a port. Its clock crossings are cut in its reviewed
 // constraints, as upstream cuts CLK_50M from a core's clocks:
-// config/port-sdc/mister.sdram-probe.sdc. Each pass refreshes only twice:
+// its fes/port.sdc. Each pass refreshes only twice:
 // its SDRAM work takes well under a millisecond.
 module emu
 (

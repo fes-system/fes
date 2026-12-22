@@ -522,9 +522,8 @@ or `o` opens Settings).
 `FOGCAST_HOME_ROOM`) opens that room as the root at start and for Home.
 There is no Settings row for the id. Back at that root room keeps it
 open. A missing or invalid id falls back to the built-in GAMES / SYSTEMS
-Home without putting the id on screen. `-home library` keeps the bare
-library grid for diagnostic harnesses that still drive it; nothing in the
-product opens it.
+Home without putting the id on screen. Nothing in the product opens the
+old Library grid; `-home` accepts only `rooms`.
 When several editions match, Confirm and Details force a choice unless a
 household preference is already saved (`libraryuser` via the edition-preferences
 host API). A title with a missing required BIOS is **Unavailable**; Confirm

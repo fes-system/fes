@@ -663,6 +663,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	serveCount := 1
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
+	mux.Handle("/monitor", hostapi.MonitorHandler())
 	mux.Handle("/api/", handler)
 	if *kitMode {
 		// The kit's own screen sets its wired address; this listener is

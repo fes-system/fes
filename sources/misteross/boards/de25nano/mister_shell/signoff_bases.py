@@ -4,7 +4,7 @@ Every MiSTer port compiles the same shell, so these bases admit the shell's
 own findings for every port: its named crossings and the upstream hps_io it
 supplies, and reviewed advisories for the min-scanout menu reply hold and
 constant crop control (Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
-config/port-signoff/<core_id>.toml (Deano, 11 Dec 2026). Each crossing basis
+fes/signoff.toml in the port's fork (Deano, 11 and 21 Dec 2026). Each crossing basis
 quotes the mister-shell-clocks.sdc lines that bound its rows, as compiled
 into the project, and says what qualifies them.
 """
@@ -19,9 +19,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
+        'e5719d0b4845ae2b3b2f8290cfb8251fd0836af634e4c32c45a854525106f667',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
+        '6046168ac54dfb1a8e6415591963e81c42b4f82ad7dd7f3596beb040ba760acc',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -122,7 +122,7 @@ WINDOW_FAULT = ('Machine to peripheral: the held fault record. fes_de25_hps_wind
                 'fault_launch alongside fault_request until fault_ack returns. Bounded to 10 ns of '
                 'flight and skew.')
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 13-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')

@@ -4,9 +4,9 @@
 // 100 MHz), for the ASPECT register.
 //
 // Upstream's cores register both in CLK_VIDEO and change them with an OSD
-// option or a video mode. Some feed those registers from another clock (the
-// PSX core's display mode), so one sample can mix old and new bits: a shape
-// counts once two CLK_VIDEO samples in a row agree.
+// option or a video mode. Where the option comes from another clock (the PSX
+// core's menu bits), its bits can land a clock apart, so one sample can mix
+// old and new: a shape counts once two CLK_VIDEO samples in a row agree.
 //
 // All of it crosses together under a closed-loop toggle handshake: core_shape
 // is loaded only once the last copy has been echoed, and held until then, so

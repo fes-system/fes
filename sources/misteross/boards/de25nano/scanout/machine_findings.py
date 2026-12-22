@@ -64,15 +64,19 @@ def reviewed(core):
 
 
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
-# findings, those inside its core (emu), by a reviewed table per port in fes,
-# beside its config/cores.toml row and reviewed in the PR that pins the port.
+# findings, those inside its core (emu), by a reviewed table per port. Since
+# fes became a leaf (ADR 0015) the table is in the port's fork, fes/signoff.toml
+# (Deano, 21 Dec 2026), reviewed in the fork PR that changes it; the build
+# copies the bytes it pinned into the project, and the review reads that copy.
 # The shell's own findings, the upstream hps_io it supplies included, are in
 # the shell's table. Every row of a port table's basis names nodes only inside
 # emu, and each basis's row count is exact. A bus a rule names (FLP-40006's
 # Bus Name) is a node column too (Deano, 16 Dec 2026).
 PORT_POLICY = 'de25-mister-port-reviewed-signoff-findings-v1'
 PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
-PORT_TABLES = 'config/port-signoff'
+PORT_TABLE = 'fes/signoff.toml'
+PORT_TABLE_COPY_NAME = 'fes-port-signoff.toml'
+PORT_TABLE_COPY = 'combined/hps/project/' + PORT_TABLE_COPY_NAME
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
 # A port basis may leave out its count only for these rules, whose rows change
@@ -136,26 +140,19 @@ def port_core(core_id):
     return re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None
 
 
-def port_table(core_id):
-    """A port's reviewed table: config/port-signoff/<core_id>.toml in the fes repository."""
-    require(port_core(core_id), 'not a MiSTer port: ' + str(core_id))
-    return REPOSITORY / PORT_TABLES / (core_id + '.toml')
+def port_table_bytes(tree):
+    """A port's reviewed table, fes/signoff.toml in its fork tree, or None when it has none."""
+    path = Path(tree) / PORT_TABLE
+    require(not path.is_symlink(), PORT_TABLE + ' is a link')
+    return path.read_bytes() if path.is_file() else None
 
 
-def port_table_sha256(core_id):
-    """The digest of a port's table, or None when it has none (its findings stay unreviewed)."""
-    path = port_table(core_id)
-    if not path.is_file() or path.is_symlink():
-        return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def port_bases(core_id):
+def port_bases(core_id, text):
     """The bases a port's table admits; each names only nodes inside the core's emu."""
-    path = port_table(core_id)
-    require(path.is_file() and not path.is_symlink(), 'no reviewed table ' + PORT_TABLES + '/' + core_id + '.toml')
+    require(port_core(core_id), 'not a MiSTer port: ' + str(core_id))
+    require(text is not None, core_id + ' has no reviewed table ' + PORT_TABLE)
     try:
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(text.decode() if isinstance(text, bytes) else text)
     except tomllib.TOMLDecodeError as error:
         raise BuildError('DE25 MiSTer port reviewed signoff findings: ' + str(error)) from error
     require(set(data) <= {'version', 'basis'} and data.get('version') == 1, core_id + ' table must be version 1')
@@ -319,11 +316,14 @@ def port_findings(directory, drc, record):
     core_id = record['parameters']['core_id']
     shell = table_module(PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
     bound = sources(record, shell)
-    digest = port_table_sha256(core_id)
-    require(digest is not None and record['parameters'].get('port_signoff_sha256') == digest,
+    copy = directory / PORT_TABLE_COPY
+    require(copy.is_file() and not copy.is_symlink(), 'the build kept no copy of the port table')
+    table_bytes = copy.read_bytes()
+    digest = hashlib.sha256(table_bytes).hexdigest()
+    require(record['parameters'].get('port_signoff_sha256') == digest,
             'the port table is not the one the record captured')
     sdc = directory / SDC
     require(sdc.is_file() and not sdc.is_symlink(), 'missing/linked compiled SDC')
-    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id)), PORT_POLICY)
+    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id, table_bytes)), PORT_POLICY)
     sdc_digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=sdc_digest, sources_sha256=bound, port_table_sha256=digest) for entry in entries]

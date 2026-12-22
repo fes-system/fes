@@ -29,7 +29,6 @@ APP = Path(__file__).resolve().parent
 ROOT = APP.parents[2]
 sys.path.insert(0, str(APP.parent))
 from experiment import require_experiment
-LAYOUT_NEXT = {"grid": "shelf", "shelf": "list", "list": "grid"}
 
 
 def sha(path):
@@ -234,8 +233,7 @@ def main():
         fresh = format_disk()
         if fresh:
             initial = output / "preferences-initial.json"
-            data = json.dumps({"safe_area_pct": 0.05, "layout": "grid",
-                               "attract_enabled": False, "home": "library"}).encode() + b"\n"
+            data = json.dumps({"safe_area_pct": 0.05, "attract_enabled": False}).encode() + b"\n"
             initial.write_bytes(data.ljust(4096, b" "))
             # Stamp 1980-01-02T00:00:00Z so post-boot checks prove the guest
             # updated PREFS.JSON's FAT32 timestamp from the PL031 RTC wall clock.
@@ -262,7 +260,7 @@ def main():
         guest.wait(lambda text: "FES_TENFOOT_READY" in text, args.timeout, "tenfoot ready")
         text = guest.text
         for marker in ("FES_BOOT_CONFIG", "FES_STORAGE_READY", "FES_NETWORK_READY",
-                       f"FES_PREFERENCES_LOADED layout={expected}"):
+                       f"FES_PREFERENCES_LOADED safe={expected}"):
             if marker not in text:
                 raise RuntimeError(f"missing startup evidence: {marker}")
         if args.input == "usb" and "FES_USB_READY" not in text:
@@ -270,7 +268,8 @@ def main():
         catalog_lines = re.findall(r"FES_CATALOG ids=(\[[^\r\n]*\])", text)
         if not catalog_lines or sorted(json.loads(catalog_lines[-1])) != record["host"]["catalog_ids"]:
             raise RuntimeError("guest catalog IDs differ from the real host scanner response")
-        available = [f for f in frames(text) if f["titles"] >= 3 and f["layout"] == expected]
+        available = [f for f in frames(text) if f["room"] == "example.home" and f["label"] not in ("", "No games here yet")
+                     and f["safe"] == expected]
         if not available:
             raise RuntimeError("ready marker has no matching rendered catalog frame")
         return available[-1]
@@ -361,7 +360,7 @@ def main():
             record=record, sha=sha, checked=checked, command_record=command_record,
             lock_disk=lock_disk, format_disk=format_disk, prepare_disk=prepare_disk,
             prepare_host=prepare_host, preferences=preferences, ready=ready,
-            free_tcp_port=_free_tcp_port, layout_next=LAYOUT_NEXT,
+            free_tcp_port=_free_tcp_port,
             package_directory=package_directory, package_cases=package_cases,
             tenfoot_package_archives=tenfoot_package_archives,
             set_export_server=set_export_server,

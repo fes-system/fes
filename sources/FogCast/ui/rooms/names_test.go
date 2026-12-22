@@ -53,7 +53,7 @@ func TestPreparedSetupTitleKeepsCustomTitleAndMediaBinding(t *testing.T) {
 	game.Media = []hostclient.SlotMedia{{Unit: 0, Role: "blob", MediaID: strings.Repeat("b", 64)}}
 	r := loadSystemWorkbench(t, &fakeServices{games: []hostclient.Game{game}}, game.ID, game.CoreID)
 	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, game.Title) && frameHas(f, "Start machine") })
-	if !frameHas(f, "Sinclair ZX81 setup") {
+	if !frameHas(f, "SINCLAIR ZX81 SETUP") {
 		t.Fatalf("setup header did not use its model: %s", frameText(f))
 	}
 	r.Activate("media")
