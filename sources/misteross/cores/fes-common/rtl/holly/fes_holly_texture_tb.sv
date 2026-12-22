@@ -867,6 +867,7 @@ module fes_holly_texture_tb;
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);
+        check_punch_through(32'h94800048); // MODULATE with fog disabled (Namco Museum).
 
         // A full clamp range at STARTRENDER is an identity. A narrower
         // range written later must fault only on the following render.

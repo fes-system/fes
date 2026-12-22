@@ -255,6 +255,15 @@ listener. Settings › Network shows Address (Automatic or Static), IP
 address, Gateway and DNS server rows typed on the on-screen keyboard, Use
 this address, and Keep with the trial's countdown.
 
+A kit also has a developer mode (`internal/kitdev`), off without its file
+`/media/fat/fogcast/dev-mode.json`. The kit host's loopback listener serves
+`GET` and `PUT /api/v1/kit/dev-mode` with `enabled`, `hold` and, read only,
+`user`: the test job named in `/run/fogcast/dev-user`. The file is read on every
+request because the pool writes the second one. A hold needs developer mode and
+ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
+About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
+uses for Hold kit. A kit host without the route shows none of this.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -344,11 +353,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
   gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
-  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
-  second column on shorter displays; top menu bar (`Workbench`, `Window`,
-  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
-  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
-  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
+  `Prefs`, `Packages`, `Logs`, `System`, `Hardware`, `DiskCheck`), wrapping
+  cleanly to a second column on shorter displays; top menu bar (`Workbench`,
+  `Window`, `Tools`, open-window switcher pills, `RW`/`RO` badge, and `Exit`
+  button); z-ordered bevelled windows with close, zoom, depth (send-to-back),
+  titlebar drag, bottom-right resize corner (`320×180` minimum), and
+  mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
     over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
   - **File Manager:** async directory browser with navigation, name/size sort,
@@ -371,6 +381,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
+    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
+    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
+    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
+    command, and attached pad list alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -383,7 +398,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
   prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
   windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
-  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately. When only a
+  controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
+  Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
+  backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
+  zoom, and `Y` toggles the `Workbench` menu).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -3039,8 +3058,12 @@ Renew and release use empty POST bodies at `/v1/kit/renew` and
 `/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. Ownership becomes available only after successful cleanup;
-failed recovery leaves it blocked. Agent startup performs the same cleanup.
+runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+then reaches idle, lease cleanup retries peripheral neutralization once against
+that idle state before blocking the lease; unconfirmed input or unrecovered
+close failures still block. Ownership becomes available only after successful
+cleanup; failed recovery leaves it blocked. Agent startup performs the same
+cleanup.
 The retained uinput device survives lease release. Its event records follow the
 target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
 keeps the button tracked as pressed, and then blocks this cleanup.
