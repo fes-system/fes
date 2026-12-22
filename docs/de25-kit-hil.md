@@ -57,14 +57,16 @@ Any DE25 kit can also open a network audio stream without HDMI capture hardware:
 `GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
 auth, no kit lease, max 4 concurrent streams) and the host proxy
 `GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
-is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
+is 48 kHz stereo `s16le`. `fesa` marks lost samples (`first_sequence` is not
+the previous `sequence + 1`) and carries the same `sequence` /
 `mono_ns` (capture-time `CLOCK_MONOTONIC` nanoseconds) fields as `FESF` so a
 capture tool can align audio with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
 forwards those samples (mono upmixed to stereo) after publication fences
 and a payload CRC check; otherwise, including idle MENU, the stream emits
 timed silence rather than closing. Stopping or replacing a core unmaps
-the tap before the HPS window is revoked. Slow clients drop oldest tap
-chunks and never stall playback.
+the tap before the HPS window is revoked. Clients more than 1 s behind drop
+the oldest tap blocks and never stall playback. The conformance and FesOS
+recorders use `wav`, and fail a recording that is shorter than the time it took.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
 the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`

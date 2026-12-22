@@ -1237,6 +1237,12 @@ def _shutdown_response(resp) -> None:
         pass
 
 
+# Real time a network recording may miss: the fixed part covers buffering at
+# each end and one source change, the share covers clock and pacing differences.
+AUDIO_LOSS_ALLOWANCE_S = 0.5
+AUDIO_LOSS_SHARE = 0.05
+
+
 class NetworkAudioRecorder:
     """Record 48 kHz stereo s16le PCM from a streaming /v1/audio/stream?format=wav URL."""
 
@@ -1252,6 +1258,7 @@ class NetworkAudioRecorder:
             raise AudioError("network audio evidence already exists")
         self.source = ""
         self.frames = 0
+        self._first_audio: float | None = None
         self._resp = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -1309,6 +1316,8 @@ class NetworkAudioRecorder:
                     if aligned:
                         wf.writeframes(data[:aligned])
                         with self._lock:
+                            if self._first_audio is None:
+                                self._first_audio = time.monotonic()
                             self.frames += aligned // 4
                     remainder = data[aligned:]
         except BaseException as exc:  # noqa: BLE001
@@ -1324,6 +1333,7 @@ class NetworkAudioRecorder:
             raise AudioError("network audio stream ended unexpectedly")
 
     def stop(self, *, allow_empty: bool = False) -> None:
+        stopped = time.monotonic()
         self._stop.set()
         _shutdown_response(self._resp)
         if self._thread is not None:
@@ -1335,9 +1345,16 @@ class NetworkAudioRecorder:
         if self._error is not None:
             raise AudioError(f"network audio stream failed: {self._error}") from self._error
         with self._lock:
-            frames = self.frames
-        if frames <= 0 and not allow_empty:
+            frames, first_audio = self.frames, self._first_audio
+        if allow_empty:
+            return
+        if frames <= 0:
             raise AudioError("network audio stream captured zero frames")
+        # The stream is live, so a recording shorter than the time it took has
+        # lost sound. WAV carries no sequence numbers to show where.
+        elapsed, recorded = stopped - first_audio, frames / 48000
+        if elapsed - recorded > AUDIO_LOSS_ALLOWANCE_S + AUDIO_LOSS_SHARE * elapsed:
+            raise AudioError(f"network audio stream lost sound: {recorded:.1f} s recorded in {elapsed:.1f} s")
 
 
 # ---------------------------------------------------------------- run
