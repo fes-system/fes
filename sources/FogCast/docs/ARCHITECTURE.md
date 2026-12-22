@@ -482,7 +482,8 @@ are not saved.
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
 declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there). `readCoreEntrySlot` puts them ahead
+files only and required there; `mister.svi328`: `svi328_basic`, required, and
+`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
