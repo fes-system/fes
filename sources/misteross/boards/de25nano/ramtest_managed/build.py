@@ -19,7 +19,7 @@ MINIMAL_SCANOUT = True
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 MODELS = {"sdram": None, "sdram100c2": None, "sdram100c3": None, "sdram133c3": None,
           "sweep100c2": None, "sweep100c3": None,
-          "sweep112c3": None, "sweep120c3": None, "sweep126c3": None}
+          "sweep112c3": None, "fixed126c3": None}
 # The board SDRAM's read window, the fitted IS42VM16320G-6 (ISSI IS42/45VM16320G
 # Rev. 0A, Table 11; parts.toml's de25-board entry, which
 # tests/test_fes_sdram_de25.py keeps equal): access time tAC per CAS latency
@@ -79,7 +79,10 @@ def model_clock(model=None):
             "pll_comment": ("// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no\n"
                             f"// second one: the {model} model's {entry['mhz']} MHz machine clock (output 0,\n"
                             f"// inverted on DRAM_CLK), the {entry['audio_mhz']} MHz audio master clock (output 1)\n" +
-                            ("// and the SDRAM read-capture clock (output {capture}), which also clocks the PLL's\n"
+                            (f"// and the SDRAM read-capture clock (output {capture}), {entry['capture_ps']} ps after the\n"
+                             "// machine clock, which also clocks the PLL's reconfiguration bus; nothing moves it.\n"
+                             if "fixed" in entry else
+                             "// and the SDRAM read-capture clock (output {capture}), which also clocks the PLL's\n"
                              "// reconfiguration bus that the sweep moves it through.\n" if "sweep" in entry else
                              f"// and the SDRAM read-capture clock, {entry['capture_ps']} ps after the machine clock\n"
                              f"// (output {capture}).\n")),
@@ -91,13 +94,27 @@ def sdram_timing(model=None):
     entry = CLOCKS.MODEL_CLOCKS[selected(model)]
     if "sweep" in entry:
         sweep = entry["sweep"]
+        fixed = entry.get("fixed")
         if (not 2 <= sweep["phase_steps"] <= 32 or
-                sweep["clock_min"] < entry["cas"] or sweep["clock_max"] - sweep["clock_min"] > 3 or entry["capture_ps"]):
+                sweep["clock_min"] < entry["cas"] or sweep["clock_max"] - sweep["clock_min"] > 3 or
+                bool(entry["capture_ps"]) != bool(fixed)):
             raise ValueError(f"RAM Tester {model}: sweep settings out of range")
+        clk, steps = entry["clk_ps"], sweep["phase_steps"]
+        if fixed:
+            # The PHY's cell and the IP's phase must be one capture edge: the
+            # stepper's phase n is n VCO periods (clk / steps) after the machine clock.
+            if (not sweep["clock_min"] <= fixed["clock"] <= sweep["clock_max"] or
+                    not 0 <= fixed["phase"] < steps or
+                    abs(entry["capture_ps"] * steps - fixed["phase"] * clk) > steps):
+                raise ValueError(f"RAM Tester {model}: fixed capture cell is not its PLL phase")
+            # Where the cell samples, as sweep_control.v reports a chosen cell: ps after
+            # the DRAM_CLK edge that launches the word, CAS - 0.5 clocks after the READ.
+            fixed = dict(fixed, sample_ps=(fixed["clock"] * clk * 2 * steps - (2 * entry["cas"] - 1) * clk * steps +
+                                           fixed["phase"] * clk * 2) // (2 * steps))
         access, hold = READ_WINDOW_PS[entry["cas"]]
-        return {"clk_ps": entry["clk_ps"], "cas": entry["cas"], "read_sample_ps": None, "capture_ps": 0,
-                "powerup_cycles": -(-POWERUP_PS // entry["clk_ps"]), "access_ps": access, "hold_ps": hold,
-                "sweep": dict(sweep)}
+        return {"clk_ps": clk, "cas": entry["cas"], "read_sample_ps": None, "capture_ps": 0,
+                "powerup_cycles": -(-POWERUP_PS // clk), "access_ps": access, "hold_ps": hold,
+                "sweep": dict(sweep), "fixed": fixed}
     clk, cas, sample, phase = entry["clk_ps"], entry["cas"], entry["read_sample_ps"], entry["capture_ps"]
     # The sample's phase after the machine clock: the chip edge that launches the word is
     # CAS - 0.5 clocks after the controller registers the READ.
@@ -124,6 +141,7 @@ def sdram_label(model=None):
 def sdram_header(model=None):
     timing = sdram_timing(model)
     sweep = timing.get("sweep")
+    fixed = timing.get("fixed")
     return (f"// The {selected(model)} model's SDRAM timing (ramtest_managed/build.py, model_clocks.py).\n"
             f"`define FES_RAMTEST_SDRAM_CLK_PS {timing['clk_ps']}\n"
             f"`define FES_RAMTEST_SDRAM_CAS {timing['cas']}\n"
@@ -135,7 +153,10 @@ def sdram_header(model=None):
             (f"`define FES_RAMTEST_SDRAM_SWEEP 1\n"
              f"`define FES_RAMTEST_SWEEP_PHASE_STEPS {sweep['phase_steps']}\n"
              f"`define FES_RAMTEST_SWEEP_CLOCK_MIN {sweep['clock_min']}\n"
-             f"`define FES_RAMTEST_SWEEP_CLOCK_MAX {sweep['clock_max']}\n" if sweep else "")).encode()
+             f"`define FES_RAMTEST_SWEEP_CLOCK_MAX {sweep['clock_max']}\n" if sweep else "") +
+            (f"`define FES_RAMTEST_FIXED_CLOCK {fixed['clock']}\n"
+             f"`define FES_RAMTEST_FIXED_PHASE {fixed['phase']}\n"
+             f"`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h{fixed['sample_ps']:05d}\n" if fixed else "")).encode()
 
 
 def sdram_constraints(model=None):
@@ -172,10 +193,18 @@ def sweep_constraints(model, timing):
     sweep = timing["sweep"]
     cells = (sweep["clock_max"] - sweep["clock_min"] + 1) * sweep["phase_steps"]
     half = timing["clk_ps"] / 2000
-    return f"""# The {model} model's SDRAM read path (ramtest_managed/build.py). It sweeps its
-# read sample at run time (sweep_control.v): the capture clock (output {CLOCKS.CAPTURE_OUTPUT} of
-# the machine PLL) starts in phase with the machine clock and moves live by
-# whole VCO periods (capture_step.v).
+    fixed = timing.get("fixed")
+    how = (f"""# samples at one fixed cell, never moved: the capture clock (output {CLOCKS.CAPTURE_OUTPUT} of the
+# machine PLL) is {CLOCKS.MODEL_CLOCKS[selected(model)]['capture_ps']} ps after the machine clock in the IP, and the PHY takes
+# clock {fixed['clock']}, phase {fixed['phase']}: {fixed['sample_ps']} ps after the launching DRAM_CLK edge. It keeps the
+# sweep models' capture path, stepper and constraints.
+""" if fixed else f"""# sweeps its read sample at run time (sweep_control.v): the capture clock
+# (output {CLOCKS.CAPTURE_OUTPUT} of the machine PLL) starts in phase with the machine clock and
+# moves live by whole VCO periods (capture_step.v).
+""")
+    return f"""# The {model} model's SDRAM read path (ramtest_managed/build.py). It
+{how}# DRAM_CLK leaves through the sweep PHY's DDIO output (ramtest-clocks.sdc).
+if {{[get_collection_size $dram_clk_ddio] != 1}} {{error "DE25 RAM Tester DRAM_CLK DDIO changed"}}
 # The DQ pins carry the chip's real read window (ISSI IS42/45VM16320G Rev. 0A,
 # Table 11, -6 grade): at CAS latency {timing['cas']}, tAC <= {timing['access_ps'] / 1000:.3f} ns and tOH >= {timing['hold_ps'] / 1000:.3f} ns.
 set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data

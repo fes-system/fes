@@ -27,13 +27,12 @@ computer mailbox use the existing interface and programming profile.
 
 ### Read-window sweep models
 
-The `sweep100c2`, `sweep100c3`, `sweep112c3`, `sweep120c3` and `sweep126c3` models
+The `sweep100c2`, `sweep100c3` and `sweep112c3` models
 (`model_clocks.py`) measure where the board SDRAM's read words can be sampled
-at 100 MHz (CAS 2 and 3) and at 112, 120 and 126 MHz (CAS 3, the fastest SDRAM
-rates of MiSTer cores), before they scan. `sweep_control.v` writes a 1 KiB
+at 100 MHz (CAS 2 and 3) and at 112 MHz (CAS 3), before they scan. `sweep_control.v` writes a 1 KiB
 block once, then moves the read-capture clock across three whole clocks after
 each READ in steps of one VCO period of the PLL (333 ps at 100 MHz, 357 ps at
-112, 317 ps at 126), and reads the block back 16 times at each step. The
+112), and reads the block back 16 times at each step. The
 capture clock is output 2 of the machine PLL, so both share one VCO. On these
 HVIO PLLs a live write to a counter's phase has no effect or injects runt
 edges, but a live change of its low_count is glitch-free
@@ -51,6 +50,31 @@ widest window's width and start and the chosen sample, in decimal picoseconds
 after the DRAM_CLK edge that launches the word. The capture clock stays in the
 middle of that window for the full scan. If no step reads back, the screen
 says `NO READ WINDOW FOUND` and the scan runs at the last position and fails.
+
+The sweep PHY drives `DRAM_CLK` from the pin's own DDIO output on the machine
+clock (still the inverted machine clock), and the SDRAM controller leaves reset
+only after the capture stepper's ready (the machine PLL's lock) has held for
+2^17 machine clocks, about 1 ms.
+
+There are no 120 or 126 MHz sweeps. At those rates a live capture step broke
+the read path on most launches: before any step every launch read correctly,
+and after one step most read late, with a full SDRAM re-init not recovering
+them ([DE25 board SDRAM](../../../../../docs/de25-sdram.md#126-mhz-cas-3)).
+
+### Fixed-capture 126 MHz model
+
+`fixed126c3` runs the board SDRAM at 126 MHz, CAS 3, the rate of the fastest
+MiSTer SDRAM cores, on one fixed capture phase. It is the sweep PHY and the
+126 MHz PLL (VCO 3150 MHz, output 2's C counter 25, one step 317.4 ps) with
+output 2 set 2540 ps (8 VCO periods) after the machine clock in its own IP
+(`machine_pll_fixed126.ip`), and the PHY sampling clock 4, phase 8: 14443 ps
+after the `DRAM_CLK` edge that launches the word, the middle of what the
+126 MHz sweeps chose on the kit. `build.py` refuses the model if that cell and
+the IP's phase disagree. The sweep never starts and the stepper is never asked
+to move, so the PLL's reconfiguration bus is never written; then the normal
+four scans run. The screen says `FIXED READ PHASE NO SWEEP` and the sample in
+place of the eye. It keeps the sweep models' constraints, so it is diagnostic
+in the same way.
 
 These models are diagnostic only. By the owner's decisions of 2026-12-19 and
 2026-12-20, their constraints do not time the DQ pins' read inputs into the
