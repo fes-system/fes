@@ -470,8 +470,10 @@ them configured. See [your own boot ROM](core-package-library.md#your-own-boot-r
 A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
-(`X-FogCast-Media-Extension`). A file without a known name goes as the
-core's first type. Kit software that reads the extension reports
+(`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
+picked; from the command line, `core-entry` takes `MEDIA_ID=NAME` and
+`core-media-name` names a selected file. A file without a known name goes as
+the core's first type. Kit software that reads the extension reports
 `media_extension` in `GET /v1/capabilities`; before a launch of a type listed
 in `misterTypedFiles`, the host checks it and refuses a kit without it, since
 that kit would load the file as the core's first type.

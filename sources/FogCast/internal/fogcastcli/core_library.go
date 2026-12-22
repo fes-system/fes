@@ -28,7 +28,7 @@ func (e *coreRemoveAdmissionError) Error() string { return "core entry removal b
 
 func coreLibraryCommand(name string) bool {
 	switch name {
-	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-disk-geometry", "core-media-select", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
+	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-disk-geometry", "core-media-select", "core-media-name", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
 		return true
 	}
 	return false
@@ -147,6 +147,17 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 		}
 		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(args[1])+"/media"
 		data, _ = json.Marshal(map[string]any{"unit": unit, "expected_package_id": args[2], "expected_media_id": expected, "media_role": role, "media_id": next})
+	case "core-media-name":
+		unit := uint8(0)
+		if len(args) == 6 {
+			parsedUnit, err := parseMediaUnitArg(args[5])
+			if err != nil {
+				return commandResult{err: err, exit: 1}
+			}
+			unit = parsedUnit
+		}
+		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(args[1])+"/media-name"
+		data, _ = json.Marshal(map[string]any{"unit": unit, "expected_package_id": args[2], "media_id": args[3], "media_name": args[4]})
 	case "core-settings", "core-progress", "core-settings-set":
 		if protocol.ValidateGameID(args[1]) != nil {
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "game ID is invalid"}, exit: 1}
@@ -194,7 +205,8 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 				if err != nil {
 					return commandResult{err: err, exit: 1}
 				}
-				media = append(media, catalog.SlotMedia{Unit: u, Role: r, MediaID: rest[i+1]})
+				id, name, _ := strings.Cut(rest[i+1], "=")
+				media = append(media, catalog.SlotMedia{Unit: u, Role: r, MediaID: id, Name: name})
 			}
 			entry["media"] = media
 		}
