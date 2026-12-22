@@ -157,8 +157,12 @@ module fes_holly_sort_tb;
         @(negedge clk); reset = 0;
         run(1,0,1,1);
         run(1,1,0,0);
+        // A regular type-one header must never read the following word
+        // as a punch-through pointer, even with its PreSort bit set.
+        ram[5] = 32'h100;
         run(0,1,0,1);
         run(0,0,1,0);
+        ram[5] = 32'h80000000;
         $display("Translucent tile sort, equal-depth order, batch continuation and presort PASS");
         // Exercise empty tiles, row boundaries, 1,024 one-pixel runs, holes,
         // and two different owners that hash to the same bucket.
