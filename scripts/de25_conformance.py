@@ -1239,6 +1239,8 @@ def _shutdown_response(resp) -> None:
 
 # Real time a network recording may miss: the fixed part covers buffering at
 # each end and one source change, the share covers clock and pacing differences.
+# The stream sends nothing while a core is launched, stopped or replaced, so a
+# recording must not span one.
 AUDIO_LOSS_ALLOWANCE_S = 0.5
 AUDIO_LOSS_SHARE = 0.05
 
