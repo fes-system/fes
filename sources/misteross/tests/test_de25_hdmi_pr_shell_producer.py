@@ -3232,7 +3232,7 @@ int main(int argc, char** argv) {
             'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
                 (MISTEROSS / 'boards/de25nano/shared-rtl/fes_computer_mailbox.v').read_bytes()
             ),
-            'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
+            'cores/fes-common/rtl/fes_computer_storage.v': p286.retarget_pc286_storage(storage_derived),
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
             'cores/fes-pc386/rtl/pc386_vga.sv': vga_derived,
@@ -3436,25 +3436,38 @@ int main(int argc, char** argv) {
     // A reconfigured slot can retain a running persona's drained=0. Hold
     // slot reset while that state is present, then attach a paged ATA disk.
     // The disk's verify write and read barrier must reach the DDR window.
-    top->reset = 1;
-    top->gpo = 0;
-    run_sys_cycles(32);
-    reads.clear(); writes.clear(); write_left = 0;
-    top->reset = 0;
-    toggle = false;
-    run_sys_cycles(64);
-    gp(2, 0, 0);
-    gp(17, 0, 0);
-    const uint16_t disk_words[] = {2048, 0, 16, 4, 32, 0, 0, 0};
-    for (unsigned i = 0; i < 8; ++i) gp(22, i, disk_words[i]);
-    gp(17, 0, 1);
-    bool disk_ready = false;
-    for (unsigned i = 0; i < 100; ++i) {
-        const uint16_t state = gp(16, 5, 0);
-        if (state == 3) { disk_ready = true; break; }
-        if (state != 4) fail("unexpected paged disk state after slot reset", tick);
+    for (unsigned launch = 0; launch < 2; ++launch) {
+        top->reset = 1;
+        top->gpo = 0;
+        run_sys_cycles(32);
+        reads.clear(); writes.clear(); write_left = 0;
+        top->reset = 0;
+        toggle = false;
+        run_sys_cycles(64);
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 1) fail("ATA disk not empty on slot entry", tick);
+        if (gp(16, 6, 0) != 0 || gp(16, 7, 0) != 0) fail("stale ATA flags or epoch", tick);
+        gp(17, 0, 0);
+        const uint16_t disk_words[] = {2048, 0, 16, 4, 32, 0, 0, 0};
+        for (unsigned i = 0; i < 8; ++i) gp(22, i, disk_words[i]);
+        gp(17, 0, 1);
+        bool disk_ready = false;
+        for (unsigned i = 0; i < 100; ++i) {
+            const uint16_t state = gp(16, 5, 0);
+            if (state == 3) { disk_ready = true; break; }
+            if (state != 4) fail("unexpected paged disk state after slot reset", tick);
+        }
+        if (!disk_ready) fail("paged disk verification stuck after slot reset", tick);
+
+        // Save and hold the machine as Linux does before switching to idle.
+        // Execution reset must retain media. Only slot reset starts a new session.
+        gp(2, 0, 1);
+        run_sys_cycles(64);
+        gp(17, 0, 3);  // Freeze
+        gp(17, 0, 5);  // Saved
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 3 || !(gp(16, 6, 0) & 2)) fail("lost frozen ATA disk", tick);
     }
-    if (!disk_ready) fail("paged disk verification stuck after slot reset", tick);
 
     std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1 disk_relaunch=1\n");
     delete top;

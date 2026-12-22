@@ -151,6 +151,27 @@ def retarget_pr_computer_mailbox(source: bytes) -> bytes:
     return b"`define FES_MAILBOX_SYNC_RESET\n" + source + b"\n`undef FES_MAILBOX_SYNC_RESET\n"
 
 
+def retarget_pc286_storage(source: bytes) -> bytes:
+    """Reset the paged ATA endpoint on PR slot entry, independent of CPU reset."""
+    port = b"    input  wire         exec_reset,"
+    process = b"    always @(posedge clk) begin\n        response_valid <= 1'b0;"
+    if source.count(port) != 1 or source.count(process) != 1:
+        raise ValueError("pc286 paged storage reset boundary changed")
+    source = source.replace(port, b"    input  wire         slot_reset, exec_reset,")
+    # PR can retain the previous session's flops. Cancel any pending reply
+    # and invalidate all staged words before the host reads DiskInfo.
+    return source.replace(process, b"""    always @(posedge clk)
+    if (slot_reset) begin
+        response_valid <= 0; response_error <= 0; response_data <= 0;
+        waiting <= W_NONE; replied <= 0; step <= 0;
+        disk_state <= EMPTY; disk_frozen <= 0; frozen_saved <= 0;
+        disk_dirty <= 0; disk_error <= 0; disk_epoch <= 0; disk_clear <= 0;
+        disk_sectors <= 0; disk_cylinders <= 0; disk_heads <= 0; disk_spt <= 0;
+        disk_translation <= 0; disk_crc <= 0; staged_count <= 0;
+    end else begin
+        response_valid <= 1'b0;""")
+
+
 def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     """Drop DE10 display plane, swap demand-paged ATA, and bind ROM_HEX on pc286_system."""
     out = source
@@ -183,6 +204,8 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
          b"    wire [6:0] display_opcode;\n"
          b"    wire [7:0] display_index;\n"
          b"    wire [15:0] display_argument, display_response_data;\n", b"", 1),
+        (b"    fes_computer_storage #(.ENABLE_ATA_DISK(1)) storage (\n",
+         b"    fes_computer_storage #(.ENABLE_ATA_DISK(1)) storage (\n        .slot_reset(slot_reset),\n", 1),
         (b"    wire [5:0] disk_spt;\n",
          b"    wire [5:0] disk_spt;\n    wire [1:0] disk_translation;\n", 1),
         (b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_crc(disk_crc),\n",
@@ -366,7 +389,7 @@ def stage_sources(project: Path, output: Path) -> str:
         f"{_COMMON_DIR}/rtl/fes_computer_mailbox.v": retarget_pr_computer_mailbox(
             (BOARD / "shared-rtl/fes_computer_mailbox.v").read_bytes()
         ),
-        f"{_COMMON_DIR}/rtl/fes_computer_storage.v": storage_derived,
+        f"{_COMMON_DIR}/rtl/fes_computer_storage.v": retarget_pc286_storage(storage_derived),
         f"{_PC386_DIR}/rtl/pc386_ata.sv": ata_derived,
         f"{_PC386_DIR}/rtl/pc386_rtc.sv": rtc_derived,
         f"{_PC386_DIR}/rtl/pc386_vga.sv": vga_derived,
