@@ -38,7 +38,11 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // master clock (output 1), the SDRAM controller's 90 MHz (output 2, inverted
 // on DRAM_CLK) and its read-capture clock 10.008 ns after it (output 3).
 """
-ASSIGNMENTS = ()
+# Quartus put the sound record's CRC_BITS state on the synchronous clears of
+# crc_shift and, inverted, of bit_index (LNT-30023). Their zeros go through
+# the LUTs instead, as pc386's x87 product's do.
+ASSIGNMENTS = (("ALLOW_SYNCH_CTRL_USAGE", "OFF", "record|crc_shift[*]"),
+               ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "record|bit_index[*]"))
 MACHINE_FILES = ("cdi_490.sv", "cdi_core.sv", "cdi_memory.sv", "cdi_machine.sv", "cdi_mcd212.sv", "cdi_mcd212_control.sv",
                  "cdi_mcd212_picture.sv", "cdi_slave.sv", "cdi_hc05i8_host.sv", "cdi_m48t08.sv",
                  "cdi_drive.sv", "cdi_mcd221.sv", "cdi_adpcm.sv",
