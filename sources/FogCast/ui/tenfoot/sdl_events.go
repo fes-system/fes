@@ -593,6 +593,16 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		if ev.down != 0 {
 			app.PointerClickFrom(int(ev.which), int(ev.x), int(ev.y), now)
 		}
+	case evMouseWheel:
+		if app.ConsoleOpen() {
+			dy := int(ev.dy)
+			if dy == 0 && ev.dy > 0 {
+				dy = 1
+			} else if dy == 0 && ev.dy < 0 {
+				dy = -1
+			}
+			app.PointerWheel(dy, now)
+		}
 	case evPadAdded:
 		id := C.SDL_JoystickID(ev.which)
 		if pads.handle(id) != nil {

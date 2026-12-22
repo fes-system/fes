@@ -166,7 +166,7 @@ func TestSharedStreamSizeVectors(t *testing.T) {
 	}
 }
 
-func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
+func TestMisterShellPortsBindTheirGames(t *testing.T) {
 	if !IsDirectCDPlatform(PsxPlatform) || IsDirectCDPlatform("saturn") {
 		t.Fatal("direct CD platforms")
 	}
@@ -176,29 +176,13 @@ func TestPsxDiscsLaunchOnlyOnTheShellPsxPort(t *testing.T) {
 		want bool
 	}{
 		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, true},
-		{"shell SNES", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: "mister.snes"}, false},
+		{"shell Neo Geo", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterNeoGeoCore}, true},
+		{"shell SNES", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: "mister.snes"}, true},
 		{"PSX id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterPsxCore}, false},
 		{"no package", nil, false},
 	} {
-		if got := MisterPsxActive(test.p); got != test.want {
-			t.Errorf("%s: MisterPsxActive = %v", test.name, got)
-		}
-	}
-}
-
-func TestNeoGeoCartridgesBindOnlyOnTheShellNeoGeoPort(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		p    *CorePackageStatus
-		want bool
-	}{
-		{"shell Neo Geo", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterNeoGeoCore}, true},
-		{"shell PSX", &CorePackageStatus{ProgrammingProfile: MisterShellProfile, CoreID: MisterPsxCore}, false},
-		{"Neo Geo id on another profile", &CorePackageStatus{ProgrammingProfile: "mister-pce-v1", CoreID: MisterNeoGeoCore}, false},
-		{"no package", nil, false},
-	} {
-		if got := MisterNeoGeoActive(test.p); got != test.want {
-			t.Errorf("%s: MisterNeoGeoActive = %v", test.name, got)
+		if got := MisterShellActive(test.p); got != test.want {
+			t.Errorf("%s: MisterShellActive = %v", test.name, got)
 		}
 	}
 }

@@ -20,6 +20,10 @@ const NeoGeoPlatform System = "neogeo"
 const MisterNeoGeoCore = "mister.neogeo"
 const MisterShellProfile = "de25-mister-shell-v1"
 
+// ArcadePlatform games are MiSTer .mra files. Each names the MiSTer port it
+// runs on and the MAME zips the host assembles that core's downloads from.
+const ArcadePlatform System = "arcade"
+
 // MisterShellABIServes reports a runtime's fes.mister-shell ABI that runs a
 // package built for the shell 1.x minor it declares. Each package carries
 // its own shell image, and the runtime drives every minor from 3 up to its
@@ -43,23 +47,18 @@ func IsDirectCDPlatform(system System) bool {
 	return system == PceCDPlatform || system == MegaCDPlatform || system == PsxPlatform
 }
 
-// MisterPsxActive reports the PSX port behind the DE25 MiSTer shell, which
-// takes a disc bound to its game and saves that game's memory card.
-func MisterPsxActive(p *CorePackageStatus) bool {
-	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterPsxCore
-}
-
-// MisterNeoGeoActive reports the Neo Geo port behind the DE25 MiSTer shell.
-// Its cartridge is bound to its game so the stream may pass 32 MiB; the core
-// keeps no save.
-func MisterNeoGeoActive(p *CorePackageStatus) bool {
-	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterNeoGeoCore
+// MisterShellActive reports a MiSTer port behind the DE25 shell. Its media is
+// bound to its game: the runtime keeps the game's battery save or memory card
+// under that binding, and a disc or cartridge may then pass 32 MiB.
+func MisterShellActive(p *CorePackageStatus) bool {
+	return p != nil && p.ProgrammingProfile == MisterShellProfile
 }
 
 // IsDirectMediaPlatform is a platform whose scanned games launch straight on
-// an installed core package, the host building the media with firmware.
+// an installed core package, the host building the media with firmware or, for
+// an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == ArcadePlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20
