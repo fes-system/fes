@@ -646,8 +646,10 @@ bool ConvertedDisk(const std::string& extension)
 }
 } // namespace
 
-bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found)
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found,
+	const std::string& extension)
 {
+	bool any = false;
 	const std::vector<std::string> fields = ConfigFields(config);
 	// Each page counts its own visible entries.
 	unsigned positions[10] = {};
@@ -663,15 +665,20 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 			if (at < entry.size() && entry[at] == 'C') ++at;
 			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
 			std::vector<std::string> extensions = EntryExtensions(entry);
-			if (extensions.empty()) return false;
-			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
-			found->extensions = std::move(extensions);
-			found->opens_save = opens_save;
-			return found->slot < 64;
+			const unsigned slot = digit ? unsigned(entry[at] - '0') : position + 1;
+			const bool takes = TakesExtension(extensions, extension);
+			if (!any && (extensions.empty() || slot >= 64) && extension.empty()) return false;
+			if (!extensions.empty() && slot < 64 && (!any || takes)) {
+				found->slot = static_cast<std::uint8_t>(slot);
+				found->extensions = std::move(extensions);
+				found->opens_save = opens_save;
+				any = true;
+				if (takes || extension.empty()) return true;
+			}
 		}
 		++position;
 	}
-	return false;
+	return any;
 }
 
 bool MisterMountFor(const std::string& config, std::uint32_t hide_mask, const std::string& extension,
@@ -1228,7 +1235,7 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 bool De25MisterShellCoreDriver::Mounts(std::uint32_t mask, MisterMountEntry* entry) const
 {
 	MisterFileEntry file;
-	if (MisterFirstFileEntry(config_, mask, &file) && TakesExtension(file.extensions, extension_)) return false;
+	if (MisterFirstFileEntry(config_, mask, &file, extension_) && TakesExtension(file.extensions, extension_)) return false;
 	return MisterMountFor(config_, mask, extension_, entry);
 }
 
@@ -1248,7 +1255,7 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 	}
 	MisterFileEntry entry;
 	MisterSaveEntry save;
-	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry) || !entry.opens_save ||
+	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry, extension_) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
 	// An FDS game saves by writing its disk; an NSF has nothing to save.
@@ -1347,7 +1354,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	if (Mounts(mask, &drive))
 		return MountDisk(drive, bytes.data() + boot.file_offset, bytes.size() - boot.file_offset, save, deadline);
 	MisterFileEntry entry;
-	if (!MisterFirstFileEntry(config_, mask, &entry))
+	if (!MisterFirstFileEntry(config_, mask, &entry, extension_))
 		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
 	// user_io_file_tx: the index is the extension's position above the slot
 	// (user_io_ext_idx), then the extension with its dot, upper case.

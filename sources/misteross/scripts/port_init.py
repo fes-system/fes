@@ -39,7 +39,7 @@ def conf_str(text):
 
 
 def media_extensions(entries):
-    """Extensions a launch can load: the first always-visible file-load entry's (F or FS), then every
+    """Extensions a launch can load: the first always-visible file-load entry's (F or FS) and every
     such drive's (S). Lower case with dots, each once."""
     found, files = [], False
     for entry in entries[1:]:

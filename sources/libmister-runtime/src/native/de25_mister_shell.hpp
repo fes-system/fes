@@ -114,7 +114,10 @@ struct MisterFileEntry {
 	// The extensions it takes, in order, as written there without padding.
 	std::vector<std::string> extensions;
 };
-bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// With an extension, the first entry that takes it, and only failing that the
+// core's first.
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry,
+	const std::string& extension = "");
 // The position of a file's extension in the entry's list, as Main_MiSTer's
 // user_io_ext_idx finds it: on its first three letters, 0 when it is not there.
 // The core's file index has two bits for it.
@@ -226,7 +229,7 @@ public:
 	// Its first file entry opens a save and its menu can write it back, or
 	// the file is a disk small enough to keep its writes as the game's save.
 	bool KeepsSave(const std::vector<std::uint8_t>& bytes) override;
-	// A file of a type that only one of the core's drives takes is mounted
+	// A file of a type that one of the core's drives and no file entry takes is mounted
 	// there instead of sent, read-only unless LoadCartridge brings its save.
 	// LoadMedia with the game's save mounted on SD slot 0 as Main_MiSTer
 	// mounts it, at the end of the download. The core reads it before it

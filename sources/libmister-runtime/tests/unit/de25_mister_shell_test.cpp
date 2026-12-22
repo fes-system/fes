@@ -1364,6 +1364,14 @@ void TestADriveTakesTheTypesItsEntryLists()
 	assert(MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 1u << 1, "st", &entry) && entry.slot == 2);
 	assert(!MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 0, "st", &entry));
 	assert(MisterMountFor("X;;S,VHD;", 0, "vhd", &entry) && entry.slot == 0);
+	// A tape goes to the file entry that loads it, though a drive takes one too.
+	const char* svi = "SVI328;;-;F1,BINROM,Cartridge;H1F2,CAS,Tape;S2,CAS,Tape save;-;H2S0,DSK,Disk A;F0,ROM;";
+	MisterFileEntry file;
+	assert(MisterFirstFileEntry(svi, 0, &file, "cas") && file.slot == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "ROM") && file.slot == 1 && file.extensions.size() == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "dsk") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 1u << 1, &file, "cas") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 0, &file) && file.slot == 1);
 	// The options field is not a drive, nor is a slot the mount command cannot name.
 	assert(!MisterMountFor("NES;SS3E000000:200000;FS,NES;", 0, "nes", &entry));
 	assert(!MisterMountFor("X;;S7,DSK;", 0, "dsk", &entry));
@@ -1437,7 +1445,7 @@ void TestALaunchedDiskIsMountedOnItsDrive()
 		read(disk);
 		// Larger than a save may be: no writes kept.
 		assert(!driver.KeepsSave(std::vector<std::uint8_t>((1u << 20) + 512)));
-		// The file entry's own type is still sent.
+		// A file entry's own type is still sent.
 		fake.files.clear();
 		driver.NameMedia("rom");
 		assert(driver.LoadMedia(disk, ~0ull).ok() && !fake.files.empty());
