@@ -306,7 +306,7 @@ Error De25MisterShellSpi::SdramChips(unsigned* chips)
 
 Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary)
 {
-	if (minor_ < 8)
+	if (!HasPictureShape())
 		return {ErrorCode::unsupported_interface, "MiSTer shell image reports no picture shape", "menu"};
 	std::uint32_t shape = 0;
 	const Error error = mmio_.Read32(FesMisterShellAspectOffset, &shape);
@@ -738,14 +738,14 @@ bool OptionBits(const std::string& name, bool upper, unsigned* low, unsigned* wi
 	return true;
 }
 
-// Settings that act on hardware or services FES does not have, that FES decides
-// itself (when a save is written), or that nothing here follows (the picture's
-// shape). The Neo Geo's system and BIOS come from the user's files.
+// Settings that act on hardware or services FES does not have, or that FES
+// decides itself (when a save is written). The Neo Geo's system and BIOS come
+// from the user's files.
 bool UnsupportedOption(const std::string& core, const std::string& label)
 {
 	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
 		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
-		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled", "Aspect ratio"};
+		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled"};
 	const auto is = [&](const char* name) { return CaseEqual(label, name); };
 	return std::any_of(std::begin(names), std::end(names), is) ||
 		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
@@ -770,7 +770,7 @@ void SetField(std::array<std::uint16_t, 8>* status, const MisterOption& option, 
 }
 } // namespace
 
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask)
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape)
 {
 	std::vector<MisterOption> options;
 	std::string pages[10];
@@ -809,9 +809,12 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		// An empty value ends the list, as in Main_MiSTer's menu.
 		if (parts.size() < 3 || !OptionBits(parts[0].substr(1), entry[0] == 'o', &option.low, &option.width)) continue;
 		option.label = parts[1];
-		option.values.assign(parts.begin() + 2, std::find(parts.begin() + 2, parts.end(), std::string()));
+		// [ARC1] and [ARC2] stand for shapes from a MiSTer.ini, which FES has not.
+		option.values.assign(parts.begin() + 2, std::find_if(parts.begin() + 2, parts.end(),
+			[](const std::string& value) { return value.empty() || value == "[ARC1]" || value == "[ARC2]"; }));
 		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
-		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label)) continue;
+		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label) ||
+			(!picture_shape && CaseEqual(option.label, "Aspect ratio"))) continue;
 		bool taken = false;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
@@ -971,7 +974,7 @@ Error De25MisterShellCoreDriver::Options(std::vector<CoreOption>* options, std::
 	std::uint16_t mask = 0;
 	const Error error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
-	for (MisterOption& option : MisterOptions(config_, mask)) {
+	for (MisterOption& option : MisterOptions(config_, mask, shell_.HasPictureShape())) {
 		CoreOption state;
 		state.id = option.low;
 		for (unsigned at = 0; at < option.width; ++at) {
@@ -995,7 +998,7 @@ Error De25MisterShellCoreDriver::SetOption(unsigned low, unsigned value, std::ui
 	std::uint16_t mask = 0;
 	const Error masked = OsdMask(&mask, deadline);
 	if (!masked.ok()) return masked;
-	for (const MisterOption& option : MisterOptions(config_, mask)) {
+	for (const MisterOption& option : MisterOptions(config_, mask, shell_.HasPictureShape())) {
 		if (option.low != low) continue;
 		if (option.disabled) return {ErrorCode::invalid_request, "the core has this setting greyed out now", "input"};
 		if (value >= option.values.size()) break;

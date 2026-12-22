@@ -221,8 +221,9 @@ again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
-cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
-BIOS. One-shot entries (`R`, `T`) are not offered.
+cheats, pause with the OSD open, and the Neo Geo's system type and
+BIOS. The aspect ratio needs a package built with shell 1.8 or later, and
+offers no `[ARC1]` or `[ARC2]`. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is
