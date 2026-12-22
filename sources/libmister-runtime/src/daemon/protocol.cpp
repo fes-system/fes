@@ -480,6 +480,30 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 	return {};
 }
 
+Error ParseCoreOptions(const json::Value& root, bool set, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "expected_package_id",
+		"expected_generation", "id", "value"};
+	if (!HasOnly(root, fields, set ? 6 : 4, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+	if (!PackageID(*package) || !Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		parsed->expected_generation == 0)
+		return Invalid("invalid core settings binding");
+	if (set) {
+		const auto* id = Find(root, "id");
+		const auto* value = Find(root, "value");
+		if (!BoundedInteger(id, 1, 127) || !BoundedInteger(value, 0, 255))
+			return Invalid("invalid core setting");
+		parsed->core_option.id = static_cast<unsigned>(id->integer_value);
+		parsed->core_option.value = static_cast<unsigned>(value->integer_value);
+	}
+	parsed->operation = set ? Operation::set_core_option : Operation::core_options;
+	parsed->expected_package_id = *package;
+	return {};
+}
+
 Error ParseMediaDataOperation(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	// A saved media record named by its identity, with no package:
@@ -844,6 +868,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseSetKeyboardHid(root, parsed);
 	if (operation == "acknowledge_zx81_tape" || operation == "capture_zx81_tape")
 		return ParseZx81TapeOperation(root, operation == "capture_zx81_tape", parsed);
+	if (operation == "core_options" || operation == "set_core_option")
+		return ParseCoreOptions(root, operation == "set_core_option", parsed);
 	if (operation == "insert_media" || operation == "eject_media" ||
 		operation == "insert_library_media" || operation == "save_media")
 		return ParseMediaUnitOperation(root, operation, parsed);

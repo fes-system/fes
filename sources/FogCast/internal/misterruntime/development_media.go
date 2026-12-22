@@ -194,6 +194,8 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	}
 	var response Protocol2Response
 	operation := "load_media"
+	coreID := before.ActivePackage.Descriptor.Core.ID
+	shell := before.ActivePackage.Descriptor.Target.ProgrammingProfile == protocol.MisterShellProfile
 	if b.Stream {
 		var cancel context.CancelFunc
 		// The daemon media worker owns up to 120s; leave time for its reply
@@ -201,6 +203,9 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		ctx, cancel = context.WithTimeout(owner, 135*time.Second)
 		defer cancel()
 		operation = "load_media_stream"
+		if shell {
+			r.applySavedCoreOptions(ctx, coreID, b)
+		}
 		response, err = streamControl.LoadMediaStream(ctx, path, b, uint32(size))
 	} else {
 		response, err = control.LoadMedia(ctx, path)
@@ -214,6 +219,9 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	}
 	if !mediaResponseMatches(response, b) || response.RuntimeInstance == nil || *response.RuntimeInstance != instance {
 		return unavailableError()
+	}
+	if b.Stream && shell {
+		r.applySavedCoreOptions(ctx, coreID, b)
 	}
 	for _, contract := range response.Capabilities.ActiveInterfaces {
 		if contract.ID == "fes.keyboard" && contract.Major == 1 && contract.Minor == 0 {

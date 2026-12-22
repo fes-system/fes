@@ -1811,6 +1811,20 @@ bool NativeHardware::ActiveMisterShell() const
 		active_driver_ == ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
 }
 
+Error NativeHardware::CoreOptions(std::vector<CoreOption>* options)
+{
+	if (!ActiveMisterShell()) return Hardware::CoreOptions(options);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->Options(options,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
+{
+	if (!ActiveMisterShell()) return Hardware::SetCoreOption(id, value);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->SetOption(id, value,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {

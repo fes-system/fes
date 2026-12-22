@@ -157,6 +157,21 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
 	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
 	kMisterShellPadR = 0x800;
+// One setting of the core's own menu: O (or o, the upper 32 bits) in its
+// configuration string, a field of the 128 status bits.
+struct MisterOption {
+	unsigned low = 0, width = 0;
+	std::string page, label;
+	std::vector<std::string> values;
+	bool disabled = false;
+	// The core retunes its memory clock for it, so a game cannot run through a change.
+	bool retunes = false;
+};
+// The settings FES can honour that the core shows now, in the menu's order,
+// each status bit once.
+// Entries for what FES does not have (savestates, SNAC and the like) or
+// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
 // Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
@@ -206,6 +221,12 @@ public:
 	// Backup RAM", once its writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	const std::string& config() const { return config_; }
+	// The settings the core shows now, and their values.
+	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
+	// Set the setting whose lowest status bit is low, as a menu choice does.
+	// Once a file is loaded, one that retunes the memory clock is only
+	// reported back, for the caller to set before the next launch's file.
+	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
 private:
 	Error Status(bool reset, std::uint64_t deadline);
 	// Upstream's 128-bit status: the session's bits, reset (bit 0) and, for
@@ -240,6 +261,9 @@ private:
 	// Status bits the session's media sets beside reset (bit 0): the Neo Geo
 	// core's bit 1 selects MVS, which the core latches while it is in reset.
 	std::array<std::uint16_t, 8> status_{};
+	// The settings as the user chose them: status_ but for those that wait.
+	std::array<std::uint16_t, 8> chosen_{};
+	bool file_sent_ = false;
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
