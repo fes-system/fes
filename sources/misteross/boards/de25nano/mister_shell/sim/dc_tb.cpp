@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Bench for fes_mister_dc_blocker.v (sim.py --audio): no sound comes out of a
+// constant input, wherever it rests; a tone keeps its size; a full-scale step
+// saturates instead of wrapping.
+#include "Vfes_mister_dc_blocker.h"
+#include "verilated.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+constexpr int kTick = 1042;
+constexpr int kRate = 48000;
+
+void check(bool ok, const char* what)
+{
+	if (ok) return;
+	std::fprintf(stderr, "FAIL: %s\n", what);
+	std::exit(1);
+}
+
+struct Bench {
+	Vfes_mister_dc_blocker t;
+	int low = 0, high = 0;
+	void clock()
+	{
+		t.clk = 1; t.eval();
+		t.clk = 0; t.eval();
+		const int out = int16_t(t.dout);
+		low = std::min(low, out);
+		high = std::max(high, out);
+	}
+	void sample(int value) { t.din = uint16_t(value); for (int i = 0; i < kTick; ++i) clock(); }
+	void clear() { low = high = int16_t(t.dout); }
+	void reset(int value)
+	{
+		t.hold = 1; t.din = uint16_t(value);
+		for (int i = 0; i < 10; ++i) clock();
+		check(int16_t(t.dout) == 0, "sound during reset");
+		clear();
+		t.hold = 0;
+	}
+};
+} // namespace
+
+int main(int argc, char** argv)
+{
+	Verilated::commandArgs(argc, argv);
+	Bench b;
+	for (int rest : {-32768, -1234, 0, 32767}) {
+		b.reset(rest);
+		for (int i = 0; i < 100; ++i) b.sample(rest);
+		check(b.low == 0 && b.high == 0, "a core at rest is not silent after reset");
+	}
+	// The rest level moves without a reset.
+	b.reset(0);
+	for (int i = 0; i < kRate / 2; ++i) b.sample(-32768);
+	b.clear();
+	for (int i = 0; i < 100; ++i) b.sample(-32768);
+	check(b.low >= -1 && b.high <= 1, "a constant input does not settle to silence");
+	// Full-scale 440 Hz around the bottom-half centre an unsigned core may use.
+	b.reset(-32768);
+	auto tone = [&](int samples) {
+		for (int i = 0; i < samples; ++i)
+			b.sample(-16384 + int(std::lround(12000 * std::sin(2 * M_PI * 440 * i / kRate))));
+	};
+	tone(kRate / 2 - kRate / 2 % 1200);
+	b.clear();
+	tone(4800);
+	std::printf("440 Hz, 12000 peak around -16384: %d to %d\n", b.low, b.high);
+	check(std::abs(b.high - 12000) < 60 && std::abs(b.low + 12000) < 60, "a tone changed size or stayed off centre");
+	b.reset(-32768);
+	b.sample(32767);
+	check(b.high == 32767 && b.low == 0, "a full-scale step wrapped");
+	std::printf("fes.mister-shell audio bench: PASS\n");
+	return 0;
+}
