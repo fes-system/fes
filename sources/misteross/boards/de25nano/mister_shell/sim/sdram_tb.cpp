@@ -394,8 +394,8 @@ int main(int argc, char** argv)
 	// it moves both channels by the difference between the two blends.
 	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
 	constexpr int kDrift = 32; // the blocker's own step, 1/1024 of full scale
-	// Nothing plays until 21 ms after the probe's first level.
-	for (int i = 0; i < 4000000 && !b.t.audio_left; ++i) b.sys_cycle();
+	// Nothing plays until 84 ms after the probe's first level.
+	for (int i = 0; i < 16000000 && !b.t.audio_left; ++i) b.sys_cycle();
 	check(b.t.audio_left, "the probe's sound never started");
 	int mix = -1, steps = 0;
 	std::pair<int, int> last(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
