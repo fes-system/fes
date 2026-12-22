@@ -329,7 +329,9 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	if w.backend == nil {
 		return errors.New("cpuhdmi: nil backend")
 	}
-	_ = w.Stop(ctx)
+	if err := w.Stop(ctx); err != nil {
+		return err
+	}
 
 	cfg = cfg.normalized()
 	mapping, err := w.backend.Open()
@@ -374,7 +376,9 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 // Stop requests shutdown and waits until the worker restores presenter state and exits.
 func (w *Worker) Stop(ctx context.Context) error {
 	w.mu.Lock()
-	if !w.running {
+	// A failing worker can have cleared running while it is still closing
+	// the backend. Its mapping must remain owned until that close finishes.
+	if w.doneCh == nil {
 		w.mu.Unlock()
 		return nil
 	}

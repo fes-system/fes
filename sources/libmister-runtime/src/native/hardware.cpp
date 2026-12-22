@@ -3440,8 +3440,9 @@ Error NativeHardware::QueueDreamcastFrame(std::future<DreamcastFrame>* result)
 Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
-	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1)
-		return {ErrorCode::unsupported_programming_profile, "not a DE25 Dreamcast WIP package", "admission"};
+	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		(!files.image_path.empty() && !HasDe25DreamcastWindow(admitted->opened_.descriptor)))
+		return {ErrorCode::unsupported_programming_profile, "incompatible DE25 Dreamcast package", "admission"};
 	std::unique_ptr<De25DreamcastMedia> media(new De25DreamcastMedia);
 	const Error e = media->Prepare(files, clock_, Deadline(clock_, timeouts_.media_io_ms));
 	if (e.ok()) admitted->dreamcast_ = std::move(media);

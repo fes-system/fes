@@ -49,7 +49,7 @@ module fes_sh7091_dmac (
     logic [3:0] eligible;
     logic have_request, write_reg, read_reg, op_register, channel_write;
     logic [31:0] source, destination;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] buffer [0:7];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [33:0] buffer [0:7];
     logic [3:0] resource_mode;
     logic [2:0] size_code, beat, last_beat;
     logic [5:0] unit_bytes;
@@ -188,7 +188,11 @@ module fes_sh7091_dmac (
     assign device_last = beat == last_beat;
     assign device_channel = channel;
     assign device_mask = size_code == 1 ? 4'b0001 : size_code == 2 ? 4'b0011 : 4'b1111;
-    assign device_wdata = buffer[beat];
+    // Keep source alignment off the VRAM return path. Each MLAB word
+    // carries its own lane, including zero for an already packed beat.
+    wire [33:0] buffered = buffer[beat];
+    wire [31:0] packed_word = buffered[31:0] >> {buffered[33:32], 3'b0};
+    assign device_wdata = packed_word;
     assign source_lane = source[1:0];
     assign dest_lane = destination[1:0];
     assign source_mask = size_code == 1 ? (4'b0001 << source_lane) :
@@ -208,7 +212,7 @@ module fes_sh7091_dmac (
     assign mem_addr = {3'b0, memory_word[28:5], memory_word[4:2] | beat, 2'b00};
     assign mem_wstrb = state == WRITE_REQUEST ? dest_mask : 4'b0;
     assign mem_rmask = source_mask;
-    assign mem_wdata = buffer[beat] << {dest_lane, 3'b0};
+    assign mem_wdata = packed_word << {dest_lane, 3'b0};
 
     // All three producers occupy different states and consumer ports are
     // inactive during writes. One write port lets the eight words use MLAB.
@@ -216,8 +220,10 @@ module fes_sh7091_dmac (
     wire buffer_device = !reset && state == DEVICE_READ && device_ready;
     wire buffer_memory = !reset && state == READ_REPLY && mem_rvalid;
     wire [2:0] buffer_write_index = buffer_capture ? 3'd0 : beat;
-    wire [31:0] buffer_write_value = buffer_capture ? capture_value :
-        buffer_device ? device_rdata : mem_rdata >> {source_lane, 3'b0};
+    // Select the local sources before merging the later VRAM return.
+    (* keep *) wire [31:0] local_payload = state == DEVICE_READ ? device_rdata : capture_value;
+    wire [33:0] buffer_write_value = state == READ_REPLY ? {source_lane, mem_rdata} :
+        {2'b00, local_payload};
     always_ff @(posedge clk)
         if (buffer_capture || buffer_device || buffer_memory)
             buffer[buffer_write_index] <= buffer_write_value;
@@ -272,7 +278,10 @@ module fes_sh7091_dmac (
                 end_seen[0] <= 0;
             end else if (ddt_end) begin
                 chcr[0][0] <= 0;
-            end else if (channel_write) case (reg_addr[3:2])
+            end
+            // ddt_ready excludes write_reg. The CPU write enable therefore
+            // needs no path from the external DDT setup or end handshake.
+            if (channel_write) case (reg_addr[3:2])
                 0: sar[reg_channel] <= reg_wdata;
                 1: dar[reg_channel] <= reg_wdata;
                 2: count[reg_channel] <= reg_wdata[23:0];

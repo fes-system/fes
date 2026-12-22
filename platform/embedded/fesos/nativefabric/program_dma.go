@@ -17,7 +17,7 @@ const (
 // shared-shell session. The bit requests Stop. It grants no drain or release.
 func (s *ProgramService) pollDMAReject(ctx context.Context) (uint64, bool, error) {
 	p := s.state
-	if !p.loader.sharedCoreShell || s.Status().State != ProgramRunning || !p.operation.TryLock() {
+	if (!p.loader.sharedCoreShell && !p.loader.de25StandardScanout) || s.Status().State != ProgramRunning || !p.operation.TryLock() {
 		return 0, false, nil
 	}
 	defer p.operation.Unlock()
@@ -27,6 +27,21 @@ func (s *ProgramService) pollDMAReject(ctx context.Context) (uint64, bool, error
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, false, err
+	}
+	if d := p.computer.dreamcast; d != nil {
+		select {
+		case <-d.done:
+			return view.Generation, true, nil
+		default:
+		}
+		p.cpuHdmi.mu.Lock()
+		failed := p.cpuHdmi.worker != nil && p.cpuHdmi.worker.Status().State == "failed"
+		p.cpuHdmi.mu.Unlock()
+		if failed {
+			return view.Generation, true, nil
+		}
+	} else if !p.loader.sharedCoreShell {
+		return 0, false, nil
 	}
 	port := p.computer.port
 	port.mu.Lock()

@@ -327,6 +327,7 @@ func main() {
 		panic(err)
 	}
 	var volume fs.FS
+	var ext4Vol *ext4.Volume
 	fesData3AttachedWritable := false
 	if writablePlan != nil {
 		check, done := context.WithTimeout(context.Background(), 100*time.Second)
@@ -345,7 +346,8 @@ func main() {
 		if err == nil {
 			programWritableFS = writableVol
 			programWritableVol = writableVol
-			ext4Vol, ext4Err := ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
+			var ext4Err error
+			ext4Vol, ext4Err = ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
 			if ext4Err == nil {
 				var attachErr error
 				if fesData3Writable {
@@ -379,6 +381,23 @@ func main() {
 	}
 	programWritableStorageSelected = writable
 	de25nano.StartupCheckpoint("fat_mount_end")
+	if programWritableVol != nil {
+		bootFSCheckRebootToLinux = runEarlyBootFSCheck(programWritableVol, ext4Vol)
+	}
+	if !tenfootSerialLinked && bootFSCheckRebootToLinux {
+		if usbErr := closeProgramUSB(); usbErr != nil {
+			fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN usb=%v\n", usbErr)
+		}
+		if lease != nil {
+			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN quiesce=%v\n", qErr)
+			}
+		}
+		fmt.Println("FES_NATIVE_BOOT_FSCK_REBOOT target=linux")
+		if resetErr := de25nano.Reset(); resetErr != nil {
+			panic(resetErr)
+		}
+	}
 	store, err := packagestore.New(volume, lease)
 	if err != nil {
 		panic(err)

@@ -127,15 +127,14 @@ module fes_holly_modifier_roster (
     logic read_pending, render_live, render_detached;
     logic [2:0] render_owner;
     logic [5:0] render_count;
-    logic [7:0] render_extra_pages;
+    logic [7:0] render_pages;
     wire start_extra_collision = |(render_dep_pages & external_write_pages) ||
                                  (bin_write_valid && render_dep_pages[write_page]);
-    wire active_extra_collision = |(render_extra_pages & external_write_pages) ||
-                                  (bin_write_valid && render_extra_pages[write_page]);
-    // A live attached owner is frozen, and reusing a detached owner retires
-    // the render before it can build. Its bin writes only need the page mask.
-    wire render_page_kill = external_kill[render_owner] ||
-                            (bin_write_valid && writer_users[render_owner]);
+    // A live render owns its original pages until retirement. The claim
+    // adds render_dep_pages at the same edge as the snapshot. Reusing the
+    // same producer retires it, and a producer reset preserves its pages.
+    wire render_page_kill = |(render_pages & external_write_pages) ||
+                            (bin_write_valid && render_pages[write_page]);
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
         render_live |-> render_page_kill == physical_kill[render_owner]);
@@ -143,11 +142,18 @@ module fes_holly_modifier_roster (
     // TA reset clears producer metadata, not an already accepted raster snapshot.
     // A detached reader retains the producer page-owner bit until that context
     // is reused. Real VRAM writes and explicit same-context reuse still kill it.
-    wire selected_lost = active_extra_collision || render_page_kill ||
+    // Select the live owner's event permissions before the TA boundary
+    // arrives. A header can also invalidate the current build directly.
+    wire same_producer = producer_context == render_owner;
+    wire owner_present = same_producer && context_present[render_owner];
+    wire owner_frozen = owner_present && context_frozen[render_owner];
+    wire header_hits_owner = owner_frozen || build_context == render_owner;
+    wire selected_lost = render_page_kill ||
         (!render_detached && (!context_present[render_owner] || !context_sealed[render_owner])) ||
-        (!producer_reset && ((producer_kill[render_owner] && context_present[render_owner]) ||
-         ((producer_fresh || producer_continue) && producer_context == render_owner) ||
-         (modifier_header_valid && build_context == render_owner)));
+        (!producer_reset && ((owner_present && producer_fault) ||
+         (same_producer && (producer_fresh || producer_continue)) ||
+         (owner_frozen && (modifier_list_end || modifier_record_valid)) ||
+         (header_hits_owner && modifier_header_valid)));
     assign render_valid = render_live && !selected_lost && !render_stop && !accept_render && !reset;
     assign render_scope_count = render_valid ? render_count : 6'd0;
     assign lookup_valid = read_pending && render_valid;
@@ -263,7 +269,8 @@ module fes_holly_modifier_roster (
             // Same-address seal and render-start cannot expose this read.
             // That producer boundary prevents the render from becoming live.
             render_count<=sealed_scope_count[render_context];
-            render_extra_pages<=render_dep_pages;
+            for (int p=0; p<8; p++)
+                render_pages[p] <= page_users[p][render_context] || render_dep_pages[p];
             render_live<=context_present[render_context] && context_sealed[render_context] &&
                          !poisoned[render_context] && !start_extra_collision &&
                          !((producer_fresh || producer_continue) && producer_context == render_context) &&

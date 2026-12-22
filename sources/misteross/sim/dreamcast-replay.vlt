@@ -1,0 +1,70 @@
+`verilator_config
+// Only BIOS and frame replay elaborate the entire staged City hierarchy
+// under -Wall. Keep the hardware bytes identical to the board producer.
+// Trace outputs on the generated BIOS wrapper are intentionally open.
+lint_off -rule PINMISSING -file "*fes_de25_dreamcast_system.sv" -match "*'mvc_bus'"
+lint_off -rule PINCONNECTEMPTY -file "*fes_de25_dreamcast_system.sv" -match "*'hint_ar'"
+// Clocked simulation counters and local temporaries.
+lint_off -rule BLKSEQ -file "*fes_holly_opaque.sv" -lines 710-717
+lint_off -rule BLKSEQ -file "*fes_holly_texture.sv" -lines 601-605
+lint_off -rule BLKSEQ -file "*fes_holly_texture.sv" -lines 1050-1056
+lint_off -rule BLKSEQ -file "*holly_footprints.sv" -lines 241
+lint_off -rule BLKSEQ -file "*holly_footprints.sv" -lines 250-258
+// Unconnected exception flags and unused debug outputs of arithmetic atoms.
+lint_off -rule PINCONNECTEMPTY -file "*holly_caption_fill_owner.sv" -match "*'word_index'"
+lint_off -rule PINCONNECTEMPTY -file "*holly_caption_fp_agilex.sv" -match "*'fp32_*'"
+lint_off -rule PINCONNECTEMPTY -file "*holly_depth_raster.sv" -lines 148-151
+lint_off -rule PINCONNECTEMPTY -file "*holly_depth_sample_stream.sv" -lines 25-35
+lint_off -rule PINCONNECTEMPTY -file "*holly_depth_setup.sv" -lines 105-107
+// Local helper names, generated loops and DPI models.
+lint_off -rule DECLFILENAME -file "*fp32_atoms.sv" -match "*'dsp_add'"
+lint_off -rule DECLFILENAME -file "*holly_caption_axis_fill.sv" -match "*'holly_fp32_pot_repeat32'"
+lint_off -rule GENUNNAMED -file "*fes_holly_texture.sv" -lines 2156
+lint_off -rule GENUNNAMED -file "*holly_footprints.sv" -lines 40
+lint_off -rule GENUNNAMED -file "*holly_footprints.sv" -lines 72
+lint_off -rule GENUNNAMED -file "*holly_footprints.sv" -lines 163
+lint_off -rule VARHIDDEN -file "*fes_holly_shadow_scale.sv" -lines 18
+// Caption and shadow signals disappear with disabled standalone parameters.
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 143-149
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 154-155
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 221
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 412-419
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 437
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_frame.sv" -lines 442
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_tile.sv" -lines 38-39
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_tile.sv" -lines 71
+// Unused slices of partial products, shifts and fixed-point point coordinates.
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_gouraud_shared.sv" -match "*'estimate_product'[25,14:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_gouraud_shared.sv" -match "*'quotient'[7]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_gouraud_shared.sv" -match "*'diff0'[36:35]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_gouraud_shared.sv" -match "*'diff1'[36:35]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'road_geometry_ok'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'second_ready'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'caption_result_valid'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'dual_enable'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'caption_req_ready'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'caption_result_u'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'caption_result_v'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'caption_direct'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'m'[84:71,68:66,64:63,61:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'trial1'[36:35]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_opaque.sv" -match "*'trial2'[36:35]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'q_unmirror'[32:21,0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'wide_retry'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'stream_desc'[70,68,59:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'den'[23:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'estimate_product'[25,14:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'low_bytes'[27]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'mid_bytes'[51:32,0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'low_bits'[23,6:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'high_bits'[22:15]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'x0'[1:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'x1'[1:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'y0'[1:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'y1'[1:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_texture.sv" -match "*'horizontal_sum'[13,4:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fp32_atoms.sv" -match "*'ena'[2:1]"
+lint_off -rule UNUSEDSIGNAL -file "*holly_caption_axis_fill.sv" -match "*'sum'[0]"
+lint_off -rule UNUSEDSIGNAL -file "*holly_footprints.sv" -match "*'write_word'[23,3:2]"
+lint_off -rule UNUSEDSIGNAL -file "*holly_fp32_point_index.sv" -match "*'projected'[13:0]"
+lint_off -rule UNUSEDSIGNAL -file "*holly_point_recip_normal.sv" -match "*'quotient'[23]"

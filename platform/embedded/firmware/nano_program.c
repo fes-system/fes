@@ -122,7 +122,7 @@ int fes_nano_program_capture(struct fes_nano_program *p, uint64_t owner, uint64_
      * detects a changed publication; all later checks use this secure copy. */
     p->owner=owner;p->generation=generation;p->bound=0;
     p->rom_offset=p->rom_bytes=p->rom_crc=0;
-    p->role=p->control_abi=0;
+    p->role=p->control_abi=p->dreamcast=0;
     memset(p->rom_header,0,sizeof(p->rom_header));
     uint8_t second[FES_NANO_PROGRAM_HEADER_BYTES];
     if(p->io.guard(p->io.context,owner,generation) || p->io.read(p->io.context,p->header) ||
@@ -150,6 +150,14 @@ int fes_nano_program_capture(struct fes_nano_program *p, uint64_t owner, uint64_
     uint32_t role=0,abi=0;
     if(p->mixed_roles) {
         role=le32(h+FES_NANO_PROGRAM_ROLE_OFFSET);abi=le32(h+FES_NANO_PROGRAM_ROLE_OFFSET+4);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        /* The publication identifies the physical endpoint. All the usual
+         * shared-shell checks, ABI and ownership transitions still apply. */
+        if(role==FES_NANO_PROGRAM_ROLE_DREAMCAST) {
+            role=FES_NANO_PROGRAM_ROLE_STANDARD;
+            p->dreamcast=1;
+        }
+#endif
         if((role==FES_NANO_PROGRAM_ROLE_MENU && abi==FES_NANO_PROGRAM_MENU_ABI) ||
            (role==FES_NANO_PROGRAM_ROLE_SPECTRUM48 && abi==FES_NANO_PROGRAM_SPECTRUM48_ABI &&
             (p->shared_core_shell || fes_nano_program_matches_upload(p,bytes,p->spectrum48))) ||

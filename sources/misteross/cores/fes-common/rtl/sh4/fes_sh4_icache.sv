@@ -4,6 +4,7 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        clk,
     input  logic        reset,
     input  logic        flush,
+    input  logic        refill_flush,
     input  logic        invalidate_all,
     input  logic        invalidate,
     input  logic [7:0]  invalidate_index,
@@ -106,7 +107,12 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign line_valid_q = valid_bank_bits[valid_bank_select];
     assign array_rdata = array_data ? word_q : {3'b0, tag_q, 9'b0, line_valid_q};
 `endif
-    assign fill = state == REPLY && response_valid && use_cache && !flush;
+    // The parent proves that both flush signals agree whenever a fetch
+    // response is valid. Other state transitions use the full flush.
+    assign fill = state == REPLY && response_valid && use_cache && !refill_flush;
+`ifdef VERILATOR
+    always @(posedge clk) assert (!response_valid || refill_flush == flush);
+`endif
     assign last_fill = fill && fill_word == 3'd7;
     assign read_valid = state == REQUEST && !flush;
     // Only the aligned first word of a cacheable physical WRAM fill can
@@ -283,9 +289,24 @@ module fes_icache_validity_banks (
     logic [3:0] read_bank_q;
     wire [15:0] bank_q;
 
-    wire write_local=update && !reset && !invalidate_all &&
-                     !(snoop && snoop_index==update_index);
-    wire initialize=write_local && update_value && !group_live[update_index[7:4]];
+    // A same-edge snoop wins logically via the registered clear_pending
+    // lookup mask, even if port A writes the same line on this edge.
+    // The subsequent clear commits that invalidation. An intervening local
+    // update of the pending line replaces the old invalidation normally.
+    wire write_local=update && !reset && !invalidate_all;
+    wire initialize_row=update_value && !group_live[update_index[7:4]];
+    wire initialize=write_local && initialize_row;
+    // Only the lane selected by clear_index can write port B. Compare
+    // the two global indices once rather than qualifying all 16 banks
+    // with separate update-lane tests.
+    wire clear_update_row=update && clear_index[7:4]==update_index[7:4];
+    wire clear_update_lane=initialize_row || clear_index[3:0]==update_index[3:0];
+    // Port A wins a physical collision with the preceding pending clear.
+    // A newly accepted snoop is masked and queued independently below.
+    wire clear_live=clear_pending && !reset && !invalidate_all;
+    (* keep *) wire clear_without_snoop=clear_live &&
+                                      (!clear_update_row || !clear_update_lane);
+    (* keep *) wire [15:0] clear_lane=16'b1 << clear_index[3:0];
     wire read_zero=!group_live[lookup_index[7:4]] ||
                    (clear_pending && clear_index==lookup_index);
     always_ff @(posedge clk) begin
@@ -299,13 +320,19 @@ module fes_icache_validity_banks (
         end
     end
     assign lookup_value=!zero_q && bank_q[read_bank_q];
+    // The parent never issues a lookup and local validity update on
+    // the same edge. Select the shared port A row by operation, without
+    // the late reset and snoop qualification of the write strobe.
+    wire [3:0] addr_a=lookup ? lookup_index[7:4] : update_index[7:4];
+`ifdef VERILATOR
+    always @(posedge clk) assert (!(lookup && update));
+`endif
     for (genvar n=0;n<16;n++) begin : bank
         localparam logic [3:0] LANE=4'(n);
-        wire local_write=write_local && (initialize || LANE==update_index[3:0]);
+        wire update_lane=initialize_row || LANE==update_index[3:0];
+        wire local_write=write_local && update_lane;
         wire local_read=lookup && !read_zero && LANE==lookup_index[3:0];
-        wire clear_write=clear_pending && !reset && !invalidate_all && LANE==clear_index[3:0] &&
-                         !(local_write && clear_index[7:4]==update_index[7:4]);
-        wire [3:0] addr_a=local_write ? update_index[7:4] : lookup_index[7:4];
+        wire clear_write=clear_lane[n] && clear_without_snoop;
         wire q;
         /* verilator lint_off PINCONNECTEMPTY */
         altsyncram #(

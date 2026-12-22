@@ -373,8 +373,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks and confirmation-gated
-    FAT32 repair (`fsck -y fat`).
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
+    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
+    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -403,6 +404,15 @@ Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
 The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
+
+For a `dc` library, a scanned GDI selects the single installed Dreamcast
+CPU HDMI package. A package entry boots the BIOS with the drive empty.
+`catalog.OpenDreamcast` resolves regular sibling tracks under the library
+root, validates their boundaries and streams one digest over firmware and
+media. The agent stages that image by digest before the library load.
+Only its digest and the game ID cross in the binding. The agent rechecks
+the cached bytes, resolves the local path and sends `load_dreamcast_core`
+to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
 
 For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
 games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
@@ -1031,7 +1041,7 @@ on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
 When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
-media paths or input authority. Only the local launcher can restart this profile.
+media paths or input authority. After recovery, Play starts a fresh session.
 
 The runtime retains the loader diagnostic after a successful return to
 MENU. The input observer accepts this as evidence of retirement only for a
