@@ -348,7 +348,7 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_video_read.sv": "97a84ab5316c5f96c749c1fc0192fd0ac3f37462fca41ac305e69cdcf36401db",
     BOARD + "fes_dreamcast_vram_axi.sv": "ac24558c89b17bb5d08192af587929e425d42c515b9c873216d3fb01b75cbf3f",
     BOARD + "fes_dreamcast_wave_service_bridge.sv": "6c236cec222f05ba1b5d23264707633f277d48d1cd25790ed2077531ce2af749",
-    HOLLY + "fes_holly_bin.sv": "ada534d458819f1ccabcd8fa912555a630b1d91896d58b9874e9de318479951c",
+    HOLLY + "fes_holly_bin.sv": "d9fe30c5bc07562cd6433b6a1cc881ad15ee6eb2f5e921d9788a7116750fd227",
     HOLLY + "fes_holly_fog.sv": "7c9f42a13d3ece00d02381fe95b31362f223f341a24b6c6dfe18a79aa717301d",
     HOLLY + "fes_holly_frame.sv": "63ff02403382d0789b36b48aebec2d57c2118d5ce60507e13415e86cc5ccf7cd",
     HOLLY + "fes_holly_mip_affine.sv": "382b22f30d85de6c1fe1ac936d16a4d30464d37526e4b9e7f35a1e7e8dec4e1d",
@@ -356,10 +356,10 @@ BURST_RTL = {
     HOLLY + "fes_holly_opaque.sv": "f49ed75cb3d6fc6ed21a27e393f6811285f41f353063d2cecb2d7b0a2703a5ef",
     HOLLY + "fes_holly_plod_qfifo.sv": "78dfc0f758822c880c8850a7a7c2aea4d2ba0d211b225ae66819495c102ab1db",
     HOLLY + "fes_holly_quad_lod.sv": "0c0c1506c7f45869a852ef5d81af66bfde14e0d18cafacf9e4014355fe8ff7af",
-    HOLLY + "fes_holly_region.sv": "b90e55d6e40fcecc588bfffb33456fdfe9851fccf144064b976e172e698e6e72",
+    HOLLY + "fes_holly_region.sv": "cb521cbb72d0952209abebd15f6e64d90cd21fe919e7fa7856e45c415257e494",
     HOLLY + "fes_holly_region_line.sv": "476c4883b0e00f744a1eb33933f44007ba7ebed5d0695379f5742b733162e8bf",
     HOLLY + "fes_holly_shadow_bits.sv": "0205d75a4bc5620a35482215f4e375d9e7946842d9f91eb6ee294fed7a48734e",
-    HOLLY + "fes_holly_ta.sv": "be0b35a2e993e1531ca9e80466408e5f16f313fb6f8ec2d4df843ebdb4ee0c64",
+    HOLLY + "fes_holly_ta.sv": "706b98e4094a1e55de97c82a8c0456cf9e1c351b996274566d37ecf28f6919ef",
     HOLLY + "fes_holly_texture_cache.sv": "b5d12187d75fd14a83bcbc183f3e93e0f0b70293269c5d31380812496aacedea",
     HOLLY + "fes_holly_tile.sv": "8f6cd2298c65c2c3c0f220935c5214b3499e7e0cb13e19ab9c564696abbbbeef",
     HOLLY + "fes_holly_triangle.sv": "301e6605239cc95e82582551d35fc757016672dc215bc138a6aa57b94a075264",
@@ -389,8 +389,9 @@ BURST_RTL = {
 BURST_SPRITE_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
     **BURST_RTL,
-    HOLLY + "fes_holly_ta.sv": "6b256cf1ec5e3195720a6b967f4d5baddd0bf5b89bc2a964aa8cb02dae5120ca",
+    HOLLY + "fes_holly_bin.sv": "ada534d458819f1ccabcd8fa912555a630b1d91896d58b9874e9de318479951c",
     HOLLY + "fes_holly_region.sv": "40cc99438e160b099619dfda984ae7cbdbdd82d38b37752a7c090e99fc61992e",
+    HOLLY + "fes_holly_ta.sv": "6b256cf1ec5e3195720a6b967f4d5baddd0bf5b89bc2a964aa8cb02dae5120ca",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
     BOARD + "build.py": "202ce25ad401d837f7f6c6d78790304b14a461b96c41a3cac89904839c743bce",
 }
@@ -398,11 +399,22 @@ BURST_PRIOR_CPU_HDMI_SOURCES = {
     **BURST_SPRITE_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
 }
+BURST_PUZZLE_CPU_HDMI_SOURCES = {
+    **BURST_SPRITE_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_bin.sv": "d9fe30c5bc07562cd6433b6a1cc881ad15ee6eb2f5e921d9788a7116750fd227",
+    HOLLY + "fes_holly_region.sv": "fe47760fb5adc62272e44ff6ce632e5b3cddbb32d922160c29477503920f586a",
+    HOLLY + "fes_holly_ta.sv": "532b05d745505c82ead23084a486b65a9f7cd4b002643086470edd557b5bf010",
+}
 BURST_CPU_HDMI_SOURCES = {
     **BURST_SPRITE_CPU_HDMI_SOURCES,
     **BURST_RTL,
 }
-BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, BURST_SPRITE_CPU_HDMI_SOURCES, BURST_PRIOR_CPU_HDMI_SOURCES)
+BURST_SOURCE_VARIANTS = (
+    BURST_CPU_HDMI_SOURCES,
+    BURST_PUZZLE_CPU_HDMI_SOURCES,
+    BURST_SPRITE_CPU_HDMI_SOURCES,
+    BURST_PRIOR_CPU_HDMI_SOURCES,
+)
 BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d15643464ac1f7a7367d"
 MMU_SERIAL_SOURCE_VARIANTS = (*BURST_SOURCE_VARIANTS, MAIN_CPU_HDMI_SOURCES, CPU_HDMI_TIMING_SOURCES, MMU_SERIAL_COMPARISON_SOURCES)
 

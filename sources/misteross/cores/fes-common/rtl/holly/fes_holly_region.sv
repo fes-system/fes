@@ -79,7 +79,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [1:0] vertex_index, header_word;
     logic [2:0] tri_index;
     logic [5:0] mask_bits;
-    logic six, presort, last_region, no_writeout;
+    logic six, type_two, first_region, presort, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
     logic [4:0] texture_stride;
     logic [2:0][31:0] colors;
@@ -848,6 +848,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             IDLE: if (start) begin
                 region_cursor <= region_base;
                 origin <= {render_context[2:0],20'd0};
+                type_two <= six_words;
+                first_region <= 1;
                 six <= six_words;
                 presort <= feed_presort;
                 texture_stride <= stride_32;
@@ -878,7 +880,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready) begin
                 region_cursor <= next_region_cursor;
-                auto_sort <= !(six ? rdata[29] : presort);
+                // Windows CE can supply six-word tiles in type-one mode.
+                // Only infer the longer layout for an initial presorted
+                // no-writeout pass. PreSort alone does not change type one.
+                if (first_region) six <= type_two || rdata[31:28] == 4'h3;
+                first_region <= 0;
+                auto_sort <= !(type_two ? rdata[29] : presort);
                 entry_count <= 0;
                 output_index <= 0;
                 scan_ordinal <= 0;
