@@ -111,8 +111,6 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Surround = boolPtr(a.surround)
 	case "pc-midi-synth":
 		existing.PcMidiSynth = boolPtr(a.pcMidiSynth)
-	case "display-resolution":
-		existing.DisplayResolution = normalizeDisplayResolution(a.displayResolution)
 	case "display-refresh":
 		existing.DisplayRefresh = normalizeDisplayRefresh(a.displayRefresh)
 	case "cpu-hdmi-mode":

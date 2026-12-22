@@ -47,7 +47,6 @@ const (
 	formatTokenWord   = 10
 	formatMagicWord   = 11
 	rasterTotalLines  = 750
-	rasterLineNS      = 22222
 	beamHazardTimeout = 25 * time.Millisecond
 
 	ScanoutSlotCount = 2
@@ -362,6 +361,8 @@ type Backend interface {
 	PublishScanoutSlot(slot uint8) (ScanoutInfo, error)
 	PollScanout() (ScanoutInfo, error)
 	SetScanoutCrop(crop960 bool) error
+	// RefreshHz is the output raster's rate, 50 or 60.
+	RefreshHz() uint32
 	SetPresenterSuppressed(suppressed bool) error
 	CleanScanoutRange(slot int, byteLen uintptr)
 	WriteFence()

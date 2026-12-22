@@ -521,6 +521,7 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 			Yield:       yieldFn,
 			Timeout:     timeout,
 			MaxPolls:    maxPolls,
+			Output:      &scanout.HDMIOutput,
 		},
 	}, nil
 }
@@ -647,6 +648,10 @@ func (b *de25CpuHdmiBackend) SetScanoutCrop(crop960 bool) error {
 	ctx, cancel := b.opContext()
 	defer cancel()
 	return b.comp.SetSessionDisplayScanoutCrop(ctx, crop960)
+}
+
+func (b *de25CpuHdmiBackend) RefreshHz() uint32 {
+	return scanout.HDMIOutput.Hz()
 }
 
 func (b *de25CpuHdmiBackend) SetPresenterSuppressed(suppressed bool) error {
@@ -870,6 +875,10 @@ func (b *prShellCpuHdmiBackend) PollScanout() (cpuhdmi.ScanoutInfo, error) {
 
 func (b *prShellCpuHdmiBackend) SetScanoutCrop(bool) error {
 	return cpuhdmi.ErrCropUnsupported
+}
+
+func (b *prShellCpuHdmiBackend) RefreshHz() uint32 {
+	return scanout.HDMIOutput.Hz()
 }
 
 func (b *prShellCpuHdmiBackend) SetPresenterSuppressed(bool) error {

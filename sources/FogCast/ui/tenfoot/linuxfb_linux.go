@@ -69,8 +69,16 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 			audioClient := menudisplay.New(opts.MenuSocket)
 			audioPlayer := newMenuDisplayAudioPlayer(ctx, audioClient.PlayMenuAudio)
 			app.SetMenuAudio(audioPlayer)
+			app.SetDisplayRefreshSetter(func(ctx context.Context, hz int) error {
+				err := audioClient.SetDisplayRefresh(ctx, hz)
+				if errors.Is(err, menudisplay.ErrUnsupported) {
+					return ErrDisplayRefreshUnsupported
+				}
+				return err
+			})
 			defer func() {
 				app.SetMenuAudio(nil)
+				app.SetDisplayRefreshSetter(nil)
 				audioPlayer.Close()
 			}()
 		}

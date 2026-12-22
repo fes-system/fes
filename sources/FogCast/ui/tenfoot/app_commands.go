@@ -173,6 +173,16 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.handleSettingsOSKLocked(cmd)
 		return
 	}
+	if a.displayRefreshRevertActiveLocked() {
+		if cmd == CmdBack {
+			a.revertDisplayRefreshLocked()
+			return
+		}
+		if !a.settingsOpen && cmd == CmdSelect {
+			a.confirmDisplayRefreshLocked()
+			return
+		}
+	}
 	if a.themeRevertActive {
 		if cmd == CmdBack {
 			a.revertThemeLocked()
@@ -277,6 +287,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.mu.Lock()
 	a.lastTickAt = now
 	a.tickThemeRevertLocked(now)
+	a.tickDisplayRefreshLocked(now)
 	a.tickSetupLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}

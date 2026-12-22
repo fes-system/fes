@@ -61,6 +61,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	}
  case Operation::menu_audio:
   result=runtime_.PlayMenuAudio(request.menu_audio_pcm);break;
+ case Operation::display_refresh:
+  result=runtime_.SetDisplayRefresh(request.refresh_hz);break;
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:

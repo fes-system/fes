@@ -502,13 +502,16 @@ class ParentFilterTests(unittest.TestCase):
                         def ids(partition):
                             return set(parent_tests.filter_suite(_synthetic_suite(), video=video,
                                 media=media, modules=modules, partition=partition)[1])
-                        all_ids, software, real_media = [ids(p) for p in ('all', 'software', 'media')]
-                        self.assertFalse(software & real_media)
-                        self.assertEqual(software | real_media, all_ids)
+                        all_ids, software, real_video, real_media = [
+                            ids(p) for p in ('all', 'software', 'video', 'media')]
+                        self.assertEqual(len(software) + len(real_video) + len(real_media), len(all_ids))
+                        self.assertEqual(software | real_video | real_media, all_ids)
                         self.assertEqual(bool(real_media), media)
-        self.assertEqual(parent_tests.parent_partitions(False), ['software'])
-        self.assertEqual(parent_tests.parent_partitions(True), ['software', 'media'])
-        with self.assertRaises(ValueError): parent_tests.parent_partitions('false')
+                        self.assertEqual(bool(real_video), video and modules is None)
+                modes = {'video': video, 'media': media}
+                self.assertEqual(parent_tests.parent_partitions(modes),
+                                 ['software'] + ['video'] * video + ['media'] * media)
+        with self.assertRaises(ValueError): parent_tests.parent_partitions({'video': 'false', 'media': False})
         with self.assertRaises(ValueError): parent_tests.filter_suite(_synthetic_suite(), partition='unknown')
 
     def test_software_partition_does_not_require_or_execute_media_setup(self):
@@ -530,16 +533,15 @@ class ParentFilterTests(unittest.TestCase):
         script = str(ROOT / 'scripts/parent_tests.py')
         for media in (False, True):
             reports = {}
-            for partition in ('all', *parent_tests.parent_partitions(media)):
+            for partition in ('all', *parent_tests.parent_partitions({'video': True, 'media': media})):
                 result = subprocess.run([sys.executable, script, '--plan-only', '--video', 'true',
                     '--media', str(media).lower(), '--partition', partition],
                     capture_output=True, text=True, check=True)
                 reports[partition] = set(json.loads(result.stdout)['selected'])
-            software = reports['software']; real_media = reports.get('media', set())
-            self.assertEqual(software | real_media, reports['all'])
-            self.assertFalse(software & real_media)
-            self.assertTrue(software)
-            self.assertEqual(bool(real_media), media)
+            combined = reports.pop('all')
+            self.assertEqual(set().union(*reports.values()), combined)
+            self.assertEqual(sum(map(len, reports.values())), len(combined))
+            self.assertTrue(all(reports.values()))
 
     def test_fast_modes_omit_heavy_classes_before_any_setup(self):
         suite, selected, omitted = parent_tests.filter_suite(

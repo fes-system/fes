@@ -737,9 +737,6 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	resLabel := fmt.Sprintf("%dx%d", snap.Screen.Width, snap.Screen.Height)
 	hzLine := "Hz: Fixed"
 	if snap.Settings.DisplayModesEnabled {
-		if normalizeDisplayResolution(snap.Settings.DisplayResolution) != "auto" {
-			resLabel = displayResolutionLabel(snap.Settings.DisplayResolution)
-		}
 		hzLine = "Hz: " + displayRefreshLabel(snap.Settings.DisplayRefresh)
 	}
 	screen := rectI{pane.X + pad, pane.Y + pad + 14*s, pane.W - 2*pad, max(48*s, pane.H*46/100)}

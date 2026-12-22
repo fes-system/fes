@@ -122,7 +122,7 @@ func receive(conn *net.UnixConn) (reply, []int, error) {
 				if result.Error == nil {
 					return bad(errors.New("menu request rejected without an error"))
 				}
-				return bad(fmt.Errorf("menu request rejected: %s %s", result.Error.Code, result.Error.Message))
+				return bad(rejection{result.Error.Code, result.Error.Message})
 			}
 			return result, fds, nil
 		}
@@ -241,6 +241,28 @@ func startupRuntimePeer(conn *net.UnixConn) (int, string, error) {
 		return 0, "", errors.New("runtime process is not live")
 	}
 	return int(cred.Pid), fields[19], nil
+}
+
+// SetDisplayRefresh gives the local runtime the HDMI refresh rate, 50 or
+// 60 Hz, for this and every later core. ErrUnsupported means what is loaded
+// now outputs 60 Hz only; the runtime still remembers the rate.
+func (c *Client) SetDisplayRefresh(ctx context.Context, hz int) error {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "display_refresh", "refresh_hz": hz}, -1); err != nil {
+		return err
+	}
+	_, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err == nil && len(fds) != 0 {
+		return errors.New("display_refresh returned a descriptor")
+	}
+	return err
 }
 
 // MaxMenuAudioFrames caps a single menu_audio PCM burst to the hardware FIFO depth.

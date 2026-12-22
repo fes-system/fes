@@ -102,3 +102,6 @@ func (*Client) ReleaseWindow() error { return nil }
 func (*Client) PlayMenuAudio(context.Context, []int16) error {
 	return errors.New("native menu requires Linux")
 }
+func (*Client) SetDisplayRefresh(context.Context, int) error {
+	return errors.New("native menu requires Linux")
+}
