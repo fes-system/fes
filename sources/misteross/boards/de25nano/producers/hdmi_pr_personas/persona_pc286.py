@@ -195,6 +195,31 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
          b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
         (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
          b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 2),
+        (b"    always @(posedge clk) begin\n"
+         b"        drained <= exec_reset && (drained || (bus_held && memory_idle && !disk_writer_busy));\n"
+         b"        machine_held <= drained && (machine_held || p0_reset);\n"
+         b"        ddr_hold <= drained && !verifying;\n"
+         b"        memory_reset <= machine_held || p0_reset || p1_reset || p2_reset;\n"
+         b"        reset <= machine_held || p0_reset || p1_reset || p2_reset || !memory_ready;\n"
+         b"    end\n",
+         b"    // PR can retain the previous persona's registers. Seed the held\n"
+         b"    // state while the slot is reset; otherwise drained=0 and the\n"
+         b"    // reset CPU's low HLDA can keep the DDR ports held forever.\n"
+         b"    always @(posedge clk) begin\n"
+         b"        if (slot_reset) begin\n"
+         b"            drained <= 1'b1;\n"
+         b"            machine_held <= 1'b1;\n"
+         b"            ddr_hold <= 1'b1;\n"
+         b"            memory_reset <= 1'b1;\n"
+         b"            reset <= 1'b1;\n"
+         b"        end else begin\n"
+         b"            drained <= exec_reset && (drained || (bus_held && memory_idle && !disk_writer_busy));\n"
+         b"            machine_held <= drained && (machine_held || p0_reset);\n"
+         b"            ddr_hold <= drained && !verifying;\n"
+         b"            memory_reset <= machine_held || p0_reset || p1_reset || p2_reset;\n"
+         b"            reset <= machine_held || p0_reset || p1_reset || p2_reset || !memory_ready;\n"
+         b"        end\n"
+         b"    end\n", 1),
         (b"    pc286_memory memory (\n",
          f'    pc286_memory #(.ROM_HEX("{rom_hex}")) memory (\n'.encode(), 1),
         (b"    pc386_disk disk (\n",

@@ -28,6 +28,10 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `coleco` (`0xc003000d`, `fes.coleco`, `persona_coleco_b2` / `hdmi_pr_realcore_slot_coleco`, emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`; `capture: "de25-native"`, runs `coleco_machine` + `coleco_application_gp` (`.ENABLE_SESSION_DISPLAY(1)`) + `256x192` TMS9918 `pix_step` packer -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) + `fes_de25_hps_window_capture` at 100 MHz with a built-in 8 KiB reset ROM (`coleco_reset_rom.hex`) and M20K RAM inference, declares `fes.application` `1.0` `caps=0x097e` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`; `coleco_video_720p.v` removed; `coleco_video_dpram.v` retained for `coleco_vdp` line buffers)
   - `sms` (`0xc003000e`, `fes.sms`, `persona_sms_b2` / `hdmi_pr_realcore_slot_sms`, emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`; `capture: "de25-native"`, runs `sms_machine` + `fes_computer_gp` + `256x192` RGB222 `pix_step` packer -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=16`) + `fes_de25_hps_window_capture` at 100 MHz with M20K RAM inference, declares `fes.simple-computer` `1.0` `caps=0x011f` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`; `sms_video_720p.v` removed; `coleco_video_dpram.v` retained for VDP line buffers)
 
+The PC286 persona resets its memory-port hold state with the PR slot. This
+lets the paged disk attach after a hot swap even if those control registers
+retain values from the previous persona.
+
 *Note: the dated resource/timing sections below (5-, 6-, 7-, and 8-persona builds) are historical records prior to the Phase 2A raw-capture migration (`build_id=e046ff2a70b8ae6d37d846e5981305bd`, `control_build_id=d96bf595f9ac4dbbdd14a4f87d72dc66`, `15/15` pass, `0` negative STA rows, worst slack `+0.002 ns`).*
 
 ## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
