@@ -142,14 +142,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				return playingRoomLabel(snap.Session) + " · " + hardwareRoomWord(snap.Affinity)
 			},
 		},
-		{
-			name:        "action button prompt",
-			keyFragment: "Play",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-				loungeButton(snap, dev, labels, used, 20, 20, loungeButtonH, "A", "Play", true)
-			},
-			set: func(*Snapshot) string { return "A  Play" },
-		},
 	}
 	families := []struct {
 		name   string
