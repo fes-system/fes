@@ -915,12 +915,35 @@ void AppendCoreOptions(BoundedOutput* output, const std::vector<CoreOption>* opt
 	output->Append("]");
 }
 
+void AppendDisplayEdid(BoundedOutput* output, const DisplayEdid& edid)
+{
+	static const char hex[] = "0123456789abcdef";
+	const char* result = "reading";
+	switch (edid.result) {
+	case DisplayEdid::Result::reading: break;
+	case DisplayEdid::Result::complete: result = "complete"; break;
+	case DisplayEdid::Result::none: result = "none"; break;
+	case DisplayEdid::Result::no_acknowledge: result = "no_acknowledge"; break;
+	}
+	output->Append(",\"display_edid\":{\"result\":");
+	AppendQuoted(output, result);
+	if (edid.result == DisplayEdid::Result::complete) {
+		output->Append(",\"edid_hex\":\"");
+		for (const std::uint8_t byte : edid.bytes) {
+			output->Append(hex[byte >> 4]);
+			output->Append(hex[byte & 0x0f]);
+		}
+		output->Append("\"");
+	}
+	output->Append("}");
+}
+
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
 	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
 	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
-	const std::vector<CoreOption>* core_options, std::string* response)
+	const std::vector<CoreOption>* core_options, const DisplayEdid* display_edid, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -982,6 +1005,7 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 		output.Append("}");
 	}
 	AppendCoreOptions(&output, core_options);
+	if (display_edid) AppendDisplayEdid(&output, *display_edid);
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -1011,10 +1035,10 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
 	const NativeCaptureStatus* capture, 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
 	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
-	const std::vector<CoreOption>* core_options)
+	const std::vector<CoreOption>* core_options, const DisplayEdid* display_edid)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, display_edid, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -1024,7 +1048,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

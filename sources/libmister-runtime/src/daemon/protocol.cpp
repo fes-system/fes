@@ -96,6 +96,14 @@ Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
 	parsed->operation = Operation::display_refresh;
 	return {};
 }
+Error ParseDisplayEdid(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation"};
+	if (!HasOnly(root, fields, 2, &error)) return error;
+	parsed->operation = Operation::display_edid;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -865,6 +873,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameCommit(root, parsed);
 	if (operation == "display_refresh")
 		return ParseDisplayRefresh(root, parsed);
+	if (operation == "display_edid")
+		return ParseDisplayEdid(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")

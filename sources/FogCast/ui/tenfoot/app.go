@@ -375,6 +375,10 @@ type App struct {
 	displayRefreshApplied    string
 	displayRefreshFailed     string
 	displayRefreshRetryAt    time.Time
+	displayEDIDRead          DisplayEDIDReader
+	displayEDIDBusy          bool
+	displayEDIDAt            time.Time
+	displayLacks50           bool
 	settingsOverrides        SettingsOverrides
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string

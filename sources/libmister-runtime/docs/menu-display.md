@@ -425,6 +425,20 @@ loads, since every FPGA configuration starts at 60 Hz. `unsupported_interface`
 means what is loaded now, its kernel or a DE10 outputs 60 Hz only; the rate is
 still kept for a later DE25 core that offers it.
 
+## Display EDID
+
+```json
+{"protocol":2,"operation":"display_edid"}
+```
+
+Answers `"display_edid":{"result":"complete","edid_hex":"00ff..."}` with the
+first 256 bytes the display gave the FPGA, unchecked: the client verifies the
+header, checksums and extension count. `result` is otherwise `reading`, `none`
+(the display has no EDID) or `no_acknowledge`, without bytes. The FPGA reads
+the display again after every hotplug. `unsupported_interface` means the loaded
+design, its kernel or a DE10 does not read the EDID; that is the case during
+most DE25 sessions, and says nothing about the display.
+
 ## In-session display
 
 An active simple-computer or computer package with required

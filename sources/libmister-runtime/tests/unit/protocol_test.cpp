@@ -2263,5 +2263,26 @@ int main(int argc, char** argv)
 		assert(!Parse(R"({"protocol":2,"operation":"display_refresh"})", &req).ok());
 		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50,"x":1})", &req).ok());
 	}
+	// display_edid takes nothing, and returns bytes only when they are whole.
+	{
+		Request req;
+		assert(Parse(R"({"protocol":2,"operation":"display_edid"})", &req).ok());
+		assert(req.operation == Operation::display_edid);
+		assert(!Parse(R"({"protocol":2,"operation":"display_edid","x":1})", &req).ok());
+		mister::DisplayEdid edid;
+		const auto encode = [&] {
+			return mister::daemon::EncodeResponse(2, true, Status(), "test", nullptr, nullptr, nullptr, nullptr,
+				nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &edid);
+		};
+		assert(encode().find(R"("display_edid":{"result":"reading"}})") != std::string::npos);
+		edid.result = mister::DisplayEdid::Result::none;
+		assert(encode().find(R"("display_edid":{"result":"none"}})") != std::string::npos);
+		edid.result = mister::DisplayEdid::Result::complete;
+		edid.bytes[1] = 0xff;
+		edid.bytes[255] = 0x16;
+		const std::string reply = encode();
+		assert(reply.find(R"("display_edid":{"result":"complete","edid_hex":"00ff00)") != std::string::npos);
+		assert(reply.find(R"(0016"}})") != std::string::npos);
+	}
 	std::cout << "protocol_test: all groups passed\n";
 }

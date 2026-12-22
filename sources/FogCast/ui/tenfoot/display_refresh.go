@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/edid"
 )
 
 // displayRefreshRevertDuration is how long a new kit-wide rate waits to be
-// kept. The kit cannot read the TV's EDID, so a TV that shows nothing at
+// kept. A TV's EDID can be missing or wrong, so a TV that shows nothing at
 // 50 Hz must come back without anyone seeing the menu.
 const (
 	displayRefreshRevertDuration = 15 * time.Second
 	displayRefreshRetryDelay     = 5 * time.Second
+	displayEDIDInterval          = 5 * time.Second
 	displayRefresh50             = "50hz"
 	displayRefresh60             = "60hz"
 )
@@ -25,6 +28,11 @@ var ErrDisplayRefreshUnsupported = errors.New("this core outputs 60 Hz only")
 // DisplayRefreshSetter gives the platform the HDMI refresh rate, 50 or 60 Hz,
 // for this and every later core.
 type DisplayRefreshSetter func(ctx context.Context, hz int) error
+
+// DisplayEDIDReader returns the EDID of the display as it is now, or nil when
+// the display has none. An error says nothing about the display: the loaded
+// core may not read EDIDs, or a new display may still be answering.
+type DisplayEDIDReader func(ctx context.Context) ([]byte, error)
 
 var displayRefreshOptions = []cpuHdmiOption{
 	{id: displayRefresh60, label: "60 Hz"},
@@ -65,6 +73,64 @@ func (a *App) SetDisplayRefreshSetter(set DisplayRefreshSetter) {
 	a.displayRefreshSet = set
 	a.displayRefreshApplied = ""
 	a.syncDisplayRefreshLocked()
+}
+
+// SetDisplayEDIDReader lets Settings offer only the rates the display lists.
+// Without one, or without a readable EDID, it offers both.
+func (a *App) SetDisplayEDIDReader(read DisplayEDIDReader) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.displayEDIDRead = read
+	a.displayEDIDAt = time.Time{}
+}
+
+// pollDisplayEDIDLocked follows the display while the menu shows; a running
+// game's core may not read it, and keeps what the menu last learned.
+func (a *App) pollDisplayEDIDLocked(now time.Time) {
+	if !a.displayModesEnabled || a.displayEDIDRead == nil || a.displayEDIDBusy || now.Before(a.displayEDIDAt) ||
+		a.session.State == "active" || a.session.State == "launching" {
+		return
+	}
+	read := a.displayEDIDRead
+	a.displayEDIDBusy = true
+	a.displayEDIDAt = now.Add(displayEDIDInterval)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		raw, err := read(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.displayEDIDBusy = false
+		if err != nil {
+			return
+		}
+		display, err := edid.Parse(raw)
+		a.displayLacks50 = err == nil && !display.Supports720p(50)
+		if a.displayLacks50 {
+			a.revertDisplayRefreshLocked()
+		}
+		a.syncDisplayRefreshLocked()
+	}()
+}
+
+// outputDisplayRefreshLocked is the rate to output for a chosen one. The
+// choice itself is kept for a display that lists it.
+func (a *App) outputDisplayRefreshLocked(hz string) string {
+	if a.displayLacks50 {
+		return displayRefresh60
+	}
+	return normalizeDisplayRefresh(hz)
+}
+
+// refuseDisplayRefreshStepLocked reports whether the display leaves nothing to
+// step to from the chosen rate. A saved 50 Hz can still be set back.
+func (a *App) refuseDisplayRefreshStepLocked(chosen string) bool {
+	if !a.displayLacks50 || normalizeDisplayRefresh(chosen) == displayRefresh50 {
+		return false
+	}
+	a.status = "This TV does not list 720p at 50 Hz"
+	a.settingsStatus = a.status
+	return true
 }
 
 func (a *App) setDisplayRefreshLocked(hz string) {
@@ -118,11 +184,15 @@ func (a *App) tickDisplayRefreshLocked(now time.Time) {
 	if a.displayRefreshRevertActiveLocked() && !now.Before(a.displayRefreshRevertAt) {
 		a.revertDisplayRefreshLocked()
 	}
+	a.pollDisplayEDIDLocked(now)
 	a.syncDisplayRefreshLocked()
 }
 
 func (a *App) settingsDisplayRefreshValueLocked(hz string) string {
-	base := displayRefreshLabel(hz)
+	base := displayRefreshLabel(a.outputDisplayRefreshLocked(hz))
+	if a.displayLacks50 {
+		return base + "  ·  no 50 Hz on this TV"
+	}
 	if a.settingsScopeKind == SettingsScopeDefault && a.displayRefreshRevertActiveLocked() {
 		left := a.displayRefreshRevertAt.Sub(a.clockNowLocked())
 		return fmt.Sprintf("%s  ·  A keep / B revert (%ds)", base, max(0, int((left+time.Second-1)/time.Second)))
@@ -137,9 +207,9 @@ func (a *App) syncDisplayRefreshLocked() {
 	if !a.displayModesEnabled || a.displayRefreshSet == nil || a.displayRefreshBusy {
 		return
 	}
-	rate := normalizeDisplayRefresh(a.displayRefresh)
+	rate := a.outputDisplayRefreshLocked(a.displayRefresh)
 	if a.session.State == "active" || a.session.State == "launching" {
-		rate = normalizeDisplayRefresh(a.activeSessionEffectiveSettingsLocked().DisplayRefresh)
+		rate = a.outputDisplayRefreshLocked(a.activeSessionEffectiveSettingsLocked().DisplayRefresh)
 	}
 	key := strings.Join([]string{rate, a.session.State, a.session.GameID}, "|")
 	if key == a.displayRefreshApplied || key == a.displayRefreshFailed && a.clockNowLocked().Before(a.displayRefreshRetryAt) {

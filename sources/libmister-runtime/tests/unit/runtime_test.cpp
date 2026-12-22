@@ -2060,6 +2060,11 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.runtime.SetDisplayRefresh(50).ok());
 	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
 	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	mister::DisplayEdid edid;
+	f.hardware.display_edid.result = mister::DisplayEdid::Result::none;
+	assert(f.runtime.ReadDisplayEdid(&edid).ok() && edid.result == mister::DisplayEdid::Result::none);
+	f.hardware.display_edid_result = {ErrorCode::unsupported_interface, "not now", "menu"};
+	assert(f.runtime.ReadDisplayEdid(&edid).code == ErrorCode::unsupported_interface);
 	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
 	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
 	assert(f.runtime.status().state == State::running_development);

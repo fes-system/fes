@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -263,6 +264,36 @@ func (c *Client) SetDisplayRefresh(ctx context.Context, hz int) error {
 		return errors.New("display_refresh returned a descriptor")
 	}
 	return err
+}
+
+// DisplayEDID is the raw EDID the FPGA read from the display, or nil when the
+// display gave none. ErrUnsupported means what is loaded now does not read it.
+func (c *Client) DisplayEDID(ctx context.Context) ([]byte, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "display_edid"}, -1); err != nil {
+		return nil, err
+	}
+	result, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(fds) != 0 || result.DisplayEDID == nil {
+		return nil, errors.New("invalid display_edid reply")
+	}
+	switch result.DisplayEDID.Result {
+	case "complete":
+		return hex.DecodeString(result.DisplayEDID.Hex)
+	case "none", "no_acknowledge":
+		return nil, nil
+	}
+	return nil, fmt.Errorf("display EDID is not ready: %s", result.DisplayEDID.Result)
 }
 
 // MaxMenuAudioFrames caps a single menu_audio PCM burst to the hardware FIFO depth.
