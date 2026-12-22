@@ -8,6 +8,8 @@ local T, K, TITLE, BODY, overlay = {}, {}, "bold", "regular", false
 -- The connector cards keep their own colours in every theme: a card is
 -- hardware, not a theme surface. An unavailable card is drawn dull.
 local CARD, CARD_OFF, BRASS = "#5c7a6b", "#53625a", "#b69252"
+-- The scrim drawn over a running machine (background()).
+local SCRIM = "#080810"
 local function ink(c, surface, dim)
   if not room.ink or type(c) ~= "string" then return c end
   return room.ink(c, surface, dim)
@@ -20,16 +22,19 @@ local function appearance()
   BODY = T.body_face or "regular"
   -- The inks this room uses, worked out once per appearance.
   K = {}
+  -- Over a running machine the page is the dark scrim, not the theme's
+  -- background, so text on it is read against the scrim.
+  local page = overlay and SCRIM or "background"
   K.bevel_dark_surface_dim = ink(T.bevel_dark, "surface", true)
-  K.highlight_background = ink(T.highlight, "background")
+  K.highlight_background = ink(T.highlight, page)
   K.highlight_header_bar = ink(T.highlight, "header_bar")
   K.on_accent_highlight = ink(T.on_accent, "highlight")
   K.on_accent_raised = ink(T.on_accent, "raised")
-  K.secondary_background_dim = ink(T.secondary, "background", true)
+  K.secondary_background_dim = ink(T.secondary, page, true)
   K.secondary_header_bar_dim = ink(T.secondary, "header_bar", true)
   K.secondary_raised_dim = ink(T.secondary, "raised", true)
   K.secondary_surface_dim = ink(T.secondary, "surface", true)
-  K.text_background = ink(T.text, "background")
+  K.text_background = ink(T.text, page)
   K.text_footer_bar = ink(T.text, "footer_bar")
   K.text_raised = ink(T.text, "raised")
   K.text_surface = ink(T.text, "surface")
@@ -658,7 +663,11 @@ local function picture(part)
     text(line_of(setup_notice, rw - 12), rx + 7, ny + 2, 8, K.text_surface, rw - 12, BODY)
     text(line_of("Stopping clears memory. Saving a setup never saves RAM.", rw - 12), rx + 7, ny + 12, 8, K.secondary_surface_dim, rw - 12, BODY)
   else
-    text(line_of(setup_notice, rw), rx, ny, 8, K.highlight_background, rw, BODY)
+    -- Compact (1024x600) has one line. While a machine runs, Stop is one
+    -- press away, so its consequence wins; the restart need is already in
+    -- the Running / Next start lines above.
+    local only = running() and "Stopping clears memory." or setup_notice
+    text(line_of(only, rw), rx, ny, 8, K.highlight_background, rw, BODY)
   end
 
   -- Expansion shelf: inspecting a card changes only the preview.
