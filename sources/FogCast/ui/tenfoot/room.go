@@ -403,6 +403,14 @@ func roomCommandName(cmd Command) string {
 	return strings.ReplaceAll(cmd.String(), "-", "_")
 }
 
+// Reserve the west button only on the active system workbench. Room
+// overlays and the editable rows keep their own X actions.
+func (a *App) roomCoreSettingsShortcutLocked() bool {
+	return a.roomDuringPlay && a.room != nil && a.room.ID() == systemRoomID &&
+		!a.settingsOpen && !a.roomChoiceOpen && !a.detailOpen && !a.tapePickerOpen &&
+		!a.firmwarePickerOpen && !a.firmwareCard.Open && a.canOpenLiveCoreSettingsLocked()
+}
+
 func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	if a.room == nil {
 		return RoomSnapshot{}
@@ -433,6 +441,7 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		Parents:       a.roomParentIDsLocked(),
 		ReducedMotion: a.room.ReducedMotion(),
 		DuringPlay:    a.roomDuringPlay,
+		CoreSettings:  a.roomCoreSettingsShortcutLocked(),
 		Notice:        notice,
 	}
 	snap.NoPanel = a.room.NoPanel()

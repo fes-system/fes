@@ -11,6 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
@@ -166,9 +167,11 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	}))
 	defer server.Close()
 	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	t.Cleanup(a.Stop)
+	a.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, activeSetupIdentityScript)}), "")
 	a.mu.Lock()
 	a.session = hostclient.SessionResult{State: "active", ID: "running", GameID: "shelf-entry", Target: "kit", TargetID: "test-kit",
-		CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("c", 64), Generation: 22, ABI: hostclient.SessionCoreABI{ID: "fes.mister-shell", Major: 1}}}
+		CorePackage: &hostclient.SessionCorePackage{CoreID: "mister.test", PackageID: strings.Repeat("c", 64), Generation: 22, ABI: hostclient.SessionCoreABI{ID: "fes.mister-shell", Major: 1}}}
 	a.gpuParked = true
 	a.mu.Unlock()
 	press := func(cmd Command) { a.HandleCommand(cmd, time.Now()) }
@@ -176,10 +179,11 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	if a.Snapshot().Settings.Open {
 		t.Fatal("opened while display was parked")
 	}
-	a.mu.Lock()
-	a.gpuParked = false
-	a.mu.Unlock()
-	press(CmdSettings)
+	press(CmdHome) // Guide opens the system workbench.
+	if s := a.Snapshot(); !s.Room.DuringPlay || !strings.Contains(roomFooterStatus(s), "Core settings") {
+		t.Fatalf("no settings shortcut on the running system: %q", roomFooterStatus(s))
+	}
+	press(CommandFromButton(ButtonWest))
 	expect := func(scope, value, source string) {
 		t.Helper()
 		waitSnapshot(t, a, func(s Snapshot) bool {
@@ -201,8 +205,15 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	press(CmdSortCycle)
 	expect("This game", "Soft", "Core")
 	press(CmdBack)
-	if a.Snapshot().Settings.Open {
-		t.Fatal("Back exposed kit settings during play")
+	if s := a.Snapshot(); s.Settings.Open || !s.Room.DuringPlay {
+		t.Fatal("Back did not return to the running system workbench")
+	}
+	press(CmdSettings)
+	expect("This game", "Soft", "Core")
+	press(CmdBack)
+	press(CmdHome)
+	if s := a.Snapshot(); s.Room.DuringPlay || !s.GPUParked || s.Session.State != "active" {
+		t.Fatal("Guide did not return to the game")
 	}
 	mu.Lock()
 	defer mu.Unlock()

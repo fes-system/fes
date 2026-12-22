@@ -198,12 +198,17 @@ func (a *App) settingsBlockedLocked() bool {
 	return a.gpuParked || a.session.State == "active" || a.session.State == "launching" || a.stopPhase == "stopping" || a.developmentLoadingLocked()
 }
 
+func (a *App) canOpenLiveCoreSettingsLocked() bool {
+	return a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
+		!a.sessionDisplayUncertain && !a.mediaControlsDirect && !a.retryStopLock &&
+		a.stopPhase != "stopping" && !a.developmentLoadingLocked()
+}
+
 func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
 		// During play only the running port's own menu is available.
 		// Never unpark the GPU or open kit-wide settings over a game.
-		if a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
-			!a.sessionDisplayUncertain && a.stopPhase != "stopping" && !a.developmentLoadingLocked() {
+		if a.canOpenLiveCoreSettingsLocked() {
 			a.settingsOpen = true
 			a.openSettingsSectionLocked(settingsSectionCoreOptions)
 		}
