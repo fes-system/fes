@@ -332,7 +332,8 @@ CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
 OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
 # What block_initialisers reads of Verilog: a comment or string to skip, the
 # words that open and close blocks, and the marks a declaration can follow.
-VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
+VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`(?:ifdef|ifndef|elsif)[ \t]+\w+'
+                           r'|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
 VARIABLE_TYPES = {"reg", "logic", "bit", "integer", "int", "byte", "shortint", "longint", "time"}
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
