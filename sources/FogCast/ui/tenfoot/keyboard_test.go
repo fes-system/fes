@@ -1,14 +1,10 @@
 package tenfoot
 
 import (
-	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
 
 	"github.com/fes-system/fes/sources/software/internal/zx81keys"
 )
@@ -51,83 +47,9 @@ func TestKeyboardMappingIsNotZX81Matrix(t *testing.T) {
 	}
 }
 
-func TestUSBKeyboardBrowseDetailSearchAndLaunch(t *testing.T) {
-	var launches []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games":
-			q := r.URL.Query().Get("q")
-			games := []hostclient.Game{
-				availableGame("snes-mario", "Mario", "snes"),
-				availableGame("megadrive-sonic", "Sonic", "megadrive"),
-			}
-			if q == "sonic" {
-				games = []hostclient.Game{availableGame("megadrive-sonic", "Sonic", "megadrive")}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"games": games})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/launch":
-			raw, _ := io.ReadAll(r.Body)
-			launches = append(launches, string(raw))
-			w.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(w, `{"state":"active","game_id":"megadrive-sonic"}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Games) == 2
-	})
-
-	now := time.Now()
-	if app.Press(CommandFromKey("right"), now) != CmdRight {
-		t.Fatal("arrow right")
-	}
-	selected, ok := app.Selected()
-	if !ok || selected.ID != "megadrive-sonic" {
-		t.Fatalf("selected = %#v ok=%v", selected, ok)
-	}
-
-	app.Press(CommandFromKey("down"), now)
-	if !app.Snapshot().BrowseActions.Focused || app.Snapshot().Detail.Open {
-		t.Fatal("down on the last row should focus its actions")
-	}
-	app.Press(CommandFromKey("right"), now)
-	app.Press(CommandFromKey("return"), now)
-	if !app.Snapshot().Detail.Open {
-		t.Fatal("direction and Enter should open the selected title's Details")
-	}
-	app.Press(CommandFromKey("escape"), now)
-	if app.Snapshot().Detail.Open {
-		t.Fatal("esc should close detail")
-	}
-
-	app.Press(CommandFromKey("tab"), now)
-	if !app.SearchOpen() {
-		t.Fatal("tab should open search")
-	}
-	app.TypeText("sonic", now)
-	app.Press(CommandFromKey("tab"), now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.SearchOpen && snap.Query == "sonic" && len(snap.Games) == 1 && snap.Games[0].ID == "megadrive-sonic" && !snap.Loading
-	})
-
-	app.Press(CommandFromKey("return"), now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Launch.Phase == "ok" || snap.Launch.HTTPStatus != 0 || snap.Session.State == "active"
-	})
-	if len(launches) != 1 || !strings.Contains(launches[0], "megadrive-sonic") {
-		t.Fatalf("launches = %#v", launches)
-	}
-}
-
 func TestUSBKeyboardRepeatDoesNotSurviveZX81Forward(t *testing.T) {
 	t.Parallel()
-	app := catalogApp(20)
+	app := catalogApp()
 	now := time.Unix(0, 0)
 	if app.Press(CmdRight, now) != CmdRight {
 		t.Fatal("press right")
@@ -155,23 +77,9 @@ func TestUSBKeyboardRepeatDoesNotSurviveZX81Forward(t *testing.T) {
 	}
 }
 
-func TestUSBKeyboardShiftTabOpensFilters(t *testing.T) {
-	t.Parallel()
-	app := catalogApp(4)
-	now := time.Now()
-	app.Press(CommandFromKey("shift-tab"), now)
-	if !app.FiltersOpen() {
-		t.Fatal("shift-tab should open filters")
-	}
-	app.Press(CommandFromKey("escape"), now)
-	if app.FiltersOpen() {
-		t.Fatal("esc should close filters")
-	}
-}
-
 func TestUSBKeyboardTabCyclesSettingsRows(t *testing.T) {
 	t.Parallel()
-	app := catalogApp(4)
+	app := catalogApp()
 	app.settingsOpen = true
 	app.settingsIndex = 0
 	now := time.Now()

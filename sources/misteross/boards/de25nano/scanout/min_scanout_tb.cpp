@@ -88,6 +88,11 @@ public:
     std::uint8_t prev_vsync_toggle = 0;
     std::uint8_t prev_line16_toggle = 0;
     std::uint8_t prev_pix_vs = 0;
+    std::uint8_t prev_pix_hs = 0;
+    std::uint8_t prev_pix_de = 0;
+    std::uint64_t hs_rise = 0, de_fall = 0, vs_rise = 0;
+    std::uint64_t line_clocks = 0, front_porch = 0, sync_clocks = 0, frame_clocks = 0;
+    std::vector<std::uint64_t> frame_periods;
 
     std::vector<Burst> bursts;
     std::deque<std::uint32_t> pending_addrs;
@@ -261,7 +266,21 @@ public:
             prev_line16_toggle = dut.hdmi_line16_toggle;
             ++line16_toggles;
         }
+        if (dut.video_hs && !prev_pix_hs) {
+            line_clocks = pix_cycles - hs_rise;
+            hs_rise = pix_cycles;
+            if (de_fall) front_porch = pix_cycles - de_fall;
+            de_fall = 0;
+        }
+        if (!dut.video_hs && prev_pix_hs) sync_clocks = pix_cycles - hs_rise;
+        if (!dut.video_de && prev_pix_de) de_fall = pix_cycles;
+        prev_pix_hs = dut.video_hs;
+        prev_pix_de = dut.video_de;
         const std::uint8_t pix_vs = dut.video_vs;
+        if (pix_vs && !prev_pix_vs) {
+            if (vs_rise) frame_periods.push_back(pix_cycles - vs_rise);
+            vs_rise = pix_cycles;
+        }
         if (pix_vs && !prev_pix_vs) {
             if (check_pixels && frame_pixel_idx > 0) {
                 if (frame_pixel_idx != 1280u * 720u) {
@@ -743,6 +762,70 @@ static void test_midframe_150us_response_stall() {
               << max_outstanding << ")\n";
 }
 
+static void check_mode(DualClockEndpoint& e, unsigned line, unsigned porch, const char* name) {
+    // The frame in flight finishes at the old rate, the next VSYNC interval may
+    // span the switch, and the two after it must be exact.
+    const auto first = e.frame_periods.size();
+    for (unsigned i = 0; i < 9000000 && e.frame_periods.size() < first + 4; i += 64)
+        e.step_sys_cycles(64);
+    require(e.frame_periods.size() >= first + 4, "raster stopped after mode change");
+    for (std::size_t i = first + 2; i < first + 4; ++i)
+        equal(e.frame_periods[i], std::uint64_t(line) * 750u, std::string(name) + " frame clocks");
+    equal(e.line_clocks, line, std::string(name) + " line clocks");
+    if (porch) equal(e.front_porch, porch, std::string(name) + " front porch");
+    equal(e.sync_clocks, 40, std::string(name) + " hsync width");
+}
+
+static void test_display_modes() {
+    constexpr auto kSupported = FES_DE25_SCANOUT_MODE_SUPPORTED;
+    constexpr auto k50 = FES_DE25_SCANOUT_MODE_REQUESTED720P50 | FES_DE25_SCANOUT_MODE_ACTIVE720P50;
+    DualClockEndpoint e;
+    e.response_latency = 4;
+    e.periodic_stall = true;
+    e.check_pixels = true;
+    e.visible_slot = 1;
+    equal(e.read(FES_DE25_SCANOUT_COMMAND_OFFSET), kSupported, "reset mode is 720p60");
+    Descriptor d;
+    d.sequence = 1;
+    d.slot = 1;
+    e.submit(d);
+    e.wait_displayed(1);
+    check_mode(e, 1650, 110, "720p60");
+
+    // Request in active video: the current frame must finish at the old rate.
+    while (e.dut.rootp->fes_de25_min_scanout__DOT__v != 300) e.step_sys_cycles(16);
+    e.command(FES_DE25_SCANOUT_COMMAND_MODE720P50);
+    e.step_sys_cycles(16);
+    equal(e.read(FES_DE25_SCANOUT_COMMAND_OFFSET),
+          kSupported | FES_DE25_SCANOUT_MODE_REQUESTED720P50, "50 Hz waits for the frame end");
+    check_mode(e, 1980, 440, "720p50");
+    equal(e.read(FES_DE25_SCANOUT_COMMAND_OFFSET), kSupported | k50, "50 Hz active");
+
+    // Buffer flips keep working at 50 Hz, and STOP/CLEAR keep the chosen mode.
+    e.track_current_slot = true;
+    d.sequence = 2;
+    d.slot = 0;
+    e.submit(d);
+    equal(e.wait_displayed(2).errors(), 0, "50 Hz flip");
+    e.command(FES_DE25_SCANOUT_COMMAND_MODE720P60);
+    check_mode(e, 1650, 110, "720p60 again");
+    equal(e.read(FES_DE25_SCANOUT_COMMAND_OFFSET), kSupported, "60 Hz active");
+    const auto s = e.snapshot();
+    equal(s.errors(), 0, "mode changes raise no error");
+    equal(s.underflows(), 0, "mode changes do not underflow");
+
+    e.check_pixels = false;
+    e.command(FES_DE25_SCANOUT_COMMAND_MODE720P50);
+    e.stop_and_drain();
+    e.command(FES_DE25_SCANOUT_COMMAND_CLEAR);
+    check_mode(e, 1980, 0, "720p50 while stopped"); // no active video, so no porch to measure
+    equal(e.read(FES_DE25_SCANOUT_COMMAND_OFFSET), kSupported | k50, "mode survives STOP and CLEAR");
+
+    e.command(FES_DE25_SCANOUT_COMMAND_MODE720P50 | FES_DE25_SCANOUT_COMMAND_MODE720P60);
+    require(e.snapshot().errors() & FES_DE25_SCANOUT_ERROR_COMMAND, "combined mode command must fault");
+    std::cout << "PASS display_modes\n";
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     try {
@@ -752,6 +835,7 @@ int main(int argc, char** argv) {
         test_midframe_response_stall_and_deep_credits();
         test_midframe_150us_response_stall();
         test_consecutive_60hz_and_crop960();
+        test_display_modes();
         std::cout << "PASS fes_de25_min_scanout dual-clock Verilator suite\n";
         return 0;
     } catch (const std::exception& error) {

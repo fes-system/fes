@@ -45,8 +45,7 @@ func (a *App) previewWantedLocked() bool {
 	if a.attractActive {
 		return false
 	}
-	if a.settingsOpen || a.filtersOpen || a.searchOpen || a.detailOpen || a.viewPickerOpen ||
-		a.collectionManageOpen || a.collectionConfirmOpen || a.nameEntryOpenLocked() {
+	if a.settingsOpen || a.detailOpen {
 		return false
 	}
 	if a.stopPhase == "stopping" {

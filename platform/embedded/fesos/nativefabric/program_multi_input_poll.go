@@ -129,6 +129,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 		p.nativeControllers = false
 		p.misterShell = false
+		p.dreamcast = false
+		p.stick = [2]int8{}
 		p.nativeMouse = false
 		p.multiMedia = false
 		p.sessionDisplayCapable = false
@@ -203,6 +205,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		caps := b.service.Capabilities(b.session)
 		p.nativeControllers = b.service.GamepadCapable(b.session)
 		p.misterShell = b.service.IsMisterShell(b.session)
+		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
 		p.nativeMouse = caps&cg.FesComputerCapabilityMouseRelative != 0
 		p.multiMedia = b.c64Disks != nil || caps&(cg.FesComputerCapabilityMediaC64Disk|
 			cg.FesComputerCapabilityMediaAtariStFloppy|
@@ -491,7 +494,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.prevHome = homeOrCombo
 			p.rawCtrlPorts = upd.Ports
 			if p.nativeControllers {
-				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)); err != nil {
+				if err := p.writeControllerPorts(ctx, states); err != nil {
 					if isTransientPRShellInputErr(p.prActive, err) {
 						p.prevHome = prevPrevHome
 						p.rawCtrlPorts = prevRawCtrlPorts
@@ -569,7 +572,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.processPadStates(live, pollNow)
 		if gameplay && !p.overlayFocused && p.padArmed && !p.returnRequested && len(live) > 0 {
 			if p.nativeControllers {
-				if err := p.writeControllerPorts(ctx, p.effectiveControllerPortsFromStates(p.rawCtrlPorts, live)); err != nil {
+				if err := p.writeControllerPorts(ctx, live); err != nil {
 					if isTransientPRShellInputErr(p.prActive, err) {
 						return events, nil
 					}

@@ -94,7 +94,7 @@ default to capture-capable unless listed in `DE25_NO_CAPTURE_KITS`.
 `DE25_CAPTURE_KITS` is the highest-precedence allowlist. Record a moved
 physical switch with `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in
 the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
-`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 
 `--wait --run` holds both ledger locks, writes the enclosing
 `de25-pool-run` claim, and exports `DE25_POOL_HELD=1`, `DE25_SERIAL`,

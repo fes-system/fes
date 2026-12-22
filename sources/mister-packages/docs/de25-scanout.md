@@ -47,7 +47,7 @@ Accepted sequence acknowledges the command. Current sequence/slot describe the
 frame selected for scanout. Under standalone DE25 MENU (`COMPLETE_FRAME_ACK=0`),
 displayed sequence/slot acknowledge early back-slot handoff once `FETCH ->
 DISPLAY` latches active scan cleanly (`presentable` and error/underflow free),
-allowing 60.0 Hz tear-free double-buffered flips on the two-slot grant while
+allowing full-rate (60 or 50 Hz) tear-free double-buffered flips on the two-slot grant while
 still fencing every active pixel against underflow or memory error (`COMPLETE_FRAME_ACK=1`
 retains end-of-frame acknowledgement where selected).
 There is one pending submission. The previous slot becomes reusable only when
@@ -55,6 +55,19 @@ accepted, current and displayed identities agree with that pending submission
 and Pending is clear. Reading accepted identity alone never releases a slot.
 The single writable 8 MiB client mapping does not enforce per-slot write leases;
 clients must draw only into the reported back slot and stop writing at publish.
+
+MODE720P60 (`16`) and MODE720P50 (`32`) pick the output rate. Both rasters are
+1280×720 at 74.25 MHz with 750 lines; 50 Hz (VIC 19) only widens the horizontal
+front porch from 110 to 440 pixels, 1650 to 1980 per line. The request is taken
+at the next frame boundary whether or not a frame is being fetched, and changes
+no grant, slot, sequence or error. It survives STOP and CLEAR; a new
+configuration of the FPGA starts at 60 Hz.
+
+Reading `0c` returns the output mode: bit 31 set where the scanout has these
+commands, bit 0 the requested and bit 1 the running rate (set for 50 Hz). An
+older 1.3 scanout reads zero there and latches a command fault on both
+commands, so an owner must see bit 31 before writing one. The version stays 1.3
+because owners check it exactly and nothing else changed.
 
 STOP (`2`) stops new fetches, holds presented requests stable through acceptance
 and drains all accepted responses. It clears uncompleted pending state but
@@ -90,13 +103,13 @@ Readiness never proves STOP/drain or retires outstanding memory traffic.
 ## Register layout
 
 Generated C/Verilog constants are authoritative. Offsets are bytes, registers
-are 32 bits, staged writes honor byte enables, unused reads return zero and
+are 32 bits, staged writes honor byte enables, unused reads return zero (including `0c` on a scanout without output modes) and
 read-only writes have no effect.
 
 | Offset | Register |
 | --- | --- |
 | `00`, `04` | Identity `0x44325343`, version `0x00010003` |
-| `08`, `0c` | Live status, command |
+| `08`, `0c` | Live status, command (reads the output mode) |
 | `10`, `14`, `18` | Staged DMA base low/high, allocation span |
 | `1c`, `20`, `24`, `28` | Staged generation low/high, sequence, slot |
 | `2c` | Snapshot serial |

@@ -25,9 +25,6 @@ const (
 	localInventoryRecheck = 30 * time.Second
 	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
 	machineStatusUnknown  = "Can't tell if this machine is free."
-	savedListOfflineCopy  = "Offline, showing your saved list"
-	shelfEmptyCopy        = "No games in this library yet."
-	shelfMissingCopy      = "The game files for this library can't be found."
 	sessionStopChordHold  = time.Second
 )
 

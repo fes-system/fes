@@ -2,8 +2,6 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 func TestKitHealthLine(t *testing.T) {
@@ -58,9 +59,8 @@ func TestConnectionLineKeepsTargetLifecycleDistinct(t *testing.T) {
 func TestChromeLinePrefixesKitHealth(t *testing.T) {
 	t.Parallel()
 	browse := Snapshot{
-		ViewLabel: "All",
-		Status:    "12 titles · All · All · Title",
-		Health:    HealthSnapshot{Line: "kit unreachable"},
+		Status: "12 titles · All · All · Title",
+		Health: HealthSnapshot{Line: "kit unreachable"},
 	}
 	chrome := browse.ChromeLine()
 	if !strings.HasPrefix(chrome, "kit unreachable") {
@@ -135,7 +135,7 @@ func TestAppPollsHealthIntoChrome(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -201,7 +201,7 @@ func TestAppAttachDetachGamepadAndErrorRevert(t *testing.T) {
 		}
 		server.Close()
 	})
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -301,7 +301,7 @@ func TestAppQueuesStopUntilInputMutationFinishes(t *testing.T) {
 		}
 		server.Close()
 	})
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -349,7 +349,7 @@ func TestAppIgnoresInputToggleWhenNotFPGANative(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

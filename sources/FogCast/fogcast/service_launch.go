@@ -474,6 +474,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			if !ok {
 				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
 			}
+			if gd := selected.dreamcast; gd != nil {
+				if err := stageDiskImage(ctx, machine, gd.Digest, gd.Size, gd); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			if selected.hardDisk != nil {
 				if err := stageHardDisk(ctx, machine, selected.hardDisk); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)

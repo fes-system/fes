@@ -110,10 +110,16 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"ck-all", "Check All"},
 			{"ck-fat", "Check FAT"},
-			{"ck-ext4", "Check ext4"},
+			{"ck-ext4", "ext4"},
+			{"ck-status", "Status"},
+			{"ck-log", "Log"},
 		}
 		if writable {
-			defs = append(defs, [2]string{"ck-fix", "Fix FAT"})
+			defs = append(defs,
+				[2]string{"ck-fix", "Fix FAT"},
+				[2]string{"ck-boot-repair", "Boot Repair"},
+				[2]string{"ck-cancel", "Cancel"},
+			)
 		}
 	case winPrefs:
 		defs = [][2]string{
@@ -849,10 +855,20 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.runFSCheckLocked(w.ID, "fsck fat")
 	case "ck-ext4":
 		a.runFSCheckLocked(w.ID, "fsck ext4")
+	case "ck-status":
+		a.runFSCheckLocked(w.ID, "fsck status")
+	case "ck-log":
+		a.runFSCheckLocked(w.ID, "fsck log")
 	case "ck-fix":
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Run FAT32 repair (fsck -y fat)?", ExecCmd: "fsck -y fat", WinID: w.ID, ConfirmOnly: true,
 		}
+	case "ck-boot-repair":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Schedule offline FAT32 repair and reboot now?", ExecCmd: "fsck schedule fat --reboot", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "ck-cancel":
+		a.runFSCheckLocked(w.ID, "fsck cancel")
 	case "prefs-network":
 		a.loadPrefsTabLocked(w.ID, "network")
 	case "prefs-ssh":

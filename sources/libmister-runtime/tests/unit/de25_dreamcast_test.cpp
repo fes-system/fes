@@ -292,8 +292,56 @@ void TestNoDiscPreparedMedia()
     assert(unlink(path) == 0);
 }
 
+void TestLibraryImage()
+{
+    char path[] = "/tmp/fes-dreamcast-image-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0);
+    const unsigned start = 4096 + 0x220000;
+    const unsigned size = (start + 2048 + 2352 + 2048 + 511) & ~511u;
+    assert(ftruncate(fd, size) == 0);
+    unsigned char bytes[4096] = {'F','E','S','G','D','I','1',0,3};
+    auto put = [&](unsigned pos, unsigned n) {
+        for (int i = 0; i < 4; ++i) bytes[pos+i] = n >> (i*8);
+        assert(pwrite(fd, bytes, sizeof(bytes), 0) == sizeof(bytes));
+    };
+    put(16, 150); put(20, 151); put(24, 4); put(28, 2048);
+    put(32, 600); put(36, 601); put(44, 2352);
+    put(48, 45150); put(52, 45151); put(56, 4); put(60, 2048);
+    assert(pwrite(fd, "B", 1, 4096) == 1 && pwrite(fd, "F", 1, 4096 + 0x200000) == 1);
+    assert(pwrite(fd, "A", 1, start + 2048) == 1);
+    assert(pwrite(fd, "D", 1, start + 2048 + 2352) == 1);
+
+    Session session;
+    De25DreamcastMedia prepared;
+    assert(prepared.Prepare({"", "", "", path}, session.ops.clock, 1000).ok());
+    assert(prepared.firmware[0] == 'B' && prepared.firmware[0x200000] == 'F');
+    BiosGdromMedia media;
+    assert(media.mount_image(path, prepared.firmware));
+    assert(media.track_count() == 3 && media.gd() && !media.readable(151, 1));
+    BiosGdromMedia::Sector data;
+    BiosGdromMedia::AudioSector audio;
+    assert(media.read_sector(45150, data) && data[0] == 'D');
+    assert(media.read_audio(600, audio) && audio[0] == 'A');
+    put(48, 45149);
+    assert(!media.mount_image(path, prepared.firmware));
+    put(48, 45150); put(44, 2048);
+    assert(!media.mount_image(path, prepared.firmware));
+    put(44, 2352); put(8, 100);
+    assert(!media.mount_image(path, prepared.firmware));
+    put(8, 3);
+    assert(ftruncate(fd, size-512) == 0 && !media.mount_image(path, prepared.firmware));
+    std::fill(bytes + 8, bytes + 4096, 0);
+    put(8, 0);
+    assert(!media.mount_image(path, prepared.firmware));
+    assert(ftruncate(fd, start) == 0 && media.mount_image(path, prepared.firmware));
+    assert(!media.gd() && !media.track_count());
+    assert(close(fd) == 0 && unlink(path) == 0);
+}
+
 int main()
 {
+    TestLibraryImage();
     TestNoDiscPreparedMedia();
     WindowCapture();
     CaptureFields();

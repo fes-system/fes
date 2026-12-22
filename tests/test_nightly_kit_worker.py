@@ -589,6 +589,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(env["C_KIT"], "D25")
         self.assertEqual(env["FES_NIGHTLY_CHECKER"], "/frozen/checker.py")
         self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
+        self.assertEqual(env["DE25_RUN_DIR"], str(Path(env["C_OUT"]).parent))
         self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 

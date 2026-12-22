@@ -40,13 +40,10 @@ func (a *App) retainFailedStartupRoomLocked(root bool, pack rooms.Pack, candidat
 	home := root && (pack.ID == strings.TrimSpace(a.homeRoom) || builtinHomeRoom(pack.ID))
 	setup := !a.roomStartup.until.IsZero() && a.roomStartup.room == nil && a.setup.step >= 0 && a.setup.step < len(setupSteps) && pack.ID == setupSteps[a.setup.step].room
 	if (!home && !setup) || candidate == nil || !errors.Is(err, rooms.ErrBudget) ||
-		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay || !a.homeRooms {
+		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay {
 		return false
 	}
 	a.closeRoomOverlaysLocked()
-	a.closeFiltersLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	a.room = candidate
 	a.roomErr = err.Error()
 	a.roomWasParked = a.gpuParked
@@ -72,7 +69,7 @@ type homeRecovery struct {
 // rootHomeLocked reports that the open room is the configured Home room at
 // the root of the room stack.
 func (a *App) rootHomeLocked() bool {
-	if a.room == nil || !a.homeRooms || a.roomDuringPlay || len(a.roomStack) != 0 {
+	if a.room == nil || a.roomDuringPlay || len(a.roomStack) != 0 {
 		return false
 	}
 	// The built-in Home is root whenever it is open: it is what Home falls

@@ -3,7 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
@@ -77,7 +78,7 @@ func TestInstalledCoreSetupKeepsUsableSiblingPackages(t *testing.T) {
 					return transport.RoundTrip(r)
 				})
 			}
-			a := newTestApp(NewClient(server.URL, httpClient), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, httpClient), 1280, 720)
 			a.ctx = ctx
 			a.coreLibrary.Cores = []hostclient.AvailableCore{{Label: "cached"}}
 			a.mu.Lock()
@@ -147,7 +148,7 @@ func TestHardwareCassetteSelectsNextLaunchAndKeepsExpectedBinding(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx81", CoreID: "fes.zx81", PackageID: pkg, ExpectedMediaID: expected})
@@ -236,7 +237,7 @@ func TestHardwareTapeRoleFollowsDeclaredPackage(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			app.ctx = context.Background()
 			app.mu.Lock()
 			app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx81", CoreID: "fes.zx81", PackageID: pkg, ExpectedMediaID: ""})
@@ -303,7 +304,7 @@ func TestHardwarePickerOmitsZX81StartersForZX80(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"tapes": []hostclient.HardwareTape{}})
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx80", CoreID: "fes.zx80", PackageID: strings.Repeat("a", 64), ExpectedMediaID: ""})
@@ -408,7 +409,7 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 	}))
 	defer server.Close()
 	defer releaseFileResponse()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.coreLibrary.Open = true
@@ -464,7 +465,7 @@ func TestHardwarePickerShowsSavedTimexPrograms(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"tapes": []hostclient.HardwareTape{saved}})
 			}))
 			defer server.Close()
-			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			app.ctx = context.Background()
 			app.mu.Lock()
 			app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: gameID, CoreID: coreID, PackageID: strings.Repeat("a", 64), ExpectedMediaID: ""})
@@ -487,7 +488,7 @@ func TestHardwarePickerShowsSavedTimexPrograms(t *testing.T) {
 }
 
 func TestHardwarePickerDoesNotOpenDuringPlay(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	app.session = hostclient.SessionResult{State: "active"}
 	app.roomsIndex = rooms.NewIndex(rooms.Examples())
 	app.mu.Lock()

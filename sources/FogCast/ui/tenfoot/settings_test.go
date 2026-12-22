@@ -2,19 +2,19 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -28,7 +28,7 @@ func appSettingsCommitState(app *App) (idleSeconds int, hydrated bool) {
 func TestTenfootPrefsAttractRoundTrip(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "FogCast", "tenfoot.json")
-	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", AttractEnabled: boolPtr(false)}); err != nil {
+	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, AttractEnabled: boolPtr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadTenfootPrefs(path)
@@ -45,7 +45,7 @@ func TestTenfootPrefsAttractRoundTrip(t *testing.T) {
 	if !strings.Contains(string(raw), `"attract_enabled": false`) {
 		t.Fatalf("json = %s", raw)
 	}
-	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Layout: "shelf"}); err != nil {
+	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = loadTenfootPrefs(path)
@@ -60,7 +60,7 @@ func TestTenfootPrefsAttractRoundTrip(t *testing.T) {
 func TestOptionsNormalizedLoadsThemePref(t *testing.T) {
 	t.Setenv("FOGCAST_THEME", "")
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", Theme: "arcade"}); err != nil {
+	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Theme: "arcade"}); err != nil {
 		t.Fatal(err)
 	}
 	opts := Options{PrefsPath: path}.normalized()
@@ -83,7 +83,7 @@ func TestOptionsNormalizedLoadsThemePref(t *testing.T) {
 }
 
 func TestAppSetThemeAppearsInSnapshot(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720)
 	if app.Snapshot().Theme.Name != theme.NameDefault {
 		t.Fatalf("default %+v", app.Snapshot().Theme)
 	}
@@ -95,7 +95,7 @@ func TestAppSetThemeAppearsInSnapshot(t *testing.T) {
 
 func TestOptionsNormalizedLoadsAttractPref(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", AttractEnabled: boolPtr(false)}); err != nil {
+	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, AttractEnabled: boolPtr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	opts := Options{PrefsPath: path}.normalized()
@@ -120,7 +120,7 @@ func TestOptionsNormalizedEnvOverridesAttractPref(t *testing.T) {
 	}
 }
 
-func catalogSettingsApp(t *testing.T, n int) *App {
+func catalogSettingsApp(t *testing.T) *App {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/library/settings" {
@@ -135,18 +135,12 @@ func catalogSettingsApp(t *testing.T, n int) *App {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, n)
-	app.games = make([]hostclient.Game, n)
-	for i := 0; i < n; i++ {
-		app.games[i] = hostclient.Game{ID: "g" + strconv.Itoa(i), Title: "Game"}
-	}
-	app.grid.SetCount(n)
-	return app
+	return newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 }
 
 func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := catalogSettingsApp(t, 8)
+	app := catalogSettingsApp(t)
 	app.SetPrefsPath(path)
 	app.SetSafeAreaPct(0.05)
 	app.ConfigureAttract(false, false)
@@ -205,7 +199,7 @@ func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 }
 
 func TestAppSettingsDoesNotArmAttract(t *testing.T) {
-	app := catalogSettingsApp(t, 3)
+	app := catalogSettingsApp(t)
 	app.attractIdle = 20 * time.Millisecond
 	app.attractIdleReady = true
 	app.lastInput = time.Unix(0, 0)
@@ -253,9 +247,7 @@ func TestAppSettingsEastDiscardsHostDrafts(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 8)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -326,9 +318,7 @@ func TestAppSettingsPatchIdleRegionsAndTarget(t *testing.T) {
 		mu.Unlock()
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 8)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -380,9 +370,7 @@ func TestAppSettingsPatchKeepsPriorOnError(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"code":"SESSION_ACTIVE","message":"selected target cannot change while a session is active"}}`)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 8)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -401,7 +389,7 @@ func TestAppSettingsPatchKeepsPriorOnError(t *testing.T) {
 
 func TestAppSettingsAttractFlagOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := catalogSettingsApp(t, 4)
+	app := catalogSettingsApp(t)
 	app.SetPrefsPath(path)
 	app.ConfigureAttract(true, true)
 	now := time.Now()
@@ -423,38 +411,20 @@ func TestAppSettingsAttractFlagOverride(t *testing.T) {
 	}
 }
 
-func TestAppLayoutCycleAndSafeAreaWorkWithSettingsClosed(t *testing.T) {
+func TestAppSafeAreaWorksWithSettingsClosedAndKeepsAttractPref(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := catalogApp(6)
+	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, AttractEnabled: boolPtr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	app := catalogApp()
 	app.SetPrefsPath(path)
 	app.SetSafeAreaPct(0.05)
-	app.HandleCommand(CmdLayoutCycle, time.Now())
 	app.HandleCommand(CmdSafeAreaIn, time.Now())
-	if app.Snapshot().Grid.Mode != LayoutShelf {
-		t.Fatalf("mode = %s", app.Snapshot().Grid.Mode)
-	}
 	got, err := loadTenfootPrefs(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Layout != "shelf" || got.SafeAreaPct < 0.054 {
-		t.Fatalf("prefs = %#v", got)
-	}
-}
-
-func TestPersistLayoutKeepsAttractPref(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	if err := saveTenfootPrefs(path, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", AttractEnabled: boolPtr(false)}); err != nil {
-		t.Fatal(err)
-	}
-	app := catalogApp(4)
-	app.SetPrefsPath(path)
-	app.HandleCommand(CmdLayoutCycle, time.Now())
-	got, err := loadTenfootPrefs(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prefsAttractEnabled(got) || got.Layout != "shelf" {
+	if got.SafeAreaPct < 0.054 || prefsAttractEnabled(got) {
 		t.Fatalf("prefs = %#v", got)
 	}
 }
@@ -497,7 +467,7 @@ func TestOptionsNormalizedExplicitFalseOverridesSavedOff(t *testing.T) {
 	if opts.NoAttract || !opts.NoAttractSet || opts.attractForced() {
 		t.Fatalf("explicit false = %#v", opts)
 	}
-	app := newTestApp(nil, 1280, 720, 4)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(path)
 	app.ConfigureAttract(opts.NoAttract, opts.attractForced())
 	if app.attractDisabled || app.attractForcedOff || !app.attractPrefEnabled {
@@ -519,9 +489,7 @@ func TestAppSettingsCloseIgnoresFailedGetStatus(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.status = "browse ready"
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -573,9 +541,7 @@ func TestAppSettingsPatchAppliesAfterClose(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -633,9 +599,7 @@ func TestAppSettingsIdlePatchInvalidatesAttractFetch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.mu.Lock()
 	app.startAttractFetchLocked(false)
 	app.mu.Unlock()
@@ -709,9 +673,7 @@ func TestAppSettingsStalePatchDoesNotClearNewBusy(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -794,9 +756,7 @@ func TestAppSettingsLeftOnLowIdleDoesNotJumpToFive(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -866,9 +826,7 @@ func TestAppSettingsRehydratesAfterSaveCompletesDuringReopen(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -962,9 +920,7 @@ func TestAppSettingsStaleReopenGetRefreshesWhenPatchCompletes(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1037,9 +993,7 @@ func TestAppSettingsStaleReopenGetKeepsNewerLocalDraft(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1098,9 +1052,7 @@ func TestAppSettingsPreservesHostIdleAboveTenMinutes(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1139,9 +1091,7 @@ func TestAppSettingsBusyBlocksHostRowEdits(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1165,19 +1115,19 @@ func TestAppSettingsBusyBlocksHostRowEdits(t *testing.T) {
 	})
 }
 
-func TestAppSettingsRegionPatchReloadsCatalog(t *testing.T) {
+// Rooms read the new region order from the host's library generation; the
+// launcher only sends the patch.
+func TestAppSettingsRegionSendsPatch(t *testing.T) {
 	var mu sync.Mutex
-	var games int
+	var patches int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games":
-			mu.Lock()
-			games++
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"games": []hostclient.Game{{ID: "g0", Title: "Game", Launchable: true}},
-			})
 		case r.URL.Path == "/api/v1/library/settings":
+			if r.Method == http.MethodPatch {
+				mu.Lock()
+				patches++
+				mu.Unlock()
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"attract_idle_seconds": 60,
 				"preferred_regions":    []string{"usa", "world", "europe", "japan"},
@@ -1189,26 +1139,20 @@ func TestAppSettingsRegionPatchReloadsCatalog(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Settings.Open && !snap.Settings.Loading
 	})
 	focusSettingsRow(t, app, "regions", now)
-	mu.Lock()
-	before := games
-	mu.Unlock()
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return games > before
+		return patches > 0
 	})
 }
 
@@ -1325,9 +1269,7 @@ func TestAppSettingsListsLibrariesFromGet(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1353,16 +1295,8 @@ func TestAppSettingsAddEditRemoveLibrariesAndPatch(t *testing.T) {
 		"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
 	}
 	var patches []string
-	var games int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/v1/games":
-			mu.Lock()
-			games++
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"games": []hostclient.Game{{ID: "g0", Title: "Game", Launchable: true}},
-			})
 		case r.URL.Path != "/api/v1/library/settings":
 			http.NotFound(w, r)
 		case r.Method == http.MethodGet:
@@ -1394,9 +1328,7 @@ func TestAppSettingsAddEditRemoveLibrariesAndPatch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1441,18 +1373,14 @@ func TestAppSettingsAddEditRemoveLibrariesAndPatch(t *testing.T) {
 		t.Fatalf("remove draft = %d %#v", app.Snapshot().Settings.LibraryCount, app.Snapshot().Settings.Rows)
 	}
 	focusSettingsRow(t, app, "save-libraries", now)
-	mu.Lock()
-	gamesBefore := games
-	mu.Unlock()
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return !snap.Settings.Busy && len(patches) == 1 && games > gamesBefore
+		return !snap.Settings.Busy && len(patches) == 1
 	})
 	mu.Lock()
 	got := append([]string(nil), patches...)
-	gamesAfter := games
 	mu.Unlock()
 	if len(got) != 1 {
 		t.Fatalf("patches = %#v", got)
@@ -1477,9 +1405,6 @@ func TestAppSettingsAddEditRemoveLibrariesAndPatch(t *testing.T) {
 	if row["system"] != "nes" || row["root"] != "/library/nes" {
 		t.Fatalf("saved row = %#v", row)
 	}
-	if gamesAfter <= gamesBefore {
-		t.Fatal("catalog did not refresh after library save")
-	}
 	if settingsRowByID(t, app, "idle").Value != "60s" || settingsRowByID(t, app, "target").Value != "dev" {
 		t.Fatalf("other rows collided: %#v", app.Snapshot().Settings.Rows)
 	}
@@ -1501,9 +1426,7 @@ func TestAppSettingsLibraryOSKDoesNotStealIdleAndTarget(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1514,9 +1437,10 @@ func TestAppSettingsLibraryOSKDoesNotStealIdleAndTarget(t *testing.T) {
 	if !app.OSKOpen() {
 		t.Fatal("osk")
 	}
-	app.HandleCommand(CmdLayoutCycle, now)
-	if app.Snapshot().Grid.Mode != LayoutGrid {
-		t.Fatalf("layout changed while path OSK open: %s", app.Snapshot().Grid.Mode)
+	safe := app.Snapshot().Screen.Safe
+	app.HandleCommand(CmdSafeAreaIn, now)
+	if app.Snapshot().Screen.Safe != safe {
+		t.Fatal("safe area changed while path OSK open")
 	}
 	app.HandleCommand(CmdBack, now)
 	app.HandleCommand(CmdBack, now)
@@ -1558,9 +1482,7 @@ func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1630,9 +1552,7 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1692,9 +1612,7 @@ func TestAppSettingsListsTargetsFromGet(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1793,9 +1711,7 @@ func TestAppSettingsAddEditRemoveTargetsAndPatch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1926,9 +1842,7 @@ func TestAppSettingsClearTargetAgentOmitsUntouched(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1999,9 +1913,7 @@ func TestAppSettingsSelectedTargetCareWhileSessionActive(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2074,9 +1986,7 @@ func TestAppSettingsLibraryPatchStillOmitsTargets(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2137,9 +2047,7 @@ func TestAppSettingsRemoveSelectedTargetPicksReplacement(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2185,9 +2093,7 @@ func TestAppSettingsCancelAddTargetDoesNotMarkDirty(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2212,7 +2118,7 @@ func TestAppSettingsCancelAddTargetDoesNotMarkDirty(t *testing.T) {
 }
 
 func TestPrepareIdentityPreservesUnsavedTargetEdits(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 0)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	app.settingsOpen = true
 	app.settingsHydrated = true
 	app.settingsSection = settingsSectionNetwork
@@ -2243,7 +2149,7 @@ func TestAppSettingsPairedLauncherSkipsHostSettings(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()
@@ -2302,7 +2208,6 @@ func TestConfiguredAppAPIHostKeepsPairedSettings(t *testing.T) {
 		PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json"),
 		Width:     1280,
 		Height:    720,
-		MaxGames:  4,
 	})
 	if err != nil {
 		t.Fatal(err)

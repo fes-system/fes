@@ -169,6 +169,8 @@ class AxiMemory {
     bool read_reply_ = false, write_reply_ = false;
     bool read_visible_ = false, write_visible_ = false;
     unsigned write_beats_left_ = 0;
+    unsigned read_beats_left_ = 0;
+    uint32_t read_base_ = 0;
     bool write_last_ = false;
     uint32_t write_base_ = 0, write_mask_ = 0;
     std::array<uint32_t, 8> write_line_{}, read_line_{};
@@ -180,7 +182,8 @@ public:
 
     template<class Archive> void checkpoint(Archive& a) {
         a(have_address_, have_data_, read_reply_, write_reply_, read_visible_, write_visible_,
-          write_beats_left_, write_last_, write_base_, write_mask_, write_line_, read_line_, bios_reads, flash_reads,
+          write_beats_left_, write_last_, write_base_, write_mask_, write_line_,
+          read_beats_left_, read_base_, read_line_, bios_reads, flash_reads,
           ram_writes, highest_rom_word, payload_marker, wave_);
 #if FES_BIOS_AICA_SDRAM
         a(sdram_clock_, sdram_write_, sdram_edges_, sdram_left_, sdram_reply_);
@@ -207,6 +210,7 @@ public:
         if (controller_reset) {
             have_address_ = have_data_ = false;
             read_reply_ = write_reply_ = read_visible_ = write_visible_ = false;
+            read_beats_left_ = 0;
             cpu.axi_awready = cpu.axi_wready = cpu.axi_arready = 0;
         }
         cpu.axi_wready &= !stall_write_data;
@@ -216,7 +220,7 @@ public:
         write_visible_ |= write_reply_ && cycle % 5 != 1;
         cpu.axi_rvalid = read_visible_;
         cpu.axi_bvalid = write_visible_;
-        cpu.axi_rlast = 1;
+        cpu.axi_rlast = read_beats_left_ == 1;
         cpu.axi_rresp = 0;
         cpu.axi_bresp = 0;
         for (unsigned word = 0; word < read_line_.size(); ++word)
@@ -239,8 +243,11 @@ public:
             return false;
         if (cpu.axi_bvalid && cpu.axi_bready)
             write_reply_ = write_visible_ = false;
-        if (cpu.axi_rvalid && cpu.axi_rready)
-            read_reply_ = read_visible_ = false;
+        const bool consumed = cpu.axi_rvalid && cpu.axi_rready;
+        if (consumed) {
+            read_visible_ = false;
+            read_reply_ = --read_beats_left_ != 0;
+        }
         if (cpu.axi_awvalid && cpu.axi_awready) {
             write_base_ = cpu.axi_awaddr;
             write_beats_left_ = cpu.axi_awlen + 1u;
@@ -288,10 +295,20 @@ public:
                 write_base_ += 32;
             }
         }
-        if (cpu.axi_arvalid && cpu.axi_arready) {
-            if (!valid_line(cpu.axi_araddr))
+        // The texture lookahead can request a complete 256-byte block.
+        // Preserve the current beat, including RLAST, until RREADY.
+        const bool issued = cpu.axi_arvalid && cpu.axi_arready;
+        if (issued) {
+            read_base_ = cpu.axi_araddr;
+            read_beats_left_ = cpu.axi_arlen + 1u;
+            if ((read_base_ & 4095) + 32 * read_beats_left_ > 4096)
                 return false;
-            const uint32_t base = cpu.axi_araddr;
+        }
+        if (issued || (consumed && read_reply_)) {
+            const uint32_t base = read_base_;
+            if (!valid_line(base))
+                return false;
+            read_base_ += 32;
             if (base < vram_size) {
                 for (unsigned word = 0; word < read_line_.size(); ++word)
                     read_line_[word] = vram.access(aperture + base + word * 4, false, 0, 0);
@@ -591,6 +608,7 @@ public:
 }
 
 int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
     if (argc != 3 && argc != 4) {
         std::fprintf(stderr, "Usage: %s bios.bin cycle-limit [flash.bin]\n", argv[0]);
         return 2;
@@ -672,6 +690,14 @@ int main(int argc, char** argv) {
     cpu.pvr_reference_tick = 0;
     cpu.pvr_mem_rdata = 0;
 #if !FES_BIOS_AXI_VRAM
+    // Row RAM supplies one eight-pixel beat on the next bus clock.
+    bool row_pending = false;
+    uint32_t row_offset = 0;
+    cpu.framebuffer_read = 0;
+    cpu.framebuffer_read_beat = 0;
+    // Scalar memory replies inline. No speculative hints or posted bin writes.
+    cpu.pvr_hint_taken = 0;
+    cpu.pvr_bin_pending = cpu.pvr_bin_done = cpu.pvr_bin_unretired = 0;
     // The scalar scene-memory model does not publish VRAM write snoops.
     cpu.pvr_region_line_available = 0;
     cpu.pvr_region_snoop = 0;
@@ -1060,20 +1086,34 @@ int main(int argc, char** argv) {
                 return 3;
             }
         }
+#if !FES_BIOS_AXI_VRAM
+        cpu.framebuffer_read = 0;
+#endif
         if (cpu.pvr_mem_valid) {
+            cpu.pvr_mem_ready = 1;
 #if !FES_BIOS_AXI_VRAM
             if (cpu.framebuffer_write) {
-                uint32_t offset = cpu.pvr_mem_address & 0x7ffffe;
-                for (;;) {
-                    const unsigned lane = (offset >> 1) & 31;
-                    const uint32_t packed = cpu.framebuffer_pixels[lane >> 1];
-                    unsigned enable = 3;
-                    if (offset == (cpu.pvr_mem_address & 0x7ffffe) && (cpu.pvr_mem_mask & 1)) enable &= 2;
-                    if (lane == cpu.framebuffer_last_lane && (cpu.pvr_mem_mask & 2)) enable &= 1;
-                    pvr_memory.access(0x05000000 | (offset & ~3u), true, enable << (2 * (lane & 1)), packed);
-                    if (lane == cpu.framebuffer_last_lane) break;
-                    offset = (offset + 2) & 0x7fffff;
+                // Keep the grant through the final registered read, including
+                // the wrap from beat three to zero on unaligned spans.
+                const uint32_t first = cpu.pvr_mem_address & 0x7ffffe;
+                if (!row_pending) {
+                    row_offset = first;
+                    row_pending = true;
+                } else {
+                    do {
+                        const unsigned lane = (row_offset >> 1) & 31;
+                        const uint32_t packed = cpu.framebuffer_row_beat[(lane >> 1) & 3];
+                        unsigned enable = 3;
+                        if (row_offset == first && (cpu.pvr_mem_mask & 1)) enable &= 2;
+                        if (lane == cpu.framebuffer_last_lane && (cpu.pvr_mem_mask & 2)) enable &= 1;
+                        pvr_memory.access(0x05000000 | (row_offset & ~3u), true, enable << (2 * (lane & 1)), packed);
+                        row_pending = lane != cpu.framebuffer_last_lane;
+                        row_offset = (row_offset + 2) & 0x7ffffe;
+                    } while (row_pending && (row_offset & 15));
                 }
+                cpu.framebuffer_read = row_pending;
+                cpu.framebuffer_read_beat = (row_offset >> 4) & 3;
+                cpu.pvr_mem_ready = !row_pending;
             } else
 #endif
             {
@@ -1087,7 +1127,6 @@ int main(int argc, char** argv) {
                 cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,
                                                       cpu.pvr_mem_mask, cpu.pvr_mem_wdata);
             }
-            cpu.pvr_mem_ready = 1;
             cpu.eval();
         }
         if (!FES_BIOS_BOARD_GDROM && cpu.g2_valid) {

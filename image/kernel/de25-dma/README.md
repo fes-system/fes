@@ -54,6 +54,12 @@ submission; transmitter configuration need not be guessed or followed by a
 fixed sleep. No CPU or DMA address is added to the ABI. The previous
 INFO/POLL request sizes and legacy PUBLISH versions cannot select this ABI.
 
+The `MODE` ioctl (`0x07`, 24 bytes) asks the bound scanout for 50 or 60 Hz, or
+reads the requested and running rate with `refresh_hz` 0. It returns
+`EOPNOTSUPP`, and writes nothing, on a bitstream without output modes, and
+leaves the allocation, slots and sequences alone. ABI 3 is unchanged: an older
+kernel answers `ENOTTY`.
+
 The independent version-1 `DIAGNOSTICS` ioctl (`0x05`, 48 bytes) is available
 only on the grant descriptor. It accepts the current generation, version 1 and
 zero reserved input; every other input field is ignored and overwritten. Its

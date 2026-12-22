@@ -1,4 +1,5 @@
 import copy
+import itertools
 import json
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ def results_for(selected=(), cores=(), modes=None, tier='full', full=()):
     results = {'plan': {'result': 'success', 'outputs': {
         'lanes': json.dumps(lanes), 'cores': json.dumps(list(cores)),
         'test_modes': json.dumps(modes),
-        'parent_partitions': json.dumps(parent_partitions(modes['media'])),
+        'parent_partitions': json.dumps(parent_partitions(modes)),
         'sim_tier': tier, 'full_tier_cores': json.dumps(list(full)),
         'simulations': json.dumps(simulation_matrix(list(cores), tier, list(full)))}}}
     results.update({job: {'result': 'success' if lanes[lane] else 'skipped'}
@@ -29,16 +30,20 @@ def results_for(selected=(), cores=(), modes=None, tier='full', full=()):
 
 class TierTests(unittest.TestCase):
     def test_parent_partition_matrix_cannot_omit_duplicate_or_add_work(self):
-        for media in (False, True):
-            modes = dict(video=False, media=media, full_race=False)
+        for video, media in itertools.product((False, True), repeat=2):
+            modes = dict(video=video, media=media, full_race=False)
             results = results_for(['parent'], modes=modes)
             require_success(results)
-            for partitions in (None, [], ['media'], ['software', 'software'], ['software', 'unexpected']):
-                with self.subTest(media=media, partitions=partitions):
+            for partitions in (None, [], ['media'], ['software', 'software'], ['software', 'unexpected'],
+                               ['software'], ['software', 'video'], ['software', 'media'],
+                               ['software', 'video', 'media']):
+                if partitions == parent_partitions(modes):
+                    continue
+                with self.subTest(video=video, media=media, partitions=partitions):
                     results['plan']['outputs']['parent_partitions'] = json.dumps(partitions)
                     with self.assertRaisesRegex(ValueError, 'Parent matrix'):
                         require_success(results)
-            results['plan']['outputs']['parent_partitions'] = json.dumps(parent_partitions(media))
+            results['plan']['outputs']['parent_partitions'] = json.dumps(parent_partitions(modes))
             results['parent-tests']['result'] = 'cancelled'
             with self.assertRaises(ValueError): require_success(results)
 

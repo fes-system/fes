@@ -605,7 +605,6 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 		a.settingsDraftLibraries = cloneLibraryRoots(updated.Libraries)
 	}
 	a.status = fmt.Sprintf("Scanning %s folder", system)
-	a.reloadLocked()
 	a.mu.Unlock()
 	return nil
 }

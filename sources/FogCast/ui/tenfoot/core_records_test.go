@@ -8,7 +8,7 @@ import (
 )
 
 func TestSetCoreRecordsGivesATamaGoAppTheStagedEntries(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := NewApp(nil, 1280, 720)
 	app.SetCoreRecords(nil)
 	if app.coreInfo != nil || !app.coreReleased("fes.pong") {
 		t.Fatal("no staged records must keep listing every core")
@@ -17,7 +17,7 @@ func TestSetCoreRecordsGivesATamaGoAppTheStagedEntries(t *testing.T) {
 	if app.coreInfo == nil || app.coreReleased("fes.pong") {
 		t.Fatal("an empty records file must hold back every core")
 	}
-	app = NewApp(nil, 1280, 720, 10)
+	app = NewApp(nil, 1280, 720)
 	var records []corecatalog.CoreRecord
 	for _, core := range coreinfotest.Cores() {
 		records = append(records, corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: core})

@@ -126,12 +126,10 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 		if roomOwnsInput {
 			a.handleRoomLocked(cmd)
-			return
 		}
-		a.cycleLayoutLocked()
 		return
 	case CmdHome:
-		if a.settingsOSKOpenLocked() || a.settingsOpen || a.searchOpen || a.nameEntryOpenLocked() {
+		if a.settingsOSKOpenLocked() || a.settingsOpen {
 			return
 		}
 		if a.tapePickerOpen {
@@ -172,18 +170,22 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 		if roomOwnsInput {
 			a.handleRoomLocked(cmd)
-			return
-		}
-		if a.filtersOpen {
-			a.closeFiltersLocked()
-		} else {
-			a.openFiltersLocked()
 		}
 		return
 	}
 	if a.settingsOSKOpenLocked() {
 		a.handleSettingsOSKLocked(cmd)
 		return
+	}
+	if a.displayRefreshRevertActiveLocked() {
+		if cmd == CmdBack {
+			a.revertDisplayRefreshLocked()
+			return
+		}
+		if !a.settingsOpen && cmd == CmdSelect {
+			a.confirmDisplayRefreshLocked()
+			return
+		}
 	}
 	if a.themeRevertActive {
 		if cmd == CmdBack {
@@ -224,23 +226,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.handleRoomLocked(cmd)
 		return
 	}
-	if a.filtersOpen {
-		a.handleFiltersLocked(cmd)
-		return
-	}
-	if a.nameEntryOpenLocked() {
-		a.handleNameEntryLocked(cmd)
-		return
-	}
-	if a.viewPickerOpen {
-		a.handleViewPickerLocked(cmd)
-		return
-	}
-	if a.searchOpen {
-		a.handleSearchLocked(cmd, now)
-		return
-	}
-	if a.sessionStopOfferedLocked() && !a.searchOpen {
+	if a.sessionStopOfferedLocked() {
 		switch cmd {
 		case CmdBack, CmdStop:
 			a.startStopLocked()
@@ -264,31 +250,8 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			return
 		}
 	}
-	if a.handleBrowseActionsLocked(cmd) {
-		return
-	}
-	if cmd == CmdSearch && a.affinity.current.Kind == InputGamepad {
-		if d, _, ok := a.browseActionsDestinationLocked(); ok {
-			if _, hasSecondary := browseActionLabels(d); hasSecondary {
-				a.openDetailLocked()
-				return
-			}
-		}
-	}
-	if a.handleDetailLocked(cmd) {
-		return
-	}
+	// No room is open: the host is starting or Home could not open.
 	switch cmd {
-	case CmdUp:
-		a.moveFocusLocked(0, -1)
-	case CmdDown:
-		a.moveFocusLocked(0, 1)
-	case CmdLeft:
-		a.moveFocusLocked(-1, 0)
-	case CmdRight:
-		a.moveFocusLocked(1, 0)
-	case CmdSelect:
-		a.startLaunchLocked()
 	case CmdStop:
 		a.startStopLocked()
 	case CmdBack:
@@ -297,26 +260,6 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		} else {
 			a.goHomeNowLocked()
 		}
-	case CmdFilterPrev:
-		a.cyclePlatformLocked(-1)
-	case CmdFilterNext:
-		a.cyclePlatformLocked(1)
-	case CmdSortCycle:
-		a.cycleSortLocked()
-	case CmdSearch, CmdTab:
-		a.openSearchLocked()
-	case CmdDetails:
-		a.openDetailLocked()
-	case CmdViewPrev:
-		a.cycleViewLocked(-1)
-	case CmdViewNext:
-		a.cycleViewLocked(1)
-	case CmdViewPicker:
-		a.openViewPickerLocked()
-	case CmdFavorite:
-		a.toggleFavoriteLocked()
-	case CmdTabPrev:
-		a.openFiltersLocked()
 	}
 }
 
@@ -348,10 +291,10 @@ func (a *App) Tick(now time.Time) Command {
 	a.mu.Lock()
 	a.lastTickAt = now
 	a.tickThemeRevertLocked(now)
+	a.tickDisplayRefreshLocked(now)
 	a.tickSetupLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
-	a.flushSearchLocked(now)
 	a.tickAttractLocked(now)
 	a.noteOSImageActivityLocked(now)
 	a.syncPreviewLocked()

@@ -17,12 +17,11 @@ import (
 func startupSetup(t *testing.T, pack rooms.Pack) *homeRecoverFixture {
 	t.Helper()
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.roomBudget = rooms.DefaultBudget()
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	app.SetFirstRun(true)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
 	app.mu.Lock()
@@ -169,7 +168,7 @@ func TestStartupSetupNoTimeForAnotherRetry(t *testing.T) {
 
 func TestStartupScreenMatchesSetupPalette(t *testing.T) {
 	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Retro(), theme.Night(), theme.Arcade()} {
-		snap := Snapshot{Grid: testDrawGrid(), Theme: th, Room: RoomSnapshot{Open: true, Starting: true}}
+		snap := Snapshot{Screen: testDrawGrid(), Theme: th, Room: RoomSnapshot{Open: true, Starting: true}}
 		rec := gfx.NewRecorder()
 		drawRoom(rec, snap, nil, map[string]gpuTexture{}, map[string]struct{}{})
 		if th.Name == theme.NameDefault {

@@ -198,8 +198,9 @@ func TestNativeKeyboardsReleaseSharedHIDUsageAfterLastHolder(t *testing.T) {
 	app.session.State = "idle"
 	app.session.CoreKeyboardHID = false
 	app.session.Input = nil
+	app.settingsOpen = true
+	app.openKitNameOSKLocked()
 	app.mu.Unlock()
-	app.HandleCommand(CmdSearch, now)
 	writeKey(firstWriter, 2, 1) // Linux KEY_1 must not inherit either Shift hold.
 	if got := app.Snapshot().OSK.Buffer; got != "1" {
 		t.Fatalf("menu text after shared Shift releases = %q, want 1", got)

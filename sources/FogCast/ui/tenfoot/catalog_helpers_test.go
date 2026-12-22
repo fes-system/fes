@@ -7,7 +7,7 @@ import (
 )
 
 func TestAppCatalogHelpers(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := NewApp(nil, 1280, 720)
 
 	var gotChannel string
 	app.SetCatalogChannelSetter(func(ch string) { gotChannel = ch })

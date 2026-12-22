@@ -118,7 +118,7 @@ func startFirstRunHarness(t *testing.T, prefs *ProgramPreferences, wired string,
 		device.Close()
 		t.Fatal(err)
 	}
-	app := tenfoot.NewApp(client, 1280, 720, 400)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		presenter.Close()
 		device.Close()
@@ -139,7 +139,6 @@ func startFirstRunHarness(t *testing.T, prefs *ProgramPreferences, wired string,
 	}
 	homeRoom := prefs.NativeHomeRoom()
 	prefs.PromoteBootstrapHome(homeRoom, allCores)
-	app.SetHomeRooms(true)
 	app.SetFirstRun(true)
 	app.SetHomeRoom(homeRoom)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

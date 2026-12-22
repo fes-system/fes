@@ -37,12 +37,9 @@ type Options struct {
 	Fullscreen       bool
 	Hidden           bool
 	Smoke            bool
-	MaxGames         int
 	SmokeTimeout     time.Duration
 	SafeAreaPct      float64
 	SafeAreaSet      bool
-	Layout           string
-	LayoutSet        bool
 	NoAttract        bool
 	NoAttractSet     bool
 	PrefsPath        string
@@ -95,7 +92,6 @@ type Options struct {
 	PcMidiSynth         bool
 	PcMidiSynthExplicit bool
 	DisplayModes        bool
-	DisplayResolution   string
 	DisplayRefresh      string
 	CpuHdmiMode         string
 	CpuHdmiCRT          string
@@ -146,9 +142,6 @@ func (o Options) normalized() Options {
 	if o.Height <= 0 {
 		o.Height = 720
 	}
-	if o.MaxGames <= 0 {
-		o.MaxGames = defaultMaxGames
-	}
 	if o.Smoke && o.SmokeTimeout <= 0 {
 		o.SmokeTimeout = 45 * time.Second
 	}
@@ -156,9 +149,6 @@ func (o Options) normalized() Options {
 		o.Hidden = true
 		o.NoAttract = true
 		o.NoAttractSet = true
-		if o.MaxGames > 400 {
-			o.MaxGames = 400
-		}
 		o.APIHost = smokeAPIHost(o.APIBase, o.APIHost)
 	} else {
 		o.APIHost = strings.TrimSpace(o.APIHost)
@@ -178,10 +168,6 @@ func (o Options) normalized() Options {
 		o.SafeAreaPct = DefaultSafeAreaPct
 	}
 	o.SafeAreaPct = clampSafeAreaPct(o.SafeAreaPct)
-	if !o.LayoutSet && prefsErr == nil {
-		o.Layout = prefs.Layout
-	}
-	o.Layout = parseLayout(o.Layout).String()
 	if envTruthy(os.Getenv("FOGCAST_TENFOOT_NO_ATTRACT")) {
 		o.NoAttract = true
 		o.NoAttractSet = true
@@ -257,15 +243,13 @@ func (o Options) normalized() Options {
 	o.PcMidiSynth = prefsErr != nil || prefs.PcMidiSynth == nil || *prefs.PcMidiSynth
 	o.DisplayModes = o.DisplayModes || envTruthy(os.Getenv("FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES"))
 	if prefsErr == nil {
-		o.DisplayResolution = normalizeDisplayResolution(prefs.DisplayResolution)
 		o.DisplayRefresh = normalizeDisplayRefresh(prefs.DisplayRefresh)
 		o.CpuHdmiMode = normalizeCpuHdmiMode(prefs.CpuHdmiMode)
 		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
 		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
 		o.Overrides = prefs.Overrides.Clone()
 	} else {
-		o.DisplayResolution = "auto"
-		o.DisplayRefresh = "auto"
+		o.DisplayRefresh = displayRefresh60
 		o.CpuHdmiMode = "beam"
 		o.CpuHdmiCRT = "none"
 		o.CpuHdmiScale = "bilinear"
@@ -364,7 +348,7 @@ func configuredApp(opts Options) (*App, error) {
 	if !opts.KitHost {
 		auth = launcherHTTPClient(opts.APIToken, opts.TargetID)
 	}
-	app := NewApp(NewClient(opts.APIBase, auth).withAPIHost(opts.APIHost), opts.Width, opts.Height, opts.MaxGames)
+	app := NewApp(NewClient(opts.APIBase, auth).withAPIHost(opts.APIHost), opts.Width, opts.Height)
 	app.kitHost = opts.KitHost
 	app.managedKitSoftware = opts.KitHost && os.Getenv("FES_SOFTWARE_MANAGED") == "1"
 	app.kitV2InputDisabled = opts.KitHost && opts.NativeKeyboardV2 && !nativeKeyboardInputEnabled(opts)
@@ -399,11 +383,9 @@ func configuredApp(opts Options) (*App, error) {
 		fmt.Fprintf(os.Stderr, "tenfoot: %v\n", roomErr)
 	}
 	app.SetRooms(roomIndex, opts.RoomsDir)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.SetDebugHUD(opts.DebugHUD)
 	app.SetPrefsPath(opts.prefsPath())
-	app.SetLayout(parseLayout(opts.Layout))
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetMenuSounds(opts.MenuSounds)
@@ -413,7 +395,6 @@ func configuredApp(opts Options) (*App, error) {
 	app.pcMidiSynthExplicit = opts.PcMidiSynthExplicit
 	app.mu.Unlock()
 	app.SetDisplayModesEnabled(opts.DisplayModes)
-	app.SetDisplayResolution(opts.DisplayResolution)
 	app.SetDisplayRefresh(opts.DisplayRefresh)
 	app.SetCpuHdmiMode(opts.CpuHdmiMode)
 	app.SetCpuHdmiCRT(opts.CpuHdmiCRT)
