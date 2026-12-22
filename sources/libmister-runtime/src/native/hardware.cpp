@@ -1803,6 +1803,20 @@ bool NativeHardware::ActiveMisterShell() const
 		active_driver_ == ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
 }
 
+Error NativeHardware::CoreOptions(std::vector<CoreOption>* options)
+{
+	if (!ActiveMisterShell()) return Hardware::CoreOptions(options);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->Options(options,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
+{
+	if (!ActiveMisterShell()) return Hardware::SetCoreOption(id, value);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->SetOption(id, value,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
@@ -1811,9 +1825,8 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
-	if (!cartridge.game_id.empty()) {
-		if (!active_package_ || active_package_->info().descriptor.core.id != kMisterNeoGeoCoreId)
-			return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	if (!cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterNeoGeoCoreId) {
 		std::vector<std::uint8_t> container;
 		const Error error = MisterNeoGeoReadBound(path, size, cartridge.base_media_id, clock_, deadline, &container);
 		if (!error.ok()) return error;
@@ -1828,7 +1841,30 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	std::vector<std::uint8_t> bytes(size);
 	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
-	return active_driver_->LoadMedia(bytes, deadline);
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
+		return active_driver_->LoadMedia(bytes, deadline);
+	// The game's digest is its own file's, without the user's boot ROMs.
+	MisterBootLoad boot;
+	error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	Sha256 digest;
+	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(cartridge.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (!error.ok()) return error;
+	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+	if (error.ok()) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
 }
 
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)

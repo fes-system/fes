@@ -1305,6 +1305,7 @@ void ata(Bench &b) {
     uint16_t first = b.inw(0x1f0);
     for (int n = 1; n < 256; ++n) b.inw(0x1f0);
     check("CHS addressing through the IDENTIFY geometry", (first & 0xff) == 0x77, hex(first));
+
     // An ATA drive ends a transfer with the task file at its last sector,
     // which Windows' WDCTRL checks after an INT 13h read.
     b.wait([&] { return (b.in(0x1f7) & 0x80) == 0; }, 1000);
@@ -1337,6 +1338,32 @@ void ata(Bench &b) {
           verify_done && b.in(0x1f2) == 0 && b.in(0x1f3) == 81 && b.in(0x1f4) == 0 &&
           b.in(0x1f5) == 0 && b.in(0x1f6) == 0xe0 && (b.in(0x1f7) & 0x41) == 0x40,
           hex(b.in(0x1f6)) + " " + hex(b.in(0x1f5)) + " " + hex(b.in(0x1f4)) + " " + hex(b.in(0x1f3)));
+
+    // Reinitialize translation with the maximum head count. The command
+    // latches the task-file inputs before the multiplier runs under BSY.
+    auto init_geometry = [&](uint8_t heads, uint8_t spt) {
+        b.out(0x1f6, 0xa0 | (heads - 1));
+        b.out(0x1f2, spt);
+        b.out(0x1f7, 0x91);
+        bool ready = b.wait([&] { return (b.in(0x1f7) & 0x80) == 0; }, 10000);
+        b.out(0x1f7, 0xec);
+        ready = ready && b.wait([&] { return (b.in(0x1f7) & 0x88) == 0x08; }, 10000);
+        for (auto &word : identify) word = b.inw(0x1f0);
+        uint32_t cylinders = SECTORS / (heads * spt);
+        return ready && identify[54] == cylinders && identify[55] == heads && identify[56] == spt &&
+               (identify[57] | uint32_t(identify[58]) << 16) == cylinders * heads * spt;
+    };
+    check("INITIALIZE DEVICE PARAMETERS latches 16 heads and reports the translated capacity",
+          init_geometry(16, 9));
+    const uint32_t translated_lba = (16 + 2) * 9 + 2;
+    b.image[translated_lba * 512] = 0x69;
+    b.out(0x1f2, 1); b.out(0x1f3, 3); b.out(0x1f4, 1); b.out(0x1f5, 0); b.out(0x1f6, 0xa2);
+    b.out(0x1f7, 0x20);
+    b.wait([&] { return (b.in(0x1f7) & 0x88) == 0x08; }, 10000);
+    uint16_t translated = b.inw(0x1f0);
+    for (int n = 1; n < 256; ++n) b.inw(0x1f0);
+    check("CHS addressing uses reinitialized translation", (translated & 0xff) == 0x69, hex(translated));
+    check("INITIALIZE DEVICE PARAMETERS restores the original geometry", init_geometry(HEADS, SPT));
 
     b.out(0x1f2, 1); b.out(0x1f3, 0xff); b.out(0x1f4, 0xff); b.out(0x1f5, 0); b.out(0x1f6, 0xe0);
     b.out(0x1f7, 0x20);

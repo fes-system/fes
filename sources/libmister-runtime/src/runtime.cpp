@@ -1609,6 +1609,32 @@ public:
 		return error;
 	}
 
+	Error CoreOptions(const std::string& package_id, std::uint64_t generation,
+		const CoreOptionChange* change, std::vector<CoreOption>* options)
+	{
+		if (!ValidPackageId(package_id) || generation == 0 || options == nullptr)
+			return Invalid("invalid core settings request");
+		{
+			std::unique_lock<std::mutex> lock(mutex_);
+			WaitForMenuFrame(lock);
+			if (busy_ || !started_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development)
+				return Busy("core settings are not available");
+			if (generation != active_generation_ || generation != status_.generation ||
+				package_id != status_.active_package.package_id)
+				return Invalid("core settings package or generation changed");
+			busy_ = true;
+		}
+		Error error = change ? hardware_.SetCoreOption(change->id, change->value) : Error{};
+		if (error.ok()) error = hardware_.CoreOptions(options);
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			busy_ = false;
+		}
+		condition_.notify_all();
+		return error;
+	}
+
 	Error EjectMedia(const std::string& package_id, std::uint64_t generation,
 		std::uint8_t unit)
 	{
@@ -3409,6 +3435,12 @@ Error Runtime::InsertMedia(const std::string& path, const std::string& package_i
 {
 	return impl_->InsertMedia(path, package_id, generation, unit, size);
 }
+Error Runtime::CoreOptions(const std::string& package_id, std::uint64_t generation,
+	const CoreOptionChange* change, std::vector<CoreOption>* options)
+{
+	return impl_->CoreOptions(package_id, generation, change, options);
+}
+
 Error Runtime::EjectMedia(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t unit)
 {
