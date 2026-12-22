@@ -84,6 +84,21 @@ ABI uses package import/selection/launch rather than a kit-file swap or OS updat
 An appliance update is the designated baseline only when the status file names
 it. After use, restore the baseline image and bundle that file names.
 
+## Developer mode and holding a kit
+
+A kit offers itself to the test pool only in developer mode, which is off by
+default. Turn it on in Settings → About → Developer mode. Home then has
+**Hold kit** in its header, and its footer says who has the kit.
+
+Holding keeps new test jobs off the kit until **Release kit**. It does not stop
+a job that already has the kit; the footer shows that job until it finishes.
+The hold survives a restart.
+
+The choice is `/media/fat/fogcast/dev-mode.json`, for example
+`{"enabled":true,"hold":false}`. A developer can also add that file to a new
+card. The pool must read it before each claim and write the job's name, one
+line, to `/run/fogcast/dev-user` while it has the kit.
+
 ## Claim a development session
 
 From `sources/misteross`, using your private FogCast configuration:

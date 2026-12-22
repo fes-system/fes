@@ -293,6 +293,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickThemeRevertLocked(now)
 	a.tickDisplayRefreshLocked(now)
 	a.tickSetupLocked(now)
+	a.tickDevModeLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.tickAttractLocked(now)
