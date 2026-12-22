@@ -1,11 +1,14 @@
 import ast
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import math
 import struct
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -899,6 +902,43 @@ class Frames(unittest.TestCase):
         self.assertEqual(bands, [(2, 12), (20, 30), (36, 46), (46, 56)])
         self.assertEqual(conf.text_rows(bytes(width * height * 3), width), [])
 
+    def test_text_rows_finds_native_7px_rows_without_bleed(self):
+        width, height = 384, 272
+        bg = bytes([46, 44, 155])
+        fg = bytes([112, 109, 235])
+        raw = bytearray(bg * (width * height))
+
+        def paint_text(y0, y1):
+            for y in range(y0, y1):
+                for x in range(40, 220, 3):
+                    i = (y * width + x) * 3
+                    raw[i:i + 3] = fg
+
+        # Simulate C64 7px rows: reverse-video row (171..178) with 1px solid bar
+        # on y=178 (4 transitions), then 664 BLOCKS FREE. (179..186) and READY. (187..194).
+        paint_text(171, 178)
+        raw[(178 * width + 48) * 3:(178 * width + 250) * 3] = fg * (250 - 48)
+        paint_text(179, 186)
+        paint_text(187, 194)
+
+        self.assertEqual(conf.text_rows(bytes(raw), width), [(171, 178), (179, 186), (187, 194)])
+        self.assertEqual(conf.text_rows(b"", width), [])
+        self.assertEqual(conf.text_rows(bytes(raw), 0), [])
+
+    def test_text_rows_preserves_hd_threshold_and_padding(self):
+        width, height = 1280, 720
+        raw = bytearray(width * height * 3)
+
+        def paint_text(y0, y1):
+            for y in range(y0, y1):
+                for x in range(40, 400, 4):
+                    i = (y * width + x) * 3
+                    raw[i:i + 6] = bytes([255]) * 6
+
+        paint_text(100, 107)  # 7px noise: ignored at >=500p
+        paint_text(200, 220)  # 20px text row: kept with pad=4
+        self.assertEqual(conf.text_rows(bytes(raw), width), [(196, 224)])
+
     def test_frame_delta(self):
         a = bytes(300)
         self.assertEqual(conf.frame_delta(a, a), 0.0)
@@ -1364,6 +1404,77 @@ class Main(unittest.TestCase):
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray", filters)
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray,negate", filters)
 
+    def test_ocr_small_and_hd_frames(self) -> None:
+        def make_png(width: int, height: int) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 120
+
+        with tempfile.TemporaryDirectory() as tmp:
+            small_png = Path(tmp) / "small.png"
+            small_png.write_bytes(make_png(384, 272))
+            raw_small = bytearray([46, 44, 155] * (384 * 272))
+            for y in range(179, 186):
+                for x in range(40, 200, 3):
+                    i = (y * 384 + x) * 3
+                    raw_small[i:i + 3] = bytes([112, 109, 235])
+
+            calls = []
+
+            def fake_run(cmd, **_kw):
+                if "-vf" in cmd:
+                    calls.append(("vf", cmd[cmd.index("-vf") + 1], Path(cmd[-1]).name))
+                if "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=bytes(raw_small))
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            tess_calls = []
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", side_effect=lambda p, psm: (tess_calls.append((p.name, psm)) or "")):
+                conf.ocr(small_png)
+
+            frame_filters = [f for _, f, name in calls if name.startswith("frame-")]
+            row_filters = [f for _, f, name in calls if name.startswith("row-")]
+            self.assertNotIn("format=gray,scale=iw/2:-1:flags=area", frame_filters)
+            self.assertIn("scale=iw*4:ih*4:flags=neighbor,format=gray,normalize", frame_filters)
+            self.assertIn("scale=iw*4:ih*4:flags=neighbor,format=gray,normalize,negate", frame_filters)
+            self.assertEqual(row_filters, [
+                "crop=iw:7:0:179,format=gray,normalize,scale=iw*4:ih*4:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+                "crop=iw:7:0:179,format=gray,normalize,negate,scale=iw*4:ih*4:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+            ])
+            self.assertIn(("row-0179-0.png", 7), tess_calls)
+            self.assertIn(("row-0179-1.png", 7), tess_calls)
+
+            hd_png = Path(tmp) / "hd.png"
+            hd_png.write_bytes(make_png(1280, 720))
+            calls.clear()
+            tess_calls.clear()
+            raw_hd = bytearray(1280 * 720 * 3)
+            for y in range(100, 120):
+                for x in range(40, 400, 4):
+                    i = (y * 1280 + x) * 3
+                    raw_hd[i:i + 6] = bytes([255]) * 6
+
+            def fake_run_hd(cmd, **_kw):
+                if "-vf" in cmd:
+                    calls.append(("vf", cmd[cmd.index("-vf") + 1], Path(cmd[-1]).name))
+                if "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=bytes(raw_hd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run_hd), \
+                 mock.patch("scripts.de25_conformance.tesseract", side_effect=lambda p, psm: (tess_calls.append((p.name, psm)) or "")):
+                conf.ocr(hd_png)
+
+            self.assertEqual(
+                [f for _, f, name in calls if name.startswith("frame-")],
+                ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"],
+            )
+            self.assertEqual(
+                [f for _, f, name in calls if name.startswith("row-")],
+                ["crop=iw:28:0:96,format=gray"],
+            )
+            self.assertIn(("row-0096.png", 7), tess_calls)
+
     def test_skip_hdmi_audio_marks_report_and_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
@@ -1378,6 +1489,140 @@ class Main(unittest.TestCase):
             self.assertEqual(report["verdict"], "PASS")
             self.assertTrue(report["skipped_hdmi_audio"])
             self.assertIn("skipped_hdmi_audio", report["checks"]["tone"]["detail"])
+
+    def _start_wav_server(self, *, status: int = 200, source: str = "fpga_fifo",
+                          amplitude: float = 8000.0, freq_hz: float = 440.0,
+                          chunks: int = 40):
+        frames_per_chunk = 960  # 20 ms at 48 kHz
+        wav_header = struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF", 0xFFFFFFFF, b"WAVE",
+            b"fmt ", 16, 1, 2, 48000, 48000 * 4, 4, 16,
+            b"data", 0xFFFFFFFF,
+        )
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if status != 200:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/plain")
+                    self.end_headers()
+                    self.wfile.write(b"unavailable")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                if source:
+                    self.send_header("X-FES-Audio-Source", source)
+                self.end_headers()
+                try:
+                    self.wfile.write(wav_header)
+                    self.wfile.flush()
+                    phase = 0
+                    for _ in range(chunks):
+                        buf = bytearray()
+                        for _i in range(frames_per_chunk):
+                            v = int(amplitude * math.sin(2.0 * math.pi * freq_hz * phase / 48000.0)) if amplitude else 0
+                            buf.extend(struct.pack("<hh", v, v))
+                            phase += 1
+                        self.wfile.write(buf)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, t, f"http://127.0.0.1:{srv.server_port}/api/v1/session/audio/stream?format=wav"
+
+    def test_network_audio_fpga_fifo_tone_passes(self) -> None:
+        srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=8000.0, freq_hz=440.0, chunks=50)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200, "tone_hz": 440}}}]
+                # Give the daemon reader thread a moment to capture the streamed chunks.
+                real_sleep = __import__("time").sleep
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertEqual(report["audio_source"], "fpga_fifo")
+                self.assertNotIn("skipped_hdmi_audio", report)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_fpga_fifo_silence_fails(self) -> None:
+        srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=0.0, chunks=50)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                real_sleep = __import__("time").sleep
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out, audio_url=url)
+                self.assertEqual(report["verdict"], "FAIL")
+                self.assertEqual(report["audio_source"], "fpga_fifo")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_silence_fallback_skips_when_allowed(self) -> None:
+        srv, t, url = self._start_wav_server(source="silence", amplitude=0.0, chunks=10)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out,
+                                      skip_hdmi_audio=True, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertTrue(report["skipped_hdmi_audio"])
+                self.assertEqual(report["audio_source"], "silence")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
+    def test_network_audio_http_404_skips_when_allowed(self) -> None:
+        srv, t, url = self._start_wav_server(status=404)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.tap.return_value = {"ok": True}
+                steps = [{"name": "tone", "keys": ["space"], "expect": {"audio": {"min_rms": 200}}}]
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.spectrum", steps, ["fes.audio.hdmi"], host,
+                                      "http://127.0.0.1/frame", out,
+                                      skip_hdmi_audio=True, audio_url=url)
+                self.assertEqual(report["verdict"], "PASS")
+                self.assertTrue(report["skipped_hdmi_audio"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
 
 
 if __name__ == "__main__":

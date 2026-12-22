@@ -18,7 +18,7 @@ import (
 
 func readyNativeBindingApp(t *testing.T) *App {
 	t.Helper()
-	a := newTestApp(NewClient("http://unused.invalid", nil), 1280, 720, 20)
+	a := newTestApp(NewClient("http://unused.invalid", nil), 1280, 720)
 	agent := strings.Repeat("e", 32)
 	lease := strings.Repeat("b", 64)
 	a.mu.Lock()
@@ -664,7 +664,7 @@ func TestNativeAppObservationFreshnessUsesRequestStart(t *testing.T) {
 				body = `{"ready":true,"target":{"reachable":true,"connection":{"state":"active"}}}`
 			}
 			tr := &nativeDelayedObservationTransport{started: make(chan struct{}), release: make(chan struct{}), body: body}
-			a := newTestApp(NewClient("http://unused.invalid", &http.Client{Transport: tr}), 1280, 720, 20)
+			a := newTestApp(NewClient("http://unused.invalid", &http.Client{Transport: tr}), 1280, 720)
 			defer a.Stop()
 			done := make(chan struct{})
 			go func() {
@@ -693,7 +693,7 @@ func TestNativeAppObservationFreshnessUsesRequestStart(t *testing.T) {
 }
 
 func TestNativeAppBoundaryRemainsDisabledWithoutExplicitPermit(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720)
 	defer a.Stop()
 	a.mu.Lock()
 	a.delegatedV2Active = true
@@ -737,7 +737,7 @@ func TestNativeAppUIOnlySnapshotDoesNotAuthorizeGuest(t *testing.T) {
 
 func TestNativeAppGateF12StillStopsWithoutLegacyKeyboardWrite(t *testing.T) {
 	client, stopCalled, releaseStop := blockingStopClient(t)
-	a := newTestApp(client, 1280, 720, 20)
+	a := newTestApp(client, 1280, 720)
 	defer a.Stop()
 	defer releaseStop()
 	a.mu.Lock()
@@ -895,7 +895,7 @@ func TestNativeAppBoundaryBuffersReleaseBeforeBeginAck(t *testing.T) {
 }
 
 func TestNativeAppGuestQuarantinePreservesOtherUISources(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720)
 	defer a.Stop()
 	now := time.Unix(100, 0)
 	a.mu.Lock()

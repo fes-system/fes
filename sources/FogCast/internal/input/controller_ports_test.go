@@ -11,10 +11,11 @@ import (
 )
 
 type portWrite struct {
-	id            string
-	generation    uint64
-	port, buttons uint8
-	keypad        uint16
+	id         string
+	generation uint64
+	port       uint8
+	buttons    uint16
+	keypad     uint16
 }
 
 type portsLifecycleControl struct {
@@ -47,7 +48,7 @@ func TestTargetControllerPortsStopHeldBothAndRecoveryAttach(t *testing.T) {
 	generation := uint64(1)
 	controller.ConfigureControllerPorts(func(context.Context) (*ControllerBinding, error) {
 		return &ControllerBinding{PackageID: "pkg", Generation: generation}, nil
-	}, func(ctx context.Context, id string, gen uint64, port, buttons uint8, keypad uint16) error {
+	}, func(ctx context.Context, id string, gen uint64, port uint8, buttons, keypad uint16) error {
 		return runtime.SetController(ctx, misterruntime.ControllerRequest{PackageID: id, Generation: gen, Port: port, Buttons: buttons, Keypad: keypad})
 	})
 	t.Cleanup(func() { control.fault = false; _ = controller.Close() })
@@ -100,7 +101,7 @@ func TestTargetControllerPortsStopHeldBothAndRecoveryAttach(t *testing.T) {
 
 func TestControllerPortsIndependentMasksOverlapAndRelease(t *testing.T) {
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
@@ -120,7 +121,7 @@ func TestControllerPortsIndependentMasksOverlapAndRelease(t *testing.T) {
 	apply(1, remoteinput.KindButton, remoteinput.ButtonDPadRight, remoteinput.ActionPress, 0)
 	apply(1, remoteinput.KindAxis, remoteinput.AxisLeftX, remoteinput.ActionAbsolute, 0)
 	apply(1, remoteinput.KindButton, remoteinput.KeypadHash, remoteinput.ActionPress, 0)
-	wantButtons := []uint8{16, 16, 0, 24, 24, 24, 24}
+	wantButtons := []uint16{16, 16, 0, 24, 24, 24, 24}
 	for i, want := range wantButtons {
 		if writes[i].buttons != want || writes[i].id != "package" || writes[i].generation != 7 {
 			t.Fatalf("write %d=%+v", i, writes[i])
@@ -144,10 +145,38 @@ func TestControllerPortsIndependentMasksOverlapAndRelease(t *testing.T) {
 	}
 }
 
+// A MiSTer port's pads have X, Y, L and R; other ports cores refuse them.
+func TestControllerPortsTwelveButtonPads(t *testing.T) {
+	var writes []portWrite
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
+		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
+		return nil
+	}}
+	press := func(port uint8, code remoteinput.Code) error {
+		return sink.Apply(protocol.InputFrame{Player: port, Device: 1, Kind: 1, Action: 1, Code: uint16(code)})
+	}
+	_ = sink.bind(&ControllerBinding{PackageID: "eight", Generation: 1})
+	if err := press(0, remoteinput.ButtonX); err == nil || len(writes) != 0 {
+		t.Fatalf("an eight-button pad took X: %v %+v", err, writes)
+	}
+	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, Shoulders: true})
+	for _, code := range []remoteinput.Code{remoteinput.ButtonA, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
+		if err := press(1, code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last := writes[len(writes)-1]; last != (portWrite{"twelve", 2, 1, 0xf10, 0}) {
+		t.Fatalf("last write %+v", last)
+	}
+	if err := press(0, remoteinput.ButtonC); err == nil {
+		t.Fatal("a twelve-button pad took C")
+	}
+}
+
 func TestControllerPortsPartialFailureRetainsOldBindingAndReleasesBoth(t *testing.T) {
 	fail := false
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		if fail && port == 0 {
 			return errors.New("stale generation")
@@ -187,7 +216,7 @@ func TestControllerPortsPartialFailureRetainsOldBindingAndReleasesBoth(t *testin
 func TestControllerPortsRejectBeforeMutationAndPreserveLegacy(t *testing.T) {
 	legacy := &recordingSink{}
 	writes := 0
-	sink := &controllerPortsSink{fallback: legacy, poster: func(context.Context, string, uint64, uint8, uint8, uint16) error { writes++; return nil }}
+	sink := &controllerPortsSink{fallback: legacy, poster: func(context.Context, string, uint64, uint8, uint16, uint16) error { writes++; return nil }}
 	f := protocol.InputFrame{Player: 0, Device: 1, Kind: 1, Action: 1, Code: 104}
 	if err := sink.Apply(f); err != nil {
 		t.Fatal(err)
@@ -207,7 +236,7 @@ func TestControllerPortsRejectBeforeMutationAndPreserveLegacy(t *testing.T) {
 }
 
 func TestControllerSelectStartWireBits(t *testing.T) {
-	for code, want := range map[remoteinput.Code]uint8{remoteinput.ButtonSelect: 64, remoteinput.ButtonStart: 128} {
+	for code, want := range map[remoteinput.Code]uint16{remoteinput.ButtonSelect: 64, remoteinput.ButtonStart: 128} {
 		got, keypad := controllerSnapshot(remoteinput.Snapshot{Pressed: []remoteinput.Code{code}}, false)
 		if keypad != 0 {
 			t.Fatalf("code %d keypad=%d without keypad ports", code, keypad)
@@ -221,7 +250,7 @@ func TestControllerSelectStartWireBits(t *testing.T) {
 func TestControllerKeypadPortsStartSelectAliasKeypad(t *testing.T) {
 	cases := []struct {
 		pressed     []remoteinput.Code
-		wantButtons uint8
+		wantButtons uint16
 		wantKeypad  uint16
 	}{
 		{[]remoteinput.Code{remoteinput.ButtonStart}, 128, 1 << 1},
@@ -240,7 +269,7 @@ func TestControllerKeypadPortsStartSelectAliasKeypad(t *testing.T) {
 
 func TestControllerKeypadPortsStartPressesAndReleasesKeypadOne(t *testing.T) {
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
@@ -265,7 +294,7 @@ func TestControllerPortsFocusReleaseClearsRetainedSource(t *testing.T) {
 	for _, source := range []inputSource{sourceLocal, sourceRemote} {
 		t.Run(map[inputSource]string{sourceLocal: "local", sourceRemote: "remote"}[source], func(t *testing.T) {
 			var writes []portWrite
-			sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+			sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 				writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 				return nil
 			}}

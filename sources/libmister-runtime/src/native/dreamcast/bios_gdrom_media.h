@@ -207,6 +207,52 @@ private:
     }
 
 public:
+    // The FESGDI1 image places the BIOS, flash and each track immediately
+    // after a 4 KiB table. Keep a single file open for the entire session.
+    bool mount_image(const std::string& path, std::vector<uint8_t>& firmware) {
+        if (firmware.size() != 0x220000 || path.empty() || path.front() != '/')
+            return false;
+        uint64_t size;
+        auto file = open_readonly(path, AT_FDCWD, size);
+        std::array<uint8_t, 4096> header;
+        const uint8_t magic[] = {'F','E','S','G','D','I','1',0};
+        if (!file || size > (uint64_t(2) << 30) || (size & 511) ||
+            std::fread(header.data(), 1, header.size(), file.get()) != header.size() ||
+            !std::equal(std::begin(magic), std::end(magic), header.begin()))
+            return false;
+        const auto word = [&](unsigned i) {
+            const auto* p = &header[i];
+            return uint32_t(p[0]) | uint32_t(p[1]) << 8 |
+                uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+        };
+        const unsigned n = word(8);
+        if ((n && (n < 3 || n > 99)) || word(12) ||
+            std::any_of(header.begin() + 16 * (n + 1), header.end(), [](uint8_t b) { return b != 0; }))
+            return false;
+        BiosGdromMedia candidate;
+        uint64_t offset = header.size() + firmware.size();
+        for (unsigned i = 0; i < n; ++i) {
+            const unsigned pos = 16 * (i + 1);
+            Track t{word(pos), word(pos + 4), word(pos + 8), word(pos + 12), 0, offset};
+            if (t.start >= t.end || t.end > max_fad || (t.control != 0 && t.control != 4) ||
+                (t.stride != raw_size && !(t.data() && t.stride == sector_size)) ||
+                (i && t.start < candidate.tracks_.back().end) ||
+                (i == 0 && (!t.data() || t.start != first_fad)) ||
+                (i == 1 && (t.data() || t.start >= high_fad)) ||
+                (i == 2 && (!t.data() || t.start != high_fad)))
+                return false;
+            offset += uint64_t(t.end - t.start) * t.stride;
+            candidate.tracks_.push_back(t);
+        }
+        if (offset > size || size - offset >= 512 ||
+            std::fread(firmware.data(), 1, firmware.size(), file.get()) != firmware.size())
+            return false;
+        candidate.gd_ = n != 0;
+        if (n) candidate.files_.push_back({path, std::move(file), size});
+        *this = std::move(candidate);
+        return true;
+    }
+
     bool mount(const std::string& path, bool gd, bool strict = false) {
         const auto dot = path.find_last_of('.');
         const auto slash = path.find_last_of('/');

@@ -168,6 +168,16 @@ private source copy. Whole-file input/result hashes and the patch hash must
 match. The recipe reuses the existing locked image builder and kernel extraction
 helpers.
 
+The build enables `CONFIG_FES_DE25_STATIC_EXPANSION=y` and records
+`"hdmi_pr_shell_contract": "de25-hdmi-pr-shell-v1"` by default (pass
+`--no-static-expansion` only for negative testing). Managed DE25 Linux images
+(`managed_base`, `managed_factory`, `make build BOARD=de25-nano`) require this
+capability and verify `/usr/share/fes/kernel-modules.json` against the built
+kernel's `kernel_notes_sha256`. Live partial reconfiguration inside the
+persistent shell also requires the locked PR BL31 FIT (`14e909c7...`, installed
+as `/u-boot.itb` on Linux-only cards or `/FES/LINUX.ITB` on dual-boot cards; see
+[image/de25-nano/pr-isolation-fix/README.md](../../de25-nano/pr-isolation-fix/README.md)).
+
 The build verifies required built-ins, release 6.12.11-fes-de25-owner, absence of
 KUnit hooks, required linked symbols, and the compiled DTB using the exact pinned
 libfdt implementation. Outputs include Image, de25-owner.dtb, kernel.config,

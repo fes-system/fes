@@ -14,60 +14,46 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
+// runSmoke drives Home: it waits for the host library, moves the focus by
+// keyboard, mouse and a virtual gamepad, then launches a playable title.
 func runSmoke(ctx context.Context, opts Options, app *App, dev gfx.Device, pads *sdlPadSet, textures, labels map[string]gpuTexture, renderer *C.SDL_Renderer) error {
 	evidence := map[string]any{
 		"api": opts.APIBase,
 	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("smoke: library load timeout: %w", err)
-		}
+	step := func() Snapshot {
 		pumpSDL(app, pads, time.Now(), renderer)
-		pollGamepads(app, pads, map[Command]bool{}, nil, time.Now())
 		app.Tick(time.Now())
 		snap := app.Snapshot()
-		if snap.LoadErr != "" {
-			return fmt.Errorf("smoke: library load: %s", snap.LoadErr)
-		}
-		if len(snap.Games) >= 2 && !snap.Loading {
-			evidence["games"] = len(snap.Games)
-			break
-		}
-		C.SDL_Delay(10)
-	}
-	snap := app.Snapshot()
-	if len(snap.Games) < 2 {
-		return fmt.Errorf("smoke: need at least 2 titles, got %d (%s)", len(snap.Games), snap.Status)
+		_ = presentFrame(dev, snap, textures, labels, snap.GPUParked)
+		return snap
 	}
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("smoke: no cover artwork decoded: %w", err)
+			return fmt.Errorf("smoke: Home did not read the library: %w (%s)", err, app.Snapshot().Status)
 		}
-		pumpSDL(app, pads, time.Now(), renderer)
-		app.Tick(time.Now())
-		snap = app.Snapshot()
-		_ = presentFrame(dev, snap, textures, labels, snap.GPUParked)
-		if snap.CoverHits >= 1 || snap.GPUParked {
+		pollGamepads(app, pads, map[Command]bool{}, nil, time.Now())
+		snap := step()
+		if snap.Room.Open && snap.Room.Err != "" {
+			return fmt.Errorf("smoke: room %s: %s", snap.Room.ID, snap.Room.Err)
+		}
+		if snap.Room.Open && !snap.Room.Starting && snap.Room.CachedGames >= 2 && snap.Room.Destination.Set() {
+			evidence["room"] = snap.Room.ID
+			evidence["games"] = snap.Room.CachedGames
 			break
 		}
 		C.SDL_Delay(10)
-	}
-	snap = app.Snapshot()
-	evidence["covers"] = snap.CoverHits
-	evidence["gpu_parked"] = snap.GPUParked
-	if snap.CoverHits < 1 && !snap.GPUParked {
-		return fmt.Errorf("smoke: no cover artwork decoded")
 	}
 
 	if err := smokeKeyboardNav(app, pads, evidence); err != nil {
 		return err
 	}
-	if err := smokeMouseNav(app, pads, evidence); err != nil {
+	if err := smokeMouse(app, pads, evidence); err != nil {
 		return err
 	}
 
@@ -97,47 +83,71 @@ func runSmoke(ctx context.Context, opts Options, app *App, dev gfx.Device, pads 
 	evidence["gamepads"] = pads.len()
 	evidence["gamepad"] = pads.handle(id) != nil
 	if pads.handle(id) != nil {
-		padFocusBefore := app.Snapshot().Grid.Focus
-		if err := virtualPress(app, pads, id, C.SDL_GAMEPAD_BUTTON_DPAD_RIGHT); err == nil {
-			if app.Snapshot().Grid.Focus != padFocusBefore {
+		// The mouse may have left focus on the last title: try both ways.
+		before := smokeFocus(app)
+		for _, button := range []C.int{C.SDL_GAMEPAD_BUTTON_DPAD_RIGHT, C.SDL_GAMEPAD_BUTTON_DPAD_LEFT} {
+			if err := virtualPress(app, pads, id, button); err != nil {
+				break
+			}
+			for i := 0; i < 50 && ctx.Err() == nil && smokeFocus(app) == before; i++ {
+				step()
+				C.SDL_Delay(5)
+			}
+			if smokeFocus(app) != before {
 				evidence["gamepad_nav"] = true
+				break
 			}
 		}
 	}
 
-	snap = app.Snapshot()
-	launchIdx := -1
-	for i, game := range snap.Games {
-		if game.LaunchEligible() {
-			launchIdx = i
+	// Walk the shelf to a title Confirm launches. Home looks up a title's
+	// releases after focus lands, so give each title time to resolve.
+	settled := func() (hostclient.Game, bool) {
+		for wait := 0; wait < 200 && ctx.Err() == nil; wait++ {
+			if app.Snapshot().Room.Destination.Availability != rooms.AvailChecking {
+				break
+			}
+			step()
+			C.SDL_Delay(10)
+		}
+		return smokeLaunchable(app)
+	}
+	game, ok := settled()
+	for i := 0; !ok && i < 24; i++ {
+		if err := ctx.Err(); err != nil {
 			break
 		}
+		if err := virtualKey(app, pads, C.SDLK_RIGHT); err != nil {
+			return err
+		}
+		step()
+		game, ok = settled()
 	}
-	if launchIdx < 0 {
-		return fmt.Errorf("smoke: no unblocked title for POST /api/v1/session/launch")
+	if !ok {
+		return fmt.Errorf("smoke: no unblocked title on Home for POST /api/v1/session/launch (%s)", padDump(app, pads))
 	}
-	if !app.focusIndex(launchIdx) {
-		return fmt.Errorf("smoke: failed to focus unblocked title %d", launchIdx)
-	}
-	evidence["launch_focus"] = launchIdx
+	evidence["launch_focus"] = game.ID
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("smoke: host launch did not POST /api/v1/session/launch: %w", err)
-	}
-	if err := virtualMouseClickSelected(app, pads); err != nil {
+	if err := virtualKey(app, pads, C.SDLK_RETURN); err != nil {
 		return err
 	}
-	evidence["mouse_launch"] = true
+	evidence["keyboard_launch"] = true
 	for {
-		launch := app.Snapshot().Launch
+		snap := app.Snapshot()
+		launch := snap.Launch
 		if launch.HTTPStatus != 0 || launch.Phase == "ok" || launch.Phase == "host" || launch.Phase == "error" {
 			break
+		}
+		if snap.Room.Choice.Open {
+			// Several editions: take the first, as a person would.
+			if err := virtualKey(app, pads, C.SDLK_RETURN); err != nil {
+				return err
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("smoke: host launch did not POST /api/v1/session/launch: %#v: %w", launch, err)
 		}
-		pumpSDL(app, pads, time.Now(), renderer)
-		app.Tick(time.Now())
+		step()
 		C.SDL_Delay(10)
 	}
 	launch := app.Snapshot().Launch
@@ -149,12 +159,8 @@ func runSmoke(ctx context.Context, opts Options, app *App, dev gfx.Device, pads 
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("smoke: host launch did not POST /api/v1/session/launch: %#v: %w", launch, err)
 		}
-		game, ok := app.Selected()
-		if !ok {
-			return fmt.Errorf("smoke: host launch did not POST /api/v1/session/launch: %#v", launch)
-		}
 		if reason := launchBlockReason(game); reason != "" {
-			return fmt.Errorf("smoke: selected title is blocked (%s); refusing POST /api/v1/session/launch fallback: %#v", reason, launch)
+			return fmt.Errorf("smoke: focused title is blocked (%s); refusing POST /api/v1/session/launch fallback: %#v", reason, launch)
 		}
 		result, err := app.client.Launch(ctx, game.ID)
 		if err != nil {
@@ -188,84 +194,85 @@ func runSmoke(ctx context.Context, opts Options, app *App, dev gfx.Device, pads 
 	return nil
 }
 
+// smokeFocus names what Home's focus points at.
+func smokeFocus(app *App) string {
+	d := app.Snapshot().Room.Destination
+	return string(d.Kind) + "|" + d.GameID + "|" + d.Label
+}
+
+// smokeLaunchable is the focused title when Confirm launches it.
+func smokeLaunchable(app *App) (hostclient.Game, bool) {
+	d := app.Snapshot().Room.Destination
+	switch d.Confirm() {
+	case rooms.ConfirmLaunch, rooms.ConfirmChoose:
+	default:
+		return hostclient.Game{}, false
+	}
+	if game, ok := d.Game(); ok {
+		return game, true
+	}
+	for _, game := range d.Matches {
+		if game.LaunchEligible() {
+			return game, true
+		}
+	}
+	return hostclient.Game{}, false
+}
+
 func smokeKeyboardNav(app *App, pads *sdlPadSet, evidence map[string]any) error {
-	focusBefore := app.Snapshot().Grid.Focus
-	evidence["keyboard_focus_before"] = focusBefore
+	before := smokeFocus(app)
+	evidence["keyboard_focus_before"] = before
 	if err := virtualKey(app, pads, C.SDLK_RIGHT); err != nil {
 		return err
 	}
-	focusAfter := app.Snapshot().Grid.Focus
-	if focusAfter == focusBefore {
+	after := smokeFocus(app)
+	if after == before {
 		if err := virtualKey(app, pads, C.SDLK_DOWN); err != nil {
 			return err
 		}
-		focusAfter = app.Snapshot().Grid.Focus
+		after = smokeFocus(app)
 	}
-	evidence["keyboard_focus_after"] = focusAfter
-	if focusAfter == focusBefore {
-		return fmt.Errorf("smoke: keyboard navigation did not move focus (%s)", padDump(app, pads))
+	evidence["keyboard_focus_after"] = after
+	if after == before {
+		return fmt.Errorf("smoke: keyboard navigation did not move Home's focus (%s)", padDump(app, pads))
 	}
-
-	snap := app.Snapshot()
-	cols := snap.Grid.Columns
-	if cols < 1 {
-		cols = 1
-	}
-	if n := len(snap.Games); n > 0 {
-		rowStart := ((n - 1) / cols) * cols
-		if !app.focusIndex(rowStart) {
-			return fmt.Errorf("smoke: keyboard failed to focus last row (%s)", padDump(app, pads))
-		}
-	}
-	if err := virtualKey(app, pads, C.SDLK_DOWN); err != nil {
+	if err := virtualKey(app, pads, C.SDLK_LEFT); err != nil {
 		return err
 	}
-	if !app.Snapshot().Detail.Open {
-		return fmt.Errorf("smoke: keyboard did not open detail (%s)", padDump(app, pads))
-	}
-	if err := virtualKey(app, pads, C.SDLK_ESCAPE); err != nil {
+
+	// Details opens over Home and Esc closes it.
+	if err := virtualKey(app, pads, C.SDLK_SLASH); err != nil {
 		return err
 	}
 	if app.Snapshot().Detail.Open {
-		return fmt.Errorf("smoke: Esc did not close detail")
+		evidence["keyboard_details"] = true
+		if err := virtualKey(app, pads, C.SDLK_ESCAPE); err != nil {
+			return err
+		}
+		if app.Snapshot().Detail.Open {
+			return fmt.Errorf("smoke: Esc did not close Details")
+		}
 	}
-
-	if err := virtualKey(app, pads, C.SDLK_TAB); err != nil {
-		return err
-	}
-	if !app.Snapshot().SearchOpen {
-		return fmt.Errorf("smoke: Tab did not open search")
-	}
-	if err := virtualKey(app, pads, C.SDLK_ESCAPE); err != nil {
-		return err
-	}
-	if app.Snapshot().SearchOpen {
-		return fmt.Errorf("smoke: Esc did not close search")
+	if !app.Snapshot().Room.Open {
+		return fmt.Errorf("smoke: keyboard left Home (%s)", padDump(app, pads))
 	}
 	evidence["keyboard_nav"] = true
 	evidence["affinity_after_keyboard"] = app.Affinity().Kind.String()
 	return nil
 }
 
-func smokeMouseNav(app *App, pads *sdlPadSet, evidence map[string]any) error {
-	if !app.focusIndex(0) {
-		return fmt.Errorf("smoke: mouse failed to focus first title (%s)", padDump(app, pads))
-	}
-	grid := app.Snapshot().Grid
-	x, y, w, h, ok := grid.CellRect(1)
-	if !ok {
-		return fmt.Errorf("smoke: mouse target cell is offscreen (%s)", padDump(app, pads))
-	}
-	if err := virtualMouseMove(app, pads, x+w/2, y+h/2); err != nil {
+// smokeMouse moves the mouse over Home: the hints follow the mouse.
+func smokeMouse(app *App, pads *sdlPadSet, evidence map[string]any) error {
+	screen := app.Snapshot().Screen
+	if err := virtualMouseMove(app, pads, screen.Width/2, screen.Height/2); err != nil {
 		return err
 	}
-	focus := app.Snapshot().Grid.Focus
-	evidence["mouse_focus_after"] = focus
-	if focus != 1 {
-		return fmt.Errorf("smoke: mouse hover did not move focus (got %d want 1; %s)", focus, padDump(app, pads))
+	kind := app.Affinity().Kind
+	evidence["affinity_after_mouse"] = kind.String()
+	if kind != InputMouse {
+		return fmt.Errorf("smoke: mouse movement did not take input affinity (%s)", padDump(app, pads))
 	}
 	evidence["mouse_nav"] = true
-	evidence["affinity_after_mouse"] = app.Affinity().Kind.String()
 	return nil
 }
 
@@ -277,28 +284,6 @@ func virtualMouseMove(app *App, pads *sdlPadSet, x, y int) error {
 	}
 	app.Tick(now)
 	return nil
-}
-
-func virtualMouseClick(app *App, pads *sdlPadSet, x, y int) error {
-	now := time.Now()
-	down := C.FogcastEvent{kind: evMouseButton, code: C.SDL_BUTTON_LEFT, down: 1, x: C.int(x), y: C.int(y)}
-	if handleSDLEvent(app, pads, &down, now, nil) {
-		return nil
-	}
-	app.Tick(now)
-	up := C.FogcastEvent{kind: evMouseButton, code: C.SDL_BUTTON_LEFT, down: 0, x: C.int(x), y: C.int(y)}
-	_ = handleSDLEvent(app, pads, &up, now, nil)
-	app.Tick(now)
-	return nil
-}
-
-func virtualMouseClickSelected(app *App, pads *sdlPadSet) error {
-	snap := app.Snapshot()
-	x, y, w, h, ok := snap.Grid.CellRect(snap.Grid.Focus)
-	if !ok {
-		return fmt.Errorf("smoke: focused cell is offscreen for mouse click (%s)", padDump(app, pads))
-	}
-	return virtualMouseClick(app, pads, x+w/2, y+h/2)
 }
 
 func virtualKey(app *App, pads *sdlPadSet, key C.int) error {

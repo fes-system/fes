@@ -173,6 +173,20 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 	if s == nil || ctx == nil || (req.Format != AtaDiskFormat && req.Format != AtapiCdFormat) || req.Validate() != nil {
 		return nil, nil, ErrState
 	}
+	return s.openBaseFile(ctx, req.Path, req.Size)
+}
+
+// OpenDiscTrack gives a running drive read-only random access to a track
+// checked against its retained GDI geometry. Reconfiguration pauses SD, so
+// the caller opens the track only after resuming shared storage.
+func (s *Store) OpenDiscTrack(ctx context.Context, name string, size int64) (io.ReaderAt, io.Closer, error) {
+	if s == nil || ctx == nil || !s.Shared() || !pathOK(name) || size <= 0 {
+		return nil, nil, ErrState
+	}
+	return s.openBaseFile(ctx, name, size)
+}
+
+func (s *Store) openBaseFile(ctx context.Context, name string, size int64) (img atapaged.BaseImage, closer io.Closer, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err = ctx.Err(); err != nil {
@@ -194,7 +208,7 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 			img, closer, err = nil, nil, errors.Join(err, e)
 		}
 	}()
-	f, err := s.files.Open(req.Path)
+	f, err := s.files.Open(name)
 	if err != nil {
 		if errors.Is(err, fat.ErrMutation) {
 			return nil, nil, s.retire(err)
@@ -202,7 +216,7 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 		return nil, nil, err
 	}
 	info, statErr := f.Stat()
-	if statErr != nil || !info.Mode().IsRegular() || info.Size() != req.Size {
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() != size {
 		_ = f.Close()
 		if statErr != nil {
 			return nil, nil, statErr
@@ -211,8 +225,8 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 	}
 	ra, _ := f.(io.ReaderAt)
 	rs, _ := f.(io.ReadSeeker)
-	s.retainOpenBasePathLocked(req.Path)
-	wrapped := &fsBaseImage{store: s, path: req.Path, file: f, ra: ra, rs: rs, size: info.Size()}
+	s.retainOpenBasePathLocked(name)
+	wrapped := &fsBaseImage{store: s, path: name, file: f, ra: ra, rs: rs, size: info.Size()}
 	return wrapped, wrapped, nil
 }
 

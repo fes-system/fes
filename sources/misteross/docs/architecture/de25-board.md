@@ -374,11 +374,16 @@ triangles in M20K. Its texture cache shares the external PVR port with
 CPU/DMA traffic and 640×480 RGB565 framebuffer writes. The frame-complete
 interrupt follows the last accepted write.
 The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool. The
-[DE25 Dreamcast VRAM diagnostic](../../boards/de25nano/dreamcast/README.md)
+[DE25 Dreamcast core](../../boards/de25nano/dreamcast/README.md)
 maps the same 8 MiB window to FPGA-side LPDDR4 bank B. SH-4 and DMA traffic,
 the texture cache and framebuffer writeback use the same 256-bit AXI adapter.
 Both Dreamcast apertures resolve to the interleaved physical layout. AXI
 functional simulation exercises this adapter with independent stalls.
+In the CPU HDMI profile the writer copies the current field through a
+granted HPS window. The CPU presents it to the shared HDMI output.
+The fixed window control and GD-ROM apertures are at `0x10400` and
+`0x10440`. This profile keeps the measured wave RAM timings local to its
+50 MHz PHY instance as the shared SDRAM controller evolves.
 
 The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
 disables x87; only the DX registers the derived `fes_i486dx_x87` source and
@@ -1034,8 +1039,11 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_hps_window_capture` (`sms_video_720p.v` removed;
   `coleco_video_dpram.v` retained for VDP line buffers).
 
-Only `idle` omits `capture` and continues to drive the static shell's 720p60
-fabric video mux pending Phase 3 removal of `fes_hdmi_pr_video_mux` and
-`pixel_clk`. See
+All 13 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
+the fabric pixel-domain mux (`fes_hdmi_pr_video_mux`), `persona_idle_b2.sdc`,
+`persona_486sx_b2.sdc`, and the `pixel_clk`, `pixel_reset_n`, `machine_video`,
+and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.
+`fes_de25_scanout_board` drives HDMI directly and the static shell keeps only
+the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.

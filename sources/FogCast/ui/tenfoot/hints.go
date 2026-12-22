@@ -66,17 +66,6 @@ func layoutWord(kind InputKind) string {
 	}
 }
 
-func browseHint(kind InputKind) string {
-	switch kind {
-	case InputKeyboard:
-		return "[ ] platform  x sort  g filter  Tab search  Enter launch  v fav  l layout  h home  o settings"
-	case InputMouse:
-		return "move focus  click launch"
-	default:
-		return "LB/RB platform  X sort  hold X filter  Y search  hold A view  hold Y fav  SELECT layout  hold B home  GUIDE settings"
-	}
-}
-
 func sessionChromeHint(kind InputKind, retry bool, loadTape bool, keyboardHID bool) string {
 	stop := "B stop"
 	switch kind {
@@ -127,28 +116,6 @@ func oskHintFor(kind InputKind, page int) string {
 	default:
 		return shared.OSKHint(page)
 	}
-}
-
-func filterHintFor(kind InputKind, apply bool) string {
-	if apply {
-		return selectWord(kind) + " apply  " + backWord(kind) + " back"
-	}
-	return selectWord(kind) + " select  " + backWord(kind) + " back"
-}
-
-func viewPickerHint(kind InputKind) string {
-	return selectWord(kind) + " open  " + westWord(kind) + " add/remove  " + northWord(kind) + " manage  " + backWord(kind) + " back"
-}
-
-func viewPickerFooterHint(kind InputKind) string {
-	return selectWord(kind) + " open  " + westWord(kind) + " add/remove  " + northWord(kind) + " manage"
-}
-
-func collectionHintFor(kind InputKind, confirm bool) string {
-	if confirm {
-		return selectWord(kind) + " delete  " + backWord(kind) + " cancel"
-	}
-	return selectWord(kind) + " select  " + backWord(kind) + " back"
 }
 
 // The settings hints end with what Back does: "close" on the section list,
@@ -220,9 +187,6 @@ func (s Snapshot) headerHintWords() string {
 		return oskHintFor(kind, s.OSK.Page)
 	}
 	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		if s.RoomPicker.Open {
-			return roomPickerHint(kind)
-		}
 		if s.Session.Coleco && s.Room.ID == colecoArcadeRoomID {
 			return selectWord(kind) + " choose  " + backWord(kind) + " return to session  ·  Stop to play another cartridge"
 		}
@@ -278,24 +242,6 @@ func (s Snapshot) headerHintWords() string {
 		}
 		return hint
 	}
-	if s.Filters.Open {
-		if h := strings.TrimSpace(s.Filters.Hint); h != "" {
-			return h
-		}
-		return filterHintFor(kind, false)
-	}
-	if s.CollectionMenu.Open {
-		if h := strings.TrimSpace(s.CollectionMenu.Hint); h != "" {
-			return h
-		}
-		return collectionHintFor(kind, s.CollectionMenu.Confirm)
-	}
-	if s.ViewPicker {
-		return viewPickerHint(kind)
-	}
-	if s.RoomPicker.Open {
-		return roomPickerHint(kind)
-	}
 	if s.CoreLibrary.Open {
 		return s.CoreLibrary.Hint
 	}
@@ -310,14 +256,6 @@ func (s Snapshot) headerHintWords() string {
 			return h
 		}
 		return tapePickerHint(kind)
-	}
-	if s.BrowseActions.Focused {
-		return browseActionsHint(s)
-	}
-	if !s.Room.Open && s.BrowseActions.Visible {
-		if _, hasSecondary := browseActionLabels(s.DetailPlay); hasSecondary {
-			return s.libraryBrowseHint(browseActionsClosedHint(s))
-		}
 	}
 	if s.Room.Open {
 		if s.Room.Starting {
@@ -374,27 +312,7 @@ func (s Snapshot) headerHintWords() string {
 		}
 		return selectWord(kind) + " " + strings.ToLower(action) + "  " + detailsWord(kind) + " details  " + backWord(kind) + " back  " + homeWord(kind) + " home  " + settingsWord(kind) + " settings"
 	}
-	if s.Detail.Open {
-		if h := strings.TrimSpace(s.Detail.Hint); h != "" {
-			return h
-		}
-		return detailHintFor(kind, s.Detail.Count)
-	}
-	return s.libraryBrowseHint(browseHint(kind))
-}
-
-func (s Snapshot) libraryBrowseHint(hint string) string {
-	if to := strings.TrimSpace(s.LibraryBackTo); to != "" {
-		// Replace the Home shortcut rather than adding another prompt;
-		// Home itself still works.
-		kind := s.Affinity
-		back := backWord(kind) + " back to " + to
-		if home := homeWord(kind) + " home"; strings.Contains(hint, home) {
-			return strings.Replace(hint, home, back, 1)
-		}
-		return back + "  " + hint
-	}
-	return hint
+	return backWord(kind) + " home"
 }
 
 // libraryDetailHint offers A only for what Confirm will do on this title.

@@ -6,7 +6,7 @@ The kit UI is `fogcast-tenfoot` (`ui/tenfoot`). The base-image supervisor
 ```sh
 fogcast-tenfoot -config /media/fat/fogcast/launcher.json \
   -api http://127.0.0.1:8787 -kit-host \
-  -gfx menu-display -menu-socket /run/mister-runtime.sock -input auto -home rooms
+  -gfx menu-display -menu-socket /run/mister-runtime.sock -input auto
 ```
 
 Home, Library and rooms are described in [rooms](rooms.md) and
@@ -91,12 +91,12 @@ section is listed only when it has rows; Controllers appears while at least one 
   can be told apart. Factory reset asks for A twice, then deletes
   `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
   their defaults: safe area, layout, motion,
-  surround, attract, Show all cores, pinned rooms, firmware cards seen, pad
+  surround, attract, Show all cores, firmware cards seen, pad
   profiles and the first-run marker. On the kit it then opens setup.
   Images, software, cores, the library and the user's files are untouched. A
   pad keeps its remap until it is plugged in again.
-- **Library & rooms** (listed with Show all cores): Layout, Home, Attract, and
-  the host's Idle and Regions.
+- **Attract** (listed with Show all cores): Attract, and the host's Idle and
+  Regions.
 
 B goes up one level and closes Settings from the section list. A paired kit's
 listener serves no library settings, so the host's rows (libraries, targets,

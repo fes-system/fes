@@ -8,14 +8,13 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
-The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
-admission and Stop lifecycle with a separate local launch request for private
-BIOS and read-only GDI inputs. Use `--no-disc` in the GDI position to boot the
-BIOS with an empty drive. The profile must be selected explicitly and is not
-available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCast/docs/core-package-library.md#dreamcast-gdi)
+with staged private firmware and a read-only GDI. A package entry boots
+the BIOS with the drive empty. The local diagnostic launcher also takes
+separate files or `--no-disc` in the GDI position.
 During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms
-`idle`, repeat `dreamcast-launch` with the original package and media for a
+`idle`, select the same title or use the local launcher for a
 cold start. In-game progress in memory is lost. No failed write is retried.
 For a guest screenshot on a build offering FBR1, use the local
 `dreamcast_framebuffer` request through `make de25-framebuffer` and the
@@ -25,9 +24,9 @@ second MMIO reader. Use HDMI to inspect scanout or record live physical output.
 
 The WIP input recipe forwards the virtual gamepad's left stick to Maple,
 keeps D-pad input separate, and centers the stick when input retires.
-The GD-ROM service reports Q subcode and delivers 44.1 kHz stereo CD-DA
-from GDI audio tracks when the diagnostic has a native AICA mixer. Headless
-diagnostics advance playback on the drive clock.
+The HPS boot path reports Q subcode and advances CD-DA on the drive
+clock. The boot loader owns the two offsets used by the standalone
+player for PCM writes.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package
@@ -175,6 +174,12 @@ cover the driver, the display channel, the file path and admission. The 1.6
 burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
 Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
 10 to 15 s.
+
+Arcade cores name no file entry. For them the stream is an FESMRA1 one, which
+the host assembles from a MiSTer `.mra` and MAME zips: the driver holds the
+core in reset, sends each download to its index, DIP switches last, takes the
+MRA's button list in place of the core's, and releases reset. No arcade core
+has run on a kit yet.
 
 A shell image of 1.7 or later built for a port whose SDRAM table asks for
 both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives

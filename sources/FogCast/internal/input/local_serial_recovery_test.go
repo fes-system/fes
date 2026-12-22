@@ -46,8 +46,8 @@ func TestLocalSuccessorPongWaitsForOldV2Neutral(t *testing.T) {
 		}
 		return nil
 	})
-	padPosts := make(chan uint8, 2)
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, buttons uint8, _ uint16) error {
+	padPosts := make(chan uint16, 2)
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, buttons, _ uint16) error {
 		padPosts <- buttons
 		return nil
 	}
@@ -136,7 +136,7 @@ func TestLocalSuccessorPongWaitsForPadNeutral(t *testing.T) {
 	var allow atomic.Bool
 	pressed, neutralAttempt := make(chan struct{}), make(chan struct{})
 	var pressOnce, neutralOnce sync.Once
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, buttons uint8, _ uint16) error {
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, buttons, _ uint16) error {
 		if buttons != 0 {
 			pressOnce.Do(func() { close(pressed) })
 			return nil
@@ -225,7 +225,7 @@ func TestLocalSuccessorPongWaitsForHaltedControllerDrain(t *testing.T) {
 	defer listener.Close()
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); _ = f.c.serveLocalConnections(ctx, listener) }()
-	f.c.ports.poster = func(context.Context, string, uint64, uint8, uint8, uint16) error { return nil }
+	f.c.ports.poster = func(context.Context, string, uint64, uint8, uint16, uint16) error { return nil }
 	if err := f.c.ports.bind(&ControllerBinding{PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}); err != nil {
 		t.Fatal(err)
 	}

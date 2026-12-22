@@ -155,7 +155,6 @@ func (a *App) openSetupStepLocked(i int) bool {
 		return false
 	}
 	a.closeSettingsLocked()
-	a.roomPickerOpen = false
 	a.closeAllRoomsLocked()
 	a.setup.step = i
 	// A first run remembers where it is, so a restart for an update lands
@@ -195,27 +194,12 @@ func (a *App) setupSessionBusyLocked() bool {
 		a.developmentLoadingLocked() || a.gpuParked
 }
 
-// setLibraryStatusLocked records the library's own status line. A setup room
-// keeps the blocking explanation visible while a session is busy, then shows
-// the library result that arrived during the block.
-func (a *App) setLibraryStatusLocked(status string) {
-	a.libraryStatus = status
-	if a.setupRoomOpenLocked() && a.status == setupBlockedStatus && a.setupSessionBusyLocked() {
-		a.setup.deferredNotice = status
-		return
-	}
-	if a.room != nil {
-		return
-	}
-	a.status = status
-}
-
 // showRoomStatusLocked puts the room's own line back when a room regains the
 // screen while the footer still shows the library's line or the line of the
 // room it replaced (left, or ""). Other messages, such as a launch error or an
 // action's notice, stay.
 func (a *App) showRoomStatusLocked(left string) {
-	if a.room != nil && (a.status == a.libraryStatus || (left != "" && a.status == left)) {
+	if a.room != nil && left != "" && a.status == left {
 		a.status = a.room.Title()
 	}
 }

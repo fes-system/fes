@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <limits>
@@ -44,6 +45,20 @@ constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
 Error Busy(const char* message)
 {
 	return {ErrorCode::busy, message, "lifecycle"};
+}
+
+std::uint64_t CaptureMonotonicNs()
+{
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 Error Invalid(const char* message)
@@ -622,6 +637,18 @@ public:
   return hardware_.PlayMenuAudio(pcm48k_stereo.data(), pcm48k_stereo.size() / 2u);
  }
 
+ Error SetDisplayRefresh(std::uint32_t hz)
+ {
+  if (hz != 50u && hz != 60u) return Invalid("display refresh must be 50 or 60 Hz");
+  {
+   std::lock_guard<std::mutex> lock(mutex_);
+   if (!started_ || stopping_) return Busy("runtime is not started");
+  }
+  // The display owner serializes this against a launch that is binding it, so
+  // a rate chosen mid-launch is not lost.
+  return hardware_.SetDisplayRefresh(hz);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -823,7 +850,7 @@ public:
 			const auto& info = package->info();
 			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
 				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
-				Error{ErrorCode::unsupported_interface, "use the opt-in Dreamcast load with BIOS and GDI", "admission"};
+				Error{ErrorCode::unsupported_interface, "select Dreamcast firmware and optional disc", "admission"};
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -1197,7 +1224,7 @@ public:
 		using namespace native::generated;
 		if (!ValidPackageId(package_id) || generation == 0 ||
 			port >= FesApplicationControllerPortCount ||
-			(buttons & ~FesApplicationControllerButtonMask) != 0 ||
+			(buttons & ~kControllerButtonMask) != 0 ||
 			(keypad & ~FesApplicationControllerKeypadMask) != 0)
 			return Invalid("invalid controller snapshot");
 		{
@@ -1594,6 +1621,32 @@ public:
 		return error;
 	}
 
+	Error CoreOptions(const std::string& package_id, std::uint64_t generation,
+		const CoreOptionChange* change, std::vector<CoreOption>* options)
+	{
+		if (!ValidPackageId(package_id) || generation == 0 || options == nullptr)
+			return Invalid("invalid core settings request");
+		{
+			std::unique_lock<std::mutex> lock(mutex_);
+			WaitForMenuFrame(lock);
+			if (busy_ || !started_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development)
+				return Busy("core settings are not available");
+			if (generation != active_generation_ || generation != status_.generation ||
+				package_id != status_.active_package.package_id)
+				return Invalid("core settings package or generation changed");
+			busy_ = true;
+		}
+		Error error = change ? hardware_.SetCoreOption(change->id, change->value) : Error{};
+		if (error.ok()) error = hardware_.CoreOptions(options);
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			busy_ = false;
+		}
+		condition_.notify_all();
+		return error;
+	}
+
 	Error EjectMedia(const std::string& package_id, std::uint64_t generation,
 		std::uint8_t unit)
 	{
@@ -1692,6 +1745,9 @@ public:
         }
         if (use_menu) {
             const Error err = hardware_.CaptureMenuFrame(result);
+            if (err.ok() && result->monotonic_ns == 0) {
+                result->monotonic_ns = CaptureMonotonicNs();
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 busy_ = false;
@@ -1733,6 +1789,7 @@ public:
             result->width = w;
             result->height = h;
             result->stride = w * 3u;
+            result->monotonic_ns = CaptureMonotonicNs();
             result->rgb24 = dc.ppm.substr(header_bytes, expected);
             return {};
         }
@@ -1740,6 +1797,9 @@ public:
             return {ErrorCode::io_failed, "frame capture did not complete", "capture"};
         CapturedFrame frame = queued.get();
         if (!frame.error.ok()) return frame.error;
+        if (frame.monotonic_ns == 0) {
+            frame.monotonic_ns = CaptureMonotonicNs();
+        }
         *result = std::move(frame);
         return {};
     }
@@ -3186,12 +3246,16 @@ Error Runtime::BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame
 Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus) {return impl_->SetSessionDisplay(package_id,generation,visible,launcher_focus);}
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
+Error Runtime::SetDisplayRefresh(std::uint32_t hz) {return impl_->SetDisplayRefresh(hz);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
 	const DreamcastLaunchFiles& files)
 {
-	if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
+	if (!files.image_path.empty()) {
+		if (!ValidAbsolutePath(files.image_path) || !files.bios_path.empty() || !files.gdi_path.empty() || !files.flash_path.empty())
+			return Invalid("staged Dreamcast media must be a single absolute path");
+	} else if (!ValidAbsolutePath(files.bios_path) || (!files.no_disc() && !ValidAbsolutePath(files.gdi_path)) ||
 		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
@@ -3387,6 +3451,12 @@ Error Runtime::InsertMedia(const std::string& path, const std::string& package_i
 {
 	return impl_->InsertMedia(path, package_id, generation, unit, size);
 }
+Error Runtime::CoreOptions(const std::string& package_id, std::uint64_t generation,
+	const CoreOptionChange* change, std::vector<CoreOption>* options)
+{
+	return impl_->CoreOptions(package_id, generation, change, options);
+}
+
 Error Runtime::EjectMedia(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t unit)
 {

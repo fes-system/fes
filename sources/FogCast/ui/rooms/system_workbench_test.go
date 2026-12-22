@@ -525,22 +525,6 @@ func TestSystemWorkbenchUnknownCoreDoesNotImpersonateZX81(t *testing.T) {
 	}
 }
 
-func TestSystemsRoomRoutesOtherFamiliesToExactModelWorkbench(t *testing.T) {
-	game := preparedComputer("st-title", "Atari ST title", "fes.atari-st")
-	r := newRoom(t, examplePack(t, "example.computers"), Options{
-		Services: &fakeServices{games: []hostclient.Game{game}}, Index: NewIndex(Examples()), Width: 1280, Height: 720,
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), game.Title) })
-	r.Activate("setup")
-	acts := r.TakeActions()
-	if len(acts) != 1 || acts[0].Kind != ActionOpenRoom || acts[0].RoomID != "example.system" || acts[0].InitialGameID != game.ID || acts[0].InitialCoreID != game.CoreID {
-		t.Fatalf("setup route %+v", acts)
-	}
-}
-
 func TestSystemWorkbenchRefreshRetainsChangedMachineAndEdition(t *testing.T) {
 	for _, action := range []string{"machine", "edition"} {
 		t.Run(action, func(t *testing.T) {
@@ -587,5 +571,41 @@ func TestSystemWorkbenchRefreshRetainsChangedMachineAndEdition(t *testing.T) {
 				t.Fatalf("refreshed selection %+v", acts)
 			}
 		})
+	}
+}
+
+func preparedComputer(id, title, coreID string) hostclient.Game {
+	return hostclient.Game{
+		ID: id, Title: title, System: "fpga", CoreID: coreID,
+		State: "available", RootOnline: true, Launchable: true,
+	}
+}
+
+func assertRowContrast(t *testing.T, frame Frame) {
+	t.Helper()
+	var rows int
+	for _, op := range frame.Ops {
+		if op.Kind != OpText || op.Text == "" {
+			continue
+		}
+		plate := frame.Clear
+		for _, under := range frame.Ops {
+			if under.Kind != OpRect {
+				continue
+			}
+			if op.X >= under.X && op.Y >= under.Y && op.X < under.X+under.W && op.Y < under.Y+under.H {
+				plate = under.Color
+			}
+		}
+		ratio := ContrastRatio(op.Color, plate)
+		if ratio < 7 {
+			t.Fatalf("text %q contrast %.2f against plate #%02x%02x%02x", op.Text, ratio, plate.R, plate.G, plate.B)
+		}
+		if op.Size >= 22 {
+			rows++
+		}
+	}
+	if rows == 0 && !strings.Contains(frameText(frame), "No prepared") {
+		t.Fatal("no row text to check")
 	}
 }

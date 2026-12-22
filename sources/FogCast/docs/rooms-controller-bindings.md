@@ -53,8 +53,8 @@ buttons after that step (`ui/inputmap`); GUIDE / `CmdSettings` is never remapped
 | Back | `CmdBack` | `back` (unconsumed Back leaves the room) | Yes (East / Esc) |
 | System menu | `CmdSettings` | not delivered (launcher owns it) | Yes (GUIDE / `o`) |
 
-`CmdHome` (Home overlay) is **not** an essential action. It is a shortcut to
-Home; the essential route Home is **System menu → Home**.
+`CmdHome` is **not** an essential action. It is a shortcut to Home; the
+essential route Home is **Back**, which walks up the room stack to Home.
 
 While a room is focused, the launcher hold-gate is off for Confirm / Search /
 Sort so those buttons fire on tap. Back still accepts an optional long-press
@@ -118,7 +118,7 @@ essential action.
 
 | Shortcut | Binding | Result |
 | --- | --- | --- |
-| Home | hold East / B (≥450 ms), or `h` / Home | Open `home_room` as the root when it can be opened; otherwise toggle the room picker (`CmdHome`) |
+| Home | hold East / B (≥450 ms), or `h` / Home | Open `home_room` as the root, or the built-in Home when it cannot be opened (`CmdHome`) |
 | Library view list | hold South / A (library browse only; disabled in a room) | View picker |
 | Favorite | hold North / Y (library browse only) | Toggle favorite |
 | Filters | hold West / X (library browse only) | Filter overlay |
@@ -150,8 +150,8 @@ binding drive-by:
 3. **Pads without a GUIDE button** have no gamepad System menu. Keyboard
    `o` is the tap fallback. Start remains Quit. Kit Home
    (`example.home`) keeps Settings reachable as a header route: Up from the
-   top row reaches it. Show all cores adds the Library and Systems routes. Back at release Home keeps the root room
-   open; the room picker is used when Home cannot open. Other rooms still depend
+   top row reaches it. Back at Home keeps the root room
+   open. Other rooms still depend
    on GUIDE, `o`, or their own Settings destination.
    During a kit session, holding Select and Start on one pad for one second
    stops the session. F12 and Guide can open playing controls when available; in supported

@@ -1,19 +1,21 @@
 package tenfoot
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -26,6 +28,7 @@ import (
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const colecoFormat4HILPackageID = "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c"
@@ -58,12 +61,11 @@ end
 
 func newLiveHardwareApp(t *testing.T, h *tapeHost) *App {
 	t.Helper()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
 	app.mu.Lock()
 	app.openRoomLocked(hardwareRoomID)
 	app.mu.Unlock()
@@ -174,7 +176,7 @@ func TestColecoHomeAndF12OpenColecoSelectorWithoutLiveMedia(t *testing.T) {
 	}}
 	for _, key := range []string{"home", "f12"} {
 		t.Run(key, func(t *testing.T) {
-			app := newTestApp(nil, 1280, 720, 20)
+			app := newTestApp(nil, 1280, 720)
 			t.Cleanup(app.Stop)
 			app.SetRooms(rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, hardwareRoomID, `
@@ -232,7 +234,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end"),
@@ -260,7 +262,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 }
 
 func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -278,7 +280,7 @@ func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
 }
 
 func TestColecoF12ReportsUnavailableSelector(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -329,8 +331,9 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetTheme(theme.Retro())
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "") // Uses the production embedded coleco-arcade/main.lua.
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -369,35 +372,36 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if !strings.Contains(snap.HeaderHint(), "Stop") {
 		t.Fatalf("active-session selector hint omits Stop guidance: %q", snap.HeaderHint())
 	}
-	if got := renderRoomLabelSource(t, snap, "room-status"); got != "" {
-		t.Fatalf("running room footer exposed routine health and lease detail: %q", got)
+	// The room draws its own legend; the launcher's footer status says the
+	// running cartridge is fixed, never routine health or lease detail.
+	if !snap.Room.NoPanel {
+		t.Fatal("Coleco selector should draw its own panel")
 	}
-	statusY, hintY := roomChromeFooterRows(snap.Grid)
-	if hintY-statusY < gfx.TextHeight(14)+4 {
-		t.Fatalf("footer status and hint rows overlap: statusY=%d hintY=%d", statusY, hintY)
-	}
-	if !roomTextHas(snap, "Stop before opening the library") || roomTextHas(snap, "Tab opens the Coleco shelf") {
-		t.Fatalf("active-session room still advertises Tab as opening the library: ops=%+v", snap.Room.Frame.Ops)
-	}
-	if got := renderRoomLabelSource(t, snap, "rd-status"); got != colecoRunningDestinationStatus {
-		t.Fatalf("rendered destination status = %q, want %q", got, colecoRunningDestinationStatus)
-	}
-	if got := renderRoomLabelSource(t, snap, "rd-action"); got != colecoRunningDestinationAction || strings.Contains(got, "Play") {
-		t.Fatalf("rendered destination action = %q, want Stop guidance", got)
+	if got := renderRoomLabelSource(t, snap, "nopanel-status"); got != colecoRunningDestinationStatus {
+		t.Fatalf("running room footer status = %q, want %q", got, colecoRunningDestinationStatus)
 	}
 
-	if app.HandlePlayHIDScancode("tab", 0x2b, true, time.Now()) {
-		t.Fatal("Tab was consumed by the play HID path instead of room navigation")
+	if dir := strings.TrimSpace(os.Getenv("FES_ROOM_SCREENSHOT_DIR")); dir != "" {
+		dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		presentFrame(dev, snap, map[string]gpuTexture{}, map[string]gpuTexture{}, false)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Create(filepath.Join(dir, "coleco-running-1280x720.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(file, dev.Snapshot())
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	app.HandleCommand(CommandFromKey("tab"), time.Now())
-	tabbed := app.Snapshot()
-	if !tabbed.Room.DuringPlay || tabbed.Room.ID != colecoArcadeRoomID || tabbed.Room.Notice != runningMachineLibraryBlockedStatus {
-		t.Fatalf("Tab did not visibly refuse library navigation during play: room=%+v status=%q", tabbed.Room, tabbed.Status)
-	}
-	if got := renderRoomLabelSource(t, tabbed, "room-status"); got != runningMachineLibraryBlockedStatus {
-		t.Fatalf("rendered Tab refusal = %q, want %q", got, runningMachineLibraryBlockedStatus)
-	}
-
 	app.HandleCommand(CmdDetails, time.Now())
 	details := app.Snapshot()
 	if !details.Detail.Open || details.DetailPlay.Status != colecoRunningDestinationStatus {
@@ -419,323 +423,8 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if confirmed.Room.Notice != colecoCartridgeSessionStatus {
 		t.Fatalf("Confirm refusal notice = %q, want %q", confirmed.Room.Notice, colecoCartridgeSessionStatus)
 	}
-	if got := renderRoomLabelSource(t, confirmed, "rd-status"); got != colecoRunningDestinationStatus {
-		t.Fatalf("rendered status after Confirm = %q, want %q", got, colecoRunningDestinationStatus)
-	}
-	if got := renderRoomLabelSource(t, confirmed, "room-status"); got != colecoCartridgeSessionStatus {
+	if got := renderRoomLabelSource(t, confirmed, "nopanel-status"); got != colecoCartridgeSessionStatus {
 		t.Fatalf("rendered Confirm refusal = %q, want %q", got, colecoCartridgeSessionStatus)
-	}
-}
-
-func TestColecoTabOpensInstalledColecoShelfWhileIdle(t *testing.T) {
-	game := availableGame("fpga-coleco-donkey-kong", "Donkey Kong", "fpga")
-	game.CoreID = colecoCoreID
-	game.PackageID = strings.Repeat("a", 64)
-	otherFPGA := availableGame("fpga-pong", "Pong", "fpga")
-	otherFPGA.CoreID = "fes.pong"
-	otherPlatform := availableGame("snes-mario", "Mario", "snes")
-	type gameQuery struct {
-		platform string
-		coreIDs  []string
-	}
-	var queriesMu sync.Mutex
-	var queries []gameQuery
-	equalStrings := func(left, right []string) bool {
-		if len(left) != len(right) {
-			return false
-		}
-		for i := range left {
-			if left[i] != right[i] {
-				return false
-			}
-		}
-		return true
-	}
-	queryCount := func() int {
-		queriesMu.Lock()
-		defer queriesMu.Unlock()
-		return len(queries)
-	}
-	queryAfter := func(start int, platform string, coreIDs []string) bool {
-		queriesMu.Lock()
-		defer queriesMu.Unlock()
-		for _, query := range queries[start:] {
-			if query.platform == platform && equalStrings(query.coreIDs, coreIDs) {
-				return true
-			}
-		}
-		return false
-	}
-	queryCoreIDs := func(start int) [][]string {
-		queriesMu.Lock()
-		defer queriesMu.Unlock()
-		out := make([][]string, 0, len(queries)-start)
-		for _, query := range queries[start:] {
-			out = append(out, append([]string(nil), query.coreIDs...))
-		}
-		return out
-	}
-	var filteredShelfQueries atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/games":
-			query := r.URL.Query()
-			coreIDs := append([]string(nil), query["core_id"]...)
-			queriesMu.Lock()
-			queries = append(queries, gameQuery{platform: query.Get("platform"), coreIDs: coreIDs})
-			queriesMu.Unlock()
-			games := []hostclient.Game{}
-			if query.Get("platform") == "fpga" && len(query["core_id"]) == 1 && query.Get("core_id") == colecoCoreID {
-				if query.Get("q") == "" {
-					filteredShelfQueries.Add(1)
-					games = append(games, game)
-				} else if strings.Contains(strings.ToLower(game.Title), strings.ToLower(query.Get("q"))) {
-					games = append(games, game)
-				}
-			} else if len(query["core_id"]) == 0 {
-				switch query.Get("platform") {
-				case "fpga":
-					games = append(games, game, otherFPGA)
-				case "snes":
-					games = append(games, otherPlatform)
-				default:
-					games = append(games, game, otherFPGA, otherPlatform)
-				}
-			}
-			_ = json.NewEncoder(w).Encode(hostclient.GamePage{Games: games})
-		case "/api/v1/session":
-			_ = json.NewEncoder(w).Encode(hostclient.SessionResult{State: "idle"})
-		case "/api/v1/platforms":
-			_ = json.NewEncoder(w).Encode(map[string]any{"platforms": []hostclient.Platform{
-				{ID: "fpga", Label: "FES"},
-				{ID: "snes", Label: "Super NES"},
-			}})
-		case "/api/v1/library/collections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"collections": []hostclient.Collection{}})
-		case "/api/v1/library/edition-preferences":
-			_ = json.NewEncoder(w).Encode(map[string]any{"preferences": []hostclient.EditionPreference{}})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	app.mu.Lock()
-	app.session.State = "idle"
-	app.openRoomLocked(colecoArcadeRoomID)
-	app.mu.Unlock()
-	waitFor(t, app, "idle Coleco selector", func(s Snapshot) bool {
-		return s.Room.ID == colecoArcadeRoomID && s.Session.State == "idle" && len(s.Platforms) == 2
-	})
-
-	app.HandleCommand(CmdTab, time.Now())
-	snap := waitFor(t, app, "installed Coleco shelf", func(s Snapshot) bool {
-		return !s.Room.Open && !s.Loading && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
-	})
-	if snap.Games[0].CoreID != colecoCoreID {
-		t.Fatalf("shelf row core = %q, want %q", snap.Games[0].CoreID, colecoCoreID)
-	}
-	if filteredShelfQueries.Load() == 0 {
-		t.Fatal("idle Tab did not query the shelf with platform=fpga and core_id=fes.coleco")
-	}
-
-	assertPlatform := func(command Command, platform string, coreIDs, gameIDs []string) Snapshot {
-		t.Helper()
-		start := queryCount()
-		app.HandleCommand(command, time.Now())
-		snap := waitFor(t, app, "library platform "+platform, func(s Snapshot) bool {
-			if s.Loading || s.PlatformID != platform {
-				return false
-			}
-			for _, id := range gameIDs {
-				found := false
-				for _, listed := range s.Games {
-					if listed.ID == id {
-						found = true
-						break
-					}
-				}
-				if !found {
-					return false
-				}
-			}
-			return true
-		})
-		if !queryAfter(start, platform, coreIDs) {
-			t.Fatalf("platform %q query core_ids = %v, want %v", platform, queryCoreIDs(start), coreIDs)
-		}
-		return snap
-	}
-
-	assertPlatform(CmdFilterNext, "snes", nil, []string{otherPlatform.ID})
-	assertPlatform(CmdFilterPrev, "fpga", nil, []string{game.ID, otherFPGA.ID})
-	assertPlatform(CmdFilterPrev, "", nil, []string{game.ID, otherFPGA.ID, otherPlatform.ID})
-
-	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "Home after platform navigation", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, colecoArcadeRoomID)
-	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Coleco room after Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == colecoArcadeRoomID })
-	app.HandleCommand(CmdTab, time.Now())
-	waitFor(t, app, "filtered Coleco shelf before Home Library", func(s Snapshot) bool {
-		return !s.Room.Open && !s.Loading && s.Grid.Mode == LayoutShelf && s.PlatformID == "fpga" && len(s.Games) == 1 && s.Games[0].ID == game.ID
-	})
-	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "Home Library picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindLibrary, "")
-	start := queryCount()
-	app.HandleCommand(CmdSelect, time.Now())
-	fullLibrary := waitFor(t, app, "full FPGA library from Home", func(s Snapshot) bool {
-		if s.Loading || s.PlatformID != "fpga" || !strings.Contains(s.Status, "FES") {
-			return false
-		}
-		for _, listed := range s.Games {
-			if listed.ID == otherFPGA.ID {
-				return true
-			}
-		}
-		return false
-	})
-	if !queryAfter(start, "fpga", nil) {
-		t.Fatalf("Home Library did not reload an unfiltered FPGA query: core_ids=%v", queryCoreIDs(start))
-	}
-	if len(fullLibrary.Games) != 2 {
-		t.Fatalf("Home Library games = %v, want Coleco and Pong", gameIDs(fullLibrary.Games))
-	}
-}
-
-func TestSinclairWorkbenchLibraryUsesSelectedCoreFilter(t *testing.T) {
-	local := availableGame("zx81-local", "Local Guess", "fpga")
-	local.CoreID, local.PackageID = "fes.zx81", strings.Repeat("a", 64)
-	remote := availableGame("zx81-remote", "Remote Guess", "fpga")
-	remote.CoreID, remote.PackageID = "fes.zx81", strings.Repeat("b", 64)
-	otherCore := availableGame("st-xenon", "Xenon", "fpga")
-	otherCore.CoreID, otherCore.PackageID = "fes.atari-st", strings.Repeat("c", 64)
-	otherPlatform := availableGame("snes-mario", "Mario", "snes")
-	legacy := availableGame("zx81-archive", "Archive ZX81", "zx81")
-	all := []hostclient.Game{local, remote, otherCore, otherPlatform, legacy}
-	type gameQuery struct {
-		platform string
-		coreIDs  []string
-	}
-	var mu sync.Mutex
-	var queries []gameQuery
-	hasQuery := func(platform string, coreID string) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, query := range queries {
-			if query.platform == platform && ((coreID == "" && len(query.coreIDs) == 0) ||
-				(len(query.coreIDs) == 1 && query.coreIDs[0] == coreID)) {
-				return true
-			}
-		}
-		return false
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/games":
-			query := r.URL.Query()
-			coreIDs := append([]string(nil), query["core_id"]...)
-			mu.Lock()
-			queries = append(queries, gameQuery{query.Get("platform"), coreIDs})
-			mu.Unlock()
-			games := []hostclient.Game{}
-			for _, game := range all {
-				if platform := query.Get("platform"); platform != "" && game.System != platform {
-					continue
-				}
-				if len(coreIDs) > 0 {
-					matched := false
-					for _, id := range coreIDs {
-						matched = matched || game.CoreID == id
-					}
-					if !matched {
-						continue
-					}
-				}
-				games = append(games, game)
-			}
-			_ = json.NewEncoder(w).Encode(hostclient.GamePage{Games: games})
-		case "/api/v1/library/hardware":
-			_ = json.NewEncoder(w).Encode(hostclient.HardwareSnapshot{
-				Machines: []hostclient.HardwareMachine{{GameID: local.ID, Title: local.Title, CoreID: local.CoreID,
-					PackageID: local.PackageID, PackageReady: true, FirmwareReady: true, Ready: true,
-					Choices: []hostclient.HardwareExpansion{}}},
-				Session: &hostclient.SessionResult{State: "idle"},
-			})
-		case "/api/v1/session":
-			_ = json.NewEncoder(w).Encode(hostclient.SessionResult{State: "idle"})
-		case "/api/v1/platforms":
-			_ = json.NewEncoder(w).Encode(map[string]any{"platforms": []hostclient.Platform{
-				{ID: "fpga", Label: "FES"}, {ID: "snes", Label: "Super NES"},
-			}})
-		case "/api/v1/library/collections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"collections": []hostclient.Collection{}})
-		case "/api/v1/library/edition-preferences":
-			_ = json.NewEncoder(w).Encode(map[string]any{"preferences": []hostclient.EditionPreference{}})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	app.mu.Lock()
-	app.openRoomLocked(hardwareRoomID)
-	app.mu.Unlock()
-	snap := waitFor(t, app, "ready Sinclair workbench", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == hardwareRoomID && workshopStartHasText(s, "Start machine")
-	})
-	if snap.FirmwareCard.Open {
-		app.HandleCommand(CmdSelect, time.Now())
-	}
-	openLibrary := func() {
-		app.mu.Lock()
-		app.room.Hover("library")
-		app.mu.Unlock()
-		app.HandleCommand(CmdSelect, time.Now())
-	}
-	openLibrary()
-	snap = waitFor(t, app, "Sinclair library response", func(s Snapshot) bool { return !s.Room.Open && !s.Loading })
-	if snap.PlatformID != "fpga" || strings.Join(gameIDs(snap.Games), ",") != local.ID+","+remote.ID ||
-		!hasQuery("fpga", "fes.zx81") {
-		t.Fatalf("workbench library platform=%q games=%v, want both described ZX81 titles across package versions", snap.PlatformID, gameIDs(snap.Games))
-	}
-	app.mu.Lock()
-	allCores := app.allCores
-	app.mu.Unlock()
-	if allCores {
-		t.Fatal("normal workbench Library required the diagnostics preference")
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "return to Sinclair workbench", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == hardwareRoomID && workshopStartHasText(s, local.Title)
-	})
-	openLibrary()
-	waitFor(t, app, "Sinclair library again", func(s Snapshot) bool {
-		return !s.Room.Open && !s.Loading && len(s.Games) == 2
-	})
-	app.HandleCommand(CmdFilterNext, time.Now())
-	waitFor(t, app, "ordinary platform after core shelf", func(s Snapshot) bool {
-		return !s.Loading && s.PlatformID == "snes" && len(s.Games) == 1 && s.Games[0].ID == otherPlatform.ID
-	})
-	if !hasQuery("snes", "") {
-		t.Fatal("platform navigation retained the workbench core filter")
-	}
-	app.HandleCommand(CmdFilterPrev, time.Now())
-	waitFor(t, app, "full FPGA library after platform navigation", func(s Snapshot) bool {
-		return !s.Loading && s.PlatformID == "fpga" && len(s.Games) == 3
-	})
-	if !hasQuery("fpga", "") {
-		t.Fatal("returning to FPGA platform retained the workbench core filter")
 	}
 }
 
@@ -750,7 +439,7 @@ function load()
 end
 function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 `)
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -769,13 +458,13 @@ function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 	if snap.Room.Choice.Hint != colecoRunningDestinationAction {
 		t.Fatalf("running Coleco backend choice hint = %q", snap.Room.Choice.Hint)
 	}
-	if got := renderRoomChoiceLabelSource(t, snap, "rchoice-title"); got != colecoRunningDestinationAction {
+	if got := renderRoomChoiceLabelSource(t, snap, "rchoice-title"); got != strings.ToUpper(colecoRunningDestinationAction) {
 		t.Fatalf("running Coleco backend choice title = %q, want %q", got, colecoRunningDestinationAction)
 	}
 }
 
 func TestPlayingRoomLabelUsesColecoSessionPredicate(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
 		System: "other",
@@ -793,7 +482,7 @@ func TestPlayingRoomLabelUsesColecoSessionPredicate(t *testing.T) {
 
 func renderRoomLabelSource(t *testing.T, snap Snapshot, slot string) string {
 	t.Helper()
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+	dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -809,18 +498,13 @@ func renderRoomLabelSource(t *testing.T, snap Snapshot, slot string) string {
 
 func renderRoomChoiceLabelSource(t *testing.T, snap Snapshot, slot string) string {
 	t.Helper()
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+	dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 	if err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]gpuTexture{}
 	drawRoomChoice(dev, snap, labels, map[string]struct{}{})
-	for key, label := range labels {
-		if strings.HasPrefix(key, slot+"\x1f") {
-			return label.labelSource
-		}
-	}
-	return ""
+	return labels[slot].labelDisplay
 }
 
 func TestHardwareRoomCanReturnDuringPlayWithoutRelaunch(t *testing.T) {
@@ -836,7 +520,7 @@ func TestHardwareRoomCanReturnDuringPlayWithoutRelaunch(t *testing.T) {
 	app.HandleCommand(CmdHome, time.Now())
 	app.Tick(time.Now())
 	snap := app.Snapshot()
-	if snap.GPUParked || !snap.Room.DuringPlay || snap.Room.ID != hardwareRoomID || snap.RoomPicker.Open {
+	if snap.GPUParked || !snap.Room.DuringPlay || snap.Room.ID != hardwareRoomID {
 		t.Fatalf("room did not resume: %+v", snap.Room)
 	}
 	app.mu.Lock()
@@ -885,56 +569,6 @@ func TestHardwareRoomOpensFromLibraryDuringPlay(t *testing.T) {
 	assertLiveHardwareIdentity(t, app, h)
 }
 
-func TestHardwareRoomHomeKeepsActiveRoomForIdleOnlyChoices(t *testing.T) {
-	h := newTapeHost(t)
-	app := newLiveHardwareApp(t, h)
-	app.HandleCommand(CmdHome, time.Now())
-	app.mu.Lock()
-	original := app.room
-	app.homeRecents = []hostclient.Game{h.zx81()}
-	app.mu.Unlock()
-	for _, kind := range []string{HomeKindLibrary, HomeKindRecents, HomeKindRecent} {
-		app.HandleCommand(CmdHome, time.Now())
-		app.mu.Lock()
-		rows := app.roomPickerRowsLocked()
-		found := false
-		for _, row := range rows {
-			if row.Kind == kind {
-				found = true
-				if !row.Invalid {
-					t.Errorf("%s must explain that Stop is needed", kind)
-				}
-				app.activateHomeRowLocked(row)
-				break
-			}
-		}
-		same := app.room == original
-		app.mu.Unlock()
-		if !found || !same || !app.Snapshot().Room.DuringPlay {
-			t.Fatalf("%s discarded live room", kind)
-		}
-		app.HandleCommand(CmdBack, time.Now())
-		if app.Snapshot().RoomPicker.Open || !app.Snapshot().Room.DuringPlay {
-			t.Fatal("Home Back should return to room")
-		}
-		assertLiveHardwareIdentity(t, app, h)
-	}
-	app.mu.Lock()
-	app.openLibraryFromRoomLocked(rooms.Action{Kind: rooms.ActionOpenLibrary})
-	same := app.room == original
-	app.mu.Unlock()
-	if !same || !app.Snapshot().Room.DuringPlay {
-		t.Fatal("script Library discarded live room")
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	assertLiveHardwareIdentity(t, app, h)
-	if !app.Snapshot().GPUParked {
-		t.Fatal("Back should resume the same session")
-	}
-}
-
-// Y over the running machine's room opens the media picker, as it does over
-// the game, and the room hint says so (#766).
 func TestHardwareRoomNorthOpensMediaPicker(t *testing.T) {
 	h := newTapeHost(t)
 	app := newLiveHardwareApp(t, h)
@@ -1028,14 +662,7 @@ func TestParkedTapePickerIsPaintedAndPointerAccessible(t *testing.T) {
 	rec := gfx.NewRecorder()
 	labels := map[string]gpuTexture{}
 	presentFrame(rec, snap, map[string]gpuTexture{}, labels, false)
-	expected, _, _ := gfx.UIText(snap.TapePicker.Title, 28, gfx.WeightBold, panel.W-32)
-	painted := false
-	for _, call := range rec.Calls {
-		if call.Op == "DrawMask" && expected != nil && call.Mask != nil && call.Mask.W == expected.W && call.Mask.H == expected.H && bytes.Equal(call.Mask.Pix, expected.Pix) {
-			painted = true
-		}
-	}
-	if !painted {
+	if got, want := labels["tape-title"].labelDisplay, strings.ToUpper(snap.TapePicker.Title); want == "" || got != want {
 		t.Fatal("parked tape controls not painted")
 	}
 }
@@ -1065,11 +692,10 @@ func TestHardwareRoomEntryReleasesHeldKeysBeforeMenu(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
-	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")
@@ -1126,7 +752,7 @@ func TestHardwareRoomQueuedInputDoesNotReachReplacementSession(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{ID: "same-host", State: "active", GameID: "first", Input: &hostclient.SessionInput{Ready: true}, CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1}}
@@ -1171,11 +797,10 @@ func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
-	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")

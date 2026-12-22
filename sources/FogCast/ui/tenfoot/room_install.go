@@ -64,7 +64,6 @@ func (a *App) openInstalledRoomLocked(pack rooms.Pack, root bool, initialGameID 
 		}
 		return false
 	}
-	a.discardLibraryOriginLocked()
 	if root {
 		a.closeAllRoomsLocked()
 	} else {
@@ -72,9 +71,6 @@ func (a *App) openInstalledRoomLocked(pack rooms.Pack, root bool, initialGameID 
 	}
 	candidate.AdoptSavedState()
 	a.closeRoomOverlaysLocked()
-	a.closeFiltersLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	a.room = candidate
 	a.roomErr = ""
 	a.roomWasParked = a.gpuParked

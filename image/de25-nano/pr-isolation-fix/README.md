@@ -24,9 +24,15 @@ compiled BL31 ELF/binary digests, and exact stock Terasic FIT template
 `stock-u-boot.itb`.
 
 Normal `vendor.lock.toml` boot artifacts remain unchanged when `--pr-bl31-bundle`
-is omitted. When assembling a DE25 image paired with a `--static-expansion`
-owner kernel, pass the verified PR BL31 bundle so `u-boot.itb` (`14e909c7...`)
-replaces stock `u-boot.itb` deterministically across FAT/boot-contract checks:
+is omitted. `scripts/de25_kernel_platform.py` enables
+`CONFIG_FES_DE25_STATIC_EXPANSION=y` and `"hdmi_pr_shell_contract":
+"de25-hdmi-pr-shell-v1"` by default (pass `--no-static-expansion` only for
+negative testing), and managed DE25 Linux images require that capability and
+verify `/usr/share/fes/kernel-modules.json` against the built kernel's
+`kernel_notes_sha256`. For live partial reconfiguration inside the persistent
+shell, pass the verified PR BL31 bundle so `u-boot.itb` (`14e909c7...`) replaces
+stock `u-boot.itb` deterministically across FAT/boot-contract checks (installed
+as `/u-boot.itb` on Linux-only cards or `/FES/LINUX.ITB` on dual-boot cards):
 
 ```sh
 python3 scripts/de25_owner_image.py \

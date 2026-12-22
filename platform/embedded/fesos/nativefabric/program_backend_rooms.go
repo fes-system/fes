@@ -83,7 +83,7 @@ func programEntryCoreID(e ProgramEntry) string {
 			trimmed = "pcxt-dos"
 		}
 		cand := "fes." + strings.TrimPrefix(trimmed, "fes.")
-		if cand == "fes.menu" || cand == "fes.dreamcast" {
+		if cand == "fes.menu" {
 			return "", false
 		}
 		if _, ok := runtimeadmission.FindDE25StandardCore(cand); ok {
@@ -422,6 +422,14 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
 	})
+}
+
+// CatalogGames lists every program, machines and titles, in catalog order,
+// as the serial state reports it.
+func (b *ProgramBackend) CatalogGames() []hostclient.Game {
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	return b.filterGamesLocked(programGameFilter{})
 }
 
 func (b *ProgramBackend) handleGameByID(r *http.Request) (*http.Response, error) {

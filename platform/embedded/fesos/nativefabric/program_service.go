@@ -19,6 +19,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
 	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
@@ -134,6 +135,9 @@ type programService struct {
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
+	audioMu        sync.Mutex
+	audioTap       *audiotap.Tap
+	audioPCM1      audiotap.PCM1Source
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 
@@ -173,6 +177,7 @@ type programService struct {
 	activeDesc        corepackage.Descriptor
 	activeROMLink     *corepackage.ROMLinkIdentity
 	activeMediaPaths  [2]string
+	activeTrackPaths      []string
 }
 
 // StagedATADiskLaunch describes a staged hard-disk image and CHS geometry for library launch.
@@ -372,6 +377,11 @@ func (p *programService) isMediaInUse(path string) bool {
 	}
 	p.viewMu.Lock()
 	defer p.viewMu.Unlock()
+	for _, name := range p.activeTrackPaths {
+		if mediaPathMatches(name, path) {
+			return true
+		}
+	}
 	return mediaPathMatches(p.activeMediaPaths[0], path) || mediaPathMatches(p.activeMediaPaths[1], path)
 }
 
@@ -478,7 +488,7 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
 		return false
 	}
-	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
 }
 
 // IsMisterShell reports whether session is running on fes.mister-shell.
@@ -571,8 +581,14 @@ func (p *programService) fail(err error) error {
 	if p.networkCancel != nil {
 		p.networkCancel()
 	}
+	if p.computer != nil && !p.closed && p.computer.dreamcast != nil {
+		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = errors.Join(err, p.computer.dreamcast.stop(stop))
+		cancel()
+	}
 	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
 	err = errors.Join(err, p.stopSessionDisplay(context.Background()))
+	p.stopAudioTap()
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -590,8 +606,10 @@ func (p *programService) fail(err error) error {
 	}
 	p.viewMu.Lock()
 	p.activeMediaPaths = [2]string{}
+	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 	if p.window != nil {
+		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
 			if c := p.computer.Computer(); c != nil {
@@ -746,6 +764,9 @@ func (s *ProgramService) launchWithRetainer(
 	if err == nil && plan.state.program != nil && plan.state.program.role == programRoleMenu {
 		err = errors.New("native program service: menu package is not a playable computer")
 	}
+	if err == nil && plan.state.program != nil && plan.state.program.dreamcast {
+		err = p.prepareDreamcast(ctx, plan.state.program, selection.Tape(), mediaPaths[0])
+	}
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -774,6 +795,11 @@ func (s *ProgramService) launchWithRetainer(
 	view.ROMReceiptSHA256 = plan.ROMReceiptSHA256()
 	p.viewMu.Lock()
 	p.activeMediaPaths = mediaPaths
+	if program := plan.state.program; program != nil && program.disc != nil {
+		for name := range program.disc.sizes {
+			p.activeTrackPaths = append(p.activeTrackPaths, program.disc.dir+"/"+name)
+		}
+	}
 	if plan.state.program != nil && plan.state.program.media1Req.Path != "" && p.activeMediaPaths[1] == "" {
 		p.activeMediaPaths[1] = plan.state.program.media1Req.Path
 	}
@@ -947,6 +973,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 	control, cancel := context.WithTimeout(context.Background(), finishTimeout)
 	defer cancel()
+	if p.computer != nil && p.computer.dreamcast != nil {
+		if err := p.computer.dreamcast.stop(control); err != nil {
+			return ComputerObservation{}, p.fail(err)
+		}
+	}
 	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
 		return ComputerObservation{}, p.fail(stopErr)
 	}
@@ -1087,9 +1118,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 	p.viewMu.Lock()
 	p.activeMediaPaths = [2]string{}
+	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 
 	if p.window != nil {
+		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
 			p.window = nil
 			return ComputerObservation{}, p.fail(wErr)
@@ -1243,6 +1276,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	view.ROMReceiptSHA256 = ""
 	view.TapeSHA256, view.TapeBytes = "", 0
 	view.DiskSHA256, view.DiskBytes = "", 0
+	if d := p.computer.dreamcast; d != nil && d.fault != nil {
+		view.Error = d.fault.Error()
+	}
 	p.rearm = true
 	p.publish(view)
 	return observed, firstSaveErr
@@ -1269,7 +1305,7 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 }
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
-		if p.computer.MisterShell() != nil {
+		if p.computer.Computer() == nil {
 			return nil
 		}
 		return p.computer.Computer().Keyboard(ctx, rows)
@@ -1277,7 +1313,7 @@ func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, r
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
-		if p.computer.MisterShell() != nil {
+		if p.computer.Computer() == nil {
 			return nil
 		}
 		return p.computer.Computer().KeyboardEvents(ctx, rows)
@@ -1286,7 +1322,7 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
 	err := s.controlService(ctx, session, func(p *programService) error {
-		if p.computer.MisterShell() != nil {
+		if p.computer.Computer() == nil {
 			return nil
 		}
 		var e error
@@ -1296,7 +1332,17 @@ func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSes
 	return pending, err
 }
 func (s *ProgramService) ControllerButtons(ctx context.Context, session ProgramSession, port uint8, mask uint16) error {
+	return s.controllerInput(ctx, session, port, mask, [2]int8{})
+}
+
+func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSession, port uint8, mask uint16, stick [2]int8) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if d := p.computer.dreamcast; d != nil {
+			if port != 0 {
+				return nil
+			}
+			return d.pad(dreamcastInput(mask, stick), nil)
+		}
 		if m := p.computer.MisterShell(); m != nil {
 			if port != 0 {
 				return nil

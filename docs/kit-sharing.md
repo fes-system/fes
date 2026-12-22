@@ -70,7 +70,7 @@ as A/B, with its own serial-bound ledger and restore baseline in
 `de25_pool.py --wait --run` ([kit provisioning](ops/kit-provisioning.md)).
 HDMI capture uses the shared switch, normally routed to J8G, through
 `/dev/v4l/by-id/fes-ms2109-hil`. CBL has no usable HDMI capture. The
-raw MS2109 device is prohibited. Release the kit only after runtime idle,
+raw capture device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff
 all pass. On restore failure, use that kit's own serial-by-id console and the
 documented serial-checked reboot/reimage path. Keep the J8G promotion timer
@@ -83,6 +83,21 @@ exact artifact independently. A new core using a supported
 ABI uses package import/selection/launch rather than a kit-file swap or OS update.
 An appliance update is the designated baseline only when the status file names
 it. After use, restore the baseline image and bundle that file names.
+
+## Developer mode and holding a kit
+
+A kit offers itself to the test pool only in developer mode, which is off by
+default. Turn it on in Settings → About → Developer mode. Home then has
+**Hold kit** in its header, and its footer says who has the kit.
+
+Holding keeps new test jobs off the kit until **Release kit**. It does not stop
+a job that already has the kit; the footer shows that job until it finishes.
+The hold survives a restart.
+
+The choice is `/media/fat/fogcast/dev-mode.json`, for example
+`{"enabled":true,"hold":false}`. A developer can also add that file to a new
+card. The pool must read it before each claim and write the job's name, one
+line, to `/run/fogcast/dev-user` while it has the kit.
 
 ## Claim a development session
 

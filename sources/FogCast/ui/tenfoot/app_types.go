@@ -81,11 +81,8 @@ type HealthSnapshot struct {
 
 // Snapshot is a frame-loop readable copy of launcher state.
 type Snapshot struct {
-	Games      []hostclient.Game
-	Grid       Grid
+	Screen     Screen
 	Status     string
-	LoadErr    string
-	Loading    bool
 	Covers     map[string]*image.RGBA
 	Launch     LaunchSnapshot
 	Gamepads   int
@@ -96,28 +93,13 @@ type Snapshot struct {
 	// Prompts draws gamepad hints with the affinity pad's glyphs. Nil
 	// keeps button words.
 	Prompts     PadPrompts
-	CoverHits   int
-	Platforms   []hostclient.Platform
-	PlatformID  string
-	Sort        string
-	Query       string
-	SearchOpen  bool
 	FocusDetail shared.FocusDetail
 	// DetailPlay is the focused title's classified play destination: the
 	// same readiness, reason and Confirm the launcher acts on.
 	DetailPlay rooms.Destination
 	// KitPlay is the kit state Library rows, cover cells and the header
 	// classify with, the same as Details and Confirm.
-	KitPlay kitPlayState
-	// LibraryBackTo names the room Back returns to from the Library.
-	LibraryBackTo       string
-	Collection          string
-	ViewLabel           string
-	ViewPicker          bool
-	ViewPickerIndex     int
-	Views               []LibraryView
-	PickerRows          []LibraryView
-	CollectionMenu      CollectionMenuSnapshot
+	KitPlay             kitPlayState
 	Controllers         ControllersSnapshot
 	Session             SessionSnapshot
 	GPUParked           bool
@@ -125,24 +107,16 @@ type Snapshot struct {
 	Attract             AttractSnapshot
 	SafeAreaPct         float64
 	Settings            SettingsSnapshot
-	Filters             FilterSnapshot
-	Genre               string
-	Year                string
-	Region              string
-	HidePrerelease      bool
-	HideHacks           bool
 	OSK                 shared.OSKSnapshot
 	Health              HealthSnapshot
 	KitLease            KitLeaseSnapshot
 	Detail              DetailSnapshot
-	BrowseActions       BrowseActionsSnapshot
 	Screenshots         map[string]*image.RGBA
 	Preview             PreviewSnapshot
 	Theme               theme.Theme
 	DebugHUD            DebugHUDSnapshot
 	Console             ConsoleSnapshot
 	Room                RoomSnapshot
-	RoomPicker          RoomPickerSnapshot
 	Storage             FirmwarePickerSnapshot
 	CoreLibrary         FirmwarePickerSnapshot
 	FirmwarePicker      FirmwarePickerSnapshot

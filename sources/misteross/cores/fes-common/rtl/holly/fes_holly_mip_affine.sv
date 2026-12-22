@@ -4,7 +4,9 @@
 module fes_holly_mip_affine (
     input logic clk, reset, valid,
     input logic [46:0] area,
-    input logic signed [2:0][27:0] ddx, ddy,
+    output logic mip_mul, mip_y,
+    output logic signed [18:0] mip_left, mip_right,
+    input logic signed [46:0] mip_difference,
     input logic [1:0] uv_half,
     input logic signed [2:0][17:0] u, v,
     input logic [2:0] base_size, tag,
@@ -17,19 +19,19 @@ module fes_holly_mip_affine (
     typedef enum logic [2:0] {IDLE, DOT, SQUARES, WEIGHT, COMPARE} state_t;
     state_t state;
     assign ready = state == IDLE && !reset;
-    logic [2:0][27:0] dxq, dyq;
-    logic signed [2:0][17:0] uq, vq;
-    logic [1:0] uv_half_q;
-    logic [1:0] vertex, dot_vertex;
-    logic axis, dot_axis, dot_valid;
-    wire signed [27:0] coeff = $signed(axis ? dyq[vertex] : dxq[vertex]);
-    (* multstyle = "dsp" *) logic signed [45:0] du, dv;
-    sum_t up, vp;
-    wire sum_t unext = sum_t'(du) + (dot_vertex == 0 ? 47'sd0 : up);
-    wire sum_t vnext = sum_t'(dv) + (dot_vertex == 0 ? 47'sd0 : vp);
-    wire [46:0] uabs = $unsigned(unext[46] ? -unext : unext) << uv_half_q[0];
-    wire [46:0] vabs = $unsigned(vnext[46] ? -vnext : vnext) << uv_half_q[1];
-    logic [46:0] mags [5], merged;
+    // For oriented edges e0+e1+e2=0, so e.u equals
+    // e0*(u0-u2) - e1*(u2-u1). Both differences fit signed 19 bits.
+    // The parent holds the draw context through ready. Issue Ux, Uy,
+    // Vx, Vy in DOT clocks 1..4 and write the magnitudes in 3..6.
+    logic [2:0] phase;
+    wire [2:0][17:0] coord = phase[1] ? v : u;
+    assign mip_mul = state==DOT && phase>=1 && phase<=4;
+    assign mip_y = !phase[0];
+    sum_t gradient;
+    wire [1:0] slot = phase[1:0]+2'd1;
+    wire [46:0] magnitude = $unsigned(gradient[46] ? -gradient : gradient) << uv_half[slot[1]];
+    (* ramstyle="MLAB, no_rw_check" *) logic [46:0] mags [4];
+    logic [46:0] merged, next_mag, area_q;
     logic [2:0] issue, sq_index;
     logic sq_valid;
     (* multstyle = "dsp" *) logic [31:0] square;
@@ -59,11 +61,15 @@ module fes_holly_mip_affine (
         return window[16:1] + 16'(window[0]);
     endfunction
 
-    wire [5:0] area_top = top({1'b0,mags[0]});
+    wire [5:0] area_top = top({1'b0,area_q});
     wire [5:0] uv_top = top({1'b0,merged});
     wire [5:0] wshift = area_top > 14 ? area_top-6'd14 : 6'd0;
     wire [5:0] gshift = uv_top > 14 ? uv_top-6'd14 : 6'd0;
-    wire [15:0] scaled = resize(mags[issue],issue == 0 ? wshift : gshift);
+    // Slot zero squares the area. Capture the completed gradient scale in
+    // parallel for the four magnitude slots, before the resize and square.
+    logic [5:0] mag_shift;
+    always_ff @(posedge clk) mag_shift <= gshift;
+    wire [15:0] scaled = resize(issue==0 ? area_q : next_mag,issue == 0 ? wshift : mag_shift);
     wire [5:0] lhs_top = top(48'(grad)), rhs_top = top(48'(depth));
     wire lhs_ge = lhs_top >= rhs_top;
     wire [5:0] align = lhs_ge ? lhs_top-rhs_top : rhs_top-lhs_top;
@@ -77,24 +83,18 @@ module fes_holly_mip_affine (
 
     always_ff @(posedge clk) begin
         out_valid <= !reset && state == COMPARE;
-        dot_valid <= !reset && state == DOT && vertex < 3;
+        if (state == DOT && phase>=3) mags[slot] <= magnitude;
+        if (state == SQUARES) next_mag <= mags[issue[1:0]];
         sq_valid <= !reset && state == SQUARES && issue < 5;
         if (reset) begin
             state <= IDLE;
-            vertex <= 0;
-            axis <= 0;
+            phase <= 0;
             issue <= 0;
         end else case (state)
             IDLE: if (valid) begin
                 state <= DOT;
-                dxq <= ddx;
-                dyq <= ddy;
-                uv_half_q <= uv_half;
-                uq <= u;
-                vq <= v;
-                vertex <= 0;
-                axis <= 0;
-                mags[0] <= area;
+                phase <= 0;
+                area_q <= area;
                 merged <= 0;
                 max_drop <= 4'd3 + {1'b0,base_size};
                 // Select the nearest mip level. Adding one to the squared
@@ -108,31 +108,14 @@ module fes_holly_mip_affine (
                 tag_q <= tag;
             end
             DOT: begin
-                if (vertex < 3) begin
-                    du <= coeff * $signed(uq[vertex]);
-                    dv <= coeff * $signed(vq[vertex]);
-                    dot_axis <= axis;
-                    dot_vertex <= vertex;
-                    if (vertex == 2 && !axis) begin
-                        axis <= 1;
-                        vertex <= 0;
-                    end else vertex <= vertex + 1'b1;
-                end
-                if (dot_valid) begin
-                    up <= unext;
-                    vp <= vnext;
-                    if (dot_vertex == 2) begin
-                        merged <= merged | uabs | vabs;
-                        if (!dot_axis) begin
-                            mags[1] <= uabs;
-                            mags[3] <= vabs;
-                        end else begin
-                            mags[2] <= uabs;
-                            mags[4] <= vabs;
-                            state <= SQUARES;
-                            issue <= 0;
-                        end
-                    end
+                phase <= phase+1'b1;
+                mip_left <= 19'($signed(coord[0])) - 19'($signed(coord[2]));
+                mip_right <= 19'($signed(coord[2])) - 19'($signed(coord[1]));
+                gradient <= mip_difference;
+                if (phase>=3) merged <= merged | magnitude;
+                if (phase==6) begin
+                    state <= SQUARES;
+                    issue <= 0;
                 end
             end
             SQUARES: begin
@@ -163,6 +146,8 @@ module fes_holly_mip_affine (
         endcase
     end
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state==SQUARES && issue>=1 && issue<=4 |-> mag_shift==gshift);
     assert property (@(posedge clk) disable iff (reset) valid |-> ready);
 `endif
 endmodule

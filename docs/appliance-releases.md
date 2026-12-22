@@ -222,6 +222,27 @@ with the same release/bootstrap/output arguments. An explicit `--agent-config`
 supports nonstandard provisioning. The legacy `make media` path remains available
 for direct-root images.
 
+### Pack a card for public download
+
+`scripts/card_download.py` turns an unprovisioned card image into the files a
+user downloads:
+
+```sh
+python3 scripts/card_download.py --image /path/card/card.img --board de25-nano \
+  --version 0.3.0 --revision FES_COMMIT --output /path/download
+```
+
+The new directory holds `fes-BOARD-VERSION.img.gz`, its `.sha256` file, a short
+`README.txt` for the user, and `release.json` with the sizes and digests of the
+download, the image and every file on the card's boot volume. Raspberry Pi
+Imager and balenaEtcher write `.img.gz` files directly.
+
+It refuses an image that belongs to one card: an agent or launcher
+configuration, a target ID, SSH host keys, a FesOS identity or boot seed, a
+stored Ethernet address, a data partition, or a credential anywhere in the raw
+image, including deleted files. It reads the packed file back and compares it
+with the checked image. It uploads nothing.
+
 The appliance layout `de10-nano-appliance-1g-v1` expands FAT partition 1 to 1 GiB
 and places the unchanged A2 boot partition immediately after it. FAT starts at
 sector 2048; A2 starts at sector 2099200. The disk file is 1,075,838,976 bytes.

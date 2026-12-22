@@ -68,7 +68,7 @@ func TestMenuSoundPCMWaveforms(t *testing.T) {
 func TestMenuSoundsDefaultOffAndPreferenceRoundTrip(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	store := &testPreferenceStore{data: []byte(`{"layout":"grid"}`)}
-	app := catalogApp(8)
+	app := catalogApp()
 	if err := app.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestMenuSoundsDefaultOffAndPreferenceRoundTrip(t *testing.T) {
 	}
 
 	// Recreating App with the persisted PreferenceStore restores MenuSounds=true.
-	restored := catalogApp(8)
+	restored := catalogApp()
 	if err := restored.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestMenuSoundsDefaultOffAndPreferenceRoundTrip(t *testing.T) {
 
 func TestMenuSoundsPlaybackGatingAndReentrancy(t *testing.T) {
 	now := time.Unix(1700000000, 0)
-	app := catalogApp(8)
+	app := catalogApp()
 	player := &recordingMenuAudioPlayer{app: app}
 	app.SetMenuAudio(player)
 
@@ -163,8 +163,6 @@ func TestMenuSoundsPlaybackGatingAndReentrancy(t *testing.T) {
 	app.coreLibrary.Open = false
 	app.firmwarePickerOpen = false
 	app.firmwareCard.Open = false
-	app.roomPickerOpen = false
-	app.searchOpen = false
 	app.console.open = false
 	app.mu.Unlock()
 	app.HandleCommand(CmdUp, now)

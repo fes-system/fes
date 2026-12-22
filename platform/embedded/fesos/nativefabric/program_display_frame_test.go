@@ -51,6 +51,7 @@ func (b *testCaptureBackend) Close()                                        {}
 func (b *testCaptureBackend) ReadPalette(int, *[256]uint32)                 {}
 func (b *testCaptureBackend) BackSlot() (uint8, error)                      { return b.backSlot, nil }
 func (b *testCaptureBackend) SetScanoutCrop(bool) error                     { return nil }
+func (b *testCaptureBackend) RefreshHz() uint32 { return 60 }
 func (b *testCaptureBackend) SetPresenterSuppressed(bool) error             { return nil }
 func (b *testCaptureBackend) CleanScanoutRange(int, uintptr)                {}
 func (b *testCaptureBackend) WriteFence()                                   {}
@@ -184,7 +185,7 @@ func TestProgramServiceCaptureFrameRejectsBindingChange(t *testing.T) {
 		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
 	})
 	svc.state.cpuHdmi.worker = origWorker
-	_, apiErr := svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+	_, _, apiErr := svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
 		svc.state.cpuHdmi.mu.Lock()
 		svc.state.cpuHdmi.worker = nil
 		svc.state.cpuHdmi.mu.Unlock()
@@ -202,7 +203,7 @@ func TestProgramServiceCaptureFrameRejectsBindingChange(t *testing.T) {
 		Identity:   fabricmodel.PackageIdentity{CoreID: "fes.c64", PackageID: "pkg-c64"},
 	})
 	svc.state.cpuHdmi.worker = origWorker
-	_, apiErr = svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
+	_, _, apiErr = svc.captureFrameFromWorker(context.Background(), protocol.DisplayFrameSourceRaw, origWorker, before, func(context.Context, string) (cpuhdmi.CapturedFrame, error) {
 		svc.state.cpuHdmi.mu.Lock()
 		svc.state.cpuHdmi.worker = newWorker
 		svc.state.cpuHdmi.mu.Unlock()

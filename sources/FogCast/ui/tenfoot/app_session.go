@@ -11,33 +11,6 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-func (a *App) startLaunchLocked() {
-	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {
-		if a.session.State == "active" && a.colecoSessionLocked() && a.roomDuringPlay {
-			a.status = colecoCartridgeSessionStatus
-		}
-		return
-	}
-	if a.searchPending {
-		a.applyPendingSearchLocked()
-		return
-	}
-	if a.loading {
-		return
-	}
-	if a.grid.Focus < 0 || a.grid.Focus >= len(a.games) {
-		a.launchLeaseRefusal = false
-		a.launch = LaunchSnapshot{Phase: "error", Message: "no title selected"}
-		return
-	}
-	game := a.games[a.grid.Focus]
-	if libraryPlayDestination(game).Confirm() == rooms.ConfirmWait {
-		a.status = rooms.CheckingStatus
-		return
-	}
-	a.startLaunchGameLocked(game)
-}
-
 func (a *App) startLaunchGameLocked(game hostclient.Game) {
 	a.startLaunchGameWithPackageLocked(game, "", "")
 }
@@ -71,8 +44,6 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		a.launchLeaseRefusal = a.statusLeaseRefusal
 		if a.room != nil {
 			a.closeRoomOverlaysLocked()
-		} else {
-			a.openLibraryDetailLocked(game)
 		}
 		return
 	}
@@ -81,9 +52,6 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: reason}
 		if a.room != nil {
 			a.closeRoomOverlaysLocked()
-		} else {
-			// The reason and its remedy are in Details, not only the header.
-			a.openLibraryDetailLocked(game)
 		}
 		return
 	}
@@ -92,8 +60,6 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		a.launchLeaseRefusal = true
 		if a.room != nil {
 			a.closeRoomOverlaysLocked()
-		} else {
-			a.openLibraryDetailLocked(game)
 		}
 		return
 	}
@@ -112,7 +78,6 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		a.closeRoomOverlaysLocked()
 	}
 	a.hold.Clear()
-	a.closeFiltersLocked()
 	a.bumpSessionGenLocked()
 	ctx := a.ctx
 	if ctx == nil {
@@ -290,7 +255,6 @@ func (a *App) startStopModeLocked(releaseLease bool) {
 		a.stopCaptured = false
 	}
 	a.roomDuringPlay = false
-	a.roomPickerOpen = false
 	// Stop can fail while the core still owns this display generation. Keep
 	// its binding and any pending display reply until idle is confirmed;
 	// otherwise Back and shell exit could no longer return the HDMI plane.
@@ -536,4 +500,12 @@ func (a *App) lockRetryStopLocked(code, message string) {
 	a.retryStopLock = true
 	a.retryStopHint = retryStopStatus(code, message)
 	a.retryStopCode = strings.TrimSpace(code)
+}
+
+// knownGameLocked finds a title the open room has already read.
+func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
+	if a.room == nil || strings.TrimSpace(id) == "" {
+		return hostclient.Game{}, false
+	}
+	return a.room.CachedGame(id)
 }

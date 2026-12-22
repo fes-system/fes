@@ -8,6 +8,10 @@ and frame-grant lifecycles against [fabricmodel](../fabricmodel/README.md)
 physical FPGA hardware. See [../../ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 - **Called by:** `cmd/tenfoot` (QEMU `run.py play`) and host `-race` tests.
+- **Catalog:** every model entry is one ready game (`game_key` is its id).
+  `/api/v1/games/window` pages them in configuration order for Home's shelf
+  (sort and filters are ignored) and `/api/v1/library/releases` returns the
+  one entry for a game key.
 - **Delegates to:** `FogCast/corepackage` (archive retention & ROM/part
   linking), [runtimeadmission](../runtimeadmission/README.md), and
   [fabricmodel](../fabricmodel/README.md) (or injected `nativefabric` endpoint).

@@ -50,7 +50,6 @@ type Kind string
 const (
 	KindGame       Kind = "game"
 	KindRoom       Kind = "room"
-	KindLibrary    Kind = "library"
 	KindAction     Kind = "action"
 	KindCore       Kind = "core"
 	KindUnresolved Kind = "unresolved"
@@ -100,6 +99,8 @@ var launcherActions = map[string]struct{}{
 	"setup_manual": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
+	// Home in developer mode: keep new test jobs off the kit, or let them on.
+	"kit_hold": {},
 	// Local on-screen system shell overlay (no SSH/network/password).
 	"local_shell": {},
 }
@@ -116,13 +117,11 @@ type ConfirmIntent int
 const (
 	ConfirmNone ConfirmIntent = iota
 	ConfirmWait
-	ConfirmOpenLibrary
 	ConfirmChoose
 	ConfirmExplain
 	ConfirmImportFirmware
 	ConfirmLaunch
 	ConfirmEnterRoom
-	ConfirmOpenLibraryBrowse
 	ConfirmLauncherAction
 	ConfirmLaunchCore
 	// ConfirmLaunchKitCartridge prepares a present cartridge as a host entry.
@@ -207,8 +206,6 @@ func (d Destination) Confirm() ConfirmIntent {
 			return ConfirmWait
 		}
 		return ConfirmEnterRoom
-	case KindLibrary:
-		return ConfirmOpenLibraryBrowse
 	case KindAction:
 		return ConfirmLauncherAction
 	case KindCore:
@@ -230,7 +227,7 @@ func (d Destination) Confirm() ConfirmIntent {
 	case AvailChecking:
 		return ConfirmWait
 	case AvailMissing:
-		return ConfirmOpenLibrary
+		return ConfirmExplain
 	case AvailNeedsChoice:
 		return ConfirmChoose
 	case AvailUnavailable:

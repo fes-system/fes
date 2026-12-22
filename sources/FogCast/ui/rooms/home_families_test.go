@@ -885,10 +885,13 @@ func TestHomeListsBareComputersAsFamilies(t *testing.T) {
 		end
 		if not found then return false end
 		local consoles = F.extra_cores()
+		local console = false
 		for _, c in ipairs(consoles) do
 			if c.core_id == "community.zx-clone" then return false end
+			-- A core outside every family opens the system view too.
+			if c.core_id == "community.console" then console = c.room_id == "example.core" end
 		end
-		return true
+		return console
 	end)()`); err != nil {
 		t.Fatalf("bare computer family: %v", err)
 	}

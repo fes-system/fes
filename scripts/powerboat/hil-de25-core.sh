@@ -15,7 +15,62 @@ case "$KIT" in
   CBL) KIT_ID=de25-cbl; SERIAL=TRWU8CBL; TARGET_ID=bcb19027-e010-4b23-b750-e4224d36a33b
        ADDR=192.168.10.20; MAC=02:40:91:cd:2a:a5; API_PORT=19889
        BASE=/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json;;
-  *) echo "DE25 runner refuses kit $KIT"; exit 2;;
+  *)
+    if ! [[ "$KIT" =~ ^[A-Z0-9]{2,12}$ ]] || [ "$KIT" = A ] || [ "$KIT" = B ]; then
+      echo "DE25 runner refuses kit $KIT"; exit 2
+    fi
+    if ! mapfile -t _DE25_PROFILE < <(python3 - "$KIT" <<'PY'
+import glob, json, os, re, sys, urllib.parse, zlib
+
+kit = sys.argv[1]
+explicit = os.environ.get("DE25_RESTORE_BASELINE", "").strip()
+serial_env = os.environ.get("DE25_SERIAL", "").strip()
+bdir = os.environ.get("DE25_BASELINES_DIR", "/home/deano/fes-hil/baselines")
+base = ""
+if explicit and os.path.isfile(explicit):
+    base = explicit
+elif serial_env and os.path.isfile(os.path.join(bdir, f"current-restore-de25-{serial_env}.json")):
+    base = os.path.join(bdir, f"current-restore-de25-{serial_env}.json")
+else:
+    matches = sorted(glob.glob(os.path.join(bdir, f"current-restore-de25-*{kit}.json")))
+    if len(matches) == 1:
+        base = matches[0]
+if not base:
+    raise SystemExit(f"no unique restore baseline for kit {kit}")
+data = json.load(open(base, encoding="utf-8"))
+kit_id = str(data.get("kit_id") or "").strip()
+serial = str(data.get("serial") or "").strip()
+target_id = str(data.get("target_id") or "").strip()
+raw_addr = str(data.get("address") or data.get("linux_ip") or data.get("ip") or os.environ.get("DE25_ADDR") or "").strip()
+if "://" in raw_addr:
+    parsed = urllib.parse.urlparse(raw_addr)
+    addr = parsed.hostname or ""
+else:
+    addr = raw_addr.split(":", 1)[0]
+mac = str(data.get("mac") or os.environ.get("DE25_MAC") or "").strip().lower()
+port_raw = data.get("api_port")
+api_port = int(port_raw) if port_raw is not None else (19900 + zlib.crc32(serial.encode()) % 500)
+if not (re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", kit_id)
+        and re.fullmatch(r"[A-Za-z0-9]{4,32}", serial)
+        and (not serial_env or serial == serial_env)
+        and (serial.upper() == kit or serial[-len(kit):].upper() == kit)
+        and target_id and addr and re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac)
+        and 1 <= api_port <= 65535):
+    raise SystemExit(f"invalid restore baseline fields in {base}")
+for val in (kit_id, serial, target_id, addr, mac, str(api_port), base):
+    print(val)
+PY
+    ) || [ "${#_DE25_PROFILE[@]}" -ne 7 ]; then
+      echo "DE25 runner refuses kit $KIT"; exit 2
+    fi
+    KIT_ID="${_DE25_PROFILE[0]}"
+    SERIAL="${_DE25_PROFILE[1]}"
+    TARGET_ID="${_DE25_PROFILE[2]}"
+    ADDR="${_DE25_PROFILE[3]}"
+    MAC="${_DE25_PROFILE[4]}"
+    API_PORT="${_DE25_PROFILE[5]}"
+    BASE="${_DE25_PROFILE[6]}"
+    ;;
 esac
 STATUS=$KS/de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
@@ -367,6 +422,7 @@ new_video = """
             "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
         if os.environ.get("C_SKIP_HDMI_AUDIO") == "1":
             cf_cmd.append("--skip-hdmi-audio")
+            cf_cmd.extend(["--audio-url", ORIGIN + "/api/v1/session/audio/stream?format=wav"])
         cf = subprocess.run(cf_cmd,
             capture_output=True, text=True, timeout=1200)
         (OUT / "conformance.log").write_text(cf.stdout + cf.stderr)
@@ -466,6 +522,11 @@ s = s.replace(old_ready, old_ready + """
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
+              and s1.get("center_sha") != (HOME or {}).get("center_sha"))
+    elif VID.startswith(("http://", "https://")):
+        ok = (bool(s1) and s1.get("settled") is True
+              and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
+              and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))""", 1)
 compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
@@ -474,6 +535,13 @@ PY
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  if [ -n "${DE25_RUN_DIR:-}" ]; then
+    python3 - "$D" "$DE25_RUN_DIR" <<'PY' || { echo "DE25_RUN_DIR mismatch ($DE25_RUN_DIR != $D)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+import os, sys
+if not sys.argv[2].strip() or os.path.realpath(sys.argv[1]) != os.path.realpath(sys.argv[2]):
+    raise SystemExit(1)
+PY
+  fi
   last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
   case "$last" in
     *"KIT D25 FREE (baseline verified)"*|*"KIT D25 IN USE ($SERIAL) — owner de25-pool-run"*) ;;
@@ -919,14 +987,14 @@ for i in "${!PKGS[@]}"; do
   else
     EFFECTIVE_VIDEO_MODE="${DE25_CAPTURE_MODE:-${DE25_VIDEO_MODE:-auto}}"
     case "$EFFECTIVE_VIDEO_MODE" in
-      network)
-        USE_NETWORK_VIDEO=1
-        ;;
       hdmi)
         USE_NETWORK_VIDEO=0
         ;;
+      network|auto|"")
+        USE_NETWORK_VIDEO=1
+        ;;
       *)
-        USE_NETWORK_VIDEO=0
+        USE_NETWORK_VIDEO=1
         ;;
     esac
     if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then

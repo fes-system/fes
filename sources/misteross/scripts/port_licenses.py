@@ -47,6 +47,9 @@ ROOT_LICENCE_FILES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYIN
                       "gpl-3.0.txt", "gpl-2.0.txt", "LICENSE.GPL")
 SOURCE_KINDS = ("VERILOG_FILE", "SYSTEMVERILOG_FILE", "VHDL_FILE", "VERILOG_INCLUDE_FILE", "MIF_FILE",
                 "HEX_FILE", "QIP_FILE")
+# Kinds that bring no source into the build: constraints, and the IP
+# generator's own leftovers (.cmp, .ppf).
+OTHER_KINDS = ("SDC_FILE", "MISC_FILE")
 SHELL_DIRECTORY = "sys"
 HEADER_BYTES = 8192
 
@@ -82,8 +85,12 @@ def compiled_files(tree, project):
         base = PurePosixPath(qip).parent
         for line in path.read_text(errors="replace").splitlines():
             match = _ASSIGNMENT.match(line)
-            if not match or match.group(1) not in SOURCE_KINDS:
+            if not match or not match.group(1).endswith("_FILE") or match.group(1) in OTHER_KINDS:
                 continue
+            if match.group(1) not in SOURCE_KINDS:
+                # Skipping it would publish a file whose licence nobody read.
+                raise LicenceError(f"{qip} lists {match.group(2)} as {match.group(1)}, which the licence scan "
+                                   f"does not read; list it by its own kind, such as VERILOG_FILE or VHDL_FILE")
             value = match.group(2).strip().strip('"')
             joined = _QIP_PATH.match(value)
             relative = PurePosixPath(joined.group(1).strip().strip('"')) if joined else PurePosixPath(value)

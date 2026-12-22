@@ -153,6 +153,51 @@ class ManagedBaseTests(unittest.TestCase):
                 self.assertNotIn('--privileged', command)
                 self.assertNotIn('--device', command)
 
+    def test_verify_kernel_receipt_requires_matched_persistent_shell_contract(self):
+        kernel = {
+            'static_expansion_enabled': True,
+            'static_expansion_contract': BASE.owner.kernel.STATIC_CONTRACT,
+            'hdmi_pr_shell_contract': BASE.owner.kernel.PERSISTENT_SHELL_CONTRACT,
+            'files': {'Image': {'sha256': 'a' * 64}},
+            'kernel_notes_sha256': 'b' * 64,
+        }
+        receipt = {
+            'kernel_image_sha256': 'a' * 64,
+            'kernel_notes_sha256': 'b' * 64,
+            'static_expansion_contract': BASE.owner.kernel.STATIC_CONTRACT,
+            'hdmi_pr_shell_contract': BASE.owner.kernel.PERSISTENT_SHELL_CONTRACT,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            path = target / 'usr/share/fes/kernel-modules.json'
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(receipt))
+            self.assertEqual(BASE.verify_kernel_receipt(target, kernel), receipt)
+
+            non_static = {
+                'static_expansion_enabled': False,
+                'files': {'Image': {'sha256': 'a' * 64}},
+                'kernel_notes_sha256': 'b' * 64,
+            }
+            with self.assertRaisesRegex(ValueError, 'persistent HDMI\\+PR shell'):
+                BASE.verify_kernel_receipt(target, non_static)
+
+            for key, value in (
+                ('hdmi_pr_shell_contract', None),
+                ('hdmi_pr_shell_contract', 'wrong'),
+                ('static_expansion_contract', 'wrong'),
+                ('kernel_notes_sha256', 'c' * 64),
+                ('kernel_image_sha256', 'd' * 64),
+            ):
+                bad = dict(receipt)
+                if value is None:
+                    bad.pop(key)
+                else:
+                    bad[key] = value
+                path.write_text(json.dumps(bad))
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, 'kernel receipt'):
+                    BASE.verify_kernel_receipt(target, kernel)
+
 
 if __name__ == '__main__':
     unittest.main()

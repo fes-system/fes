@@ -49,16 +49,15 @@ func newHomeRecoverFixture(t *testing.T, mode string) *homeRecoverFixture {
 		testRoomPack(t, "nested", spinningRoomScript),
 		testRoomPack(t, "other", spinningRoomScript),
 	})
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.roomBudget = rooms.DefaultBudget()
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitFor(t, app, "home room root", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == "main-menu" && s.Room.Err == "" && !s.RoomPicker.Open
+		return s.Room.Open && s.Room.ID == "main-menu" && s.Room.Err == ""
 	})
 	return &homeRecoverFixture{t: t, app: app, now: time.Now()}
 }
@@ -103,8 +102,8 @@ func (f *homeRecoverFixture) wantFresh(old *rooms.Instance, what string) *rooms.
 		f.t.Fatalf("%s: want a fresh healthy Home, got %v (old %v)", what, got, old)
 	}
 	snap := f.app.Snapshot()
-	if snap.Room.Err != "" || snap.RoomPicker.Open || len(snap.Room.Parents) != 0 {
-		f.t.Fatalf("%s: snapshot err=%q picker=%v parents=%v", what, snap.Room.Err, snap.RoomPicker.Open, snap.Room.Parents)
+	if snap.Room.Err != "" || len(snap.Room.Parents) != 0 {
+		f.t.Fatalf("%s: snapshot err=%q parents=%v", what, snap.Room.Err, snap.Room.Parents)
 	}
 	return got
 }
@@ -166,21 +165,6 @@ func TestFailedHomeReopensAfterBackoffUpToCap(t *testing.T) {
 	f.wantFresh(failed, "reopen after reset")
 }
 
-func TestFailedHomeWaitsForPickerToClose(t *testing.T) {
-	f := newHomeRecoverFixture(t, "")
-	failed := f.fail()
-	f.app.mu.Lock()
-	f.app.openRoomPickerLocked()
-	f.app.mu.Unlock()
-	f.tick(homeReopenBackoff[0])
-	f.wantSame(failed, "picker open")
-	f.app.mu.Lock()
-	f.app.closeRoomPickerLocked()
-	f.app.mu.Unlock()
-	f.tick(0)
-	f.wantFresh(failed, "picker closed")
-}
-
 func TestHomeScriptErrorIsNeverRetried(t *testing.T) {
 	f := newHomeRecoverFixture(t, "error")
 	failed := f.fail()
@@ -215,11 +199,10 @@ func TestReopenKeepsInstalledHomeSelection(t *testing.T) {
 	installedTestRoom(t, root, "main-menu", "Previous", spinningRoomScript)
 	selected := installedTestRoom(t, root, "main-menu", "Selected", spinningRoomScript)
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.roomBudget = rooms.DefaultBudget()
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{selected}), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
 	f := &homeRecoverFixture{t: t, app: app, now: time.Now()}
@@ -266,11 +249,10 @@ func TestInstalledHomeStartupBudgetFailureReopensSelectedSnapshot(t *testing.T) 
 	installedTestRoom(t, root, "main-menu", "Previous", "function draw() end")
 	selected := installedTestRoom(t, root, "main-menu", "Selected", spinningRoomScript)
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.roomBudget = rooms.DefaultBudget()
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{selected}), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
 
@@ -347,9 +329,8 @@ func TestFailedNonRootRoomsAreNotRecovered(t *testing.T) {
 		f.tick(time.Hour)
 		f.wantSame(other, "other room failure")
 		f.app.HandleCommand(CmdBack, f.now)
-		snap := f.app.Snapshot()
-		if snap.Room.Open || !snap.RoomPicker.Open {
-			t.Fatalf("back on failed root room should open the picker: room=%v picker=%v", snap.Room.Open, snap.RoomPicker.Open)
+		if snap := f.app.Snapshot(); !snap.Room.Open || snap.Room.ID != "main-menu" {
+			t.Fatalf("back on failed root room should go Home: %+v", snap.Room)
 		}
 	})
 }
@@ -367,5 +348,31 @@ func TestRoomErrorHint(t *testing.T) {
 		if got := roomErrorHint(tc.room, InputGamepad); got != tc.want {
 			t.Errorf("hint %+v = %q, want %q", tc.room, got, tc.want)
 		}
+	}
+}
+
+// With no home_room set, an installed example.home is Home too: a budget
+// failure at startup keeps that selected snapshot for the retries.
+func TestImplicitInstalledHomeStartupBudgetFailureKeepsSelection(t *testing.T) {
+	root := t.TempDir()
+	installedTestRoom(t, root, defaultHomeID, "Previous", "function draw() end")
+	selected := installedTestRoom(t, root, defaultHomeID, "Selected", spinningRoomScript)
+	h := newRoomHost(t)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
+	app.roomBudget = rooms.DefaultBudget()
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{selected}), root)
+	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
+
+	app.mu.Lock()
+	app.showHomeLocked()
+	failed := app.room
+	app.mu.Unlock()
+	if failed == nil || failed.Revision() != selected.Revision || !errors.Is(failed.Err(), rooms.ErrBudget) {
+		t.Fatalf("startup trial did not retain the implicit Home: %v", failed)
+	}
+	packs, err := rooms.LoadDir(root)
+	if err != nil || len(packs) != 1 || packs[0].Revision != selected.Revision {
+		t.Fatalf("installed Home selection rolled back: %v %v", packs, err)
 	}
 }

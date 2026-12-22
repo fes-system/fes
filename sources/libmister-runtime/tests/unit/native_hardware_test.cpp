@@ -714,6 +714,12 @@ public:
 	{ keyboard = rows; ++keyboard_calls; return control_error; }
 	mister::Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++media_calls; return control_error; }
+	void NameMedia(const std::string& name) override { extension = name; }
+	bool KeepsSave(const std::vector<std::uint8_t>&) override { return keeps_save; }
+	mister::Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ media = bytes; backup = *save; ++cartridge_calls; return control_error; }
+	mister::Error ReadBackup(std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ *save = backup; return control_error; }
 	mister::Error LoadMediaLive(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++live_media_calls; return control_error; }
 	mister::Error ClearMedia(std::uint64_t) override
@@ -738,7 +744,10 @@ public:
 	unsigned unit_insert_calls = 0, unit_eject_calls = 0;
 	mister::KeyboardHidRows keyboard{};
 	std::vector<std::uint8_t> media;
-	unsigned keyboard_calls = 0, media_calls = 0, live_media_calls = 0, clear_calls = 0;
+	std::vector<std::uint8_t> backup;
+	bool keeps_save = false;
+	std::string extension;
+	unsigned keyboard_calls = 0, media_calls = 0, cartridge_calls = 0, live_media_calls = 0, clear_calls = 0;
 	mister::Error control_error;
 	std::vector<std::uint16_t> live_data{1, 0};
 	std::vector<std::vector<std::uint16_t>> restored_data;
@@ -7908,6 +7917,38 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    if(files)
     assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
      capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
+   if(files&&!windowed) {
+    // A library cartridge: the file behind the user's boot ROM is the one its
+    // digest names, and its save is kept from one launch to the next.
+    TempDirectory saves,upload;
+    const std::string rom="cartridge";
+    std::string stream=std::string("FESBOOT1")+std::string("\1\0\0\0\0\0\0\0\4\0\0\0",12)+"BIOS"+rom;
+    upload.File("stream",stream);
+    Sha256 hash;hash.Update(rom.data(),rom.size());
+    MediaDataQuery binding{saves.path,"mister.nes","a-game",Sha256Hex(hash.Final()),0,{}};
+    const auto launch=[&](const MediaDataQuery& query) {
+     return runtime.LoadComputerMediaStream(upload.path+"/stream",port_package.package_id,
+      runtime.status().generation,std::uint32_t(stream.size()),query);
+    };
+    assert(launch(binding).ok()&&shell.media_calls==1&&shell.cartridge_calls==0);
+    assert(shell.extension.empty());
+    shell.keeps_save=true;binding.extension="fds";
+    auto other=binding;other.base_media_id=std::string(64,'a');
+    assert(launch(other).code==mister::ErrorCode::invalid_request&&shell.cartridge_calls==0);
+    assert(launch(binding).ok()&&shell.cartridge_calls==1&&shell.backup.empty()&&shell.extension=="fds");
+    assert(shell.media==std::vector<std::uint8_t>(stream.begin(),stream.end()));
+    const MediaDataIdentity identity{binding.core_id,binding.game_id,binding.base_media_id,0};
+    MediaDataInspection saved;
+    // Stop leaves no record for a game that never saved.
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="absent");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    shell.backup.assign(1536,0x5a);
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="present");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    assert(shell.backup==std::vector<std::uint8_t>(1536,0x5a));
+    assert(runtime.Stop().ok()&&DiscardMediaData(saves.path,identity,saved.revision,&saved).ok());
+    continue;
+   }
    assert(runtime.Stop().ok());
   }
  }

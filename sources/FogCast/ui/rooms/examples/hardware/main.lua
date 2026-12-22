@@ -1,31 +1,43 @@
+-- The Sinclair setup: fit an expansion and choose a cassette before
+-- starting a ZX81, ZX80 or Timex Sinclair, in the late-90s look of Home and
+-- the system view (stdlib retro's grid, theme colours and faces).
 -- Hardware facts and saved selections come from the host. Only navigation
 -- belongs in store. A saved setup is the next launch, never a RAM snapshot.
--- Lounge seed roles (docs/ux/visual-language.md). "warm" carries setup
--- consequences; focus is an accent outline, never colour alone.
--- Colour tables, not hex strings: the draw callback parses a string on every
--- coloured primitive, and that cost is inside the kit's frame budget.
-local function rgb(r, g, b) return {r = r, g = g, b = b} end
-local LIGHT = {
-  paper = rgb(244, 240, 232), panel = rgb(255, 252, 245), raised = rgb(233, 230, 220),
-  ink = rgb(36, 54, 49), muted = rgb(83, 98, 90), line = rgb(206, 207, 192),
-  accent = rgb(35, 90, 70), light = rgb(252, 252, 243), warm = rgb(246, 235, 203),
-  warm_edge = rgb(217, 180, 90), card = rgb(92, 122, 107), brass = rgb(182, 146, 82),
-}
--- Dark roles over a running machine (room.overlay, kit HDMI only). The clear
--- is a translucent scrim, so the machine stays visible, dimmed, behind the
--- room. Text sits on the scrim or on its own dark surface; the notice keeps
--- its warm edge on a dark fill. Connector colours are unchanged.
-local DARK = {
-  paper = {r = 20, g = 25, b = 24, a = 200}, panel = rgb(32, 39, 37), raised = rgb(48, 57, 54),
-  ink = rgb(237, 243, 233), muted = rgb(181, 195, 185), line = rgb(74, 86, 80),
-  accent = rgb(200, 227, 172), light = rgb(32, 55, 39), warm = rgb(32, 39, 37),
-  warm_edge = rgb(230, 200, 130), card = rgb(92, 122, 107), brass = rgb(182, 146, 82),
-}
-local C, overlay = LIGHT, false
+-- Focus is a frame and a ▶, never colour alone.
+local T, K, TITLE, BODY, overlay = {}, {}, "bold", "regular", false
+-- The connector cards keep their own colours in every theme: a card is
+-- hardware, not a theme surface. An unavailable card is drawn dull.
+local CARD, CARD_OFF, BRASS = "#5c7a6b", "#53625a", "#b69252"
+-- The scrim drawn over a running machine (background()).
+local SCRIM = "#080810"
+local function ink(c, surface, dim)
+  if not room.ink or type(c) ~= "string" then return c end
+  return room.ink(c, surface, dim)
+end
 -- Each picture is painted in one appearance.
 local function appearance()
   overlay = room.overlay and true or false
-  C = overlay and DARK or LIGHT
+  T = room.theme or {}
+  TITLE = T.title_face or "bold"
+  BODY = T.body_face or "regular"
+  -- The inks this room uses, worked out once per appearance.
+  K = {}
+  -- Over a running machine the page is the dark scrim, not the theme's
+  -- background, so text on it is read against the scrim.
+  local page = overlay and SCRIM or "background"
+  K.bevel_dark_surface_dim = ink(T.bevel_dark, "surface", true)
+  K.highlight_background = ink(T.highlight, page)
+  K.highlight_header_bar = ink(T.highlight, "header_bar")
+  K.on_accent_highlight = ink(T.on_accent, "highlight")
+  K.on_accent_raised = ink(T.on_accent, "raised")
+  K.secondary_background_dim = ink(T.secondary, page, true)
+  K.secondary_header_bar_dim = ink(T.secondary, "header_bar", true)
+  K.secondary_raised_dim = ink(T.secondary, "raised", true)
+  K.secondary_surface_dim = ink(T.secondary, "surface", true)
+  K.text_background = ink(T.text, page)
+  K.text_footer_bar = ink(T.text, "footer_bar")
+  K.text_raised = ink(T.text, "raised")
+  K.text_surface = ink(T.text, "surface")
 end
 -- A presented frame may be reused only in the appearance it was painted in.
 local function same_appearance()
@@ -60,9 +72,18 @@ local loading, saving, stale = false, false, true
 local refresh_pending = false
 local message, read_error = opening_message, ""
 local last_read, page = 0, 1
-local scale, ox, oy = 1, 0, 0
+-- The logical grid (see stdlib retro): whole-pixel layout at an integer scale.
+local scale, ox, oy, W, H = 1, 0, 0, 640, 360
+local function measure_grid()
+  local RW, RH = room.width or 1280, room.height or 720
+  scale = math.max(1, math.floor(math.min(RW / 512, RH / 300)))
+  W, H = math.floor(RW / scale), math.floor(RH / scale)
+  ox, oy = math.floor((RW - W * scale) / 2), math.floor((RH - H * scale) / 2)
+end
+local HEAD_H, TOP = 20, 56
 local cmds, pool = {}, {}
-local heights, fit_cache, wrap_cache = {}, {}, {}
+local heights, widths, fit_cache, wrap_cache = {}, {}, {}, {}
+local bars = {}
 -- Last presented picture. draw() reuses it until one of these changes.
 local held_w, held_h = -1, -1
 local held_focus, held_page, held_inspected, held_chosen
@@ -103,10 +124,14 @@ local function rect(x,y,w,h,c)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
-local function text(s,x,y,size,c,w,bold)
+-- Text sizes are logical, as in stdlib retro: 8 is the pixel face's design
+-- size and the terminal face's half size.
+local function px(size, face) return size * scale * (face == "terminal" and 2 or 1) end
+local function text(s,x,y,size,c,w,face,align)
+  if not s or s == "" then return end
   local row = take()
   row[1], row[2], row[3], row[4] = "t", s, ox+x*scale, oy+y*scale
-  row[5], row[6], row[7], row[8], row[9] = math.max(12, math.floor(size*scale)), c or C.ink, (w or 0)*scale, bold or false, "left"
+  row[5], row[6], row[7], row[8], row[9] = px(size, face or BODY), c or T.text, (w or 0)*scale, face or BODY, align or "left"
   push(row)
 end
 local function hit(id,x,y,w,h)
@@ -121,48 +146,44 @@ local function blit(img,x,y,w,h)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
-local function label_at(s,x,y,size,c,w,bold,align)
-  local row = take()
-  row[1], row[2], row[3], row[4] = "t", s, x, y
-  row[5], row[6], row[7], row[8], row[9] = size, c, w, bold, align
-  push(row)
-end
--- Glyph height depends on the size and weight, not the words. Measured once.
-local function text_height(px, bold)
-  local key = bold and -px or px
+-- Glyph height depends on the size and face, not the words. Measured once.
+local function text_height(size, face)
+  local p = px(size, face)
+  local key = face .. p
   local h = heights[key]
-  if h then return h end
-  local _, measured = gfx.measure("Ag", px, bold)
-  heights[key] = measured
-  return measured
+  if not h then
+    local _, measured = gfx.measure("Ag", p, face)
+    h = measured
+    heights[key] = h
+  end
+  return math.ceil(h / scale)
 end
--- Keep a host cassette label inside w logical pixels. The width is the
--- measured face, not a byte count: narrow letters are thinner than one em,
--- so a long name can still fit. A label that does not fit keeps its start
--- and its end, so two long labels stay distinct. The last result is reused
--- so a dirty frame does not measure the same label again.
-local fit_seen_s, fit_seen_px, fit_seen_limit, fit_seen_bold, fit_seen
-local function fit_name(s, size, w, bold)
+local function text_width(s, size, face)
+  local p = px(size, face)
+  local key = face .. p .. "\0" .. s
+  local w = widths[key]
+  if not w then
+    w = gfx.measure(s, p, face)
+    widths[key] = w
+  end
+  return math.ceil(w / scale)
+end
+-- Keep a host label inside w logical pixels. A label that does not fit
+-- keeps its start and its end, so two long labels stay distinct.
+local function fit_name(s, size, w, face)
   s = s or ""
-  local px = math.max(12, math.floor(size * scale))
+  local p = px(size, face)
   local limit = w * scale
-  if s == fit_seen_s and px == fit_seen_px and limit == fit_seen_limit and bold == fit_seen_bold then
-    return fit_seen
-  end
-  local function remember(result)
-    fit_seen_s, fit_seen_px, fit_seen_limit, fit_seen_bold, fit_seen = s, px, limit, bold, result
-    return result
-  end
-  if gfx.measure(s, px, bold) <= limit then return remember(s) end
-  local key = s .. "\0" .. px .. "\0" .. math.floor(limit) .. (bold and "b" or "n")
+  local key = s .. "\0" .. p .. "\0" .. math.floor(limit) .. face
   local cached = fit_cache[key]
-  if cached then return remember(cached) end
+  if cached then return cached end
+  if gfx.measure(s, p, face) <= limit then fit_cache[key] = s return s end
   local chars = {}
   for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars+1] = ch end
-  if #chars < 2 then fit_cache[key] = s return remember(s) end
+  if #chars < 2 then fit_cache[key] = s return s end
   local ell = "…"
   local function piece(i, j) return table.concat(chars, "", i, j) end
-  local function width(candidate) return gfx.measure(candidate, px, bold) end
+  local function width(candidate) return gfx.measure(candidate, p, face) end
   local keep = 1
   while keep < #chars and width(ell .. piece(#chars - keep, #chars)) <= limit do keep = keep + 1 end
   local best = ell .. piece(#chars - keep + 1, #chars)
@@ -174,20 +195,20 @@ local function fit_name(s, size, w, bold)
     best = candidate
   end
   fit_cache[key] = best
-  return remember(best)
+  return best
 end
-local function wrapped(s, size, max_lines, w)
+local function wrapped(s, size, max_lines, w, face)
   s = s or ""
-  local px = math.floor(size*scale)
+  local p = px(size, face)
   local limit = w*scale
-  local key = s .. "\0" .. px .. "\0" .. math.floor(limit*100) .. "\0" .. max_lines
+  local key = s .. "\0" .. p .. "\0" .. math.floor(limit) .. "\0" .. max_lines .. face
   local cached = wrap_cache[key]
   if cached then return cached end
   cached = {}
   local line, n, done = "", 0, false
   for word in s:gmatch("%S+") do
     local next_line = line == "" and word or line.." "..word
-    if gfx.measure(next_line, px) > limit and line ~= "" then
+    if gfx.measure(next_line, p, face) > limit and line ~= "" then
       if n + 1 >= max_lines then
         -- Last allowed line: say that the text continues.
         cached[#cached+1] = line.." …"
@@ -203,33 +224,51 @@ local function wrapped(s, size, max_lines, w)
   wrap_cache[key] = cached
   return cached
 end
-local function lines(s,x,y,w,size,max_lines,c)
-  local cached = wrapped(s, size, max_lines, w)
-  for i, line in ipairs(cached) do text(line, x, y+(i-1)*(size+5), size, c, w) end
+-- One line, cut at a word with "…" when it does not fit.
+local function line_of(s, w)
+  return wrapped(s, 8, 1, w, BODY)[1] or ""
+end
+local function lines(s,x,y,w,max_lines,c)
+  for i, line in ipairs(wrapped(s, 8, max_lines, w, BODY)) do text(line, x, y+(i-1)*10, 8, c, w, BODY) end
 end
 local function outline(x,y,w,h,t,c)
   rect(x,y,w,t,c) rect(x,y+h-t,w,t,c) rect(x,y,t,h,c) rect(x+w-t,y,t,h,c)
 end
-local function button(id,label,x,y,w,h,enabled,fn,accent)
-  local selected = id == focus
-  local filled = accent and enabled
-  local fill = filled and C.accent or C.panel
-  if selected then
-    -- Accent ring just outside the control. Only the focused control pays
-    -- for four edges; every other button is a border rect plus its fill.
-    outline(x-4,y-4,w+8,h+8,3,C.accent)
-    rect(x,y,w,h,fill)
-  elseif not filled then
-    rect(x,y,w,h,C.line)
-    rect(x+1,y+1,w-2,h-2,fill)
-  else
-    rect(x,y,w,h,fill)
+local function bevel(x, y, w, h, fill, inset)
+  local light, dark = T.bevel_light, T.bevel_dark
+  if inset then light, dark = dark, light end
+  -- Three rects: light frame, dark lower-right edge, fill.
+  rect(x, y, w, h, light)
+  rect(x + 1, y + 1, w - 1, h - 1, dark)
+  rect(x + 1, y + 1, w - 2, h - 2, fill or T.raised)
+end
+local function select_bar(x, y, w, h)
+  local top_c, bottom_c = T.highlight, T.highlight_end or T.highlight
+  if top_c == bottom_c then
+    rect(x, y, w, h, top_c)
+    return
   end
-  local size=math.max(12,math.floor(math.min(20,h-10)*scale))
-  local bold=selected or filled
-  local th=text_height(size, bold)
-  local color=filled and C.light or (enabled and C.ink or C.muted)
-  label_at(label, ox+(x+8)*scale, oy+y*scale+(h*scale-th)/2, size, color, (w-16)*scale, bold, "center")
+  local key = w .. "x" .. h .. top_c .. bottom_c
+  local img = bars[key]
+  if not img then
+    img = image.gradient(w, h, top_c, bottom_c, math.max(2, math.min(h, 8)))
+    bars[key] = img
+  end
+  blit(img, x, y, w, h)
+end
+-- Focus: retro.focus's 2-logical-px highlight frame outside the control and a
+-- ▶ before it where there is room (held steady: this room reuses pictures).
+local function focus_mark(x, y, w, h)
+  outline(x - 2, y - 2, w + 4, h + 4, 2, T.highlight)
+  if x >= 12 then text("▶", x - 11, y + math.floor((h - 8) / 2), 8, T.highlight, 0, "pixel") end
+end
+-- primary marks the main action; it is a highlight bar while enabled.
+local function button(id,label,x,y,w,h,enabled,fn,primary)
+  local on = enabled and true or false
+  local filled = primary and on
+  if filled then select_bar(x, y, w, h) else bevel(x, y, w, h, on and T.raised or T.surface) end
+  text(label, x + 2, y + math.floor((h - 16) / 2) + 1, 8, (filled and K.on_accent_highlight or (on and K.on_accent_raised or K.bevel_dark_surface_dim)), w - 4, BODY, "center")
+  if id == focus then focus_mark(x, y, w, h) end
   hit(id,x,y,w,h)
   controls[#controls+1] = {id=id,x=x+w/2,y=y+h/2,fn=fn,enabled=enabled}
 end
@@ -362,7 +401,11 @@ end
 function on_hover(id)
   for _,c in ipairs(controls) do if c.id == id then focus=id remember() return end end
 end
-function on_activate(id) activate(id) end
+function on_activate(id)
+  -- The footer's B Back is a pointer target, not a focus stop.
+  if id == "back" then rooms.back() return end
+  activate(id)
+end
 function on_input(cmd)
   if cmd == "select" then activate(focus) return true end
   if cmd == "details" then message="Choose a card on the shelf. Its description appears beside the machine." return true end
@@ -389,16 +432,53 @@ function on_input(cmd)
   return true
 end
 
+
 -- A card on the rear connector. "fitted" is a ready saved card. "unavailable"
--- is a saved selection the host will not admit, in the shelf's muted colour.
--- "preview" is an unsaved ready card, outlined and labelled.
+-- is a saved selection the host will not admit, drawn dull. "preview" is an
+-- unsaved ready card, outlined and labelled.
 local function connector_card(x,y,style)
   if style == "fitted" then
-    rect(x,y,30,32,C.card) rect(x+4,y+27,22,6,C.brass)
+    rect(x,y,15,16,CARD) rect(x+2,y+13,11,3,BRASS)
   elseif style == "unavailable" then
-    rect(x,y,30,32,C.muted) rect(x+4,y+27,22,6,C.brass)
+    rect(x,y,15,16,CARD_OFF) rect(x+2,y+13,11,3,BRASS)
   else
-    outline(x,y,30,32,2,C.card) rect(x+4,y+27,22,6,C.raised)
+    outline(x,y,15,16,1,CARD) rect(x+2,y+13,11,3,T.bevel_light)
+  end
+end
+
+local function background()
+  if overlay then
+    -- A translucent scrim: the running machine stays visible behind it.
+    clear_row({r = 8, g = 8, b = 16, a = 200})
+    return
+  end
+  clear_row(T.background)
+  local top_c, bottom_c = T.background, T.background_end or T.background
+  if top_c ~= bottom_c then
+    local key = "bg" .. W .. "x" .. H .. top_c .. bottom_c
+    local img = bars[key]
+    if not img then
+      img = image.gradient(W, H, top_c, bottom_c)
+      bars[key] = img
+    end
+    blit(img, 0, 0, W, H)
+  end
+end
+local function header()
+  rect(0, 0, W, HEAD_H, T.header_bar)
+  rect(0, HEAD_H, W, 1, T.secondary)
+  text("FES", 8, 6, 8, K.highlight_header_bar, 0, TITLE)
+  text("SYSTEMS", 8 + text_width("FES", 8, TITLE) + 12, 6, 8, K.secondary_header_bar_dim, 0, TITLE)
+end
+local function footer()
+  rect(0, H - 17, W, 1, T.secondary)
+  rect(0, H - 16, W, 16, T.footer_bar)
+  local x = 8
+  for _, p in ipairs({{"A Choose"}, {"B Back", "back"}}) do
+    local w = text_width(p[1], 8, BODY)
+    text(p[1], x, H - 15, 8, K.text_footer_bar, 0, BODY)
+    if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
+    x = x + w + 16
   end
 end
 
@@ -409,52 +489,24 @@ end
 -- upper half is painted again before the lower half is appended.
 local boot = 0
 local staged_controls, staged_art
-local warm_px, warm_at, desc_warm
+local warm_done_flag, warm_upper_flag = false, false
 local pool_rows = 160
--- Keep prewarmed wrapping keyed to the actual rendered description size.
-local description_size = 18
-local function warm_done()
-  return desc_warm and warm_px and warm_at > #warm_px
-end
 local function warm_more()
-  if not warm_px then
-    warm_px = {}
-    warm_at = 1
-    local seen = {}
-    local function add(px, bold)
-      px = math.max(12, math.floor(px))
-      local key = px..(bold and "b" or "n")
-      if seen[key] then return end
-      seen[key] = true
-      warm_px[#warm_px+1] = {px, bold and true or false}
-    end
-    for _, s in ipairs({12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30}) do
-      add(s * scale, false)
-      add(s * scale, true)
-    end
-  end
-  local n = 0
-  while warm_at <= #warm_px and n < 4 do
-    local job = warm_px[warm_at]
-    text_height(job[1], job[2])
-    warm_at = warm_at + 1
-    n = n + 1
-  end
-  -- Wrapping the standing description is its own frame, after the face heights.
-  if n == 0 and warm_at > #warm_px and not desc_warm then
-    wrapped("Choose an expansion on the shelf. The host checks that it fits this exact machine.", description_size, 2, 470)
-    desc_warm = true
-  end
+  text_height(8, BODY)
+  text_height(8, TITLE)
+  text_height(16, TITLE)
+  wrapped("Choose an expansion on the shelf. The host checks that it fits this exact machine.", 8, 2, math.floor(W * 0.5) - 16, BODY)
+  warm_done_flag = true
 end
 local function paint_opening()
   controls = {}
   recycle()
   appearance()
-  clear_row(C.paper)
-  rect(24,18,18,5,C.accent)
-  text("FES",50,14,24,C.ink,80,true)
-  text(workshop_title(),118,17,19,C.ink,400)
-  text("Opening the workshop…",24,84,22,C.muted,700)
+  measure_grid()
+  background()
+  header()
+  text(string.upper(workshop_title()), 8, 26, 16, K.highlight_background, W - 16, TITLE)
+  text("Opening the workshop…", 8, TOP, 8, K.text_background, W - 16, BODY)
   gfx.paint(cmds)
 end
 local function picture(part)
@@ -463,7 +515,8 @@ local function picture(part)
     recycle()
     sink = nil
     appearance()
-    clear_row(C.paper)
+    measure_grid()
+    background()
   elseif part == "lower" then
     -- The upper half is already presented. Recycle its rows, then append.
     recycle()
@@ -480,52 +533,64 @@ local function picture(part)
   if data and ((not has_socket and (focus == "socket" or focus == "import_card" or card_index)) or missing_card) then
     focus="refresh" remember()
   end
+  -- Rows from the bottom: footer, machine buttons, cassette, shelf.
+  local by2 = H - 36
+  local by = by2 - 18
+  local cy = by - 14
+  local sy = cy - 34
+  local upper_end = sy - 18
+  local lw = math.floor(W * 0.48)
+  local readonly=data and data.expansion_selection == false
+  local ty = TOP
+  local rx = 8 + lw + 8
+  local rw = W - 8 - rx
   if part ~= "lower" and part ~= "append" then
 
-  -- Header: FES identity, this room, and the routes out.
-  rect(24,18,18,5,C.accent) rect(24,26,18,5,C.accent) rect(24,34,10,5,C.accent)
-  text("FES",50,14,24,C.ink,80,true)
-  rect(104,16,2,26,C.line)
-  text(workshop_title(),118,14,23,C.ink,360)
-  button("back","Back",892,10,96,38,true,function() rooms.back() end)
-  button("home","Home",1000,10,96,38,true,function() rooms.home() end)
-  rect(0,56,1120,2,C.line)
-
-  text(string.upper(model().label).." SETUP",24,66,13,C.muted,600,true)
-  text(machine and machine.title or model().label,24,84,30,C.ink,560,true)
+  -- Header: FES identity, the setup's name and the machine it is for.
+  header()
+  local title = string.upper(workshop_title())
+  text(title, 8, 26, 16, K.highlight_background, W - 16, TITLE)
+  local tw = text_width(title, 16, TITLE)
+  text(fit_name(machine and machine.title or model().label, 8, W - 32 - tw, BODY), 24 + tw, 31, 8, K.text_background, W - 32 - tw, BODY, "right")
   local info=read_error ~= "" and read_error or (data and data.session_error ~= "" and "Session unavailable. Refresh before controlling the machine." or message)
   if machine and not machine.ready and read_error == "" then info=machine.unavailable_reason end
   -- Status stays under the title so lifecycle consequences never disappear.
-  text(info,24,122,18,C.muted,1072)
+  text(line_of(info, W - 16), 8, 44, 8, K.secondary_background_dim, W - 16, BODY)
 
   -- Machine card: the saved next start stays on the connector. A ready
   -- preview is outlined beside it and never replaces the saved card. Over a
   -- running machine the real one shows through instead of card and artwork.
-  if not overlay then rect(24,144,576,296,C.raised) end
-  text("Setup preview",40,154,17,C.muted,300)
-  text(has_socket and "1 rear connector" or (machine and "No expansion socket" or "Socket unknown"),432,154,17,C.muted,152)
+  local ph = upper_end - TOP
+  if not overlay then bevel(8, TOP, lw, ph, T.surface, true) end
+  local panel_ink = overlay and "background" or "surface"
+  text("Setup preview", 14, TOP + 4, 8, (overlay and K.secondary_background_dim or K.secondary_surface_dim), lw - 12, BODY)
+  text(has_socket and "1 rear connector" or (machine and "No expansion socket" or "Socket unknown"), 14, TOP + 4, 8, (overlay and K.secondary_background_dim or K.secondary_surface_dim), lw - 12, BODY, "right")
+  local ay, ah = TOP + 18, ph - 18 - 14
+  local aw = math.min(lw - 12, math.floor(ah * 1.5))
+  ah = math.floor(aw / 1.5)
+  local ax = 8 + math.floor((lw - aw) / 2)
   if overlay then
     -- No artwork or silhouette: the running machine is behind the room.
   elseif model().id == "fes.zx81" and art and art.ready then
-    blit(art,120,186,330,220)
+    blit(art, ax, ay, aw, ah)
   else
     -- A labelled machine silhouette keeps the room usable without artwork.
-    -- One body, screen and keyboard bar: a grid of keys made the cold open
-    -- miss the kit's draw budget.
-    rect(120,238,360,150,C.ink)
-    rect(148,256,196,64,C.panel)
-    rect(148,336,300,28,C.raised)
-    text(model().mark,360,268,24,C.light,100,true)
-    text("Machine illustration unavailable",130,206,15,C.muted,400)
+    local sw, sh = math.floor(aw * 0.8), math.floor(ah * 0.6)
+    local sx, sy2 = 8 + math.floor((lw - sw) / 2), ay + ah - sh
+    rect(sx, sy2, sw, sh, T.bevel_dark)
+    rect(sx + 6, sy2 + 6, math.floor(sw * 0.5), math.floor(sh * 0.45), T.raised)
+    local mw = math.floor(sw * 0.5) - 16
+    text(fit_name(model().mark, 8, mw, TITLE), sx + sw - 8 - mw, sy2 + 8, 8, ink(T.text, T.bevel_dark), mw, TITLE, "right")
+    text(line_of("Machine illustration unavailable", sw), sx, sy2 + sh - 12, 8, ink(T.text, T.bevel_dark), sw, BODY, "center")
   end
+  local cx, cyc = ax + math.floor(aw * 0.45), ay + 14
   -- A supported package has one rear connector, not numbered internal slots.
   if has_socket then
-    rect(314,198,48,3,C.accent)
-    rect(308,195,10,10,C.accent)
+    rect(cx + 15, cyc + 7, 12, 2, T.highlight)
   end
   -- Solid means the host still admits the saved card. An unavailable saved
-  -- selection keeps its Next start label and uses the muted shelf colour.
-  -- Only a ready preview is drawn beside it.
+  -- selection keeps its Next start label and is drawn dull. Only a ready
+  -- preview is drawn beside it.
   local preview_ready=previewing and c and c.ready
   local saved_ready=false
   if machine and saved_id ~= "" then
@@ -533,25 +598,26 @@ local function picture(part)
       if item.expansion_id == saved_id and item.ready then saved_ready=true end
     end
   end
+  local label_ink = overlay and "background" or "surface"
   if has_socket and saved_id ~= "" then
-    connector_card(276,180,saved_ready and "fitted" or "unavailable")
-    text("Next start",preview_ready and 276 or 236,166,13,C.ink,preview_ready and 96 or 120,true)
+    connector_card(cx, cyc, saved_ready and "fitted" or "unavailable")
+    text("Next start", cx, cyc - 11, 8, (overlay and K.text_background or K.text_surface), 0, BODY)
   end
   if has_socket and preview_ready then
     if saved_id ~= "" then
-      connector_card(228,180,"preview")
-      text("Preview",164,188,13,C.ink,60,true)
+      connector_card(cx - 20, cyc, "preview")
+      text("Preview", cx - 24, cyc + 4, 8, (overlay and K.text_background or K.text_surface), 0, BODY, "right")
     else
-      connector_card(276,180,"preview")
-      text("Preview",236,166,13,C.ink,120,true)
+      connector_card(cx, cyc, "preview")
+      text("Preview", cx, cyc - 11, 8, (overlay and K.text_background or K.text_surface), 0, BODY)
     end
   end
   if not machine or has_socket then
-    button("socket","Rear expansion",372,182,200,40,has_socket,function() focus="card:1" end)
+    local bw = math.min(96, 8 + lw - 6 - (cx + 29))
+    button("socket","Rear expansion",cx + 29,cyc,bw,16,has_socket,function() focus="card:1" end)
   end
-  local readonly=data and data.expansion_selection == false
   local save_guidance=readonly and ("Open the "..workshop_title().." on the host computer to choose Fit & save.") or "A saved setup remembers the machine, not its running memory."
-  text(save_guidance,40,412,16,C.muted,544)
+  text(line_of(save_guidance, lw - 12), 14, upper_end - 12, 8, (overlay and K.secondary_background_dim or K.secondary_surface_dim), lw - 12, BODY)
 
   -- Setup column: the three states together, then the change and its cost.
   -- Running is an observation. Without a session reading it is unknown,
@@ -566,101 +632,121 @@ local function picture(part)
   elseif s.state == "idle" then running_line="Running: not running"
   else running_line="Running: "..(s.state ~= "" and s.state or "unknown") end
   if stale and data then running_line=running_line.." (may be out of date)" end
-  text(running_line,620,146,19,C.ink,476,true)
-  text(machine and ("Next start: "..label(saved_id)) or "Next start: no machine setup",620,170,19,C.ink,476,true)
-  if previewing then text("Previewing: "..label(inspected).." (not saved)",620,194,16,C.muted,476)
-  elseif pending() then text("Restart needed: Stop, then Start, to use Next start",620,194,16,C.ink,476,true) end
-  rect(620,220,476,2,C.line)
+  text(running_line, rx, ty, 8, K.text_background, rw, BODY)
+  text(machine and ("Next start: "..label(saved_id)) or "Next start: no machine setup", rx, ty + 11, 8, K.text_background, rw, BODY)
+  if previewing then text("Previewing: "..label(inspected).." (not saved)", rx, ty + 22, 8, K.secondary_background_dim, rw, BODY)
+  elseif pending() then text("Restart needed: Stop, then Start, to use Next start", rx, ty + 22, 8, K.highlight_background, rw, BODY) end
+  rect(rx, ty + 34, rw, 1, T.secondary)
   local no_socket=machine and not machine.socket.supported
-  text(no_socket and "NO EXPANSION SOCKET" or (c and ("REAR CONNECTOR · ONE EXPANSION"..(c.in_progress and " · IN PROGRESS" or "")) or "REAR CONNECTOR · ONE EXPANSION"),620,230,15,C.muted,476,true)
-  text(no_socket and "Expansion unavailable" or (c and c.label or "Empty socket"),620,248,22,C.ink,476,true)
+  text(no_socket and "NO EXPANSION SOCKET" or (c and ("REAR CONNECTOR · ONE EXPANSION"..(c.in_progress and " · IN PROGRESS" or "")) or "REAR CONNECTOR · ONE EXPANSION"), rx, ty + 38, 8, K.secondary_background_dim, rw, BODY)
+  text(no_socket and "Expansion unavailable" or (c and c.label or "Empty socket"), rx, ty + 50, 8, K.highlight_background, rw, TITLE)
   local description=no_socket and "This machine package has no expansion socket." or (c and c.description or "Choose an expansion on the shelf. The host checks that it fits this exact machine.")
   if c and not c.ready then description=c.unavailable_reason end
-  lines(description,620,278,470,description_size,2,C.muted)
+  lines(description, rx, ty + 62, rw, 2, K.text_background)
   -- expansion_selection is this listener's save permission. Content
   -- readiness stays on the socket and the card. An omitted field is an
   -- older unpaired host and keeps the existing save.
   local save_here=not data or data.expansion_selection ~= false
   local can_edit=machine and machine.socket.supported and save_here and not stale and not loading and not saving
   local fit=c and c.ready and c.expansion_id ~= saved_id
-  button("fit","Fit & save setup",620,338,300,40,can_edit and fit,function() save(inspected) end,not running())
-  button("remove","Remove & save",932,338,164,40,can_edit and saved_id ~= "",function() inspected="" save("") end)
-  rect(620,388,476,52,C.warm)
-  rect(620,388,5,52,C.warm_edge)
-  local setup_notice=pending() and "Restart needed: the running machine still uses its old setup." or (readonly and "Inspect only. This kit cannot save Next start." or "Changing the setup needs a restart.")
-  text(setup_notice,634,394,16,C.ink,456,true)
-  text("Stopping clears memory. Saving a setup never saves RAM.",634,418,16,C.ink,456)
+  local fw = math.floor((rw - 6) * 0.58)
+  button("fit","Fit & save setup", rx, ty + 86, fw, 16, can_edit and fit, function() save(inspected) end, not running())
+  button("remove","Remove & save", rx + fw + 6, ty + 86, rw - fw - 6, 16, can_edit and saved_id ~= "", function() inspected="" save("") end)
   end
   if part == "upper" then return end
 
+  local setup_notice=pending() and "Restart needed: the running machine still uses its old setup." or (readonly and "Inspect only. This kit cannot save Next start." or "Changing the setup needs a restart.")
+  local ny = ty + 108
+  if ny + 24 <= upper_end + 4 then
+    bevel(rx, ny, rw, 24, T.surface, true)
+    rect(rx, ny, 3, 24, T.highlight)
+    text(line_of(setup_notice, rw - 12), rx + 7, ny + 2, 8, K.text_surface, rw - 12, BODY)
+    text(line_of("Stopping clears memory. Saving a setup never saves RAM.", rw - 12), rx + 7, ny + 12, 8, K.secondary_surface_dim, rw - 12, BODY)
+  else
+    -- Compact (1024x600) has one line. While a machine runs, Stop is one
+    -- press away, so its consequence wins; the restart need is already in
+    -- the Running / Next start lines above.
+    local only = running() and "Stopping clears memory." or setup_notice
+    text(line_of(only, rw), rx, ny, 8, K.highlight_background, rw, BODY)
+  end
+
   -- Expansion shelf: inspecting a card changes only the preview.
-  text("Expansion shelf",24,452,21,C.ink,400,true)
+  text("EXPANSION SHELF", 8, sy - 13, 8, K.secondary_background_dim, 200, TITLE)
   local choices=machine and machine.choices or {}
   local start=(page-1)*3+1
+  local cw = math.floor((W - 16 - 12) / 3)
   for n=1,3 do
     local item=choices[start+n-1]
     if item then
-      local x=24+(n-1)*250
+      local x=8+(n-1)*(cw+6)
       local id="card:"..n
-      rect(x,480,238,62,inspected == item.expansion_id and C.raised or C.panel)
-      if focus == id then outline(x-4,476,246,70,3,C.accent) else outline(x,480,238,62,1,C.line) end
+      local looking = inspected == item.expansion_id
+      bevel(x, sy, cw, 30, looking and T.surface or T.raised, looking)
+      if focus == id then focus_mark(x, sy, cw, 30) end
       -- Deliberately generic card art; appearance is not a feature claim.
-      rect(x+10,490,30,32,item.ready and C.card or C.muted)
-      rect(x+14,517,22,6,C.brass)
-      text(item.label,x+50,486,18,C.ink,180,focus == id)
+      rect(x+5, sy+6, 10, 14, item.ready and CARD or CARD_OFF)
+      rect(x+6, sy+17, 8, 3, BRASS)
+      text(fit_name(item.label, 8, cw - 24, BODY), x+20, sy+4, 8, (looking and K.text_surface or K.text_raised), cw - 24, BODY)
       local card_status=item.expansion_id == saved_id and "Saved for next start" or (item.ready and "Fits this machine" or "Unavailable")
-      if inspected == item.expansion_id and item.expansion_id ~= saved_id then card_status="Previewing · "..card_status end
+      if looking and item.expansion_id ~= saved_id then card_status="Preview · "..card_status end
       if item.in_progress then card_status="In progress · "..card_status end
-      text(card_status,x+50,513,15,C.muted,180)
-      hit(id,x,480,238,62)
+      text(fit_name(card_status, 8, cw - 24, BODY), x+20, sy+16, 8, (looking and K.secondary_surface_dim or K.secondary_raised_dim), cw - 24, BODY)
+      hit(id, x, sy, cw, 30)
       local preview_note="Previewing. Choose Fit & save setup to use it at the next start."
       if data and data.expansion_selection == false then preview_note="Previewing. This kit cannot save it." end
-      controls[#controls+1]={id=id,x=x+119,y=511,enabled=true,fn=function() inspected=item.expansion_id message=item.ready and preview_note or item.unavailable_reason remember() end}
+      controls[#controls+1]={id=id,x=x+cw/2,y=sy+15,enabled=true,fn=function() inspected=item.expansion_id message=item.ready and preview_note or item.unavailable_reason remember() end}
     end
   end
   if #choices == 0 then
+    local nw = W - 16
     if not machine then
-      text("Add a "..model().label.." setup in the FPGA library to begin.",24,486,19,C.muted,720)
+      text(line_of("Add a "..model().label.." setup in the FPGA library to begin.", nw), 8, sy + 4, 8, K.text_background, nw, BODY)
     elseif machine.socket.supported then
-      text("RAM, Zon X and QS expansions supported.",24,486,19,C.muted,720)
-      text("Import a card archive to add it to this shelf.",24,512,15,C.muted,720)
+      text("RAM, Zon X and QS expansions supported.", 8, sy + 4, 8, K.text_background, nw, BODY)
+      text("Import a card archive to add it to this shelf.", 8, sy + 16, 8, K.secondary_background_dim, nw, BODY)
     else
-      text("Expansions are unavailable for this machine package.",24,486,19,C.muted,720)
+      text("Expansions are unavailable for this machine package.", 8, sy + 4, 8, K.text_background, nw, BODY)
     end
   end
-  -- Setup tools: two columns so Direction moves straight between them.
-  -- The left column is wide enough for "Import expansion" at kit size,
-  -- including the bolder focused face. Refresh and Library stay beside it.
-  button("shelf_page","More cards",776,480,188,28,#choices > 3,function() page=page % math.ceil(#choices/3)+1 remember() end)
-  button("refresh",loading and "Checking..." or "Refresh",976,480,120,28,not loading and not saving,function() read() end)
+  -- Shelf tools on the heading's line, right-aligned, in reading order.
+  local tw_more, tw_refresh, tw_import = 88, 96, 144
+  local tx = W - 8 - tw_import - 6 - tw_refresh - 6 - tw_more
+  local ty2 = sy - 16
+  button("shelf_page","More cards", tx, ty2, tw_more, 13, #choices > 3, function() page=page % math.ceil(#choices/3)+1 remember() end)
+  button("refresh",loading and "Checking..." or "Refresh", tx + tw_more + 6, ty2, tw_refresh, 13, not loading and not saving, function() read() end)
   if not machine or has_socket then
-    button("import_card","Import expansion",776,514,188,28,has_socket and not running() and not stale,function() hardware.import_expansion{game_id=machine.game_id,package_id=machine.package_id} end)
+    button("import_card","Import expansion", W - 8 - tw_import, ty2, tw_import, 13, has_socket and not running() and not stale, function() hardware.import_expansion{game_id=machine.game_id,package_id=machine.package_id} end)
   end
 
   -- The host cassette label, on its own row above the machine controls.
   -- A starter uses its display name. An import uses its recorded basename;
   -- the digest label is the fallback when no filename is recorded. A long
   -- label keeps its start and its end.
-  rect(24,546,1072,2,C.line)
+  rect(8, cy - 3, W - 16, 1, T.secondary)
   local tape_name=machine and machine.media_name ~= "" and machine.media_name or "No cassette"
-  text("Cassette",24,552,15,C.muted,84)
-  text(fit_name(tape_name,17,980,true),112,550,17,C.ink,980,true)
+  text("Cassette", 8, cy, 8, K.secondary_background_dim, 60, BODY)
+  local nx = 8 + text_width("Cassette", 8, BODY) + 10
+  text(fit_name(tape_name, 8, W - 8 - nx, BODY), nx, cy, 8, K.text_background, W - 8 - nx, BODY)
   local can_control=not stale and not loading and data and data.session_error == ""
   local can_play=machine and machine.ready and not stale and not loading and not saving and data and data.session and data.session.state == "idle" and data.session_error == ""
-  button("power",running() and (current() and "Stop machine" or "Machine in use") or "Start machine",24,576,186,48,(current() and can_control and current_session().hardware_known) or can_play,function()
+  -- Two rows of three: the start row, then the setup row.
+  local bw = math.floor((W - 16 - 2 * 6) / 3)
+  local function at(i) return 8 + ((i - 1) % 3) * (bw + 6) end
+  local function row_y(i) return i <= 3 and by or by2 end
+  button("power",running() and (current() and "Stop machine" or "Machine in use") or "Start machine",at(1),row_y(1),bw,16,(current() and can_control and current_session().hardware_known) or can_play,function()
     if running() then session.stop(current_session())
     elseif machine.launch_package_id and machine.launch_package_id ~= "" then session.launch(machine.game_id,machine.launch_package_id,machine.package_id)
     else session.launch(machine.game_id) end
   end,not previewing and not running())
-  button("tape",running() and "Choose / eject tape" or "Choose cassette",222,576,196,48,(current() and can_control and current_session().tape_available) or (machine and machine.ready and data and data.session and data.session.state == "idle" and data.session_error == "" and not stale and not loading and not saving),function()
+  button("tape",running() and "Choose / eject tape" or "Choose cassette",at(2),row_y(2),bw,16,(current() and can_control and current_session().tape_available) or (machine and machine.ready and data and data.session and data.session.state == "idle" and data.session_error == "" and not stale and not loading and not saving),function()
     if running() then session.open_tape(current_session())
     else hardware.open_tapes{game_id=machine.game_id,core_id=machine.core_id,package_id=machine.package_id,expected_media_id=machine.media_id or ""} end
   end)
-  button("resume","Return to play",430,576,164,48,running(),function() session.resume() end,running())
-  button("setup","Next setup",606,576,128,48,data and #data.machines > 1,function() next_machine() end)
-  button("setup_library","Set up "..model().mark,746,576,170,48,not running(),function() hardware.setup{core_id=model().id} end)
-  button("firmware","Firmware",928,576,168,48,true,function() firmware_info(false) end)
-  button("library","Library",976,514,120,28,not running(),function() rooms.open_library{platform="fpga",core_ids={model().id}} end)
+  button("resume","Return to play",at(3),row_y(3),bw,16,running(),function() session.resume() end,running())
+  button("setup","Next setup",at(4),row_y(4),bw,16,data and #data.machines > 1,function() next_machine() end)
+  button("setup_library","Set up "..model().mark,at(5),row_y(5),bw,16,not running(),function() hardware.setup{core_id=model().id} end)
+  button("firmware","Firmware",at(6),row_y(6),bw,16,true,function() firmware_info(false) end)
+  footer()
   if part == "lower" then
     gfx.extend(sink)
     for i = 1, #sink do cmds[#cmds+1] = sink[i] end
@@ -678,8 +764,18 @@ local function boot_step()
       recycle()
       local add = math.min(40, pool_rows - #pool)
       for _ = 1, add do pool[#pool+1] = {} end
-    elseif not warm_done() then
+    elseif not warm_done_flag then
       warm_more()
+    elseif not warm_upper_flag then
+      -- Dry run of the upper half on its own callback: it fills the
+      -- measure caches so the first presented upper half only paints.
+      warm_upper_flag = true
+      picture("upper")
+      recycle()
+      controls = {}
+      -- picture() re-read the appearance, so repaint the opening in it.
+      paint_opening()
+      return
     else
       boot = 2
     end
@@ -713,8 +809,6 @@ end
 function draw()
   -- The kit draw callback has a 12ms soft budget and a 48ms hard budget.
   -- After the first picture, rebuild only when its inputs change.
-  scale=math.min(room.width/1120,room.height/630)
-  ox=(room.width-1120*scale)/2 oy=(room.height-630*scale)/2
   -- An image can finish decoding after the picture is on screen. Build its
   -- replacement in two draws while keeping the complete old picture and its
   -- controls live. This bounds cold-open work without showing half a UI.

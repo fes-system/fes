@@ -223,7 +223,5 @@ func (a *App) menuAudioActiveLocked() bool {
 		a.coreLibrary.Open ||
 		a.firmwarePickerOpen ||
 		a.firmwareCard.Open ||
-		a.roomPickerOpen ||
-		a.searchOpen ||
 		a.console.open
 }

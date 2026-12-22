@@ -227,10 +227,9 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
             if shell_text.count(shell_old) != 1:
                 raise RuntimeError("unexpected fes_link_shell resume guard in shell.v")
             shell_path.write_text(shell_text.replace(shell_old, shell_new))
-            shutil.copyfile(SHELL_RTL / "pr_video_mux.v", local / "pr_video_mux.v")
+            shutil.copyfile(SHELL_RTL / "pr_audio_mux.v", local / "pr_audio_mux.v")
             shutil.copyfile(SHELL_RTL / "personas_realcore.v", local / "personas_realcore.v")
             shutil.copyfile(SHELL_RTL / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
-            shutil.copyfile(SHELL_RTL / "persona_idle_b2.sdc", local / "persona_idle_b2.sdc")
             shutil.copyfile(BOARD / "mister_shell/machine_pll.ip", local / "machine_pll.ip")
             shutil.copyfile(BOARD / "shared-rtl/fes_de25_machine_audio.v", local / "fes_de25_machine_audio.v")
             shutil.copyfile(MISTEROSS / "cores/fes-common/rtl/fes_audio_output.v", local / "fes_audio_output.v")
@@ -362,19 +361,11 @@ wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_
             if top.count(f".{pin}({pin})") != 1:
                 raise RuntimeError(f"unexpected {pin} port anchor in golden_top.v")
             top = top.replace(f".{pin}({pin})", f".{pin}()", 1)
-        vid_anchor = ".video_rgb(scanout_rgb), .video_de(scanout_de), .video_hs(scanout_hs), .video_vs(scanout_vs),"
-        if top.count(vid_anchor) != 1:
-            raise RuntimeError("unexpected fes_video_inst video port anchor in golden_top.v")
-        top = top.replace("fes_de25_scanout_board fes_video_inst (",
-                          "wire [23:0] muxed_rgb;\nwire muxed_de, muxed_hs, muxed_vs;\n"
-                          "fes_de25_scanout_board fes_video_inst (")
-        top = top.replace(vid_anchor, ".video_rgb(muxed_rgb), .video_de(muxed_de), .video_hs(muxed_hs), .video_vs(muxed_vs),")
         slot_inst_rtl = f"""
-wire slot_req, slot_rsp_valid, slot_pixel_reset_n, slot_video_active;
+wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
-wire [27:0] slot_video;
-wire [15:0] slot_audio_sample, mux_latched_audio_left, mux_latched_audio_right;
+wire [15:0] slot_audio_left, slot_audio_right, mux_latched_audio_left, mux_latched_audio_right;
 assign pr_audio_cap_left  = mux_latched_audio_left;
 assign pr_audio_cap_right = mux_latched_audio_right;
 wire [127:0] slot_core_req, pr_latched_core_rsp;
@@ -387,27 +378,15 @@ fes_hdmi_pr_shell_bus pr_bus_inst (
     .slot_rsp_valid(slot_rsp_valid), .slot_rsp_data(slot_rsp_data), .slot_core_rsp({{4{{pr_static_count ^ {{16'd0, mux_latched_audio_left ^ mux_latched_audio_right}}}}}}),
     .latched_core_rsp(pr_latched_core_rsp)
 );
-fes_hdmi_pr_video_mux pr_video_mux_inst (
+fes_hdmi_pr_audio_mux pr_audio_mux_inst (
     .clk_sys(system_clk_100_internal),
-    .pixel_clk(scanout_pixel_clk),
-    .scanout_reset_n(scanout_reset_n),
     .pr_frozen(pr_frozen),
-    .scanout_rgb(scanout_rgb),
-    .scanout_de(scanout_de),
-    .scanout_hs(scanout_hs),
-    .scanout_vs(scanout_vs),
-    .slot_video(slot_video),
-    .slot_video_active(slot_video_active),
-    .slot_audio_sample(slot_audio_sample),
+    .slot_audio_left(slot_audio_left),
+    .slot_audio_right(slot_audio_right),
     .menu_audio_left(pr_menu_audio_left),
     .menu_audio_right(pr_menu_audio_right),
     .menu_audio_active(pr_menu_audio_active),
     .audio_lrclk(pr_audio_lrclk),
-    .slot_pixel_reset_n(slot_pixel_reset_n),
-    .out_rgb(muxed_rgb),
-    .out_de(muxed_de),
-    .out_hs(muxed_hs),
-    .out_vs(muxed_vs),
     .latched_audio_left(mux_latched_audio_left),
     .latched_audio_right(mux_latched_audio_right),
     .menu_audio_pop(pr_menu_audio_pop)
@@ -428,8 +407,6 @@ fes_de25_machine_audio fes_audio_inst (
 {persona_entity} {param_str}slot_inst (
     .clk(system_clk_100_internal),
     .reset(pr_reset),
-    .pixel_clk(scanout_pixel_clk),
-    .pixel_reset_n(slot_pixel_reset_n),
     .pr_req(slot_req),
     .pr_address(slot_address),
     .pr_rsp_valid(slot_rsp_valid),
@@ -447,9 +424,8 @@ fes_de25_machine_audio fes_audio_inst (
     .win_readdata(slot_win_readdata),
     .win_readdatavalid(slot_win_readdatavalid),
     .win_writeresponsevalid(slot_win_writeresponsevalid),
-    .machine_video(slot_video),
-    .video_active(slot_video_active),
-    .audio_sample(slot_audio_sample)
+    .audio_left(slot_audio_left),
+    .audio_right(slot_audio_right)
 );
 endmodule
 """
@@ -537,7 +513,7 @@ endmodule
             'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_menu_audio_fifo.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/fes_audio_capture_fifo.v\n'
-            'set_global_assignment -name VERILOG_FILE fes_link/pr_video_mux.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/pr_audio_mux.v\n'
             'set_global_assignment -name VERILOG_FILE fes_link/personas_realcore.v\n'
             'set_global_assignment -name SDC_FILE fes_link/clocks_b2_static.sdc\n'
         )
@@ -1161,17 +1137,16 @@ def cmd_stage_b2(args):
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
-    idle_sdc = 'set_global_assignment -name SDC_FILE fes_link/persona_idle_b2.sdc\n'
     (project / "pr_base_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
         partition + reserved +
         'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
-        sdc_lines + idle_sdc
+        sdc_lines
     )
     (project / "persona_idle_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-        partition + sdc_lines + idle_sdc
+        partition + sdc_lines
     )
     (project / "persona_zx81_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +

@@ -1,19 +1,15 @@
 """Execute the pinned countdown producer, then verify explicit startup selection."""
-import copy
 import hashlib
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 from test_nano_native_trace import trace,fixture,BUILD,SEED
-from test_nano_paired_tenfoot_trace import Model,PROGRAMS,SPEC
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'platform/embedded/nano'))
-import paired_tenfoot_trace as paired
 import startup
 
 
@@ -81,20 +77,6 @@ int main(int argc,char **argv) {if(argc!=2)return 2;mode=atoi(argv[1]);return ab
     def test_invalid_policy_rejects_before_decoding(self):
         for value in ({},dict(startup.policy(True),bootdelay=-2),dict(startup.policy(True),extra=1)):
             with self.assertRaises(ValueError):self.decode(fixture(),value)
-
-    def test_paired_core_launch_and_return_use_the_selected_autoboot_prefix(self):
-        m=Model(True)
-        initial=re.sub(rb'(?m)^SOCFPGA_AGILEX5 # fesboot\r?\n',lambda _:self.output[0],m.initial)
-        self.assertNotEqual(initial,m.initial)
-        options=dict(build_record=m.profile,build_id=SPEC['build_id'],owner_seed=SPEC['owner_seed'],
-                     atf=SPEC['atf'],package=SPEC['package'],programs=copy.deepcopy(PROGRAMS),
-                     exchange=m.exchange,owns=lambda:m.service.owned,now=lambda:m.service.clock,shared_usb=m.policy)
-        with self.assertRaises(ValueError):paired.PairedTenfootClient(initial,**options)
-        client=paired.PairedTenfootClient(initial,boot_startup=startup.policy(True),**options)
-        self.assertEqual(client.boot['startup_policy'],startup.policy(True))
-        client.key('launch',0);client.key('stop');client.key('focus',1);client.key('launch',1);client.key('quit')
-        self.assertTrue(client.retired);self.assertEqual(client.loads,2)
-        self.assertNotIn(b'fesboot',m.keys)
 
 
 if __name__=='__main__':unittest.main()

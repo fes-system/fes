@@ -1,6 +1,6 @@
 VERILATOR ?= verilator
 PYTHON ?= python3
-VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)")
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)") ../../../../sim/dreamcast.vlt
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/holly
 BUILD := $(abspath $(BUILD_DIR))
@@ -15,7 +15,7 @@ HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture text
 # The frame and raster consume the extra ports of the derived City sampler.
 # The stream bench exercises the stock texture interface separately.
 CITY := $(BUILD)/city
-CITY_RTL := $(FRAME_RTL) $(filter-out fes_holly_texture.sv,$(RTL)) -F "$(CITY)/city.f"
+CITY_RTL = $(FRAME_RTL) $(filter-out fes_holly_texture.sv,$(RTL)) -F "$(CITY)/city.f"
 CITY_FLAGS := -DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1
 CITY_TESTS := tile visibility_pair opaque texture gouraud intensity sprite guard_band isp_reset
 
@@ -72,18 +72,21 @@ city-frame-replay-model city-frame-replay-fixed: stage-city
 		"-GDIRECT_PROJECTED_MIP=1'b1" "-GPROJECTED_VQ64_MIP=1'b1" \
 		$(CITY_RTL) sim/fp32_atoms.sv "$(abspath sim/fp32_atoms.cpp)" "$(abspath frame_replay.cpp)"
 
-ta-replay-model:
+REPLAY_RTL = ../../../../sim/dreamcast-replay.vlt $(CITY_FLAGS) $(CITY_RTL) \
+	sim/fp32_atoms.sv "$(abspath sim/fp32_atoms.cpp)"
+
+ta-replay-model: stage-city
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_opaque \
-		--Mdir "$(BUILD)/ta-replay" -CFLAGS -std=c++20 $(RTL) "$(abspath ta_tile_replay.cpp)"
+		--Mdir "$(BUILD)/ta-replay" -CFLAGS "-std=c++20 -ffp-contract=off -UNDEBUG" $(REPLAY_RTL) "$(abspath ta_tile_replay.cpp)"
 
 frame-walk-profile: RTL += frame_walk_profile.sv
 frame-walk-profile: frame-replay-model
 
-frame-replay-model:
+frame-replay-model: stage-city
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_frame \
-		--Mdir "$(BUILD)/frame-replay" $(RTL) $(FRAME_RTL) "$(abspath frame_replay.cpp)"
+		--Mdir "$(BUILD)/frame-replay" -CFLAGS "-std=c++20 -ffp-contract=off -UNDEBUG" $(REPLAY_RTL) "$(abspath frame_replay.cpp)"
 
 fit:
 	mkdir -p "$(BUILD)/fit"

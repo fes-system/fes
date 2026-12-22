@@ -140,6 +140,17 @@ selected snapshot. Selection never rewrites an active session.
 An optional blob declaration is eligible for selection, not a promise that
 every target activates it; missing active support fails launch with cleanup.
 
+Import keeps bytes only, not the file's name. A MiSTer port takes the file's
+type from its name, so give the name for any file that is not the core's first
+type; without it the NES core loads an `.fds` or `.nsf` as a `.nes`:
+
+```sh
+fogcast --api http://127.0.0.1:8787 --json core-entry 'NES tune' PACKAGE_ID blob MEDIA_ID=tune.nsf
+fogcast --api http://127.0.0.1:8787 --json core-media-name GAME_ID PACKAGE_ID MEDIA_ID tune.nsf
+```
+
+Selecting a different file clears the name; set it again with `core-media-name`.
+
 Coleco BIOS and cartridge bytes are imported into the core-media store and
 selected separately for each title against the package's named ROM requirements.
 The current two-ROM packages require an exact 8192-byte BIOS and an exact-size
@@ -953,6 +964,7 @@ gba_bios = "/path/to/gba_bios.bin"
 | Port | Id | Size | Without it |
 | --- | --- | --- | --- |
 | `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
+| `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
 
 At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
 (`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
@@ -993,6 +1005,28 @@ Metal Slug 3 and 5 and SNK vs. Capcom. An older image has one chip and
 refuses a larger cartridge at launch. FES never ships or uploads the
 BIOS.
 
+## Arcade games (MRA)
+
+On DE25-Nano, install the MiSTer port of the arcade board, for example
+`mister.pacman`. Point a FogCast library at a folder laid out as on a MiSTer
+SD card: the `.mra` files, in any subfolders, and your own MAME set zips in a
+`mame` folder (and `hbmame` for MRAs that ask for it) beside them or in a
+folder above them, inside the library:
+
+```toml
+[[libraries]]
+id = "arcade"
+system = "arcade"
+root = "/path/to/Arcade"
+```
+
+Each `.mra` is one game, and its `rbf` name picks the core: `pacman` runs on
+`mister.pacman`. FogCast assembles the ROMs in memory at launch and checks the
+MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
+refused with its name. FES never ships ROMs. The game starts with the MRA's
+default DIP switches; changing them and saving high scores are not supported
+yet.
+
 ## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
@@ -1019,6 +1053,37 @@ System Card. Press Run at its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
+
+## Dreamcast GDI
+
+On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
+`core-install` as above. Configure the host with your own 2 MiB boot ROM.
+The 128 KiB flash dump is optional. Leave its key out for erased flash.
+
+```toml
+[[libraries]]
+id = "dc-discs"
+system = "dc"
+root = "/path/to/Dreamcast"
+
+[firmware]
+dreamcast_bios = "/path/to/dc_boot.bin"
+dreamcast_flash = "/path/to/dc_flash.bin"
+```
+
+Restart the host after editing its configuration, scan the library, then
+choose a GDI in **Dreamcast** and press **Play**. Keep each GDI beside its
+track files. A BIOS-only entry under **FPGA cores** can be created with
+`fogcast --api http://127.0.0.1:8787 --json core-entry 'Dreamcast BIOS' PACKAGE_ID`.
+Use **Stop** before switching games. The first launch transfers a private
+copy of the firmware and disc to the kit's FESDATA3 disk cache. Subsequent
+launches reuse matching contents. The combined image must fit in 2 GiB.
+
+This is a work in progress. Start with one pad on port 1 and use the D-pad,
+A, B and Start. The session is volatile. Changes to flash or game progress
+are lost on Stop. CHD and CDI titles can appear in the catalog but cannot
+launch. The HPS boot profile advances the CD audio position without playing
+CD audio tracks. Game compatibility and rendering speed vary.
 
 ## PlayStation BIN/CUE and CHD
 

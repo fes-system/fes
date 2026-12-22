@@ -53,6 +53,8 @@ struct test_transport {
 	struct test_descriptor descriptor;
 	unsigned long revoked_address;
 	bool writes_revoked_before_stop;
+	u32 mode;
+	bool mode_stuck;
 };
 
 struct dma_fixture {
@@ -113,7 +115,9 @@ static int transport_read(void *context, u32 offset, u32 *value)
 	t->reads++;
 	if (offset == FES_DE25_SCANOUT_SNAPSHOT_STATUS_OFFSET && t->snapshot_read_error)
 		return t->snapshot_read_error;
-	if (offset == FES_DE25_SCANOUT_ID_OFFSET)
+	if (offset == FES_DE25_SCANOUT_COMMAND_OFFSET)
+		*value = t->mode;
+	else if (offset == FES_DE25_SCANOUT_ID_OFFSET)
 		*value = FES_DE25_SCANOUT_IDENTITY;
 	else if (offset == FES_DE25_SCANOUT_VERSION_OFFSET)
 		*value = t->bad_version ? FES_DE25_SCANOUT_VERSION - 1 : FES_DE25_SCANOUT_VERSION;
@@ -169,6 +173,16 @@ static int transport_write(void *context, u32 offset, u32 value)
 		if (offset < FES_DE25_SCANOUT_GRANT_LO_OFFSET || offset > FES_DE25_SCANOUT_SLOT_OFFSET)
 			return -EINVAL;
 		t->regs[offset / 4] = value;
+		return 0;
+	}
+	if ((value == FES_DE25_SCANOUT_COMMAND_MODE720P50 || value == FES_DE25_SCANOUT_COMMAND_MODE720P60) &&
+	    t->mode & FES_DE25_SCANOUT_MODE_SUPPORTED) {
+		/* The request is immediate; ACTIVE follows at a frame boundary. */
+		if (!t->mode_stuck) {
+			t->mode &= ~FES_DE25_SCANOUT_MODE_REQUESTED720P50;
+			if (value == FES_DE25_SCANOUT_COMMAND_MODE720P50)
+				t->mode |= FES_DE25_SCANOUT_MODE_REQUESTED720P50;
+		}
 		return 0;
 	}
 	if (value == FES_DE25_SCANOUT_COMMAND_SNAPSHOT) {
@@ -1057,6 +1071,74 @@ static void rejects_bad_publish_before_effects(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, fixture->transport.starts, 0U);
 	KUNIT_EXPECT_EQ(test, fixture->transport.stops, 0U);
 	/* No DMA was exposed, so the stale unsubmitted allocation is safe to free. */
+}
+
+static int mode_file(struct file *file, struct fes_de25_dma_mode *mode, u32 refresh_hz)
+{
+	struct fes_de25_dma_info info;
+
+	fes_de25_dma_info(file, &info);
+	*mode = (struct fes_de25_dma_mode){ .generation = info.generation,
+		.version = FES_DE25_DMA_MODE_VERSION, .refresh_hz = refresh_hz };
+	return fes_de25_dma_mode(file, mode);
+}
+
+static void refresh_mode_is_optional_and_checked(struct kunit *test)
+{
+	struct dma_fixture *fixture = test->priv;
+	struct test_transport *t = &fixture->transport;
+	struct fes_de25_dma_publish publish = publish_for(fixture->file);
+	struct fes_de25_dma_mode mode, changed;
+	unsigned int writes = t->writes;
+
+	/* A 60 Hz-only scanout is never sent a command it would fault on. */
+	KUNIT_EXPECT_EQ(test, mode_file(fixture->file, &mode, 50), -EOPNOTSUPP);
+	KUNIT_EXPECT_EQ(test, t->writes, writes);
+
+	t->mode = FES_DE25_SCANOUT_MODE_SUPPORTED;
+	KUNIT_ASSERT_EQ(test, mode_file(fixture->file, &mode, 0), 0);
+	KUNIT_EXPECT_EQ(test, mode.refresh_hz, 60U);
+	KUNIT_EXPECT_EQ(test, mode.active_hz, 60U);
+	KUNIT_EXPECT_EQ(test, mode_file(fixture->file, &mode, 70), -EINVAL);
+	KUNIT_ASSERT_EQ(test, mode_file(fixture->file, &mode, 0), 0);
+	changed = mode; changed.generation++;
+	KUNIT_EXPECT_EQ(test, fes_de25_dma_mode(fixture->file, &changed), -EINVAL);
+	changed = mode; changed.version++;
+	KUNIT_EXPECT_EQ(test, fes_de25_dma_mode(fixture->file, &changed), -EINVAL);
+	changed = mode; changed.reserved = 1;
+	KUNIT_EXPECT_EQ(test, fes_de25_dma_mode(fixture->file, &changed), -EINVAL);
+	KUNIT_EXPECT_EQ(test, t->writes, writes);
+
+	/* Before and during fetch; ownership of the slots is unaffected. */
+	KUNIT_ASSERT_EQ(test, mode_file(fixture->file, &mode, 50), 0);
+	KUNIT_EXPECT_EQ(test, mode.refresh_hz, 50U);
+	KUNIT_EXPECT_EQ(test, mode.active_hz, 60U);
+	KUNIT_ASSERT_EQ(test, fes_de25_dma_publish(fixture->file, &publish), 0);
+	t->mode |= FES_DE25_SCANOUT_MODE_ACTIVE720P50;
+	KUNIT_ASSERT_EQ(test, mode_file(fixture->file, &mode, 60), 0);
+	KUNIT_EXPECT_EQ(test, mode.refresh_hz, 60U);
+	KUNIT_EXPECT_EQ(test, mode.active_hz, 50U);
+	KUNIT_EXPECT_EQ(test, t->starts, 1U);
+	KUNIT_EXPECT_EQ(test, t->stops, 0U);
+
+	KUNIT_ASSERT_EQ(test, fes_de25_dma_revoke(fixture->file), 0);
+	KUNIT_EXPECT_EQ(test, mode_file(fixture->file, &mode, 50), -EBUSY);
+}
+
+static void refresh_mode_refuses_reset_and_unlatched_request(struct kunit *test)
+{
+	struct dma_fixture *fixture = test->priv;
+	struct test_transport *t = &fixture->transport;
+	struct fes_de25_dma_mode mode;
+	unsigned int writes = t->writes;
+
+	t->mode = FES_DE25_SCANOUT_MODE_SUPPORTED;
+	t->epoch++;
+	KUNIT_EXPECT_EQ(test, mode_file(fixture->file, &mode, 50), -ESTALE);
+	KUNIT_EXPECT_EQ(test, t->writes, writes);
+	t->epoch--;
+	t->mode_stuck = true;
+	KUNIT_EXPECT_EQ(test, mode_file(fixture->file, &mode, 50), -EIO);
 }
 
 static void kernel_owns_descriptor_and_drain_lifetime(struct kunit *test)
@@ -3317,6 +3399,8 @@ static struct kunit_case fes_de25_dma_cases[] = {
 	KUNIT_CASE(constructor_failure_releases_backend_lease),
 	KUNIT_CASE(uncertain_dma_retains_lease_until_storage_free),
 	KUNIT_CASE(rejects_bad_publish_before_effects),
+	KUNIT_CASE(refresh_mode_is_optional_and_checked),
+	KUNIT_CASE(refresh_mode_refuses_reset_and_unlatched_request),
 	KUNIT_CASE(kernel_owns_descriptor_and_drain_lifetime),
 	KUNIT_CASE(failed_start_is_held_until_drain),
 	KUNIT_CASE(unreadable_epoch_retains_exposed_storage),

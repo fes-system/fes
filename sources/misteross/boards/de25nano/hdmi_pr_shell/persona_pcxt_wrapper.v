@@ -9,8 +9,6 @@
 module hdmi_pr_realcore_slot_pcxt (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -28,9 +26,8 @@ module hdmi_pr_realcore_slot_pcxt (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0]  PERSONA_ID     = 32'hc0030008;
     localparam [127:0] PCXT_BUILD_ID  = 128'h000000000000000000000000c0030008;
@@ -750,7 +747,7 @@ module hdmi_pr_realcore_slot_pcxt (
     );
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_pcxt = ^{pixel_reset_n, display_opcode, display_index, display_argument, speaker_valid,
+    wire unused_pcxt = ^{display_opcode, display_index, display_argument, speaker_valid,
                          cap_win_address[31:28], cap_win_read_unused, p0_drained,
                          cap_fault_port, cap_fault_no_grant, cap_fault_outside, cap_window_idle};
     /* verilator lint_on UNUSEDSIGNAL */
@@ -772,7 +769,8 @@ module hdmi_pr_realcore_slot_pcxt (
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
-            audio_sample   <= 16'd0;
+            audio_left     <= 16'd0;
+            audio_right    <= 16'd0;
         end else begin
             machine_clocks <= machine_clocks + 64'd1;
             pipe1_valid    <= req_q;
@@ -789,12 +787,8 @@ module hdmi_pr_realcore_slot_pcxt (
                 endcase
             end
             gpi          <= firmware_gpi;
-            audio_sample <= (machine_reset || machine_cold || exec_reset) ? 16'd0 : core_audio;
+            audio_left   <= (machine_reset || machine_cold || exec_reset) ? 16'd0 : core_audio;
+            audio_right  <= (machine_reset || machine_cold || exec_reset) ? 16'd0 : core_audio;
         end
-    end
-
-    always @(posedge pixel_clk) begin
-        machine_video <= 28'd0;
-        video_active  <= 1'b0;
     end
 endmodule

@@ -172,6 +172,18 @@ class LicenceScanTest(unittest.TestCase):
             with self.assertRaises(port_licenses.LicenceError):
                 port_licenses.compiled_files(tmp, "NES")
 
+    def test_compiled_files_refuse_a_kind_the_scan_does_not_read(self):
+        # Quartus compiles a SOURCE_FILE by its extension; the scan once skipped it.
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, port_files())
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SOURCE_FILE rtl/nes.v\n"})
+            with self.assertRaisesRegex(port_licenses.LicenceError, "rtl/nes.v as SOURCE_FILE"):
+                port_licenses.compiled_files(tmp, "NES")
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SDC_FILE NES.sdc\n"
+                                          "set_global_assignment -name MISC_FILE rtl/pll.cmp\n"
+                                          "set_global_assignment -name TOP_LEVEL_ENTITY sys_top\n"})
+            self.assertEqual(port_licenses.compiled_files(tmp, "NES"), ["NES.sv"])
+
     def test_scan_uses_repository_default_only_with_a_root_licence(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tree(tmp, port_files())
@@ -437,21 +449,21 @@ class ProducerTest(unittest.TestCase):
                                         check_reviewed=lambda tree, core_id: ["not reached"])
         unreviewed = types.SimpleNamespace(
             check_port=lambda tree: [],
-            check_reviewed=lambda tree, core_id: [f"{core_id} has no reviewed config/port-sdram table"])
+            check_reviewed=lambda tree, core_id: ["the core drives SDRAM_* and has no reviewed fes/sdram.toml"])
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=refuses), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
             with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
                 self.producer.check(source)
         with mock.patch.object(self.producer, "shell", return_value=unreviewed), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
-            with self.assertRaisesRegex(self.producer.BuildError, "mister.nes has no reviewed config/port-sdram"):
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "has no reviewed fes/sdram.toml"):
                 self.producer.check(source)
         broken = self.producer.BuildError("mister.nes table must be version 1")
         with mock.patch.object(self.producer, "shell", return_value=accepts), \
-                mock.patch.object(machine_findings, "port_table_sha256", return_value="0" * 64), \
+                mock.patch.object(machine_findings, "port_table_bytes", return_value=b"version = 1\n"), \
                 mock.patch.object(machine_findings, "port_bases", side_effect=broken):
             with self.assertRaisesRegex(self.producer.BuildError, "table must be version 1"):
                 self.producer.check(source)

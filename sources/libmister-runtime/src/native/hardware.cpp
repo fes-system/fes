@@ -37,6 +37,7 @@
 #include "native/menu_display.hpp"
 #include "native/menu_underflow.hpp"
 #include "native/linux/menu_window.hpp"
+#include <ctime>
 #include <thread>
 #include <fcntl.h>
 #include <unistd.h>
@@ -336,16 +337,6 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		recipe.x = kDreamcastInputX;
 		recipe.y = kDreamcastInputY;
 		recipe.analog_stick = true;
-	}
-	if (profile == ProgrammingProfile::de25_mister_shell_v1) {
-		// The shell driver maps these to the core's own joystick bits.
-		recipe.player_command = 2;
-		recipe.up = kMisterShellPadUp; recipe.down = kMisterShellPadDown;
-		recipe.left = kMisterShellPadLeft; recipe.right = kMisterShellPadRight;
-		recipe.a = kMisterShellPadA; recipe.b = kMisterShellPadB;
-		recipe.x = kMisterShellPadX; recipe.y = kMisterShellPadY;
-		recipe.l = kMisterShellPadL; recipe.r = kMisterShellPadR;
-		recipe.select = kMisterShellPadSelect; recipe.start = kMisterShellPadStart;
 	}
 	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
@@ -1735,6 +1726,8 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 			return {ErrorCode::unsupported_interface, "Dreamcast capture supports one Maple controller", "input"};
 		return dreamcast->SetControllerInput(buttons, 0, 0).error;
 	}
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetController(port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
 	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
@@ -1810,17 +1803,31 @@ bool NativeHardware::ActiveMisterShell() const
 		active_driver_ == ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
 }
 
+Error NativeHardware::CoreOptions(std::vector<CoreOption>* options)
+{
+	if (!ActiveMisterShell()) return Hardware::CoreOptions(options);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->Options(options,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
+{
+	if (!ActiveMisterShell()) return Hardware::SetCoreOption(id, value);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->SetOption(id, value,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
-	if (!cartridge.game_id.empty()) {
-		if (!active_package_ || active_package_->info().descriptor.core.id != kMisterNeoGeoCoreId)
-			return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	if (!cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterNeoGeoCoreId) {
 		std::vector<std::uint8_t> container;
 		const Error error = MisterNeoGeoReadBound(path, size, cartridge.base_media_id, clock_, deadline, &container);
 		if (!error.ok()) return error;
@@ -1835,7 +1842,30 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	std::vector<std::uint8_t> bytes(size);
 	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
-	return active_driver_->LoadMedia(bytes, deadline);
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
+		return active_driver_->LoadMedia(bytes, deadline);
+	// The game's digest is its own file's, without the user's boot ROMs.
+	MisterBootLoad boot;
+	error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	Sha256 digest;
+	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(cartridge.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (!error.ok()) return error;
+	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+	if (error.ok()) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
 }
 
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
@@ -3410,8 +3440,9 @@ Error NativeHardware::QueueDreamcastFrame(std::future<DreamcastFrame>* result)
 Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
-	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1)
-		return {ErrorCode::unsupported_programming_profile, "not a DE25 Dreamcast WIP package", "admission"};
+	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		(!files.image_path.empty() && !HasDe25DreamcastWindow(admitted->opened_.descriptor)))
+		return {ErrorCode::unsupported_programming_profile, "incompatible DE25 Dreamcast package", "admission"};
 	std::unique_ptr<De25DreamcastMedia> media(new De25DreamcastMedia);
 	const Error e = media->Prepare(files, clock_, Deadline(clock_, timeouts_.media_io_ms));
 	if (e.ok()) admitted->dreamcast_ = std::move(media);
@@ -3510,8 +3541,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
-	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1) &&
+	// The MiSTer shell's pads arrive as controller snapshots (SetController).
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -4367,6 +4398,15 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
  if(!result) return {ErrorCode::invalid_request,"missing MENU frame output","capture"};
  *result={};
 #if defined(__linux__)
+ const auto capture_monotonic_ns=[]() -> std::uint64_t {
+  struct timespec ts {};
+  if(clock_gettime(CLOCK_MONOTONIC,&ts)==0)
+   return static_cast<std::uint64_t>(ts.tv_sec)*1000000000ull+
+          static_cast<std::uint64_t>(ts.tv_nsec);
+  return static_cast<std::uint64_t>(
+   std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());
+ };
  if(platform_!=NativePlatform::de25_nano||!menu_status_.available||menu_unsafe_||!menu_window_)
   return {ErrorCode::unsupported_target,"DE25 MENU display unavailable","capture"};
  if(menu_status_.geometry.width==0||menu_status_.geometry.height==0)
@@ -4392,6 +4432,7 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
   result->height=info.geometry.height;
   result->stride=info.geometry.width*3u;
   result->sequence=0;
+  result->monotonic_ns=capture_monotonic_ns();
   result->rgb24.assign(std::size_t(info.geometry.width)*std::size_t(info.geometry.height)*3u,'\0');
   return {};
  }
@@ -4464,6 +4505,7 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
   result->height=info.height;
   result->stride=info.width*3u;
   result->sequence=info.displayed_sequence;
+  result->monotonic_ns=capture_monotonic_ns();
   result->rgb24=std::move(rgb24);
   return {};
  }

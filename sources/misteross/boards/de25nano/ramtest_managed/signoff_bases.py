@@ -15,10 +15,10 @@ from boards.de25nano.scanout.machine_findings import E, PIXEL, nodes
 TABLE = 'boards/de25nano/ramtest_managed/signoff_bases.py'
 SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
+        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
-    'boards/de25nano/ramtest_managed/build.py': 'c6d6ac9f78985129adba9e66bb4b9479ce3622ae73e185f6c404c889026d2d31',
+        '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
+    'boards/de25nano/ramtest_managed/build.py': 'e9fa86e6223b16ebc74fde43fdaf7697803c8c085cb4013109139abb52fc1f1a',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -30,7 +30,7 @@ MIN_SCANOUT_SDC = (
     'source [file join [file dirname [info script]] clocks.sdc]',
 )
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 13-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')

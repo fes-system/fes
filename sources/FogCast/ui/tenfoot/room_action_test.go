@@ -22,11 +22,8 @@ func openSettingsActionRoom(t *testing.T, h *roomHost) *App {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "utils", settingsActionScript),
 	})
-	app := newRoomApp(t, h, index, true)
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "utils")
-	app.HandleCommand(CmdSelect, now)
+	app := newRoomApp(t, h, index)
+	openTestRoom(t, app, "utils")
 	waitFor(t, app, "settings action", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "utils" && s.Room.Destination.Kind == rooms.KindAction
 	})
@@ -90,7 +87,7 @@ func TestLauncherActionRefusesWhileSessionActive(t *testing.T) {
 
 func TestLauncherActionUnknownIDNoops(t *testing.T) {
 	h := newRoomHost(t)
-	app := newRoomApp(t, h, rooms.NewIndex(nil), false)
+	app := newRoomApp(t, h, rooms.NewIndex(nil))
 	app.mu.Lock()
 	app.runLauncherActionLocked("shell")
 	status := app.status

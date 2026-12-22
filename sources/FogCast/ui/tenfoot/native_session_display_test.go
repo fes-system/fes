@@ -54,7 +54,7 @@ func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *test
 	}))
 	defer srv.Close()
 
-	app := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, overlayRoomScript)}), "")

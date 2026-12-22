@@ -463,6 +463,8 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 				FesComputerInterfacePcxtMachineMajor, FesComputerInterfacePcxtMachineMinor},
 			{FesComputerCapabilityKeyboardEvents, FesComputerInterfaceKeyboardEventsID,
 				FesComputerInterfaceKeyboardEventsMajor, FesComputerInterfaceKeyboardEventsMinor},
+			{FesComputerCapabilityMediaAtapiCd, FesComputerInterfaceMediaAtapiCdID,
+				FesComputerInterfaceMediaAtapiCdMajor, FesComputerInterfaceMediaAtapiCdMinor},
 		};
 		AppendInterfacesFromCaps(caps, kComputerTable,
 			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
@@ -617,6 +619,11 @@ Error LinuxDe25MenuShellScanout::Revoke()
 	return menu_.Revoke();
 }
 
+bool LinuxDe25MenuShellScanout::NeedsRecovery() const
+{
+	return menu_.CanRecoverTransientUnderflow();
+}
+
 De25HdmiPrShellSession::De25HdmiPrShellSession(Clock& clock, FpgaManager& fpga,
 	De25ShellScanout& scanout, De25HpsWindow* hps_window, FesGp* gp,
 	FesGpCoreDriver* gp_driver, DiskWindow* disk_window)
@@ -666,6 +673,7 @@ Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 	active_descriptor_ = {};
 	active_persona_id_ = idle->hardware_id;
 	hot_swap_count_ = 0;
+	scanout_recovery_count_ = 0;
 	return {};
 }
 
@@ -727,6 +735,24 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			return error;
 		}
 		window_open_ = false;
+	}
+
+	// Step A.5: if persistent scanout hit a transient underflow while the
+	// previous persona was running, cleanly retire and rebind scanout now that
+	// the outgoing HPS DDR window is closed (so OWNER_REAP never revokes a live
+	// window). Any non-underflow fault or failed recovery still fails closed.
+	if (scanout_.NeedsRecovery()) {
+		error = scanout_.Revoke();
+		if (error.ok()) error = scanout_.Bind(build_words_, deadline);
+		if (error.ok()) error = scanout_.Activate(true, false);
+		if (error.ok()) error = scanout_.Configure(deadline);
+		if (error.ok()) error = scanout_.Enable(deadline);
+		if (!error.ok()) {
+			scanout_active_ = false;
+			poisoned_ = true;
+			return error;
+		}
+		++scanout_recovery_count_;
 	}
 
 	// Step B: hot-swap the PR slot, granting the HPS DDR window (if needed)
@@ -1022,6 +1048,7 @@ Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 	bundle_ = nullptr;
 	build_words_ = {};
 	active_persona_id_ = 0;
+	scanout_recovery_count_ = 0;
 	return {};
 }
 
@@ -1035,6 +1062,7 @@ De25HdmiPrShellSessionStatus De25HdmiPrShellSession::Status() const
 	s.core_running = core_running_;
 	s.active_persona_id = active_persona_id_;
 	s.hot_swap_count = hot_swap_count_;
+	s.scanout_recovery_count = scanout_recovery_count_;
 	if (bundle_) s.control_build_id = bundle_->control_build_id;
 	return s;
 }

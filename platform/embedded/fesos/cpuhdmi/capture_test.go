@@ -15,6 +15,8 @@ func publishFakeSlot(fb *fakeWorkerBackend, slot int, seq uint32, w, h int, form
 	fill(fb.capSlots[slot])
 	var magic uint32
 	switch format {
+	case FormatBGR888:
+		magic = CaptureMagicBGR888
 	case FormatIndex8:
 		magic = CaptureMagicIndex8
 	case FormatRGB565:
@@ -37,6 +39,72 @@ func waitPresented(t *testing.T, w *Worker, minFrames uint64) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %d presented frames (got %d)", minFrames, w.Status().FramesPresented)
+}
+
+func TestPackedDreamcastBands(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	m, err := fb.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fb.Close()
+	s := NewScaler(nil)
+	defer s.Close()
+	// Compare a full Soul frame, a woven field and an odd-width
+	// cropped row to the same image in the scaler's native format.
+	for _, size := range [][2]int{{640, 480}, {640, 240}, {639, 239}} {
+		width, height := size[0], size[1]
+		raw := unsafe.Slice((*byte)(unsafe.Pointer(&fb.capSlots[0][0])), CaptureSlotBytes)
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
+				i := y*CaptureStrideWordsBGR888*4 + x*3
+				b, g, r := byte(x+y), byte((x*13)^y), byte(height+y*11)
+				raw[i], raw[i+1], raw[i+2] = b, g, r
+				fb.capSlots[1][y*CaptureStrideWordsBGRX+x] = uint32(b) | uint32(g)<<8 | uint32(r)<<16
+			}
+		}
+		for slot, format := range []CaptureFormat{FormatBGR888, FormatBGRX8888} {
+			for _, band := range [][2]int{{0, 273}, {273, PictureHeight}} {
+				if err := s.ScaleBand(m.CaptureSlots[slot], CaptureStrideWords(format), width, height, ScaleBilinear, CRTNone, format, nil, m.ScanoutSlots[slot], OutWidth, PictureLeft, band[0], band[1], true, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for i, pixel := range fb.scanSlots[1][:OutWidth*PictureHeight] {
+			if got := fb.scanSlots[0][i]; got != pixel {
+				t.Fatalf("%dx%d pixel %d,%d FV24 %#x, BGRX %#x", width, height, i%OutWidth, i/OutWidth, got, pixel)
+			}
+		}
+	}
+}
+
+func TestPackedBGRFrame(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	cfg := DefaultConfig()
+	cfg.Mode = ModeFrame
+	cfg.Scale = ScaleNearest
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop(context.Background())
+	publishFakeSlot(fb, 0, 1, 3, 2, FormatBGR888, func(s []uint32) {
+		s[0], s[1], s[2] = 0x66112233, 0x88994455, 0x77
+		s[600] = 0xabcdef
+	})
+	waitPresented(t, w, 1)
+	raw, err := w.CaptureFrame(context.Background(), "raw")
+	if err != nil || raw.CaptureFormat != "fv24" || string(raw.RGB24[:12]) != "\x11\x22\x33\x44\x55\x66\x77\x88\x99\xab\xcd\xef" {
+		t.Fatalf("FV24 raw capture %q %x, err %v", raw.CaptureFormat, raw.RGB24, err)
+	}
+	display, err := w.CaptureFrame(context.Background(), "display")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 3 * ((PictureHeight-1)*OutWidth + PictureLeft)
+	if got := display.RGB24[n : n+3]; string(got) != "\xab\xcd\xef" {
+		t.Fatalf("FV24 scale got %x", got)
+	}
 }
 
 func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
@@ -96,7 +164,7 @@ func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
 	}
 
 	raw := <-rawRes
-	if raw.Source != "raw" || raw.CaptureFormat != "fvc1" || raw.Width != 4 || raw.Height != 2 || raw.Sequence != 1 {
+	if raw.Source != "raw" || raw.CaptureFormat != "fvc1" || raw.Width != 4 || raw.Height != 2 || raw.Sequence != 1 || raw.MonotonicNS == 0 {
 		t.Fatalf("unexpected raw meta: %+v", raw)
 	}
 	if raw.RGB24[0] != 0x11 || raw.RGB24[1] != 0x22 || raw.RGB24[2] != 0x33 ||
@@ -108,8 +176,8 @@ func TestCaptureFrameRawFormatsDisplayAndStaticReuse(t *testing.T) {
 		t.Fatalf("expected auto to return raw seq=1, got source=%q seq=%d", auto.Source, auto.Sequence)
 	}
 	disp := <-dispRes
-	if disp.Source != "display" || disp.Width != OutWidth || disp.Height != OutHeight || len(disp.RGB24) != OutWidth*OutHeight*3 {
-		t.Fatalf("unexpected display meta: source=%q %dx%d len=%d", disp.Source, disp.Width, disp.Height, len(disp.RGB24))
+	if disp.Source != "display" || disp.Width != OutWidth || disp.Height != OutHeight || len(disp.RGB24) != OutWidth*OutHeight*3 || disp.MonotonicNS == 0 {
+		t.Fatalf("unexpected display meta: source=%q %dx%d len=%d mono=%d", disp.Source, disp.Width, disp.Height, len(disp.RGB24), disp.MonotonicNS)
 	}
 	// Cropped 960x720 display frame must keep left pillarbox black and active area colored.
 	if disp.RGB24[0] != 0 || disp.RGB24[1] != 0 || disp.RGB24[2] != 0 {

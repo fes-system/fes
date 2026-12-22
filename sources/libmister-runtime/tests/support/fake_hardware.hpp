@@ -117,6 +117,11 @@ public:
  unsigned menu_present_calls=0;
  mister::Error menu_present_result;
  std::function<void()> on_menu_present;
+ std::vector<std::uint32_t> display_refreshes;
+ mister::Error display_refresh_result;
+ mister::Error SetDisplayRefresh(std::uint32_t hz) override {
+  display_refreshes.push_back(hz);return display_refresh_result;
+ }
  // A failure models a plane whose drain is not proved: launcher focus stays.
  mister::Error SetSessionDisplay(bool visible,bool launcher_focus) override {
   ++session_display_calls;if(on_session_display)on_session_display();
@@ -598,6 +603,26 @@ public:
 	std::string hdmi_pr_shell_last_firmware_path;
 	bool hdmi_pr_shell_last_window = false;
 	std::uint64_t hdmi_pr_shell_last_generation = 0;
+	std::vector<mister::CoreOption> core_options;
+	std::vector<std::pair<unsigned, unsigned>> core_option_changes;
+	mister::Error core_options_result;
+	std::function<void()> on_core_options;
+	mister::Error CoreOptions(std::vector<mister::CoreOption>* options) override
+	{
+		if (on_core_options) on_core_options();
+		if (core_options_result.ok()) *options = core_options;
+		return core_options_result;
+	}
+	mister::Error SetCoreOption(unsigned id, unsigned value) override
+	{
+		core_option_changes.push_back({id, value});
+		for (auto& option : core_options)
+			if (option.id == id && value < option.values.size()) {
+				option.value = value;
+				return {};
+			}
+		return {mister::ErrorCode::invalid_request, "no such setting", "input"};
+	}
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;

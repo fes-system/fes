@@ -33,9 +33,8 @@ func (a *App) sessionKeypadLocked() bool {
 // sessionMenuOwnsPadInputLocked reports that launcher controls currently own
 // the display and should receive Select instead of a keypad machine.
 func (a *App) sessionMenuOwnsPadInputLocked() bool {
-	return a.roomDuringPlay || a.launcherDisplayFocusedLocked() || a.roomPickerOpen || a.firmwarePickerOpen || a.tapePickerOpen ||
-		a.settingsOpen || a.settingsOSKOpenLocked() || a.searchOpen || a.nameEntryOpenLocked() || a.detailOpen || a.viewPickerOpen ||
-		a.filtersOpen || a.collectionManageOpen || a.collectionConfirmOpen || a.coreLibrary.Open
+	return a.roomDuringPlay || a.launcherDisplayFocusedLocked() || a.firmwarePickerOpen || a.tapePickerOpen ||
+		a.settingsOpen || a.settingsOSKOpenLocked() || a.detailOpen || a.coreLibrary.Open
 }
 
 // localPadCommand maps the Coleco keypad Select to menu confirmation only

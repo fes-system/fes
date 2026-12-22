@@ -28,6 +28,10 @@ func winTitleRect(w *desktopWindow) wbRect {
 	return wbRect{X: w.X + wbBorder + 22, Y: w.Y + wbBorder, W: w.W - 2*wbBorder - 65, H: wbTitleBarH}
 }
 
+func winResizeRect(w *desktopWindow) wbRect {
+	return wbRect{X: w.X + w.W - wbBorder - 16, Y: w.Y + w.H - wbBorder - 16, W: 16, H: 16}
+}
+
 func winBodyRect(w *desktopWindow) wbRect {
 	top := w.Y + wbBorder + wbTitleBarH
 	bottom := w.Y + w.H - wbBorder
@@ -71,13 +75,17 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"fm-up", ".."},
 			{"fm-refresh", "Refresh"},
-			{"fm-shell", "Shell Here"},
+			{"fm-find", "Find"},
+			{"fm-sort", "Sort"},
+			{"fm-shell", "Shell"},
 		}
 		if writable {
 			defs = append(defs,
-				[2]string{"fm-mkdir", "New Dir"},
+				[2]string{"fm-mkfile", "New"},
+				[2]string{"fm-mkdir", "Dir"},
+				[2]string{"fm-ren", "Ren"},
 				[2]string{"fm-copy", "Copy"},
-				[2]string{"fm-del", "Delete"},
+				[2]string{"fm-del", "Del"},
 				[2]string{"fm-unzip", "Unzip"},
 			)
 		}
@@ -102,10 +110,59 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"ck-all", "Check All"},
 			{"ck-fat", "Check FAT"},
-			{"ck-ext4", "Check ext4"},
+			{"ck-ext4", "ext4"},
+			{"ck-status", "Status"},
+			{"ck-log", "Log"},
 		}
 		if writable {
-			defs = append(defs, [2]string{"ck-fix", "Fix FAT"})
+			defs = append(defs,
+				[2]string{"ck-fix", "Fix FAT"},
+				[2]string{"ck-boot-repair", "Boot Repair"},
+				[2]string{"ck-cancel", "Cancel"},
+			)
+		}
+	case winPrefs:
+		defs = [][2]string{
+			{"prefs-network", "Network"},
+			{"prefs-ssh", "SSH"},
+			{"prefs-boot", "Boot"},
+			{"prefs-ntp", "Clock/NTP"},
+			{"prefs-refresh", "Refresh"},
+		}
+	case winPackages:
+		defs = [][2]string{
+			{"pkg-refresh", "Refresh"},
+		}
+		if writable {
+			defs = append(defs,
+				[2]string{"pkg-select", "Select"},
+				[2]string{"pkg-rm", "Remove"},
+				[2]string{"pkg-stop", "Stop Core"},
+			)
+		}
+	case winLogs:
+		defs = [][2]string{
+			{"log-refresh", "Refresh"},
+			{"log-filter", "Filter"},
+			{"log-clear", "Clear"},
+			{"log-tail", "Tail"},
+		}
+		if writable {
+			defs = append(defs, [2]string{"log-save", "Save"})
+		}
+	case winImage:
+		defs = [][2]string{
+			{"img-fit", "Fit"},
+			{"img-1x", "1:1"},
+			{"img-reload", "Reload"},
+			{"img-hex", "Open Hex"},
+		}
+	case winHardware:
+		defs = [][2]string{
+			{"hw-bt", "Bluetooth"},
+			{"hw-hdmi", "HDMI"},
+			{"hw-usb", "USB/Input"},
+			{"hw-refresh", "Refresh"},
 		}
 	default:
 		return nil
@@ -116,11 +173,117 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 	y := bar.Y + 3
 	h := bar.H - 6
 	for _, d := range defs {
-		bw := len(d[1])*8 + 16
-		if bw < 36 {
-			bw = 36
+		bw := len(d[1])*8 + 14
+		if bw < 34 {
+			bw = 34
 		}
 		if x+bw > bar.X+bar.W-4 {
+			break
+		}
+		out = append(out, desktopButton{
+			ID:    d[0],
+			Label: d[1],
+			Rect:  wbRect{X: x, Y: y, W: bw, H: h},
+		})
+		x += bw + 4
+	}
+	return out
+}
+
+func prefsActionButtons(w *desktopWindow, writable bool) []desktopButton {
+	if w == nil || w.Kind != winPrefs {
+		return nil
+	}
+	body := winBodyRect(w)
+	var defs [][2]string
+	switch w.Tab {
+	case "network":
+		if writable {
+			defs = append(defs, [2]string{"pa-net-dhcp", "DHCP"}, [2]string{"pa-net-static", "Static IP"})
+		}
+		defs = append(defs, [2]string{"pa-net-ping", "Ping"}, [2]string{"pa-net-dns", "DNS"})
+	case "ssh":
+		if writable {
+			defs = [][2]string{
+				{"pa-ssh-enable", "Enable"},
+				{"pa-ssh-pw", "Password"},
+				{"pa-ssh-port", "Port"},
+				{"pa-ssh-disable", "Disable"},
+			}
+		}
+	case "boot":
+		if writable {
+			defs = [][2]string{
+				{"pa-boot-fesos", "Def FesOS"},
+				{"pa-boot-linux", "Def Linux"},
+				{"pa-boot-next-linux", "Next Linux"},
+				{"pa-boot-clear", "Clear Next"},
+				{"pa-boot-switch", "Switch Linux"},
+				{"pa-reboot", "Reboot"},
+				{"pa-poweroff", "Poweroff"},
+			}
+		}
+	case "ntp":
+		defs = [][2]string{
+			{"pa-ntp-sync", "Sync Now"},
+		}
+	}
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]desktopButton, 0, len(defs))
+	x := body.X + 4
+	y := body.Y + 3
+	h := 20
+	for _, d := range defs {
+		bw := len(d[1])*8 + 14
+		if x+bw > body.X+body.W-4 {
+			break
+		}
+		out = append(out, desktopButton{
+			ID:    d[0],
+			Label: d[1],
+			Rect:  wbRect{X: x, Y: y, W: bw, H: h},
+		})
+		x += bw + 4
+	}
+	return out
+}
+
+func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
+	if w == nil || w.Kind != winHardware {
+		return nil
+	}
+	_ = writable
+	body := winBodyRect(w)
+	var defs [][2]string
+	switch w.Tab {
+	case "bt":
+		defs = [][2]string{
+			{"hw-bt-pair", "Pair 30s"},
+			{"hw-bt-stop", "Stop Pair"},
+			{"hw-bt-forget", "Forget MAC"},
+		}
+	case "hdmi":
+		defs = [][2]string{
+			{"hw-hdmi-pattern", "Test Pattern"},
+			{"hw-hdmi-reinit", "Reinit HDMI"},
+		}
+	case "usb":
+		defs = [][2]string{
+			{"hw-refresh", "Refresh USB"},
+		}
+	}
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]desktopButton, 0, len(defs))
+	x := body.X + 4
+	y := body.Y + 3
+	h := 20
+	for _, d := range defs {
+		bw := len(d[1])*8 + 14
+		if x+bw > body.X+body.W-4 {
 			break
 		}
 		out = append(out, desktopButton{
@@ -182,6 +345,8 @@ func (a *App) FeedDesktopMouseDelta(dx, dy int, buttons uint8, now time.Time) {
 	d.cursorY = ny
 	if d.leftDown && d.dragWinID != 0 {
 		a.updateDragLocked(nx, ny)
+	} else if d.leftDown && d.resizeWinID != 0 {
+		a.updateResizeLocked(nx, ny)
 	}
 	newLeft := buttons&1 != 0
 	if newLeft != d.leftDown {
@@ -190,6 +355,7 @@ func (a *App) FeedDesktopMouseDelta(dx, dy int, buttons uint8, now time.Time) {
 			a.desktopLeftDownLocked(nx, ny, now)
 		} else {
 			d.dragWinID = 0
+			d.resizeWinID = 0
 		}
 	}
 }
@@ -223,6 +389,7 @@ func (a *App) PointerButtonFrom(id, x, y, button int, down bool, now time.Time) 
 		a.desktopLeftDownLocked(d.cursorX, d.cursorY, now)
 	} else {
 		d.dragWinID = 0
+		d.resizeWinID = 0
 	}
 }
 
@@ -236,6 +403,105 @@ func (a *App) desktopPointerMoveLocked(x, y int) {
 	d.cursorY = clampInt(y, 0, maxInt(0, d.screenH-1))
 	if d.leftDown && d.dragWinID != 0 {
 		a.updateDragLocked(d.cursorX, d.cursorY)
+	} else if d.leftDown && d.resizeWinID != 0 {
+		a.updateResizeLocked(d.cursorX, d.cursorY)
+	}
+}
+
+func (a *App) updateResizeLocked(x, y int) {
+	d := &a.console.desktop
+	w, _ := a.findWindowLocked(d.resizeWinID)
+	if w == nil || w.Zoomed || w.Kind == winAbout {
+		return
+	}
+	nw := d.resizeOrigW + (x - d.resizeStartX)
+	nh := d.resizeOrigH + (y - d.resizeStartY)
+	maxW := maxInt(320, d.screenW-w.X)
+	maxH := maxInt(180, d.screenH-w.Y)
+	w.W = clampInt(nw, 320, maxW)
+	w.H = clampInt(nh, 180, maxH)
+}
+
+func (a *App) handleDesktopCommandLocked(cmd Command, now time.Time) {
+	d := &a.console.desktop
+	switch cmd {
+	case CmdUp:
+		d.lastPadCmd = "Up"
+	case CmdDown:
+		d.lastPadCmd = "Down"
+	case CmdLeft:
+		d.lastPadCmd = "Left"
+	case CmdRight:
+		d.lastPadCmd = "Right"
+	case CmdSelect:
+		d.lastPadCmd = "A"
+	case CmdBack:
+		d.lastPadCmd = "B"
+	case CmdFilterNext:
+		d.lastPadCmd = "RB"
+	case CmdFilterPrev:
+		d.lastPadCmd = "LB"
+	case CmdSortCycle:
+		d.lastPadCmd = "X"
+	case CmdDetails, CmdSearch, CmdFilters:
+		d.lastPadCmd = "Y"
+	}
+
+	switch cmd {
+	case CmdUp, CmdDown, CmdLeft, CmdRight:
+		step := 18
+		if d.lastPadDir == cmd && now.Sub(d.lastPadAt) <= 250*time.Millisecond {
+			step = 32
+		}
+		d.lastPadDir = cmd
+		d.lastPadAt = now
+		d.cursorVis = true
+		switch cmd {
+		case CmdUp:
+			d.cursorY = clampInt(d.cursorY-step, 0, maxInt(0, d.screenH-1))
+		case CmdDown:
+			d.cursorY = clampInt(d.cursorY+step, 0, maxInt(0, d.screenH-1))
+		case CmdLeft:
+			d.cursorX = clampInt(d.cursorX-step, 0, maxInt(0, d.screenW-1))
+		case CmdRight:
+			d.cursorX = clampInt(d.cursorX+step, 0, maxInt(0, d.screenW-1))
+		}
+	case CmdSelect:
+		d.cursorVis = true
+		a.desktopLeftDownLocked(d.cursorX, d.cursorY, now)
+		d.leftDown = false
+		d.dragWinID = 0
+		d.resizeWinID = 0
+	case CmdBack:
+		if d.prompt != nil {
+			d.prompt = nil
+			return
+		}
+		if d.openMenu != "" {
+			d.openMenu = ""
+			return
+		}
+		a.closeConsoleLocked()
+	case CmdFilterNext:
+		if len(d.windows) >= 2 {
+			d.openMenu = ""
+			a.bringToFrontLocked(d.windows[0].ID)
+		}
+	case CmdFilterPrev:
+		if active := a.activeWindowLocked(); active != nil && len(d.windows) >= 2 {
+			d.openMenu = ""
+			a.sendToBackLocked(active.ID)
+		}
+	case CmdSortCycle:
+		if active := a.activeWindowLocked(); active != nil && active.Kind != winAbout {
+			a.toggleZoomWindowLocked(active.ID)
+		}
+	case CmdDetails, CmdSearch, CmdFilters:
+		if d.openMenu == "workbench" {
+			d.openMenu = ""
+		} else {
+			d.openMenu = "workbench"
+		}
 	}
 }
 
@@ -317,6 +583,13 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 				return
 			}
 		}
+		for _, pill := range a.desktopTaskbarLocked(menus) {
+			if pill.Rect.contains(x, y) {
+				d.openMenu = ""
+				a.bringToFrontLocked(pill.WinID)
+				return
+			}
+		}
 		d.openMenu = ""
 		return
 	}
@@ -359,6 +632,14 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 				return
 			}
 		}
+		if w.Kind != winAbout && !w.Zoomed && winResizeRect(w).contains(x, y) {
+			d.resizeWinID = w.ID
+			d.resizeOrigW = w.W
+			d.resizeOrigH = w.H
+			d.resizeStartX = x
+			d.resizeStartY = y
+			return
+		}
 		if winBodyRect(w).contains(x, y) {
 			a.clickWindowBodyLocked(w, x, y, now)
 		}
@@ -384,8 +665,16 @@ func (a *App) activateDesktopIconLocked(ic desktopIcon) {
 		a.openDesktopWindowLocked(winFiles, ic.Path)
 	case "shell":
 		a.openDesktopWindowLocked(winShell, "")
+	case "prefs":
+		a.openDesktopWindowLocked(winPrefs, "")
+	case "packages":
+		a.openDesktopWindowLocked(winPackages, "")
+	case "logs":
+		a.openDesktopWindowLocked(winLogs, "")
 	case "system":
 		a.openDesktopWindowLocked(winSystem, "")
+	case "hardware":
+		a.openDesktopWindowLocked(winHardware, "")
 	case "fsck":
 		a.openDesktopWindowLocked(winFSCheck, "")
 	}
@@ -403,6 +692,14 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 				a.loadFilesWindowLocked(w.ID, w.Path)
 			case winSystem:
 				a.loadSystemTabLocked(w.ID, w.Tab)
+			case winPrefs:
+				a.loadPrefsTabLocked(w.ID, w.Tab)
+			case winPackages:
+				a.loadPackagesWindowLocked(w.ID)
+			case winLogs:
+				a.loadLogsWindowLocked(w.ID)
+			case winHardware:
+				a.loadHardwareTabLocked(w.ID, w.Tab)
 			}
 		}
 		a.setDesktopToastLocked("Desktop refreshed", now)
@@ -416,6 +713,14 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winFiles, "/")
 	case "win-files-data3":
 		a.openDesktopWindowLocked(winFiles, "/fesdata3")
+	case "win-prefs":
+		a.openDesktopWindowLocked(winPrefs, "")
+	case "win-packages":
+		a.openDesktopWindowLocked(winPackages, "")
+	case "win-logs":
+		a.openDesktopWindowLocked(winLogs, "")
+	case "win-hardware":
+		a.openDesktopWindowLocked(winHardware, "")
 	case "win-system":
 		a.openDesktopWindowLocked(winSystem, "")
 	case "win-fsck":
@@ -429,9 +734,17 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 	case "tool-sync":
 		a.runQuickToolLocked("sync", "Sync", now)
 	case "tool-boot-linux":
-		a.runQuickToolLocked("boot switch linux", "Boot -> Linux", now)
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Switch boot to Linux and reboot now?", Path: "Boot -> Linux", ExecCmd: "boot switch linux", ConfirmOnly: true,
+		}
 	case "tool-reboot":
-		a.runQuickToolLocked("reboot", "Reboot", now)
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Reboot the console now?", Path: "Reboot", ExecCmd: "reboot", ConfirmOnly: true,
+		}
+	case "tool-poweroff":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Power off the console now?", Path: "Poweroff", ExecCmd: "poweroff", ConfirmOnly: true,
+		}
 	}
 }
 
@@ -458,11 +771,33 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadFilesWindowLocked(w.ID, parent)
 	case "fm-refresh":
 		a.loadFilesWindowLocked(w.ID, w.Path)
+	case "fm-find":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "find", Title: "Find glob in " + w.Path + ":", Path: w.Path, Value: "*.CFG", Cursor: 5}
+	case "fm-sort":
+		w.SortBySize = !w.SortBySize
+		sortDesktopEntries(w.Entries, w.SortBySize)
+		w.Selected = 0
+		w.Scroll = 0
+		if w.SortBySize {
+			w.Status = fmt.Sprintf("%d item(s) · sort: size", len(w.Entries))
+		} else {
+			w.Status = fmt.Sprintf("%d item(s) · sort: name", len(w.Entries))
+		}
 	case "fm-shell":
 		a.openDesktopWindowLocked(winShell, "")
-		a.sendShellCommandLocked(fmt.Sprintf("cd %q\r", w.Path))
+		if qp, ok := shellQuoteArg(w.Path); ok {
+			a.sendShellCommandLocked("cd " + qp + "\r")
+		}
+	case "fm-mkfile":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "mkfile", Title: "New file name:", Path: w.Path}
 	case "fm-mkdir":
 		a.console.desktop.prompt = &desktopPrompt{Kind: "mkdir", Title: "New directory name:", Path: w.Path}
+	case "fm-ren":
+		if w.Selected >= 0 && w.Selected < len(w.Entries) {
+			e := w.Entries[w.Selected]
+			src := joinDesktopPath(w.Path, e.Name)
+			a.console.desktop.prompt = &desktopPrompt{Kind: "rename", Title: "Rename " + e.Name + " to:", Path: src, Value: e.Name, Cursor: len(e.Name)}
+		}
 	case "fm-copy":
 		if w.Selected >= 0 && w.Selected < len(w.Entries) {
 			e := w.Entries[w.Selected]
@@ -475,11 +810,9 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		if w.Selected >= 0 && w.Selected < len(w.Entries) {
 			e := w.Entries[w.Selected]
 			target := joinDesktopPath(w.Path, e.Name)
-			val := ""
-			if e.IsDir {
-				val = "dir"
+			a.console.desktop.prompt = &desktopPrompt{
+				Kind: "delete", Title: "Delete " + e.Name + "?", Path: target, ConfirmOnly: true, Recursive: e.IsDir,
 			}
-			a.console.desktop.prompt = &desktopPrompt{Kind: "delete", Title: "Delete " + e.Name + "? (Enter to confirm)", Path: target, Value: val, Cursor: len(val)}
 		}
 	case "fm-unzip":
 		if w.Selected >= 0 && w.Selected < len(w.Entries) {
@@ -522,8 +855,148 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.runFSCheckLocked(w.ID, "fsck fat")
 	case "ck-ext4":
 		a.runFSCheckLocked(w.ID, "fsck ext4")
+	case "ck-status":
+		a.runFSCheckLocked(w.ID, "fsck status")
+	case "ck-log":
+		a.runFSCheckLocked(w.ID, "fsck log")
 	case "ck-fix":
-		a.runFSCheckLocked(w.ID, "fsck -y fat")
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Run FAT32 repair (fsck -y fat)?", ExecCmd: "fsck -y fat", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "ck-boot-repair":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Schedule offline FAT32 repair and reboot now?", ExecCmd: "fsck schedule fat --reboot", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "ck-cancel":
+		a.runFSCheckLocked(w.ID, "fsck cancel")
+	case "prefs-network":
+		a.loadPrefsTabLocked(w.ID, "network")
+	case "prefs-ssh":
+		a.loadPrefsTabLocked(w.ID, "ssh")
+	case "prefs-boot":
+		a.loadPrefsTabLocked(w.ID, "boot")
+	case "prefs-ntp":
+		a.loadPrefsTabLocked(w.ID, "ntp")
+	case "prefs-refresh":
+		a.loadPrefsTabLocked(w.ID, w.Tab)
+	case "pa-net-dhcp":
+		a.runPrefsExecLocked(w.ID, "net dhcp", now)
+	case "pa-net-static":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "Static IP: <ip/prefix> <gateway> [dns]", ExecCmd: "net static", WinID: w.ID}
+	case "pa-net-ping":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "Ping host or IP:", ExecCmd: "ping -c 2", WinID: w.ID}
+	case "pa-net-dns":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "DNS lookup hostname:", ExecCmd: "dns", WinID: w.ID}
+	case "pa-ssh-enable":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "SSH Enable: <user> <password> [port]", ExecCmd: "ssh enable", WinID: w.ID}
+	case "pa-ssh-pw":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "New SSH password:", ExecCmd: "ssh password", WinID: w.ID}
+	case "pa-ssh-port":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "New SSH port (1-65535):", ExecCmd: "ssh port", WinID: w.ID}
+	case "pa-ssh-disable":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Disable SSH on next boot?", ExecCmd: "ssh disable", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "pa-boot-fesos":
+		a.runPrefsExecLocked(w.ID, "boot default fesos", now)
+	case "pa-boot-linux":
+		a.runPrefsExecLocked(w.ID, "boot default linux", now)
+	case "pa-boot-next-linux":
+		a.runPrefsExecLocked(w.ID, "boot next linux", now)
+	case "pa-boot-clear":
+		a.runPrefsExecLocked(w.ID, "boot next clear", now)
+	case "pa-boot-switch":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Switch boot to Linux and reboot now?", ExecCmd: "boot switch linux", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "pa-reboot":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Reboot the console now?", ExecCmd: "reboot", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "pa-poweroff":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Power off the console now?", ExecCmd: "poweroff", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "pa-ntp-sync":
+		a.runPrefsExecLocked(w.ID, "ntp sync", now)
+	case "pkg-refresh":
+		a.loadPackagesWindowLocked(w.ID)
+	case "pkg-select":
+		if w.Selected >= 0 && w.Selected < len(w.Packages) {
+			pkg := w.Packages[w.Selected]
+			qcore, ok1 := shellQuoteArg(pkg.CoreID)
+			qpid, ok2 := shellQuoteArg(pkg.PackageID)
+			if ok1 && ok2 {
+				a.runPackagesCmdLocked(w.ID, "packages select "+qcore+" "+qpid, now)
+			}
+		}
+	case "pkg-rm":
+		if w.Selected >= 0 && w.Selected < len(w.Packages) {
+			pkg := w.Packages[w.Selected]
+			if qpid, ok := shellQuoteArg(pkg.PackageID); ok {
+				a.console.desktop.prompt = &desktopPrompt{
+					Kind: "confirm", Title: "Remove package " + pkg.CoreID + " " + pkg.Version + "?", ExecCmd: "packages rm " + qpid, WinID: w.ID, ConfirmOnly: true,
+				}
+			}
+		}
+	case "pkg-stop":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Stop active FPGA core?", ExecCmd: "core stop", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "log-refresh":
+		a.loadLogsWindowLocked(w.ID)
+	case "log-filter":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "log-filter", Title: "Filter text (substring):", Value: w.Filter, Cursor: len(w.Filter), WinID: w.ID}
+	case "log-clear":
+		w.Filter = ""
+		w.Scroll = 0
+		w.Selected = 0
+		a.applyLogFilterLocked(w)
+	case "log-tail":
+		vis := maxInt(1, (winBodyRect(w).H-10)/15)
+		w.Scroll = maxInt(0, len(w.Output)-vis)
+	case "log-save":
+		a.saveLogsWindowLocked(w.ID, now)
+	case "img-fit":
+		w.ImgNative = false
+		if w.ImgW > 0 {
+			w.Status = fmt.Sprintf("%dx%d PNG (fit)", w.ImgW, w.ImgH)
+		}
+	case "img-1x":
+		w.ImgNative = true
+		if w.ImgW > 0 {
+			w.Status = fmt.Sprintf("%dx%d PNG (1:1)", w.ImgW, w.ImgH)
+		}
+	case "img-reload":
+		a.loadImageWindowLocked(w.ID, w.FilePath)
+	case "img-hex":
+		target := w.FilePath
+		a.openDesktopWindowLocked(winEditor, target)
+	case "hw-bt":
+		a.loadHardwareTabLocked(w.ID, "bt")
+	case "hw-hdmi":
+		a.loadHardwareTabLocked(w.ID, "hdmi")
+	case "hw-usb":
+		a.loadHardwareTabLocked(w.ID, "usb")
+	case "hw-refresh":
+		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-bt-pair":
+		a.runHardwareExecLocked(w.ID, "bt pair 30", now)
+	case "hw-bt-stop":
+		a.runHardwareExecLocked(w.ID, "bt stop", now)
+	case "hw-bt-forget":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "hw-exec", Title: "Forget BT MAC (AA:BB:CC:DD:EE:FF):", ExecCmd: "bt forget", WinID: w.ID}
+	case "hw-hdmi-pattern":
+		w.TestPattern = !w.TestPattern
+		if w.TestPattern {
+			w.Status = "Test pattern active"
+		} else {
+			w.Status = "Updated (hdmi)"
+		}
+	case "hw-hdmi-reinit":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Re-initialize HDMI output?", ExecCmd: "hdmi reinit", WinID: w.ID, ConfirmOnly: true,
+		}
 	}
 }
 
@@ -549,7 +1022,45 @@ func (a *App) clickWindowBodyLocked(w *desktopWindow, x, y int, now time.Time) {
 			if e.IsDir {
 				a.loadFilesWindowLocked(w.ID, full)
 			} else {
-				a.openDesktopWindowLocked(winEditor, full)
+				a.openDesktopFileLocked(full)
+			}
+		}
+	case winPrefs:
+		for _, btn := range prefsActionButtons(w, a.desktopWritableLocked()) {
+			if btn.Rect.contains(x, y) {
+				a.runWindowButtonLocked(w, btn.ID, now)
+				return
+			}
+		}
+	case winPackages:
+		rowH := 18
+		headerH := 20
+		if y < body.Y+headerH {
+			return
+		}
+		idx := w.Scroll + (y-body.Y-headerH)/rowH
+		if idx >= 0 && idx < len(w.Packages) {
+			w.Selected = idx
+		}
+	case winLogs:
+		if !w.FindMode {
+			return
+		}
+		rowH := 15
+		idx := w.Scroll + (y-body.Y-6)/rowH
+		if idx < 0 || idx >= len(w.Output) {
+			return
+		}
+		w.Selected = idx
+		line := strings.TrimSpace(w.Output[idx])
+		if strings.HasPrefix(line, "/") && a.isDoubleClickLocked(fmt.Sprintf("find:%d:%s", w.ID, line), x, y, now) {
+			a.openDesktopFileLocked(line)
+		}
+	case winHardware:
+		for _, btn := range hardwareActionButtons(w, a.desktopWritableLocked()) {
+			if btn.Rect.contains(x, y) {
+				a.runWindowButtonLocked(w, btn.ID, now)
+				return
 			}
 		}
 	case winEditor:
@@ -658,6 +1169,8 @@ func (a *App) routeDesktopBytesLocked(b []byte, now time.Time) (shellFeed []byte
 			a.handleFilesKeyLocked(active, ch)
 		case winEditor:
 			a.handleEditorKeyLocked(active, ch, now)
+		case winLogs:
+			a.handleLogsKeyLocked(active, ch)
 		case winAbout:
 			if ch == '\r' || ch == '\n' {
 				a.closeDesktopWindowLocked(active.ID)
@@ -771,23 +1284,142 @@ func (a *App) handleDesktopCSILocked(w *desktopWindow, final byte, param string)
 			}
 		}
 		ensureEditorCursorVisible(w)
-	case winSystem, winFSCheck:
+	case winSystem, winFSCheck, winPrefs, winLogs, winHardware:
+		lines := w.Output
 		switch final {
 		case 'A':
-			if w.Scroll > 0 {
+			if w.Kind == winLogs && w.FindMode {
+				if w.Selected > 0 {
+					w.Selected--
+					if w.Selected < w.Scroll {
+						w.Scroll = w.Selected
+					}
+				}
+			} else if w.Scroll > 0 {
 				w.Scroll--
 			}
 		case 'B':
-			if w.Scroll+1 < len(w.Output) {
+			if w.Kind == winLogs && w.FindMode {
+				if w.Selected+1 < len(lines) {
+					w.Selected++
+					vis := maxInt(1, (winBodyRect(w).H-10)/15)
+					if w.Selected >= w.Scroll+vis {
+						w.Scroll = w.Selected - vis + 1
+					}
+				}
+			} else if w.Scroll+1 < len(lines) {
 				w.Scroll++
 			}
+		case 'H':
+			w.Scroll = 0
+			w.Selected = 0
+		case 'F':
+			vis := maxInt(1, (winBodyRect(w).H-10)/15)
+			w.Scroll = maxInt(0, len(lines)-vis)
+			if len(lines) > 0 {
+				w.Selected = len(lines) - 1
+			}
+		case '~':
+			if param == "5" {
+				w.Scroll = maxInt(0, w.Scroll-10)
+			} else if param == "6" {
+				w.Scroll = minInt(maxInt(0, len(lines)-1), w.Scroll+10)
+			}
 		}
+	case winPackages:
+		switch final {
+		case 'A':
+			if w.Selected > 0 {
+				w.Selected--
+				if w.Selected < w.Scroll {
+					w.Scroll = w.Selected
+				}
+			}
+		case 'B':
+			if w.Selected+1 < len(w.Packages) {
+				w.Selected++
+				vis := maxInt(1, (winBodyRect(w).H-20)/18)
+				if w.Selected >= w.Scroll+vis {
+					w.Scroll = w.Selected - vis + 1
+				}
+			}
+		}
+	}
+}
+
+func (a *App) handleLogsKeyLocked(w *desktopWindow, ch byte) {
+	switch ch {
+	case '/':
+		a.console.desktop.prompt = &desktopPrompt{Kind: "log-filter", Title: "Filter text (substring):", Value: w.Filter, Cursor: len(w.Filter), WinID: w.ID}
+	case 'r', 'R':
+		a.loadLogsWindowLocked(w.ID)
+	case '\r', '\n':
+		if w.FindMode && w.Selected >= 0 && w.Selected < len(w.Output) {
+			line := strings.TrimSpace(w.Output[w.Selected])
+			if strings.HasPrefix(line, "/") {
+				a.openDesktopFileLocked(line)
+			}
+		}
+	}
+}
+
+// PointerWheel scrolls the topmost Workbench window under the cursor (or the
+// active window) by 3 lines per wheel notch. Positive deltaY scrolls up.
+func (a *App) PointerWheel(deltaY int, now time.Time) {
+	if a == nil || deltaY == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.console.open || !a.console.desktop.initialized {
+		return
+	}
+	a.noteActivityLocked(now)
+	d := &a.console.desktop
+	var target *desktopWindow
+	for i := len(d.windows) - 1; i >= 0; i-- {
+		if winRect(d.windows[i]).contains(d.cursorX, d.cursorY) {
+			target = d.windows[i]
+			break
+		}
+	}
+	if target == nil {
+		target = a.activeWindowLocked()
+	}
+	if target == nil {
+		return
+	}
+	step := deltaY * 3
+	switch target.Kind {
+	case winShell:
+		a.scrollConsoleLocked(step)
+	case winFiles:
+		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(target.Entries)-1))
+	case winEditor:
+		lines := target.Lines
+		if target.HexMode {
+			lines = target.RawHex
+		}
+		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(lines)-1))
+	case winPackages:
+		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(target.Packages)-1))
+	case winSystem, winFSCheck, winPrefs, winLogs, winHardware:
+		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(target.Output)-1))
 	}
 }
 
 func (a *App) handlePromptKeyLocked(ch byte, now time.Time) {
 	p := a.console.desktop.prompt
 	if p == nil {
+		return
+	}
+	if p.ConfirmOnly {
+		switch ch {
+		case '\r', '\n':
+			a.runPromptConfirmLocked(now)
+		case 0x03: // Ctrl-C
+			a.console.desktop.prompt = nil
+		}
 		return
 	}
 	switch ch {
@@ -817,7 +1449,7 @@ func (a *App) handleFilesKeyLocked(w *desktopWindow, ch byte) {
 			if e.IsDir {
 				a.loadFilesWindowLocked(w.ID, full)
 			} else {
-				a.openDesktopWindowLocked(winEditor, full)
+				a.openDesktopFileLocked(full)
 			}
 		}
 	case 0x08, 0x7f:

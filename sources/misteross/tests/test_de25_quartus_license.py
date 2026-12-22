@@ -12,21 +12,33 @@ import tempfile
 import unittest
 from unittest import mock
 
-from boards.de25nano.producers import build_menu_package as menu, build_zx81_package as zx81
+from boards.de25nano.producers import (build_menu_package as menu,
+                                       build_mister_port_package as port,
+                                       build_zx81_package as zx81)
 from scripts.functional_execution import execution_digest
+
+
+def _isolated_license_env(home, extra=None):
+    env = {'HOME': str(home), 'LM_LICENSE_FILE': '', 'FES_DE25_QUARTUS_LICENSE_FILE': ''}
+    env.update(extra or {})
+    return mock.patch.dict(os.environ, env)
 
 
 class QuartusLicenseTests(unittest.TestCase):
     def test_both_producers_snapshot_explicit_bytes_without_ambient_settings(self):
-        for producer in (menu, zx81):
+        for producer in (menu, zx81, port):
             with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 source = root / 'selected.dat'
                 source.write_bytes(b'private license marker\n')
                 home = root / 'home'
                 home.mkdir()
-                with mock.patch.dict(os.environ, {'LM_LICENSE_FILE': 'ambient-server',
-                                                  'ALTERAD_LICENSE_FILE': 'other-server'}):
+                user_home = root / 'user-home'
+                default = user_home / '.altera.quartus' / 'quartus2_lic.dat'
+                default.parent.mkdir(parents=True)
+                default.write_bytes(b'host default must not override explicit\n')
+                with _isolated_license_env(user_home, {'LM_LICENSE_FILE': 'ambient-server',
+                                                       'ALTERAD_LICENSE_FILE': 'other-server'}):
                     env = producer.execution_environment(home, {}, license_file=source)
                 selected = Path(env['LM_LICENSE_FILE'])
                 self.assertEqual(selected, home / 'quartus-license.dat')
@@ -63,14 +75,82 @@ class QuartusLicenseTests(unittest.TestCase):
             self.assertNotEqual(execution_digest(inputs[1]), execution_digest(changed))
 
     def test_no_explicit_file_keeps_controlled_default_and_ignores_ambient_license(self):
-        for producer in (menu, zx81):
+        for producer in (menu, zx81, port):
             with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
-                with mock.patch.dict(os.environ, {'LM_LICENSE_FILE': 'ambient-server'}):
-                    env = producer.execution_environment(Path(temp), {})
+                root = Path(temp)
+                user_home = root / 'user-home'
+                user_home.mkdir()
+                with _isolated_license_env(user_home, {'LM_LICENSE_FILE': 'ambient-server'}):
+                    env = producer.execution_environment(root / 'build-home', {})
                 self.assertNotIn('LM_LICENSE_FILE', env)
                 normalized, license_input = menu.license_execution_inputs(env)
                 self.assertIsNone(license_input)
                 self.assertEqual(normalized['HOME'], '<private-build-home>')
+
+    def test_omitted_license_file_discovers_host_default_before_home_scrub(self):
+        for producer in (menu, zx81, port):
+            with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                user_home = root / 'user-home'
+                host = user_home / '.altera.quartus' / 'quartus2_lic.dat'
+                host.parent.mkdir(parents=True)
+                host.write_bytes(b'host default license marker\n')
+                build_home = root / 'build-home'
+                build_home.mkdir()
+                with _isolated_license_env(user_home, {'LM_LICENSE_FILE': 'ambient-server'}):
+                    env = producer.execution_environment(build_home, {})
+                selected = Path(env['LM_LICENSE_FILE'])
+                self.assertEqual(selected, build_home / 'quartus-license.dat')
+                self.assertEqual(selected.read_bytes(), host.read_bytes())
+                self.assertEqual(env['HOME'], str(build_home))
+                normalized, license_input = menu.license_execution_inputs(env)
+                self.assertEqual(license_input['sha256'], hashlib.sha256(host.read_bytes()).hexdigest())
+                self.assertEqual(normalized['LM_LICENSE_FILE'], '<private-build-home>/quartus-license.dat')
+
+    def test_omitted_license_file_uses_local_lm_license_file_and_parent_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            user_home = root / 'user-home'
+            host = user_home / '.altera.quartus' / 'quartus2_lic.dat'
+            host.parent.mkdir(parents=True)
+            host.write_bytes(b'host default license marker\n')
+            ambient = root / 'ambient-local.dat'
+            ambient.write_bytes(b'ambient local license marker\n')
+            parent = root / 'parent-selected.dat'
+            parent.write_bytes(b'parent selected license marker\n')
+            build_home = root / 'build-home'
+            build_home.mkdir()
+            with _isolated_license_env(user_home, {
+                    'LM_LICENSE_FILE': '27000@license-server' + os.pathsep + str(ambient)}):
+                env = menu.execution_environment(build_home, {})
+            self.assertEqual(Path(env['LM_LICENSE_FILE']).read_bytes(), ambient.read_bytes())
+
+            override_home = root / 'override-home'
+            override_home.mkdir()
+            with _isolated_license_env(user_home, {
+                    'FES_DE25_QUARTUS_LICENSE_FILE': str(parent),
+                    'LM_LICENSE_FILE': str(ambient)}):
+                env = menu.execution_environment(override_home, {})
+            self.assertEqual(Path(env['LM_LICENSE_FILE']).read_bytes(), parent.read_bytes())
+
+            explicit_home = root / 'explicit-home'
+            explicit_home.mkdir()
+            explicit = root / 'explicit.dat'
+            explicit.write_bytes(b'explicit license marker\n')
+            with _isolated_license_env(user_home, {
+                    'FES_DE25_QUARTUS_LICENSE_FILE': str(parent),
+                    'LM_LICENSE_FILE': str(ambient)}):
+                env = menu.execution_environment(explicit_home, {}, license_file=explicit)
+            self.assertEqual(Path(env['LM_LICENSE_FILE']).read_bytes(), explicit.read_bytes())
+
+    def test_relative_parent_license_path_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            user_home = root / 'user-home'
+            user_home.mkdir()
+            with _isolated_license_env(user_home, {'FES_DE25_QUARTUS_LICENSE_FILE': 'relative.dat'}):
+                with self.assertRaisesRegex(menu.BuildError, 'must be absolute'):
+                    menu.execution_environment(root / 'build-home', {})
 
     def test_nonregular_empty_linked_and_oversize_inputs_refuse_before_snapshot(self):
         with tempfile.TemporaryDirectory() as temp:

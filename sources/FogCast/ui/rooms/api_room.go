@@ -49,6 +49,22 @@ func (r *Instance) installRoom() *lua.LTable {
 		L.Push(lua.LString(name))
 		return 1
 	}))
+	// room.dev_mode() is {hold, user} on a kit in developer mode, else nil.
+	t.RawSetString("dev_mode", L.NewFunction(func(L *lua.LState) int {
+		var dev DevMode
+		if r.opts.DevMode != nil {
+			dev = r.opts.DevMode()
+		}
+		if !dev.Enabled {
+			L.Push(lua.LNil)
+			return 1
+		}
+		row := L.NewTable()
+		row.RawSetString("hold", lua.LBool(dev.Hold))
+		row.RawSetString("user", lua.LString(dev.User))
+		L.Push(row)
+		return 1
+	}))
 	// room.modal(open) tells the launcher the room has a menu of its own
 	// open: Back and Y then reach on_input as "back" and "details" until
 	// the room calls room.modal(false).
@@ -326,17 +342,6 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionBack})
 			return 0
 		},
-		"open_library": func(L *lua.LState) int {
-			opts := L.OptTable(1, nil)
-			r.actions = append(r.actions, Action{
-				Kind:       ActionOpenLibrary,
-				Platform:   optString(opts, "platform"),
-				CoreIDs:    optStrings(opts, "core_ids"),
-				Collection: optString(opts, "collection"),
-				Layout:     optString(opts, "layout"),
-			})
-			return 0
-		},
 		"list": func(L *lua.LState) int {
 			out := L.NewTable()
 			if r.opts.Index != nil {
@@ -425,6 +430,14 @@ func (r *Instance) installSession() *lua.LTable {
 				L.ArgError(2, "core id required")
 			}
 			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			return 0
+		},
+		"launch_core": func(L *lua.LState) int {
+			packageID := strings.TrimSpace(L.CheckString(1))
+			if protocol.ValidateDigest(packageID) != nil {
+				L.ArgError(1, "installed core package ID required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
 			return 0
 		},
 		"state": func(L *lua.LState) int {
