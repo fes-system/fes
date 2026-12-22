@@ -1,6 +1,7 @@
 """fes.mister-shell's port reader and board spec, on a small upstream-shaped tree."""
 from pathlib import Path
 import importlib.util
+import re
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,42 @@ def nes_profiles(root):
         {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
         {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
     ]))
+
+
+def late_nets(text):
+    """Names a port connection uses above their declaration in the same module.
+
+    Quartus Pro keeps the implicit net of the first use and drops the later
+    declaration with any value it assigns (Warning 16746), which can leave the
+    net undriven. Verilator accepts the order, so the sims pass.
+    """
+    text = re.sub(r"/\*.*?\*/", lambda c: "\n" * c[0].count("\n"), text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    late = set()
+    for module in re.findall(r"^module\b.*?^endmodule\b", text, re.S | re.M):
+        declared = {}
+        for net in re.finditer(r"^\s*(?:\(\*.*?\*\)\s*)*(?:wire|reg)\b(?:\s+signed)?\s*(?:\[[^\]]*\])?([^;]*);",
+                               module, re.M):
+            names = re.sub(r"\{[^}]*\}|\[[^\]]*\]", "", net[1])
+            for name in re.findall(r"(?:^|,)\s*(\w+)", names):
+                declared.setdefault(name, net.start())
+        for port in re.finditer(r"\.\w+\s*\(([^()]*)\)", module):
+            late |= {name for name in re.findall(r"\b[A-Za-z_]\w*", port[1])
+                     if declared.get(name, -1) > port.start()}
+    return sorted(late)
+
+
+class ShellNetsTest(unittest.TestCase):
+    def test_nets_are_declared_before_a_port_connection_uses_them(self):
+        for path in sorted(HERE.glob("*.v")):
+            with self.subTest(path.name):
+                self.assertEqual(late_nets(path.read_text()), [])
+
+    def test_a_late_declaration_is_found(self):
+        used = "    sub sub (.a(level), .b(~ready));\n"
+        nets = "    wire [3:0] level = 4'd0;\n    wire spare, ready;\n"
+        self.assertEqual(late_nets("module top;\n" + used + nets + "endmodule\n"), ["level", "ready"])
+        self.assertEqual(late_nets("module top;\n" + nets + used + "endmodule\n"), [])
 
 
 class PortSpecTest(unittest.TestCase):

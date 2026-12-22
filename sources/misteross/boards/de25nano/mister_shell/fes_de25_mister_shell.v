@@ -110,6 +110,10 @@ module fes_de25_mister_shell #(
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
     wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
+    // The audio capture FIFO's side of the transport. Declared before the
+    // transport names it, for the same reason as the core's DDRAM below.
+    wire audio_cap_clear, audio_cap_pop;
+    wire [31:0] audio_cap_csr, audio_cap_pop_data;
     fes_mister_uart_rx uart_rx (
         .clk(clk_sys), .reset_n(reset_n), .txd(uart_txd), .pop(uart_pop),
         .valid(uart_valid), .data(uart_data), .overflow(uart_overflow)
@@ -552,8 +556,6 @@ module fes_de25_mister_shell #(
         if (!reset_n || !run) audio_cap_accum <= 13'd0;
         else audio_cap_accum <= audio_cap_tick_48k ? (audio_cap_accum - 13'd6247) : (audio_cap_accum + 13'd3);
     end
-    wire audio_cap_clear, audio_cap_pop;
-    wire [31:0] audio_cap_pop_data;
     wire [11:0] audio_cap_level;
     wire audio_cap_full, audio_cap_empty, audio_cap_overflow;
     fes_audio_capture_fifo #(.DEPTH(2048)) audio_capture_fifo (
@@ -570,5 +572,5 @@ module fes_de25_mister_shell #(
         .empty(audio_cap_empty),
         .overflow(audio_cap_overflow)
     );
-    wire [31:0] audio_cap_csr = {16'h4143, 1'b0, audio_cap_overflow, audio_cap_full, audio_cap_empty, audio_cap_level};
+    assign audio_cap_csr = {16'h4143, 1'b0, audio_cap_overflow, audio_cap_full, audio_cap_empty, audio_cap_level};
 endmodule
