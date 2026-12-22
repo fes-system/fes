@@ -16,12 +16,14 @@ import time
 import zlib
 
 
-FRAME = re.compile(r"FES_FRAME seq=(\d+) titles=(\d+) focus=(\d+) layout=(\w+)")
+FRAME = re.compile(r'FES_FRAME seq=(\d+) room=(\S+) kind=(\S+) game=(\S+) safe=(\d+) label="((?:[^"\\\r\n]|\\.)*)"\r?\n')
 
 
 def frames(text):
-    return [dict(zip(("seq", "titles", "focus", "layout"),
-                     (int(m[0]), int(m[1]), int(m[2]), m[3])))
+    """Tenfoot's frame lines: the open room, its published destination and
+    the safe area in thousandths. "-" marks an empty field."""
+    return [dict(zip(("seq", "room", "kind", "game", "safe", "label"),
+                     (int(m[0]), m[1], m[2], m[3], int(m[4]), json.loads('"' + m[5] + '"'))))
             for m in FRAME.findall(text)]
 
 
@@ -352,7 +354,7 @@ class Guest:
         if self.usb:
             self.execute("send-key", {"keys": [{"type": "qcode", "data": key}], "hold-time": 50})
         else:
-            self.send({"right": b"\x1b[C", "l": b"l"}[key])
+            self.send({"right": b"\x1b[C", "equal": b"=", "minus": b"-"}[key])
 
     def screenshot(self, name):
         ppm = self.directory / (name + ".ppm")
