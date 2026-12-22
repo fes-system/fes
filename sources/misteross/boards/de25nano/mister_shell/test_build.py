@@ -914,6 +914,40 @@ class FpgaDdrTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "anchor changed"):
                 ddr.board_top(broken)
 
+    def test_the_controllers_reset_constraints_reach_the_boards_check(self):
+        ddr = build.fpga_ddr
+        calls = []
+
+        class Scanout:
+            marker = 7
+
+            def repair_generated_reset_timing(self, directory, *, extra_reset_sdcs=()):
+                calls.append(("repair", extra_reset_sdcs))
+
+            def verify_generated_reset_timing(self, directory, *, extra_reset_sdcs=()):
+                calls.append(("verify", extra_reset_sdcs))
+
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            name = ddr.DIRECTORY + "/ip/EMIF_Qsys/controller/altera_reset_controller_1925/synth/altera_reset_controller.sdc"
+            for path in (name, "qsys_top/altera_reset_controller.sdc"):
+                (directory / "project" / path).parent.mkdir(parents=True)
+                (directory / "project" / path).write_text("")
+            timing = ddr.ResetTiming(Scanout())
+            timing.repair_generated_reset_timing(directory)
+            timing.verify_generated_reset_timing(directory)
+            self.assertEqual(calls, [("repair", (name,)), ("verify", (name,))])
+            self.assertEqual(timing.marker, 7)
+            stray = directory / "project" / ddr.DIRECTORY / "other/altera_reset_controller.sdc"
+            stray.parent.mkdir()
+            stray.write_text("")
+            with self.assertRaisesRegex(ValueError, "one reviewed file"):
+                timing.verify_generated_reset_timing(directory)
+            stray.unlink()
+            (directory / "project" / name).unlink()
+            with self.assertRaisesRegex(ValueError, "one reviewed file"):
+                timing.repair_generated_reset_timing(directory)
+
     def test_refuses_a_table_that_does_not_fit(self):
         for table, drives, message in (
                 (self.TABLE, False, "ties DDRAM_\\* off"),

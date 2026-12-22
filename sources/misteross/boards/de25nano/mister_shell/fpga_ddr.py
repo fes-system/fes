@@ -283,6 +283,42 @@ def verify(output, hps, sha, machine_record):
     return {"clock_hz": record["clock_hz"], "preserved_physical_parameters": len(record["physical_parameters"])}
 
 
+def reset_sdcs(project):
+    """The controller's own generated reset constraints: one file, inside the controller's IP."""
+    project = Path(project)
+    memory = project / DIRECTORY
+    files = [path.relative_to(project).as_posix() for path in sorted(memory.rglob("altera_reset_controller.sdc"))]
+    controller = f"{DIRECTORY}/ip/EMIF_Qsys/"
+    if len(files) != 1 or not files[0].startswith(controller):
+        raise ValueError("the LPDDR4 controller's generated reset constraints differ from the one reviewed file")
+    return tuple(files)
+
+
+class ResetTiming:
+    """The board's scanout producer, told of the controller's reset constraints.
+
+    The producer counts every generated altera_reset_controller.sdc. The
+    controller brings one more, named here as the Dreamcast's is, so the
+    producer's own check and edit cover it: the file is the reviewed Quartus
+    source, and the controller's instance is none of the timed ones, so it
+    keeps the reset timing Quartus gave it.
+    """
+
+    def __init__(self, scanout):
+        self.scanout = scanout
+
+    def __getattr__(self, name):
+        return getattr(self.scanout, name)
+
+    def repair_generated_reset_timing(self, directory):
+        return self.scanout.repair_generated_reset_timing(
+            directory, extra_reset_sdcs=reset_sdcs(Path(directory) / "project"))
+
+    def verify_generated_reset_timing(self, directory):
+        return self.scanout.verify_generated_reset_timing(
+            directory, extra_reset_sdcs=reset_sdcs(Path(directory) / "project"))
+
+
 class Board:
     """The machine board, whose project of an opted-in port also has the memory."""
 
@@ -309,13 +345,13 @@ class Board:
         return path, generation, verify(output, hps, self.board.sha, self.board.RECORD)
 
     def generate(self, spec, output, scanout, combined, hps, display, tool, version):
-        self.board.generate(spec, output, scanout, combined, hps, display, tool, version)
+        self.board.generate(spec, output, ResetTiming(scanout), combined, hps, display, tool, version)
         path, generation, found = self.verify_memory(output, hps)
         generation[RECORD] = found
         path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
 
     def compile_board(self, spec, output, scanout, hps, display, tool):
-        artifact = self.board.compile_board(spec, output, scanout, hps, display, tool)
+        artifact = self.board.compile_board(spec, output, ResetTiming(scanout), hps, display, tool)
         _, generation, found = self.verify_memory(output, hps)
         if generation[RECORD] != found:
             raise ValueError("the LPDDR4 controller changed after generation")
