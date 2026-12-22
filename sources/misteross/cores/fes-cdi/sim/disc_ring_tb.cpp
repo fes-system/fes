@@ -12,13 +12,17 @@
 //     second disc after a change; an eject takes the disc away;
 //   - with the service stalling for 2.5 frame times now and then, every
 //     byte still exact (frames late, as a real drive's would be);
+//   - with every command answered up to eight frame times late, as a kit
+//     reading from storage may, no frame within a run is late, runs and
+//     short seeks back and forward alike;
 //   - a frame within a run is never late for the next frame time, and starts
 //     within a few memory reads of its ask (the next run is asked for
 //     ahead); a frame after a seek is in within two;
 //   - a command the service loses (it starts again) is asked again and the
 //     run goes on;
 //   - held (no grant) from reset or part-way through a frame, nothing is
-//     asked of memory and the drive still gets every frame it asks for;
+//     asked of memory and the drive still gets every frame it asks for, the
+//     one part-way through exact;
 //   - with no service, or no disc, nothing is asked; an eject or a change
 //     to a shorter disc with frames wanted leaves the drive waiting for none;
 //   - a frame the service refuses is given as zeros, and only that frame:
@@ -116,6 +120,7 @@ struct Bench {
     uint64_t first_byte = 0;             // clocks from ask to the first
     int zeros_seen = 0;
 
+    uint64_t command_late = 0;           // clocks before the service sees a command
     uint64_t asks = 0;                   // commands written (the request word)
     uint64_t held_accesses = 0;          // accesses presented while hold is high
     bool was_held = false;
@@ -153,7 +158,10 @@ struct Bench {
         }
         if (!top.mem_waitrequest && top.mem_write) {
             store(top.mem_address, top.mem_writedata);
-            if (top.mem_address == (BASE + FesPc386AtapiCdRequestOffset) / 8) ++asks;
+            if (top.mem_address == (BASE + FesPc386AtapiCdRequestOffset) / 8) {
+                ++asks;
+                if (command_late) next_poll = clock + command_late;
+            }
             if (restart_armed && top.mem_address == (BASE + FesPc386AtapiCdRequestOffset) / 8) {
                 svc.Init(region.data(), REGION);
                 restart_armed = false;
@@ -329,13 +337,13 @@ void run(const Mode &m) {
     int f5 = 0;
     check(b.play(100, 5, f5) >= 0 && !b.bad, "disc five plays" + at);
     uint16_t before = b.top.errors;
-    b.any_bytes = true;
     b.busy = true; b.got = 0; b.frame = 105; b.asked_at = b.clock;
     b.tick(true, 105);
     for (int i = 0; i < 20 * FRAME && b.got < 1000; ++i) b.tick();
     b.top.hold = 1;
     for (int i = 0; i < 20000 && b.busy; ++i) b.tick();
-    check(!b.busy && !b.top.disc_present, "hold part-way through a frame: the frame still comes, and the disc goes" + at);
+    check(!b.busy && !b.bad && !b.top.disc_present, "hold part-way through a frame: the frame still comes, exact, and the disc goes" + at);
+    b.zero_from = 0;
     b.busy = true; b.got = 0; b.frame = 106; b.asked_at = b.clock;
     b.tick(true, 106);
     for (int i = 0; i < 20000 && b.busy; ++i) b.tick();
@@ -343,8 +351,8 @@ void run(const Mode &m) {
     for (int i = 0; i < 300000; ++i) b.tick();
     check(b.held_accesses == 0 && !b.top.active && !b.top.disc_present,
           "under hold nothing is asked of memory (" + std::to_string(b.held_accesses) + ")" + at);
-    check(uint16_t(b.top.errors - before) == 2, "the two frames counted as errors" + at);
-    b.any_bytes = false;
+    check(uint16_t(b.top.errors - before) == 1 && !b.bad, "the frame wanted under hold given as zeros and counted" + at);
+    b.zero_from = ~0u;
     b.top.hold = 0;
     uint64_t released = b.clock;
     bool back = b.wait_present(true, 2000000);
@@ -352,6 +360,32 @@ void run(const Mode &m) {
     check(back && took_back < 40000 && b.top.disc_frames == 500,
           "when hold falls the disc is back at once (" + std::to_string(took_back) + " clocks)" + at);
     check(b.play(200, 20, f5) >= 0 && !b.bad, "and its bytes exact" + at);
+}
+
+// Every command answered late: storage on a kit is not read in a frame time.
+void slow_service(int frames_late) {
+    const std::string at = " (commands answered " + std::to_string(frames_late) + " frame times late)";
+    Bench b({"slow", 25, 25, 0, 3750, 3750, 0, false});
+    b.top.reset = 1;
+    b.top.hold = 0;
+    for (int i = 0; i < 20; ++i) b.tick();
+    b.top.reset = 0;
+    b.svc.Init(b.region.data(), REGION);
+    b.serving = true;
+    b.svc.device().InsertDisc(make_disc(1, 3000, 3000));
+    b.command_late = uint64_t(frames_late) * FRAME;
+    check(b.wait_present(true, 4000000), "a disc put in is found" + at);
+    struct Run { uint32_t from, n; } runs[] = {{100, 400}, {490, 100}, {600, 80}, {2900, 100}, {0, 160}};
+    int late = 0;
+    bool gave_up = false;
+    for (const Run &r : runs) {
+        int first = 0;
+        const int l = b.play(r.from, r.n, first);
+        if (l < 0) gave_up = true;
+        else late += l;
+    }
+    check(!gave_up && !b.bad, "every byte of 840 frames" + at);
+    check(late == 0, "no frame within a run late (" + std::to_string(late) + ")" + at);
 }
 }  // namespace
 
@@ -364,6 +398,9 @@ int main(int argc, char **argv) {
         {"the service stalling for frame times", 5, 60, 30, 1, 3750, 250000, true},
     };
     for (const Mode &m : modes) run(m);
+    slow_service(1);
+    slow_service(3);
+    slow_service(8);
     std::printf("%s\n", failures ? "disc ring: FAIL" : "disc ring: PASS");
     return failures ? 1 : 0;
 }

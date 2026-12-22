@@ -36,6 +36,9 @@
 //     `disc_leadout`) and 01 (00:02:00), each with control and ADR h41.
 //     Past the track's end the Q frames have track hAA and there is no
 //     sector.
+//   - A frame the media port gives late (by a sixteenth of a frame time)
+//     starts the frame time again: the next is a whole frame time behind it,
+//     as on a disc, so the host has the time it always has to empty a buffer.
 //   - Held or stopped, the drive sends no frames.
 //   - A time before 00:02:00 is treated as past the track's end.
 module cdi_drive #(
@@ -180,6 +183,7 @@ module cdi_drive #(
         if (frame_busy) begin
             if (byte_n != 12'd2352) begin
                 if (media_valid) begin
+                    if (byte_n == 12'd0 && mode == READING && timer > 32'(FRAME_CLOCKS / 16)) timer <= 32'd0;
                     byte_n <= byte_n + 12'd1;
                     rx_valid <= byte_n >= 12'd12;
                     rx_q <= 1'b0;

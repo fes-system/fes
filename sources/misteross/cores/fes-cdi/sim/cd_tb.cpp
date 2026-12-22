@@ -164,16 +164,18 @@ struct Part {
     uint64_t clocks = 0;
     int feed = -1;
     unsigned feed_frame = 0, asked = 0;
+    unsigned late = 0, wait = 0;               // clocks the next frame asked for is kept back; those left of it
     std::vector<uint32_t> sound;               // every sample the core gave, L << 16 | R
     void clock() {
         top.media_valid = 0;
-        if (feed >= 0) {
+        if (feed >= 0 && wait) --wait;
+        else if (feed >= 0) {
             top.media_valid = 1;
             top.media_data = disc_byte(feed_frame, unsigned(feed));
             if (++feed == 2352) feed = -1;
         }
         top.eval();
-        if (top.media_req) { feed = 0; feed_frame = top.media_frame; ++asked; }
+        if (top.media_req) { feed = 0; feed_frame = top.media_frame; ++asked; wait = late; late = 0; }
         if (top.audio_ce) sound.push_back(uint32_t(uint16_t(top.audio_left)) << 16 | uint16_t(top.audio_right));
         top.clk = 1;
         top.eval();
@@ -367,6 +369,38 @@ void reading() {
     equal("DMA: words into the chip", uint32_t(part.read(0x0000)) << 16 | part.read(0x0006), 0x12301233);
     part.write(0x26a0, 0xbeef);
     equal("a downloaded word is held", part.read(0x26a0), 0xbeef);
+}
+
+// A frame that comes late, up to any part of a frame time: the next is still
+// a whole frame time behind it, as on a disc, so the host has the time it
+// always has to empty a buffer. No frame is lost, and a frame that is only a
+// little late leaves the drive's time as it was.
+void late_frames() {
+    Part part;
+    part.write(IER, 0x0001);
+    part.start(0xe1000216);
+    part.packet(4 * FRAME);
+    part.interrupt(2 * FRAME);
+    part.read(ISR);
+    unsigned frame = 16;
+    for (const unsigned percent : {2u, 50u, 90u, 97u, 103u, 150u, 195u, 720u}) {
+        const std::string name = "a frame " + std::to_string(percent) + "% of a frame time late: ";
+        const uint64_t before = part.clocks;
+        part.late = percent * FRAME / 100;
+        part.interrupt(9 * FRAME);
+        const uint64_t came = part.clocks;
+        part.read(ISR);
+        part.interrupt(2 * FRAME);
+        const uint64_t next = part.clocks - came;
+        part.read(ISR);
+        equal(name + "the next is a frame time behind it", next >= FRAME - FRAME / 16 && next <= FRAME + FRAME / 16, 1);
+        if (percent == 2) equal(name + "and the drive's time is as it was", part.clocks - before, 2 * FRAME);
+        frame += 2;
+        const unsigned data = frame & 1 ? DATA1 : DATA0;
+        const unsigned second = 2 + frame / 75, f = frame % 75;
+        equal(name + "none is lost", uint32_t(part.read(data)) << 16 | part.read(data + 2),
+              (second / 10 << 4 | second % 10) << 16 | (f / 10 << 4 | f % 10) << 8 | 2);
+    }
 }
 
 // Selection by file and channel, as the ROM plays a file: the registers,
@@ -613,6 +647,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     status();
     reading();
+    late_frames();
     selection();
     contents();
     sound();
