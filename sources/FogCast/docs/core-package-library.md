@@ -140,6 +140,17 @@ selected snapshot. Selection never rewrites an active session.
 An optional blob declaration is eligible for selection, not a promise that
 every target activates it; missing active support fails launch with cleanup.
 
+Import keeps bytes only, not the file's name. A MiSTer port takes the file's
+type from its name, so give the name for any file that is not the core's first
+type; without it the NES core loads an `.fds` or `.nsf` as a `.nes`:
+
+```sh
+fogcast --api http://127.0.0.1:8787 --json core-entry 'NES tune' PACKAGE_ID blob MEDIA_ID=tune.nsf
+fogcast --api http://127.0.0.1:8787 --json core-media-name GAME_ID PACKAGE_ID MEDIA_ID tune.nsf
+```
+
+Selecting a different file clears the name; set it again with `core-media-name`.
+
 Coleco BIOS and cartridge bytes are imported into the core-media store and
 selected separately for each title against the package's named ROM requirements.
 The current two-ROM packages require an exact 8192-byte BIOS and an exact-size
