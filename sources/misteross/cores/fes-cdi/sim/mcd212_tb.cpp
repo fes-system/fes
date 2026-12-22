@@ -1074,6 +1074,21 @@ void picture() {
     equal("60 Hz, 28 MHz: 240 lines of 720", ntsc.size() == 240 && ntsc[0].size() == 720, 1);
     equal("60 Hz, 28 MHz: the bitmap is 360 bytes wide", part.pixel(1, 0), GREEN);
     equal("60 Hz, 28 MHz: HSYNC is 8 cycles and VSYNC three lines", part.hsync_last == 8 * 16 && part.vsync_last == 3 * 112 * 16, 1);
+
+    // Table 5-37, the bitmap's width by CF and ST, and table 5-2, the line's:
+    // the second line's first byte is one width on from the first's.
+    part.bytes(A + 360, {2});
+    part.bytes(A + 384, {1});
+    const struct { const char *name; uint16_t dcr, csr; unsigned bitmap, line; } widths[] = {
+        {"28 MHz", 0x8200, 0x0000, 360, 720}, {"28 MHz, ST", 0x8200, 0x0002, 384, 720},
+        {"30 MHz", 0xc200, 0x0000, 384, 768}, {"30 MHz, ST", 0xc200, 0x0002, 360, 720}};
+    for (const auto &m : widths) {
+        part.write(CSR1, m.csr);
+        part.write(DCR1, m.dcr);
+        const auto &shown = part.shown();
+        equal(std::string(m.name) + ": a line of " + std::to_string(m.line), shown[0].size(), m.line);
+        equal(std::string(m.name) + ": the bitmap is " + std::to_string(m.bitmap) + " bytes wide", part.pixel(1, 0), m.bitmap == 360 ? GREEN : RED);
+    }
 }
 
 // Region control, section 8.1 and tables 5-31 and 5-32, against the rules

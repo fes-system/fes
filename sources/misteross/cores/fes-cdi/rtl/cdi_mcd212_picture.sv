@@ -274,8 +274,9 @@ module cdi_mcd212_picture (
 
     wire active = line >= first_active && line < first_active + active_lines;
     wire field = line_start && line == 10'd0;
-    // Table 5-37: 360 bytes at 28 MHz with ST clear, 384 otherwise.
-    wire [8:0] bitmap_width = cf || st ? 9'd384 : 9'd360;
+    // Table 5-37: ST gives a bitmap the other frequency's width, 360 bytes
+    // at 28 MHz and 384 at 30 MHz.
+    wire [8:0] bitmap_width = cf != st ? 9'd384 : 9'd360;
     // Tables 7-2 and 7-3, the modes written here.
     // Tables 6-1 and 6-2: FT1 clear is a bitmap, 10 a run-length file.
     wire runs_a = file1 == 2'b10;
