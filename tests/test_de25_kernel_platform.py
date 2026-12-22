@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import de25_kernel_platform as platform
 
@@ -186,6 +187,51 @@ class KernelPlatformTests(unittest.TestCase):
                        {'static_expansion_enabled': False, 'hdmi_pr_shell_contract': platform.PERSISTENT_SHELL_CONTRACT}):
             with self.subTest(record=record), self.assertRaisesRegex(ValueError, 'static-expansion'):
                 platform.static_expansion_mode(record)
+
+    def test_main_defaults_static_expansion_on_and_propagates_override_inside(self):
+        cases = (
+            ([], True, '--static-expansion'),
+            (['--static-expansion'], True, '--static-expansion'),
+            (['--no-static-expansion'], False, '--no-static-expansion'),
+        )
+        for extra, expected_enabled, expected_flag in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                cache = root / 'cache.git'
+                image = root / 'image'
+                image.mkdir()
+                (image / 'vendor-boot').mkdir()
+                (image / 'aarch64-sdk.tar.gz').write_bytes(b'sdk')
+                (image / 'vendor-boot/Image').write_bytes(b'vendor')
+                (root / 'scripts').mkdir()
+                (root / 'scripts/de25_kernel_platform.py').write_bytes(b'# fixture\n')
+                output = root / 'out'
+                lock = {
+                    'revision': 'b' * 40,
+                    'sdk_sha256': hashlib.sha256(b'sdk').hexdigest(),
+                    'vendor_image_sha256': hashlib.sha256(b'vendor').hexdigest(),
+                    'vendor_config_sha256': hashlib.sha256(b'cfg').hexdigest(),
+                }
+                lane = mock.Mock()
+                lane.snapshot.return_value = ('c' * 40, root)
+                with mock.patch.object(platform.dep, 'selected_lock', return_value=lock), \
+                        mock.patch.object(platform.dep, 'fetch_kernel', return_value=cache), \
+                        mock.patch.object(platform.dep, 'image_builder', return_value=lane), \
+                        mock.patch.object(platform.dep, 'config_from_image', return_value=b'cfg'), \
+                        mock.patch.object(platform.dep, 'extract_kernel'), \
+                        mock.patch.object(platform.dep, 'locked_builder', return_value='sha256:builder'), \
+                        mock.patch.object(platform.sources, 'source_digests', return_value={}), \
+                        mock.patch.object(platform.shutil, 'disk_usage', return_value=mock.Mock(free=50 << 30)), \
+                        mock.patch.object(platform, 'run_container') as run_container:
+                    rc = platform.main(['--cache', str(cache), '--image-output', str(image),
+                                        '--output', str(output), *extra])
+                self.assertEqual(rc, 0)
+                inputs = json.loads((output / 'inputs.json').read_text())
+                self.assertIs(inputs['static_expansion_enabled'], expected_enabled)
+                command = run_container.call_args.args[0]
+                self.assertIn(expected_flag, command)
+                opposite = '--no-static-expansion' if expected_flag == '--static-expansion' else '--static-expansion'
+                self.assertNotIn(opposite, command)
 
 
 class OwnerFragmentTests(unittest.TestCase):

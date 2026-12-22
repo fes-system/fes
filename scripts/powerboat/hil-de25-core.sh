@@ -535,6 +535,13 @@ PY
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  if [ -n "${DE25_RUN_DIR:-}" ]; then
+    python3 - "$D" "$DE25_RUN_DIR" <<'PY' || { echo "DE25_RUN_DIR mismatch ($DE25_RUN_DIR != $D)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+import os, sys
+if not sys.argv[2].strip() or os.path.realpath(sys.argv[1]) != os.path.realpath(sys.argv[2]):
+    raise SystemExit(1)
+PY
+  fi
   last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
   case "$last" in
     *"KIT D25 FREE (baseline verified)"*|*"KIT D25 IN USE ($SERIAL) — owner de25-pool-run"*) ;;
