@@ -266,6 +266,8 @@ DDIO_REQUIRED = ("datain_h", "datain_l", "outclock", "dataout")
 EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
+# emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
+OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -428,7 +430,11 @@ def _inspect(tree, *, reconfig_profiles=None):
     except port.PortError as error:
         problems.append(str(error))
     try:
-        port.vhdl_input_version(_emu_tie_offs(tree)[0])
+        top = _emu_tie_offs(tree)[0]
+        if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+            problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
+                            "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        port.vhdl_input_version(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:

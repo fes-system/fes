@@ -36,8 +36,9 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
-   gate. `build_mister_port_package.py --check-only` runs the fetch, the licence
-   gate, the shell's port check and the parse of the port's reviewed signoff
+   gate. An older core writes out emu's port list: replace it with
+   `` `include "sys/emu_ports.vh" ``, as newer upstream cores have it.
+   `build_mister_port_package.py --check-only` runs the fetch, the licence gate, the shell's port check and the parse of the port's reviewed signoff
    table (`fes/signoff.toml` in the fork) and, for a core that drives
    `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
    latency, capture edge, controller clock; see the shell's README), as the
