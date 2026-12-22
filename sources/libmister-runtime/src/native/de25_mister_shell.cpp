@@ -1277,12 +1277,41 @@ Error De25MisterShellCoreDriver::LoadCartridge(const std::vector<std::uint8_t>& 
 	return Load(bytes, backup, deadline);
 }
 
+Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& bytes,
+	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	// These two loaders read their own streams.
+	if (CaseEqual(MisterCoreName(config_), "NEOGEO") || MisterArcadeStream(bytes)) return {};
+	MisterBootLoad boot;
+	Error error = MisterBootPlan(bytes, &boot);
+	std::uint16_t mask = 0;
+	if (error.ok()) error = OsdMask(&mask, deadline);
+	if (!error.ok()) return error;
+	MisterMountEntry drive;
+	if (Mounts(mask, &drive)) {
+		if (ConvertedDisk(extension_))
+			return {ErrorCode::unsupported_interface, "this disk type needs a conversion FES does not have", "request"};
+		if (save && !save->empty() && save->size() != bytes.size() - boot.file_offset)
+			return {ErrorCode::invalid_request, "the saved disk is not the size of the game's", "media_data"};
+		return {};
+	}
+	MisterFileEntry entry;
+	if (!MisterFirstFileEntry(config_, mask, &entry, extension_))
+		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
+	return {};
+}
+
 Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
 	std::uint64_t deadline)
 {
+	Error error = AdmitMedia(bytes, save, deadline);
+	if (!error.ok()) return error;
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	const Error error = SendGame(bytes, save, deadline);
+	error = SendGame(bytes, save, deadline);
 	if (!error.ok()) {
 		disk_.reset();
 		return error;
@@ -1295,11 +1324,7 @@ Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, co
 Error De25MisterShellCoreDriver::MountDisk(const MisterMountEntry& entry, const std::uint8_t* data, std::size_t size,
 	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
-	if (ConvertedDisk(extension_))
-		return {ErrorCode::unsupported_interface, "this disk type needs a conversion FES does not have", "request"};
 	disk_save_ = save ? *save : std::vector<std::uint8_t>();
-	if (!disk_save_.empty() && disk_save_.size() != size)
-		return {ErrorCode::invalid_request, "the saved disk is not the size of the game's", "media_data"};
 	// Without a place to keep them the core must not take writes.
 	disk_.reset(new MisterDiskImage(entry.slot,
 		disk_save_.empty() ? std::vector<std::uint8_t>(data, data + size) : disk_save_, !save));
@@ -1333,8 +1358,6 @@ std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std:
 Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
 	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
-	if (!identified_) return Unidentified();
-	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
 	file_sent_ = true;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);

@@ -1435,6 +1435,9 @@ void TestALaunchedDiskIsMountedOnItsDrive()
 		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
 		save.resize(512);
 		assert(driver.LoadCartridge(disk, &save, ~0ull).code == mister::ErrorCode::invalid_request);
+		// The disk that was in the drive is still there, with its save.
+		read(played);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
 
 		// Boot ROMs still go first; the disk is what follows them.
 		std::vector<std::uint8_t> stream{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1', 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0xaa, 0xbb};
