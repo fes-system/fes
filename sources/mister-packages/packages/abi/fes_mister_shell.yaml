@@ -37,7 +37,11 @@ description: >-
   pixels), for the CPU HDMI presenter to shape the picture by. 1.9 adds the
   rotation a core asks for with upstream's screen_rotate to that register (0
   none, 1 a quarter turn clockwise, 2 anticlockwise, 3 upside down), and the
-  presenter turns the picture; earlier images read 0 there. CLK_AUDIO, SD-SPI,
+  presenter turns the picture; earlier images read 0 there. 1.10 adds
+  the 48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR (0x38, read
+  {16'h4143, 1'b0, overflow, full, empty, level[11:0]}, write bit 0 to clear)
+  and AUDIO_CAP_POP (0x3c, read packed signed-16 {L[15:0], R[15:0]}, or 0 when
+  empty), matching the PR shell's capture registers. CLK_AUDIO, SD-SPI,
   UART's other pins, the user port, the ADC and the framebuffer are not
   offered yet; a minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -45,14 +49,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 9
+minor: 10
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010009
+    value: 0x0001000a
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -88,6 +92,17 @@ constants:
   # ASPECT (1.8): [30:29] the rotation (1.9), [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
   - name: FesMisterShellAspectOffset
     value: 0x34
+  # 1.10: 48 kHz stereo audio capture FIFO (magic 0x4143).
+  - name: FesMisterShellAudioCapCsrOffset
+    value: 0x38
+  - name: FesMisterShellAudioCapPopOffset
+    value: 0x3c
+  - name: FesMisterShellAudioCapMagic
+    value: 0x4143
+  - name: FesMisterShellAudioCapClear
+    value: 0x00000001
+  - name: FesMisterShellAudioCapLevelMask
+    value: 0x00000fff
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001

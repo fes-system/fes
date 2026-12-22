@@ -487,7 +487,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.9 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.10 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -1181,6 +1181,8 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|aspect|seen": ["ass"],
                 f"{base}|aspect|core_shape[*]": ["asc" + str(i) for i in range(28)],
                 f"{base}|aspect|shape_q[*]": ["asq" + str(i) for i in range(28)],
+                f"{base}|audio_cap_toggle": ["audio_cap_toggle"],
+                f"{base}|audio_cap_seen": ["audio_cap_seen"],
                 f"{base}|file_burst|commit_a": ["fca"],
                 f"{base}|file_burst|commit_b": ["fcb"],
                 f"{base}|file_burst|done_a": ["fda"],
@@ -1209,6 +1211,10 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
                 f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
                 f"{base}|mix_q[*]": [f"{base}|mix_q[{i}]" for i in range(2)],
+                f"{base}|audio_cap_hold_l[*]": [f"{base}|audio_cap_hold_l[{i}]" for i in range(16)],
+                f"{base}|audio_cap_hold_r[*]": [f"{base}|audio_cap_hold_r[{i}]" for i in range(16)],
+                f"{base}|audio_cap_sys_l[*]": [f"{base}|audio_cap_sys_l[{i}]" for i in range(16)],
+                f"{base}|audio_cap_sys_r[*]": [f"{base}|audio_cap_sys_r[{i}]" for i in range(16)],
                 f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
                 f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
                 f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
@@ -1248,6 +1254,8 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
                 f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|audio_cap_toggle_sync[0]|d": ["act0d"],
+                f"{base}|audio_cap_ack_sync[0]|d": ["aca0d"],
                 f"{base}|file_burst|commit_a_sync[0]|d": ["fca0d"],
                 f"{base}|file_burst|commit_b_sync[0]|d": ["fcb0d"],
                 f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
@@ -1437,6 +1445,33 @@ foreach c $::CALLS {puts $c}
             "TMC-20019": {"audio-sample-hold-multicycle": 1},
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
+
+    def test_signoff_bases_cover_audio_cap_crossing(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        machine_clk = "fes_machine_pll|machine_pll_refclk"
+        sys_clk = "pll_inst|iopll_0_outclk0"
+        rows = "".join(
+            f"; {prefix}audio_cap_hold_l[{i}] ; {prefix}audio_cap_sys_l[{i}] ; {machine_clk} ; {sys_clk} ; 1 ; ;\n"
+            f"; {prefix}audio_cap_hold_r[{i}] ; {prefix}audio_cap_sys_r[{i}] ; {machine_clk} ; {sys_clk} ; 1 ; ;\n"
+            for i in range(16)
+        )
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 32 ; 0 ; synchronizer ;\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+            "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            + rows
+        )
+        cap_bases = [b for b in signoff_bases.BASES if b["name"] == "audio-cap-sample"]
+        entries = mf.review(cdc, sdc_text, cap_bases, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule, {"CDC-50001": {"audio-cap-sample": 32}})
+        self.assertIn("audio_cap_toggle {audio_cap_toggle} {audio_cap_toggle_sync[0]}", sdc_text)
+        self.assertIn("audio_cap_ack {audio_cap_seen} {audio_cap_ack_sync[0]}", sdc_text)
+        self.assertIn("audio_cap_sample {audio_cap_hold_l[*] audio_cap_hold_r[*]} {audio_cap_sys_l[*] audio_cap_sys_r[*]} 32 32", sdc_text)
+        self.assertIn("fes_audio_capture_fifo.v", (HERE / "fes_de25_mister_shell_hw.tcl").read_text())
 
 
     def test_signoff_bases_cover_the_picture_shape(self):

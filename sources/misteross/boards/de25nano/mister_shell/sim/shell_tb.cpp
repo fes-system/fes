@@ -17,7 +17,8 @@
 
 namespace {
 constexpr uint32_t kId = 0x00, kVersion = 0x04, kControl = 0x08, kGpo = 0x0c, kGpi = 0x10,
-                   kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20, kPicture = 0x24, kAspect = 0x34;
+                   kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20, kPicture = 0x24, kAspect = 0x34,
+                   kAudioCapCsr = 0x38, kAudioCapPop = 0x3c;
 constexpr uint32_t kStrobe = 1u << 17, kUserSelect = 1u << 20, kFileSelect = 1u << 18,
                    kCoreIdStrobe = 1u << 31;
 constexpr uint32_t kWindowGrantBase = 0x80000000u;
@@ -286,7 +287,7 @@ int main(int argc, char** argv)
 	Verilated::commandArgs(argc, argv);
 	Bench b;
 	check(b.read(kId) == 0x44324d53, "wrong transport identity");
-	check(b.read(kVersion) == 0x00010009, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x0001000a, "wrong fes.mister-shell version");
 
 	// Release the core, then read the core magic as Main's first handshake does.
 	b.write(kControl, 1);
@@ -384,6 +385,13 @@ int main(int argc, char** argv)
 		for (int i = 0; i < 400; ++i) b.sys_cycle();
 		const uint32_t shape = b.read(kAspect);
 		check(shape == shapes[option], "ASPECT is " + std::to_string(shape) + " at option " + std::to_string(option));
+		// The capture FIFO (1.10) beside it: neither register answers for the
+		// other, and popping or clearing leaves the shape alone.
+		check(b.read(kAudioCapCsr) >> 16 == 0x4143u, "AUDIO_CAP_CSR has no magic");
+		b.read(kAudioCapPop);
+		b.write(kAudioCapCsr, 1);
+		check((b.read(kAudioCapCsr) & 0xfffu) <= 1u, "AUDIO_CAP_CSR did not clear");
+		check(b.read(kAspect) == shapes[option], "the capture registers changed ASPECT");
 	}
 
 	const auto frame1 = b.exchange(kUserSelect, {0x42});

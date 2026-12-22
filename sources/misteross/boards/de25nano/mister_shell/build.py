@@ -41,7 +41,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 9)
+INTERFACE = ("fes.mister-shell", 1, 10)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -94,7 +94,8 @@ SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
-            COMMON + "rtl/fes_hps_ddr_guard.v"})
+            COMMON + "rtl/fes_hps_ddr_guard.v",
+            COMMON + "rtl/fes_audio_capture_fifo.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
@@ -1364,6 +1365,7 @@ def component_files(spec, sources):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["fes_audio_capture_fifo.v"] = sources[COMMON + "rtl/fes_audio_capture_fifo.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
