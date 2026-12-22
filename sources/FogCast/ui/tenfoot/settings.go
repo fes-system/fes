@@ -141,6 +141,7 @@ type SettingsSnapshot struct {
 	// Title is "Settings" on the Control Panel root, else the section's name.
 	Title               string
 	LiveCore            bool
+	LiveCoreGameID      string // Current cartridge confirmed by the kit, which can differ from the launch.
 	Index               int
 	Rows                []SettingsRow
 	Loading             bool

@@ -48,6 +48,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		Section:             a.settingsSection,
 		Title:               a.settingsTitleLocked(),
 		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil,
+		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
 		Rows:                rows,
 		Loading:             a.settingsLoading,

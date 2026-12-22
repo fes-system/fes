@@ -17,7 +17,7 @@ import (
 func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 	var mu sync.Mutex
 	region := uint(0)
-	refuse := false
+	refuse, offline := false, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/session/core-options" {
 			http.NotFound(w, r)
@@ -29,7 +29,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if req.Set != nil && refuse {
+		if offline || req.Set != nil && refuse {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -113,6 +113,15 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return strings.HasPrefix(snap.Settings.Status, "Core settings: ") && rowsAre("Border=Off Region=PAL")(snap)
 	})
+	waitIdle()
+	// A failed refresh must not offer a stale cartridge's controls.
+	mu.Lock()
+	offline = true
+	mu.Unlock()
+	app.mu.Lock()
+	app.refreshCoreOptionsLocked()
+	app.mu.Unlock()
+	waitSnapshot(t, app, rowsAre("Core settings=unavailable"))
 	// The next game's settings are its own.
 	waitIdle()
 	app.mu.Lock()
@@ -193,6 +202,14 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 		})
 	}
 	expect("This game", "Arcade", "Core")
+	snap := a.Snapshot()
+	if got := liveCoreOptionTitle(snap); got != gameID {
+		t.Fatalf("inspector targets %q instead of the current cartridge", got)
+	}
+	snap.Games = []hostclient.Game{{ID: gameID, Title: "New cartridge"}}
+	if got := liveCoreOptionTitle(snap); got != "New cartridge" {
+		t.Fatalf("inspector didn't resolve the current title: %q", got)
+	}
 	press(CmdDown)
 	press(CmdLeft) // Pin zero so it can override a non-zero core choice.
 	expect("This game", "Normal", "")

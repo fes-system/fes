@@ -745,6 +745,21 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 	}
 }
 
+// A stream can switch cartridges without replacing the launch session.
+// Show the kit's current target even when it isn't in the filtered library.
+func liveCoreOptionTitle(snap Snapshot) string {
+	id := snap.Settings.LiveCoreGameID
+	if id == snap.Session.GameID && snap.Session.Title != "" {
+		return snap.Session.Title
+	}
+	for _, game := range snap.Games {
+		if game.ID == id && game.Title != "" {
+			return game.Title
+		}
+	}
+	return id
+}
+
 // Keep core-authored help separate from the editing target, which stays in
 // the inspector even when a long option list scrolls past its selectors.
 func drawCoreOptionPreview(dev gfx.Device, settings SettingsSnapshot, pane rectI, s int, pal settingsControlPalette, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -980,7 +995,7 @@ func drawSettingsInspector(dev gfx.Device, snap Snapshot, lay settingsControlLay
 			}
 		}
 		if snap.Settings.LiveCore {
-			core = snap.Session.Title
+			core = liveCoreOptionTitle(snap)
 		} else if title != "" && title != core {
 			core += " · " + title
 		}

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type libraryTestFS struct {
@@ -349,7 +351,7 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 	if pc386Port.dataWords[4] != 0x240 || pc386Port.dataWords[5] != 5 {
 		t.Fatalf("disk and game were not applied to Sound Blaster: %v", pc386Port.dataWords)
 	}
-	pc386Port.dataWords[40] = 1234 // firmware changes CMOS during play
+	pc386Port.dataWords[40] = 1234     // firmware changes CMOS during play
 	writeOptionProfiles(t, prefs, nil) // edit affects the next launch only
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatalf("Stop = %v", stopErr)
@@ -359,6 +361,72 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 	if err != nil || saved.Words[4] != 0x220 || saved.Words[5] != 7 || saved.Words[40] != 1234 {
 		t.Fatalf("Stop saved a transient setting or lost CMOS: %+v %v", saved, err)
 	}
+
+	// The host-only launch above gives the editor a real library and disk
+	// identity. Drive Tenfoot from that snapshot, then boot through the same
+	// service again without constructing profiles in the test.
+	ui := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 3 * time.Second}), 1280, 720, 400)
+	defer ui.Stop()
+	if err := ui.SetPreferenceStore(prefs); err != nil {
+		t.Fatal(err)
+	}
+	ui.SetKitDisplay("test-25")
+	ui.SetCoreOptions(backend.CoreOptionTargets)
+	press := func(c tenfoot.Command) { ui.HandleCommand(c, time.Now()) }
+	focus := func(label string) {
+		t.Helper()
+		for i := 0; i < 32; i++ {
+			s := ui.Snapshot().Settings
+			if s.Open && s.Index >= 0 && s.Index < len(s.Rows) && s.Rows[s.Index].Label == label {
+				return
+			}
+			press(tenfoot.CmdDown)
+		}
+		t.Fatalf("cannot focus %q: %+v", label, ui.Snapshot().Settings.Rows)
+	}
+	openEditor := func() {
+		t.Helper()
+		press(tenfoot.CmdSettings)
+		focus("Core settings")
+		press(tenfoot.CmdSelect)
+	}
+	openEditor()
+	focus("Base port")
+	press(tenfoot.CmdFilterNext) // Hard disk
+	press(tenfoot.CmdRight)      // 240h
+	press(tenfoot.CmdFilterNext) // This game
+	press(tenfoot.CmdDown)
+	press(tenfoot.CmdLeft) // IRQ 5
+	press(tenfoot.CmdBack)
+	press(tenfoot.CmdBack)
+
+	relaunch := func(game string, irq, cmos uint16) {
+		t.Helper()
+		pc386Port.dataWords = [72]uint16{}
+		pc386Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+		pc386Port.ataCommitted = false
+		state, err := target.LoadLibraryMachineCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), req.PackageID, protocol.LibraryMachineBinding{
+			GameID: game, Disk: &protocol.StagedDisk{SHA256: hdSHA, Geometry: geom},
+		})
+		if err != nil || state.State != protocol.StateActive {
+			t.Fatalf("relaunch %q: state=%s err=%v", game, state.State, err)
+		}
+		if w := pc386Port.dataWords; w[4] != 0x240 || w[5] != irq || w[40] != cmos {
+			t.Fatalf("%s: port=%xh IRQ=%d CMOS=%d, want 240h/%d/%d", game, w[4], w[5], w[40], irq, cmos)
+		}
+		if _, stopErr := target.Stop(ctx); stopErr != nil {
+			t.Fatal(stopErr)
+		}
+	}
+	relaunch("second-title", 7, 0)
+	relaunch(entry.GameID, 5, 1234)
+	openEditor()
+	focus("Interrupt")
+	press(tenfoot.CmdFilterPrev) // This game
+	press(tenfoot.CmdSortCycle)  // Reset only the title's interrupt.
+	press(tenfoot.CmdBack)
+	press(tenfoot.CmdBack)
+	relaunch(entry.GameID, 7, 1234)
 
 	// Corrupt staged floppy must be removed and return CodeDigestMismatch.
 	corruptPath := store.DiskImagePath(floppySHA)

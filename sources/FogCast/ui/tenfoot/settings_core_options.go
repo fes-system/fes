@@ -157,6 +157,10 @@ func (a *App) refreshCoreOptionsLocked() {
 		a.coreOptions = settingsCoreOptionsState{busy: a.coreOptions.busy}
 	}
 	if !a.coreOptions.busy {
+		// A cartridge may have changed since the workbench was last open.
+		// Show only a freshly confirmed menu, including after a failed read.
+		a.coreOptions.options = nil
+		a.coreOptions.failed = false
 		a.requestCoreOptionsLocked(protocol.CoreOptionsRequest{})
 	}
 }
@@ -201,6 +205,9 @@ func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
 			if req.Set != nil {
 				// The core may hold the choice all the same.
 				a.requestCoreOptionsLocked(protocol.CoreOptionsRequest{})
+			} else {
+				a.coreOptions.options = nil
+				a.coreOptions.gameID = ""
 			}
 			return
 		}
