@@ -2028,10 +2028,12 @@ are shown as unsupported instead of being treated as ZX81.
 The workbench draws in the retro look (`destination_panel = "none"`): a
 three-column action grid with Start first and its own legend (A Choose,
 B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
-Disabled actions are sunk rather than faded. The rooms get the whole content
-box; `roomFooterStatus` gives the system and hardware rooms
-`hardwareRoomStatus` (session, health, lease and media feedback such as Tape
-armed), drawn on the right of the retro footer bar.
+Disabled actions are sunk rather than faded. The system room gets the whole
+content box; `roomFooterStatus` gives it `hardwareRoomStatus` (session,
+health, lease and media feedback such as Tape armed), drawn on the right of
+the retro footer bar. The hardware room (ZX81 Expansions) still reserves the
+native 52 px status/hint footer below its Lua content, clear of its action
+rows.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
