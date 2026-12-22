@@ -15,6 +15,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input logic [9:0] palette_word,
     input logic [31:0] palette_data,
     input logic [1:0] palette_format,
+    input  logic color_clamp,
+    input  logic [23:0] clamp_max_rgb,
     input  logic [1:0] fog_mode, fog_table_wstrb,
     input  logic [3:0] mip_d_adjust,
     input  logic [23:0] fog_rgb, vertex_fog_rgb,
@@ -95,6 +97,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     wire live_modifier = MODIFIER_VOLUMES && TEXTURES && modifier_pass;
     wire shadow_admit = MODIFIER_VOLUMES && TEXTURES && !draw && mip_metric_ready;
     assign shadow_command_ready = shadow_admit && tile_shadow_ready;
+    logic active_clamp;
     logic [1:0] active_fog_mode;
     logic [26:0] active_tag;
     logic repeat_context_ready, context_valid, active_bank;
@@ -200,6 +203,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             sorted_pass <= TEXTURES && sorted_translucent;
             punch_pass <= TEXTURES && punch_through;
             active_fog_mode <= fog_mode;
+            active_clamp <= color_clamp;
             keep_depth <= TEXTURES && material[88];
             extended_blend <= TEXTURES && material[87];
             active_tag <= primitive_tag;
@@ -489,7 +493,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             resident_repeat && cmd_ready |-> !visibility && !punch_through && !sorted_translucent && mip_metric_ready &&
                 keep_depth == material[88] && extended_blend == material[87] &&
                 active_material == material[84:0] && u == tri_u && v == tri_v && uv_half == tri_uv_half && depth == texture_depth &&
-                active_bias == mip_d_adjust && active_fog_mode == fog_mode);
+                active_bias == mip_d_adjust && active_fog_mode == fog_mode && active_clamp == color_clamp);
         assert property (@(posedge clk) disable iff (reset)
             shaded_valid |-> (pending != 0 && position_head === positions[read_slot]))
         else $fatal(1,"position mismatch pending=%0d rd=%0d wr=%0d q=%h expected=%h color=%h fast=%0d state=%d",
@@ -582,7 +586,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire [63:0] changed_color = (shared_channels[0]^shared_channels[1]) |
                                     (shared_channels[0]^shared_channels[2]);
         wire [3:0] pairs_used;
-        for (genvar n=0;n<4;n++) assign pairs_used[n]=|changed_color[16*n+:16];
+        for (genvar n=0;n<4;n++) begin : color_pair
+            assign pairs_used[n]=|changed_color[16*n+:16];
+        end
         // Preserve the original last-pair return edge. Both colour
         // halves arrive by launch+7, before the earliest UV release.
         assign shared_shade_ready = !reset && engine_ready &&
@@ -1009,13 +1015,29 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         logic equal, keep, blend, force_depth;
         logic [2:0] blend_op;
         logic [1:0] fog;
-        logic seed, receiver;
+        logic clamp_rgb, seed, receiver;
     } output_context_t;
     output_context_t current_out, saved_out, tile_out;
     assign current_out = {active_tag,triangle_color,triangle_depth_equal,keep_depth,
-        blend_fragment,always_depth,blend_mode,active_fog_mode,seed_pass,receiver_pass};
+        blend_fragment,always_depth,blend_mode,active_fog_mode,active_clamp,seed_pass,receiver_pass};
     always_ff @(posedge clk) if(swap) saved_out <= current_out;
     assign tile_out = retiring ? saved_out : current_out;
+
+    // The limit is frame state. The enable belongs to the retiring
+    // polygon, which may still be shading when a new one is accepted.
+    wire [31:0] fragment_argb = textured ?
+        {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} : untextured_argb;
+    wire [23:0] bounded_rgb;
+    if (TEXTURES) begin : shade_clamp
+        for (genvar c = 0; c < 3; ++c) begin : channel
+            wire [7:0] value = fragment_argb[8*c+:8];
+            wire [7:0] limit = clamp_max_rgb[8*c+:8];
+            assign bounded_rgb[8*c+:8] = tile_out.clamp_rgb && value > limit ? limit : value;
+        end
+    end else begin : no_shading
+        assign bounded_rgb = fragment_argb[23:0];
+        wire unused_limit = &{1'b0,clamp_max_rgb};
+    end
 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
@@ -1031,8 +1053,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         .cmd_keep_depth(draw && (sorted_pass || tile_out.keep)),
         .cmd_blend(draw && tile_out.blend && !punch_pass),
         .cmd_blend_mode(tile_out.blend_op), .cmd_depth_always(draw && tile_out.force_depth),
-        .cmd_argb(draw ? (textured ? {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} :
-                         untextured_argb) : clear_argb),
+        .cmd_argb(draw ? {fragment_argb[31:24],bounded_rgb} : clear_argb),
         .cmd_fog_mode(tile_out.fog), .cmd_fog_alpha(textured ? shaded_fog_alpha : 8'd0),
         .fog_rgb, .vertex_fog_rgb, .fog_density,
         .fog_table_wstrb, .fog_table_data, .fog_table_word,

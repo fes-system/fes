@@ -45,7 +45,7 @@ module fes_holly_opaque_tb;
         .caption_result_valid(1'b0), .caption_result_u('0), .caption_result_v('0),
         .caption_req_fire(unused_caption_fire), .caption_req_x(unused_caption_x), .caption_req_y(unused_caption_y),
         .caption_draw_busy(unused_caption_busy), .caption_result_ready(unused_caption_ready),
-        .tri_uv_half(2'b0), .repeat_decoded(1'b0), .mip_d_adjust(4'd0), .fog_mode(2'd2), .fog_rgb(24'd0), .vertex_fog_rgb('0), .fog_density(16'd0), .palette_wstrb('0), .palette_word('0), .palette_data('0), .palette_format('0),
+        .tri_uv_half(2'b0), .repeat_decoded(1'b0), .mip_d_adjust(4'd0), .color_clamp(1'b0), .clamp_max_rgb('1), .fog_mode(2'd2), .fog_rgb(24'd0), .vertex_fog_rgb('0), .fog_density(16'd0), .palette_wstrb('0), .palette_word('0), .palette_data('0), .palette_format('0),
         .fog_table_wstrb(2'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), .draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .resolve(1'b0), .regular_bilinear(1'b0), .sorted_translucent(1'b0), .punch_through(1'b0), .wide_coordinates(1'b0), .alpha_ref(8'hff), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .span_first(10'd0), .span_last_x(5'd31), .perspective_dividing(unused_dividing), .*);
     int short_divides, full_divides;
     always_ff @(posedge clk) if (!reset && dut.triangle.state.name() == "DIVIDE_PREFIX") begin

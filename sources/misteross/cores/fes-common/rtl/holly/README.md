@@ -366,9 +366,12 @@ change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. STARTRENDER
-captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
-The region walker accepts ColorClamp in that case and faults on a
-restricted range before shading. Background fog and other blend modes
+captures the RGB ceiling in FOG_CLAMP_MAX for the whole frame. When
+TSP ColorClamp is set, the raster limits each shaded channel before fog
+and blending. The enable travels with the retiring polygon when two
+textures overlap in the sampler. A nonzero FOG_CLAMP_MIN or an alpha
+ceiling below 255 still faults on a polygon requesting ColorClamp.
+Background fog and other blend modes
 remain outside this subset.
 The framebuffer writer snapshots the window, stride, format, selected base
 and scaler mode at STARTRENDER. Type B 2:1 interlace stores one field per

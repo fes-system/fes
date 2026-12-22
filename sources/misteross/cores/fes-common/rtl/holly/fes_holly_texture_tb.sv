@@ -868,13 +868,28 @@ module fes_holly_texture_tb;
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);
 
-        // A full clamp range at STARTRENDER is an identity. A narrower
-        // range written later must fault only on the following render.
         configure_scene(1);
         reg_write('h2f, '1);
         reg_write('h30, 0);
         for (int mode = 0; mode < 8; mode++)
             check_untextured_cull(mode[2], mode[1], mode[0]);
+
+        // DECAL_ALPHA mixes red and cyan to (135,119,119). With TSP bit 21
+        // set, clamp to (96,64,32) before the half-alpha blend over black.
+        reg_write('h2f, 32'hff604020);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        check_shading(0, 0, 32'h94b02088, 16'h3102, 0, 32'h8000ffff);
+        // Restoring the full range after STARTRENDER cannot change this frame.
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h2f, '1);
+        wait (frame_done);
+        @(negedge clk);
+        assert (!fault && pixels[1][1] == 16'h3102);
+
+        // A full range is an identity. A nonzero minimum written after
+        // STARTRENDER must fault only on the following render.
         check_shading(0, 0, 32'h94a00048, 16'h8000);
         start = 1;
         @(negedge clk);
