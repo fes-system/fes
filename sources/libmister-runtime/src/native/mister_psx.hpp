@@ -2,6 +2,7 @@
 #pragma once
 
 #include "native/linux/spi.hpp"
+#include "native/mister_sd.hpp"
 #include "native/raw_cd_file.hpp"
 
 #include <functional>
@@ -50,7 +51,7 @@ void MisterPsxReadSector(const RawCdFile&, std::uint32_t lba, std::uint8_t* sect
 // The disc, its BIOS and memory card 1, served to the core over hps_io: the
 // CD on SD slot 1 in 2352-byte blocks, the card on slot 2 in 1024-byte
 // blocks, and the hps_ext heartbeat (0x34) Main sends on every poll.
-class MisterPsxDisc {
+class MisterPsxDisc final : private MisterSdBackend {
 public:
 	MisterPsxDisc(Spi& spi, bool wide, std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t> memcard);
 	// What Main's psx_mount_cd does for a new disc: the BIOS as cd_bios.rom
@@ -66,8 +67,9 @@ public:
 
 private:
 	Error SendFile(std::uint8_t index, const std::vector<std::uint8_t>&, std::uint64_t deadline);
-	Error MountSlot(unsigned slot, std::uint64_t size, bool read_only, std::uint64_t deadline);
-	std::vector<std::uint16_t> Words(const std::uint8_t*, std::size_t) const;
+	std::size_t BlockBytes(unsigned slot, std::size_t core_block) const override;
+	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
 	Spi& spi_;
 	const bool wide_;
 	std::unique_ptr<RawCdFile> media_;

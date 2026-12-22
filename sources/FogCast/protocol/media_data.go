@@ -8,6 +8,7 @@ import (
 
 const MediaGameHeader = "X-FogCast-Media-Game"
 const MediaBaseHeader = "X-FogCast-Media-Base"
+const MediaExtensionHeader = "X-FogCast-Media-Extension"
 
 var mediaGameID = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 

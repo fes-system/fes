@@ -94,7 +94,7 @@ func (a *App) fetchSession(ctx context.Context) {
 	a.applySessionLocked(result)
 	if a.roomStartup.awaitHost && menuAvailable {
 		a.roomStartup = roomStartup{}
-		if !a.displayShuttingDown && a.room == nil && !a.roomPickerOpen {
+		if !a.displayShuttingDown && a.room == nil {
 			a.showHomeLocked()
 		}
 	}

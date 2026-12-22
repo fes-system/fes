@@ -188,8 +188,10 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, cores_path=cores.RE
         raise ValueError("recipes must be a nonempty array of tables")
     entries = [*entries, *cores.core_family.recipes(document, fes_root)]
     if cores_path is not None:
-        port_rows, quartus = cores.load(cores_path)
-        entries = [*entries, *(cores.recipe_entry(port, quartus) for port in port_rows)]
+        port_rows = cores.load(cores_path)
+        if port_rows:
+            quartus = cores.port_producer()
+            entries = [*entries, *(cores.recipe_entry(port, quartus) for port in port_rows)]
     result = {name: {} for name in BOARDS}
     selections = {name: set() for name in BOARDS}
     environment_names = {name: set() for name in BOARDS}

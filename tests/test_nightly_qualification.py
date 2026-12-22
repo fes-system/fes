@@ -343,6 +343,36 @@ class NightlyTest(unittest.TestCase):
         self.assertNotIn(("2" * 40, "fes.pong"), self.built)
         self.assertEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
 
+    def test_distribution_nightly_receipt_names_fes_nightly_simulations(self):
+        fes = "https://github.com/fes-system/fes/actions/runs/1/attempts/1"
+        dist = "https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1"
+        self.assertTrue(nightly.simulation_runs_valid(dict(run_url=fes)))
+        pins = "d" * 40
+        self.assertTrue(nightly.simulation_runs_valid(dict(run_url=dist, fes_run_url=fes, distribution=pins)))
+        for bad in (dict(run_url=dist), dict(run_url=dist, fes_run_url=fes), dict(run_url=dist, fes_run_url=dist, distribution=pins),
+                    dict(run_url=fes, fes_run_url=fes), dict(run_url=fes, distribution=pins),
+                    dict(run_url="https://github.com/someone/fes-distribution/actions/runs/2/attempts/1",
+                         fes_run_url=fes, distribution=pins)):
+            self.assertFalse(nightly.simulation_runs_valid(bad), bad)
+
+    def test_passing_receipt_is_kept_only_for_the_same_distribution_pins(self):
+        fes = "https://github.com/fes-system/fes/actions/runs/1/attempts/1"
+        dist = "https://github.com/fes-system/fes-distribution/actions/runs/{}/attempts/1"
+        def receipt(n, pins, status):
+            path = self.store / f"receipt-{n}.json"
+            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, pcxt_com="success",
+                                                  families=dict(self.families, demo=status), run_url=dist.format(n),
+                                                  fes_run_url=fes, distribution=pins)))
+            return path
+        (self.store / "simulations").mkdir(parents=True, exist_ok=True)
+        nightly.record_simulations(self.store, self.sha, receipt(1, "a" * 40, "success"))
+        # Same pins: the passing receipt stays.
+        kept = nightly.record_simulations(self.store, self.sha, receipt(2, "a" * 40, "failure"))
+        self.assertEqual((kept["families"]["demo"], kept["distribution"]), ("success", "a" * 40))
+        # Other pins (a moved native family): their own results replace it.
+        moved = nightly.record_simulations(self.store, self.sha, receipt(3, "b" * 40, "failure"))
+        self.assertEqual((moved["families"]["demo"], moved["distribution"]), ("failure", "b" * 40))
+
     def test_fresh_passing_receipt_replaces_a_failing_one(self):
         self.families["pong"] = "failure"
         self.run_batch()

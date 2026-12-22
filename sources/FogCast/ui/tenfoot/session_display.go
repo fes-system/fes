@@ -2,8 +2,10 @@ package tenfoot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -12,6 +14,19 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
+
+const maxTransientBusyRetries = 8
+
+var transientBusyRetryDelay = 150 * time.Millisecond
+
+func isTransientHostBusy(err error) bool {
+	var statusErr *hostclient.HTTPStatusError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+	return statusErr.StatusCode == http.StatusConflict &&
+		strings.EqualFold(strings.TrimSpace(statusErr.Code), string(protocol.CodeBusy))
+}
 
 // SetMenuDisplay connects physical presentation to the session controls. The
 // host window keeps its existing independent display.
@@ -263,7 +278,28 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 		var result hostclient.SessionResult
 
 		if err == nil {
-			result, err = a.client.SetSessionDisplayForSession(ctx, prior, target)
+			for attempt := 0; ; attempt++ {
+				result, err = a.client.SetSessionDisplayForSession(ctx, prior, target)
+				if err == nil || target != protocol.SessionDisplayShown || handoff || attempt >= maxTransientBusyRetries || !isTransientHostBusy(err) {
+					break
+				}
+				timer := time.NewTimer(transientBusyRetryDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					err = ctx.Err()
+				case <-timer.C:
+				}
+				if err != nil && !isTransientHostBusy(err) {
+					break
+				}
+				a.mu.Lock()
+				stale := epoch != a.sessionDisplayEpoch || !samePlayHIDSession(a.session, prior)
+				a.mu.Unlock()
+				if stale {
+					break
+				}
+			}
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()

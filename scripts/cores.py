@@ -14,18 +14,32 @@ repository's fes/core.toml at the pin, and the farm builds them in the tree
 scripts/native_core.py assembles from that commit and the fes_ref it names. A
 family is either in-tree (listed in config/core-recipes.toml's families) or
 pinned here, never both.
+
+fes does not depend on its pins (ADR 0015): the pin list belongs to the
+distribution repository, fes-system/fes-distribution. Its farm runs fes's
+scripts in a clean fes checkout with FES_DISTRIBUTION naming its own
+checkout, which holds config/cores.toml and the catalog spec. Unset, fes
+reads its own tree. Without the file fes has no pinned cores, and
+everything here reads as empty. The
+Quartus settings every port producer runs with are the shell's toolchain, so
+they stay in fes: config/mister-port-producer.toml.
 """
 from dataclasses import dataclass
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = ROOT / "config/cores.toml"
+# The distribution checkout (ADR 0015): the pin list and catalog spec.
+DISTRIBUTION = Path(os.environ.get("FES_DISTRIBUTION") or ROOT)
+REGISTRY_NAME = "config/cores.toml"
+REGISTRY = DISTRIBUTION / REGISTRY_NAME
 RECIPES = ROOT / "config/core-recipes.toml"
+PRODUCER_SETTINGS = ROOT / "config/mister-port-producer.toml"
 MISTEROSS = ROOT / "sources/misteross"
 
 
@@ -99,19 +113,24 @@ def _native(row, families, repos):
     return Native(family, row["repo"], row["commit"])
 
 
-def _read(path):
-    """(ports, natives, port producer settings) from the registry, validated."""
+def port_producer(path=PRODUCER_SETTINGS):
+    """The Quartus settings every MiSTer port producer runs with, validated."""
     data = tomllib.loads(Path(path).read_text())
-    if set(data) - {"version", "cores", "producer"} or data.get("version") != 2:
-        raise ValueError("core registry requires version 2 and only cores and producer")
-    producer = data.get("producer")
-    if not isinstance(producer, dict) or set(producer) != {PORT_ORIGIN}:
-        raise ValueError("core registry needs exactly [producer.mister-port]")
-    settings = producer[PORT_ORIGIN]
-    quartus = settings.get("quartus") if isinstance(settings, dict) else None
-    if (not isinstance(settings, dict) or set(settings) != {"quartus"} or not isinstance(quartus, dict)
+    quartus = data.get("quartus")
+    if (set(data) != {"version", "quartus"} or data["version"] != 1 or not isinstance(quartus, dict)
             or set(quartus) != QUARTUS_FIELDS or (quartus["edition"], quartus["device_family"]) != ("pro", "agilex5")):
-        raise ValueError("[producer.mister-port] needs quartus settings for Quartus Pro on Agilex 5")
+        raise ValueError("port producer settings need version 1 and quartus settings for Quartus Pro on Agilex 5")
+    return dict(quartus)
+
+
+def _read(path):
+    """(ports, natives) from the registry, validated. No registry file: no pins."""
+    path = Path(path)
+    if not path.exists():
+        return [], []
+    data = tomllib.loads(path.read_text())
+    if set(data) - {"version", "cores"} or data.get("version") != 3:
+        raise ValueError("core registry requires version 3 and only cores")
     rows = data.get("cores", [])
     if not isinstance(rows, list):
         raise ValueError("cores must be an array of tables")
@@ -138,13 +157,12 @@ def _read(path):
         ids.add(row["core_id"])
         repos.add(row["repo"])
         ports.append(Port(row["core_id"], row["repo"], row["commit"], tuple(row["boards"]), row["release_scope"]))
-    return ports, natives, dict(quartus)
+    return ports, natives
 
 
 def load(path=REGISTRY):
-    """(ports, port producer settings) from the registry, validated."""
-    ports, _, quartus = _read(path)
-    return ports, quartus
+    """The pinned MiSTer ports, validated."""
+    return _read(path)[0]
 
 
 def natives(path=REGISTRY, recipes_path=RECIPES):
@@ -190,7 +208,7 @@ def recipe_entry(port, quartus):
 
 
 def by_core(path=REGISTRY):
-    return {port.core_id: port for port in load(path)[0]}
+    return {port.core_id: port for port in load(path)}
 
 
 def catalog_row(port, metadata, licences, upstream):
@@ -260,7 +278,7 @@ def check(path=REGISTRY, cache_root=None, recipes_path=RECIPES):
     """Each pin exists in its repository and its contract passes: port metadata
     and licence record for a fork, fes/core.toml and owned paths for a family."""
     import tempfile
-    rows, _ = load(path)
+    rows = load(path)
     pinned = natives(path, recipes_path)
     with tempfile.TemporaryDirectory(prefix="fes-port-check-") as scratch:
         for native in pinned:
@@ -319,7 +337,7 @@ def main(argv=None):
         return 0
     if args.paths_json_file is not None:
         changed = json.loads(args.paths_json_file.read_text())
-        if str(REGISTRY.relative_to(ROOT)) not in changed:
+        if REGISTRY_NAME not in changed:
             load()
             natives()
             print("cores: registry unchanged; pins not fetched")

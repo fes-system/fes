@@ -8,60 +8,6 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// Exercise the kit Home room with only the controls on a sparse pad or
-// keyboard.
-func TestHomeDirectionalRoutesAndReturn(t *testing.T) {
-	inputs := []struct {
-		name                           string
-		kind                           InputKind
-		up, left, right, confirm, back Command
-	}{
-		{"keyboard", InputKeyboard, CommandFromKey("up"), CommandFromKey("left"), CommandFromKey("right"), CommandFromKey("return"), CommandFromKey("escape")},
-		{"gamepad", InputGamepad, CommandFromButton(ButtonDPadUp), CommandFromButton(ButtonDPadLeft), CommandFromButton(ButtonDPadRight), CommandFromButton(ButtonSouth), CommandFromButton(ButtonEast)},
-	}
-	for _, size := range [][2]int{{1024, 600}, {470, 350}} {
-		for _, input := range inputs {
-			for _, route := range []string{"Library", "Systems", "Settings"} {
-				t.Run(fmt.Sprintf("%s-%dx%d-%s", input.name, size[0], size[1], route), func(t *testing.T) {
-					host := newRoomHost(t)
-					app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, size[0], size[1], true)
-					app.NoteInput(input.kind, 1)
-					waitFor(t, app, "Home", homeFamilySettled)
-					upToHeader(t, app, input.up)
-					// Normalise the header to its first route.
-					app.HandleCommand(input.left, time.Now())
-					app.HandleCommand(input.left, time.Now())
-					if got := app.Snapshot().Room.Destination; got.Kind != rooms.KindLibrary {
-						t.Fatalf("directions did not reach Library: %+v", got)
-					}
-					for n := 0; n < map[string]int{"Library": 0, "Systems": 1, "Settings": 2}[route]; n++ {
-						app.HandleCommand(input.right, time.Now())
-					}
-					if got := app.Snapshot().Room.Destination.Label; got != route {
-						t.Fatalf("header route = %q, want %q", got, route)
-					}
-					app.HandleCommand(input.confirm, time.Now())
-					switch route {
-					case "Library":
-						waitFor(t, app, "Library", func(s Snapshot) bool { return !s.Room.Open && !s.Settings.Open && s.LibraryBackTo == "Home" })
-					case "Systems":
-						waitFor(t, app, "Systems", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == "example.computers" })
-					case "Settings":
-						waitFor(t, app, "Settings", func(s Snapshot) bool { return s.Settings.Open })
-					}
-					app.HandleCommand(input.back, time.Now())
-					waitFor(t, app, "back to Home", func(s Snapshot) bool {
-						return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open && !s.RoomPicker.Open
-					})
-					if n := host.launchCount(); n != 0 {
-						t.Fatalf("visiting %s launched %d games", route, n)
-					}
-				})
-			}
-		}
-	}
-}
-
 // Release Home exposes only Settings in its header. The development-only
 // Library and Systems routes above must not become a prerequisite for it.
 func TestReleaseHomeDirectionalSettingsAndReturn(t *testing.T) {
@@ -89,7 +35,7 @@ func TestReleaseHomeDirectionalSettingsAndReturn(t *testing.T) {
 				waitFor(t, app, "Settings", func(s Snapshot) bool { return s.Settings.Open })
 				app.HandleCommand(input.back, time.Now())
 				waitFor(t, app, "back to release Home", func(s Snapshot) bool {
-					return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open && !s.RoomPicker.Open
+					return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open
 				})
 			})
 		}
@@ -101,7 +47,7 @@ func upToHeader(t *testing.T, app *App, up Command) {
 	t.Helper()
 	for i := 0; i < 16; i++ {
 		switch app.Snapshot().Room.Destination.Kind {
-		case rooms.KindLibrary, rooms.KindRoom, rooms.KindAction:
+		case rooms.KindRoom, rooms.KindAction:
 			return
 		}
 		app.HandleCommand(up, time.Now())

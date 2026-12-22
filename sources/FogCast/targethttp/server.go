@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultAgentVersion = "tamago-agent"
+	defaultAgentVersion = "fesos-agent"
 	maxJSONRequestBytes = 4096
 )
 
@@ -90,7 +90,7 @@ type Config struct {
 	Token                string // Bearer token; constant-time SHA-256 comparison
 	AllowUnauthenticated bool   // Explicit opt-in for open LAN game-appliance deployments
 	TargetID             string // Exposed in /v1/health with a valid bearer or in explicit open mode
-	AgentVersion         string // Reported in /v1/health (default "tamago-agent")
+	AgentVersion         string // Reported in /v1/health (default "fesos-agent")
 	Packages             PackageStore
 	Launcher             Launcher
 	Diagnostics          DiagnosticsProvider

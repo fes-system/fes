@@ -52,6 +52,8 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{first}), root)
+	app.SetHomeRooms(true)
+	app.SetHomeRoom("live")
 	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -67,8 +69,7 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 		t.Fatal("room replacement disturbed active play")
 	}
 	app.session.State = "idle"
-	app.openRoomPickerLocked()
-	app.activateHomeRowLocked(RoomPickerRow{ID: "live", Kind: HomeKindRoom})
+	app.openHomeRoomAsRootLocked()
 	if app.room == original || app.room.Revision() != second.Revision {
 		t.Fatalf("not reloaded: %s", app.status)
 	}
@@ -78,8 +79,7 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 	working := app.room
 	for _, script := range []string{"function load() store.set('bad', true); error('broken load') end", "function draw() error('broken draw') end"} {
 		installedTestRoom(t, root, "live", "Broken", script)
-		app.openRoomPickerLocked()
-		app.activateHomeRowLocked(RoomPickerRow{ID: "live", Kind: HomeKindRoom})
+		app.openHomeRoomAsRootLocked()
 		if app.room != working || !strings.Contains(app.status, "Room update failed") {
 			t.Fatalf("working instance lost: %s", app.status)
 		}
@@ -202,14 +202,15 @@ func TestRollbackRevealsLooseRoomAndPlayGuardKeepsCurrentRoom(t *testing.T) {
 	if err := rooms.Rollback(root, "live", ""); err != nil {
 		t.Fatal(err)
 	}
-	app.openRoomPickerLocked()
-	row := app.homeRoomRowLocked("live")
-	if row.Invalid || row.Label != "Loose" {
-		t.Fatalf("rollback did not restore loose room: %#v", row)
+	if !app.refreshInstalledRoomsLocked() {
+		t.Fatal(app.status)
 	}
-	app.activateHomeRowLocked(row)
-	if app.room != working || !app.roomPickerOpen || !strings.Contains(app.status, "Stop the running machine") {
-		t.Fatalf("loose selection disturbed live room or picker: %s", app.status)
+	if pack, ok := app.roomsIndex.Find("live"); !ok || !pack.Valid() || pack.Title != "Loose" {
+		t.Fatalf("rollback did not restore loose room: %#v", pack)
+	}
+	app.openInstalledRoomLocked(app.mustFindPack(t, "live"), true, "")
+	if app.room != working || !strings.Contains(app.status, "Stop the running machine") {
+		t.Fatalf("loose room disturbed the live room during play: %s", app.status)
 	}
 }
 
@@ -296,8 +297,7 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 	}
 	reopen := func(want rooms.Pack, label string) {
 		t.Helper()
-		app.openRoomPickerLocked()
-		app.activateHomeRowLocked(RoomPickerRow{ID: "example.home", Kind: HomeKindRoom})
+		app.openHomeRoomAsRootLocked()
 		if app.room == nil || app.room.Revision() != want.Revision {
 			t.Fatalf("Home did not load installed snapshot: %s", app.status)
 		}
@@ -325,4 +325,13 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopen(first, "first")
+}
+
+func (a *App) mustFindPack(t *testing.T, id string) rooms.Pack {
+	t.Helper()
+	pack, ok := a.roomsIndex.Find(id)
+	if !ok {
+		t.Fatalf("room %q is not installed", id)
+	}
+	return pack
 }

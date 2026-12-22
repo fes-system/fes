@@ -312,6 +312,7 @@ func (m *Manager) requestAuthentication(conn *aclConn) {
 	conn.secRetryPending = false
 	conn.secRetryAt = time.Time{}
 	if err := m.tr.AuthenticationRequested(conn.handle); err != nil {
+		m.tracef("l2cap: auth_req_err handle=%#04x err=%v", conn.handle, err)
 		conn.authRequested = false
 		if conn.secRetries < maxSecRetries {
 			conn.secRetries++
@@ -331,6 +332,7 @@ func (m *Manager) requestEncryption(conn *aclConn) {
 	conn.secRetryPending = false
 	conn.secRetryAt = time.Time{}
 	if err := m.tr.SetConnectionEncryption(conn.handle, true); err != nil {
+		m.tracef("l2cap: enc_req_err handle=%#04x err=%v", conn.handle, err)
 		conn.encRequested = false
 		if conn.secRetries < maxSecRetries {
 			conn.secRetries++

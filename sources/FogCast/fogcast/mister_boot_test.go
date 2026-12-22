@@ -104,3 +104,33 @@ func TestABootROMThatWouldOverfillTheStreamIsRefused(t *testing.T) {
 		t.Fatalf("a 32 MiB cartridge alone: %v", err)
 	}
 }
+
+func TestAFamicomDiskNeedsTheUsersDiskSystemBios(t *testing.T) {
+	bios := bytes.Repeat([]byte{0xfd}, 8<<10)
+	path := filepath.Join(t.TempDir(), "disksys.rom")
+	if err := os.WriteFile(path, bios, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nes := misterShellPort("p", "mister.nes", true).Descriptor
+	file := func(name string) *coreEntryMedia {
+		media := streamedFile([]byte("game"))
+		media.extension = protocol.MediaExtension(name)
+		return media
+	}
+	if _, err := withMisterBootROMs(nes, nil, file("Zelda.FDS")); err == nil {
+		t.Fatal("a Famicom disk launched without its BIOS")
+	}
+	files := map[string]string{"nes_fds_bios": path}
+	media, err := withMisterBootROMs(nes, files, file("Zelda.FDS"))
+	if err != nil || media.extension != "fds" || media.size != 8+4+8+8<<10+4 {
+		t.Fatalf("media = %+v, %v", media, err)
+	}
+	// A cartridge or a music file never carries it.
+	for _, name := range []string{"Zelda.nes", "Zelda.nsf", "Zelda"} {
+		for _, configured := range []map[string]string{nil, files} {
+			if got, err := withMisterBootROMs(nes, configured, file(name)); err != nil || got.size != 4 {
+				t.Fatalf("%s: %+v, %v", name, got, err)
+			}
+		}
+	}
+}

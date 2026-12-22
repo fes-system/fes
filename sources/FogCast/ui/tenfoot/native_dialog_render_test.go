@@ -15,7 +15,7 @@ import (
 // focused row and both footer lines inside the supported safe area.
 func TestNativeDialogRender(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
-		for _, scene := range []string{"setup", "files", "settings", "home"} {
+		for _, scene := range []string{"setup", "files", "settings"} {
 			t.Run(fmt.Sprintf("%s-%dx%d", scene, size[0], size[1]), func(t *testing.T) {
 				app := libraryRenderApp(t, size[0], size[1], true)
 				snap := app.Snapshot()
@@ -50,12 +50,6 @@ func TestNativeDialogRender(t *testing.T) {
 					snap.Settings.Index = 10
 					snap.Settings.Hint = "Choose a setting. Changes apply to the next start."
 					panel, ok = settingsPanel(snap)
-				case "home":
-					snap.RoomPicker = RoomPickerSnapshot{Open: true, Index: 5}
-					for i := 0; i < 10; i++ {
-						snap.RoomPicker.Rows = append(snap.RoomPicker.Rows, RoomPickerRow{ID: fmt.Sprintf("household.collection-%d", i), Label: fmt.Sprintf("Household collection %d", i+1), Detail: "An installed room for games in your library."})
-					}
-					panel, ok = roomPickerPanel(snap)
 				}
 				if !ok || panel.X-4 < snap.Grid.contentLeft() || panel.Y-4 < snap.Grid.contentTop() || panel.X+panel.W+4 > snap.Grid.Width-snap.Grid.Safe.Right || panel.Y+panel.H+4 > snap.Grid.Height-snap.Grid.Safe.Bottom {
 					t.Fatalf("panel escapes the safe area: %+v safe %+v", panel, snap.Grid.Safe)

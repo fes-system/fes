@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/netip"
+	"path"
 	"runtime"
 	"strconv"
 	"sync"
@@ -1032,7 +1034,7 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 	cfg, vfs := buildProgramShellConfig(
 		deps,
 		"local",
-		"FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)",
+		"FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)",
 	)
 	var readyCh <-chan struct{}
 	if uartIRQ {
@@ -1057,8 +1059,156 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 		app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 			return shell.NewSession(cfg).RunInteractive(shellCtx, rw, true)
 		})
+		app.SetDesktopServices(buildDesktopServices(cfg, vfs))
 	}
 	fmt.Printf("FES_NATIVE_LOCAL_SHELL_READY trigger=ctrl-] writable=%t\n", vfs != nil && vfs.Writable())
+}
+
+func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopServices {
+	svc := tenfoot.DesktopServices{
+		Exec: func(ctx context.Context, cmdLine string) (string, int) {
+			var out, errBuf bytes.Buffer
+			rc := shell.NewSession(cfg).Exec(ctx, cmdLine, nil, &out, &errBuf)
+			combined := out.String()
+			if errBuf.Len() > 0 {
+				if combined != "" && !bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+					combined += "\n"
+				}
+				combined += errBuf.String()
+			}
+			return combined, rc
+		},
+		Writable: func() bool {
+			return vfs != nil && vfs.Writable()
+		},
+	}
+	if vfs == nil {
+		return svc
+	}
+	svc.ReadDir = func(_ context.Context, p string) ([]tenfoot.DesktopDirEntry, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := vfs.ReadDir(rel)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]tenfoot.DesktopDirEntry, 0, len(entries))
+		for _, e := range entries {
+			sz := int64(0)
+			if fi, fiErr := e.Info(); fiErr == nil {
+				sz = fi.Size()
+			}
+			out = append(out, tenfoot.DesktopDirEntry{Name: e.Name(), IsDir: e.IsDir(), Size: sz})
+		}
+		return out, nil
+	}
+	svc.ReadFile = func(_ context.Context, p string, maxBytes int64) ([]byte, bool, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, false, err
+		}
+		f, err := vfs.Open(rel)
+		if err != nil {
+			return nil, false, err
+		}
+		defer f.Close()
+		if maxBytes <= 0 {
+			maxBytes = 64 << 10
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, false, err
+		}
+		if int64(len(data)) > maxBytes {
+			return data[:maxBytes], true, nil
+		}
+		return data, false, nil
+	}
+	svc.WriteFile = func(ctx context.Context, p string, data []byte) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if dir := path.Dir(rel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
+		}
+		if err := vfs.ReplaceFile(ctx, rel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Mkdir = func(ctx context.Context, p string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if err := vfs.MkdirAll(ctx, rel); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Remove = func(ctx context.Context, p string, recursive bool) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if recursive {
+			if err := vfs.RemoveDir(ctx, rel); err != nil {
+				return err
+			}
+		} else {
+			if err := vfs.RemoveFile(ctx, rel); err != nil {
+				return err
+			}
+		}
+		return vfs.Flush()
+	}
+	svc.CopyFile = func(ctx context.Context, src, dst string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, sRel, err := shell.ResolvePath("/", src)
+		if err != nil {
+			return err
+		}
+		_, dRel, err := shell.ResolvePath("/", dst)
+		if err != nil {
+			return err
+		}
+		data, err := vfs.ReadFile(sRel)
+		if err != nil {
+			return err
+		}
+		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.StatMounts = func(ctx context.Context) []string {
+		stats, err := vfs.StatFS(ctx)
+		if err != nil {
+			return nil
+		}
+		out := make([]string, 0, len(stats))
+		for _, st := range stats {
+			out = append(out, st.Mount)
+		}
+		return out
+	}
+	return svc
 }
 
 func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Session) bool {
@@ -1075,7 +1225,7 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 			storageMetrics: programBlockMetrics,
 		},
 		"rescue",
-		"FES-TamaGo RESCUE shell (type 'help', 'dmesg', 'fsck', 'boot', 'net', 'ssh', 'reboot', or 'exit')",
+		"FesOS RESCUE shell (type 'help', 'dmesg', 'fsck', 'boot', 'net', 'ssh', 'reboot', or 'exit')",
 	)
 	serial.SetConsoleMuted(true)
 	defer serial.SetConsoleMuted(false)
@@ -1101,7 +1251,7 @@ func startProgramSSH(
 	shellCfg, vfs := buildProgramShellConfig(
 		deps,
 		prov.Username,
-		"FES-TamaGo console (simple shell; type 'help')",
+		"FesOS console (simple shell; type 'help')",
 	)
 
 	srv, err := sshd.NewServer(sshd.Config{

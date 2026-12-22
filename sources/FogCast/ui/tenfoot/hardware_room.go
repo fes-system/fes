@@ -24,7 +24,6 @@ const colecoArcadeRoomID = "example.coleco-arcade"
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
 const gameInfoRoomID = "example.game-info"
 const colecoCoreID = "fes.coleco"
-const hardwareRoomFooterHeight = 52
 const maxPendingPlayHID = 128
 const colecoCartridgeSessionStatus = "Coleco cartridges are fixed for this launch. Stop and choose another title from the library."
 const colecoSelectorUnavailableStatus = "The Coleco title selector is unavailable."
@@ -275,7 +274,6 @@ func (a *App) openPlayingHardwareRoomLocked() {
 		return
 	}
 	a.playingSetupRoom = a.room
-	a.roomPickerOpen = false
 	a.roomDuringPlay = true
 	a.roomWasParked = false // This visit already loaded or resumed the room.
 	a.syncGPUParkLocked()
@@ -314,7 +312,6 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
-	a.roomPickerOpen = false
 	a.roomDuringPlay = false
 	a.mediaControlsDirect = false
 	a.repeat.Clear()

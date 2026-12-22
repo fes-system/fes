@@ -393,24 +393,18 @@ type App struct {
 	devLoadPhase           string
 	devLoadMessage         string
 
-	roomsIndex    *rooms.Index
-	roomsDir      string
-	homeRooms     bool
-	homeRoom      string
-	gfxBackend    string
-	pinnedRooms   []string
+	roomsIndex       *rooms.Index
+	roomsDir         string
+	homeRooms        bool
+	homeRoom         string
 	reducedMotion    bool
 	menuSounds       bool
 	menuAudio        MenuAudioPlayer
 	pendingMenuSound MenuSoundKind
-	allCores      bool // cores outside the v1 release are listed
+	allCores         bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
 	coreInfo            *coreinfo.Store
-	homeRecents         []hostclient.Game
-	homeRecentsErr      string
-	homeRecentsLoaded   bool
-	homeRecentsGen      int
 	room                *rooms.Instance
 	roomBudget          rooms.Budget
 	roomStack           []*rooms.Instance
@@ -432,8 +426,6 @@ type App struct {
 	// and only a Step that actually ran this iteration fills it again.
 	frameLua      rooms.StepTiming
 	browseActions browseActionState
-	// libraryReturn is the suspended room the Library was opened from.
-	libraryReturn *libraryOrigin
 	// firmwarePickerFromDetail reopens Library Details when the picker is
 	// cancelled, so the requirement stays in front of the player.
 	firmwarePickerFromDetail bool
@@ -495,8 +487,6 @@ type App struct {
 	playHIDCancel            context.CancelFunc
 	playHIDEpoch             uint64
 	playHIDPending           int
-	roomPickerOpen           bool
-	roomPickerIndex          int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
 	roomChoiceOpen           bool
@@ -588,6 +578,7 @@ type App struct {
 
 	localCores         rooms.LocalCores
 	localShell         LocalShell
+	desktopSvc         DesktopServices
 	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
@@ -660,6 +651,8 @@ type App struct {
 	settingsWired string
 	// network is the kit's wired address choice in Settings › Network.
 	network settingsNetworkState
+	// coreOptions is the running MiSTer port's menu, shown by Settings → Core settings.
+	coreOptions settingsCoreOptionsState
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
@@ -676,6 +669,8 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
+	padPorts PlayerPortController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string
@@ -1018,7 +1013,6 @@ func (a *App) Start(parent context.Context) {
 	a.loadGen++
 	gen := a.loadGen
 	loadCtx := a.replaceLoadContextLocked()
-	a.loadPinnedRoomsLocked()
 	if a.pcMidiSynthExplicit {
 		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
 	}
@@ -1077,7 +1071,6 @@ func (a *App) Stop() {
 	a.cancelPlayHIDLocked()
 	a.closeConsoleLocked()
 	a.closeAllRoomsLocked()
-	a.discardLibraryOriginLocked()
 	a.attractClosed = true
 	feed := a.localFeed
 	a.localFeed = nil

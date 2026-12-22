@@ -18,7 +18,6 @@ const (
 	PointerAttract
 	PointerBackdrop
 	PointerRoom
-	PointerRoomPicker
 	PointerRoomChoice
 	PointerRoomDestination
 	PointerLaunchOverlay
@@ -67,8 +66,6 @@ func (k PointerKind) String() string {
 		return "backdrop"
 	case PointerRoom:
 		return "room"
-	case PointerRoomPicker:
-		return "room-picker"
 	case PointerRoomChoice:
 		return "room-choice"
 	case PointerRoomDestination:
@@ -207,15 +204,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		}
 		return PointerHit{Kind: PointerBackdrop}
 	}
-	if panel, ok := roomPickerPanel(snap); ok {
-		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.RoomPicker.Rows) {
-			return PointerHit{Kind: PointerRoomPicker, Index: idx}
-		}
-		if panel.contains(x, y) {
-			return PointerHit{}
-		}
-		return PointerHit{Kind: PointerBackdrop}
-	}
 	if panel, ok := firmwarePickerPanel(snap); ok {
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.FirmwarePicker.Rows) {
 			return PointerHit{Kind: PointerFirmwarePicker, Index: idx}
@@ -319,6 +307,11 @@ func (a *App) PointerMoveFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.console.open {
+		a.noteInputLocked(InputMouse, id)
+		a.desktopPointerMoveLocked(x, y)
+		return
+	}
 	if a.tapePickerOpen || a.firmwarePickerOpen || a.firmwareCard.Open {
 		a.noteInputLocked(InputMouse, id)
 		a.applyPointerFocusLocked(a.hitTestLocked(x, y))
@@ -353,6 +346,11 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.console.open {
+		a.noteInputLocked(InputMouse, id)
+		a.desktopLeftDownLocked(x, y, now)
+		return
+	}
 	if a.tapePickerOpen || a.firmwarePickerOpen || a.firmwareCard.Open {
 		a.noteInputLocked(InputMouse, id)
 		hit := a.hitTestLocked(x, y)
@@ -415,7 +413,6 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		Affinity:        a.affinity.current.Kind,
 		FocusDetail:     a.focusDetailLocked(),
 		Room:            a.roomSnapshotLocked(false),
-		RoomPicker:      a.roomPickerSnapshotLocked(),
 		Storage:         a.driveSettingsSnapshotLocked(),
 		CoreLibrary:     a.coreLibrarySnapshotLocked(),
 		FirmwarePicker:  a.firmwarePickerSnapshotLocked(),
@@ -468,10 +465,6 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 	case PointerCollectionMenu:
 		if a.collectionManageOpen && !a.collectionConfirmOpen && hit.Index >= 0 {
 			a.collectionManageIndex = hit.Index
-		}
-	case PointerRoomPicker:
-		if hit.Index >= 0 {
-			a.roomPickerIndex = hit.Index
 		}
 	case PointerStorage:
 		if !a.driveSettings.Busy {
@@ -545,8 +538,6 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleViewPickerLocked(CmdSelect)
 	case PointerCollectionMenu:
 		a.handleViewPickerLocked(CmdSelect)
-	case PointerRoomPicker:
-		a.handleRoomPickerLocked(CmdSelect)
 	case PointerStorage:
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
@@ -598,8 +589,6 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleSearchLocked(CmdBack, now)
 	case a.collectionConfirmOpen, a.collectionManageOpen, a.viewPickerOpen:
 		a.handleViewPickerLocked(CmdBack)
-	case a.roomPickerOpen:
-		a.handleRoomPickerLocked(CmdBack)
 	case a.firmwarePickerOpen:
 		a.handleFirmwarePickerLocked(CmdBack)
 	case a.tapePickerOpen:

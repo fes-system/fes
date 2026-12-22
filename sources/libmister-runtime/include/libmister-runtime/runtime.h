@@ -240,6 +240,20 @@ struct MediaUnitCapability {
     std::string persistence_mode = "volatile", game_id, base_media_id, revision = "absent";
 };
 
+// One setting of a running MiSTer core's own menu. id is its lowest status
+// bit, value an index into values. A disabled one is shown greyed. A
+// next_launch one shows the user's choice, which the running game does not have.
+struct CoreOption {
+	unsigned id = 0, value = 0;
+	std::string page, label;
+	std::vector<std::string> values;
+	bool disabled = false, next_launch = false;
+};
+
+struct CoreOptionChange {
+	unsigned id = 0, value = 0;
+};
+
 struct Capabilities {
 	std::uint32_t rom_linking = 0;
 	std::vector<std::string> programming_profiles;
@@ -381,6 +395,8 @@ struct MediaDataQuery {
 	std::string game_id;
 	std::string base_media_id;
 	std::uint8_t unit = 0;
+	// The streamed file's extension, lower case without its dot, or empty.
+	std::string extension;
 };
 
 // What is saved for a MediaDataQuery. state is "absent", "present" or
@@ -594,6 +610,10 @@ struct Status {
 	Error error;
 };
 
+// The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
+// Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
+constexpr std::uint16_t kControllerButtonMask = 0xfff;
+
 struct InputRecipe {
 	std::uint8_t player_count = 0;
 	std::uint16_t player_command = 0;
@@ -668,6 +688,7 @@ struct CapturedFrame {
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
 	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
 	std::string rgb24;          // width * height * 3 bytes
 };
 
@@ -788,6 +809,23 @@ public:
   (void)pcm48k_stereo;
   (void)frames;
   return {ErrorCode::unsupported_interface, "menu audio unavailable", "menu"};
+ }
+ enum class AudioCaptureFifoRead {
+  unavailable,
+  busy,
+  ok,
+ };
+ // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
+ // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
+ // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
+ // were currently queued), `busy` when the shell mutex is temporarily contended
+ // (callers preserve attachment and buffered samples and retry), or
+ // `unavailable` when no capture FIFO is available.
+ virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) {
+  (void)stereo_out; (void)max_frames; (void)clear_first;
+  if (frames_read) *frames_read = 0;
+  return AudioCaptureFifoRead::unavailable;
  }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
@@ -955,6 +993,15 @@ public:
 	virtual Error EjectComputerMedia(std::uint8_t)
 	{
 		return {ErrorCode::unsupported_interface, "computer media units are unavailable", "request"};
+	}
+	// The settings a running MiSTer core shows now, and one choice in them.
+	virtual Error CoreOptions(std::vector<CoreOption>*)
+	{
+		return {ErrorCode::unsupported_interface, "the running core has no settings", "request"};
+	}
+	virtual Error SetCoreOption(unsigned, unsigned)
+	{
+		return {ErrorCode::unsupported_interface, "the running core has no settings", "request"};
 	}
 	// Writes a completed BASIC SAVE image. An empty file means no SAVE is pending.
 	virtual Error CaptureZx81Tape(const std::string&)
@@ -1180,6 +1227,9 @@ public:
     Error InsertLibraryMedia(const std::string& path, const std::string& expected_package_id,
         std::uint64_t expected_generation, std::uint8_t unit, std::uint32_t size,
         const std::string& data_root, const MediaDataBinding&);
+	// The settings the running MiSTer core shows, after making *change if any.
+	Error CoreOptions(const std::string& expected_package_id, std::uint64_t expected_generation,
+		const CoreOptionChange* change, std::vector<CoreOption>* options);
 	Error EjectMedia(const std::string& expected_package_id,
 		std::uint64_t expected_generation, std::uint8_t unit);
 	Error Stop();

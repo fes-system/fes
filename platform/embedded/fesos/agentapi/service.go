@@ -32,7 +32,7 @@ func defaultMDNSNames(targetID string) (instance, host string) {
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	return "FES-TamaGo-" + short, "fes-tamago-" + short + ".local"
+	return "FesOS-" + short, "fesos-" + short + ".local"
 }
 
 var (
@@ -210,6 +210,7 @@ type ServiceConfig struct {
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
 	DisplayFrame         DisplayFrameController
+	AudioStream          AudioStreamController
 	RemoteInput          RemoteInputController
 	DevInput             DevelopmentInputController
 	OnDevReboot          func()
@@ -238,21 +239,21 @@ type ServiceConfig struct {
 
 // DiagnosticsSnapshot summarizes HTTP, targethttp agent, mDNS, and driver telemetry for /v1/diagnostics.
 type DiagnosticsSnapshot struct {
-	TargetID string                           `json:"target_id,omitempty"`
-	Addr     string                           `json:"addr"`
-	HTTP     HTTPDiagnosticsSnapshot          `json:"http"`
-	Agent    targethttp.AgentStats            `json:"agent"`
-	MDNS     MDNSDiagnosticsSnapshot          `json:"mdns"`
+	TargetID   string                           `json:"target_id,omitempty"`
+	Addr       string                           `json:"addr"`
+	HTTP       HTTPDiagnosticsSnapshot          `json:"http"`
+	Agent      targethttp.AgentStats            `json:"agent"`
+	MDNS       MDNSDiagnosticsSnapshot          `json:"mdns"`
 	OTA        *ota.State                       `json:"ota,omitempty"`
 	Packages   *PackageStoreDiagnosticsSnapshot `json:"packages,omitempty"`
 	ConsoleLog *ConsoleLogDiagnosticsSnapshot   `json:"console_log,omitempty"`
 	HDMI       *adv7513.DisplaySummary          `json:"hdmi,omitempty"`
-	Storage  *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
-	Watchdog *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
-	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
-	SNTP     *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
-	IRQ      *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
-	Input    *InputDiagnosticsSnapshot        `json:"input,omitempty"`
+	Storage    *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
+	Watchdog   *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
+	Clock      *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
+	SNTP       *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
+	IRQ        *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
+	Input      *InputDiagnosticsSnapshot        `json:"input,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -374,6 +375,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.DisplayFrame != nil {
 		rootHandler = newDisplayFrameMux(rootHandler, cfg.DisplayFrame, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.AudioStream != nil {
+		rootHandler = newAudioStreamMux(rootHandler, cfg.AudioStream, cfg.Token, cfg.AllowUnauthenticated)
 	}
 	if cfg.Packages != nil {
 		protectedIDs := func() map[string]struct{} {
@@ -625,11 +629,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		Packages:   pkgState,
 		ConsoleLog: consoleLogDiagnostics(s.cfg.ConsoleLog),
 		HDMI:       hdmiState,
-		Storage:  storageDiagnostics(s.cfg.Storage),
-		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
-		Clock:    clockDiagnostics(s.cfg.Clock),
-		SNTP:     sntpDiagnostics(s.cfg.SNTP),
-		IRQ:      irqDiagnostics(s.cfg.GIC),
-		Input:    inputDiagnostics(s.cfg.Input),
+		Storage:    storageDiagnostics(s.cfg.Storage),
+		Watchdog:   watchdogDiagnostics(s.cfg.Watchdog),
+		Clock:      clockDiagnostics(s.cfg.Clock),
+		SNTP:       sntpDiagnostics(s.cfg.SNTP),
+		IRQ:        irqDiagnostics(s.cfg.GIC),
+		Input:      inputDiagnostics(s.cfg.Input),
 	}
 }

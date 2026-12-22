@@ -251,7 +251,7 @@ func registerCoreMediaLibrary(mux *http.ServeMux, service Service) {
 		}
 		if protocol.ValidateGameID(r.PathValue("game_id")) != nil || request.Unit == nil || !protocol.ValidMediaUnit(*request.Unit) ||
 			request.ExpectedPackageID == nil || request.MediaID == nil || request.MediaName == nil ||
-			!corePackageIDRE.MatchString(*request.ExpectedPackageID) || !corePackageIDRE.MatchString(*request.MediaID) || !catalog.AdmitCoreEntryMediaName(*request.MediaName) {
+			!corePackageIDRE.MatchString(*request.ExpectedPackageID) || !corePackageIDRE.MatchString(*request.MediaID) || !catalog.AdmitSlotMediaName("blob", *request.MediaName) {
 			writeError(w, 400, "BAD_REQUEST", "core media name is invalid")
 			return
 		}

@@ -2634,6 +2634,34 @@ void TestZx81SaveStaysDirtyUntilAcknowledged()
 	assert(bytes.empty() && !clean.endpoint.frozen);
 	assert(clean.driver.EnsureZx81TapeSaved(kComputerDeadline).ok());
 	assert(!clean.endpoint.frozen);
+
+	// Stale PR-slot dirty/frozen wake-up bits (or overflowed SAVE) with
+	// save_ready=0 and save_busy=0 must not issue Freeze / hit E_STATE (4).
+	for (const auto& state : std::vector<std::pair<bool, bool>>{
+		{true, false}, {false, true}, {true, true}}) {
+		ComputerFixture stale(capabilities, {{0, {1, FesComputerZx81TapeMaxBytes}}}, descriptor);
+		stale.endpoint.save_ready = false;
+		stale.endpoint.write_busy = false;
+		stale.endpoint.dirty = state.first;
+		stale.endpoint.frozen = state.second;
+		assert(stale.driver.Identify(stale.context, kComputerDeadline).error.ok());
+		const std::size_t before = stale.endpoint.requests.size();
+		bytes = {0xff};
+		assert(stale.driver.CaptureZx81Tape(stale.clock, kComputerDeadline, &bytes).ok());
+		assert(bytes.empty());
+		assert(stale.driver.EnsureZx81TapeSaved(kComputerDeadline).ok());
+		for (std::size_t i = before; i < stale.endpoint.requests.size(); ++i) {
+			assert(stale.endpoint.requests[i].opcode != FesComputerOpcodeMediaSnapshotControl);
+		}
+	}
+
+	// An in-flight SAVE (save_ready=0, save_busy=1) must still fail closed.
+	ComputerFixture busy(capabilities, {{0, {1, FesComputerZx81TapeMaxBytes}}}, descriptor);
+	busy.endpoint.save_ready = false;
+	busy.endpoint.write_busy = true;
+	assert(busy.driver.Identify(busy.context, kComputerDeadline).error.ok());
+	assert(!busy.driver.CaptureZx81Tape(busy.clock, kComputerDeadline, &bytes).ok());
+	assert(!busy.driver.EnsureZx81TapeSaved(kComputerDeadline).ok());
 }
 
 using mister_test::AtomicComputerBridge;

@@ -90,6 +90,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsDisplayRowsLocked()
 	case settingsSectionEffects:
 		return a.settingsEffectsRowsLocked()
+	case settingsSectionCoreOptions:
+		return a.settingsCoreOptionsRowsLocked()
 	case settingsSectionBluetooth:
 		return a.settingsBluetoothRowsLocked()
 	case settingsSectionNetwork:
@@ -116,6 +118,9 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 // Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
 	ids := []string{settingsSectionDisplay, settingsSectionEffects}
+	if a.settingsCoreOptionsAvailableLocked() {
+		ids = append(ids, settingsSectionCoreOptions)
+	}
 	if len(a.pads) > 0 {
 		ids = append(ids, settingsSectionControllers)
 	}
@@ -179,6 +184,8 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionEffects:
 		eff := a.currentScopeEffectiveSettingsLocked()
 		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
+	case settingsSectionCoreOptions:
+		return "This game's core"
 	case settingsSectionControllers:
 		ids := a.padIDsLocked()
 		if len(ids) == 1 {
@@ -431,7 +438,7 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 		{ID: "release-kit", Label: "Release kit", Value: release},
 	}
 	if a.localShell != nil {
-		rows = append(rows, SettingsRow{ID: "local-shell", Label: "System shell", Value: "A open"})
+		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: "A open"})
 	}
 	return rows
 }
@@ -451,8 +458,6 @@ func (a *App) settingsBrowseRowsLocked() []SettingsRow {
 		regions = formatSettingsRegions(a.settingsDraftRegions, a.settingsRegionIndex)
 	}
 	rows := []SettingsRow{
-		{ID: "layout", Label: "Layout", Value: a.grid.Mode.Label()},
-		{ID: "home", Label: "Home", Value: a.settingsHomeValueLocked()},
 		{ID: "attract", Label: "Attract", Value: attract},
 	}
 	if a.settingsHostRowsLocked() {
@@ -720,8 +725,6 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "update all compatible", "", leave)
 	case "add-catalog-source":
 		return settingsActionHint(kind, "add catalog source", "", leave)
-	case "home":
-		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
 	case netModeRow:
@@ -806,6 +809,14 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "expand data partition", "", leave)
 		}
 		return backWord(kind) + " " + leave
+	case "core-options-none":
+		return backWord(kind) + " " + leave
+	}
+	if option, ok := a.settingsCoreOptionLocked(id); ok {
+		if option.Disabled {
+			return backWord(kind) + " " + leave
+		}
+		return settingsActionHint(kind, "change", "Left/Right", leave)
 	}
 	return settingsDefaultHint(kind, leave)
 }

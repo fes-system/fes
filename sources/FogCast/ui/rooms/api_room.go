@@ -56,6 +56,14 @@ func (r *Instance) installRoom() *lua.LTable {
 		r.modal = L.ToBool(1)
 		return 0
 	}))
+	// room.text_input(on) asks the launcher for typed text: while on, a
+	// physical keyboard's characters reach on_text(str) instead of acting
+	// as shortcuts, and Backspace reaches on_input as "backspace". The
+	// room draws its own field and on-screen keys.
+	t.RawSetString("text_input", L.NewFunction(func(L *lua.LState) int {
+		r.textInput = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -318,17 +326,6 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionBack})
 			return 0
 		},
-		"open_library": func(L *lua.LState) int {
-			opts := L.OptTable(1, nil)
-			r.actions = append(r.actions, Action{
-				Kind:       ActionOpenLibrary,
-				Platform:   optString(opts, "platform"),
-				CoreIDs:    optStrings(opts, "core_ids"),
-				Collection: optString(opts, "collection"),
-				Layout:     optString(opts, "layout"),
-			})
-			return 0
-		},
 		"list": func(L *lua.LState) int {
 			out := L.NewTable()
 			if r.opts.Index != nil {
@@ -417,6 +414,14 @@ func (r *Instance) installSession() *lua.LTable {
 				L.ArgError(2, "core id required")
 			}
 			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			return 0
+		},
+		"launch_core": func(L *lua.LState) int {
+			packageID := strings.TrimSpace(L.CheckString(1))
+			if protocol.ValidateDigest(packageID) != nil {
+				L.ArgError(1, "installed core package ID required")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
 			return 0
 		},
 		"state": func(L *lua.LState) int {

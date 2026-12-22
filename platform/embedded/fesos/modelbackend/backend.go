@@ -308,7 +308,7 @@ func (b *Backend) Close(ctx context.Context) error {
 }
 
 // cooperativeContext gives the existing parser/linker cancellation checkpoints
-// a yield on TamaGo, which has no asynchronous goroutine preemption.
+// a yield on FesOS, which has no asynchronous goroutine preemption.
 type cooperativeContext struct {
 	context.Context
 	checks uint32

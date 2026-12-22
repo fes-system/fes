@@ -1,0 +1,834 @@
+package tenfoot
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+)
+
+type fakeDesktopFS struct {
+	mu    sync.Mutex
+	files map[string][]byte
+	dirs  map[string]bool
+	execs []string
+}
+
+func newFakeDesktopFS() *fakeDesktopFS {
+	return &fakeDesktopFS{
+		files: map[string][]byte{
+			"/FES/BOOT.CFG": []byte("default=linux\nnext=tamago\n"),
+			"/FES/RAW.BIN":  {0x89, 0x50, 0x00, 0x01, 0x02, 0x03},
+		},
+		dirs: map[string]bool{
+			"/":         true,
+			"/FES":      true,
+			"/fesdata3": true,
+		},
+	}
+}
+
+func (f *fakeDesktopFS) services() DesktopServices {
+	return DesktopServices{
+		Writable: func() bool { return true },
+		Exec: func(_ context.Context, cmd string) (string, int) {
+			f.mu.Lock()
+			f.execs = append(f.execs, cmd)
+			f.mu.Unlock()
+			switch {
+			case strings.HasPrefix(cmd, "fsck"):
+				return "FAT32 (/): CLEAN\next4 (/fesdata3): CLEAN\n", 0
+			case cmd == "df":
+				return "/  fat32  1.0G  100M  900M  rw  FESDATA\n", 0
+			case cmd == "sync":
+				return "synced\n", 0
+			default:
+				return "ok: " + cmd + "\n", 0
+			}
+		},
+		ReadDir: func(_ context.Context, p string) ([]DesktopDirEntry, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			clean := path.Clean(p)
+			if !f.dirs[clean] {
+				return nil, io.EOF
+			}
+			seen := map[string]bool{}
+			var out []DesktopDirEntry
+			prefix := clean
+			if prefix != "/" {
+				prefix += "/"
+			}
+			for d := range f.dirs {
+				if d == clean || !strings.HasPrefix(d, prefix) {
+					continue
+				}
+				rest := strings.TrimPrefix(d, prefix)
+				name := strings.SplitN(rest, "/", 2)[0]
+				if name != "" && !seen[name] {
+					seen[name] = true
+					out = append(out, DesktopDirEntry{Name: name, IsDir: true})
+				}
+			}
+			for fp, data := range f.files {
+				if !strings.HasPrefix(fp, prefix) {
+					continue
+				}
+				rest := strings.TrimPrefix(fp, prefix)
+				if strings.Contains(rest, "/") {
+					continue
+				}
+				if !seen[rest] {
+					seen[rest] = true
+					out = append(out, DesktopDirEntry{Name: rest, IsDir: false, Size: int64(len(data))})
+				}
+			}
+			return out, nil
+		},
+		ReadFile: func(_ context.Context, p string, maxBytes int64) ([]byte, bool, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			data, ok := f.files[path.Clean(p)]
+			if !ok {
+				return nil, false, io.EOF
+			}
+			if int64(len(data)) > maxBytes {
+				return append([]byte(nil), data[:maxBytes]...), true, nil
+			}
+			return append([]byte(nil), data...), false, nil
+		},
+		WriteFile: func(_ context.Context, p string, data []byte) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.files[path.Clean(p)] = append([]byte(nil), data...)
+			return nil
+		},
+		Mkdir: func(_ context.Context, p string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.dirs[path.Clean(p)] = true
+			return nil
+		},
+		Remove: func(_ context.Context, p string, _ bool) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			delete(f.files, path.Clean(p))
+			delete(f.dirs, path.Clean(p))
+			return nil
+		},
+		CopyFile: func(_ context.Context, src, dst string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.files[path.Clean(dst)] = append([]byte(nil), f.files[path.Clean(src)]...)
+			return nil
+		},
+	}
+}
+
+func TestWorkbenchDesktopWindowManagerAppletsAndRender(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	shellCmds := make(chan string, 16)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		_, _ = io.WriteString(rw, "WB_SHELL_READY\r\n")
+		r := bufio.NewReader(rw)
+		for {
+			ln, err := r.ReadString('\n')
+			if err != nil {
+				return 0
+			}
+			ln = strings.TrimSpace(ln)
+			shellCmds <- ln
+			if ln == "exit" {
+				return 0
+			}
+		}
+	})
+	app.SetDesktopServices(dfs.services())
+
+	now := time.Now()
+	app.OpenConsole(now)
+	snap := app.Snapshot()
+	if !snap.Console.Desktop.Active || len(snap.Console.Desktop.Windows) != 1 {
+		t.Fatalf("expected active Workbench with 1 Shell window, got %+v", snap.Console.Desktop)
+	}
+	if snap.Console.Desktop.Windows[0].Kind != winShell {
+		t.Fatalf("expected winShell open first")
+	}
+
+	// Drag Shell window titlebar via relative USB mouse delta.
+	sh := snap.Console.Desktop.Windows[0]
+	origX, origY := sh.X, sh.Y
+	app.mu.Lock()
+	app.console.desktop.cursorX = sh.X + 80
+	app.console.desktop.cursorY = sh.Y + 10
+	app.mu.Unlock()
+	app.FeedDesktopMouseDelta(0, 0, 1, now)
+	app.FeedDesktopMouseDelta(40, 25, 1, now.Add(10*time.Millisecond))
+	app.FeedDesktopMouseDelta(0, 0, 0, now.Add(20*time.Millisecond))
+	moved := app.Snapshot().Console.Desktop.Windows[0]
+	if moved.X != origX+40 || moved.Y != origY+25 {
+		t.Fatalf("drag failed: got (%d,%d) want (%d,%d)", moved.X, moved.Y, origX+40, origY+25)
+	}
+
+	// Double-click FES: desktop icon to open File Manager.
+	ico := snap.Console.Desktop.Icons[0]
+	ix, iy := ico.X+20, ico.Y+20
+	app.PointerClick(ix, iy, now)
+	app.PointerClick(ix, iy, now.Add(120*time.Millisecond))
+	fmSnap := waitFor(t, app, "files loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winFiles && len(w.Entries) > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	if len(fmSnap.Console.Desktop.Windows) != 2 {
+		t.Fatalf("expected 2 windows after opening FES:, got %d", len(fmSnap.Console.Desktop.Windows))
+	}
+
+	// Cycle windows with Alt+Tab.
+	app.CycleDesktopWindow(now)
+	top := app.Snapshot().Console.Desktop.Windows[len(app.Snapshot().Console.Desktop.Windows)-1]
+	if top.Kind != winShell {
+		t.Fatalf("expected Alt+Tab to cycle Shell to top, got kind=%d", top.Kind)
+	}
+
+	// Open Text Editor on /FES/BOOT.CFG, edit, and save with Ctrl-S.
+	app.mu.Lock()
+	ed := app.openDesktopWindowLocked(winEditor, "/FES/BOOT.CFG")
+	app.mu.Unlock()
+	waitFor(t, app, "editor loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ed.ID && len(w.Lines) >= 2 {
+				return true
+			}
+		}
+		return false
+	})
+	app.FeedConsoleBytes([]byte("#hi"), now)
+	app.FeedConsoleBytes([]byte{0x13}, now) // Ctrl-S
+	waitFor(t, app, "editor saved", func(s Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		return strings.HasPrefix(string(dfs.files["/FES/BOOT.CFG"]), "#hidefault=linux")
+	})
+
+	// Open Disk Check window and run Check All.
+	app.mu.Lock()
+	ck := app.openDesktopWindowLocked(winFSCheck, "")
+	app.runFSCheckLocked(ck.ID, "fsck")
+	app.mu.Unlock()
+	ckSnap := waitFor(t, app, "fsck clean", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "CLEAN" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Open System Info window.
+	app.mu.Lock()
+	sys := app.openDesktopWindowLocked(winSystem, "")
+	app.mu.Unlock()
+	waitFor(t, app, "system updated", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == sys.ID && len(w.Output) > 0 {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Open binary file -> auto hex mode.
+	app.mu.Lock()
+	bin := app.openDesktopWindowLocked(winEditor, "/FES/RAW.BIN")
+	app.mu.Unlock()
+	finalSnap := waitFor(t, app, "binary hex loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == bin.ID && w.HexMode && len(w.Lines) > 0 && strings.Contains(w.Lines[0], "89 50") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Open top menu bar dropdown and verify Escape closes menu FIRST (not Desktop).
+	wbMenu := finalSnap.Console.Desktop.Menus[0]
+	app.PointerClick(wbMenu.Rect.X+10, wbMenu.Rect.Y+10, now)
+	if !app.Snapshot().Console.Desktop.Menus[0].Open {
+		t.Fatal("expected Workbench menu open")
+	}
+	app.HandleDesktopEscape(now)
+	if !app.ConsoleOpen() {
+		t.Fatal("Escape should close dropdown menu before closing Desktop")
+	}
+	if app.Snapshot().Console.Desktop.Menus[0].Open {
+		t.Fatal("expected dropdown menu closed after Escape")
+	}
+
+	// Render full Workbench desktop with Software gfx device.
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	p, err := NewPresenter(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw Workbench desktop failed: %v", err)
+	}
+	_ = ckSnap
+
+	// Escape again closes Desktop cleanly.
+	app.HandleDesktopEscape(now)
+	if app.ConsoleOpen() {
+		t.Fatal("expected second Escape to close Desktop")
+	}
+}
+
+func TestWorkbenchEditorLoadGuardSessionIsolationAndSaveSerialization(t *testing.T) {
+	t.Run("no edit or save before read succeeds", func(t *testing.T) {
+		readStarted := make(chan struct{})
+		releaseRead := make(chan struct{})
+		var writes atomic.Int32
+		var stored string
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, p string, _ int64) ([]byte, bool, error) {
+				if p == "/FES/MISSING.CFG" {
+					return nil, false, io.EOF
+				}
+				close(readStarted)
+				<-releaseRead
+				return []byte("initial"), false, nil
+			},
+			WriteFile: func(_ context.Context, _ string, data []byte) error {
+				writes.Add(1)
+				stored = string(data)
+				return nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		ed := app.openDesktopWindowLocked(winEditor, "/FES/BOOT.CFG")
+		app.mu.Unlock()
+		<-readStarted
+
+		// Attempt edit + save while initial read is in flight.
+		app.FeedConsoleBytes([]byte("X\x13"), now)
+		if writes.Load() != 0 {
+			t.Fatalf("expected 0 writes while loading, got %d", writes.Load())
+		}
+		close(releaseRead)
+		waitFor(t, app, "initial read completes", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "initial" {
+					return true
+				}
+			}
+			return false
+		})
+		if writes.Load() != 0 || stored != "" {
+			t.Fatalf("expected read to survive rejected save, writes=%d stored=%q", writes.Load(), stored)
+		}
+
+		// Failed initial read must also reject saving.
+		app.mu.Lock()
+		miss := app.openDesktopWindowLocked(winEditor, "/FES/MISSING.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "failed read completes", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == miss.ID && !w.Busy && w.Status == "Error" {
+					return true
+				}
+			}
+			return false
+		})
+		app.FeedConsoleBytes([]byte("Y\x13"), now)
+		if writes.Load() != 0 {
+			t.Fatalf("expected 0 writes after failed read, got %d", writes.Load())
+		}
+	})
+
+	t.Run("stale async result rejected across desktop reopen", func(t *testing.T) {
+		firstReadStarted := make(chan struct{})
+		releaseFirstRead := make(chan struct{})
+		var calls atomic.Int32
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, _ string, _ int64) ([]byte, bool, error) {
+				if calls.Add(1) == 1 {
+					close(firstReadStarted)
+					<-releaseFirstRead
+					return []byte("STALE_SESSION_DATA"), false, nil
+				}
+				return []byte("FRESH_SESSION_DATA"), false, nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		app.openDesktopWindowLocked(winEditor, "/FES/OLD.CFG")
+		app.mu.Unlock()
+		<-firstReadStarted
+
+		// Close and reopen Workbench; window IDs and ReqGen restart in the new session.
+		app.CloseConsole(now)
+		app.OpenConsole(now.Add(time.Second))
+		app.mu.Lock()
+		fresh := app.openDesktopWindowLocked(winEditor, "/FES/NEW.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "fresh session read", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == fresh.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "FRESH_SESSION_DATA" {
+					return true
+				}
+			}
+			return false
+		})
+
+		close(releaseFirstRead)
+		time.Sleep(20 * time.Millisecond)
+		for _, w := range app.Snapshot().Console.Desktop.Windows {
+			if w.ID == fresh.ID && (len(w.Lines) != 1 || w.Lines[0] != "FRESH_SESSION_DATA") {
+				t.Fatalf("stale callback corrupted fresh session window: %+v", w.Lines)
+			}
+		}
+	})
+
+	t.Run("saves serialize and preserve dirty state for newer edits", func(t *testing.T) {
+		firstSaveStarted := make(chan struct{})
+		releaseFirstSave := make(chan struct{})
+		var mu sync.Mutex
+		var inFlight int
+		var maxInFlight int
+		var savedPayloads []string
+
+		app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+		app.SetDesktopServices(DesktopServices{
+			Writable: func() bool { return true },
+			ReadFile: func(_ context.Context, _ string, _ int64) ([]byte, bool, error) {
+				return []byte("A"), false, nil
+			},
+			WriteFile: func(_ context.Context, _ string, data []byte) error {
+				mu.Lock()
+				inFlight++
+				if inFlight > maxInFlight {
+					maxInFlight = inFlight
+				}
+				callNum := len(savedPayloads) + 1
+				savedPayloads = append(savedPayloads, string(data))
+				mu.Unlock()
+				if callNum == 1 {
+					close(firstSaveStarted)
+					<-releaseFirstSave
+				}
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				return nil
+			},
+		})
+		now := time.Now()
+		app.OpenConsole(now)
+		app.mu.Lock()
+		ed := app.openDesktopWindowLocked(winEditor, "/FES/EDIT.CFG")
+		app.mu.Unlock()
+		waitFor(t, app, "editor ready", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && len(w.Lines) == 1 && w.Lines[0] == "A" {
+					return true
+				}
+			}
+			return false
+		})
+
+		// First edit + save ("BA").
+		app.FeedConsoleBytes([]byte("B\x13"), now)
+		<-firstSaveStarted
+		// Second edit + queued save ("BCA") while first write is still running.
+		app.FeedConsoleBytes([]byte("C\x13"), now)
+		close(releaseFirstSave)
+
+		waitFor(t, app, "serialized saves settle", func(s Snapshot) bool {
+			for _, w := range s.Console.Desktop.Windows {
+				if w.ID == ed.ID && !w.Busy && !w.Modified {
+					mu.Lock()
+					n := len(savedPayloads)
+					mu.Unlock()
+					return n == 2
+				}
+			}
+			return false
+		})
+
+		mu.Lock()
+		defer mu.Unlock()
+		if maxInFlight != 1 {
+			t.Fatalf("expected serialized WriteFile (maxInFlight=1), got %d", maxInFlight)
+		}
+		if len(savedPayloads) != 2 || savedPayloads[0] != "BA" || savedPayloads[1] != "BCA" {
+			t.Fatalf("unexpected saved payloads: %v", savedPayloads)
+		}
+	})
+}
+
+func TestWorkbenchManagementAppletsConfirmationsImageAndWheel(t *testing.T) {
+	// Encode a small 8x6 PNG in memory for the image viewer test.
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 8, 6))
+	for y := 0; y < 6; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x * 30), G: uint8(y * 40), B: 200, A: 255})
+		}
+	}
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	// Craft a minimal valid PNG IHDR (with valid CRC) claiming oversized 4096x4096 dimensions.
+	var bigBuf bytes.Buffer
+	bigBuf.Write([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+	bigBuf.Write([]byte{0x00, 0x00, 0x00, 0x0d}) // IHDR length = 13
+	ihdr := []byte{
+		'I', 'H', 'D', 'R',
+		0x00, 0x00, 0x10, 0x00, // width = 4096
+		0x00, 0x00, 0x10, 0x00, // height = 4096
+		8, 2, 0, 0, 0,
+	}
+	bigBuf.Write(ihdr)
+	crc := crc32.ChecksumIEEE(ihdr)
+	bigBuf.Write([]byte{byte(crc >> 24), byte(crc >> 16), byte(crc >> 8), byte(crc)})
+
+	dfs := newFakeDesktopFS()
+	dfs.files["/FES/SHOT.PNG"] = pngBuf.Bytes()
+	dfs.files["/FES/HUGE.PNG"] = bigBuf.Bytes()
+	svc := dfs.services()
+	origExec := svc.Exec
+	svc.Exec = func(ctx context.Context, cmd string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmd)
+		dfs.mu.Unlock()
+		switch {
+		case cmd == "net status":
+			return "Address: 192.168.10.50\nGateway: 192.168.10.1\nSaved Mode: dhcp\n", 0
+		case cmd == "ssh status":
+			return "Configured: true\nRunning: true\nUsername: fes\nPort: 2222\n", 0
+		case cmd == "boot status":
+			return "Default: fesos\nNext: (none)\n", 0
+		case cmd == "date":
+			return "2026-12-21T20:00:00Z\n", 0
+		case cmd == "ntp status":
+			return "Synced: true\nServer: pool.ntp.org\n", 0
+		case cmd == "packages list":
+			return "* fes.zx81 1.2.3 abcdef0123456789\n  fes.c64 2.0.1 1122334455667788\n", 0
+		case cmd == "core status":
+			return "State: idle\n", 0
+		case strings.HasPrefix(cmd, "dmesg"):
+			return "boot: init ok\nusb: keyboard attached\nnet: dhcp 192.168.10.50\nline4\nline5\nline6\nline7\n", 0
+		case strings.HasPrefix(cmd, "find "):
+			return "/FES/BOOT.CFG\n/FES/SHOT.PNG\n", 0
+		case strings.HasPrefix(cmd, "mv "):
+			// Simple fake mv for rename fallback test.
+			parts := strings.Fields(cmd)
+			if len(parts) == 3 {
+				src := strings.Trim(parts[1], `"`)
+				dst := strings.Trim(parts[2], `"`)
+				dfs.mu.Lock()
+				dfs.files[dst] = dfs.files[src]
+				delete(dfs.files, src)
+				dfs.mu.Unlock()
+			}
+			return "", 0
+		default:
+			return origExec(ctx, cmd)
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.OpenConsole(now)
+
+	// 1. Prefs applet: SSH tab shows live connect hint; reboot/disable require confirm.
+	app.mu.Lock()
+	prefs := app.openDesktopWindowLocked(winPrefs, "")
+	app.runWindowButtonLocked(prefs, "prefs-ssh", now)
+	app.mu.Unlock()
+	waitFor(t, app, "prefs ssh loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == prefs.ID && strings.Contains(strings.Join(w.Output, "\n"), "ssh fes@192.168.10.50 -p 2222") {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-ssh-disable", now)
+	app.mu.Unlock()
+	if p := app.Snapshot().Console.Desktop.Prompt; p == nil || !p.ConfirmOnly {
+		t.Fatalf("expected ConfirmOnly prompt for ssh disable, got %+v", p)
+	}
+	// Cancel via Escape — command must NOT run.
+	app.HandleDesktopEscape(now)
+	// Trigger reboot prompt and confirm via Enter.
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-reboot", now)
+	app.mu.Unlock()
+	app.FeedConsoleBytes([]byte("abc\x7f\r"), now) // typed text ignored in ConfirmOnly
+	waitFor(t, app, "reboot ran after confirm", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "reboot" {
+				return true
+			}
+		}
+		return false
+	})
+	dfs.mu.Lock()
+	for _, c := range dfs.execs {
+		if c == "ssh disable" {
+			dfs.mu.Unlock()
+			t.Fatal("ssh disable ran despite canceling confirmation")
+		}
+	}
+	dfs.mu.Unlock()
+
+	// 2. DiskCheck repair requires confirmation.
+	app.mu.Lock()
+	ck := app.openDesktopWindowLocked(winFSCheck, "")
+	app.runWindowButtonLocked(ck, "ck-fix", now)
+	app.mu.Unlock()
+	if p := app.Snapshot().Console.Desktop.Prompt; p == nil || !p.ConfirmOnly {
+		t.Fatalf("expected ConfirmOnly prompt for fsck -y fat, got %+v", p)
+	}
+	app.FeedConsoleBytes([]byte("\r"), now)
+	waitFor(t, app, "fsck repair ran", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "CLEAN" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 3. Packages manager: list, select second package, confirm remove.
+	app.mu.Lock()
+	pkgWin := app.openDesktopWindowLocked(winPackages, "")
+	app.mu.Unlock()
+	waitFor(t, app, "packages loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == pkgWin.ID && len(w.Packages) == 2 && w.Packages[0].CoreID == "fes.zx81" {
+				return true
+			}
+		}
+		return false
+	})
+	app.FeedConsoleBytes([]byte("\x1b[B"), now) // select fes.c64
+	app.mu.Lock()
+	app.runWindowButtonLocked(pkgWin, "pkg-select", now)
+	app.mu.Unlock()
+	waitFor(t, app, "packages select ran", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == `packages select "fes.c64" "1122334455667788"` {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 4. Logs applet: load dmesg, filter, wheel scroll, save /FES/DMESG.LOG.
+	app.mu.Lock()
+	logWin := app.openDesktopWindowLocked(winLogs, "")
+	app.mu.Unlock()
+	waitFor(t, app, "logs loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == logWin.ID && len(w.Output) == 7 {
+				return true
+			}
+		}
+		return false
+	})
+	app.PointerWheel(-1, now) // scroll down 3 lines
+	scrolled := false
+	for _, w := range app.Snapshot().Console.Desktop.Windows {
+		if w.ID == logWin.ID && w.Scroll == 3 {
+			scrolled = true
+		}
+	}
+	if !scrolled {
+		t.Fatal("expected PointerWheel(-1) to scroll logs window by 3")
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(logWin, "log-filter", now)
+	app.mu.Unlock()
+	app.FeedConsoleBytes([]byte("DHCP\r"), now)
+	app.mu.Lock()
+	app.runWindowButtonLocked(logWin, "log-save", now)
+	app.mu.Unlock()
+	waitFor(t, app, "filtered dmesg saved", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		return strings.Contains(string(dfs.files["/FES/DMESG.LOG"]), "dhcp 192.168.10.50")
+	})
+
+	// 5. File Manager: sort, rename via mv fallback, and find opening a PNG.
+	app.mu.Lock()
+	fm := app.openDesktopWindowLocked(winFiles, "/FES")
+	app.mu.Unlock()
+	waitFor(t, app, "files loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == fm.ID && len(w.Entries) >= 3 {
+				return true
+			}
+		}
+		return false
+	})
+	// Existing file must NOT be overwritten/truncated by New File.
+	origBoot := string(dfs.files["/FES/BOOT.CFG"])
+	app.mu.Lock()
+	app.bringToFrontLocked(fm.ID)
+	app.runWindowButtonLocked(fm, "fm-mkfile", now)
+	app.mu.Unlock()
+	app.FeedConsoleBytes([]byte("BOOT.CFG\r"), now)
+	waitFor(t, app, "mkfile rejected existing file", func(s Snapshot) bool {
+		return strings.Contains(s.Console.Desktop.Toast, "Already exists")
+	})
+	dfs.mu.Lock()
+	gotBoot := string(dfs.files["/FES/BOOT.CFG"])
+	dfs.mu.Unlock()
+	if gotBoot != origBoot {
+		t.Fatalf("New File truncated existing BOOT.CFG: got %q want %q", gotBoot, origBoot)
+	}
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(fm, "fm-sort", now)
+	app.runWindowButtonLocked(fm, "fm-mkfile", now)
+	app.mu.Unlock()
+	app.FeedConsoleBytes([]byte("NOTE.TXT\r"), now)
+	waitFor(t, app, "new file created and opened", func(s Snapshot) bool {
+		dfs.mu.Lock()
+		_, ok := dfs.files["/FES/NOTE.TXT"]
+		dfs.mu.Unlock()
+		return ok
+	})
+	app.mu.Lock()
+	app.bringToFrontLocked(fm.ID)
+	app.console.desktop.prompt = &desktopPrompt{Kind: "rename", Title: "Rename", Path: "/FES/NOTE.TXT", Value: "RENAMED.TXT", Cursor: 11}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "file renamed via mv fallback", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		_, oldOK := dfs.files["/FES/NOTE.TXT"]
+		_, newOK := dfs.files["/FES/RENAMED.TXT"]
+		return !oldOK && newOK
+	})
+
+	// 6. Image viewer: valid PNG renders via GPU texture cache; oversized PNG rejected.
+	app.mu.Lock()
+	imgWin := app.openDesktopWindowLocked(winImage, "/FES/SHOT.PNG")
+	hugeWin := app.openDesktopWindowLocked(winImage, "/FES/HUGE.PNG")
+	app.mu.Unlock()
+	waitFor(t, app, "valid PNG decoded and huge PNG rejected", func(s Snapshot) bool {
+		okValid, okHuge := false, false
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == imgWin.ID && w.Image != nil && w.ImgW == 8 && w.ImgH == 6 {
+				okValid = true
+			}
+			if w.ID == hugeWin.ID && strings.Contains(w.ErrorMsg, "exceed") {
+				okHuge = true
+			}
+		}
+		return okValid && okHuge
+	})
+
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	p, err := NewPresenter(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw with Workbench image viewer failed: %v", err)
+	}
+	// Closing image viewer evicts its GPU texture on next frame.
+	app.mu.Lock()
+	app.closeDesktopWindowLocked(imgWin.ID)
+	app.mu.Unlock()
+	if err := p.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw after closing image viewer failed: %v", err)
+	}
+	if _, still := p.textures[fmt.Sprintf("wb-img:%d", imgWin.ID)]; still {
+		t.Fatal("expected image texture eviction after close")
+	}
+
+	// Verify Prefs tab renders action buttons and 1:1 oversized image passes cropped src rect.
+	var rec gfx.Recorder
+	app.mu.Lock()
+	prefsSnap := app.desktopSnapshotLocked(now)
+	app.mu.Unlock()
+	drawDesktop(&rec, Snapshot{Console: ConsoleSnapshot{Open: true, Desktop: prefsSnap}}, nil, nil, nil)
+	foundEnable := false
+	for _, call := range rec.Calls {
+		if call.Text == "Enable" {
+			foundEnable = true
+			break
+		}
+	}
+	if !foundEnable {
+		t.Fatal("expected Prefs SSH action button 'Enable' to render")
+	}
+	rec = gfx.Recorder{}
+	bigImg := image.NewRGBA(image.Rect(0, 0, 1200, 900))
+	bigWS := DesktopWindowSnapshot{
+		ID: 99, Kind: winImage, Title: "Big", X: 10, Y: 30, W: 400, H: 300,
+		Image: bigImg, ImgW: 1200, ImgH: 900, ImgNative: true,
+	}
+	tex := map[string]gpuTexture{"wb-img:99": {w: 1200, h: 900, src: bigImg}}
+	drawImageWindowBody(&rec, wbRect{X: 10, Y: 60, W: 400, H: 200}, bigWS, tex)
+	foundCrop := false
+	for _, call := range rec.Calls {
+		if call.Op == "Draw" && call.Src != nil && call.Src.W == call.Dst.W && call.Src.H == call.Dst.H && call.Src.W < 1200 && call.Src.H < 900 {
+			foundCrop = true
+			break
+		}
+	}
+	if !foundCrop {
+		t.Fatalf("expected cropped src rect in 1:1 mode, calls=%+v", rec.Calls)
+	}
+}

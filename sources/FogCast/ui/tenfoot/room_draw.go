@@ -263,8 +263,6 @@ func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 		meta = "ROOM"
 	case rooms.KindFamily:
 		meta = "COMPUTER"
-	case rooms.KindLibrary:
-		meta = "LIBRARY"
 	case rooms.KindUnresolved:
 		meta = "UNRESOLVED"
 	}
@@ -460,13 +458,6 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		drawTintedLabel(dev, labels, used, "session-notice", x+16, y+(h-gfx.TextHeight(20))/2, w-32, 20, loungeOnAccent, line)
 		return
 	}
-	if roomHasWorkbenchFooter(snap.Room.ID) {
-		x, y := snap.Room.OffsetX, snap.Room.OffsetY+snap.Room.Height
-		fillRect(dev, float32(x), float32(y), float32(snap.Room.Width), hardwareRoomFooterHeight, 37, 48, 45, 255)
-		drawLabel(dev, labels, used, "hardware-status", x+16, y+6, snap.Room.Width-32, 18, hardwareRoomStatus(snap))
-		drawLabel(dev, labels, used, "hardware-hint", x+16, y+29, snap.Room.Width-32, 16, snap.HeaderHint())
-		return
-	}
 	if snap.Room.NoPanel {
 		// The room draws its own footer hint; only a condition the player
 		// can act on goes on the left of that band.
@@ -480,7 +471,11 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 				fillRect(dev, float32(x), float32(y), float32(snap.Room.Width), float32(footer-2), 244, 240, 232, 255)
 				width = snap.Room.Width - 32
 			}
-			drawFESLabel(dev, labels, used, "nopanel-status", snap.Room.OffsetX+16, snap.Room.OffsetY+snap.Room.Height-footer+12, width, 18, line)
+			if line == setupBlockedStatus {
+				drawFESLabel(dev, labels, used, "nopanel-status", snap.Room.OffsetX+16, snap.Room.OffsetY+snap.Room.Height-footer+12, width, 18, line)
+				return
+			}
+			drawRetroFooterStatus(dev, labels, used, snap, line)
 		}
 		return
 	}
@@ -493,17 +488,6 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		y = pane.Y - 30
 	}
 	line := roomFooterStatus(snap)
-	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.Coleco {
-		switch strings.TrimSpace(snap.Room.Notice) {
-		case colecoCartridgeSessionStatus, runningMachineLibraryBlockedStatus:
-			line = strings.TrimSpace(snap.Room.Notice)
-		default:
-			switch snap.Status {
-			case colecoCartridgeSessionStatus, runningMachineLibraryBlockedStatus:
-				line = snap.Status
-			}
-		}
-	}
 	y = max(g.contentTop(), y)
 	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: 28}, loungeText)
 	statusW := 0
@@ -628,42 +612,25 @@ func roomErrorHint(room RoomSnapshot, kind InputKind) string {
 	}
 }
 
-func drawRoomPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	panel, ok := roomPickerPanel(snap)
-	if !ok {
-		return
+// drawRetroFooterStatus puts the launcher's status on the right of the
+// room's own retro footer bar (stdlib retro.footer: the bottom 16 logical
+// pixels of the integer-scaled grid), clear of the button legend on its
+// left, in the theme's footer colours.
+func drawRetroFooterStatus(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, snap Snapshot, line string) {
+	w, h := snap.Room.Width, snap.Room.Height
+	scale := max(1, min(w/512, h/300))
+	gh := h / scale
+	bandY := snap.Room.OffsetY + (h-gh*scale)/2 + (gh-16)*scale
+	bandH := 16 * scale
+	size := min(18, bandH-4)
+	maxW := w/2 - 24
+	textW := min(gfx.MeasureText(line, size)+4, maxW)
+	right := snap.Room.OffsetX + w - 8*scale
+	th := drawTheme(snap)
+	fillRect(dev, float32(right-textW-8), float32(bandY), float32(textW+8+8*scale), float32(bandH), th.FooterBar.R, th.FooterBar.G, th.FooterBar.B, 255)
+	ink := gfx.RGB(16, 16, 24)
+	if int(th.FooterBar.R)*299+int(th.FooterBar.G)*587+int(th.FooterBar.B)*114 < 128*1000 {
+		ink = gfx.RGB(240, 240, 248)
 	}
-	rows := snap.RoomPicker.Rows
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	if !snap.Session.MediaSelector {
-		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
-	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
-	loungeLine(dev, labels, used, x+20, y+14, panelW-40, 28, true, loungeText, "Menu")
-	currentRoom := ""
-	if snap.Room.Open {
-		currentRoom = snap.Room.ID
-	}
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		row := rows[idx]
-		rowY := panel.rowY(i)
-		if idx == snap.RoomPicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
-		}
-		label := homeRowLabel(row, currentRoom)
-		drawFESLabel(dev, labels, used, fmt.Sprintf("rooms-%d", idx), x+24, rowY+6, panelW-48, 22, label)
-		if detail := strings.TrimSpace(row.Detail); detail != "" {
-			drawFESLabel(dev, labels, used, fmt.Sprintf("rooms-%d-detail", idx), x+24, rowY+34, panelW-48, 18, detail)
-		}
-	}
-	hint := snap.padHint(roomPickerHint(snap.Affinity))
-	for i, line := range gfx.WrapText(hint, 18, panelW-40, 2) {
-		drawFESLabel(dev, labels, used, fmt.Sprintf("rooms-hint-%d", i), x+20, y+panelH-panel.FooterH+6+i*22, panelW-40, 18, line)
-	}
+	drawTintedLabel(dev, labels, used, "nopanel-status", right-textW, bandY+(bandH-size)/2, textW, size, ink, line)
 }

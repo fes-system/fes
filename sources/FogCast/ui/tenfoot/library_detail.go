@@ -79,7 +79,7 @@ func detailReadiness(d rooms.Destination) readinessCopy {
 		return c
 	case rooms.KindFamily:
 		return readinessCopy{State: c.State, Headline: strings.TrimSpace(d.Status), Explain: strings.TrimSpace(d.Action)}
-	case rooms.KindRoom, rooms.KindLibrary, rooms.KindAction, rooms.KindUnresolved:
+	case rooms.KindRoom, rooms.KindAction, rooms.KindUnresolved:
 		if d.Availability != rooms.AvailChecking {
 			return readinessCopy{}
 		}

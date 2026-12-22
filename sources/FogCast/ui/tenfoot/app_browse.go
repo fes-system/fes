@@ -95,6 +95,11 @@ func (a *App) typeTextLocked(text string, now time.Time) {
 		a.nameField.Insert(text)
 		return
 	}
+	if a.roomTextInputLocked() {
+		a.room.Text(text)
+		a.applyRoomActionsLocked()
+		return
+	}
 	if !a.searchOpen {
 		return
 	}
@@ -128,6 +133,11 @@ func (a *App) searchBackspaceLocked(now time.Time) {
 		a.nameField.Backspace()
 		return
 	}
+	if a.roomTextInputLocked() {
+		a.room.Input("backspace")
+		a.applyRoomActionsLocked()
+		return
+	}
 	if !a.searchOpen || a.searchField.Buffer == "" {
 		return
 	}
@@ -155,10 +165,24 @@ func (a *App) confirmSearchLocked(now time.Time) {
 		a.submitNameEntryLocked()
 		return
 	}
+	if a.roomTextInputLocked() {
+		// Enter ends the room's entry.
+		a.room.Input("text_done")
+		a.applyRoomActionsLocked()
+		return
+	}
 	if !a.searchOpen {
 		return
 	}
 	a.closeSearchApplyLocked()
+}
+
+// roomTextInputLocked reports whether the open room takes typed text
+// (room.text_input) and has the input: no launcher overlay is above it.
+func (a *App) roomTextInputLocked() bool {
+	return a.room != nil && a.room.TextInput() && !a.settingsOpen &&
+		!a.settingsOSKOpenLocked() && !a.firmwarePickerOpen && !a.tapePickerOpen &&
+		!a.firmwareCard.Open && !a.detailOpen && !a.roomChoiceOpen && !a.console.open
 }
 
 func (a *App) markSearchLocked(now time.Time) {
@@ -379,11 +403,6 @@ func (a *App) favoriteTargetLocked() (hostclient.Game, bool) {
 func (a *App) setGameFavoriteLocked(gameID string, favorite bool) {
 	if a.libraryDetail.ID == gameID {
 		a.libraryDetail.Favorite = favorite
-	}
-	for i := range a.homeRecents {
-		if a.homeRecents[i].ID == gameID {
-			a.homeRecents[i].Favorite = favorite
-		}
 	}
 	idx := -1
 	for i, game := range a.games {

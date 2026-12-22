@@ -1185,3 +1185,30 @@ func TestCoreScreenRereadsTheCartridgeInventoryOnResume(t *testing.T) {
 	r.Resume()
 	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
 }
+
+// An installed kit core that no library entry names (an arcade core with
+// its game built in) starts from its package, as the old Arcade shelf did;
+// one the kit can't start says why and offers no Start.
+func TestCoreScreenStartsAnInstalledCoreWithNoLibraryEntry(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Launchable: true}}}
+	r := loadCoreScreen(t, &fakeServices{}, "", "fes.sms", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Ready") })
+	if frameHas(f, "Set up the") || frameHas(f, "No games yet") || !frameHas(f, "Start") {
+		t.Fatalf("installed core with no library entry:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore || acts[0].PackageID != coreZXID || acts[0].FamilyLabel == "" {
+		t.Fatalf("Start on an installed core = %+v", acts)
+	}
+
+	local = &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Block: "Needs its ROM set."}}}
+	r = loadCoreScreen(t, &fakeServices{}, "", "fes.sms", Options{Local: local})
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Needs its ROM set.") })
+	if frameHas(f, "Set up the") {
+		t.Fatalf("blocked installed core:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("Start on a blocked core = %+v", acts)
+	}
+}

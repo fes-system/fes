@@ -1,9 +1,0 @@
-# NES (fes-system/NES_MiSTer, branch fes), built as mister.nes. rtl/sdram.sv
-# programs CAS latency 3 (FES change). It puts READ on the pins at the clk85
-# edge that sees STATE_CONT and takes data_reg (sampled from DQ on every
-# rising edge) at STATE_READY = STATE_CONT + 5, so the word kept is the one
-# registered 4 clocks after READ's edge. clk85 is the PLL's outclk_0.
-version = 1
-cas_latency = 3
-read_clock = 4
-controller_clock = 0

@@ -94,7 +94,7 @@ func ValidateSlotMedia(slot SlotMedia) error {
 	if !(protocol.MediaSlot{Unit: slot.Unit, Role: slot.Role}).Valid() || protocol.ValidateDigest(slot.MediaID) != nil {
 		return fmt.Errorf("%w: invalid media slot", ErrInvalidCoreMedia)
 	}
-	if slot.Name != "" && !AdmitCoreEntryMediaName(slot.Name) {
+	if slot.Name != "" && !AdmitSlotMediaName(slot.Role, slot.Name) {
 		return fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
 	}
 	if len(slot.More) > 0 {

@@ -559,7 +559,7 @@ type programThumbEntry struct {
 }
 
 // ProgramThumbCache is a bounded in-memory LRU cache implementing
-// tenfoot.ArtworkThumbCache for TamaGo bare-metal artwork rendering.
+// tenfoot.ArtworkThumbCache for FesOS bare-metal artwork rendering.
 type ProgramThumbCache struct {
 	mu       sync.Mutex
 	maxBytes int64

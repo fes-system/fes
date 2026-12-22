@@ -18,7 +18,8 @@ enum {
 	FC_EV_KEY_REMOVED,
 	FC_EV_MOUSE_ADDED,
 	FC_EV_MOUSE_REMOVED,
-	FC_EV_FOCUS_LOST
+	FC_EV_FOCUS_LOST,
+	FC_EV_MOUSE_WHEEL
 };
 
 typedef struct FogcastEvent {

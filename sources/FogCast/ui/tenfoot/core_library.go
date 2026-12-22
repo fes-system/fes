@@ -12,7 +12,6 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/storage"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -112,9 +111,6 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 	if s.Setup == nil {
 		add("Install core", "install")
 		return rows
-	}
-	if len(s.Setup.Entries) != 0 {
-		add("Open library", "library")
 	}
 	for _, r := range s.Setup.ROMs {
 		status := "choose file"
@@ -322,6 +318,8 @@ func (a *App) loadCoreSetupLocked(install bool) {
 					row.ArtifactState = "installed"
 				}
 			}
+			// The installed core's existing entries are playable now.
+			a.reloadLocked()
 		}
 		a.coreLibrary.Setup = &setup
 		a.coreLibrary.ROMs = map[string]string{}
@@ -489,17 +487,6 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 	}
 	if row.Kind == "install" {
 		a.loadCoreSetupLocked(true)
-		return
-	}
-	if row.Kind == "library" {
-		if a.sessionStopOfferedLocked() {
-			s.Status = runningMachineLibraryBlockedStatus
-			return
-		}
-		s.Open = false
-		s.Gen++
-		a.closeSettingsLocked()
-		a.openLibraryFromRoomLocked(rooms.Action{})
 		return
 	}
 	if strings.HasPrefix(row.Kind, "rom:") || strings.HasPrefix(row.Kind, "media:") {
@@ -736,7 +723,7 @@ func (a *App) createCoreLibraryGameLocked() {
 	for i := range selections {
 		sel := &selections[i]
 		media = append(media, hostclient.SlotMedia{Unit: sel.Unit, Role: sel.Role, MediaID: sel.MediaID})
-		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (sel.Role != protocol.DiskRole && sel.Role != protocol.CassetteRole) {
+		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (sel.Role != protocol.DiskRole && sel.Role != protocol.CassetteRole && sel.Role != "blob") {
 			sel.Disks = nil
 		}
 		totalDisks += len(sel.Disks)

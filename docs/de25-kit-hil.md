@@ -19,14 +19,28 @@ open the capture device. Automated non-video tests use a non-capture kit (such
 as CBL or another discovered board) and physical HDMI video stays on J8G
 (Deano, 2026-12-15). Jobs that need physical HDMI capture (`--needs-video yes`,
 `--needs-video hdmi`, or omitted) go to the kit with HDMI capture and wait for
-it. Non-scanout video jobs can opt into network frame capture with
-`--needs-video network`: every DE25 kit advertises `network_video`, so
-`de25_pool.py` dispatches them to any free DE25 kit (preferring non-capture
-kits first so the HDMI capture kit stays free for scanout and HDMI audio) and
-exports `DE25_VIDEO_MODE=network`. In network mode, `fes.pc386`
-(`486sx`/`486dx`) and `fes.pcp5` verify Quake audio using their hardware
-`fes.capture.pc386-native` (`PCM1`) ring, so both run across multiple DE25
-kits without physical HDMI capture.
+it. Non-scanout DE25 CPU-HDMI cores default to network frame and audio capture
+(`--needs-video network`) across all dynamically discovered DE25 kits:
+`nightly-kit-worker.py` dispatches every DE25 core except `fes.menu` and
+`fes.ramtest` in `network` mode (override with `FES_DE25_NETWORK_VIDEO=0` or
+`hil.video = "hdmi"`), and `hil-de25-core.sh` defaults unset/`auto`
+`DE25_VIDEO_MODE` to network capture for all non-scanout cores while keeping
+`fes.menu` and `fes.ramtest` on physical HDMI capture (J8G) unless
+`DE25_CAPTURE_MODE=network` is set explicitly. Every DE25 kit advertises
+`network_video`, so `de25_pool.py` dispatches network jobs to any free DE25 kit
+(preferring non-capture kits first so the HDMI capture kit stays free for
+scanout and explicit HDMI audio checks) and exports `DE25_VIDEO_MODE=network`.
+Newly provisioned 3rd/4th DE25 kits are accepted dynamically from their
+`current-restore-de25-<SERIAL>.json` baseline by `nightly-kit-worker.py`,
+`nightly-de25-smoke.py`, `hil-de25-core.sh`, and `verify_fesos_2b.py`.
+In network mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5` verify Quake audio
+using their hardware `fes.capture.pc386-native` (`PCM1`) ring,
+`de25_conformance.py` accepts `--audio-url` (wired by `hil-de25-core.sh` to
+`/api/v1/session/audio/stream?format=wav`, falling back to `skipped_hdmi_audio`
+when an older bitstream reports `X-FES-Audio-Source: silence` or the endpoint is
+unavailable), and `verify_fesos_2b.py` accepts `--audio-mode auto|hdmi|network`
+(defaulting non-capture kits and `DE25_VIDEO_MODE=network` to the FesOS
+`/v1/audio/stream?format=wav` endpoint).
 The MENU package smoke follows the selected capture mode too. Network and
 no-video jobs capture idle MENU frames through the host frame endpoint, since
 this smoke still checks the picture and must not open an unavailable HDMI
@@ -44,8 +58,8 @@ Any DE25 kit can also open a network audio stream without HDMI capture hardware:
 auth, no kit lease, max 4 concurrent streams) and the host proxy
 `GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
 is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
-`mono_ns` (`UnixNano`) fields as `FESF` so a capture tool can align audio
-with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
+`mono_ns` (capture-time `CLOCK_MONOTONIC` nanoseconds) fields as `FESF` so a
+capture tool can align audio with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
 forwards those samples (mono upmixed to stereo) after publication fences
 and a payload CRC check; otherwise, including idle MENU, the stream emits
 timed silence rather than closing. Stopping or replacing a core unmaps

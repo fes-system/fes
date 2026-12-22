@@ -450,7 +450,7 @@ func isHoldable(cmd Command) bool {
 // not call Press: that would walk focus and restart repeat after South/East.
 func applyPressed(app *App, pressed, held map[Command]bool, now time.Time) bool {
 	// Rooms own Select/X/Y, so only Back keeps its long-press (Home) there.
-	gateBack := !app.SearchOpen() && !app.ViewPickerOpen() && !app.SettingsOpen() && !app.FiltersOpen() && !app.AttractActive() && !app.OSKOpen() && !app.CollectionMenuOpen() && !app.RoomPickerOpen() && app.browseHoldEnabled()
+	gateBack := !app.SearchOpen() && !app.ViewPickerOpen() && !app.SettingsOpen() && !app.FiltersOpen() && !app.AttractActive() && !app.OSKOpen() && !app.CollectionMenuOpen() && app.browseHoldEnabled()
 	gate := gateBack && !app.RoomOpen()
 	for cmd := range held {
 		if !pressed[cmd] {

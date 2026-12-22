@@ -183,8 +183,7 @@ class NativeCoreTest(unittest.TestCase):
 
 class NativeRowTest(unittest.TestCase):
     """config/cores.toml native rows (scripts/cores.py)."""
-    HEAD = ('version = 2\n[producer.mister-port]\nquartus = { version = "26.3.0", edition = "pro", '
-            'device_family = "agilex5", seeds = [1], threads = 2 }\n')
+    HEAD = 'version = 3\n'
     ROW = ('[[cores]]\nfamily = "demo"\norigin = "native"\n'
            'repo = "https://github.com/fes-system/fes-demo"\ncommit = "' + "a" * 40 + '"\n')
 
@@ -200,7 +199,7 @@ class NativeRowTest(unittest.TestCase):
             registry, recipes = self.files(tmp, self.ROW, families=("spectrum",))
             self.assertEqual(native_core.cores.natives(registry, recipes),
                              [native_core.cores.Native("demo", "https://github.com/fes-system/fes-demo", "a" * 40)])
-            self.assertEqual(native_core.cores.load(registry)[0], [])
+            self.assertEqual(native_core.cores.load(registry), [])
             self.assertTrue(native_core.cores.move_pin("https://github.com/fes-system/fes-demo", "b" * 40, registry))
             self.assertEqual(native_core.cores.natives(registry, recipes)[0].commit, "b" * 40)
 

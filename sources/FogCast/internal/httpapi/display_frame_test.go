@@ -37,6 +37,7 @@ func testRGB24Frame() protocol.CapturedFrame {
 			Height:        2,
 			Stride:        12,
 			Sequence:      17,
+			MonotonicNS:   424242,
 			CoreID:        "fes.c64",
 		},
 		Data: bytes.Repeat([]byte{0x10, 0x80, 0xF0}, 8),
@@ -157,6 +158,31 @@ func TestDisplayStreamEndpointMJPEGAndRaw(t *testing.T) {
 	rawResp.Body.Close()
 	if !bytes.Equal(payload, ctrl.frame.Data) {
 		t.Fatal("raw stream payload mismatch")
+	}
+	if hdr.MonoNS != 424242 {
+		t.Fatalf("expected raw stream MonoNS=424242, got %d", hdr.MonoNS)
+	}
+
+	// Raw FESF stream falls back to a non-zero monotonic timestamp when unset.
+	ctrl.frame.Meta.MonotonicNS = 0
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	fbReq, _ := http.NewRequestWithContext(ctx3, http.MethodGet, srv.URL+"/v1/display/stream?format=raw&fps=15", nil)
+	fbReq.Header.Set("Authorization", "Bearer test-token")
+	fbResp, err := http.DefaultClient.Do(fbReq)
+	if err != nil {
+		cancel3()
+		t.Fatalf("fallback raw stream request failed: %v", err)
+	}
+	if _, err := io.ReadFull(fbResp.Body, hdrBuf[:]); err != nil {
+		cancel3()
+		fbResp.Body.Close()
+		t.Fatalf("read fallback raw header failed: %v", err)
+	}
+	cancel3()
+	fbResp.Body.Close()
+	fbHdr, err := protocol.DecodeRawStreamFrameHeader(hdrBuf)
+	if err != nil || fbHdr.MonoNS == 0 {
+		t.Fatalf("expected non-zero fallback MonoNS, got %+v err=%v", fbHdr, err)
 	}
 }
 

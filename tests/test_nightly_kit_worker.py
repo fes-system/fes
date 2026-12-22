@@ -259,7 +259,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
             for serial in ("TRWU8J8G", "TRWU8CBL", "TRWU8NEW"):
                 (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
             with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(sdir)}, clear=True):
-                self.assertEqual(worker.de25_try_kits(False), ["CBL", "D25"])
+                self.assertEqual(worker.de25_try_kits(False), ["CBL", "NEW", "D25"])
                 self.assertEqual(worker.de25_try_kits(True), ["D25"])
 
     def test_free_on_first_check_runs_once_without_sleep_and_logs_to_stderr(self):
@@ -866,6 +866,143 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
+
+        # Also verify explicit hdmi / env opt-out and dynamic 3rd kit discovery.
+        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+        with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "0"}):
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "network"}}), "network")
+
+    def test_de25_cpu_hdmi_cores_default_to_network_video(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FES_DE25_NETWORK_VIDEO", None)
+            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos", "fes.spectrum", "fes.atari-st"):
+                self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
+            for core in ("fes.menu", "fes.ramtest"):
+                self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": False}}), "none")
+            self.assertEqual(worker.cell_video_mode({"board": "de10-nano", "core": "fes.pc386", "hil": {"video": True}}), "none")
+        pcp5 = nq.recipes.recipe_for("fes.pcp5", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcp5)["kits"], core=pcp5.core_id)
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
+    def test_de25_dynamic_third_kit_runs_network_video(self):
+        from unittest import mock
+        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        (self.kit_status / "de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
+        (self.kit_status / "de25-TRWU8CBL-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
+        (self.kit_status / "de25-TRWU8K03-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-k03\n")
+        with mock.patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.kit_status)}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8K03")
+        self.assertEqual(self.driver_calls, ["K03"])
+        self.assertEqual(self.driver_envs[0]["C_KIT"], "K03")
+        self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
+
+class NightlyRunsTest(unittest.TestCase):
+    """Receipts from fes's nightly, or from the distribution repository's (ADR 0015)."""
+    HEAD = "a" * 40
+    FES = "https://github.com/fes-system/fes/actions/runs/1/attempts/1"
+    DIST = "https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1"
+
+    def check(self, simulation, pinned=HEAD, fes_head=HEAD, qualification=b"in_progress"):
+        def check_output(argv, **kwargs):
+            path = argv[2] if argv[2] != "--paginate" else argv[3]
+            if "--paginate" in argv:
+                return qualification
+            if "/contents/" in path:
+                self.assertIn("?ref=" + "d" * 40, path)
+                return f'commit = "{pinned}"\n'.encode()
+            run = {"head_branch": "main", "path": ".github/workflows/nightly.yml", "event": "schedule",
+                   "head_sha": "d" * 40 if "fes-distribution" in path else fes_head}
+            return json.dumps(run).encode()
+        with patch.object(worker.subprocess, "check_output", side_effect=check_output):
+            worker.check_nightly_runs(simulation, self.HEAD)
+
+    def test_fes_nightly_at_head(self):
+        self.check({"run_url": self.FES})
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES}, fes_head="b" * 40)
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES, "fes_run_url": self.FES})
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES}, qualification=b"queued")
+
+    def test_distribution_nightly_pinning_head(self):
+        receipt = {"run_url": self.DIST, "fes_run_url": self.FES, "distribution": "d" * 40}
+        self.check(receipt)
+        with self.assertRaisesRegex(ValueError, "does not pin"):
+            self.check(receipt, pinned="b" * 40)
+        with self.assertRaisesRegex(ValueError, "another distribution commit"):
+            self.check(dict(receipt, distribution="e" * 40))
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.DIST, "distribution": "d" * 40})
+        with self.assertRaises(ValueError):
+            self.check(receipt, fes_head="b" * 40)
+        with self.assertRaises(ValueError):
+            self.check(dict(receipt, run_url=self.DIST.replace("fes-system", "someone")))
+        with self.assertRaises(ValueError):
+            self.check({"run_url": self.FES, "distribution": "d" * 40})
+
+
+class De25WatchWrapperTest(unittest.TestCase):
+    def test_de25_watch_wrapper_accepts_dynamic_kit_and_rejects_non_de25(self):
+        watcher = Path(__file__).resolve().parents[1] / "scripts/powerboat/hil-de25-watch.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            build.mkdir()
+            (build / "core-build.result").write_text("DONE core.fcore abc\n")
+            run_dir = root / "run"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            core_runner = root / "fake-core.sh"
+            core_runner.write_text("#!/bin/bash\nset -euo pipefail\necho \"$1\" > \"$5/seen-kit\"\necho PASS > \"$5/verdict\"\n")
+            core_runner.chmod(0o755)
+            lw_start = root / "fake-lw-start.sh"
+            lw_start.write_text(
+                f"#!/bin/bash\nset -euo pipefail\n"
+                f"shift 3\n"
+                f"\"$@\"\n"
+                f"echo OK > {watch_dir}/result.txt\n"
+                f"echo {watch_dir}\n"
+            )
+            lw_start.chmod(0o755)
+            base_env = dict(
+                os.environ,
+                LW_REPO="fes-system/fes",
+                LW_PR="main",
+                LW_HEAD="a" * 40,
+                LW_START=str(lw_start),
+                FES_NIGHTLY_HIL_DE25_CORE=str(core_runner),
+            )
+            ok = subprocess.run(
+                ["bash", str(watcher), "K03", "main", "a" * 40, str(build), str(run_dir)],
+                env=base_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+            self.assertEqual((run_dir / "seen-kit").read_text().strip(), "K03")
+            for bad_kit in ("A", "B", "bad-kit"):
+                bad = subprocess.run(
+                    ["bash", str(watcher), bad_kit, "main", "a" * 40, str(build), str(root / f"bad-{bad_kit}")],
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(bad.returncode, 2, bad_kit)
+                self.assertIn(f"DE25 watcher received kit={bad_kit}", bad.stderr)
 
 
 if __name__ == "__main__":

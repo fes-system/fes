@@ -53,11 +53,11 @@ func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
 	}
 
 	// Cycle tabs via page_right -> Rooms -> Themes -> Activity.
-	inst.Input("page_right")
+	inst.Input("filter_next")
 	inst.Input("select") // install room
-	inst.Input("page_right")
+	inst.Input("filter_next")
 	inst.Input("select") // apply installed theme
-	inst.Input("page_right")
+	inst.Input("filter_next")
 	inst.Input("select") // cancel active job
 
 	stepUntil(t, inst, func(Frame) bool {
@@ -79,8 +79,8 @@ func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
 	if err := inst.Load(); err != nil {
 		t.Fatal(err)
 	}
-	inst.Input("page_right")
-	inst.Input("page_right")
+	inst.Input("filter_next")
+	inst.Input("filter_next")
 	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Paper Light") })
 	inst.Input("select")
 	stepUntil(t, inst, func(Frame) bool {

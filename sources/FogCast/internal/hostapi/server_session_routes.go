@@ -150,7 +150,9 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 	registerSessionDisplayRoute(mux, session)
 	registerDisplayFrameRoutes(mux, service)
 	registerAudioStreamRoutes(mux, service)
+	registerAVStreamRoutes(mux, service)
 	registerCpuHdmiRoute(mux, session)
+	registerCoreOptionsRoute(mux, session)
 	registerHdmiPrShellRoute(mux, service, session)
 	registerCartridgeSessionRoute(mux, session)
 	mux.HandleFunc("POST /api/v1/session/stop", func(w http.ResponseWriter, r *http.Request) {

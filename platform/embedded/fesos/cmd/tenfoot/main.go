@@ -4,25 +4,25 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"runtime"
 	"strconv"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/kitlease"
-	"github.com/fes-system/fes/sources/software/targethttp"
-	"github.com/fes-system/fes/sources/software/ui/gfx"
-	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
@@ -38,24 +38,30 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/targethttp"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type bootConfig struct {
-	Model         bool   `json:"model"`
-	APIURL        string `json:"api_url"`
-	APIHost       string `json:"api_host"`
-	Input         string `json:"input"`
-	AgentPort     uint16 `json:"agent_port"`
-	AgentTargetID string `json:"agent_target_id"`
-	AgentToken    string `json:"agent_token"`
-	AgentOpen     bool   `json:"agent_allow_unauthenticated"`
-	AgentMDNS     bool   `json:"agent_mdns"`
-	AgentInstance string `json:"agent_instance"`
-	AgentHost     string `json:"agent_host"`
-	AgentOTA      bool   `json:"agent_ota"`
-	AgentPackages bool   `json:"agent_packages"`
-	HDMIBus       *int   `json:"hdmi_bus"`
-	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
+	Model                   bool     `json:"model"`
+	APIURL                  string   `json:"api_url"`
+	APIHost                 string   `json:"api_host"`
+	Input                   string   `json:"input"`
+	AgentPort               uint16   `json:"agent_port"`
+	AgentTargetID           string   `json:"agent_target_id"`
+	AgentToken              string   `json:"agent_token"`
+	AgentOpen               bool     `json:"agent_allow_unauthenticated"`
+	AgentMDNS               bool     `json:"agent_mdns"`
+	AgentInstance           string   `json:"agent_instance"`
+	AgentHost               string   `json:"agent_host"`
+	AgentOTA                bool     `json:"agent_ota"`
+	AgentPackages           bool     `json:"agent_packages"`
+	HDMIBus                 *int     `json:"hdmi_bus"`
+	HDMIClockHz             uint64   `json:"hdmi_clock_hz"`
 	HDMIAddr                uint8    `json:"hdmi_addr"`
 	HDMIAudio               bool     `json:"hdmi_audio"`
 	SSHPort                 uint16   `json:"ssh_port"`
@@ -115,6 +121,7 @@ type framePlatform struct {
 	uartIRQ       bool
 	localShell    func(context.Context)
 	keyboard      *input.USBKeyboard
+	client        *tenfoot.Client
 	lastFrame     time.Time
 	lastState     string
 	ready         bool
@@ -284,40 +291,89 @@ func (p *framePlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) 
 		}
 	}
 	if p.model != nil {
-		data, _ := json.Marshal(map[string]any{"focus": snapshot.Grid.Focus, "columns": snapshot.Grid.Columns, "session": snapshot.Session.State, "launch": snapshot.Launch.Phase, "launch_game": snapshot.Launch.GameID, "retry": snapshot.Session.RetryStop, "parked": snapshot.GPUParked, "backend": p.model.View()})
+		data, _ := json.Marshal(map[string]any{"room": snapshot.Room.ID, "game": homeGame(snapshot), "session": snapshot.Session.State, "launch": snapshot.Launch.Phase, "launch_game": snapshot.Launch.GameID, "retry": snapshot.Session.RetryStop, "parked": snapshot.GPUParked, "backend": p.model.View()})
 		if string(data) != p.lastModel {
 			fmt.Printf("FES_PLAY_STATE %s\n", data)
 			p.lastModel = string(data)
 		}
 	}
 	p.seq++
-	state := fmt.Sprintf("titles=%d focus=%d layout=%s loading=%t error=%q", len(snapshot.Games), snapshot.Grid.Focus, snapshot.Grid.Mode, snapshot.Loading, snapshot.LoadErr)
+	dest := snapshot.Room.Destination
+	state := fmt.Sprintf("room=%s kind=%s game=%s safe=%d label=%q", orDash(snapshot.Room.ID), orDash(string(dest.Kind)), orDash(dest.GameID), safePermille(snapshot.SafeAreaPct), dest.Label)
 	if state != p.lastState {
 		fmt.Printf("FES_FRAME seq=%d %s\n", p.seq, state)
 		p.lastState = state
 	}
-	if !p.ready && !snapshot.Loading && snapshot.LoadErr == "" && len(snapshot.Games) > 0 {
+	if !p.ready && homeShowsTitle(snapshot) {
 		p.ready = true
-		ids := make([]string, len(snapshot.Games))
-		for i, game := range snapshot.Games {
-			ids[i] = game.ID
-		}
-		catalog, _ := json.Marshal(ids)
-		fmt.Printf("FES_CATALOG ids=%s\n", catalog)
-		if p.network != nil {
-			fmt.Printf("FES_NETWORK_STATS %+v\n", p.network.Stats())
-			if irqs := p.network.IRQCount(); irqs > 0 {
-				fmt.Printf("FES_NET_IRQ_STATS irqs=%d\n", irqs)
-			}
-		}
-		if g := board.GIC(); g != nil {
-			if wakeups := g.IdleWakeups(); wakeups > 0 {
-				fmt.Printf("FES_GIC_IDLE_READY wakeups=%d\n", wakeups)
-			}
-		}
-		fmt.Println("FES_TENFOOT_READY")
+		go p.reportReady(ctx)
 	}
 	return nil
+}
+
+// homeGame is the game Home's shelf has focused and publishes for Play,
+// or "" when focus is elsewhere or the title is not one ready game.
+func homeGame(snapshot tenfoot.Snapshot) string {
+	if snapshot.Room.ID != homeRoomID || snapshot.Room.Destination.Kind != "game" {
+		return ""
+	}
+	return snapshot.Room.Destination.GameID
+}
+
+// homeShowsTitle reports that Home has read the catalog and focused a
+// title on its GAMES shelf.
+func homeShowsTitle(snapshot tenfoot.Snapshot) bool {
+	if snapshot.Room.ID != homeRoomID || snapshot.Room.Err != "" {
+		return false
+	}
+	dest := snapshot.Room.Destination
+	return (dest.Kind == "game" || dest.Kind == "unresolved") && dest.Label != "" && dest.Label != "No games here yet"
+}
+
+const homeRoomID = "example.home"
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func safePermille(pct float64) int { return int(math.Round(pct * 1000)) }
+
+// reportReady lists the catalog through the guest's own client once Home
+// shows it, so the runner can compare the IDs with the host's scanner.
+func (p *framePlatform) reportReady(ctx context.Context) {
+	ids := []string{}
+	query := hostclient.GameListQuery{Availability: "all"}
+	for {
+		games, next, err := p.client.ListGames(ctx, query)
+		if err != nil {
+			fmt.Printf("FES_CATALOG_ERROR %q\n", err)
+			return
+		}
+		for _, game := range games {
+			ids = append(ids, game.ID)
+		}
+		if next == "" {
+			break
+		}
+		query.Cursor = next
+	}
+	catalog, _ := json.Marshal(ids)
+	fmt.Printf("FES_CATALOG ids=%s\n", catalog)
+	if p.network != nil {
+		fmt.Printf("FES_NETWORK_STATS %+v\n", p.network.Stats())
+		if irqs := p.network.IRQCount(); irqs > 0 {
+			fmt.Printf("FES_NET_IRQ_STATS irqs=%d\n", irqs)
+		}
+	}
+	if g := board.GIC(); g != nil {
+		if wakeups := g.IdleWakeups(); wakeups > 0 {
+			fmt.Printf("FES_GIC_IDLE_READY wakeups=%d\n", wakeups)
+		}
+	}
+	fmt.Println("FES_TENFOOT_READY")
 }
 
 func buildQEMUShellConfig(
@@ -707,6 +763,7 @@ func run() (result error) {
 			Board:   board.Name,
 			Address: iface.Address(),
 		})
+		audioTap := audiotap.New(audiotap.Config{})
 		agentSvc, err := agentapi.NewService(agentapi.ServiceConfig{
 			Endpoint:             iface,
 			Port:                 config.AgentPort,
@@ -718,37 +775,41 @@ func run() (result error) {
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
 			DisplayFrame:         agentapi.NewMenuDisplayFrameController(frameCapture),
+			AudioStream:          audioTap,
 			Packages:             pkgStore,
 			KitLease:             remoteFrontendLease{},
 			// Package installs and selections are authenticated target API writes.
 			// Keep the observation-only surface when packages are disabled, but
 			// expose those writes when the package store is explicitly enabled.
-			ReadOnly:             !config.AgentPackages,
-			OTA:                  otaMgr,
-			HDMI:                 hdmiCtrl,
-			Storage:              diskMetrics,
-			Clock:                board.WallClock(),
-			GIC:                  diagGIC,
+			ReadOnly: !config.AgentPackages,
+			OTA:      otaMgr,
+			HDMI:     hdmiCtrl,
+			Storage:  diskMetrics,
+			Clock:    board.WallClock(),
+			GIC:      diagGIC,
 			OnError: func(err error) {
 				fmt.Printf("FES_AGENT_ERROR err=%q\n", err)
 			},
 		})
 		if err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("configure target agent: %w", err)
 		}
 		if err := agentSvc.Start(ctx); err != nil {
+			audioTap.Stop()
 			return fmt.Errorf("start target agent: %w", err)
 		}
 		defer func() {
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer stopCancel()
 			_ = agentSvc.Stop(stopCtx)
+			audioTap.Stop()
 		}()
 		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
 	shellBootTime := time.Now()
 	if iface != nil && config.SSHPort != 0 {
-		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FES-TamaGo console (simple shell; type 'help')", frameCapture)
+		sshCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, config.SSHUsername, "FesOS console (simple shell; type 'help')", frameCapture)
 		sshSrv, err := sshd.NewServer(sshd.Config{
 			Port:                 config.SSHPort,
 			Username:             config.SSHUsername,
@@ -818,16 +879,23 @@ func run() (result error) {
 		defer func() {
 			_ = workerPool.Shutdown()
 		}()
-		if bc, ok := screen.(interface{ SetBandConverter(scanout.RGBABandConverter) }); ok {
+		if bc, ok := screen.(interface {
+			SetBandConverter(scanout.RGBABandConverter)
+		}); ok {
 			bc.SetBandConverter(workerPool)
 		}
 		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
-	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FES-TamaGo local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
+	// The built-in Home is the only start screen; setup is not run here.
+	rooms.PrepareDrawAssets()
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
+	app.SetHomeRooms(true)
+	localShellCfg := buildQEMUShellConfig(volume, iface, diskMetrics, g, gicActive, shellBootTime, "local", "FesOS local shell (no password/SSH/network; type 'help', 'exit' to return)", frameCapture)
 	app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 		return shell.NewSession(localShellCfg).RunInteractive(shellCtx, rw, true)
 	})
+	app.SetDesktopServices(buildQEMUDesktopServices(localShellCfg))
 	var localUART func(context.Context)
 	if config.Input == "uart" {
 		var readyCh <-chan struct{}
@@ -854,8 +922,8 @@ func run() (result error) {
 	if err := app.SetPreferenceStore(preferenceStore{volume}); err != nil {
 		return fmt.Errorf("load preferences: %w", err)
 	}
-	fmt.Printf("FES_PREFERENCES_LOADED layout=%s\n", app.Snapshot().Grid.Mode)
-	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, device: device, display: screen, frameCapture: frameCapture, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
+	fmt.Printf("FES_PREFERENCES_LOADED safe=%d\n", safePermille(app.Snapshot().SafeAreaPct))
+	return tenfoot.RunPlatform(ctx, app, device, &framePlatform{app: app, client: client, device: device, display: screen, frameCapture: frameCapture, network: iface, uartIRQ: uartIRQ, localShell: localUART, keyboard: keyboard, model: backend})
 }
 
 func main() {
@@ -863,4 +931,139 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("FES_TENFOOT_EXIT PASS")
+}
+
+func buildQEMUDesktopServices(cfg shell.Config) tenfoot.DesktopServices {
+	vfs := cfg.FS
+	svc := tenfoot.DesktopServices{
+		Exec: func(ctx context.Context, cmdLine string) (string, int) {
+			var out, errBuf bytes.Buffer
+			rc := shell.NewSession(cfg).Exec(ctx, cmdLine, nil, &out, &errBuf)
+			combined := out.String()
+			if errBuf.Len() > 0 {
+				if combined != "" && !bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+					combined += "\n"
+				}
+				combined += errBuf.String()
+			}
+			return combined, rc
+		},
+		Writable: func() bool { return vfs != nil && vfs.Writable() },
+	}
+	if vfs == nil {
+		return svc
+	}
+	svc.ReadDir = func(_ context.Context, p string) ([]tenfoot.DesktopDirEntry, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := vfs.ReadDir(rel)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]tenfoot.DesktopDirEntry, 0, len(entries))
+		for _, e := range entries {
+			sz := int64(0)
+			if fi, fiErr := e.Info(); fiErr == nil {
+				sz = fi.Size()
+			}
+			out = append(out, tenfoot.DesktopDirEntry{Name: e.Name(), IsDir: e.IsDir(), Size: sz})
+		}
+		return out, nil
+	}
+	svc.ReadFile = func(_ context.Context, p string, maxBytes int64) ([]byte, bool, error) {
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return nil, false, err
+		}
+		f, err := vfs.Open(rel)
+		if err != nil {
+			return nil, false, err
+		}
+		defer f.Close()
+		if maxBytes <= 0 {
+			maxBytes = 64 << 10
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, false, err
+		}
+		if int64(len(data)) > maxBytes {
+			return data[:maxBytes], true, nil
+		}
+		return data, false, nil
+	}
+	svc.WriteFile = func(ctx context.Context, p string, data []byte) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if dir := path.Dir(rel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
+		}
+		if err := vfs.ReplaceFile(ctx, rel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Mkdir = func(ctx context.Context, p string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if err := vfs.MkdirAll(ctx, rel); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	svc.Remove = func(ctx context.Context, p string, recursive bool) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, rel, err := shell.ResolvePath("/", p)
+		if err != nil {
+			return err
+		}
+		if recursive {
+			if err := vfs.RemoveDir(ctx, rel); err != nil {
+				return err
+			}
+		} else {
+			if err := vfs.RemoveFile(ctx, rel); err != nil {
+				return err
+			}
+		}
+		return vfs.Flush()
+	}
+	svc.CopyFile = func(ctx context.Context, src, dst string) error {
+		if !vfs.Writable() {
+			return shell.ErrReadOnly
+		}
+		_, sRel, err := shell.ResolvePath("/", src)
+		if err != nil {
+			return err
+		}
+		_, dRel, err := shell.ResolvePath("/", dst)
+		if err != nil {
+			return err
+		}
+		data, err := vfs.ReadFile(sRel)
+		if err != nil {
+			return err
+		}
+		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+			return err
+		}
+		return vfs.Flush()
+	}
+	return svc
 }

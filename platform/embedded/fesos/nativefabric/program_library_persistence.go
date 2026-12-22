@@ -769,8 +769,7 @@ func (t controllableProgramTarget) InsertLibraryMedia(ctx context.Context, size 
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	if !b.MediaUnitBinding.Matches(st) {
@@ -814,8 +813,7 @@ func (t controllableProgramTarget) SaveMedia(ctx context.Context, b protocol.Med
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	before := t.Status()
 	if !b.MatchesForSave(before) {
@@ -887,8 +885,7 @@ func (t controllableProgramTarget) AcknowledgeZX81Tape(ctx context.Context, pack
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
 	}
-	defer t.backend.operation.Unlock()
-	defer t.backend.publish()
+	defer t.backend.unlockAndPublish()
 
 	st := t.Status()
 	binding := protocol.MediaUnitBinding{PackageID: packageID, Generation: generation, Unit: protocol.Zx81TapeUnit}

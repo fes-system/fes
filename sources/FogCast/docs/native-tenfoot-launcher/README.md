@@ -515,18 +515,15 @@ make tenfoot-smoke
 ## Rooms
 
 Rooms are creator-defined, scripted menu screens (a Mario overworld, a
-console room, an AmigaOS desktop) that sit beside the library browser.
+console room, an AmigaOS desktop); Tenfoot always starts in one.
 Press **h**/Home or **hold B** for Home (hold B is a shortcut; GUIDE
-or `o` opens Settings; with Show all cores, its Library & rooms › Home row
-Confirm goes Home now). `-home rooms` (or that row's Left/Right) starts on
-Home.
+or `o` opens Settings).
 `-home-room ID` (then `tenfoot.json` `home_room`, then
-`FOGCAST_HOME_ROOM`) opens that room as the root at start and for Home
-when `-home` is `rooms`. When it is not opened, Home lists pinned rooms,
-recently played games, installed rooms, and the full library.
-`home` `library` ignores `home_room`. There is no Settings row for the
-id. Back at that root room opens this picker. A missing or invalid id
-falls back to the picker without putting the id on screen.
+`FOGCAST_HOME_ROOM`) opens that room as the root at start and for Home.
+There is no Settings row for the id. Back at that root room keeps it
+open. A missing or invalid id falls back to the built-in GAMES / SYSTEMS
+Home without putting the id on screen. Nothing in the product opens the
+old Library grid; `-home` accepts only `rooms`.
 When several editions match, Confirm and Details force a choice unless a
 household preference is already saved (`libraryuser` via the edition-preferences
 host API). A title with a missing required BIOS is **Unavailable**; Confirm

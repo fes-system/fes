@@ -21,9 +21,9 @@ func (a *App) SetRooms(index *rooms.Index, dir string) {
 	a.roomsDir = dir
 }
 
-// SetHomeRooms selects the Home overlay (true) or the library (false) as the
-// screen shown at start. Home always lists pinned rooms, recently played
-// games, installed rooms, and the library once opened.
+// SetHomeRooms selects the Home room (true) or the bare library (false) as
+// the screen shown at start. The bare library is only for diagnostic
+// harnesses that drive its grid; nothing in the product opens it.
 func (a *App) SetHomeRooms(on bool) {
 	if a == nil {
 		return
@@ -33,8 +33,8 @@ func (a *App) SetHomeRooms(on bool) {
 	a.homeRooms = on
 }
 
-// SetHomeRoom names the room opened as the root at start and for Home when
-// Home is rooms. Empty, or an id that cannot be opened, uses the picker.
+// SetHomeRoom names the room opened as the root at start and for Home.
+// Empty, or an id that cannot be opened, uses the built-in Home.
 // The id is kept even when it fails the pack id rule so the fallback can
 // name it in host diagnostics.
 func (a *App) SetHomeRoom(id string) {
@@ -51,25 +51,6 @@ func (a *App) RoomOpen() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.room != nil
-}
-
-// RoomPickerOpen reports whether the home picker overlay is on screen.
-func (a *App) RoomPickerOpen() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.roomPickerOpen
-}
-
-func (a *App) roomsAvailableLocked() bool {
-	if a.roomsIndex == nil {
-		return false
-	}
-	for _, pack := range a.roomsIndex.Packs {
-		if userFacingRoom(pack.ID) {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *App) showHomeLocked() {
@@ -96,28 +77,6 @@ func (a *App) showHomeLocked() {
 		return
 	}
 	a.roomStartup = roomStartup{}
-	if a.roomsIndex != nil && a.roomsIndex.ValidCount() > 0 {
-		a.openRoomPickerLocked()
-	}
-}
-
-func (a *App) roomPickerSnapshotLocked() RoomPickerSnapshot {
-	if !a.roomPickerOpen {
-		return RoomPickerSnapshot{}
-	}
-	return RoomPickerSnapshot{Open: true, Index: a.roomPickerIndex, Rows: a.roomPickerRowsLocked()}
-}
-
-func (a *App) closeRoomPickerLocked() {
-	a.roomPickerOpen = false
-}
-
-func (a *App) toggleRoomPickerLocked() {
-	if a.roomPickerOpen {
-		a.closeRoomPickerLocked()
-		return
-	}
-	a.openRoomPickerLocked()
 }
 
 func (a *App) roomStorePathLocked(id string) string {
@@ -156,7 +115,6 @@ func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreI
 // false only when rooms.New fails; a script error still leaves the
 // instance up so the existing error panel can show it.
 func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) bool {
-	a.discardLibraryOriginLocked()
 	a.closeRoomLocked()
 	a.closeRoomOverlaysLocked()
 	a.closeFiltersLocked()
@@ -189,16 +147,12 @@ func (a *App) loadRoomLocked(inst *rooms.Instance) {
 	a.status = inst.Title()
 }
 
-// openHomeRoomAsRootLocked opens home_room as the only room when Home is
-// rooms and the pack can be created. It reports false when Home is the
-// library, no id is set, play already owns the screen, or the pack cannot
-// be opened. A false result leaves the caller on today's picker path.
+// openHomeRoomAsRootLocked opens home_room as the only room. A home_room
+// that is unset or cannot be resolved falls back to the built-in Home. It
+// reports false when Home is the diagnostic bare library, play already owns
+// the screen, or no Home pack can be opened.
 func (a *App) openHomeRoomAsRootLocked() bool {
 	if a == nil || !a.homeRooms || a.roomDuringPlay || a.sessionStopOfferedLocked() {
-		return false
-	}
-	id := strings.TrimSpace(a.homeRoom)
-	if id == "" {
 		return false
 	}
 	// Until first-run setup is finished or skipped, every way Home (Start,
@@ -215,23 +169,27 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 	if !a.refreshInstalledRoomsLocked() {
 		return false
 	}
-	pack, reason, ok := a.resolveHomeRoomLocked(id)
+	id, pack, ok := a.homeRoomPackLocked()
 	if !ok {
-		a.noteHomeRoomFallbackLocked(id, reason)
 		return false
 	}
-	// Home from the Library reclaims the suspended home room, keeping its
-	// selection, rather than loading a new instance.
-	restored := a.restoreLibraryOriginLocked()
-	origin := a.room
+	if a.openHomePackLocked(id, pack) {
+		return true
+	}
+	if id == defaultHomeID {
+		return false
+	}
+	pack, reason, ok := a.resolveHomeRoomLocked(defaultHomeID)
+	if !ok {
+		a.noteHomeRoomFallbackLocked(defaultHomeID, reason)
+		return false
+	}
+	return a.openHomePackLocked(defaultHomeID, pack)
+}
+
+// openHomePackLocked opens a resolved Home pack as the only room.
+func (a *App) openHomePackLocked(id string, pack rooms.Pack) bool {
 	if a.reclaimHomeRoomLocked(id, pack.Revision) {
-		// Reclaim resumes a room it switches to. When the restored origin
-		// is itself the home room, resume it here so on_resume runs.
-		if restored && a.room == origin {
-			a.postUIEventLocked("ui.nav", map[string]string{"reason": "room-resume", "view": "room:" + origin.ID()})
-			origin.Resume()
-			a.applyRoomActionsLocked()
-		}
 		return true
 	}
 	if pack.Revision != "" {
@@ -251,7 +209,6 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 	}
 	prevStatus := a.status
 	a.closeAllRoomsLocked()
-	a.roomPickerOpen = false
 	if a.openValidRoomLocked(pack, "") {
 		return true
 	}
@@ -260,6 +217,28 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 	a.status = prevStatus
 	a.noteHomeRoomFallbackLocked(id, "open failed")
 	return false
+}
+
+// homeRoomPackLocked resolves home_room, or the built-in Home when home_room
+// is unset or cannot be opened.
+func (a *App) homeRoomPackLocked() (string, rooms.Pack, bool) {
+	id := strings.TrimSpace(a.homeRoom)
+	if id != "" {
+		pack, reason, ok := a.resolveHomeRoomLocked(id)
+		if ok {
+			return id, pack, true
+		}
+		a.noteHomeRoomFallbackLocked(id, reason)
+		if id == defaultHomeID {
+			return "", rooms.Pack{}, false
+		}
+	}
+	pack, reason, ok := a.resolveHomeRoomLocked(defaultHomeID)
+	if !ok {
+		a.noteHomeRoomFallbackLocked(defaultHomeID, reason)
+		return "", rooms.Pack{}, false
+	}
+	return defaultHomeID, pack, true
 }
 
 func (a *App) resolveHomeRoomLocked(id string) (rooms.Pack, string, bool) {
@@ -316,7 +295,6 @@ func (a *App) reclaimHomeRoomLocked(id, revision string) bool {
 	}
 	a.roomStack = nil
 	a.room = home
-	a.roomPickerOpen = false
 	a.showRoomStatusLocked(left)
 	a.roomWasParked = a.gpuParked
 	a.resizeRoomsLocked()
@@ -368,9 +346,9 @@ func (a *App) closeAllRoomsLocked() {
 	a.roomStack = nil
 }
 
-// leaveRoomLocked resumes the suspended parent room or, at the root
-// (including a home_room root), returns to the picker. A failed root Home
-// is reopened as a fresh instance instead.
+// leaveRoomLocked resumes the suspended parent room or, at any other root
+// room, opens Home. Home itself stays; a failed root Home is reopened as a
+// fresh instance.
 func (a *App) leaveRoomLocked() {
 	a.closeRoomOverlaysLocked()
 	if n := len(a.roomStack); n > 0 {
@@ -390,11 +368,8 @@ func (a *App) leaveRoomLocked() {
 		a.applyRoomActionsLocked()
 		return
 	}
-	// The release-scoped Home is the v1 root destination. Keep it on screen
-	// when Back is pressed; the broader picker is available when Home cannot
-	// open, or when Show all cores restores the full navigation routes.
-	if a.room != nil && builtinHomeRoom(a.room.ID()) &&
-		a.room.ReleaseOnly() && a.room.Err() == nil {
+	// Home is the root destination: Back there keeps it on screen.
+	if a.rootHomeLocked() && a.room.Err() == nil {
 		return
 	}
 	if a.failedRootHomeLocked() {
@@ -402,7 +377,9 @@ func (a *App) leaveRoomLocked() {
 		return
 	}
 	a.closeRoomLocked()
-	a.openRoomPickerLocked()
+	if !a.openHomeRoomAsRootLocked() {
+		a.status = "Home could not open."
+	}
 }
 
 // resizeRoomsLocked pushes the current safe content box into the open room
@@ -418,23 +395,8 @@ func (a *App) resizeRoomsLocked() {
 	}
 }
 
-// Workbenches draw their own action rows across the room body. Keep native
-// status and hints in the reserved footer instead of over those controls.
-func roomHasWorkbenchFooter(id string) bool {
-	switch id {
-	case hardwareRoomID, systemRoomID:
-		return true
-	default:
-		return false
-	}
-}
-
-func (a *App) roomContentSizeLocked(id string) (int, int) {
-	w, h := a.grid.contentWidth(), a.grid.contentHeight()
-	if roomHasWorkbenchFooter(id) {
-		h = max(1, h-hardwareRoomFooterHeight)
-	}
-	return w, h
+func (a *App) roomContentSizeLocked(string) (int, int) {
+	return a.grid.contentWidth(), a.grid.contentHeight()
 }
 
 func roomCommandName(cmd Command) string {
@@ -452,7 +414,7 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	notice := a.roomSessionNotice
 	if a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID {
 		switch strings.TrimSpace(a.status) {
-		case colecoCartridgeSessionStatus, runningMachineLibraryBlockedStatus:
+		case colecoCartridgeSessionStatus:
 			notice = strings.TrimSpace(a.status)
 		}
 	}
@@ -516,10 +478,6 @@ func settingsWord(kind InputKind) string {
 	default:
 		return "GUIDE"
 	}
-}
-
-func roomPickerHint(kind InputKind) string {
-	return selectWord(kind) + " open  " + detailsWord(kind) + " pin  " + backWord(kind) + " close  " + settingsWord(kind) + " settings"
 }
 
 func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) (*rooms.Instance, error) {

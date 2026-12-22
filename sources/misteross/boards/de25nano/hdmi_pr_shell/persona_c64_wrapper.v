@@ -8,8 +8,6 @@
 module hdmi_pr_realcore_slot_c64 (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -27,8 +25,6 @@ module hdmi_pr_realcore_slot_c64 (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
     output reg  [15:0]  audio_sample
 );
     localparam [31:0]  PERSONA_ID = 32'hc0030007;
@@ -341,7 +337,7 @@ module hdmi_pr_realcore_slot_c64 (
     assign win_address = cap_win_address[27:0];
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_c64 = ^{pixel_reset_n, cap_win_address[31:28], win_readdata, win_readdatavalid,
+    wire unused_c64 = ^{cap_win_address[31:28], win_readdata, win_readdatavalid,
                         firmware_ready_unused, display_opcode, display_index, display_argument,
                         unit0_size, slot1_unused, slot2_unused, p0_drained};
     /* verilator lint_on UNUSEDSIGNAL */
@@ -381,10 +377,5 @@ module hdmi_pr_realcore_slot_c64 (
             gpi          <= firmware_gpi;
             audio_sample <= core_audio;
         end
-    end
-
-    always @(posedge pixel_clk) begin
-        machine_video <= 28'd0;
-        video_active  <= 1'b0;
     end
 endmodule

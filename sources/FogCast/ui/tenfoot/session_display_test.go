@@ -1615,3 +1615,73 @@ func TestKitC64DiskMediaSwapsAndEjectsOverPlay(t *testing.T) {
 		}
 	}
 }
+
+func TestKitSurroundRetriesTransientBusyAndSucceeds(t *testing.T) {
+	prevDelay := transientBusyRetryDelay
+	transientBusyRetryDelay = 5 * time.Millisecond
+	defer func() { transientBusyRetryDelay = prevDelay }()
+
+	prior := computerTapeDisplaySession()
+	kit := &surroundKit{presenter: &countingSessionMenu{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/display" {
+			http.NotFound(w, r)
+			return
+		}
+		display := readSessionDisplay(t, r)
+		kit.mu.Lock()
+		kit.displays = append(kit.displays, display)
+		n := len(kit.displays)
+		kit.mu.Unlock()
+		if display == protocol.SessionDisplayShown && n <= 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"BUSY","message":"busy"}}`))
+			return
+		}
+		status := menudisplay.Status{Available: display.Visible, Session: true, PackageID: prior.CorePackage.PackageID,
+			CoreGeneration: prior.CorePackage.Generation, Width: 1280, Height: 720, Stride: 5120, ByteCount: menudisplay.FrameBytes,
+			Picture: []int{312, 90, 656, 540}}
+		if display.Visible {
+			status.Generation = 4
+		}
+		kit.presenter.set(status)
+		writeKitDisplaySession(w, prior)
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	display, err := gfx.NewMenuDisplayWithPresenter(kit.presenter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(display.Close)
+	app.SetMenuDisplay(display)
+	app.SetSurround(true)
+	app.mu.Lock()
+	app.session = prior
+	app.syncGPUParkLocked()
+	app.mu.Unlock()
+
+	waitFor(t, app, "surround active after transient 409 BUSY", func(s Snapshot) bool {
+		app.mu.Lock()
+		busy := app.sessionDisplayBusy
+		app.mu.Unlock()
+		return s.Surround.Active && !busy
+	})
+	app.mu.Lock()
+	failed := app.surroundFailed
+	app.mu.Unlock()
+	if failed {
+		t.Fatal("surroundFailed latched true on transient 409 BUSY")
+	}
+	got := kit.requests()
+	if len(got) != 3 {
+		t.Fatalf("display requests = %+v, want 3 SessionDisplayShown attempts", got)
+	}
+	for i, d := range got {
+		if d != protocol.SessionDisplayShown {
+			t.Fatalf("display request[%d] = %+v, want SessionDisplayShown", i, d)
+		}
+	}
+}

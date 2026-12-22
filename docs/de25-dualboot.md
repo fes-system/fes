@@ -1,7 +1,7 @@
 # DE25-Nano dual-boot (FesOS primary, Linux backup)
 
 Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux stays
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux stays
 as the backup and recovery path until FesOS meets the OS-contract exit gate
 in that ADR. Both OSes can live on one SD card. The stock Linux HPS-first
 QSPI (`linux-boot.hps.jic`) stays in place; switching OSes does not reflash
@@ -89,7 +89,7 @@ next=
   the Tenfoot catalog alongside `/api/v1/platforms`. When
   `--fesdata3-writable` (or `--de25-parity-profile`) is enabled, FesOS
   persists core saves/ATA deltas under `fesdata3/saves/` (with read fallback
-  to `FES/SAVES/`) and Tenfoot preferences under `fesdata3/tamago/prefs.json`
+  to `FES/SAVES/`) and Tenfoot preferences under `fesdata3/fesos/prefs.json`
   (seeding from `FES/PREFS.JSON` or Linux `fogcast/state/FogCast/tenfoot.json`
   when absent).
 
@@ -127,14 +127,14 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
 2. Build the Dual-Boot Selector U-Boot FIT
    (`platform/embedded/firmware/build_terasic_uboot.py --dualboot-selector --trampoline-build out/trampoline ...`).
 3. Assemble and verify the dual-boot SD image (`--linux-image`,
-   `--selector-uboot-build`, `--tamago-uboot-build`, optional
-   `--tamago-staging`, optional `--boot-splash <path>` override or
+   `--selector-uboot-build`, `--fesos-uboot-build`, optional
+   `--fesos-staging`, optional `--boot-splash <path>` override or
    `--no-boot-splash` opt-out, `--default-os linux|fesos`):
    ```sh
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
-     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
    FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
-     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
+     DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
    ```
    Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` +
    `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`. When
@@ -221,7 +221,7 @@ FIT `/u-boot.itb` SHA-256
   leave `ClearNextIfTarget` in
   `platform/embedded/fesos/cmd/fpgaload/tenfoot.go` to log
   `FES_NATIVE_BOOT_CFG_CLEARED next=fesos`. The tracked 2B HTTP/UART smoke
-  ([scripts/powerboat/verify_tamago_2b.py](../scripts/powerboat/verify_tamago_2b.py))
+  ([scripts/powerboat/verify_fesos_2b.py](../scripts/powerboat/verify_fesos_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`
   and live `FES/BOOT.CFG` after boot.
 

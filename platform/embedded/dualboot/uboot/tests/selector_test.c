@@ -14,20 +14,20 @@ static void test_boot_cfg_parser_and_chooser(void)
 	const char *good = "# dualboot cfg\r\nformat=1\r\ndefault = fesos \r\nnext=linux\r\n";
 	assert(fes_dualboot_parse_cfg(good, strlen(good), &cfg) == 0);
 	assert(cfg.valid == 1U);
-	assert(cfg.default_target == FES_TARGET_TAMAGO);
+	assert(cfg.default_target == FES_TARGET_FESOS);
 	assert(cfg.next_target == FES_TARGET_LINUX);
 
 	/* Next overrides default when cold_ready=1, coerced to linux on warm reset */
 	assert(fes_dualboot_choose_target(&cfg, 1U, '\0') == FES_TARGET_LINUX);
 	cfg.next_target = FES_TARGET_NONE;
-	assert(fes_dualboot_choose_target(&cfg, 1U, '\0') == FES_TARGET_TAMAGO);
+	assert(fes_dualboot_choose_target(&cfg, 1U, '\0') == FES_TARGET_FESOS);
 	assert(fes_dualboot_choose_target(&cfg, 0U, '\0') == FES_TARGET_LINUX);
 
 	/* UART override */
 	assert(fes_dualboot_choose_target(&cfg, 1U, 'l') == FES_TARGET_LINUX);
 	assert(fes_dualboot_choose_target(&cfg, 1U, 'L') == FES_TARGET_LINUX);
 	cfg.default_target = FES_TARGET_LINUX;
-	assert(fes_dualboot_choose_target(&cfg, 1U, 'f') == FES_TARGET_TAMAGO);
+	assert(fes_dualboot_choose_target(&cfg, 1U, 'f') == FES_TARGET_FESOS);
 	assert(fes_dualboot_choose_target(&cfg, 0U, 'f') == FES_TARGET_LINUX);
 
 	/* Invalid configs fail safe to linux default */
@@ -57,17 +57,17 @@ static void test_boot_cfg_parser_and_chooser(void)
 	char enc[FES_DUALBOOT_CFG_MAX_BYTES + 1U];
 	size_t enc_len = 0U;
 	cfg.valid = 1U;
-	cfg.default_target = FES_TARGET_TAMAGO;
+	cfg.default_target = FES_TARGET_FESOS;
 	cfg.next_target = FES_TARGET_NONE;
 	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
 	assert(strcmp(enc, "format=1\ndefault=fesos\nnext=\n") == 0);
 	assert(enc_len == strlen(enc));
 	struct fes_dualboot_cfg rt;
 	assert(fes_dualboot_parse_cfg(enc, enc_len, &rt) == 0);
-	assert(rt.default_target == FES_TARGET_TAMAGO);
+	assert(rt.default_target == FES_TARGET_FESOS);
 	assert(rt.next_target == FES_TARGET_NONE);
 
-	cfg.next_target = FES_TARGET_TAMAGO;
+	cfg.next_target = FES_TARGET_FESOS;
 	assert(fes_dualboot_encode_cfg(&cfg, enc, sizeof(enc), &enc_len) == 0);
 	assert(strcmp(enc, "format=1\ndefault=fesos\nnext=fesos\n") == 0);
 
@@ -106,19 +106,19 @@ static void test_trial_parser_encoder_and_planner(void)
 
 	/* Planner: absent trial -> normal boot */
 	struct fes_dualboot_trial_plan plan;
-	fes_dualboot_plan_tamago_boot(0U, NULL, &plan);
+	fes_dualboot_plan_fesos_boot(0U, NULL, &plan);
 	assert(plan.action == FES_TRIAL_ACT_NORMAL);
 	assert(plan.write_trial == 0U);
 
 	/* Planner: corrupt/unreadable present trial -> rollback without overwrite */
 	struct fes_dualboot_trial invalid_t;
 	memset(&invalid_t, 0, sizeof(invalid_t));
-	fes_dualboot_plan_tamago_boot(1U, &invalid_t, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &invalid_t, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
 	assert(plan.write_trial == 0U);
 
 	/* Planner: pending(attempts=1) -> arm_and_boot(armed, attempts=0) */
-	fes_dualboot_plan_tamago_boot(1U, &trial, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &trial, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
 	assert(plan.write_trial == 1U);
 	assert(plan.next_trial.state == FES_TRIAL_ARMED);
@@ -127,7 +127,7 @@ static void test_trial_parser_encoder_and_planner(void)
 
 	/* Next boot with armed(attempts=0) -> rollback(rolled_back, attempts=0) */
 	struct fes_dualboot_trial armed0 = plan.next_trial;
-	fes_dualboot_plan_tamago_boot(1U, &armed0, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &armed0, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
 	assert(plan.write_trial == 1U);
 	assert(plan.next_trial.state == FES_TRIAL_ROLLED_BACK);
@@ -135,19 +135,19 @@ static void test_trial_parser_encoder_and_planner(void)
 
 	/* Next boot with rolled_back -> boot_backup without rewrite */
 	struct fes_dualboot_trial rb = plan.next_trial;
-	fes_dualboot_plan_tamago_boot(1U, &rb, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &rb, &plan);
 	assert(plan.action == FES_TRIAL_ACT_BOOT_BACKUP);
 	assert(plan.write_trial == 0U);
 
 	/* Multi-attempt: pending(2) -> armed(1) -> armed(0) -> rolled_back */
 	trial.attempts = 2U;
-	fes_dualboot_plan_tamago_boot(1U, &trial, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &trial, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
 	assert(plan.next_trial.state == FES_TRIAL_ARMED && plan.next_trial.attempts == 1U);
-	fes_dualboot_plan_tamago_boot(1U, &plan.next_trial, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &plan.next_trial, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ARM_AND_BOOT);
 	assert(plan.next_trial.state == FES_TRIAL_ARMED && plan.next_trial.attempts == 0U);
-	fes_dualboot_plan_tamago_boot(1U, &plan.next_trial, &plan);
+	fes_dualboot_plan_fesos_boot(1U, &plan.next_trial, &plan);
 	assert(plan.action == FES_TRIAL_ACT_ROLLBACK);
 	assert(plan.next_trial.state == FES_TRIAL_ROLLED_BACK);
 
@@ -214,12 +214,12 @@ int main(int argc, char **argv)
 
 		/* Linux FIT must fail when parsed as TamaGo FIT */
 		assert(fes_dualboot_parse_fit(buf, n, 0x88000000ULL,
-					      FES_DUALBOOT_MODE_TAMAGO, &req) != 0);
+					      FES_DUALBOOT_MODE_FESOS, &req) != 0);
 
 		n = read_file(argv[2], buf, sizeof(buf));
 		assert(fes_dualboot_parse_fit(buf, n, 0x88000000ULL,
-					      FES_DUALBOOT_MODE_TAMAGO, &req) == 0);
-		assert(req.mode == FES_DUALBOOT_MODE_TAMAGO);
+					      FES_DUALBOOT_MODE_FESOS, &req) == 0);
+		assert(req.mode == FES_DUALBOOT_MODE_FESOS);
 		assert(req.firmware_ocram == 1U);
 		assert(req.entry_src > 0x88000000ULL && req.entry_size >= 16U);
 		assert(req.cold_chain[0] == 0x42U);
@@ -228,17 +228,17 @@ int main(int argc, char **argv)
 
 		/* Truncated FIT rejected */
 		assert(fes_dualboot_parse_fit(buf, n - 4U, 0x88000000ULL,
-					      FES_DUALBOOT_MODE_TAMAGO, &req) != 0);
+					      FES_DUALBOOT_MODE_FESOS, &req) != 0);
 
 		/* Corrupt payload CRC32 rejected */
 		find_and_corrupt_crc(buf, n);
 		assert(fes_dualboot_parse_fit(buf, n, 0x88000000ULL,
-					      FES_DUALBOOT_MODE_TAMAGO, &req) != 0);
+					      FES_DUALBOOT_MODE_FESOS, &req) != 0);
 
 		/* TamaGo FIT without fes,cold-chain rejected */
 		n = read_file(argv[3], buf, sizeof(buf));
 		assert(fes_dualboot_parse_fit(buf, n, 0x88000000ULL,
-					      FES_DUALBOOT_MODE_TAMAGO, &req) != 0);
+					      FES_DUALBOOT_MODE_FESOS, &req) != 0);
 	}
 
 	printf("selector_test: PASS\n");

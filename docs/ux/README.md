@@ -397,12 +397,9 @@ and the combined slice handoff (archive DeanoC/fes#770).
 The shared chrome migration remains a new bounded task; it is not part of that
 completed presentation/behavior scope.
 
-- **Back returns to its origin.** The Library opened from Home, a room or the
-  Home overlay keeps that room suspended, so Back (and the Home key) returns to
-  the same room and selection rather than reloading it. A blocked Confirm in
-  the Library is not replayed as a launch failure on that room. A Coleco BIOS
-  import refreshes that suspended room's cached titles, so the resumed room
-  shows the updated readiness.
+- **Back returns to its origin.** Back from a nested room resumes its parent
+  with its selection; Back at Home keeps Home open. Nothing opens the old
+  Library or room picker.
 - **Same rules as Home.** Library Details uses the same readiness pill and
   wording family as the launcher's readiness copy, on the dark pane's seed roles. The block's
   short name is the headline and the launcher's sentence is the explanation,
@@ -442,8 +439,11 @@ restart, BASIC continuity and two-client cases still need their own evidence.
 
 - **The workbench is restyled, not rebuilt.** `example.hardware` keeps its
   host-owned setup, guarded saves, live tape, Stop and session-display
-  behaviour. Only its layout and styling change, in the Lounge palette with
-  accent-outline focus.
+  behaviour. Only its layout and styling change. Since 2026-12 it uses the
+  retro look of the system view (integer-scaled 512×300 grid, theme tokens,
+  pixel/terminal faces, bevels, the highlight focus frame and ▶) and draws
+  its own FES header and A/B footer; captures in
+  [references/workshop](references/workshop/).
 - **Three states together.** The setup column reads "Running: …", "Next start:
   …" and, while an unsaved card is inspected, "Previewing: … (not saved)".
   "Restart needed" says what to do. Without a session reading, Running is
@@ -460,8 +460,8 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   to play, Next setup and Set up ZX81. The host cassette label is a wide row
   above those controls. A starter uses its display name; an import uses its
   recorded filename, with the digest label as a fallback (#801). A label that
-  does not fit keeps its start and its end. Setup tools hold Import expansion,
-  Refresh, More cards and Library.
+  does not fit keeps its start and its end. Shelf tools (More cards, Refresh,
+  Import expansion) sit on the shelf heading.
   Control IDs and guards are unchanged.
 - **Not yet.** "Games for this machine" needs its own focus and launch design.
   On the reviewed paired-kit path, Hardware reads work but the host-owned
@@ -472,6 +472,38 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   lands, keeping the expected-package/expected-selection guards and a
   read-only explanation when that capability is absent. Physical runtime
   ownership remains unchanged.
+
+## Coleco cartridge picker: retro restyle
+
+`example.coleco-arcade`, the in-play title selector for a running Coleco
+cartridge, uses the retro look (2026-12): FES header with the TMS9918 chips,
+the found cabinets as a list, box art or cover and the cabinet note, and its
+own legend (A Choose, B Back). It draws its own panel (`destination_panel =
+"none"`). The launcher's status for any no-panel room now sits on the right
+of the room's retro footer bar, in an ink that reads on it, so it no longer
+covers the legend; here it says the running cartridge is fixed. Capture in
+[references/coleco](references/coleco/).
+
+## Get More: retro restyle
+
+`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
+THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+a detail panel, and its own legend (A install/apply, Y remove or cancel, X
+refresh, B back). It publishes no destination, so Confirm and Y reach the
+room. Captures in [references/get-more](references/get-more/).
+
+## In-game menu: retro restyle
+
+The machine setup menu (`example.system`, stdlib `widgets/system_workbench`),
+opened over a running machine and for setups without their own room, uses
+the retro look (2026-12): FES header, the family's setup title and running
+line, the machine panel (saved entry, media, hint), selected expansion cards,
+and a three-column action grid with Start first. It draws its own legend
+(A Choose, B Back, Hold B Home) and `destination_panel = "none"`. The Go
+workbench footer (a 52 px strip under the room) is gone; the session, health
+and lease line it carried now shows on the right of the retro footer.
+Disabled actions are sunk, not faded, so their labels keep full contrast.
+Captures in [references/in-game-menu](references/in-game-menu/).
 
 ## Remaining validation and later decisions
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hot-deploy a dual-boot TamaGo FIT image (u-boot.itb -> FES/UPLOAD.BIN) over HTTP."""
+"""Hot-deploy a dual-boot FesOS FIT image (u-boot.itb -> FES/UPLOAD.BIN) over HTTP."""
 from __future__ import annotations
 
 import argparse
@@ -234,7 +234,7 @@ def _build_artifact(args: argparse.Namespace) -> Path:
             "--cross-prefix",
             cross,
             "--output",
-            str(out_dir / "tamago-entry"),
+            str(out_dir / "fesos-entry"),
         ],
         cwd=ROOT,
         env=env,
@@ -251,12 +251,12 @@ def _build_artifact(args: argparse.Namespace) -> Path:
             "--cross-prefix",
             cross,
             "--output",
-            str(out_dir / "tamago-bl31"),
+            str(out_dir / "fesos-bl31"),
             "--jobs",
             str(args.jobs),
             "--nano-owned-bridges",
             "--nano-cold-serial-entry",
-            str(out_dir / "tamago-entry"),
+            str(out_dir / "fesos-entry"),
             *nano_flags,
         ],
         cwd=ROOT,
@@ -271,15 +271,15 @@ def _build_artifact(args: argparse.Namespace) -> Path:
             "--reference-repo",
             str(cards_root / "tools/vendor/terasic-uboot-git"),
             "--bl31-build",
-            str(out_dir / "tamago-bl31"),
+            str(out_dir / "fesos-bl31"),
             "--cross-prefix",
             cross,
             "--output",
-            str(out_dir / "tamago-uboot"),
+            str(out_dir / "fesos-uboot"),
             "--jobs",
             str(args.jobs),
             "--native-entry-build",
-            str(out_dir / "tamago-entry"),
+            str(out_dir / "fesos-entry"),
             "--native-autoboot",
             *nano_flags,
         ],
@@ -287,7 +287,7 @@ def _build_artifact(args: argparse.Namespace) -> Path:
         env=env,
         check=True,
     )
-    return out_dir / "tamago-uboot/build/u-boot.itb"
+    return out_dir / "fesos-uboot/build/u-boot.itb"
 
 
 def deploy(args: argparse.Namespace) -> dict:
@@ -321,7 +321,7 @@ def deploy(args: argparse.Namespace) -> dict:
     lease_token = ""
     claim_body = json.dumps({
         "request_id": secrets.token_hex(32),
-        "owner": "tamago-deploy",
+        "owner": "fesos-deploy",
         "purpose": "boot-upload",
     }).encode()
     cst, _, craw = _http_request(
@@ -487,8 +487,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--allow-unauthenticated", action="store_true", help="Allow requests without bearer token")
     ap.add_argument("--artifact", default="", help="Path to dual-boot u-boot.itb to upload")
     ap.add_argument("--build", action="store_true", help="Build DE25 u-boot.itb before uploading")
-    ap.add_argument("--output", default=str(ROOT / "out/tamago-deploy"), help="Build output dir for --build")
-    ap.add_argument("--hostname", default="de25-tamago", help="DHCP hostname for --build")
+    ap.add_argument("--output", default=str(ROOT / "out/fesos-deploy"), help="Build output dir for --build")
+    ap.add_argument("--hostname", default="de25-fesos", help="DHCP hostname for --build")
     ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building (includes PR shell and shared SD)")
     ap.add_argument(
         "--usb-input",

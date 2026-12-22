@@ -128,6 +128,11 @@ func TestRunMenuDisplayChangeDrivenAndGridSize(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	result := make(chan error, 1)
 	prefs := filepath.Join(t.TempDir(), "prefs.json")
+	// Setup is done, so Home opens; the gated games list is the only thing
+	// that changes its frame once Home has settled.
+	if err := saveTenfootPrefs(prefs, tenfootPrefs{SafeAreaPct: DefaultSafeAreaPct, SetupDone: true}); err != nil {
+		t.Fatal(err)
+	}
 	menuSocket := filepath.Join(t.TempDir(), "menu.sock")
 	go func() {
 		result <- Run(ctx, Options{
@@ -208,33 +213,43 @@ func TestRunMenuDisplayChangeDrivenAndGridSize(t *testing.T) {
 	}
 	// A completed trace tick is a barrier after Present, not a sleep-based
 	// assumption that the render or presentation worker has run.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records := dump()
-		ticks := 0
-		for _, record := range records {
+	ticks := func() int {
+		n := 0
+		for _, record := range dump() {
 			if record.Kind == "tick" {
-				ticks++
+				n++
 				if record.GridWidth != 1280 || record.GridHeight != 720 {
 					t.Fatalf("Run app grid %dx%d, want 1280x720", record.GridWidth, record.GridHeight)
 				}
 			}
 		}
-		if ticks >= 4 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Run did not complete enough stable ticks")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return n
 	}
-	idleCtx, idleCancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer idleCancel()
-	if err := display.WaitPending(idleCtx); err != nil {
-		t.Fatalf("menu worker did not drain the stable frames: %v", err)
+	waitTicks := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for ticks() < want {
+			if time.Now().After(deadline) {
+				t.Fatal("Run did not complete enough stable ticks")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		idleCtx, idleCancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer idleCancel()
+		if err := display.WaitPending(idleCtx); err != nil {
+			t.Fatalf("menu worker did not drain the stable frames: %v", err)
+		}
 	}
-	if calls, _, _ := client.snapshot(); calls != 1 {
-		t.Fatalf("unchanged frames submitted %d times, want once", calls)
+	// Home settles while the games list is held; after that, more ticks of
+	// the same picture must not submit another frame.
+	waitTicks(4)
+	settled, _, _ := client.snapshot()
+	if settled == 0 {
+		t.Fatal("Home presented no frame")
+	}
+	waitTicks(ticks() + 4)
+	if calls, _, _ := client.snapshot(); calls != settled {
+		t.Fatalf("unchanged frames submitted %d more times, want none", calls-settled)
 	}
 	release.Do(func() { close(gate) })
 	select {
@@ -242,19 +257,19 @@ func TestRunMenuDisplayChangeDrivenAndGridSize(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("changed library did not submit another frame")
 	}
-	deadline = time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		calls, _, _ := client.snapshot()
-		if calls >= 2 {
+		if calls > settled {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("changed library made %d calls, want at least two", calls)
+			t.Fatalf("changed library made %d calls, want more than %d", calls, settled)
 		}
 		time.Sleep(time.Millisecond)
 	}
 	frames := client.frameDigests()
-	if len(frames) < 2 || frames[0] == frames[1] {
+	if len(frames) <= settled || frames[settled-1] == frames[settled] {
 		t.Fatalf("changed library did not present changed pixels: frame count %d", len(frames))
 	}
 }

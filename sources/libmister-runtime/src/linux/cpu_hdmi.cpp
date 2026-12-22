@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <iterator>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -1558,10 +1559,7 @@ Error CpuHdmiWorker::InitOverlayStorageLocked(bool initial_visible)
 	overlay_memfd_ = -1;
 	overlay_map_ = nullptr;
 #endif
-	const std::size_t words =
-		static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight;
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.assign(words, 0u);
 		buf.view = {};
 	}
 	std::lock_guard<std::mutex> lock(overlay_mutex_);
@@ -1591,8 +1589,6 @@ void CpuHdmiWorker::TeardownOverlayStorage()
 	}
 #endif
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.clear();
-		buf.pixels.shrink_to_fit();
 		buf.view = {};
 	}
 	overlay_visible_ = false;
@@ -1656,16 +1652,26 @@ Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info
 			overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
 	}
 
+	static_assert(CpuHdmiScaler::kOverlayWidth == CpuHdmiScaler::kOutWidth &&
+		CpuHdmiScaler::kOverlayHeight == CpuHdmiScaler::kOutHeight,
+		"overlay buffer geometry must match output frame");
 	OverlaySlotBuffer& target = overlay_buffers_[free_idx];
+	constexpr std::size_t kOverlayWords =
+		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * CpuHdmiScaler::kOverlayHeight;
+	if (!target.pixels) {
+		target.pixels.reset(new (std::nothrow) std::uint32_t[kOverlayWords]);
+		if (!target.pixels)
+			return {ErrorCode::io_failed, "failed to allocate CPU HDMI overlay buffer", "menu"};
+	}
 	const std::size_t row_bytes =
 		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * sizeof(std::uint32_t);
 	for (unsigned oy = 0; oy < CpuHdmiScaler::kOverlayHeight; ++oy) {
 		std::memcpy(
-			target.pixels.data() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
+			target.pixels.get() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
 			slot_src + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayStrideWords,
 			row_bytes);
 	}
-	CpuHdmiScaler::AnalyzeOverlay(target.pixels.data(), CpuHdmiScaler::kOverlayWidth, &target.view);
+	CpuHdmiScaler::AnalyzeOverlay(target.pixels.get(), CpuHdmiScaler::kOverlayWidth, &target.view);
 
 	std::uint32_t seq = 0;
 	{
@@ -1912,6 +1918,20 @@ CpuHdmiStatus CpuHdmiWorker::Stop()
 }
 
 namespace {
+
+std::uint64_t CaptureMonotonicNs()
+{
+#if defined(__linux__)
+	struct timespec ts {};
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+		return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+			static_cast<std::uint64_t>(ts.tv_nsec);
+	}
+#endif
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 std::string PresentedFramePpm(const std::uint32_t* pixels, bool cropped)
 {
@@ -2201,6 +2221,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					raw_frame.height = raw_meta.height;
 					raw_frame.stride = raw_meta.width * 3u;
 					raw_frame.sequence = raw_meta.sequence;
+					raw_frame.monotonic_ns = CaptureMonotonicNs();
 					raw_race_retries = 0;
 					FulfillWaiters(raw_batch, raw_frame);
 					FulfillWaiters(auto_batch, raw_frame);
@@ -2230,6 +2251,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			CaptureDisplayFrameRgb24(
 				mapping.scanout_slots[active_slot], active_slot_cropped, &disp_frame.rgb24);
+			disp_frame.monotonic_ns = CaptureMonotonicNs();
 			FulfillWaiters(display_batch, disp_frame);
 			FulfillWaiters(auto_batch, disp_frame);
 		}

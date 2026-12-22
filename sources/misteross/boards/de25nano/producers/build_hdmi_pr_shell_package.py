@@ -78,6 +78,9 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
+# Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
+TOOLCHAIN_CACHE_PERSONAS = frozenset(('486sx', 'pc286'))
+
 # Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
 # personas are selected. SHELL_DIR also holds files only persona revisions
 # stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
@@ -98,6 +101,7 @@ STATIC_SOURCE_ROOTS = (
     'cores/fes-common/rtl/fes_audio_output.v',
     'cores/fes-common/rtl/fes_audio_i2s.v',
     'cores/fes-common/rtl/fes_menu_audio_fifo.v',
+    'cores/fes-common/rtl/fes_audio_capture_fifo.v',
     'boards/de25nano/scanout',
     'boards/de25nano/hps',
     'boards/de25nano/package/core_package.py',
@@ -146,7 +150,7 @@ INTERFACE_SPEC = {
         'computer_offset': CSR_OFFSETS['fes_pr_bridge_computer'],
         'window_control_offset': CSR_OFFSETS['fes_pr_bridge_win_ctrl'],
         'f2sdram_window_bytes': 0x1000_0000,
-        'pixel_mux': 'fes_hdmi_pr_video_mux',
+        'audio_mux': 'fes_hdmi_pr_audio_mux',
     },
 }
 
@@ -1202,10 +1206,13 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('sealed HDMI+PR shell requires the reviewed placement and routing regions')
     if compile_only and package_output is not None:
         raise BuildError('compile-only cannot select a package destination')
-    if '486sx' in personas:
-        toolchain_dir = Path(toolchain_cache_root) if toolchain_cache_root else None
+    toolchain_personas = tuple(pid for pid in personas if pid in TOOLCHAIN_CACHE_PERSONAS)
+    toolchain_dir = Path(toolchain_cache_root).expanduser() if toolchain_cache_root else None
+    if toolchain_personas:
         if toolchain_dir is None or not toolchain_dir.is_dir():
-            raise BuildError('486sx persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT')
+            names = ', '.join(toolchain_personas)
+            verb = 'persona requires' if len(toolchain_personas) == 1 else 'personas require'
+            raise BuildError(f'{names} {verb} --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     cache = None
     if use_cache:
@@ -1240,8 +1247,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         (output / 'execution.json').write_text(json.dumps(execution, sort_keys=True, indent=2) + '\n')
 
         run_env = dict(env)
-        if '486sx' in personas:
-            run_env['FES_TOOLCHAIN_CACHE_ROOT'] = str(Path(toolchain_cache_root).resolve())
+        if toolchain_personas:
+            run_env['FES_TOOLCHAIN_CACHE_ROOT'] = str(toolchain_dir.resolve())
 
         report = {
             'enabled': cache is not None,
@@ -1320,12 +1327,11 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     (project / 'golden_top.qpf').write_text(
                         'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
                     )
-                    idle_sdc = 'set_global_assignment -name SDC_FILE fes_link/persona_idle_b2.sdc\n'
                     (project / 'pr_base_b2.qsf').write_text(
                         common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
                         partition_qsf + reserved +
                         'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
-                        sdc_lines + idle_sdc
+                        sdc_lines
                     )
                     for pid in pending:
                         spec = PERSONAS[pid]
@@ -1334,7 +1340,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                             (project / f'{rev}.qsf').write_text(
                                 common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
                                 'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                                partition_qsf + sdc_lines + idle_sdc
+                                partition_qsf + sdc_lines
                             )
                         else:
                             (project / f'{rev}.qsf').write_text(

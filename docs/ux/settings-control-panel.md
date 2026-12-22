@@ -64,7 +64,7 @@ three-tier **All Systems → System → Game** override cascade.
 - Sections appear only when available on the current kit/host (matching
   `settingsSectionsLocked()`): e.g. `Controllers` when a pad is attached,
   `Bluetooth` when a local BT controller is attached, `Storage` when local
-  storage reporting is available, and `Library & rooms` when `Show all cores`
+  storage reporting is available, and `Attract` when `Show all cores`
   is enabled.
 - Each tile renders a crisp `16×16` integer-pixel icon sprite inside a recessed
   `#080810` well, the section name (highlighted with the gold-to-orange
@@ -128,6 +128,14 @@ neither panel becomes a long list:
 - **CPU HDMI mode** (`cpu-hdmi-mode`): `Beam` (`beam`), `Stripe` (`stripe`),
   `Frame` (`frame`).
 
+### Core settings (`section-core-options`)
+Present only while a MiSTer port runs. One row per setting of the core's own
+menu, in its order, with the page as the description. Left/Right changes a value
+and the core takes it at once, or at the next launch where the description says
+so (the region on NES, SNES and Neo Geo). A greyed row is one the core does not offer with
+this game. The kit keeps the choices per core, so the section has no override
+scope.
+
 ## Override cascade (`All Systems → System → Game`)
 
 Stored sparsely in `tenfoot.json` under `overrides`:
@@ -159,8 +167,8 @@ Stored sparsely in `tenfoot.json` under `overrides`:
   `Effective(system, game)` resolves `game override → system override → default`.
   Setting a field back to its inherited parent value automatically prunes the
   redundant override key, and empty override maps are pruned cleanly.
-- **Non-overridable sections** (`Folders`, `Firmware`, `Bluetooth`, `Network`,
-  `Updates`, `Storage`, `About & help`, `Diagnostics`, `Library & rooms`) stay
+- **Non-overridable sections** (`Core settings`, `Folders`, `Firmware`, `Bluetooth`,
+  `Network`, `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
   kit-wide; opening one from a System/Game scope switches back to `All Systems`
   with an honest status message.
 - **Active Overrides view:** Reachable from the Scope bar or `Y` on the Control

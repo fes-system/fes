@@ -142,7 +142,7 @@ func putLE32(dst []byte, v uint32) int {
 }
 
 // Package-level nosplit state for runtime/goos.InitRNG and GetRandomData.
-// Single-core bare-metal TamaGo calls these early and inside nosplit contexts
+// Single-core bare-metal FesOS calls these early and inside nosplit contexts
 // where mutexes, heap allocations and interface dispatch are forbidden.
 var (
 	hwConduit  ConduitKind

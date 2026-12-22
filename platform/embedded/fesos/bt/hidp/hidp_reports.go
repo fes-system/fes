@@ -4,6 +4,7 @@ package hidp
 
 import (
 	"encoding/binary"
+	"fmt"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
@@ -24,6 +25,10 @@ func (s *Session) onHIDControl(handle uint16, payload []byte) {
 	slot := s.findSlotByHandle(handle)
 	if slot == nil || !slot.ready() || len(payload) < 1 {
 		return
+	}
+	if s.onTrace != nil && slot.ctrlRxCount < 4 {
+		slot.ctrlRxCount++
+		s.onTrace(fmt.Sprintf("hidp: ctrl_rx slot=%d kind=%s hdr=%#02x len=%d", slot.Slot, slot.Kind, payload[0], len(payload)))
 	}
 	switch slot.Kind {
 	case controllers.KindMouse:
@@ -88,6 +93,10 @@ func (s *Session) onHIDInterrupt(handle uint16, payload []byte) {
 	switch slot.Kind {
 	case controllers.KindDualSense:
 		if controllers.ParseDualSenseBT(report, &slot.State) {
+			if s.onTrace != nil && !slot.firstReportLogged {
+				slot.firstReportLogged = true
+				s.onTrace(fmt.Sprintf("hidp: first_report slot=%d kind=%s id=%#02x len=%d", slot.Slot, slot.Kind, report[0], len(report)))
+			}
 			slot.State.TimestampNS = s.now().UnixNano()
 			if s.OnGamepadState != nil {
 				s.OnGamepadState(slot.Slot, slot.Kind, slot.State)
@@ -96,6 +105,10 @@ func (s *Session) onHIDInterrupt(handle uint16, payload []byte) {
 
 	case controllers.KindDualShock4:
 		if controllers.ParseDualShock4BT(report, &slot.State) {
+			if s.onTrace != nil && !slot.firstReportLogged {
+				slot.firstReportLogged = true
+				s.onTrace(fmt.Sprintf("hidp: first_report slot=%d kind=%s id=%#02x len=%d", slot.Slot, slot.Kind, report[0], len(report)))
+			}
 			slot.State.TimestampNS = s.now().UnixNano()
 			if s.OnGamepadState != nil {
 				s.OnGamepadState(slot.Slot, slot.Kind, slot.State)
@@ -107,6 +120,10 @@ func (s *Session) onHIDInterrupt(handle uint16, payload []byte) {
 			s.handleSwitchProSubcmdReply(slot, report)
 		}
 		if controllers.ParseSwitchProInput(report, &slot.cal, &slot.State) {
+			if s.onTrace != nil && !slot.firstReportLogged {
+				slot.firstReportLogged = true
+				s.onTrace(fmt.Sprintf("hidp: first_report slot=%d kind=%s id=%#02x len=%d", slot.Slot, slot.Kind, report[0], len(report)))
+			}
 			slot.State.TimestampNS = s.now().UnixNano()
 			if s.OnGamepadState != nil {
 				s.OnGamepadState(slot.Slot, slot.Kind, slot.State)

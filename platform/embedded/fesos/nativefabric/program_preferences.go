@@ -80,12 +80,11 @@ func isBootstrapHomeSentinel(raw []byte) bool {
 	return true
 }
 
-// PromoteBootstrapHome normalizes an unconfigured or bootstrap-sentinel
-// preference record to "home":"rooms" (and preserves the resolved allCores
-// default) in RAM without marking SD writes pending, so subsequent tenfoot
-// preference writes (such as setup_step, setup_done, or update_channel) do not
-// freeze "home":"library" or drop all_cores onto SD on the next boot. Explicit
-// user-saved preferences (including explicit "home":"library") are left untouched.
+// PromoteBootstrapHome replaces an unconfigured or bootstrap-sentinel
+// preference record with the resolved Home room and allCores default in RAM,
+// without marking SD writes pending, so later tenfoot preference writes (such
+// as setup_step, setup_done, or update_channel) do not drop all_cores onto SD
+// on the next boot. Explicit user-saved preferences are left untouched.
 func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool) {
 	if p == nil {
 		return
@@ -96,7 +95,6 @@ func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool
 		return
 	}
 	fields := map[string]any{
-		"home":            "rooms",
 		"attract_enabled": false,
 	}
 	if allCores {
@@ -110,42 +108,30 @@ func (p *ProgramPreferences) PromoteBootstrapHome(homeRoom string, allCores bool
 	}
 }
 
-// ResolveNativeHome returns whether Tenfoot's modern Rooms home should be
-// enabled on bare-metal TamaGo and which home room ID to open. Unconfigured
-// cards (absent preferences or the uncustomized SD-image bootstrap sentinel
-// containing only {"home":"library","attract_enabled":false} without Tenfoot's
-// layout/safe-area keys) default to example.home; explicit user-saved prefs
-// with "home":"library" or "home":"rooms" are honored.
-func (p *ProgramPreferences) ResolveNativeHome() (bool, string) {
+// NativeHomeRoom returns the Home room Tenfoot opens on bare-metal FesOS:
+// the saved "home_room", or example.home when none is saved. Unconfigured
+// cards (absent preferences or the uncustomized SD-image bootstrap sentinel)
+// and older preferences that chose the retired Library grid
+// ("home":"library") open example.home too.
+func (p *ProgramPreferences) NativeHomeRoom() string {
 	const defaultHomeRoom = "example.home"
 	if p == nil {
-		return true, defaultHomeRoom
+		return defaultHomeRoom
 	}
 	p.mu.Lock()
 	raw := bytes.Clone(p.data)
 	p.mu.Unlock()
 	if isBootstrapHomeSentinel(raw) {
-		return true, defaultHomeRoom
+		return defaultHomeRoom
 	}
 	var fields map[string]any
-	if err := json.Unmarshal(bytes.TrimRight(bytes.TrimSpace(raw), "\x00"), &fields); err != nil || len(fields) == 0 {
-		return true, defaultHomeRoom
+	if err := json.Unmarshal(bytes.TrimRight(bytes.TrimSpace(raw), "\x00"), &fields); err != nil {
+		return defaultHomeRoom
 	}
-	homeStr, _ := fields["home"].(string)
-	homeNorm := strings.ToLower(strings.TrimSpace(homeStr))
-	switch homeNorm {
-	case "", "rooms", "room":
-		roomStr, _ := fields["home_room"].(string)
-		room := strings.TrimSpace(roomStr)
-		if room == "" {
-			room = defaultHomeRoom
-		}
-		return true, room
-	case "library", "grid":
-		return false, ""
-	default:
-		return false, ""
+	if room, _ := fields["home_room"].(string); strings.TrimSpace(room) != "" {
+		return strings.TrimSpace(room)
 	}
+	return defaultHomeRoom
 }
 
 // ResolveAllCores returns the persisted "all_cores" setting from tenfoot.json

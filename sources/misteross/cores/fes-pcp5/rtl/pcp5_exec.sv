@@ -253,7 +253,11 @@ module pcp5_exec #(
                         wide_operand_active || (fp_geometry.present && fp_geometry.x87_opcode));
     // An already prepared or partially transferred operand still owns its
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
-    wire fp_admitted = scalar_x87_active || !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
+    // An x87 store announced on the clock before keeps its admission: the
+    // front holds new decode from the lines the store may reach, but this
+    // head was decoded before it and is completing.
+    logic store_announced;
+    wire fp_admitted = scalar_x87_active || !LATE_FP_ADMISSION || wide_operand_active || packet_admit || store_announced;
     wire fp_head = fp_candidate && fp_admitted;
     wire has_operand = wide_operand_active ||
                        (scalar_x87_active ? !is_wait && modrm[7:6]!=3 : fp_geometry.has_operand);
@@ -379,11 +383,30 @@ module pcp5_exec #(
     // Just after a store the early port would likely miss behind it, so a
     // load then takes the announced request as before.
     logic [2:0] store_age;
+    // The youngest store completed on the port, when it wrote one whole
+    // aligned dword. A queued load of exactly that dword takes its data as
+    // it enters: every older store has completed by then, as the head waits
+    // for the integer pipes and an x87 store leaves the head before the next
+    // instruction reaches it. The sequencer, a page table write and age end
+    // it; a device can only have written the dword since in a race anyway.
+    logic fwd_valid;
+    logic [31:0] fwd_addr, fwd_data;
+    logic [3:0] fwd_age;
+    // The effective address against fwd_addr without its carry chain.
+    wire [31:0] fwd_sum = displacement ^ address_base ^ address_index;
+    wire [31:0] fwd_carry = ((displacement & address_base) | (displacement & address_index) |
+                             (address_base & address_index)) << 1;
+    wire fwd_hit = (fwd_sum ^ fwd_carry ^ fwd_addr) ==
+                   (((fwd_sum & fwd_carry) | ((fwd_sum | fwd_carry) & ~fwd_addr)) << 1);
+    // It enters as one waiting, so the head makes no request of its own.
+    wire head_forward = fwd_valid && fwd_hit && head_class.load && !head_class.two_words &&
+                        fp_geometry.memory_format inside {pcp5_fp_format_pkg::REAL32, pcp5_fp_format_pkg::INT32};
     wire head_early = mem_early_enable && (!head_class.two_words || addr[1:0] == 0) && store_age == 0;
     wire queue_behind = queue_head && ring_busy && head_stack_ok && ring_room && !queue_discard && !operand_fault;
     // Behind an empty queue a load the early port can answer enters too,
     // so the next can follow it at once.
-    wire queue_waiting = queue_head && !queue_busy && head_class.load && head_stack_ok && (!ready || head_early);
+    wire queue_waiting = queue_head && !queue_busy && head_class.load && head_stack_ok &&
+                          (!ready || head_early || head_forward);
     wire early_take = queue_waiting && ready;
     // A load requested from the head and not answered on its first clock
     // moves to the queue with the transfer it has announced.
@@ -406,9 +429,35 @@ module pcp5_exec #(
 
     wire fp_request = fp_active && !queue_busy && supported && ready && !early_take;
     wire fp_wants_memory = fp_request && fp_be != 0;
+    // An x87 store of one aligned dword is committed as the integer pipes
+    // commit theirs. An early store sent from the head promises it while
+    // the queue ahead drains; the head then announces it on the clock it
+    // could request, and commits it on the next with no reply. A head whose
+    // promise is still due waits for it, and one without a promise, or that
+    // cannot commit on that clock, requests and takes its reply as before.
+    // The last page promised stays promised, as its data TLB entry does,
+    // until an early void, a redirect or the sequencer, which alone changes
+    // what a translation depends on.
+    // Wait for complete instruction bytes (fp_active) before promising a
+    // store, and require the promised linear address to match on use.
+    wire store_simple = fp_active && !scalar_x87_active && !wide_operand_active && !bounded_x87 &&
+                        fp_write && !fp_env && fp_extra_words == 0 && fp_be == 4'hf && addr[1:0] == 0;
+    logic [EARLY_CLOCKS-1:0] store_due;
+    logic store_sent, store_promised, commit_last, fp_requesting;
+    logic [31:0] store_pc, sent_linear;
+    logic page_promised;
+    logic [19:0] promised_page;
+    wire [31:0] store_linear = announce_base + addr;
+    wire page_held = store_simple && mem_early_enable && page_promised && promised_page == store_linear[31:12];
+    wire store_here = store_simple && store_sent && store_pc == pc && sent_linear == store_linear;
+    wire store_waits = store_here && store_due != 0 && !page_held;
+    wire store_ready = (store_here && store_promised) || page_held;
+    wire store_announce = fp_wants_memory && store_ready && !store_announced && !fp_requesting;
+    wire store_commit = fp_mem_valid && store_announced && !commit_last && !mem_store_busy &&
+                        mem_store_room && !mem_early_void;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
     // The x87 request's own view of its reply, the wrapper's limit check included.
-    wire fp_reply = mem_late_ready || fp_limit_fault;
+    wire fp_reply = mem_late_ready || fp_limit_fault || store_commit;
     wire fp_reply_fault = mem_fault || fp_limit_fault;
     wire fp_mem_success = fp_mem_valid && fp_reply && !fp_reply_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
@@ -600,13 +649,14 @@ module pcp5_exec #(
         end
     end
 
-    assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active);
+    assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active) &&
+                          !store_waits && !store_announce && !store_send;
     // The integer pipes and the string unit are idle while the queue is
     // occupied, and no other x87 instruction requests until it is empty.
     assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
     logic uv_commit;
-    assign mem_commit = uv_commit;
+    assign mem_commit = uv_commit || store_commit;
     assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
     assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
@@ -649,7 +699,7 @@ module pcp5_exec #(
                 unsent_slot = ring_index(ring_first,2'(k));
             end
     end
-    wire entry_announce = entering_load && !queue_discard &&
+    wire entry_announce = entering_load && !head_forward && !queue_discard &&
                           (queue_unanswered || (!head_early && entering_first && early_due == 0));
     // A request's last reply frees the port on its own clock.
     wire request_ends = operand_reply && operand_last && !mem_fault;
@@ -668,7 +718,8 @@ module pcp5_exec #(
     wire early_port_free = mem_early_enable && !queue_discard && (!operand_request || request_ends) &&
                            !need_announce && !handoff_announce && !entry_announce;
     wire send_slot = early_port_free && unsent_any;
-    wire send_head = early_port_free && !unsent_any && entering_load && head_early && !queue_unanswered;
+    wire send_head = early_port_free && !unsent_any && entering_load && head_early && !queue_unanswered &&
+                     !head_forward;
     wire x87_early = send_slot || send_head;
     wire [31:0] x87_early_offset = send_slot ? slot[unsent_slot].address : addr;
     wire x87_early_two = send_slot ? slot[unsent_slot].two : head_class.two_words;
@@ -680,10 +731,10 @@ module pcp5_exec #(
     // The integer pipes announce from their own registers, and may have an
     // x87 instruction at the head behind them.
     wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_busy;
-    assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
+    assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce || store_announce;
     assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
-                                !announce_held && !x87_head && uv_announce_write;
+                                store_announce || (!announce_held && !x87_head && uv_announce_write);
     assign mem_announce_write_intent = !movs_active && !announce_held && !x87_head && uv_announce_write_intent;
     wire [31:0] owned_announce_addr = announce_held ? held_announce_addr : addr;
     assign mem_announce_addr = announce_held || x87_head ? announce_base + owned_announce_addr : uv_announce_addr;
@@ -713,12 +764,23 @@ module pcp5_exec #(
     logic uv_early, uv_early_dual, uv_early_write, uv_early_intent;
     logic [31:0] uv_early_addr;
     logic [3:0] uv_early_be, uv_early_second;
-    assign mem_early = uv_early || x87_early;
-    assign mem_early_dual = x87_early ? x87_early_two : uv_early_dual;
-    assign mem_early_write = !x87_early && uv_early_write;
-    assign mem_early_intent = !x87_early && uv_early_intent;
-    assign mem_early_addr = x87_early ? announce_base + x87_early_offset : uv_early_addr;
-    assign mem_early_be = x87_early ? 4'hf : uv_early_be;
+    // A simple store at the head sends for its promise when the port is free.
+    // Like the ring's loads, never into a request's read clocks.
+    // A store sends for its promise unless its request has begun, and waits
+    // for it. No load enters behind a store at the head, so the port is free
+    // unless the ring requests, falls back or has a load to send.
+    wire store_port_free = mem_early_enable && !mem_early_void && !queue_discard &&
+                           (!operand_request || request_ends) &&
+                           !need_announce && !handoff_announce && !unsent_any;
+    wire store_send = store_simple && store_port_free && !(store_sent && store_pc == pc) && !page_held &&
+                      !fp_requesting;
+    assign mem_early = uv_early || x87_early || store_send;
+    assign mem_early_dual = x87_early ? x87_early_two : !store_send && uv_early_dual;
+    assign mem_early_write = store_send || (!x87_early && uv_early_write);
+    assign mem_early_intent = !x87_early && !store_send && uv_early_intent;
+    assign mem_early_addr = x87_early ? announce_base + x87_early_offset :
+                            store_send ? announce_base + addr : uv_early_addr;
+    assign mem_early_be = x87_early || store_send ? 4'hf : uv_early_be;
     assign mem_early_second = x87_early ? x87_early_offset[3:0] + 4'd4 : uv_early_second;
     // The reply to a discarded load is dropped, fault or not.
     assign mem_discard = operand_request && queue_discard;
@@ -731,6 +793,43 @@ module pcp5_exec #(
         else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
         queue_flush <= !reset && issue_queued && issue_holds;
         early_due <= {early_due[EARLY_CLOCKS-2:0],x87_early};
+        store_due <= reset || redirect_valid || scalar_active || queue_discard || mem_early_void ?
+                     '0 : {store_due[EARLY_CLOCKS-2:0],store_send};
+        commit_last <= !reset && mem_commit;
+        fp_requesting <= !reset && !redirect_valid && fp_mem_valid && !fp_reply;
+        store_announced <= !reset && !redirect_valid && store_announce;
+        // A store that missed its early promise also retires. Clear its PC-keyed
+        // marker so a later visit to the same instruction can retry the warm path.
+        if (reset || redirect_valid || scalar_active || queue_discard || store_commit ||
+            (fp_mem_valid && store_announced) || (fp_handshake && fp_write)) begin
+            store_sent <= 0;
+            store_promised <= 0;
+        end else if (store_send) begin
+            store_sent <= 1;
+            store_promised <= 0;
+            store_pc <= pc;
+        end else begin
+            if (store_due[EARLY_CLOCKS-1] && mem_early_hit && !mem_early_void) store_promised <= 1;
+            if (mem_early_void) store_promised <= 0;
+        end
+        if (store_send) sent_linear <= store_linear;
+        if (reset || redirect_valid || scalar_active || !mem_early_enable || mem_early_void) page_promised <= 0;
+        else if (store_due[EARLY_CLOCKS-1] && mem_early_hit) begin
+            page_promised <= 1;
+            promised_page <= sent_linear[31:12];
+        end
+        // Only a committed store arms the forward: the memory unit promises
+        // a store only to RAM, so ROM, open bus and VGA writes never do. Any
+        // other store that completes clears it.
+        if (mem_valid && mem_write && mem_commit) begin
+            fwd_addr <= mem_addr;
+            fwd_data <= mem_wdata;
+            fwd_age <= 0;
+        end else if (fwd_age != 4'hf) fwd_age <= fwd_age + 4'd1;
+        if (reset || scalar_active || mem_early_void || fwd_age == 4'he)
+            fwd_valid <= 0;
+        else if (mem_valid && mem_write && (mem_commit || mem_ready))
+            fwd_valid <= mem_commit && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
         store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
                      store_age != 0 ? store_age - 3'd1 : 3'd0;
         early_slot[0] <= send_slot ? unsent_slot : ring_tail;
@@ -807,9 +906,10 @@ module pcp5_exec #(
                                      opcode: insn_bytes[7:0], modrm: insn_bytes[15:8],
                                      format: fp_geometry.memory_format, pc: pc, address: addr,
                                      uses_ss: fp_uses_ss};
-                slot_state[ring_tail] <= !head_class.load ? OP_DONE : entry_announce ? OP_REQUEST :
+                slot_state[ring_tail] <= !head_class.load || head_forward ? OP_DONE : entry_announce ? OP_REQUEST :
                                          send_head ? OP_SENT : head_early ? OP_UNSENT : OP_NEED;
                 slot_early[ring_tail] <= 0;
+                if (head_forward) slot_data[ring_tail] <= {fwd_data,fwd_data};
                 if (entering_first) operand_beat <= 0;
                 queued_top <= entered_top;
                 queued_valid <= entered_valid;
@@ -916,7 +1016,10 @@ module pcp5_exec #(
     // The unit decodes the older queued instruction, from registers, or
     // else the head. A queued load's operand is a registered copy of the
     // reply, so the same-clock answer never reaches the unit.
-    assign fp_busy = fp_unit_busy || queue_busy;
+    // An announced store is requested on the next clock, with no boundary
+    // between: an interrupt the front could take holds its admission, so it
+    // announces nothing, and the announced store then keeps the unit busy.
+    assign fp_busy = fp_unit_busy || queue_busy || store_announced;
     pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY)) floats (
         .clk, .reset, .opcode(issue_valid ? issue_opcode : opcode), .modrm(issue_valid ? issue_modrm : modrm),
         .format_opcode(issue_valid ? issue_opcode : format_opcode),
@@ -955,6 +1058,13 @@ module pcp5_exec #(
         assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
         // The integer pipes never send while the queue or an x87 head owns the port.
         assert (!(uv_early && x87_early));
+        // A forwarded load enters waiting, never as a head that requested.
+        assert (!(queue_enter && head_forward && queue_unanswered));
+        assert (!(uv_early && store_send));
+        assert (!(x87_early && store_send));
+        assert (!store_send || fp_geometry.complete);
+        // An announced store requests on the next clock and is committed or answered.
+        assert (!store_announced || (fp_mem_valid && fp_write));
         // No early answer is due while the ring's request owns the reply.
         assert (!operand_request || early_due == 0);
         // A fallback request takes the port only with no early answer to come.

@@ -96,4 +96,36 @@ func TestFrameCaptureWithSequenceMonotonic(t *testing.T) {
 	if seq1 != 3 || seq2 != 4 {
 		t.Fatalf("expected sequences 3 and 4, got %d and %d", seq1, seq2)
 	}
+
+	var mono1, mono2 uint64
+	go func() {
+		_, _, _, m, err := fc.CaptureWithMeta(context.Background())
+		mono1 = m
+		done <- err
+	}()
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !fc.want.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	fc.Publish(src, "tenfoot")
+	if err := <-done; err != nil {
+		t.Fatalf("first CaptureWithMeta: %v", err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	go func() {
+		_, _, _, m, err := fc.CaptureWithMeta(context.Background())
+		mono2 = m
+		done <- err
+	}()
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !fc.want.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	fc.Publish(src, "tenfoot")
+	if err := <-done; err != nil {
+		t.Fatalf("second CaptureWithMeta: %v", err)
+	}
+	if mono1 == 0 || mono2 <= mono1 {
+		t.Fatalf("expected strictly increasing monoNS, got %d and %d", mono1, mono2)
+	}
 }
