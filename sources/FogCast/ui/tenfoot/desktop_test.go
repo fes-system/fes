@@ -832,3 +832,236 @@ func TestWorkbenchManagementAppletsConfirmationsImageAndWheel(t *testing.T) {
 		t.Fatalf("expected cropped src rect in 1:1 mode, calls=%+v", rec.Calls)
 	}
 }
+
+func TestWorkbenchGamepadResizeTaskbarAndHardware(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	origExec := svc.Exec
+	svc.Exec = func(ctx context.Context, cmd string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmd)
+		dfs.mu.Unlock()
+		switch cmd {
+		case "bt status":
+			return "Dongle: true\nPairing: false\nConnected: 1\n", 0
+		case "bt pair 30":
+			return "pairing enabled for 30s\n", 0
+		case "hdmi status":
+			return "ChipRev: 0x13\nLink: hpd=true sense=true pll=true\nMode: 1280x720 (vic=4)\n", 0
+		case "hdmi reinit":
+			return "ChipRev: 0x13\nMode: 1280x720\n", 0
+		case "usb":
+			return "Mode: multi\nWired: keyboards=1 mice=1 gamepads=1\n", 0
+		default:
+			return origExec(ctx, cmd)
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	app.mu.Lock()
+	if app.pads == nil {
+		app.pads = map[int]PadInfo{}
+	}
+	app.pads[1] = PadInfo{Name: "TestPad", Vendor: 0x045e, Product: 0x028e}
+	app.mu.Unlock()
+
+	now := time.Now()
+	app.OpenConsole(now)
+	shellWin := app.Snapshot().Console.Desktop.Windows[0]
+
+	// 1. Gamepad pointer stepping + acceleration.
+	startX, startY := app.Snapshot().Console.Desktop.CursorX, app.Snapshot().Console.Desktop.CursorY
+	app.HandleCommand(CmdRight, now)
+	if got := app.Snapshot().Console.Desktop.CursorX; got != startX+18 {
+		t.Fatalf("expected +18px first step, got %d (start=%d)", got, startX)
+	}
+	app.HandleCommand(CmdRight, now.Add(50*time.Millisecond))
+	if got := app.Snapshot().Console.Desktop.CursorX; got != startX+50 {
+		t.Fatalf("expected +32px accelerated step, got %d (start=%d)", got, startX)
+	}
+	app.HandleCommand(CmdUp, now.Add(100*time.Millisecond))
+	if got := app.Snapshot().Console.Desktop.CursorY; got != startY-18 {
+		t.Fatalf("expected -18px up step, got %d (start=%d)", got, startY)
+	}
+	if app.Snapshot().Console.Desktop.LastPadCmd != "Up" {
+		t.Fatalf("expected LastPadCmd=Up, got %q", app.Snapshot().Console.Desktop.LastPadCmd)
+	}
+
+	// 2. Gamepad X zooms active window, Y toggles Workbench menu, B closes menu first.
+	app.HandleCommand(CmdSortCycle, now)
+	if !app.Snapshot().Console.Desktop.Windows[0].Zoomed {
+		t.Fatal("expected X (CmdSortCycle) to zoom active window")
+	}
+	app.HandleCommand(CmdSortCycle, now) // unzoom
+	app.HandleCommand(CmdDetails, now)
+	if !app.Snapshot().Console.Desktop.Menus[0].Open {
+		t.Fatal("expected Y (CmdDetails) to open Workbench menu")
+	}
+	app.HandleCommand(CmdBack, now)
+	if !app.ConsoleOpen() || app.Snapshot().Console.Desktop.Menus[0].Open {
+		t.Fatal("expected B (CmdBack) to close menu without exiting Workbench")
+	}
+
+	// 3. Window resize via bottom-right corner drag + min-size clamp.
+	origW, origH := shellWin.W, shellWin.H
+	cornerX := shellWin.X + shellWin.W - wbBorder - 8
+	cornerY := shellWin.Y + shellWin.H - wbBorder - 8
+	app.PointerButtonFrom(1, cornerX, cornerY, 1, true, now)
+	app.PointerMoveFrom(1, cornerX-1000, cornerY-1000, now)
+	app.PointerButtonFrom(1, cornerX-1000, cornerY-1000, 1, false, now)
+	resized := app.Snapshot().Console.Desktop.Windows[0]
+	if resized.W != 320 || resized.H != 180 {
+		t.Fatalf("expected min-size clamp 320x180, got %dx%d", resized.W, resized.H)
+	}
+	cornerX = resized.X + resized.W - wbBorder - 8
+	cornerY = resized.Y + resized.H - wbBorder - 8
+	app.PointerButtonFrom(1, cornerX, cornerY, 1, true, now)
+	app.PointerMoveFrom(1, cornerX+200, cornerY+140, now)
+	app.PointerButtonFrom(1, cornerX+200, cornerY+140, 1, false, now)
+	resized = app.Snapshot().Console.Desktop.Windows[0]
+	if resized.W != 520 || resized.H != 320 {
+		t.Fatalf("expected resize to 520x320, got %dx%d (orig %dx%d)", resized.W, resized.H, origW, origH)
+	}
+
+	// 4. Open Hardware applet -> taskbar has 2 pills; RB/LB & taskbar click switch focus.
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	app.mu.Unlock()
+	waitFor(t, app, "hardware bt tab loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == hw.ID && strings.Contains(strings.Join(w.Output, "\n"), "Dongle: true") {
+				return true
+			}
+		}
+		return false
+	})
+	snap := app.Snapshot()
+	if len(snap.Console.Desktop.Taskbar) != 2 {
+		t.Fatalf("expected 2 taskbar pills, got %+v", snap.Console.Desktop.Taskbar)
+	}
+	// RB cycles Shell to front; LB sends it back; clicking Shell pill focuses Shell.
+	app.HandleCommand(CmdFilterNext, now)
+	if ws := app.Snapshot().Console.Desktop.Windows; ws[len(ws)-1].ID != shellWin.ID {
+		t.Fatalf("expected RB to bring Shell to front, got active=%d", ws[len(ws)-1].ID)
+	}
+	app.HandleCommand(CmdFilterPrev, now)
+	if ws := app.Snapshot().Console.Desktop.Windows; ws[len(ws)-1].ID != hw.ID {
+		t.Fatalf("expected LB to send Shell to back, got active=%d", ws[len(ws)-1].ID)
+	}
+	shellPill := app.Snapshot().Console.Desktop.Taskbar[0]
+	app.PointerButtonFrom(1, shellPill.Rect.X+4, shellPill.Rect.Y+4, 1, true, now)
+	app.PointerButtonFrom(1, shellPill.Rect.X+4, shellPill.Rect.Y+4, 1, false, now)
+	if ws := app.Snapshot().Console.Desktop.Windows; ws[len(ws)-1].ID != shellWin.ID {
+		t.Fatalf("expected taskbar click to focus Shell, got active=%d", ws[len(ws)-1].ID)
+	}
+
+	// Bring Hardware back and exercise BT pair, HDMI Test Pattern + confirmed reinit, USB live input tester.
+	app.HandleCommand(CmdFilterNext, now)
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-bt-pair", now)
+	app.mu.Unlock()
+	waitFor(t, app, "bt pair ran", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "bt pair 30" {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-hdmi", now)
+	app.runWindowButtonLocked(hw, "hw-hdmi-pattern", now)
+	app.mu.Unlock()
+	waitFor(t, app, "hdmi pattern active", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == hw.ID && w.TestPattern {
+				return true
+			}
+		}
+		return false
+	})
+	var rec gfx.Recorder
+	drawDesktop(&rec, app.Snapshot(), nil, nil, nil)
+	foundPat := false
+	for _, call := range rec.Calls {
+		if strings.Contains(call.Text, "Display Test Pattern") {
+			foundPat = true
+			break
+		}
+	}
+	if !foundPat {
+		t.Fatal("expected HDMI test pattern label to render")
+	}
+	// Reinit requires ConfirmOnly prompt.
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-hdmi-reinit", now)
+	app.mu.Unlock()
+	if p := app.Snapshot().Console.Desktop.Prompt; p == nil || !p.ConfirmOnly {
+		t.Fatalf("expected ConfirmOnly prompt for hdmi reinit, got %+v", p)
+	}
+	app.FeedConsoleBytes([]byte("\r"), now)
+	waitFor(t, app, "hdmi reinit ran after confirm", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "hdmi reinit" {
+				return true
+			}
+		}
+		return false
+	})
+	// USB/Input tester renders attached pad and last gamepad command.
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-usb", now)
+	app.mu.Unlock()
+	waitFor(t, app, "usb tab loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == hw.ID && strings.Contains(strings.Join(w.Output, "\n"), "Mode: multi") {
+				return true
+			}
+		}
+		return false
+	})
+	rec = gfx.Recorder{}
+	drawDesktop(&rec, app.Snapshot(), nil, nil, nil)
+	foundPad := false
+	for _, call := range rec.Calls {
+		if strings.Contains(call.Text, "TestPad") {
+			foundPad = true
+			break
+		}
+	}
+	if !foundPad {
+		t.Fatal("expected Input Tester to render connected TestPad")
+	}
+
+	// Render full desktop through Software gfx device.
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	p, err := NewPresenter(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw Workbench with Hardware applet failed: %v", err)
+	}
+
+	// Gamepad CmdSelect on Exit button closes Workbench cleanly.
+	exitRect := app.Snapshot().Console.Desktop.ExitRect
+	app.mu.Lock()
+	app.console.desktop.cursorX = exitRect.X + 4
+	app.console.desktop.cursorY = exitRect.Y + 4
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	if app.ConsoleOpen() {
+		t.Fatal("expected gamepad A on Exit button to close Workbench")
+	}
+}

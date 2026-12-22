@@ -47,6 +47,10 @@ func (a *App) initDesktopLocked(now time.Time) {
 	d.cursorVis = true
 	d.leftDown = false
 	d.dragWinID = 0
+	d.resizeWinID = 0
+	d.lastPadCmd = ""
+	d.lastPadDir = CmdNone
+	d.lastPadAt = time.Time{}
 	d.openMenu = ""
 	d.prompt = nil
 	d.selectedIco = ""
@@ -69,6 +73,7 @@ func (a *App) initDesktopLocked(now time.Time) {
 		{ID: "packages", Label: "Packages", Kind: "packages"},
 		{ID: "logs", Label: "Logs", Kind: "logs"},
 		{ID: "system", Label: "System", Kind: "system"},
+		{ID: "hardware", Label: "Hardware", Kind: "hardware"},
 		{ID: "fsck", Label: "DiskCheck", Kind: "fsck"},
 	}
 	ix, iy := wbIconStartX, wbIconStartY
@@ -125,6 +130,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
+				{ID: "win-hardware", Label: "Hardware (BT/HDMI/USB)"},
 				{ID: "win-system", Label: "System & Diagnostics"},
 				{ID: "win-fsck", Label: "Disk Check (fsck)"},
 				{Sep: true},
@@ -284,7 +290,7 @@ func (a *App) clampWindowLocked(w *desktopWindow) {
 
 func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopWindow {
 	// Focus existing singleton/same-target window when present.
-	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winPrefs || kind == winPackages || kind == winAbout || kind == winEditor || kind == winImage {
+	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winPrefs || kind == winPackages || kind == winHardware || kind == winAbout || kind == winEditor || kind == winImage {
 		if existing := a.findWindowByKindLocked(kind, arg); existing != nil {
 			a.bringToFrontLocked(existing.ID)
 			return existing
@@ -416,6 +422,17 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			FilePath: p,
 			Status:   "Loading...",
 		}
+	case winHardware:
+		w = &desktopWindow{
+			ID:    id,
+			Kind:  winHardware,
+			Title: "Hardware (BT/HDMI/USB)",
+			X:     205 + off,
+			Y:     wbMenuBarH + 42 + off,
+			W:     minInt(760, sw-220),
+			H:     minInt(470, sh-wbMenuBarH-64),
+			Tab:   "bt",
+		}
 	case winAbout:
 		w = &desktopWindow{
 			ID:    id,
@@ -459,6 +476,8 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 		a.loadLogsWindowLocked(w.ID)
 	case winImage:
 		a.loadImageWindowLocked(w.ID, w.FilePath)
+	case winHardware:
+		a.loadHardwareTabLocked(w.ID, w.Tab)
 	}
 	return w
 }
@@ -474,6 +493,9 @@ func (a *App) closeDesktopWindowLocked(id int) {
 	a.console.desktop.windows = ws[:len(ws)-1]
 	if a.console.desktop.dragWinID == id {
 		a.console.desktop.dragWinID = 0
+	}
+	if a.console.desktop.resizeWinID == id {
+		a.console.desktop.resizeWinID = 0
 	}
 	if w.Kind == winShell && len(a.console.desktop.windows) == 0 {
 		a.closeConsoleLocked()
@@ -1126,6 +1148,16 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "hw-exec":
+		if val == "" || p.ExecCmd == "" {
+			return
+		}
+		qArgs, ok := shellQuoteTokens(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid command arguments", now)
+			return
+		}
+		a.runHardwareExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
 	case "confirm":
 		if p.ExecCmd == "" {
 			return
@@ -1140,6 +1172,9 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 				return
 			case winPrefs:
 				a.runPrefsExecLocked(w.ID, p.ExecCmd, now)
+				return
+			case winHardware:
+				a.runHardwareExecLocked(w.ID, p.ExecCmd, now)
 				return
 			}
 		}
@@ -1533,6 +1568,128 @@ func (a *App) loadImageWindowLocked(winID int, filePath string) {
 	})
 }
 
+func (a *App) desktopTaskbarLocked(menus []DesktopMenuSnapshot) []DesktopTaskbarItem {
+	ws := a.console.desktop.windows
+	if len(ws) == 0 || len(menus) == 0 {
+		return nil
+	}
+	sw := a.console.desktop.screenW
+	startX := menus[len(menus)-1].Rect.X + menus[len(menus)-1].Rect.W + 8
+	endX := sw - 196
+	avail := endX - startX
+	if avail < 60 {
+		return nil
+	}
+	ordered := make([]*desktopWindow, len(ws))
+	copy(ordered, ws)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
+	activeID := 0
+	if active := a.activeWindowLocked(); active != nil {
+		activeID = active.ID
+	}
+	gap := 3
+	maxFit := (avail + gap) / (54 + gap)
+	if maxFit < 1 {
+		return nil
+	}
+	count := minInt(len(ordered), maxFit)
+	pillW := (avail - (count-1)*gap) / count
+	if pillW > 116 {
+		pillW = 116
+	}
+	out := make([]DesktopTaskbarItem, 0, count)
+	x := startX
+	for i := 0; i < count; i++ {
+		w := ordered[i]
+		lbl := w.Title
+		if len(lbl) > 12 {
+			if idx := strings.Index(lbl, ":"); idx > 0 {
+				lbl = lbl[:idx]
+			}
+		}
+		out = append(out, DesktopTaskbarItem{
+			WinID:  w.ID,
+			Label:  lbl,
+			Rect:   wbRect{X: x, Y: 2, W: pillW, H: wbMenuBarH - 4},
+			Active: w.ID == activeID,
+		})
+		x += pillW + gap
+	}
+	return out
+}
+
+func (a *App) loadHardwareTabLocked(winID int, tab string) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winHardware {
+		return
+	}
+	switch tab {
+	case "bt", "hdmi", "usb":
+		w.Tab = tab
+	default:
+		w.Tab = "bt"
+	}
+	w.Scroll = 0
+	if a.desktopSvc.Exec == nil {
+		w.Output = []string{"Shell command service unavailable."}
+		w.Status = "Unavailable"
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	curTab := w.Tab
+	cmd := "bt status"
+	if curTab == "hdmi" {
+		cmd = "hdmi status"
+	} else if curTab == "usb" {
+		cmd = "usb"
+	}
+	w.Status = "Refreshing..."
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = lines
+			if rc != 0 {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+				win.Status = fmt.Sprintf("Done (rc=%d)", rc)
+			} else {
+				win.Status = "Updated (" + curTab + ")"
+			}
+		})
+		a.mu.Unlock()
+	})
+}
+
+func (a *App) runHardwareExecLocked(winID int, cmd string, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winHardware {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Running: " + cmd
+	w.Scroll = 0
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = lines
+			win.Status = fmt.Sprintf("Done (rc=%d)", rc)
+			if rc == 0 {
+				a.setDesktopToastLocked("Completed: "+cmd, now)
+			} else {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+			}
+		})
+		a.mu.Unlock()
+	})
+}
+
 func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 	d := &a.console.desktop
 	if !a.console.open || !d.initialized {
@@ -1583,9 +1740,10 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 			Filter:     w.Filter,
 			FindMode:   w.FindMode,
 			Image:      w.Image,
-			ImgW:       w.ImgW,
-			ImgH:       w.ImgH,
-			ImgNative:  w.ImgNative,
+			ImgW:        w.ImgW,
+			ImgH:        w.ImgH,
+			ImgNative:   w.ImgNative,
+			TestPattern: w.TestPattern,
 		}
 		if len(w.Entries) > 0 {
 			ws.Entries = append([]DesktopDirEntry(nil), w.Entries...)
@@ -1624,6 +1782,16 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 		shellLines, crow, ccol, cscroll = a.console.screen.snapshot(a.console.scrollOffset)
 		a.console.scrollOffset = cscroll
 	}
+	var padIDs []int
+	for id := range a.pads {
+		padIDs = append(padIDs, id)
+	}
+	sort.Ints(padIDs)
+	var padLines []string
+	for _, id := range padIDs {
+		p := a.pads[id]
+		padLines = append(padLines, fmt.Sprintf("P%d: %s (%04x:%04x)", id, p.Name, p.Vendor, p.Product))
+	}
 	return DesktopSnapshot{
 		Active:       true,
 		ScreenW:      d.screenW,
@@ -1632,8 +1800,12 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 		CursorX:      d.cursorX,
 		CursorY:      d.cursorY,
 		CursorVis:    d.cursorVis,
+		LeftDown:     d.leftDown,
+		LastPadCmd:   d.lastPadCmd,
+		Pads:         padLines,
 		Icons:        icons,
 		Menus:        menus,
+		Taskbar:      a.desktopTaskbarLocked(menus),
 		ExitRect:     exitRect,
 		Windows:      wins,
 		Prompt:       promptSnap,
