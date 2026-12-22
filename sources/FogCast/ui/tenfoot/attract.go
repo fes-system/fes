@@ -683,17 +683,12 @@ func (a *App) attractSnapshotLocked() AttractSnapshot {
 	}
 }
 
+// startLaunchAttractLocked launches the attract title as its full catalog
+// row: the playlist only says the platform is launchable, so firmware and
+// other admission blocks come from the room cache or the host.
 func (a *App) startLaunchAttractLocked(item hostclient.AttractItem) {
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}
-	game := hostclient.Game{
-		ID:         item.GameID,
-		Title:      item.Title,
-		System:     item.Platform,
-		Launchable: item.Launchable,
-		State:      "available",
-		RootOnline: true,
-	}
-	a.startLaunchGameLocked(game)
+	a.launchFromRoomLocked(item.GameID)
 }

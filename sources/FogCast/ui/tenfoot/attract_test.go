@@ -16,6 +16,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestAppEntersAttractAndDismissesOnInput(t *testing.T) {
@@ -152,6 +153,39 @@ func TestAppSkipsAttractWhenDisabledOrModal(t *testing.T) {
 }
 
 func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
+	app, launches := startAttractLaunchApp(t, availableGame("snes-mario", "Mario", "snes"))
+	app.Press(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.Launch.Phase == "ok" || snap.Session.State == "active"
+	})
+	if got := launches(); len(got) != 1 || got[0] != `{"game_id":"snes-mario"}` {
+		t.Fatalf("launches = %#v", got)
+	}
+	if app.Snapshot().Attract.Active {
+		t.Fatal("attract still active after select launch")
+	}
+}
+
+// The attract playlist only says the platform launches. Confirm must use the
+// title's catalog row so a missing firmware opens the importer, not a launch.
+func TestAppAttractSelectOpensFirmwarePickerForMissingFirmware(t *testing.T) {
+	game := availableGame("snes-mario", "Mario", "snes")
+	game.FirmwareRequired = true
+	game.ROMID = "snes-bios"
+	game.ROMRole = protocol.FirmwareRole
+	game.ROMSourceSize = protocol.FirmwareBytes
+	app, launches := startAttractLaunchApp(t, game)
+	app.Press(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.FirmwarePicker.Open
+	})
+	if got := launches(); len(got) != 0 {
+		t.Fatalf("launches = %#v", got)
+	}
+}
+
+func startAttractLaunchApp(t *testing.T, game hostclient.Game) (*App, func() []string) {
+	t.Helper()
 	handle := strings.Repeat("ab", 32)
 	pngBytes := mustPNG(t, 32, 16, color.RGBA{R: 200, G: 20, B: 20, A: 255})
 	var launches []string
@@ -161,8 +195,10 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"games": []hostclient.Game{availableGame("snes-mario", "Mario", "snes")},
+				"games": []hostclient.Game{game},
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games/"+game.ID:
+			_ = json.NewEncoder(w).Encode(game)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/attract":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"idle_seconds": 1,
@@ -202,18 +238,10 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active
 	})
-	app.Press(CmdSelect, time.Now())
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Launch.Phase == "ok" || snap.Session.State == "active"
-	})
-	mu.Lock()
-	got := append([]string(nil), launches...)
-	mu.Unlock()
-	if len(got) != 1 || got[0] != `{"game_id":"snes-mario"}` {
-		t.Fatalf("launches = %#v", got)
-	}
-	if app.Snapshot().Attract.Active {
-		t.Fatal("attract still active after select launch")
+	return app, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), launches...)
 	}
 }
 

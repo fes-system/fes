@@ -107,9 +107,11 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 		a.status = "Stop the running machine before starting a new hardware setup."
 		return
 	}
-	if game, ok := a.room.CachedGame(gameID); ok {
-		a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
-		return
+	if a.room != nil {
+		if game, ok := a.room.CachedGame(gameID); ok {
+			a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
+			return
+		}
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
