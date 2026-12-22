@@ -18,6 +18,7 @@ from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 import argparse
 import hashlib
@@ -1430,6 +1431,16 @@ def ip_clock_rates(data):
     return rates
 
 
+def same_ip_value(written, requested):
+    """Whether Quartus kept a requested parameter: it writes 75.000000 back as 75.0."""
+    if written == requested:
+        return True
+    try:
+        return Decimal(written) == Decimal(requested)
+    except (InvalidOperation, TypeError):
+        return False
+
+
 def generate_core_plls(spec, project, quartus):
     """Write every core PLL module's IOPLL IP into the project; return what each achieved, by module name."""
     return {clock.name: _generate_core_pll(clock, project, quartus) for clock in spec.clocks}
@@ -1450,7 +1461,7 @@ def _generate_core_pll(clock, project, quartus):
             raise ValueError("ip-deploy wrote no " + target.name)
         parameters = ip_parameters(target.read_bytes())
         for key, value in request_params.items():
-            if parameters.get(key) != value:
+            if not same_ip_value(parameters.get(key), value):
                 raise ValueError(f"generated core PLL {target.name} differs from its request: {key}={parameters.get(key)!r}")
         deployed[module_name] = {
             "sha256": sha(target.read_bytes()),
