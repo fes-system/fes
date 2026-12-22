@@ -543,25 +543,31 @@ void TestTheFirstFileEntryIsWhereMainSendsAFile()
 {
 	MisterFileEntry entry;
 	assert(MisterFirstFileEntry("NES;SS3E000000:200000,UART31250,MIDI;FS,NESFDSNSF;H1F2,BIN,Load FDS BIOS;-;", 0, &entry));
-	assert(entry.slot == 1 && entry.extension == "NES");
+	assert(entry.slot == 1 && (entry.extensions == std::vector<std::string>{"NES", "FDS", "NSF"}));
 	// Hidden entries and other pages' entries are not counted; separators
 	// never are.
 	assert(MisterFirstFileEntry("Core;;-;H3O1,A,B;P1,Audio;P1O2,C,D;O3,E,F;F,BINROM,Load;", 1u << 3, &entry));
-	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(entry.slot == 3 && (entry.extensions == std::vector<std::string>{"BIN", "ROM"}));
 	// A file entry on another page counts there (Template_MiSTer's d0P1F1).
 	assert(MisterFirstFileEntry("Template;;-;O[2],TV Mode,NTSC,PAL;P1,Test Page 1;P1-;P1O[5],Opt,Off,On;d0P1F1,BIN;", 0, &entry));
-	assert(entry.slot == 1 && entry.extension == "BIN");
+	assert(entry.slot == 1 && entry.extensions[0] == "BIN");
 	assert(MisterFirstFileEntry("Core;;O1,A,B;P2,Media;P2O2,C,D;P2F,ROM;", 0, &entry));
-	assert(entry.slot == 2 && entry.extension == "ROM");
+	assert(entry.slot == 2 && entry.extensions[0] == "ROM");
 	// A visible h<n> entry counts.
 	assert(MisterFirstFileEntry("Core;;h3O1,A,B;FC,GB;", 1u << 3, &entry));
-	assert(entry.slot == 2 && entry.extension == "GB");
+	assert(entry.slot == 2 && entry.extensions[0] == "GB");
 	// An entry hidden by the mask is not the first file entry.
 	assert(MisterFirstFileEntry("Core;;H2F,ROM;F3,BIN;", 1u << 2, &entry));
-	assert(entry.slot == 3 && entry.extension == "BIN");
+	assert(entry.slot == 3 && entry.extensions[0] == "BIN");
 	assert(!MisterFirstFileEntry("Template;;O1,Aspect ratio,4:3,16:9;", 0, &entry));
 	// A wildcard extension names no file type to send.
 	assert(!MisterFirstFileEntry("Core;;F,*;", 0, &entry));
+	// The file's extension picks its place in the list, on three letters.
+	assert(MisterFirstFileEntry("SNES;;FS1,SFCSMCBINBS ;", 0, &entry));
+	assert((entry.extensions == std::vector<std::string>{"SFC", "SMC", "BIN", "BS"}));
+	assert(MisterExtensionIndex(entry, "sfc") == 0 && MisterExtensionIndex(entry, "smc") == 1);
+	assert(MisterExtensionIndex(entry, "bs") == 3 && MisterExtensionIndex(entry, "binary") == 2);
+	assert(MisterExtensionIndex(entry, "") == 0 && MisterExtensionIndex(entry, "zip") == 0);
 }
 
 void IdentifyAndStart(De25MisterShellCoreDriver& driver, const CoreDescriptor& descriptor)
@@ -591,6 +597,18 @@ void TestAFileGoesToTheFirstEntryAsMainSendsIt()
 	assert((fake.files[4] == std::vector<std::uint16_t>{0x53, 0}));
 	assert((fake.gpo & FesMisterShellGpFileSelectMask) == 0);
 	assert(!fake.dropped);
+
+	// A named file goes as its own type, and an unknown one as the first.
+	fake.files.clear();
+	driver.NameMedia("fds");
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1 << 6 | 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e46, 0x4453}));
+	fake.files.clear();
+	driver.NameMedia("bin");
+	assert(driver.LoadMedia(bytes, 100).ok());
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[1] == std::vector<std::uint16_t>{0x56, 0x2e4e, 0x4553}));
 }
 
 // From 1.6 the data words of a file go through the shell's burst, a bank at
@@ -1266,6 +1284,15 @@ void TestOnlyAFileWithBatteryRamKeepsASave()
 	rom[6] = 0; rom[7] = 0x01;
 	assert(driver.KeepsSave(rom));
 	assert(!driver.KeepsSave({'N', 'E', 'S', 0x1a}));
+	// A Famicom disk is its own save; an NSF has none.
+	rom[7] = 0;
+	driver.NameMedia("fds");
+	assert(driver.KeepsSave(rom));
+	driver.NameMedia("nsf");
+	assert(!driver.KeepsSave(rom));
+	driver.NameMedia("nes");
+	assert(!driver.KeepsSave(rom));
+	rom[6] = 0x02;
 	// A file entry that opens no save, or a core that cannot write one back.
 	for (const char* config : {"SNES;;F1,SFC;D0RD,Save Backup RAM;", "SNES;;FS1,SFC;"}) {
 		fake.config = config;

@@ -471,13 +471,23 @@ are not saved.
 
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
-declares (`mister.gba`: `gba_bios`). `readCoreEntrySlot` puts them ahead
+declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
+files only and required there). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
 is the file alone and the core keeps its built-in firmware. The ROMs count
 against the stream's 32 MiB limit, so a file that fills it is refused with
 them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
+A MiSTer core takes a file as the type its extension names (the NES core:
+`.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
+under, and the launch sends its extension with the stream
+(`X-FogCast-Media-Extension`). A file without a known name goes as the
+core's first type. Kit software that reads the extension reports
+`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
+in `misterTypedFiles`, the host checks it and refuses a kit without it, since
+that kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -2227,9 +2237,11 @@ Home (optional `home_room` id) are local to the tenfoot process (CLI
 `-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
 `-home-room` and optional `tenfoot.json` prefs). Start and Home open
 `home_room` as the root; if it is unset or cannot open, the built-in Home
-(`example.home`) opens. There is no room picker. `-home library` keeps the
-bare library grid only for diagnostic harnesses that drive it; the old
-`tenfoot.json` `home` choice is not read.
+(`example.home`) opens. There is no room picker. The old `tenfoot.json`
+`home` choice is not read, and `-home` accepts only `rooms`, which older kit
+images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
+`home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
+`"home":"library"` no longer selects the Library grid.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -3583,7 +3595,7 @@ coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
 ## Native kit launcher
 
-The kit UI is `fogcast-tenfoot -gfx menu-display -home rooms`. The base-image
+The kit UI is `fogcast-tenfoot -gfx menu-display`. The base-image
 supervisor starts it after the runtime and agent, and starts the kit host during
 activation so the launcher can check for an existing session before its first
 frame. `ui/launcherconfig` reads the

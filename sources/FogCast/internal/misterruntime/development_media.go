@@ -60,7 +60,8 @@ func (c *Client) LoadMediaStream(ctx context.Context, path string, b protocol.De
 		DataRoot           string `json:"data_root,omitempty"`
 		GameID             string `json:"game_id,omitempty"`
 		BaseMediaID        string `json:"base_media_id,omitempty"`
-	}{2, "load_media_stream", path, b.PackageID, b.Generation, size, root, b.GameID, b.BaseMediaID})
+		Extension          string `json:"extension,omitempty"`
+	}{2, "load_media_stream", path, b.PackageID, b.Generation, size, root, b.GameID, b.BaseMediaID, b.Extension})
 	if err != nil {
 		return Protocol2Response{}, err
 	}

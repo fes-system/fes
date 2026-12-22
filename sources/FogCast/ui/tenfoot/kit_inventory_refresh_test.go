@@ -66,7 +66,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 	if err := saveTenfootPrefs(prefs, tenfootPrefs{SafeAreaPct: DefaultSafeAreaPct, SetupDone: true}); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{GFX: "menu-display", KitHost: true, APIBase: server.URL, Home: "rooms", HomeSet: true, PrefsPath: prefs}.normalized()
+	opts := Options{GFX: "menu-display", KitHost: true, APIBase: server.URL, PrefsPath: prefs}.normalized()
 	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)

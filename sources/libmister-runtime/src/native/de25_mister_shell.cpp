@@ -622,17 +622,31 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
 			const std::size_t comma = entry.find(',');
 			if (comma == std::string::npos) return false;
-			std::string extension = entry.substr(comma + 1, 3);
-			extension.erase(extension.find_last_not_of(' ') + 1);
-			if (extension.empty() || extension.find_first_of("*?,") != std::string::npos) return false;
+			// Three letters each, padded with spaces, up to the next comma.
+			const std::string list = entry.substr(comma + 1, entry.find(',', comma + 1) - comma - 1);
+			std::vector<std::string> extensions;
+			for (std::size_t from = 0; from < list.size(); from += 3) {
+				std::string extension = list.substr(from, 3);
+				extension.erase(extension.find_last_not_of(' ') + 1);
+				if (extension.empty() || extension.find_first_of("*?") != std::string::npos) break;
+				extensions.push_back(extension);
+			}
+			if (extensions.empty()) return false;
 			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
-			found->extension = extension;
+			found->extensions = std::move(extensions);
 			found->opens_save = opens_save;
 			return found->slot < 64;
 		}
 		++position;
 	}
 	return false;
+}
+
+std::size_t MisterExtensionIndex(const MisterFileEntry& entry, const std::string& extension)
+{
+	for (std::size_t index = 0; index < entry.extensions.size() && index < 4; ++index)
+		if (CaseEqual(entry.extensions[index], extension.substr(0, 3).c_str())) return index;
+	return 0;
 }
 
 bool MisterSaveTrigger(const std::string& config, std::uint32_t mask, MisterSaveEntry* found)
@@ -1137,6 +1151,12 @@ Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& byte
 	return SendGame(bytes, nullptr, deadline);
 }
 
+void De25MisterShellCoreDriver::NameMedia(const std::string& extension)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	extension_ = extension;
+}
+
 bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -1145,6 +1165,10 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
+	// An FDS game saves by writing its disk; an NSF has nothing to save.
+	const std::string& type = entry.extensions[MisterExtensionIndex(entry, extension_)];
+	if (CaseEqual(type, "FDS")) return true;
+	if (CaseEqual(type, "NSF")) return false;
 	// The NES core offers its save for every cartridge, battery or not; Main
 	// writes none until the game does. The iNES header says which has one: a
 	// battery (byte 6 bit 1) or a Vs. System board (byte 7).
@@ -1214,9 +1238,10 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	MisterFileEntry entry;
 	if (!MisterFirstFileEntry(config_, mask, &entry))
 		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
-	// user_io_file_tx: the index is the extension's position (the first, 0)
-	// above the slot, then the name's extension with its dot, upper case.
-	const std::string name = "." + entry.extension;
+	// user_io_file_tx: the index is the extension's position above the slot
+	// (user_io_ext_idx), then the extension with its dot, upper case.
+	const std::size_t type = MisterExtensionIndex(entry, extension_);
+	const std::string name = "." + entry.extensions[type];
 	auto letter = [&](std::size_t at) {
 		return std::uint16_t(at < name.size() ? std::toupper(static_cast<unsigned char>(name[at])) : 0);
 	};
@@ -1227,7 +1252,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	std::vector<std::uint8_t> snes;
 	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(stream_file);
 	const std::vector<std::uint8_t>& file = snes.empty() ? stream_file : snes;
-	error = shell_.Exchange(kFileIoTarget, {0x55, entry.slot}, nullptr, deadline);
+	error = shell_.Exchange(kFileIoTarget, {0x55, std::uint16_t(type << 6 | entry.slot)}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
 		nullptr, deadline);

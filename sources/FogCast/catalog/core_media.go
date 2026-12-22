@@ -533,12 +533,13 @@ func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackag
 
 // SetCoreEntryMediaName records the basename one unit's selected medium was
 // imported under. It writes only while the package, unit and media ID still
-// match the caller's selection. The name is display text and never a path.
+// match the caller's selection. The name is display text and never a path; a
+// MiSTer port's file is sent as the type its extension names.
 func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPackageID string, unit uint8, mediaID, name string) (CoreEntry, error) {
 	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackageID) != nil || protocol.ValidateDigest(mediaID) != nil || !protocol.ValidMediaUnit(unit) {
 		return CoreEntry{}, fmt.Errorf("%w: invalid media name identity", ErrInvalidCoreEntry)
 	}
-	if !AdmitCoreEntryMediaName(name) {
+	if !AdmitSlotMediaName("blob", name) {
 		return CoreEntry{}, fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -547,8 +548,8 @@ func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPacka
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE core_entry_media SET media_name = ?
-		WHERE game_id = ? AND unit = ? AND media_id = ?
-		AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = core_entry_media.game_id AND e.package_id = ?)`, name, gameID, unit, mediaID, expectedPackageID)
+		WHERE game_id = ? AND unit = ? AND media_id = ? AND (? OR media_role = 'blob')
+		AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = core_entry_media.game_id AND e.package_id = ?)`, name, gameID, unit, mediaID, AdmitCoreEntryMediaName(name), expectedPackageID)
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("update core entry media name: %w", err)
 	}
@@ -557,10 +558,14 @@ func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPacka
 		return CoreEntry{}, fmt.Errorf("count core entry media name: %w", err)
 	}
 	if changed != 1 {
-		if _, err := scanCoreEntry(tx.QueryRowContext(ctx, coreEntrySelect+` WHERE e.game_id = ?`, gameID).Scan); errors.Is(err, sql.ErrNoRows) {
+		entry, err := scanCoreEntry(tx.QueryRowContext(ctx, coreEntrySelect+` WHERE e.game_id = ?`, gameID).Scan)
+		if errors.Is(err, sql.ErrNoRows) {
 			return CoreEntry{}, ErrCoreEntryNotFound
 		} else if err != nil {
 			return CoreEntry{}, fmt.Errorf("read core entry after media name selection mismatch: %w", err)
+		}
+		if slot, ok := entry.Slot(unit); ok && entry.PackageID == expectedPackageID && slot.MediaID == mediaID {
+			return CoreEntry{}, fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
 		}
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
@@ -579,6 +584,17 @@ func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPacka
 // change takes. A disk set needs it, since a live change picks its path from
 // the name.
 func AdmitCoreEntryMediaName(name string) bool {
-	return len(name) <= 255 && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl) &&
-		(protocol.AdmitLiveMediaName(name) || protocol.AdmitZx80TapeMediaName(name))
+	return plainMediaName(name) && (protocol.AdmitLiveMediaName(name) || protocol.AdmitZx80TapeMediaName(name))
+}
+
+// AdmitSlotMediaName also takes any basename with an extension for a file
+// sent to the core as it is (role blob): a MiSTer core picks the file's type
+// by that extension.
+func AdmitSlotMediaName(role, name string) bool {
+	return AdmitCoreEntryMediaName(name) ||
+		role == "blob" && plainMediaName(name) && !strings.ContainsAny(name, `/\`) && protocol.MediaExtension(name) != ""
+}
+
+func plainMediaName(name string) bool {
+	return len(name) <= 255 && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
 }

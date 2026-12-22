@@ -953,6 +953,7 @@ gba_bios = "/path/to/gba_bios.bin"
 | Port | Id | Size | Without it |
 | --- | --- | --- | --- |
 | `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
+| `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
 
 At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
 (`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
