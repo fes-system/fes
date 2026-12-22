@@ -533,8 +533,8 @@ class DE25MenuPackageTests(unittest.TestCase):
             revision, identities, execution, captured)
         capture_calls = []
 
-        def fake_capture(selected, *, minimal_scanout=True):
-            capture_calls.append(minimal_scanout)
+        def fake_capture(selected, *, minimal_scanout=True, edid=False):
+            capture_calls.append((minimal_scanout, edid))
             return captured if selected == revision else None
 
         builder = SimpleNamespace(capture=fake_capture)
@@ -545,7 +545,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             actual = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                 identities, execution=execution, identity_version=2)
             self.assertEqual(actual, expected)
-            self.assertEqual(capture_calls, [True])
+            self.assertEqual(capture_calls, [(True, True)])
             tools = producer._authenticate_tools(self.root, cache_root=self.root / 'unrelated-oss-cache')
             authenticate.assert_called_once_with(builder, '/explicit-pro')
             self.assertEqual({name: tool.path for name, tool in tools.items()}, paths)
