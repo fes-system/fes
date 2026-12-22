@@ -95,14 +95,14 @@ func textContrastFailures(f Frame, min float64) []string {
 			}
 			covered = true
 			if under.Kind == OpRect && under.Color.A == 255 {
-				if c := contrastRatio(op.Color, under.Color); c < min {
+				if c := ContrastRatio(op.Color, under.Color); c < min {
 					out = append(out, fmt.Sprintf("%q %s on %s (%.2f)", op.Text, FormatHexColor(op.Color), FormatHexColor(under.Color), c))
 				}
 			}
 			break
 		}
 		if !covered && f.Clear.A == 255 {
-			if c := contrastRatio(op.Color, f.Clear); c < min {
+			if c := ContrastRatio(op.Color, f.Clear); c < min {
 				out = append(out, fmt.Sprintf("%q %s on clear %s (%.2f)", op.Text, FormatHexColor(op.Color), FormatHexColor(f.Clear), c))
 			}
 		}

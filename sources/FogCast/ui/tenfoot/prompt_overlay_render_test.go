@@ -110,9 +110,9 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name:        "firmware card hint",
-			keyFragment: "|18|r|",
-			draw:        drawFirmwareCard,
+			name: "firmware card hint",
+			slot: "fwc-hint",
+			draw: drawFirmwareCard,
 			set: func(snap *Snapshot) string {
 				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, LicenceView: true}
 				return firmwareCardHint(snap.Affinity, snap.FirmwareCard)

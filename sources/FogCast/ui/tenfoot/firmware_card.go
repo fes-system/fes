@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -114,7 +115,7 @@ func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardMode
 		c.Secondary = setupAction
 	}
 	if firstUse {
-		c.Footnote = append(c.Footnote, "Shown once. Open it again with Firmware in the "+familyLabel+" workbench.")
+		c.Footnote = append(c.Footnote, "Shown once. Open it again from Y Menu › Firmware on the "+familyLabel+" screen.")
 	}
 	return c, true
 }
@@ -340,12 +341,81 @@ func firmwareCardHint(kind InputKind, snap FirmwareCardSnapshot) string {
 	return hint + "  ·  " + backWord(kind) + " back"
 }
 
+// firmwareCardLook is the card on the retro grid: the room grid's scale
+// (512×300 logical at least, as stdlib retro.lua) and the theme's faces and
+// inks, each checked against the surface it sits on.
+type firmwareCardLook struct {
+	s                         int
+	pal                       settingsControlPalette
+	kicker, ink, dim, wellInk gfx.Color
+	primaryInk                gfx.Color
+}
+
+func firmwareCardLookFor(snap Snapshot) firmwareCardLook {
+	g := snap.Screen
+	s := max(1, min(g.contentWidth()/512, g.contentHeight()/300))
+	pal := settingsPaletteFor(snap)
+	return firmwareCardLook{
+		s:          s,
+		pal:        pal,
+		kicker:     readableInk(pal.hiTop, []gfx.Color{pal.barBG}, 4.5, pal.textLight, pal.textDark),
+		ink:        readableInk(pal.textDark, []gfx.Color{pal.panel}, 4.5, pal.textLight),
+		dim:        readableInk(pal.bevelDark, []gfx.Color{pal.panel}, 3, readableInk(pal.textDark, []gfx.Color{pal.panel}, 4.5, pal.textLight)),
+		wellInk:    readableInk(pal.textDark, []gfx.Color{pal.well}, 4.5, pal.textLight),
+		primaryInk: readableInk(pal.textDark, []gfx.Color{pal.hiTop, pal.hiBot}, 4.5, pal.textLight),
+	}
+}
+
+// readableInk is want when it reaches min against every surface colour,
+// else the alternative that reads best there.
+func readableInk(want gfx.Color, on []gfx.Color, min float64, alts ...gfx.Color) gfx.Color {
+	worst := func(c gfx.Color) float64 {
+		w := 21.0
+		for _, s := range on {
+			w = math.Min(w, rooms.ContrastRatio(c, s))
+		}
+		return w
+	}
+	if worst(want) >= min {
+		return want
+	}
+	best, bestRatio := want, worst(want)
+	for _, c := range alts {
+		if r := worst(c); r > bestRatio {
+			best, bestRatio = c, r
+		}
+	}
+	return best
+}
+
+// Logical sizes on the retro grid (pixels at scale 1).
 const (
-	firmwareCardPad     = 28
-	firmwareCardTitlePx = 30
-	firmwareCardBodyPx  = 22
-	firmwareCardNotePx  = 18
+	firmwareCardPad     = 12
+	firmwareCardHeaderH = 16
+	firmwareCardTitle   = 12
+	firmwareCardText    = 8
+	firmwareCardButtonH = 20
+	firmwareCardMaxW    = 420
 )
+
+// px is a logical text size in pixels for face: the terminal face's bitmap
+// is drawn at twice the size, as retro.lua draws it.
+func (l firmwareCardLook) px(size int, face gfx.Weight) int {
+	if face == gfx.WeightTerminal {
+		return size * l.s * 2
+	}
+	return size * l.s
+}
+
+// step is one line of text: the terminal face's bitmap has room above and
+// below its glyphs, so its lines sit 7/8 of its size apart, as the system
+// view's (14 logical pixels for size 8).
+func (l firmwareCardLook) step(size int, face gfx.Weight) int {
+	if face == gfx.WeightTerminal {
+		return l.px(size, face) * 7 / 8
+	}
+	return gfx.TextHeightWeight(l.px(size, face), face) + 3*l.s
+}
 
 // firmwareCardPlan is the card's wrapped copy for one width.
 type firmwareCardPlan struct {
@@ -354,123 +424,168 @@ type firmwareCardPlan struct {
 	notes          [][]string
 }
 
-func planFirmwareCard(c firmwareCardContent, inner int) firmwareCardPlan {
-	p := firmwareCardPlan{title: gfx.WrapTextWeight(c.Title, firmwareCardTitlePx, inner, 2, gfx.WeightBold)}
+func planFirmwareCard(c firmwareCardContent, inner int, l firmwareCardLook) firmwareCardPlan {
+	title, body := l.pal.titleFace, l.pal.bodyFace
+	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title)}
+	wrap := func(text string, width, lines int) []string {
+		return gfx.WrapTextWeight(text, l.px(firmwareCardText, body), width, lines, body)
+	}
 	for _, text := range c.Body {
-		p.body = append(p.body, gfx.WrapText(text, firmwareCardBodyPx, inner, 3))
+		p.body = append(p.body, wrap(text, inner, 3))
 	}
 	for _, text := range c.Licence {
-		p.licences = append(p.licences, gfx.WrapText(text, firmwareCardNotePx, inner-24, 4))
+		p.licences = append(p.licences, wrap(text, inner-12*l.s, 4))
 	}
 	for _, text := range c.Footnote {
-		p.notes = append(p.notes, gfx.WrapText(text, firmwareCardNotePx, inner, 2))
+		p.notes = append(p.notes, wrap(text, inner, 2))
 	}
 	return p
 }
 
-// height is the card's paper height for this plan.
-func (p firmwareCardPlan) height() int {
-	h := 2*firmwareCardPad + gfx.TextHeightWeight(loungeKickerPx, gfx.WeightBold) + 6
-	h += len(p.title)*(gfx.TextHeightWeight(firmwareCardTitlePx, gfx.WeightBold)+2) + 10
+// height is the card's panel height for this plan.
+func (p firmwareCardPlan) height(l firmwareCardLook) int {
+	s, body := l.s, l.pal.bodyFace
+	h := 2*s + firmwareCardHeaderH*s + 8*s
+	h += len(p.title)*l.step(firmwareCardTitle, l.pal.titleFace) + 6*s
 	for _, lines := range p.body {
-		h += len(lines)*lineStep(firmwareCardBodyPx, gfx.WeightRegular) + 8
+		h += len(lines)*l.step(firmwareCardText, body) + 4*s
 	}
 	for _, lines := range p.licences {
-		h += len(lines)*lineStep(firmwareCardNotePx, gfx.WeightRegular) + 30
+		h += len(lines)*l.step(firmwareCardText, body) + 14*s
 	}
 	for _, lines := range p.notes {
-		h += len(lines)*lineStep(firmwareCardNotePx, gfx.WeightRegular) + 8
+		h += len(lines)*l.step(firmwareCardText, body) + 2*s
 	}
-	return h + 12 + loungeButtonH
+	return h + 8*s + firmwareCardButtonH*s + firmwareCardPad*s
 }
 
-// firmwareCardRect is the card's paper inside the safe content area: as tall
+// firmwareCardRect is the card's panel inside the safe content area: as tall
 // as its copy, and full height for the licence page.
-func firmwareCardRect(g Screen, card FirmwareCardSnapshot) rectI {
-	w := min(840, g.contentWidth()-48)
+func firmwareCardRect(snap Snapshot) rectI {
+	g, card, l := snap.Screen, snap.FirmwareCard, firmwareCardLookFor(snap)
+	w := min(firmwareCardMaxW*l.s, g.contentWidth()-48)
 	h := g.contentHeight() - 32
 	if !card.LicenceView {
-		h = min(h, planFirmwareCard(card.Content, w-2*firmwareCardPad).height())
+		h = min(h, planFirmwareCard(card.Content, w-2*firmwareCardPad*l.s, l).height(l))
 	}
 	return rectI{X: g.contentLeft() + (g.contentWidth()-w)/2, Y: g.contentTop() + (g.contentHeight()-h)/2, W: w, H: h}
 }
 
-// drawFirmwareCard draws the paper dialog over a dimmed screen.
+// drawFirmwareCard draws the card as a retro window over the dimmed screen:
+// a bevelled panel with a header strip, as the system view's Y menu.
 func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	card := snap.FirmwareCard
 	if !card.Open {
 		return
 	}
-	g := snap.Screen
-	r := firmwareCardRect(g, card)
+	l := firmwareCardLookFor(snap)
+	s, pal := l.s, l.pal
+	r := firmwareCardRect(snap)
 	x, y, w, h := r.X, r.Y, r.W, r.H
-	dimOutsidePanel(dev, g, rectI{x - 4, y - 4, w + 8, h + 8})
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(w + 8), H: float32(h + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeSurface)
+	dimOutsidePanel(dev, snap.Screen, r)
+	dev.FillRect(gfx.Rect{X: float32(x + 4*s), Y: float32(y + 4*s), W: float32(w), H: float32(h)}, pal.barBG)
+	drawRetroBevel(dev, r, pal.panel, pal.bevelLight, pal.bevelDark, s, false)
+	header := rectI{x + 2*s, y + 2*s, w - 4*s, firmwareCardHeaderH * s}
+	dev.FillRect(gfx.Rect{X: float32(header.X), Y: float32(header.Y), W: float32(header.W), H: float32(header.H)}, pal.barBG)
 	c := card.Content
-	inner := w - 2*firmwareCardPad
-	cx, cy := x+firmwareCardPad, y+firmwareCardPad
-	bottom := y + h - firmwareCardPad - loungeButtonH - 12
-	cy += loungeLine(dev, labels, used, cx, cy, inner, loungeKickerPx, true, loungeSecondary, strings.ToUpper(c.Kicker)) + 6
+	pad := firmwareCardPad * s
+	inner := w - 2*pad
+	cx := x + pad
+	kh := gfx.TextHeightWeight(l.px(firmwareCardText, pal.titleFace), pal.titleFace)
+	drawRetroLine(dev, labels, used, "", x+8*s, header.Y+(header.H-kh)/2, w-16*s, firmwareCardText*s, pal.titleFace, l.kicker, strings.ToUpper(c.Kicker))
+	cy := header.Y + header.H + 8*s
+	body := pal.bodyFace
+	bodyStep := l.step(firmwareCardText, body)
+	line := func(text string, x, y, w int, color gfx.Color) {
+		drawRetroLine(dev, labels, used, "", x, y, w, firmwareCardText*s, body, color, text)
+	}
 	if card.LicenceView {
-		cy += loungeLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, loungeText, "Licences and sources") + 12
+		drawRetroLine(dev, labels, used, "", cx, cy, inner, firmwareCardTitle*s, pal.titleFace, l.ink, "LICENCES AND SOURCES")
+		cy += l.step(firmwareCardTitle, pal.titleFace) + 6*s
 		var lines []string
-		for _, line := range c.LicenceView[min(card.Scroll, len(c.LicenceView)):] {
-			if strings.TrimSpace(line) == "" {
+		for _, text := range c.LicenceView[min(card.Scroll, len(c.LicenceView)):] {
+			if strings.TrimSpace(text) == "" {
 				lines = append(lines, "")
 				continue
 			}
-			lines = append(lines, gfx.WrapText(line, firmwareCardNotePx, inner, 8)...)
+			lines = append(lines, gfx.WrapTextWeight(text, l.px(firmwareCardText, body), inner, 8, body)...)
 		}
-		step := lineStep(firmwareCardNotePx, gfx.WeightRegular)
-		for i, line := range lines {
-			if cy+step > y+h-firmwareCardPad-step-8 {
+		hintY := y + h - pad - bodyStep
+		for _, text := range lines {
+			if cy+bodyStep > hintY-4*s {
 				break
 			}
-			drawFESLabel(dev, labels, used, fmt.Sprintf("fwc-lic-%d", i), cx, cy, inner, firmwareCardNotePx, line)
-			cy += step
+			line(text, cx, cy, inner, l.ink)
+			cy += bodyStep
 		}
-		loungeLine(dev, labels, used, cx, y+h-firmwareCardPad-step, inner, firmwareCardNotePx, false, loungeSecondary, snap.padHint(firmwareCardHint(snap.Affinity, card)))
+		drawRetroLine(dev, labels, used, "fwc-hint", cx, hintY, inner, firmwareCardText*s, body, l.dim, snap.padHint(firmwareCardHint(snap.Affinity, card)))
 		return
 	}
-	p := planFirmwareCard(c, inner)
-	for _, line := range p.title {
-		cy += loungeLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, loungeText, line) + 2
+	p := planFirmwareCard(c, inner, l)
+	for _, text := range p.title {
+		drawRetroLine(dev, labels, used, "", cx, cy, inner, firmwareCardTitle*s, pal.titleFace, l.ink, text)
+		cy += l.step(firmwareCardTitle, pal.titleFace)
 	}
-	cy += 10
-	paragraph := func(lines []string, px int, color gfx.Color) {
-		for _, line := range lines {
-			if cy+lineStep(px, gfx.WeightRegular) > bottom {
+	cy += 6 * s
+	bottom := y + h - pad - firmwareCardButtonH*s - 8*s
+	paragraph := func(lines []string, color gfx.Color, gap int) {
+		for _, text := range lines {
+			if cy+bodyStep > bottom {
 				return
 			}
-			loungeLine(dev, labels, used, cx, cy, inner, px, false, color, line)
-			cy += lineStep(px, gfx.WeightRegular)
+			line(text, cx, cy, inner, color)
+			cy += bodyStep
 		}
-		cy += 8
+		cy += gap
 	}
 	for _, lines := range p.body {
-		paragraph(lines, firmwareCardBodyPx, loungeText)
+		paragraph(lines, l.ink, 4*s)
 	}
 	for _, lines := range p.licences {
-		boxH := len(lines)*lineStep(firmwareCardNotePx, gfx.WeightRegular) + 20
+		boxH := len(lines)*bodyStep + 8*s
 		if cy+boxH > bottom {
 			break
 		}
-		dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy), W: float32(inner), H: float32(boxH)}, loungeRaised)
-		ly := cy + 10
-		for _, line := range lines {
-			loungeLine(dev, labels, used, cx+12, ly, inner-24, firmwareCardNotePx, false, loungeText, line)
-			ly += lineStep(firmwareCardNotePx, gfx.WeightRegular)
+		drawRetroBevel(dev, rectI{cx, cy, inner, boxH}, pal.well, pal.bevelLight, pal.bevelDark, s, true)
+		ly := cy + 4*s
+		for _, text := range lines {
+			line(text, cx+6*s, ly, inner-12*s, l.wellInk)
+			ly += bodyStep
 		}
-		cy += boxH + 10
+		cy += boxH + 6*s
 	}
 	for _, lines := range p.notes {
-		paragraph(lines, firmwareCardNotePx, loungeSecondary)
+		paragraph(lines, l.dim, 2*s)
 	}
-	bx, by := cx, y+h-firmwareCardPad-loungeButtonH
-	primaryW := loungeButton(snap, dev, labels, used, bx, by, loungeButtonH, selectWord(snap.Affinity), c.Primary, true)
-	loungeOutline(dev, bx-4, by-4, primaryW+8, loungeButtonH+8, 2, loungeAccent)
+	bx, by := cx+12*s, y+h-pad-firmwareCardButtonH*s
+	primaryW := firmwareCardButton(dev, snap, labels, used, l, bx, by, selectWord(snap.Affinity), c.Primary, true)
 	if c.Secondary != "" {
-		loungeButton(snap, dev, labels, used, bx+primaryW+loungeButtonGap, by, loungeButtonH, detailsWord(snap.Affinity), c.Secondary, false)
+		firmwareCardButton(dev, snap, labels, used, l, bx+primaryW+8*s, by, detailsWord(snap.Affinity), c.Secondary, false)
 	}
+}
+
+// firmwareCardButton draws one action with its prompt and returns its width:
+// the primary on the selection bar with the focus frame, as the system
+// view's buttons, the other a raised bevel.
+func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l firmwareCardLook, x, y int, prompt, label string, primary bool) int {
+	s, pal := l.s, l.pal
+	text := strings.TrimSpace(snap.padHint(prompt) + "  " + label)
+	size := firmwareCardText * s
+	w := retroMeasure(text, size, pal.titleFace) + 16*s
+	h := firmwareCardButtonH * s
+	r := rectI{x, y, w, h}
+	ink := l.ink
+	if primary {
+		drawRetroGradient(dev, r, pal.hiTop, pal.hiBot, max(2, min(firmwareCardButtonH, 8)))
+		ink = l.primaryInk
+	} else {
+		drawRetroBevel(dev, r, pal.panel, pal.bevelLight, pal.bevelDark, s, false)
+	}
+	th := gfx.TextHeightWeight(l.px(firmwareCardText, pal.titleFace), pal.titleFace)
+	drawRetroLine(dev, labels, used, "", x+8*s, y+(h-th)/2, w-16*s, size, pal.titleFace, ink, text)
+	if primary {
+		loungeOutline(dev, x-2*s, y-2*s, w+4*s, h+4*s, s, pal.textLight)
+		drawRetroLine(dev, labels, used, "", x-11*s, y+(h-th)/2, 10*s, size, gfx.WeightPixel, pal.hiTop, "▶")
+	}
+	return w
 }
