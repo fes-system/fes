@@ -224,8 +224,16 @@ shows a family, including after **Next system**; the Sinclair setup room,
 which the Systems shelf opens for the ZX81 family, asks on opening. Tenfoot shows it
 once per family: **A** (*Continue to …*) records the family in `tenfoot.json`
 under `firmware_info_seen`; **B** closes the card and leaves the workbench
-without recording it, so it shows again next time. The workbench's
-**Firmware** button in either room reopens it at any time.
+without recording it, so it shows again next time. **Y Menu › Firmware** on
+the system view, and the workbench's **Firmware** button, reopen it at any
+time.
+
+The card is a retro window like the system view's Y menu: a bevelled panel
+with the kicker on a header strip, the pixel face for its title and buttons,
+the terminal face for its copy, and the licence notice in an inset well. The
+primary action sits on the selection bar with the focus frame. Other themes
+draw the same layout in their own colours and faces. Captures:
+`TestFirmwareCardRender` with `FES_ROOM_SCREENSHOT_DIR` set.
 
 The card says which models' firmware is built in, with the licence name and
 notice, or which file each other model needs and that it is chosen in
