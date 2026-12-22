@@ -348,6 +348,8 @@ const (
 	firmwareCardText    = 8
 	firmwareCardButtonH = 20
 	firmwareCardMaxW    = 420
+	// The primary's ▶ mark sits in this inset left of the buttons.
+	firmwareCardButtonInset = 12
 )
 
 // firmwareCardPlan is the card's wrapped copy for one width.
@@ -355,11 +357,17 @@ type firmwareCardPlan struct {
 	title          []string
 	body, licences [][]string
 	notes          [][]string
+	// buttonRows is 2 when the two actions do not fit side by side: the
+	// secondary then goes under the primary.
+	buttonRows int
 }
 
-func planFirmwareCard(c firmwareCardContent, inner int, l retroLook) firmwareCardPlan {
+func planFirmwareCard(snap Snapshot, c firmwareCardContent, inner int, l retroLook) firmwareCardPlan {
 	title, body := l.pal.titleFace, l.pal.bodyFace
-	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title)}
+	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title), buttonRows: 1}
+	if c.Secondary != "" && firmwareCardButtonInset*l.s+firmwareCardButtonWidth(snap, l, selectWord(snap.Affinity), c.Primary)+8*l.s+firmwareCardButtonWidth(snap, l, detailsWord(snap.Affinity), c.Secondary) > inner {
+		p.buttonRows = 2
+	}
 	wrap := func(text string, width, lines int) []string {
 		return gfx.WrapTextWeight(text, l.px(firmwareCardText, body), width, lines, body)
 	}
@@ -389,7 +397,12 @@ func (p firmwareCardPlan) height(l retroLook) int {
 	for _, lines := range p.notes {
 		h += len(lines)*l.step(firmwareCardText, body) + 2*s
 	}
-	return h + 8*s + firmwareCardButtonH*s + firmwareCardPad*s
+	return h + 8*s + p.buttonsHeight(l) + firmwareCardPad*s
+}
+
+// buttonsHeight is the height of the action rows.
+func (p firmwareCardPlan) buttonsHeight(l retroLook) int {
+	return p.buttonRows*firmwareCardButtonH*l.s + (p.buttonRows-1)*8*l.s
 }
 
 // firmwareCardRect is the card's panel inside the safe content area: as tall
@@ -399,7 +412,7 @@ func firmwareCardRect(snap Snapshot) rectI {
 	w := min(firmwareCardMaxW*l.s, g.contentWidth()-48)
 	h := g.contentHeight() - 32
 	if !card.LicenceView {
-		h = min(h, planFirmwareCard(card.Content, w-2*firmwareCardPad*l.s, l).height(l))
+		h = min(h, planFirmwareCard(snap, card.Content, w-2*firmwareCardPad*l.s, l).height(l))
 	}
 	return rectI{X: g.contentLeft() + (g.contentWidth()-w)/2, Y: g.contentTop() + (g.contentHeight()-h)/2, W: w, H: h}
 }
@@ -454,13 +467,13 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 		drawRetroLine(dev, labels, used, "fwc-hint", cx, hintY, inner, firmwareCardText*s, body, l.dim, snap.padHint(firmwareCardHint(snap.Affinity, card)))
 		return
 	}
-	p := planFirmwareCard(c, inner, l)
+	p := planFirmwareCard(snap, c, inner, l)
 	for _, text := range p.title {
 		drawRetroLine(dev, labels, used, "", cx, cy, inner, firmwareCardTitle*s, pal.titleFace, l.ink, text)
 		cy += l.step(firmwareCardTitle, pal.titleFace)
 	}
 	cy += 6 * s
-	bottom := y + h - pad - firmwareCardButtonH*s - 8*s
+	bottom := y + h - pad - p.buttonsHeight(l) - 8*s
 	paragraph := func(lines []string, color gfx.Color, gap int) {
 		for _, text := range lines {
 			if cy+bodyStep > bottom {
@@ -490,10 +503,14 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 	for _, lines := range p.notes {
 		paragraph(lines, l.dim, 2*s)
 	}
-	bx, by := cx+12*s, y+h-pad-firmwareCardButtonH*s
+	bx, by := cx+firmwareCardButtonInset*s, y+h-pad-p.buttonsHeight(l)
 	primaryW := firmwareCardButton(dev, snap, labels, used, l, bx, by, selectWord(snap.Affinity), c.Primary, true)
 	if c.Secondary != "" {
-		firmwareCardButton(dev, snap, labels, used, l, bx+primaryW+8*s, by, detailsWord(snap.Affinity), c.Secondary, false)
+		sx, sy := bx+primaryW+8*s, by
+		if p.buttonRows == 2 {
+			sx, sy = bx, by+(firmwareCardButtonH+8)*s
+		}
+		firmwareCardButton(dev, snap, labels, used, l, sx, sy, detailsWord(snap.Affinity), c.Secondary, false)
 	}
 }
 
@@ -502,9 +519,9 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 // view's buttons, the other a raised bevel.
 func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l retroLook, x, y int, prompt, label string, primary bool) int {
 	s, pal := l.s, l.pal
-	text := strings.TrimSpace(snap.padHint(prompt) + "  " + label)
+	text := firmwareCardButtonText(snap, prompt, label)
 	size := firmwareCardText * s
-	w := retroMeasure(text, size, pal.titleFace) + 16*s
+	w := min(firmwareCardButtonWidth(snap, l, prompt, label), firmwareCardMaxButtonW(snap, l))
 	h := firmwareCardButtonH * s
 	r := rectI{x, y, w, h}
 	ink := l.ink
@@ -521,4 +538,21 @@ func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 		drawRetroLine(dev, labels, used, "", x-11*s, y+(h-th)/2, 10*s, size, gfx.WeightPixel, pal.hiTop, "▶")
 	}
 	return w
+}
+
+func firmwareCardButtonText(snap Snapshot, prompt, label string) string {
+	return strings.TrimSpace(snap.padHint(prompt) + "  " + label)
+}
+
+// firmwareCardButtonWidth is an action's natural width: its prompt and label
+// in the pixel face with the button's padding.
+func firmwareCardButtonWidth(snap Snapshot, l retroLook, prompt, label string) int {
+	return retroMeasure(firmwareCardButtonText(snap, prompt, label), firmwareCardText*l.s, l.pal.titleFace) + 16*l.s
+}
+
+// firmwareCardMaxButtonW is the widest a button may be: the card's inner
+// width after the ▶ inset. A longer label is cut to fit.
+func firmwareCardMaxButtonW(snap Snapshot, l retroLook) int {
+	r := firmwareCardRect(snap)
+	return r.W - 2*firmwareCardPad*l.s - firmwareCardButtonInset*l.s
 }
