@@ -323,6 +323,7 @@ verify_root() {
 /etc/init.d/S15fes-ethaddr
 /etc/init.d/S20mister-network
 /etc/init.d/S21fes-time
+/etc/init.d/S22fes-provision
 /usr/sbin/ntpd
 /etc/init.d/S40fes-kit-software
 /etc/init.d/S49fogcast-target-smoke
