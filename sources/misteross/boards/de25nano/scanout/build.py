@@ -742,7 +742,9 @@ def verify_hdmi_inputs(project, inputs, hps, *, profile="scanout", board_file="f
     for name, pin in (("hdmi_sda_sync", "HDMI_I2C_SDA"), ("hdmi_int_sync", "HDMI_TX_INT")):
         if name + "<={" + name + "[0]," + pin + "};" not in board:
             raise ValueError("HDMI input first-stage binding changed")
-    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]||edid_busy)"):
+    # Only the scanout board has the EDID reader, which holds off HDMI setup while it reads.
+    hold = "||edid_busy" if board_file == "fes_de25_scanout_board.v" else ""
+    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]" + hold + ")"):
         if binding not in board:
             raise ValueError("HDMI input controller bypassed synchronizer")
     return {**expected, "input_clock_hz": 50000000, "input_stages": 2,
