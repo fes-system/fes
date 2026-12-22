@@ -298,6 +298,11 @@ class Machine:
             manifest_fields['source'] = self._source_table(fields, root)
         return encode_manifest(manifest_fields)
 
+    def _build_manifest(self, record, payload, root):
+        if type(self).manifest is Machine.manifest:
+            return self.manifest(record, payload, root=root)
+        return self.manifest(record, payload)
+
     def rom_map(self, record, payload):
         """Bind the base image and the firmware size; no bitstream location is patched."""
         return json.dumps({'format': 1, 'device': DEVICE, 'encoding': UPLOAD_ENCODING,
@@ -386,7 +391,7 @@ class Machine:
                 'hardware_acceptance': False, 'normal_kit_acceptance': False}, indent=2, sort_keys=True) + '\n')
             if compile_only:
                 return output
-            encoded = self.manifest(record, output / 'core.rbf', root=root)
+            encoded = self._build_manifest(record, output / 'core.rbf', root)
             (output / 'manifest.toml').write_bytes(encoded)
             if not uploads_firmware(spec):
                 return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'))

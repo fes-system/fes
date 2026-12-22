@@ -523,6 +523,13 @@ class MachineProducerTests(unittest.TestCase):
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
                 atari_st.manifest(record, payload, root=tampered)
+            with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
+                atari_st.MACHINE._build_manifest(record, payload, tampered)
+
+        # Subclasses with a 2-arg manifest override (like Pc386Machine) must keep working in Machine.build().
+        pc386_record = self.record(pc386, '486sx', {**self.tools, 'yosys': 'explicit fixture yosys'})
+        pc386_manifest = tomllib.loads(pc386.MACHINE._build_manifest(pc386_record, payload, self.root).decode())
+        self.assertEqual(pc386_manifest['source']['license'], 'GPL-3.0-only')
 
         oversized = copy.copy(atari_st.MACHINE)
         oversized.source_notice = shared.SourceNotice(
