@@ -19,8 +19,8 @@ class AudioCaptureTests(unittest.TestCase):
             i = argv.index('-f'); j = argv.index('-i', i)
             return real_popen(argv[:i] + ['-re','-f','lavfi','-i',
                 'anullsrc=channel_layout=stereo:sample_rate=48000'] + argv[j+2:], **kwargs)
-        for kit, video, device in (('A', 'fes-shadowcast-hil', 'hw:CARD=S3,DEV=0'),
-                                   ('B', 'fes-4kpro-hil', 'hw:CARD=D4KPRO,DEV=0')):
+        for kit, video, device in (('B', 'fes-4kpro-hil', 'hw:CARD=D4KPRO,DEV=0'),
+                                   ('D25', 'fes-ms2109-hil', 'hw:CARD=S3,DEV=0')):
             with self.subTest(kit=kit), tempfile.TemporaryDirectory() as tmp:
                 mapping = {'kit':kit,'hil_video':'/dev/v4l/by-id/'+video}
                 with mock.patch.object(audio, 'capture_identity', return_value=mapping), \
@@ -38,7 +38,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_failed_start_with_uncertain_cleanup_is_marked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             with mock.patch.object(audio, 'capture_identity', side_effect=audio.AudioError('mapping failed')), \
                  mock.patch.object(recorder, '_abort_start', side_effect=RuntimeError('stuck')):
                 with self.assertRaises(audio.AudioError) as caught:
@@ -47,7 +47,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_stuck_audio_reader_marks_cleanup_and_preserves_shared_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.wait.return_value = 0
             recorder.reader = mock.Mock(); recorder.reader.is_alive.return_value = True
@@ -64,6 +64,24 @@ class AudioCaptureTests(unittest.TestCase):
             with self.assertRaises(audio.AudioError): audio.AudioRecorder(Path(tmp), 'C')
             # The DE25 kits share one switched HDMI capture.
             self.assertEqual(audio.kit_capture('CBL'), audio.kit_capture('D25'))
+
+    def test_kit_a_refuses_local_powerboat_audio_capture(self):
+        mapping = audio.kit_capture('A')
+        self.assertEqual(mapping['loop'], 'fes-shadowcast-hil')
+        self.assertEqual(mapping['service'], 'fes-shadowcast-fanout.service')
+        self.assertEqual(mapping['bridge'], 'clawz')
+        self.assertEqual(mapping['stream'], 'http://192.168.10.172:8092/stream')
+        self.assertNotIn('card', mapping)
+        self.assertNotIn('raw', mapping)
+        self.assertNotIn('usb', mapping)
+        self.assertNotEqual(mapping, audio.kit_capture('D25'))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(audio.AudioError, 'no local Powerboat audio capture'):
+                audio.AudioRecorder(Path(tmp), 'A')
+        with self.assertRaisesRegex(audio.AudioError, 'bridged from clawz'):
+            audio.capture_identity('A')
+        with self.assertRaisesRegex(audio.AudioError, 'bridged from clawz'):
+            audio.local_kit_capture('A')
 
     def test_kit_d25_binds_the_shadowcast_behind_the_ms2109_loopback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,7 +182,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_progress_writer_failure_is_latched_and_blocks_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.stdout = iter(['out_time_us=10\n'])
             recorder.progress = mock.Mock(); recorder.progress.write.side_effect = OSError('disk full')
@@ -176,7 +194,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_early_progress_eof_blocks_input_while_recorder_is_running(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.reader_ended.set()
             with self.assertRaisesRegex(audio.AudioError, 'progress reader'):
@@ -184,7 +202,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_truncated_pcm_is_rejected_even_if_header_claims_a_second(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             with wave.open(str(recorder.path), 'wb') as wav:
                 wav.setnchannels(2); wav.setsampwidth(2); wav.setframerate(48000)
                 wav.writeframes(bytes(48000*4))
@@ -203,7 +221,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_audio_progress_stalled_after_start_blocks_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.last_advance_ns = time.monotonic_ns()-audio.MAX_PROGRESS_STALL_NS-1
             with self.assertRaisesRegex(audio.AudioError, 'progress stalled'):
@@ -211,7 +229,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_audio_progress_must_cover_each_observation_window(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.wait.return_value = 0
             recorder.reader = mock.Mock(); recorder.reader.is_alive.return_value = False
