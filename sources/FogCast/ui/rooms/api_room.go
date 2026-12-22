@@ -49,6 +49,22 @@ func (r *Instance) installRoom() *lua.LTable {
 		L.Push(lua.LString(name))
 		return 1
 	}))
+	// room.dev_mode() is {hold, user} on a kit in developer mode, else nil.
+	t.RawSetString("dev_mode", L.NewFunction(func(L *lua.LState) int {
+		var dev DevMode
+		if r.opts.DevMode != nil {
+			dev = r.opts.DevMode()
+		}
+		if !dev.Enabled {
+			L.Push(lua.LNil)
+			return 1
+		}
+		row := L.NewTable()
+		row.RawSetString("hold", lua.LBool(dev.Hold))
+		row.RawSetString("user", lua.LString(dev.User))
+		L.Push(row)
+		return 1
+	}))
 	// room.modal(open) tells the launcher the room has a menu of its own
 	// open: Back and Y then reach on_input as "back" and "details" until
 	// the room calls room.modal(false).

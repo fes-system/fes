@@ -172,6 +172,18 @@ class LicenceScanTest(unittest.TestCase):
             with self.assertRaises(port_licenses.LicenceError):
                 port_licenses.compiled_files(tmp, "NES")
 
+    def test_compiled_files_refuse_a_kind_the_scan_does_not_read(self):
+        # Quartus compiles a SOURCE_FILE by its extension; the scan once skipped it.
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, port_files())
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SOURCE_FILE rtl/nes.v\n"})
+            with self.assertRaisesRegex(port_licenses.LicenceError, "rtl/nes.v as SOURCE_FILE"):
+                port_licenses.compiled_files(tmp, "NES")
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SDC_FILE NES.sdc\n"
+                                          "set_global_assignment -name MISC_FILE rtl/pll.cmp\n"
+                                          "set_global_assignment -name TOP_LEVEL_ENTITY sys_top\n"})
+            self.assertEqual(port_licenses.compiled_files(tmp, "NES"), ["NES.sv"])
+
     def test_scan_uses_repository_default_only_with_a_root_licence(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tree(tmp, port_files())

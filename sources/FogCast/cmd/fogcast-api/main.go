@@ -24,6 +24,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/kitdev"
 	"github.com/fes-system/fes/sources/software/internal/kithost"
 	"github.com/fes-system/fes/sources/software/internal/mediasession"
 	"github.com/fes-system/fes/sources/software/internal/metadata"
@@ -618,7 +619,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		return 1
 	}
 	if *kitMode {
-		if setter, ok := fogcastService.(interface{ SetDataPartitionExpander(fogcast.DataPartitionExpander) }); ok {
+		if setter, ok := fogcastService.(interface {
+			SetDataPartitionExpander(fogcast.DataPartitionExpander)
+		}); ok {
 			setter.SetDataPartitionExpander(kitDataPartitionExpander{indexPath: paths.Index})
 		}
 	}
@@ -666,8 +669,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	mux.Handle("/monitor", hostapi.MonitorHandler())
 	mux.Handle("/api/", handler)
 	if *kitMode {
-		// The kit's own screen sets its wired address; this listener is
-		// loopback only.
+		// The kit's own screen sets its developer mode and wired address;
+		// this listener is loopback only.
+		mux.Handle("/api/v1/kit/dev-mode", hostapi.KitDevModeHandler(kitdev.New(kitdev.DefaultPath, kitdev.DefaultUserPath)))
 		if network := startKitNetwork(ctx, stderr); network != nil {
 			defer network.Close()
 			kitNetwork := hostapi.KitNetworkHandler(network)
