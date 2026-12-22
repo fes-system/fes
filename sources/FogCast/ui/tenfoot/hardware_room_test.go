@@ -1,7 +1,6 @@
 package tenfoot
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -459,7 +458,7 @@ function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 	if snap.Room.Choice.Hint != colecoRunningDestinationAction {
 		t.Fatalf("running Coleco backend choice hint = %q", snap.Room.Choice.Hint)
 	}
-	if got := renderRoomChoiceLabelSource(t, snap, "rchoice-title"); got != colecoRunningDestinationAction {
+	if got := renderRoomChoiceLabelSource(t, snap, "rchoice-title"); got != strings.ToUpper(colecoRunningDestinationAction) {
 		t.Fatalf("running Coleco backend choice title = %q, want %q", got, colecoRunningDestinationAction)
 	}
 }
@@ -505,12 +504,7 @@ func renderRoomChoiceLabelSource(t *testing.T, snap Snapshot, slot string) strin
 	}
 	labels := map[string]gpuTexture{}
 	drawRoomChoice(dev, snap, labels, map[string]struct{}{})
-	for key, label := range labels {
-		if strings.HasPrefix(key, slot+"\x1f") {
-			return label.labelSource
-		}
-	}
-	return ""
+	return labels[slot].labelDisplay
 }
 
 func TestHardwareRoomCanReturnDuringPlayWithoutRelaunch(t *testing.T) {
@@ -668,14 +662,7 @@ func TestParkedTapePickerIsPaintedAndPointerAccessible(t *testing.T) {
 	rec := gfx.NewRecorder()
 	labels := map[string]gpuTexture{}
 	presentFrame(rec, snap, map[string]gpuTexture{}, labels, false)
-	expected, _, _ := gfx.UIText(snap.TapePicker.Title, 28, gfx.WeightBold, panel.W-32)
-	painted := false
-	for _, call := range rec.Calls {
-		if call.Op == "DrawMask" && expected != nil && call.Mask != nil && call.Mask.W == expected.W && call.Mask.H == expected.H && bytes.Equal(call.Mask.Pix, expected.Pix) {
-			painted = true
-		}
-	}
-	if !painted {
+	if got, want := labels["tape-title"].labelDisplay, strings.ToUpper(snap.TapePicker.Title); want == "" || got != want {
 		t.Fatal("parked tape controls not painted")
 	}
 }

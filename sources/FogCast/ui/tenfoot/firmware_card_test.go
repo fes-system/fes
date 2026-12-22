@@ -411,7 +411,7 @@ func TestFirmwareCardRender(t *testing.T) {
 				snap.FirmwareCard = card
 				r := firmwareCardRect(snap)
 				// The panel's shadow falls 4 logical pixels right and down.
-				shadow := 4 * firmwareCardLookFor(snap).s
+				shadow := 4 * retroLookFor(snap).s
 				if r.X < snap.Screen.contentLeft() || r.Y < snap.Screen.contentTop() || r.X+r.W+shadow > snap.Screen.Width-snap.Screen.Safe.Right || r.Y+r.H+shadow > snap.Screen.Height-snap.Screen.Safe.Bottom {
 					t.Fatalf("card escapes the safe area: %+v safe %+v", r, snap.Screen.Safe)
 				}

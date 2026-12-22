@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -341,53 +340,6 @@ func firmwareCardHint(kind InputKind, snap FirmwareCardSnapshot) string {
 	return hint + "  ·  " + backWord(kind) + " back"
 }
 
-// firmwareCardLook is the card on the retro grid: the room grid's scale
-// (512×300 logical at least, as stdlib retro.lua) and the theme's faces and
-// inks, each checked against the surface it sits on.
-type firmwareCardLook struct {
-	s                         int
-	pal                       settingsControlPalette
-	kicker, ink, dim, wellInk gfx.Color
-	primaryInk                gfx.Color
-}
-
-func firmwareCardLookFor(snap Snapshot) firmwareCardLook {
-	g := snap.Screen
-	s := max(1, min(g.contentWidth()/512, g.contentHeight()/300))
-	pal := settingsPaletteFor(snap)
-	return firmwareCardLook{
-		s:          s,
-		pal:        pal,
-		kicker:     readableInk(pal.hiTop, []gfx.Color{pal.barBG}, 4.5, pal.textLight, pal.textDark),
-		ink:        readableInk(pal.textDark, []gfx.Color{pal.panel}, 4.5, pal.textLight),
-		dim:        readableInk(pal.bevelDark, []gfx.Color{pal.panel}, 3, readableInk(pal.textDark, []gfx.Color{pal.panel}, 4.5, pal.textLight)),
-		wellInk:    readableInk(pal.textDark, []gfx.Color{pal.well}, 4.5, pal.textLight),
-		primaryInk: readableInk(pal.textDark, []gfx.Color{pal.hiTop, pal.hiBot}, 4.5, pal.textLight),
-	}
-}
-
-// readableInk is want when it reaches min against every surface colour,
-// else the alternative that reads best there.
-func readableInk(want gfx.Color, on []gfx.Color, min float64, alts ...gfx.Color) gfx.Color {
-	worst := func(c gfx.Color) float64 {
-		w := 21.0
-		for _, s := range on {
-			w = math.Min(w, rooms.ContrastRatio(c, s))
-		}
-		return w
-	}
-	if worst(want) >= min {
-		return want
-	}
-	best, bestRatio := want, worst(want)
-	for _, c := range alts {
-		if r := worst(c); r > bestRatio {
-			best, bestRatio = c, r
-		}
-	}
-	return best
-}
-
 // Logical sizes on the retro grid (pixels at scale 1).
 const (
 	firmwareCardPad     = 12
@@ -398,25 +350,6 @@ const (
 	firmwareCardMaxW    = 420
 )
 
-// px is a logical text size in pixels for face: the terminal face's bitmap
-// is drawn at twice the size, as retro.lua draws it.
-func (l firmwareCardLook) px(size int, face gfx.Weight) int {
-	if face == gfx.WeightTerminal {
-		return size * l.s * 2
-	}
-	return size * l.s
-}
-
-// step is one line of text: the terminal face's bitmap has room above and
-// below its glyphs, so its lines sit 7/8 of its size apart, as the system
-// view's (14 logical pixels for size 8).
-func (l firmwareCardLook) step(size int, face gfx.Weight) int {
-	if face == gfx.WeightTerminal {
-		return l.px(size, face) * 7 / 8
-	}
-	return gfx.TextHeightWeight(l.px(size, face), face) + 3*l.s
-}
-
 // firmwareCardPlan is the card's wrapped copy for one width.
 type firmwareCardPlan struct {
 	title          []string
@@ -424,7 +357,7 @@ type firmwareCardPlan struct {
 	notes          [][]string
 }
 
-func planFirmwareCard(c firmwareCardContent, inner int, l firmwareCardLook) firmwareCardPlan {
+func planFirmwareCard(c firmwareCardContent, inner int, l retroLook) firmwareCardPlan {
 	title, body := l.pal.titleFace, l.pal.bodyFace
 	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title)}
 	wrap := func(text string, width, lines int) []string {
@@ -443,7 +376,7 @@ func planFirmwareCard(c firmwareCardContent, inner int, l firmwareCardLook) firm
 }
 
 // height is the card's panel height for this plan.
-func (p firmwareCardPlan) height(l firmwareCardLook) int {
+func (p firmwareCardPlan) height(l retroLook) int {
 	s, body := l.s, l.pal.bodyFace
 	h := 2*s + firmwareCardHeaderH*s + 8*s
 	h += len(p.title)*l.step(firmwareCardTitle, l.pal.titleFace) + 6*s
@@ -462,7 +395,7 @@ func (p firmwareCardPlan) height(l firmwareCardLook) int {
 // firmwareCardRect is the card's panel inside the safe content area: as tall
 // as its copy, and full height for the licence page.
 func firmwareCardRect(snap Snapshot) rectI {
-	g, card, l := snap.Screen, snap.FirmwareCard, firmwareCardLookFor(snap)
+	g, card, l := snap.Screen, snap.FirmwareCard, retroLookFor(snap)
 	w := min(firmwareCardMaxW*l.s, g.contentWidth()-48)
 	h := g.contentHeight() - 32
 	if !card.LicenceView {
@@ -478,7 +411,7 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 	if !card.Open {
 		return
 	}
-	l := firmwareCardLookFor(snap)
+	l := retroLookFor(snap)
 	s, pal := l.s, l.pal
 	r := firmwareCardRect(snap)
 	x, y, w, h := r.X, r.Y, r.W, r.H
@@ -567,7 +500,7 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 // firmwareCardButton draws one action with its prompt and returns its width:
 // the primary on the selection bar with the focus frame, as the system
 // view's buttons, the other a raised bevel.
-func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l firmwareCardLook, x, y int, prompt, label string, primary bool) int {
+func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l retroLook, x, y int, prompt, label string, primary bool) int {
 	s, pal := l.s, l.pal
 	text := strings.TrimSpace(snap.padHint(prompt) + "  " + label)
 	size := firmwareCardText * s
