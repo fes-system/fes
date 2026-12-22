@@ -171,7 +171,7 @@ func TestLocalJoystickMatrixAxisAndOtherCores(t *testing.T) {
 	keys := NewKeyboardSink()
 	var keyboardPosts, portPosts int
 	keys.SetPoster(func(context.Context, localhid.MatrixPost, uint64) error { keyboardPosts++; return nil })
-	sink := &controllerPortsSink{keys: keys, poster: func(context.Context, string, uint64, uint8, uint8, uint16) error { portPosts++; return nil }}
+	sink := &controllerPortsSink{keys: keys, poster: func(context.Context, string, uint64, uint8, uint16, uint16) error { portPosts++; return nil }}
 	if err := sink.bind(&ControllerBinding{PackageID: "package", Generation: 1}); err != nil {
 		t.Fatal(err)
 	}

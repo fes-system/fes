@@ -564,6 +564,8 @@ type App struct {
 	settingsWired string
 	// network is the kit's wired address choice in Settings › Network.
 	network settingsNetworkState
+	// coreOptions is the running MiSTer port's menu, shown by Settings → Core settings.
+	coreOptions settingsCoreOptionsState
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.

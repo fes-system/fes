@@ -164,7 +164,7 @@ func testDomainDigest(domain string, payload []byte) string {
 func makeSyntheticAgentShellArchive(t *testing.T, priv ed25519.PrivateKey) ([]byte, map[string][]byte, string, string) {
 	t.Helper()
 	const (
-		ifaceSHA = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015"
+		ifaceSHA = "72198f9f9e2b86c4d4c53b582275c1a29f9457d3f63d8f593611642493045209"
 		clkSHA   = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6"
 		regionID = "0x01000000"
 	)

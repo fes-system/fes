@@ -396,7 +396,11 @@ Physical HDMI capture remains required for scanout timing/scaling checks,
 `fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks
 that need the analog/HDMI sink itself. Network audio lets a kit without
 HDMI capture hardware still record the runtime PCM tap.
-In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
-use network frame capture and qualify Quake audio from the hardware
-`fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
-allowing them to run across multiple DE25 kits without a capture dongle.
+In DE25 HIL, all CPU-HDMI cores default to network video and audio capture
+across all dynamically discovered DE25 kits (`fes.menu` and `fes.ramtest`
+remain on HDMI capture on J8G unless `DE25_CAPTURE_MODE=network` is set):
+`fes.pc386` (`486sx`/`486dx`) and `fes.pcp5` qualify Quake audio from the
+hardware `fes.capture.pc386-native` (`PCM1`) ring, `de25_conformance.py`
+consumes `/api/v1/session/audio/stream?format=wav` via `--audio-url`, and
+`verify_fesos_2b.py` supports `--audio-mode auto|hdmi|network` against
+`/v1/audio/stream?format=wav`.

@@ -3,7 +3,10 @@ package protocol
 import (
 	"io"
 	"net/http"
+	"path"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 const MaxDevelopmentMediaBytes int64 = 16384
@@ -17,15 +20,33 @@ const HostTargetIDHeader = "X-FogCast-Target-ID"
 // It is checked by FogCast; the local runtime load_media wire shape is unchanged.
 type DevelopmentMediaBinding struct {
 	GameID, BaseMediaID string
-	Stream              bool // Selected explicitly by the stream endpoint, never inferred from size.
-	Role                string
-	PackageID           string
-	Generation          uint64
-	Target              string // Host-only binding; not sent to the local runtime.
-	TargetID            string
+	// Extension is the streamed file's, lower case without its dot, for a
+	// MiSTer core that picks a file's type by it. Empty when it is not known.
+	Extension  string
+	Stream     bool // Selected explicitly by the stream endpoint, never inferred from size.
+	Role       string
+	PackageID  string
+	Generation uint64
+	Target     string // Host-only binding; not sent to the local runtime.
+	TargetID   string
+}
+
+var mediaExtension = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+
+// MediaExtension is a file name's extension as DevelopmentMediaBinding holds
+// it, or empty for a name without a usable one.
+func MediaExtension(name string) string {
+	extension := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	if !mediaExtension.MatchString(extension) {
+		return ""
+	}
+	return extension
 }
 
 func (b DevelopmentMediaBinding) Valid() bool {
+	if b.Extension != "" && (!b.Stream || !mediaExtension.MatchString(b.Extension)) {
+		return false
+	}
 	if (b.GameID != "" || b.BaseMediaID != "") && (!ValidMediaGameID(b.GameID) || ValidateDigest(b.BaseMediaID) != nil) {
 		return false
 	}
@@ -64,6 +85,9 @@ func (b DevelopmentMediaBinding) SetHeaders(h http.Header) {
 	if b.GameID != "" {
 		h.Set(MediaGameHeader, b.GameID)
 		h.Set(MediaBaseHeader, b.BaseMediaID)
+	}
+	if b.Extension != "" {
+		h.Set(MediaExtensionHeader, b.Extension)
 	}
 	h.Set(CorePackageIDHeader, b.PackageID)
 	h.Set(CoreGenerationHeader, strconv.FormatUint(b.Generation, 10))

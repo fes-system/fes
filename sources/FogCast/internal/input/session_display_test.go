@@ -181,7 +181,7 @@ func TestSourceDisconnectRetiresOnlyItsSuppressedKeys(t *testing.T) {
 
 func TestControllerPublicationCannotReleaseDisplayFocus(t *testing.T) {
 	ports := &controllerPortsSink{keys: NewKeyboardSink(), binding: &ControllerBinding{PackageID: "package", Generation: 1},
-		poster: func(context.Context, string, uint64, uint8, uint8, uint16) error { return nil }}
+		poster: func(context.Context, string, uint64, uint8, uint16, uint16) error { return nil }}
 	ports.setDisplayFocus(true)
 	if err := ports.releaseSource(sourceRemote); err != nil {
 		t.Fatal(err)

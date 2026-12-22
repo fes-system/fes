@@ -15,6 +15,7 @@ import (
 )
 
 type mediaController struct {
+	extension string
 	fakeDevelopmentController
 	calls  int
 	stream bool
@@ -22,7 +23,7 @@ type mediaController struct {
 
 func (c *mediaController) LoadDevelopmentMedia(_ context.Context, size int64, body io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
 	c.calls++
-	c.stream = binding.Stream
+	c.stream, c.extension = binding.Stream, binding.Extension
 	data, err := io.ReadAll(body)
 	if err != nil || int64(len(data)) != size || binding.PackageID != strings.Repeat("a", 64) || binding.Generation != 9 {
 		panic("wrong media transport")
@@ -66,6 +67,32 @@ func TestMediaStreamHTTPExplicitRouteAndAdmission(t *testing.T) {
 				t.Fatal("rejected request dispatched")
 			}
 		})
+	}
+}
+
+func TestMediaStreamHTTPCarriesTheFileExtension(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	controller := &mediaController{}
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(controller), httpapi.WithKitLease(manager))
+	for _, tc := range []struct {
+		values []string
+		want   int
+	}{{nil, 200}, {[]string{"fds"}, 200}, {[]string{""}, 400}, {[]string{"FDS"}, 400}, {[]string{"f/s"}, 400}, {[]string{"fds", "nes"}, 400}} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/development/media-stream", strings.NewReader("x"))
+		r.Header.Set("Authorization", "Bearer bearer")
+		r.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+		r.Header.Set("Content-Type", "application/octet-stream")
+		(protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9}).SetHeaders(r.Header)
+		for _, value := range tc.values {
+			r.Header.Add(protocol.MediaExtensionHeader, value)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.want || (tc.want == 200 && controller.extension != strings.Join(tc.values, "")) {
+			t.Fatalf("%q: status=%d extension=%q", tc.values, w.Code, controller.extension)
+		}
 	}
 }
 

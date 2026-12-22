@@ -986,6 +986,8 @@ func settingsSectionDescription(id string) string {
 		return "HDMI resolution, refresh rate (Hz), TV safe area, surround bezel and UI theme."
 	case settingsSectionEffects:
 		return "DE25 CPU HDMI CRT filters (scanlines, aperture grille, shadow mask, bloom), scale and sync."
+	case settingsSectionCoreOptions:
+		return "The running MiSTer core's own menu: region, palette, sound and controller choices. The kit keeps them for its next game."
 	case settingsSectionControllers:
 		return "Connected gamepads, live button test, visual remapping and A/B swap."
 	case settingsSectionBluetooth:
@@ -1011,7 +1013,7 @@ func settingsSectionDescription(id string) string {
 
 func settingsSectionGroup(id string) int {
 	switch id {
-	case settingsSectionDisplay, settingsSectionEffects, settingsSectionControllers, settingsSectionBluetooth:
+	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth:
 		return 0 // Hardware & Picture
 	default:
 		return 1 // Library & System
@@ -1020,7 +1022,7 @@ func settingsSectionGroup(id string) int {
 
 func settingsSectionIconID(id string) string {
 	switch id {
-	case settingsSectionDisplay, settingsSectionEffects, settingsSectionControllers, settingsSectionBluetooth,
+	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth,
 		settingsSectionFolders, settingsSectionFirmware, settingsSectionStorage, settingsSectionNetwork,
 		settingsSectionUpdates, settingsSectionAbout, settingsSectionBrowse:
 		return id
