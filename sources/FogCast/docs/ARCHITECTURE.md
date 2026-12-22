@@ -3039,8 +3039,12 @@ Renew and release use empty POST bodies at `/v1/kit/renew` and
 `/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. Ownership becomes available only after successful cleanup;
-failed recovery leaves it blocked. Agent startup performs the same cleanup.
+runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+then reaches idle, lease cleanup retries peripheral neutralization once against
+that idle state before blocking the lease; unconfirmed input or unrecovered
+close failures still block. Ownership becomes available only after successful
+cleanup; failed recovery leaves it blocked. Agent startup performs the same
+cleanup.
 The retained uinput device survives lease release. Its event records follow the
 target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
 keeps the button tracked as pressed, and then blocks this cleanup.
