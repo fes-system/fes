@@ -3,9 +3,10 @@
 // scanout display path, the board SDRAM (both chips: the DRAM in one, the
 // system ROM in the other) and raw-frame FVC1 (BGRX8888) HPS DDR capture, a
 // field at a time, for Cortex-A76 CPU HDMI scaling and overlay compositing.
-// The HPS DDR window has two ports (pc386's window and arbiter, its third port
-// unused): port 0 the capture's 128-bit write bursts, port 1 the disc's 64-bit
-// reads and writes of the runtime's CD page and ring. No more than
+// The HPS DDR window's three ports (pc386's window and arbiter): port 0 the
+// capture's 128-bit write bursts, port 1 the disc's 64-bit reads and writes of
+// the runtime's CD page and ring, port 2 the sound's record, the PCM1 ring the
+// runtime's network audio stream reads on any core. No more than
 // WRITES_OWED write bursts are left unanswered on the window master (the
 // bridge takes 16): a new one waits at its start.
 // machine_clk is the player's 30 MHz; the SDRAM conduit brings the
@@ -254,6 +255,35 @@ module fes_de25_cdi_standard #(
         .cd_readdatavalid(p1_readdatavalid), .cd_readdata(p1_readdata)
     );
 
+    // The sound as the HDMI output gets it, 48000 times a second (machine_clk
+    // over 625), left and right averaged: a PCM1 block is mono. The record
+    // never holds the player up; a block DDR has no time for is dropped whole.
+    localparam [9:0] RECORD_CLOCKS = 10'd625;
+    reg  [9:0]         record_count = 10'd0;
+    reg                record_valid = 1'b0;
+    reg  signed [15:0] record_sample = 16'sd0;
+    wire signed [16:0] record_sum = {audio_left[15], audio_left} + {audio_right[15], audio_right};
+    always @(posedge machine_clk) begin
+        record_valid <= record_count == RECORD_CLOCKS - 10'd1;
+        record_count <= record_count == RECORD_CLOCKS - 10'd1 ? 10'd0 : record_count + 10'd1;
+        record_sample <= record_sum[16:1];
+    end
+    wire [28:0] p2_address;
+    wire        p2_write, p2_waitrequest;
+    wire [7:0]  p2_burstcount, p2_byteenable;
+    wire [63:0] p2_writedata;
+    /* verilator lint_off PINCONNECTEMPTY */
+    pc386_native_pcm record (
+        .clk(machine_clk), .reset(p2_reset), .system_clocks(machine_clocks),
+        .sample_valid(record_valid), .sample(record_sample),
+        .s_address(29'd0), .s_burstcount(8'd1), .s_byteenable(8'd0), .s_read(1'b0), .s_write(1'b0),
+        .s_writedata(64'd0), .s_waitrequest(), .s_readdatavalid(),
+        .m_address(p2_address), .m_burstcount(p2_burstcount), .m_byteenable(p2_byteenable),
+        .m_read(), .m_write(p2_write), .m_writedata(p2_writedata),
+        .m_waitrequest(p2_waitrequest), .m_readdatavalid(1'b0)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
     wire [28:0] p1_address;
     wire        p1_read, p1_write, p1_waitrequest, p1_readdatavalid;
     wire [63:0] p1_writedata, p1_readdata;
@@ -312,9 +342,9 @@ module fes_de25_cdi_standard #(
         .p1_readdata(p1_readdata), .p1_readdatavalid(p1_readdatavalid), .p1_read(p1_read),
         .p1_writedata(p1_writedata), .p1_byteenable(p1_byteenable), .p1_write(p1_write),
         .p2_clk(machine_clk), .p2_reset(p2_reset), .p2_drained(p2_drained),
-        .p2_address(29'd0), .p2_burstcount(8'd1), .p2_waitrequest(),
+        .p2_address(p2_address), .p2_burstcount(p2_burstcount), .p2_waitrequest(p2_waitrequest),
         .p2_readdata(), .p2_readdatavalid(), .p2_read(1'b0),
-        .p2_writedata(64'd0), .p2_byteenable(8'd0), .p2_write(1'b0),
+        .p2_writedata(p2_writedata), .p2_byteenable(p2_byteenable), .p2_write(p2_write),
         .m0_address(w0_address), .m0_burstcount(w0_burstcount), .m0_read(w0_read), .m0_write(w0_write),
         .m0_writedata(w0_writedata), .m0_byteenable(w0_byteenable), .m0_waitrequest(w0_waitrequest),
         .m0_readdata(w0_readdata), .m0_readdatavalid(w0_readdatavalid),

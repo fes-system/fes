@@ -74,6 +74,14 @@ module cdi_standard_bench #(
     output wire [23:0] disc_leadout,
     output wire [4:0]  writes_owed
 );
+    // This player makes no sound of its own here. In its place, two ramps
+    // that tell the machine clock and left from right: the record's blocks
+    // carry that clock too, so every sample in them can be checked.
+    wire [14:0] tone = component.machine_clocks[14:0];
+    always @(negedge machine_clk) begin
+        force component.audio_left = 16'sd16384 - $signed({1'b0, tone});
+        force component.audio_right = $signed({3'b000, tone[14:2]}) - 16'sd12000;
+    end
     wire dram_clk, dram_cke, dram_ras_n, dram_cas_n, dram_we_n, dram_dq_oe;
     wire [12:0] dram_addr;
     wire [1:0] dram_ba, dram_cs_n, dram_dqm;

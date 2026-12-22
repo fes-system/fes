@@ -48,6 +48,7 @@ def sources(output):
             BOARD / "pc386/fes_de25_hps_window.v", BOARD / "pc386/fes_de25_window_arbiter.v",
             BOARD / "pc386/fes_de25_window_unpack.v", cdi.RTL / "cdi_disc_ring.sv",
             ROOT / "cores/fes-pc386/rtl/pc386_atapi_media.sv", cdi.RUNTIME / "native/atapi_cd.cpp",
+            ROOT / "cores/fes-pc386/rtl/pc386_native_pcm.sv", cdi.RUNTIME / "linux/audio_tap.cpp",
             BOARD / "shared-rtl/fes_de25_hps_window_control.v", guard,
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
@@ -108,7 +109,7 @@ def run():
                     *(f"-G{k}={v}" for k, v in params.items() if k in declared),
                     *["-I" + str(path) for path in includes(output)],
                     "-CFLAGS", f"-O2 -std=c++17 -DSTEPS={cdi.CORE_STEPS} -DCAP_STEP={cap_step} "
-                    f"-I{cdi.RUNTIME} -I{cdi.RUNTIME.parent / 'include'} -D_FILE_OFFSET_BITS=64",
+                    f"-I{cdi.RUNTIME} -I{cdi.RUNTIME.parent / 'include'} -D_FILE_OFFSET_BITS=64 -pthread", "-LDFLAGS", "-pthread",
                     *map(str, files)], check=True, cwd=ROOT)
     subprocess.run([str(output / "Vcdi_standard_bench")], check=True, cwd=output)
 

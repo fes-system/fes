@@ -50,10 +50,12 @@ CPU_FILES = ("fes_68070.sv", "fes_68070_onchip.sv", "fes_68070_dma.sv", "fes_680
              "fes_68070_uart.sv", "fes_68070_timer.sv", "fes_68070_cpu.sv")
 SDRAM_FILES = ("fes_sdram.v", "fes_sdram_de25.v")
 SHARED_FILES = ("fes_cdi_core.sv", "fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-# The window's two ports are pc386's window and arbiter (its guards with the
-# DE25 reset, as pc386 derives them), and the CD drive's unit is pc386's.
+# The window's ports are pc386's window and arbiter (its guards with the DE25
+# reset, as pc386 derives them), and the CD drive's unit and the sound's
+# record in the window are pc386's.
 WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v")
 CD_UNIT = "sources/misteross/cores/fes-pc386/rtl/pc386_atapi_media.sv"
+RECORD = "sources/misteross/cores/fes-pc386/rtl/pc386_native_pcm.sv"
 LOCAL_FILES = ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl", "cdi-clocks.sdc",
                "machine_pll.ip", "signoff_bases.py", "build.py")
 SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
@@ -62,7 +64,7 @@ SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
            {CPU + name for name in CPU_FILES} |
            {COMMON + "rtl/sdram/" + name for name in SDRAM_FILES} |
            {BOARD + "pc386/" + name for name in WINDOW_FILES} |
-           {CD_UNIT, BOARD + "pc386/derive.py", COMMON + "generated/fes_pc386_atapi_cd.vh"} |
+           {CD_UNIT, RECORD, BOARD + "pc386/derive.py", COMMON + "generated/fes_pc386_atapi_cd.vh"} |
            {BOARD + "spectrum/derive.py",
             BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
@@ -97,6 +99,7 @@ def component_files(sources):
     for name in WINDOW_FILES:
         files[name] = sources[BOARD + "pc386/" + name]
     files["pc386_atapi_media.sv"] = sources[CD_UNIT]
+    files["pc386_native_pcm.sv"] = sources[RECORD]
     files["generated/fes_pc386_atapi_cd.vh"] = sources[COMMON + "generated/fes_pc386_atapi_cd.vh"]
     files["fes_hps_ddr_guard.v"], guard = window.retarget_window_guard(sources[COMMON + "rtl/fes_hps_ddr_guard.v"])
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]

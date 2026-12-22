@@ -22,10 +22,16 @@
 // last phase answers writes after 30000 clocks: the window master then
 // leaves no more than 12 write bursts unanswered, and does reach 12.
 //
+// The sound. The bench puts a known pair of ramps on the player's output;
+// the PCM1 ring in the window must hold their average, a sample every 625
+// machine clocks with none missing, and the runtime's own reader (AudioTap,
+// linked in) must return the newest block from it.
+//
 // Clocks: the SDRAM controller's 90 MHz cut into STEPS steps, the read
 // capture clock on step CAP_STEP, the machine's 30 MHz with its rising edges
 // on the 90's; the peripheral 100 MHz and the pixel 74.25 MHz unrelated.
 #include "Vcdi_standard_bench.h"
+#include "linux/audio_tap.hpp"
 #include "linux/cpu_hdmi.hpp"
 #include "native/atapi_cd.hpp"
 #include "verilated.h"
@@ -40,6 +46,9 @@
 #include <random>
 #include <string>
 #include <vector>
+
+#include <sys/mman.h>
+#include <unistd.h>
 
 #ifndef STEPS
 #define STEPS 8
@@ -75,6 +84,10 @@ constexpr uint32_t kPixel = 0x00f43f10u;
 // The CD page and ring (fes.fabric.pc386-atapi-cd) in the window.
 constexpr uint32_t kCdOffset = 0x02000000u;
 constexpr uint32_t kCdBytes = 0x00500000u;
+// The sound's record: 64 slots of 1024 bytes, then the head.
+constexpr uint32_t kPcmOffset = 0x01005000u, kPcmSlots = 64, kPcmSlotBytes = 1024, kPcmSamples = 256;
+constexpr uint32_t kPcmHead = kPcmSlots * kPcmSlotBytes, kPcmBytes = kPcmHead + 4096;
+constexpr uint32_t kPcmMagic = 0x314d4350u, kPcmClocks = 625;
 constexpr uint32_t kDiscFrames = 3000;
 constexpr uint32_t kOpDiskInfo = 0x10, kOpDiskControl = 0x11, kOpDiskCommit = 0x16, kOpDiskDirty = 0x17;
 constexpr uint32_t kErrorIndex = 2, kErrorArgument = 3;
@@ -170,6 +183,7 @@ struct Board {
     bool toggle = false;
     std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0);
     std::vector<uint8_t> cd = std::vector<uint8_t>(kCdBytes, 0);
+    std::vector<uint8_t> pcm = std::vector<uint8_t>(kPcmBytes, 0);
     mister::native::AtapiCdWindowService service;
     bool serving = false;
     std::mt19937 rng{25};
@@ -264,6 +278,10 @@ struct Board {
                     word = (word & ~(0xffu << (at % 4 * 8))) | (uint32_t(byte) << (at % 4 * 8));
                 } else if (at >= kCdOffset && at < kCdOffset + kCdBytes) {
                     cd[at - kCdOffset] = byte;
+                } else if (at >= kPcmOffset && at < kPcmOffset + kPcmBytes) {
+                    pcm[at - kPcmOffset] = byte;
+                } else {
+                    fail("a write outside the capture, the CD page and the sound's record");
                 }
             }
         }
@@ -444,6 +462,65 @@ struct Board {
                   << "), CD reads " << cd_reads << ", writes_owed " << unsigned(dut.writes_owed) << '\n';
         fail(std::string("no new FVC1 frame ") + what);
     }
+    uint32_t pcm_word(uint32_t at) const {
+        uint32_t v;
+        std::memcpy(&v, &pcm[at], 4);
+        return v;
+    }
+    // What the ramps average to at a machine clock.
+    static int16_t ramp(uint64_t clock) {
+        const int tone = int(clock & 0x7fff);
+        return int16_t((16384 - tone + (tone >> 2) - 12000) >> 1);
+    }
+    // Run until `blocks` more are in the ring, then check each of them: its
+    // place, its samples against the ramps, and that it follows the last.
+    void sound(uint32_t blocks, const char* what) {
+        const uint32_t before = pcm_word(kPcmHead);
+        const uint32_t last = before + blocks;
+        for (uint64_t clocks = 0; pcm_word(kPcmHead) < last && clocks < (blocks + 2) * 170000ull; clocks += 5000)
+            run_clocks(5000);
+        const uint32_t newest = pcm_word(kPcmHead);
+        require(newest >= last && pcm_word(kPcmHead + 4) == kPcmMagic, std::string(what) + ": the sound's record stopped");
+        uint64_t previous = 0;
+        for (uint32_t sequence = before + 1; sequence <= last; ++sequence) {
+            const uint32_t at = ((sequence - 1) % kPcmSlots) * kPcmSlotBytes;
+            require(pcm_word(at) == sequence && pcm_word(at + 4) == kPcmMagic && pcm_word(at + 20) == 48000,
+                    std::string(what) + ": a block's header");
+            require(pcm_word(at + 16) == 0, std::string(what) + ": blocks were dropped");
+            const uint64_t first = pcm_word(at + 8) | uint64_t(pcm_word(at + 12)) << 32;
+            require(!previous || first == previous + kPcmSamples * kPcmClocks, std::string(what) + ": a gap between blocks");
+            previous = first;
+            for (uint32_t i = 0; i < kPcmSamples; ++i) {
+                int16_t got;
+                std::memcpy(&got, &pcm[at + 64 + i * 2], 2);
+                // The sample is registered on the clock before the block's stamp.
+                if (got != ramp(first - 1 + uint64_t(i) * kPcmClocks))
+                    fail(std::string(what) + ": block " + std::to_string(sequence) + " sample " + std::to_string(i) +
+                         " is " + std::to_string(got) + ", not " + std::to_string(ramp(first - 1 + uint64_t(i) * kPcmClocks)));
+            }
+        }
+        std::cout << what << ": sound blocks " << before + 1 << ".." << last << " exact\n";
+    }
+    // The newest block through the runtime's own reader.
+    void tap() {
+        const int fd = memfd_create("cdi-window", 0);
+        require(fd >= 0 && ftruncate(fd, kPcmOffset + kPcmBytes) == 0 &&
+                pwrite(fd, pcm.data(), pcm.size(), kPcmOffset) == ssize_t(pcm.size()), "the reader's window");
+        mister::AudioTap reader;
+        reader.UseWindowFdForTest(fd);
+        reader.Start(nullptr);
+        mister::CapturedAudioChunk chunk;
+        for (int i = 0; i < 50 && chunk.source != "pcm1"; ++i) (void)reader.Capture(0, &chunk);
+        reader.Stop();
+        close(fd);
+        require(chunk.source == "pcm1" && chunk.frames == kPcmSamples && chunk.pcm.size() == kPcmSamples * 4u,
+                "the runtime's reader found no sound in the record");
+        const uint32_t at = ((pcm_word(kPcmHead) - 1) % kPcmSlots) * kPcmSlotBytes + 64;
+        for (uint32_t i = 0; i < kPcmSamples; ++i)
+            require(std::memcmp(&chunk.pcm[i * 4], &pcm[at + i * 2], 2) == 0 &&
+                    std::memcmp(&chunk.pcm[i * 4 + 2], &pcm[at + i * 2], 2) == 0, "the runtime's reader changed the sound");
+        std::cout << "the runtime's reader returns the newest sound block\n";
+    }
     // Frames until one is 768x280 and the colour at every pixel; the
     // program shows it within a few fields of its start.
     void colour(const char* what, bool fresh = false) {
@@ -537,15 +614,20 @@ int main(int argc, char** argv) {
     require(board.dut.disc_present && board.dut.disc_frames == kDiscFrames &&
             board.dut.disc_leadout == leadout(kDiscFrames), "the player did not find the disc");
 
+    board.sound(3, "first run");
+    board.tap();
+
     // A hold keeps the ROM in SDRAM and its refresh; the player starts again.
     // A hold resets the capture writer, which starts its frames again from
     // sequence 1; the window's old frames are cleared here so only new ones count.
     board.ok(2, 0, 0, "hold");
     std::fill(board.capture_ddr.begin(), board.capture_ddr.end(), 0u);
+    std::fill(board.pcm.begin(), board.pcm.end(), uint8_t(0));
     require(board.ok(kInfo, 2, 0, "state") == 2, "a hold dropped the ROM");
     board.run_clocks(200000);
     board.ok(2, 0, 1, "second release");
     board.colour("second run", true);
+    board.sound(2, "second run");
     for (int i = 0; i < 100 && !board.dut.disc_present; ++i) board.run_clocks(20000);
     require(board.dut.disc_present && board.dut.disc_frames == kDiscFrames, "the disc was not found after the hold");
     std::cout << "disc found again after the hold; at most " << board.max_owed

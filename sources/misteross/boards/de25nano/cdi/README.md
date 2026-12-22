@@ -38,7 +38,7 @@ a clock enable). The HDMI reference review and the audio-clock review
 | Part | Where |
 | --- | --- |
 | Shell | `../shared-rtl/fes_cdi_core.sv`. It does five things: the firmware-upload endpoint, writing the ROMs through `cdi_490`'s load port while the machine is held; the mailbox with the session display, audio and the CD drive (unit 3 is `pc386_atapi_media`; units 0..2 and 4..7 answer as having no disk interface); `cdi_disc_ring`, the player's disc from the runtime's CD service, held while its window port is; resets; `fes_sdram_de25` for both chips; and a packer that writes the picture (the MCD212's, the FMV board's where VSD asks) as `FVC1` (BGRX8888) beats, four pixels a beat. |
-| Component | `fes_de25_cdi_standard.v` and `_hw.tcl`. They come from the ST's: the same transport, capture writer and session display, with `fes_de25_raw_capture_dyn` given `FVC1` and its 800-pixel row (200 words), the pitch the kit's CPU-HDMI reader takes for every FVC1 frame (`cpu_hdmi.hpp`); the first kit run, at the picture's 768, showed the shell sheared. The HPS window is pc386's (`../pc386/fes_de25_hps_window.v`, its arbiter and its guard as `../pc386/derive.py` derives it): port 0 the capture, port 1 the disc, port 2 unused. Its ports take the DE10 window's addresses, so the capture's and the CD page's add `FES_APPLICATION_HPS_DDR_WINDOW_BASE`. The shell holds the window master to 12 write bursts unanswered (the bridge allows 16), as the capture window did. |
+| Component | `fes_de25_cdi_standard.v` and `_hw.tcl`. They come from the ST's: the same transport, capture writer and session display, with `fes_de25_raw_capture_dyn` given `FVC1` and its 800-pixel row (200 words), the pitch the kit's CPU-HDMI reader takes for every FVC1 frame (`cpu_hdmi.hpp`); the first kit run, at the picture's 768, showed the shell sheared. The HPS window is pc386's (`../pc386/fes_de25_hps_window.v`, its arbiter and its guard as `../pc386/derive.py` derives it): port 0 the capture, port 1 the disc, port 2 the sound's record: pc386's `pc386_native_pcm.sv` writes what the HDMI output gets, left and right averaged, 48,000 times a second, into the `PCM1` ring at window offset `0x01005000`, which the runtime's network audio stream reads on any core. So a kit with no HDMI capture can still be heard, in mono. Its ports take the DE10 window's addresses, so the capture's and the CD page's add `FES_APPLICATION_HPS_DDR_WINDOW_BASE`. The shell holds the window master to 12 write bursts unanswered (the bridge allows 16), as the capture window did. |
 | Clocks | `machine_pll.ip`, from `CLOCK1_50` through one 3060 MHz VCO: 30 MHz for the machine, 12.289156 MHz for the audio master (48.0045 kHz, 94 ppm fast), 90 MHz for the SDRAM controller (rising edges on the machine's), and 90 MHz 10.008 ns later for the read capture. `cdi-clocks.sdc` is the ST's, with DRAM_CLK from output 2 and the capture multicycle on `dq_capture`. |
 | Spec | `build.py`, for `../machine/board.py`; `STEREO_AUDIO` gives left and right their own wires, as for pc386. |
 | Bench | `make sim` (in CI as `sim-fes-de25-cdi`, the `cdi` lane): `cdi_standard_bench.sv` and `standard_tb.cpp`, with the component, two timing-checking SDRAM chips and the runtime's own CD service (`libmister-runtime` `atapi_cd.cpp`) on a made-up 3000-frame disc. |
@@ -61,6 +61,10 @@ things:
   and waitrequest now and then, then write responses 30,000 clocks late, no
   more than 12 write bursts are left unanswered and 12 are reached; the
   capture and the disc's reads go on.
+- The sound's record: with two known ramps in place of the player's left and
+  right, every sample of the ring's blocks is their average, one every 625
+  machine clocks with none missing, again after a hold, and the runtime's own
+  reader (`AudioTap`) returns the newest block.
 - The upload: the program is written with its CRC and the state reaches 2.
 - A boot: a release, then the program draws plane A full of one CLUT colour.
   The run must give a 768x280 frame in HPS DDR whose every pixel is that
@@ -93,9 +97,10 @@ Mutations it catches:
 - **The 490's ROM has not run through the component.** That it boots rests
   on `cdi_core`'s runs in the core README with the same SDRAM model, together
   with this bench's upload.
-- **Sound is not checked through the shell.** The bench looks at no audio.
-  With no disc the player makes no sound on its own. The stereo wiring is
-  checked only as text. The MCD221's 37.8 kHz (or 18.9 kHz) samples are held
+- **The player's own sound is not checked through the shell.** With no disc
+  it makes none, so the bench puts its ramps on the player's output. The
+  stereo wiring to HDMI is checked only as text, and the record is mono: it
+  cannot tell left from right. The MCD221's 37.8 kHz (or 18.9 kHz) samples are held
   into the 48 kHz output, not resampled. A resampler is the alternative if
   the held samples sound rough.
 - **The capture phase is provisional.** 15.564 ns (10.008 ns from the

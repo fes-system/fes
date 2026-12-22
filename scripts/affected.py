@@ -892,6 +892,8 @@ def fpga_cores(path):
             return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
         if parts[1:] == ('fes-pc386', 'rtl', 'pc386_atapi_media.sv'):
             return ('pc386', 'pcp5', 'cdi'), 'AT ATAPI CD unit, also the CD-i shell\'s unit 3'
+        if parts[1:] == ('fes-pc386', 'rtl', 'pc386_native_pcm.sv'):
+            return ('pc386', 'pcp5', 'cdi'), 'AT sound record in the HPS window, also the CD-i shell\'s'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
                 or parts[2:] == ('sim', 'system_tb.cpp'))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
@@ -997,12 +999,12 @@ BENCH_INPUTS = {
         COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
     # The CD-i machine bench compiles the whole SCC68070, so a change to it
     # runs that bench as well as the processor's own. Its DE25 shell sim
-    # compiles pc386's window, guard derivation and ATAPI CD unit.
+    # compiles pc386's window, guard derivation, ATAPI CD unit and sound record.
     'cdi': frozenset(COMMON + 'rtl/m68070/' + name for name in (
         'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
         'fes_68070_i2c.sv', 'fes_68070_dma.sv')) | frozenset('boards/de25nano/pc386/' + name for name in (
         'fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v', 'derive.py')) | {
-        'cores/fes-pc386/rtl/pc386_atapi_media.sv'},
+        'cores/fes-pc386/rtl/pc386_atapi_media.sv', 'cores/fes-pc386/rtl/pc386_native_pcm.sv'},
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {

@@ -1450,6 +1450,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_cdi_core.sv'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/pc386/fes_de25_window_arbiter.v'), ['cdi', 'pc386'])
         self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_atapi_media.sv'), ['cdi', 'pc386'])
+        self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_native_pcm.sv'), ['cdi', 'pc386'])
         self.assertIn('cdi', self.cores('boards/de25nano/shared-rtl/fes_computer_mailbox.v'))
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/m68070_bench.h'), ['m68070'])
         self.assertEqual(self.cores('scripts/fes_68070_oracle.py'), ['m68070'])
