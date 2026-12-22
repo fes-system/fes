@@ -20,8 +20,9 @@
 ///////////////////////////////////////////////////////////////////////
 // altera message_off 10665
 
-// FES: "static" added to each variable an always block declares with an initial
-// value: Quartus Pro asks for it (Warning 16754).
+// FES: registers with an initial value are declared at module level, not in the
+// always block that uses them. Quartus Pro 26.3 applies a block variable's
+// initial value on every clock, with or without "static", so it holds nothing.
 
 //
 // Use buffer to access SD card. It's time-critical part.
@@ -306,21 +307,21 @@ reg        mouse_we;
 wire [8:0] mouse_data_host;
 reg        mouse_rd;
 
+reg        ps2skip = 0;
+reg  [3:0] stflg = 0;
+reg        old_status_set = 0;
+reg        old_upload_req = 0;
+reg        upload_req = 0;
+reg        old_info = 0;
+reg  [7:0] info_n = 0;
 always@(posedge clk_sys) begin : uio_block
 	reg [15:0] cmd;
 	reg  [2:0] b_wr;
 	reg  [3:0] stick_idx;
 	reg  [7:0] atrig_idx;
 	reg  [3:0] pdsp_idx;
-	static reg        ps2skip = 0;
-	static reg  [3:0] stflg = 0;
 	reg[127:0] status_req;
-	static reg        old_status_set = 0;
-	static reg        old_upload_req = 0;
 	reg [47:0] ffb_data;
-	static reg        upload_req = 0;
-	static reg        old_info = 0;
-	static reg  [7:0] info_n = 0;
 	reg [15:0] tmp1;
 	reg  [7:0] tmp2;
 	reg  [3:0] sdn_r;
@@ -970,6 +971,9 @@ reg  [7:0] vid_de_v;
 // Count once after startup or a timing change, then hold the result.
 reg [23:0] vid_fclks = 0;
 
+reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
+reg [3:0] resto = 0;
+reg calch = 0;
 always @(posedge clk_vid) begin
 	integer hcnt;
 	integer vcnt;
@@ -977,9 +981,6 @@ always @(posedge clk_vid) begin
 	reg [7:0] pcnt;
 	reg [7:0] de_v;
 	reg [15:0] de_h;
-	static reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
-	static reg [3:0] resto = 0;
-	static reg calch = 0;
 
 	if(resto == 1) vid_fclks <= vid_fclks + 1'd1;
 	if(calch & de) ccnt <= ccnt + 1;
@@ -1038,13 +1039,14 @@ reg [31:0] vid_htime = 0;
 reg [31:0] vid_vtime = 0;
 reg [31:0] vid_pix = 0;
 
+reg calch_100 = 0;
+
 // The shell names the first stage of each clk_100 synchronizer uniquely
 // (vs_sync, hs_sync, de_sync, vs_hdmi_sync) so its constraints can select
 // them; upstream cuts every clock group instead.
 always @(posedge clk_100) begin
 	integer vtime, htime, hcnt;
 	reg vs_sync, hs_sync, old_vs2, old_hs2, de_sync, old_de2;
-	static reg calch = 0;
 
 	vs_sync <= vs;
 	hs_sync <= hs;
@@ -1062,7 +1064,7 @@ always @(posedge clk_100) begin
 		hcnt <= 0;
 	end
 
-	if(old_vs2 & ~vs_sync) calch <= 1;
+	if(old_vs2 & ~vs_sync) calch_100 <= 1;
 
 	if(~old_hs2 & hs_sync) begin
 		vid_htime <= htime;
@@ -1072,8 +1074,8 @@ always @(posedge clk_100) begin
 	de_sync   <= de;
 	old_de2  <= de_sync;
 
-	if(calch & de_sync) hcnt <= hcnt + 1;
-	if(old_de2 & ~de_sync) calch <= 0;
+	if(calch_100 & de_sync) hcnt <= hcnt + 1;
+	if(old_de2 & ~de_sync) calch_100 <= 0;
 end
 
 reg [31:0] vid_vtime_hdmi;
