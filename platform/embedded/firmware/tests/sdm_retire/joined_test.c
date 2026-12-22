@@ -331,6 +331,10 @@ static uint32_t probe_read(uint64_t address){
 #if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) || defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
  if(address>=FES_NANO_SPECTRUM48_SCANOUT_BASE && address<=FES_NANO_SPECTRUM48_SCANOUT_BASE+0x70U)
   return scanout_read((unsigned)(address-FES_NANO_SPECTRUM48_SCANOUT_BASE));
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL && defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
+ if(dreamcast_case && address>=0x20010400U && address<0x20010480U)
+  return dc_regs[(address-0x20010400U)/4];
+#endif
  if(address>=0x20010300U && address<0x20010340U)return gp_read(address);
 #endif
 #ifdef FES_TEST_MAC_COEXIST

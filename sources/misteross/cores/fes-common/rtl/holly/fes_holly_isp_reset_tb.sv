@@ -48,6 +48,8 @@ module fes_holly_isp_reset_tb;
     );
     logic [23:0] rgb;
     fes_holly_frame frame (
+        .bin_unretired(1'b0),
+        .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .clk, .reset, .ta_reset(soft_reset[0]), .isp_reset(soft_reset[1]), .row_pending(row_valid),
         .reg_valid, .reg_word, .reg_data, .list_init(reg_valid && reg_word == 'h51),
         .start(reg_valid && reg_word == 'h05), .render_context(4'd0),

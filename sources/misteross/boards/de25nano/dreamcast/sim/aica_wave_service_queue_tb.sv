@@ -6,13 +6,17 @@ module aica_wave_service_queue_tb;
     logic [20:2] word_address=19'h48c;
     logic [3:0] mask;
     logic [31:0] wdata;
-    wire direct_owner_live, voice_line_conflict,quiescent,done,look_allowed,bridge_valid,bridge_write,bridge_no_fill,snoop;
+    wire direct_owner_live, voice_line_conflict,quiescent,done,look_allowed,look_fill,bridge_valid,bridge_write,bridge_no_fill,snoop;
     wire [31:0] rdata,bridge_wdata,posts,drains,forwards,barriers;
     wire [20:2] bridge_word,snoop_word;
     wire [3:0] bridge_mask,occupancy,max_occupancy;
     bit look_hit,look_wait=0,bridge_started,bridge_done,bridge_idle;
     logic [31:0] look_data,bridge_rdata;
     fes_aica_wave_store_queue dut(.*);
+    // The bridge may drain a queued store on a hit. Return the data
+    // immediately but never fill the cache on that same edge.
+    always @(posedge clk)
+        assert (look_fill == (look_allowed && look_hit && !bridge_valid));
     task tick; @(negedge clk); endtask
     initial begin
         repeat(2)tick();reset=0;
@@ -93,6 +97,14 @@ module aica_wave_service_queue_tb;
         #1;assert(!done && !bridge_valid);
         tick();reset=0;bridge_idle=1;
         #1;assert(quiescent && !voice_line_conflict && !done);
+        valid=1; write=0; look_hit=1; look_data=32'h5aa5cafe;
+        #1;assert(done && look_fill && !bridge_valid && rdata==look_data);
+        look_hit=0; write=1; dsp_owner=1; mask=15; bridge_idle=0;
+        #1;assert(done && !look_fill);
+        tick();write=0;dsp_owner=0;bridge_idle=1;look_hit=1;
+        word_address=word_address ^ 19'h4;
+        #1;assert(occupancy==1 && done && look_allowed && !look_fill &&
+                  bridge_valid && bridge_write && rdata==look_data);
         $display("PASS wrapped newest-byte full/partial forwarding and soft/hard reset");
         $finish;
     end

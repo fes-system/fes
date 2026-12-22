@@ -41,7 +41,7 @@ module fes_dreamcast_g2 (
     logic [2:0] trigger [4];
     logic [3:0] direction, disable_at_end, enabled, busy, suspend, trigger_seen;
     logic [6:0] protection_first, protection_last;
-    logic [31:0] buffer [8];
+    (* ramstyle = "M20K" *) logic [31:0] buffer [8];
     logic [2:0] beat;
     logic [1:0] next_channel, channel, register_channel, counter_channel;
     logic [2:0] register_slot;

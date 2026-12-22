@@ -69,6 +69,9 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if p.plan != nil && p.plan.state != nil {
 		program = p.plan.state.program
 	}
+	if program != nil && program.dreamcast {
+		return p.startDreamcast(ctx, view, program, o)
+	}
 	upload := program != nil && program.role.isUploadShell()
 	misterShell := program != nil && program.misterShell
 	standard := program != nil && program.standardCore && !misterShell

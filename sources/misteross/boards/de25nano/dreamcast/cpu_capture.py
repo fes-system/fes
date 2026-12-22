@@ -225,11 +225,29 @@ def original_system(text, replace_once):
     return replace_once(text, "    assign capture_running = running;\n", "")
 
 
+# The measured AICA setup uses two 50 MHz clocks for tRCD and tRP, and
+# four for tRC. Bind the five values that changed in the shared -6 PHY
+# defaults locally, as in the deadline and pin-level simulations.
+WAVE_PHY = """    fes_sdram_de25 #(.CLK_PS(20000), .BURST(8), .READ_SAMPLE_PS(20000), .CAPTURE_PS(10000),
+                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),
+                     .T_RC_PS(67500), .T_RRD_PS(15000)) wave_phy ("""
+
+
+def check_wave_phy(project):
+    top = project / "dreamcast/de25nano_dreamcast.sv"
+    text = top.read_text()
+    if text.count(WAVE_PHY) != 1 or text.count(" wave_phy (") != 1:
+        raise ValueError("Dreamcast CPU HDMI wave SDRAM timing changed")
+
+
 def stage_board(dc, scanout, staging):
-    """Replace only the guest's native pixel reader endpoint and FBR1 decode."""
+    """Select CPU scanout and preserve the measured wave memory timing."""
     one = scanout.replace_once
     top = staging / (dc.PROJECT + ".sv")
     text = top.read_text()
+    text = one(text,
+               "    fes_sdram_de25 #(.CLK_PS(20000), .BURST(8), .READ_SAMPLE_PS(20000), .CAPTURE_PS(10000)) wave_phy (",
+               WAVE_PHY)
     old = dc.ports(text)
     if {name: old[name] for name in dc.LIVE_VIDEO} != dc.LIVE_VIDEO:
         raise ValueError("Dreamcast native scanout ports changed")

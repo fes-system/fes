@@ -1,12 +1,18 @@
 """Regression coverage for the CPU HDMI storage and MMU profile selection."""
 import hashlib
+from contextlib import redirect_stderr
+from io import StringIO
+from itertools import product
 import json
 from pathlib import Path
+import shlex
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from boards.de25nano.dreamcast import cpu_capture
+from scripts.input_identity import identities
 from tests.test_dreamcast_no_jtag_loader import managed, records, OPTS, WET
 
 
@@ -72,6 +78,97 @@ class WriteResponseStorageTests(unittest.TestCase):
 
 
 class CpuHdmiProfileTests(unittest.TestCase):
+    def test_playable_target_is_fixed_and_requires_independent_admission(self):
+        flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader", "--playable"]
+        for action, extra in (("build", []), ("build", ["--package"]), ("synth", ["--stub-serial"]),
+                              ("synth", ["--no-user-break"]), ("synth", ["--seed", "5"]),
+                              ("synth", ["--gapc-diagnostic"]), ("synth", ["--package"])):
+            with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args([action, *flags, "--cpu-hdmi", "--city-preserve-ta-reset", *extra])
+        for single in ("--cpu-hdmi", "--city-preserve-ta-reset"):
+            with self.subTest(single=single), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args(["synth", *flags, single])
+
+    def test_playable_design_cannot_reuse_measurement_or_skip_fitted_review(self):
+        record, wet, _ = records()
+        options = dict(wet, lean_telemetry=True, jtag_loader=False, mmu_off=True,
+                       mmu_cam_m20k=False, cpu_hdmi=True)
+        measurement = record(**options)
+        raw = record(**options, playable=True)
+        self.assertNotEqual(managed.build_identity(raw), managed.build_identity(measurement))
+        signoff = managed.signoff
+        fields = json.loads(raw)
+        self.assertTrue(signoff.record_playable_profile(fields))
+        self.assertTrue(signoff.record_audio(fields))
+        with self.assertRaises(ValueError):
+            signoff.record_wet_profile(fields, diagnostic_only=True)
+        with self.assertRaises(ValueError):
+            signoff.record_playable_profile(json.loads(measurement))
+        marked = json.loads(measurement)
+        marked["parameters"][signoff.PLAYABLE_KEY] = signoff.PLAYABLE_PROFILE
+        with self.assertRaisesRegex(ValueError, "identities"):
+            signoff.record_playable_profile(marked)
+        with self.assertRaisesRegex(ValueError, "independent package admission"):
+            managed.package_manifest(raw, Path("unused.rbf"), wip=True, live_video=True,
+                                     timing={"all_reported_timing_pass": True})
+        # Rebuild the hashes on each variant to exercise the profile checks too.
+        for key, value in ((signoff.PLAYABLE_KEY, "unknown"), ("diagnostic", True),
+                           (managed.dreamcast.STUB_SERIAL_KEY, True), (managed.dreamcast.NO_USER_BREAK_KEY, True),
+                           (managed.GAPC_RECORD_KEY, False), (cpu_capture.KEY, "unknown"),
+                           (cpu_capture.WRITE_FIFO_KEY, "registers"), ("dreamcast_hps_read_fifo", "ram"),
+                           ("minimal_scanout", False), ("holly_clock_hz", 90_000_000),
+                           (managed.LOADER_HOST_KEY, "JTAG"), (managed.holly_city.BURST_KEY, "unknown"),
+                           ("dreamcast_audio", "unknown"), ("seed", 3)):
+            with self.subTest(key=key):
+                changed = json.loads(raw)
+                changed["parameters"][key] = value
+                changed["identities"] = identities(changed)
+                with self.assertRaises(ValueError):
+                    signoff.record_playable_profile(changed)
+
+    def test_cpu_hdmi_make_targets_select_the_same_checked_seed4_profile(self):
+        for action, target in product(("project", "synth"), ("cpu-hdmi", "playable")):
+            with self.subTest(action=action, target=target):
+                command = subprocess.check_output(
+                    ["make", "--no-print-directory", "-n", f"{action}-{target}",
+                     "PYTHON=python3", "VENDOR_ARCHIVE=fixture.zip", "BUILD_DIR=unused",
+                     "QUARTUS_LICENSE_FILE=fixture.dat"],
+                    cwd=managed.dreamcast.HERE, text=True)
+                argv = shlex.split(command.replace("\\\n", " "))
+                self.assertEqual(argv.count("managed.py"), 1)
+                args = managed.parse_args(argv[argv.index("managed.py") + 1:])
+                self.assertEqual(args.action, action)
+                self.assertEqual(args.seed, 4)
+                self.assertEqual(args.wet_wip_profile, managed.WET_WIP_PROFILE)
+                self.assertTrue(args.cpu_hdmi and args.mmu_off and args.lean_telemetry and
+                                args.holly_city and args.city_preserve_ta_reset and args.no_jtag_loader)
+                self.assertEqual(args.playable, target == "playable")
+                self.assertFalse(args.package or args.stub_serial or args.no_user_break)
+                if action == "synth":
+                    self.assertIn("run --edition pro", command)
+                    self.assertIn("--cap-minutes", argv)
+                    self.assertEqual(args.license_file, Path("fixture.dat"))
+                else:
+                    self.assertNotIn("quartus_jobs.py", command)
+
+    def test_playable_qsf_excludes_measurement_even_before_ip_generation(self):
+        playable, before, after = managed.burst_assignments(True)
+        baseline, old_before, old_after = managed.burst_assignments(False)
+        self.assertNotEqual(before, old_before)
+        self.assertNotEqual(after, old_after)
+        self.assertEqual(playable, b"set_global_assignment -name VERILOG_MACRO FES_DC_PLAYABLE=1\n" + baseline)
+        prefix = (managed.GAPC_NATIVE_LAST + "\n" + managed.GAPC_NATIVE_OLD_OPT + "\n").encode()
+        for block in (baseline, playable + playable, playable.replace(b"PLAYABLE=1", b"PLAYABLE=0")):
+            with self.subTest(block=block), self.assertRaises(ValueError):
+                managed.gapc_native_qsf(prefix + block, prefix + block, cpu_hdmi=True, playable=True)
+
+    def test_cpu_hdmi_cannot_use_unreviewed_export(self):
+        record, wet, _ = records()
+        raw = record(**wet, lean_telemetry=True, jtag_loader=False,
+                     mmu_off=True, mmu_cam_m20k=False, cpu_hdmi=True)
+        with self.assertRaisesRegex(ValueError, "independent package admission"):
+            managed.package_manifest(raw, Path("unused.rbf"), wip=True, live_video=True)
+
     def test_cpu_hdmi_defaults_to_direct_translation_with_ram_write_fifo(self):
         flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader"]
         native = managed.parse_args(["synth", *flags])

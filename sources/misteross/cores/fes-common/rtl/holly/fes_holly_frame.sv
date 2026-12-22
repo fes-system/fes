@@ -9,7 +9,7 @@ module fes_holly_frame #(
 ) (
     output logic perspective_dividing,
     input  logic clk, reset, ta_reset, isp_reset, list_init, start,
-    input  logic row_pending,
+    input  logic row_pending, bin_unretired,
     input  logic [3:0] render_context,
     input  logic ta_valid, ta_last,
     output logic ta_ready,
@@ -35,8 +35,8 @@ module fes_holly_frame #(
     output logic scene_valid, scene_write,
     output logic [22:0] scene_address,
     output logic [31:0] scene_wdata,
-    output logic [127:0] scene_pack_data,
-    output logic [3:0] scene_pack_mask,
+    output logic [511:0] scene_pack_data,
+    output logic [15:0] scene_pack_mask,
     input logic [7:0] opb_external_write_pages,
     input logic scene_ready,
     input logic [31:0] scene_rdata,
@@ -48,6 +48,9 @@ module fes_holly_frame #(
     input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
     input  logic [24:2] texture_write_word,
     input  logic [2:0] texture_write_span,
+    input logic dual_enable, second_ready,
+    output logic second_valid,
+    output logic [28:0] second_address,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
@@ -129,7 +132,7 @@ module fes_holly_frame #(
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     logic [3:0] depth_read_address;
     logic [31:0] depth_read_data;
-    logic depth_background,depth_clipped;
+    logic depth_background,depth_clipped,depth_offer,depth_present;
 `endif
     logic [31:0] clear_argb, clear_depth;
     logic [26:0] primitive_tag;
@@ -155,7 +158,7 @@ module fes_holly_frame #(
 `ifdef FES_DC_LEAN_TELEMETRY
     // These are occupancy counters and can overlap with texture/divider stalls.
     assign profile_raster = {bank_conflict || (state == FINISH && draining),
-                             !tile_cmd_ready, region_valid && !(external_region || local_region)};
+                             !tile_cmd_ready, region_valid && !(deliver_region || local_region)};
 `endif
 
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
@@ -201,7 +204,7 @@ module fes_holly_frame #(
             if (isp_reset) abort_pending <= 1;
             else if (raster_flush && !row_pending && !(scene_valid && !bin_owner))
                 abort_pending <= 0;
-            raster_flush <= (isp_reset || abort_pending) && (!texture_valid || texture_ready);
+            raster_flush <= (isp_reset || abort_pending) && (!texture_valid || texture_ready) && (!second_valid || second_ready);
         end
     end
     assign frame_done = raster_done && !isp_reset;
@@ -214,14 +217,21 @@ module fes_holly_frame #(
     // on contention. Keep an issued request stable even if its consumer resets.
     logic [31:0] bin_wdata;
     logic parameter_tail;
-    wire gathering = COMBINE_ISP_WRITES && !scene_valid && |scene_pack_mask;
+    logic [15:0] collecting;
+    logic [511:0] partial_data;
+    logic posted_line;
+    wire gathering = COMBINE_ISP_WRITES && |collecting;
     // A region hit may retire while the binner owns the external port. An
     // outstanding write to this physical beat must reach the snoop first.
     logic region_hit, lookup_known;
     logic [31:0] cached_word;
     wire bin_writing_line = scene_valid && bin_owner && scene_write &&
-                            scene_address[21:4] == region_address[21:4];
-    wire region_active = region_valid && !aborting;
+                            scene_address[21:6] == region_address[21:6];
+    // Acknowledge and fill on the bus edge. Hold the walker for one cycle
+    // while the external word crosses the register, without reissuing it.
+    logic region_return;
+    logic [31:0] region_return_word;
+    wire region_active = region_valid && !aborting && !region_return;
     wire local_region = region_active && region_line_available && region_hit && !gathering &&
                         (!scene_valid || bin_owner) && !bin_writing_line;
     wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
@@ -229,10 +239,12 @@ module fes_holly_frame #(
     assign profile_region_port = scene_valid && !bin_owner && !scene_cancelled && !aborting;
 `endif
     wire external_region = scene_valid && scene_ready && !bin_owner && !scene_cancelled && !aborting;
-    // The registered owner selects the data. A hit can retire alongside a
-    // bin transfer, but never while the external port belongs to the walker.
-    // Keep the address and hit comparison on the enable path only.
-    wire [31:0] region_word = (scene_valid && !bin_owner) ? scene_rdata : cached_word;
+    always_ff @(posedge clk) begin
+        region_return <= !reset && external_region;
+        if (external_region) region_return_word <= scene_rdata;
+    end
+    wire deliver_region = region_return && !aborting;
+    wire [31:0] region_word = region_return ? region_return_word : cached_word;
     fes_holly_region_line region_line (
         .clk, .reset(reset || isp_reset || !region_line_available),
         .fill(external_region && region_line_available), .fill_line(scene_address[21:4]),
@@ -240,35 +252,55 @@ module fes_holly_frame #(
         .read_address(region_address[22:2]), .hit(region_hit), .known(lookup_known), .data(cached_word)
     );
     wire choose_bin = bin_valid && !ta_reset && (gathering || !request_region || !bin_owner);
-    wire pack_word = COMBINE_ISP_WRITES && !scene_valid && choose_bin &&
-                     bin_parameter_write && bin_address[1:0] == 0;
-    wire pack_end = bin_address[3:2] == 2'd3 || parameter_tail;
-    wire bin_buffered = pack_word && !pack_end;
-    wire bin_completed = scene_valid && scene_ready && bin_owner && !scene_cancelled && !ta_reset;
-    // The aligned physical line is shared by four contiguous words in the
-    // linear aperture. Hold the final word at the binner until AXI retires
-    // the whole line, before the strip can publish its OPB or finish.
+    // APPEND always advances to a single adjacent terminator. Keep the
+    // terminator as the retirement fence. Never gather across a line.
+    logic opb_append;
+    // A non-final ISP line can release the binner at launch. While it
+    // drains, fill the next line, stopping before its launch word.
+    // The aligned 64-byte bank window maps to one aligned 128-byte
+    // physical window. No burst can cross a bank or a 4 KiB boundary.
+    wire pack_end = (bin_parameter_write ? &bin_address[5:2] : &bin_address[3:2]) ||
+                    (bin_parameter_write ? parameter_tail : !opb_append);
+    wire pack_word = COMBINE_ISP_WRITES && choose_bin &&
+                     (bin_parameter_write || opb_append || gathering) && bin_address[1:0] == 0 &&
+                     (!scene_valid || (posted_line && !scene_cancelled && !pack_end));
+    wire post_line = pack_word && pack_end && bin_parameter_write && !parameter_tail;
+    wire bin_buffered = pack_word && (!pack_end || post_line);
+    wire bin_completed = scene_valid && scene_ready && bin_owner && !scene_cancelled && !ta_reset && !posted_line;
     if (COMBINE_ISP_WRITES) begin : isp_pack
         always_ff @(posedge clk) begin
-            if (reset || (scene_valid && scene_ready) || (ta_reset && !scene_valid))
-                scene_pack_mask <= 0;
+            if (reset || ta_reset || (pack_word && pack_end))
+                collecting <= 0;
             else if (pack_word) begin
-                scene_pack_data[32*bin_address[3:2] +: 32] <= bin_wdata;
-                scene_pack_mask[bin_address[3:2]] <= 1;
+                partial_data[32*bin_address[5:2] +: 32] <= bin_wdata;
+                collecting[bin_address[5:2]] <= 1;
+            end
+            if (reset || (scene_valid && scene_ready)) begin
+                scene_pack_mask <= 0;
+                posted_line <= 0;
+            end else if (pack_word && pack_end) begin
+                scene_pack_data <= partial_data;
+                scene_pack_data[32*bin_address[5:2] +: 32] <= bin_wdata;
+                scene_pack_mask <= collecting | (16'b1 << bin_address[5:2]);
+                posted_line <= post_line;
             end
         end
 `ifdef VERILATOR
-        logic [22:4] pack_line;
-        always_ff @(posedge clk) if (pack_word) pack_line <= bin_address[22:4];
+        logic [22:6] pack_line;
+        always_ff @(posedge clk) if (pack_word) pack_line <= bin_address[22:6];
         assert property (@(posedge clk) disable iff (reset || ta_reset)
-            gathering |-> pack_word && bin_address[22:4] == pack_line &&
-                          !scene_pack_mask[bin_address[3:2]]);
-        assert property (@(posedge clk) disable iff (reset)
-            |scene_pack_mask |-> !frame_begin && !(|list_done));
+            gathering |-> bin_valid && bin_address[22:6] == pack_line &&
+                          !collecting[bin_address[5:2]]);
+        assert property (@(posedge clk) disable iff (reset || ta_reset)
+            (gathering || (|scene_pack_mask && !scene_cancelled)) |-> !frame_begin && !(|list_done));
         assert property (@(posedge clk) disable iff (reset)
             scene_valid && !scene_ready |=> $stable({scene_pack_mask, scene_pack_data}));
+        assert property (@(posedge clk) disable iff (reset)
+            post_line |-> !scene_valid && !parameter_tail && bin_parameter_write);
 `endif
     end else begin : scalar_scene
+        assign collecting = 0;
+        assign posted_line = 0;
         assign scene_pack_mask = 0;
         assign scene_pack_data = 0;
     end
@@ -280,7 +312,7 @@ module fes_holly_frame #(
             bin_write_context <= 0;
             bin_write_parameter <= 0;
         end else if (!scene_valid) begin
-            if (!bin_buffered && (choose_bin || (request_region && !gathering))) begin
+            if ((!bin_buffered || post_line) && (choose_bin || (request_region && !gathering))) begin
                 scene_valid <= 1;
                 bin_owner <= choose_bin;
                 scene_cancelled <= 0;
@@ -297,7 +329,7 @@ module fes_holly_frame #(
             if (scene_ready) scene_valid <= 0;
         end
     end
-    fes_holly_ta #(.MODIFIER_VOLUMES(MODIFIER_VOLUMES)) decoder (
+    fes_holly_ta #(.TILE_BOUNDS_ONLY(1'b1),.MODIFIER_VOLUMES(MODIFIER_VOLUMES)) decoder (
         .clk,.reset(reset || ta_reset),.new_list(reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
         .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
@@ -307,7 +339,13 @@ module fes_holly_frame #(
 `endif
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
+    `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        bin_unretired |-> !frame_begin && !reset_lists && !strip_ready &&
+                          !modifier_record_valid && !(|list_done));
+`endif
     fes_holly_bin binning (
+        .write_fence(bin_unretired),
         .clk,.reset(reset || ta_reset),.opb_external_write_pages,
         .init(fresh_submission),.continuation(continued_submission),
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
@@ -321,7 +359,7 @@ module fes_holly_frame #(
         .profile_bin,
 `endif
         .modifier_record_valid,.modifier_record_address,.parameter_write_port(bin_parameter_write),
-        .parameter_tail
+        .parameter_tail, .opb_append
     );
     function automatic logic [7:0] dependent_page_span(input logic [2:0] first, last);
         for (int i=0;i<8;i++)
@@ -345,7 +383,7 @@ module fes_holly_frame #(
             .bin_write_valid(bin_buffered || (bin_completed && scene_write)),
             .bin_write_context(bin_buffered ? submit_context : bin_write_context),
             .bin_write_address(bin_buffered ? bin_address : scene_address),
-            .bin_write_parameter(bin_buffered || bin_write_parameter),
+            .bin_write_parameter(bin_buffered ? bin_parameter_write : bin_write_parameter),
             .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
             .modifier_record_valid,.modifier_record_address,
             .render_start(frame_begin),.render_stop(isp_reset || raster_flush || raster_done),
@@ -387,8 +425,14 @@ module fes_holly_frame #(
         stored_material[70:66]==5'b01010 &&
         stored_material[62:58]=={3'b000,cap_preflight_vq_clamp_u,1'b1} &&
         stored_material[57:52]==6'b010010;
-    wire cap_bound_safe=cap_constant && sorted_translucent && !visibility && !resolve &&
-        !modifier_draw && !repeat_decoded && stored_material[63] &&
+    // POSITION holds the region draw until BOUNDS accepts or rejects it.
+    // Sample the colour equality there, before the tile and hazard tests.
+    logic cap_same_color;
+    always_ff @(posedge clk) if (state == POSITION) cap_same_color <= cap_constant;
+    // A sorted draw excludes both modifier states. Reuse requires resolve.
+    // Keep the live shadow roster out of the caption cancellation path.
+    wire cap_bound_safe=cap_same_color && sorted_translucent && !visibility && !resolve &&
+        stored_material[63] &&
         (cap_preflight_vq ? cap_bound_vq : cap_bound_linear);
     wire cap_start=cap_probe_valid && cap_begin_ready;
     wire cap_cancel=cap_preflight && (aborting || cap_hazard ||
@@ -443,6 +487,9 @@ module fes_holly_frame #(
         .add_result(cap_add_result),.mul_result(cap_mul_result)
     );
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset || isp_reset)
+        cap_preflight && (state inside {BOUNDS, CAPTION_WAIT, ISSUE}) |->
+        cap_same_color == cap_constant);
     assert property (@(posedge clk) disable iff(reset || raster_flush)
         cap_word_valid && !cap_cancel |-> cap_word_ready);
     assert property (@(posedge clk) disable iff(reset || raster_flush)
@@ -485,7 +532,7 @@ module fes_holly_frame #(
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .full_color_range(active_full_range),
         .stride_32(pending_texture_stride),
-        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(deliver_region || local_region),
         .rdata(region_word),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
         .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
@@ -495,6 +542,7 @@ module fes_holly_frame #(
         .shadow_command_ready(shadow_command_ready && !bank_conflict && !aborting && state==REGIONS),
 `ifdef FES_DE25_HOLLY_FP_DEPTH
         .depth_read_address,.depth_read_data,.depth_background,.depth_clipped,
+        .depth_offer,.depth_present,
 `endif
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_argb(stored_offset),
@@ -518,20 +566,22 @@ module fes_holly_frame #(
     endfunction
     wire signed [27:0] tile_origin_x = stored_wide ? $signed({9'b0, tile_x, 13'b0}) : $signed({3'b0, tile_x, 19'b0});
     wire signed [27:0] tile_origin_y = stored_wide ? $signed({9'b0, tile_y, 13'b0}) : $signed({3'b0, tile_y, 19'b0});
-    wire signed [27:0] first_center = tile_wide ? 28'sd128 : 28'sd8192;
-    wire signed [27:0] last_center = tile_wide ? 28'sd8064 : 28'sd516096;
+    // Compare the unclamped global coordinates in POSITION. The origin is a
+    // multiple of the tile width, so its bits never overlap either center.
+    wire signed [27:0] first_center = stored_wide ? 28'sd128 : 28'sd8192;
+    wire signed [27:0] last_center = stored_wide ? 28'sd8064 : 28'sd516096;
     always_ff @(posedge clk) if (state == POSITION) tile_wide <= stored_wide;
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
             local_x[i] <= 28'($signed(stored[26*i+:26])) - tile_origin_x;
             local_y[i] <= 28'($signed(stored[78+26*i+:26])) - tile_origin_y;
+            x_below[i] <= 28'($signed(stored[26*i+:26])) < (tile_origin_x | first_center);
+            x_above[i] <= 28'($signed(stored[26*i+:26])) > (tile_origin_x | last_center);
+            y_below[i] <= 28'($signed(stored[78+26*i+:26])) < (tile_origin_y | first_center);
+            y_above[i] <= 28'($signed(stored[78+26*i+:26])) > (tile_origin_y | last_center);
         end
         assign tile_vertex_x[i] = guard_band(local_x[i]);
         assign tile_vertex_y[i] = guard_band(local_y[i]);
-        assign x_below[i] = $signed(local_x[i]) < first_center;
-        assign x_above[i] = $signed(local_x[i]) > last_center;
-        assign y_below[i] = $signed(local_y[i]) < first_center;
-        assign y_above[i] = $signed(local_y[i]) > last_center;
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
@@ -587,6 +637,8 @@ module fes_holly_frame #(
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
 `ifdef FES_DE25_HOLLY_FP_DEPTH
         .depth_read_address,.depth_read_data,.depth_background,.depth_clipped,
+        .depth_offer,.depth_present,
+        .depth_drop(state == BOUNDS && outside_tile),
         .depth_tile_x(tile_x),.depth_tile_y(tile_y),
 `endif
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
@@ -595,6 +647,7 @@ module fes_holly_frame #(
                           local_y[1]==28'($signed(tile_vertex_y[1])) && local_y[2]==28'($signed(tile_vertex_y[2]))),
         .tri_uv_half(stored_uv_half), .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
+        .dual_enable(dual_enable && !aborting),.second_ready,.second_valid,.second_address,
         .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
@@ -753,7 +806,13 @@ module fes_holly_frame #(
     assert property (@(posedge clk) disable iff (reset || isp_reset)
         frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color, frame_rgb}));
     assert property (@(posedge clk) disable iff (reset)
-        (local_region || external_region) |-> region_word == (local_region ? cached_word : scene_rdata));
+        local_region |-> !region_return && region_word == cached_word);
+    assert property (@(posedge clk) disable iff (reset)
+        region_return |-> !request_region && !external_region && !local_region);
+    assert property (@(posedge clk) disable iff (reset)
+        external_region |=> region_return && region_word == $past(scene_rdata));
+    assert property (@(posedge clk) disable iff (reset)
+        deliver_region |-> region_valid && $stable(region_address));
     // Soft reset cancels the consumer. An already published VRAM transaction
     // retains its owner, address and payload until the ordinary acknowledgement.
     assert property (@(posedge clk) disable iff (reset)
