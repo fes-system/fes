@@ -32,8 +32,8 @@ module fes_holly_texture_tb;
     bit checking_layers;
     int layer_cycles = 0;
     logic [15:0] format_texel;
-    logic check_video_row = 0;
-    logic [28:0] video_row;
+    logic check_texture_row = 0;
+    logic [28:0] expected_row;
     logic overlap_test = 0;
     logic [15:0] first_order[32][32];
     int shaded_winners = 0, tag_reads = 0;
@@ -113,9 +113,9 @@ module fes_holly_texture_tb;
                 shaded_winners <= shaded_winners + 1;
             end
             if (texture_valid && texture_ready) begin
-                if (check_video_row) begin
-                    assert (texture_address == video_row)
-                        else $fatal(1, "YUV422 line %h expected %h", texture_address, video_row);
+                if (check_texture_row) begin
+                    assert (texture_address == expected_row)
+                        else $fatal(1, "Texture line %h expected %h", texture_address, expected_row);
                 end else if (overlap_test) begin
                     assert (texture_address == 29'h0400_0100);
                 end else if (format_test) begin
@@ -242,7 +242,7 @@ module fes_holly_texture_tb;
         // Check the cache line at every read and the decoded grey pixel.
         list_init = 1;
         texture_invalidate = 1;
-        check_video_row = 1;
+        check_texture_row = 1;
         uniform_texel = 1;
         format_texel = 16'h8080;
         @(negedge clk);
@@ -255,7 +255,7 @@ module fes_holly_texture_tb;
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{default:0});
         reg_write('h39, 10);
-        video_row = 29'h04000100 + (selected ? 320 : 512) * 8;
+        expected_row = 29'h04000100 + (selected ? 320 : 512) * 8;
         start = 1;
         @(negedge clk);
         start = 0;
@@ -264,14 +264,14 @@ module fes_holly_texture_tb;
         @(negedge clk);
         assert (pixels[1][1] == 16'h8410)
             else $fatal(1, "YUV422 pitch selection %b produced %h", selected, pixels[1][1]);
-        video_row = 29'h04000100 + 512 * 8;
+        expected_row = 29'h04000100 + 512 * 8;
         texture_invalidate = 1;
         @(negedge clk);
         texture_invalidate = 0;
         render_frame();
         assert (pixels[1][1] == 16'h8410)
             else $fatal(1, "Zero pitch did not restore natural width");
-        check_video_row = 0;
+        check_texture_row = 0;
         uniform_texel = 0;
     endtask
 
@@ -616,17 +616,37 @@ module fes_holly_texture_tb;
         assert (pixels[1][1] == 16'h0420) else $fatal(1,"vertex fog %h",pixels[1][1]);
     endtask
 
-    task automatic check_punch_through(input logic [31:0] tsp);
+    task automatic check_punch_through(input logic [31:0] tsp, input bit indexed = 0);
         // OP at slot 0, TR at slot 2, PT at slot 4. Set the PT pointer
         // after configuration, then initialize the three bins together.
         configure_scene(1);
         scene_ram['hc05] = 'h1040;
+        if (indexed) begin
+            // A type-one register setting with paired six-word regions.
+            // Retain opaque depth in the first pass, punch and blend in the second.
+            reg_write('h1f, 0);
+            scene_ram['hc00] = 32'h30000000;
+            scene_ram['hc06] = 32'hc0000000;
+            for (int i = 1; i <= 5; i++)
+                scene_ram['hc06+i] = i == 1 ? 32'h80000000 : scene_ram['hc00+i];
+            scene_ram['hc03] = 32'h80000000;
+            scene_ram['hc05] = 32'h80000000;
+            reg_write('h42, 3);
+            palette_word = 5;
+            palette_data = 32'h8800ff00;
+            palette_wstrb = '1;
+            @(negedge clk);
+            palette_wstrb = 0;
+        end
         reg_write('h50, 'h10101);
         list_init = 1;
         texture_invalidate = 1;
         format_test = 1;
         linear_layout = 0;
-        format_texel = 16'h80f0;
+        uniform_texel = indexed;
+        check_texture_row = indexed;
+        expected_row = 29'h0400_0120;
+        format_texel = indexed ? 16'h5555 : 16'h80f0;
         @(negedge clk);
         list_init = 0;
         texture_invalidate = 0;
@@ -640,7 +660,10 @@ module fes_holly_texture_tb;
         packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'hffff0000, 0});
         packet('{default:0});
-        packet('{32'h848c000a, 32'h88800000, tsp, 32'h10000020, 0, 0, 0, 0});
+        if (indexed)
+            packet('{32'h848c000e, 32'hec000000, tsp, 32'h28000020, 0, 0, 0, 0});
+        else
+            packet('{32'h848c000a, 32'h88800000, tsp, 32'h10000020, 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
@@ -655,6 +678,8 @@ module fes_holly_texture_tb;
         render_frame();
         assert (pixels[1][1] == 16'h07e0 && pixels[31][31] == 0)
             else $fatal(1, "Equal-alpha punch-through fails to occlude later transparency: %h", pixels[1][1]);
+        uniform_texel = 0;
+        check_texture_row = 0;
         $display("Punch-through alpha equality, rejected depth, and three-pass ordering PASS");
     endtask
 
@@ -867,6 +892,7 @@ module fes_holly_texture_tb;
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);
+        check_punch_through(32'h94800008, 1);
 
         // A full clamp range at STARTRENDER is an identity. A narrower
         // range written later must fault only on the following render.

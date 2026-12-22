@@ -33,6 +33,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     state_t state;
     logic [31:0] words [8];
     logic [2:0] beat;
+    logic packed_polygon;
     logic list_open, header, submit_mode, float_color_mode, intensity_mode, uv16, strip_end;
     logic color_second, float_vertex_second;
     logic [3:0] strip_limit, next_strip_limit;
@@ -275,14 +276,18 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
+    // Indexed DECAL uses the palette alpha for the punch test. As for
+    // other PT polygons, the raster forces GEQUAL and writes accepted Z.
+    wire punch_decal = list == 4 && !sprite_header && indexed_texture &&
+                       words[2][7:6] == 0 && (words[2] & 32'hfff8_1000) == 32'h9480_0000;
     assign texture_mode = ((list == 0 && opaque_replace) ||
                            (list == 2 && translucent_texture) ||
-                           (list == 4 && punch_texture)) &&
+                           (list == 4 && punch_texture) || punch_decal) &&
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
-                           (words[1][31:29] == 7 && (list == 2 || (list == 0 && sprite_header)))) &&
-                          (!sprite_header || !words[1][28]) && (list == 2 || !words[1][26]) &&
-                          words[2][14:13] <= 1 && (!decal || list == 0 ||
+                           (words[1][31:29] == 7 && (list == 2 || punch_decal || (list == 0 && sprite_header)))) &&
+                          (!sprite_header || !words[1][28]) && (list == 2 || punch_decal || !words[1][26]) &&
+                          words[2][14:13] <= 1 && (!decal || punch_decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
                               (!words[3][25] || (yuv_texture && words[3][26]))));
@@ -577,6 +582,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
             end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
+                packed_polygon <= !sprite_header && (list inside {3'd0,3'd2,3'd4}) &&
+                                  words[0][7:0] == 0;
                 submit_mode <= sprite_header ? untextured_sprite || textured_sprite : modifier_mode || opaque_mode || texture_mode || translucent_mode;
                 textured <= sprite_header ? textured_sprite : texture_mode;
                 shadow <= !sprite_header && words[0][7];
@@ -690,6 +697,15 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                             else if (words[0][28]) begin
                                 sprite_second <= 1;
                             end else fault <= 1;
+                        end else if (header && packed_polygon &&
+                                     words[1][31] && words[1][30:23] != 8'hff &&
+                                     words[2][31] && words[2][30:23] != 8'hff &&
+                                     words[3][30:23] != 8'hff) begin
+                            // Unsupported packed filler strips entirely above
+                            // and left of the viewport cannot cover a sample.
+                            // Keep the strip open until EOS. A visible vertex
+                            // still faults, even after an offscreen prefix.
+                            strip_size <= words[0][28] ? 0 : 1;
                         end else fault <= 1;
                         default: fault <= 1;
                     endcase
