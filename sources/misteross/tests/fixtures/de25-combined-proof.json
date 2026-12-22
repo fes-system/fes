@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "3b10577b776f883b0bd8d2c1b027a55ec29dd224",
+  "source_revision": "3239342bae89c0a574bf7acb8d42e7a712acc109",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -38,7 +38,7 @@
     "sources/misteross/boards/de25nano/link-proof/zx81-ram/static.v": "10755a86b98ca1f3465c74c17fa44a667ba828e21952bb04505e1bb641c0944a",
     "sources/misteross/boards/de25nano/link-proof/zx81-ram/timing.tcl": "733ce2b528d51776b12d8956b557038e0ad07a122199b3ffbf982c25d6134755",
     "sources/misteross/boards/de25nano/scanout/build.py": "8f337d521bfbf3895bcd7c3b101b0551713caffdf417d786fe5b1fdb894fe66f",
-    "sources/misteross/boards/de25nano/scanout/clocks_min.sdc": "9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874",
+    "sources/misteross/boards/de25nano/scanout/clocks_min.sdc": "6046168ac54dfb1a8e6415591963e81c42b4f82ad7dd7f3596beb040ba760acc",
     "sources/misteross/boards/de25nano/scanout/fes_de25_scanout_board.v": "7286ac81bc732ef601101566263bc99c2973ce53c2ab2ded96cb41906f7b011c",
     "sources/misteross/boards/de25nano/scanout/hdmi_inputs.py": "e14cc505c5550b8412fcd55f52d094fa525cf2ceb3af00690a74dcc1060664e8",
     "sources/misteross/boards/de25nano/scanout/linux_dma.py": "69025177d0b881782e1779b6a2c51c37a5b8ccb7d4ac7f077f94e3a65c5fc5fb",
@@ -325,7 +325,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "8fd7c7c3ff3116d4489b1adde1a450135f4d8164eaac5a96ce82e75f514316f4",
-    "Vfes_de25_combined_sim": "ba935d0da82baf805b4221d931f921ecbef0a20de473bba683589064c4b3de4e",
+    "Vfes_de25_combined_sim": "af681eee41c46c902460ad32a9382c6284271bda4f4f2e48dd469f4d02210fe7",
     "client-aarch64": "0dfdfa758385d5f9f1c9e1626dbad5e1442b823e3d98981b91c01b08bac09735"
   },
   "physical_PR": "selection-mux-model-only",
