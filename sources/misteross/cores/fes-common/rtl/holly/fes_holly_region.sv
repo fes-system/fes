@@ -879,8 +879,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             REGION: if (ready) begin
                 region_cursor <= next_region_cursor;
                 // Windows CE can supply six-word tiles in type-one mode.
-                // PreSort on the first header selects the layout only.
-                if (first_region) six <= type_two || rdata[29];
+                // Only infer the longer layout for an initial presorted
+                // no-writeout pass. PreSort alone does not change type one.
+                if (first_region) six <= type_two || rdata[31:28] == 4'h3;
                 first_region <= 0;
                 auto_sort <= !(type_two ? rdata[29] : presort);
                 entry_count <= 0;
