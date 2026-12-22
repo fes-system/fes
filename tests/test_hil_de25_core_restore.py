@@ -1462,6 +1462,107 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
+    def test_network_core_video_ready_accepts_native_dimensions(self) -> None:
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = source[start:source.index("\nPY\n", start)]
+
+        base_hilcore = "\n".join((
+            "import json, os, subprocess, sys, time",
+            "from pathlib import Path",
+            'ORIGIN = "http://127.0.0.1:8787"',
+            "R = {'checks': {}}",
+            "PKG = Path('/tmp/core.fcore')",
+            "TARGET = 'de25'",
+            "VID = os.environ['TEST_VID']",
+            "FOGCAST = '/bin/false'",
+            "OUT = Path(os.environ['TEST_OUT'])",
+            "FR = OUT / 'fr'",
+            "FR.mkdir(parents=True, exist_ok=True)",
+            "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
+            "def grab(name, attempts=1, settle_bad_shas=None):",
+            "    return FRAMES_BY_NAME.get(name)",
+            "def core_video_ready(frame, bad, home):",
+            "    return bool(frame) and frame.get('settled') is True and (frame.get('w'), frame.get('h')) == (1920, 1080) and frame.get('center_sha') not in bad and frame.get('center_sha') not in home",
+            "def check(name, ok, detail=''):",
+            "    R['checks'][name] = bool(ok)",
+            "def cli(*args): return {'package_id': 'a' * 64}",
+            "def req(path, label): return {'state': 'idle'}",
+            "def kit(cmd): return 0, ''",
+            "def run():",
+            "    ss = {'session_id': 's1'}",
+            "    game = {'id': 'g1'}",
+            "    bad = {'0000000000000000'}",
+            '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+            '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
+            '    entry = {"core_id": os.environ.get("C_CORE_ID")}',
+            '    for rom in json.loads(os.environ.get("TEST_ROMS", "[]")):',
+            '        current = json.loads(os.environ.get("TEST_ROM_SELECTION", "{}"))',
+            '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)',
+            '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
+            '    ok = core_video_ready(s1, bad, {(HOME or {}).get("center_sha")})',
+            '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
+            '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
+            '    check("idle_after_stop", \'"phase":"idle"\' in lc, lc[:160])',
+            '    if True:',
+            '        s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+            "run()",
+            "(OUT / 'checks.json').write_text(json.dumps(R['checks']))",
+        )) + "\n"
+
+        home = {"w": 1280, "h": 720, "center_sha": "home000000000000", "bright_frac": 0.6}
+        net_vid = "http://127.0.0.1:19789/api/v1/session/video/frame?source=auto&format=png"
+        hdmi_vid = "/dev/v4l/by-id/usb-hdmi-capture-video-index0"
+
+        cases = (
+            ("spectrum_net_native_ok", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, True),
+            ("spectrum_net_zero_width", "fes.spectrum", net_vid, {"w": 0, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, False),
+            ("spectrum_net_unsettled", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": False}, False),
+            ("spectrum_net_same_as_home", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "home000000000000", "bright_frac": 1.0, "settled": True}, False),
+            ("spectrum_net_bad_sha", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "0000000000000000", "bright_frac": 0.0, "settled": True}, False),
+            ("pcxt_net_1280x720_ok", "fes.pcxt-dos", net_vid, {"w": 1280, "h": 720, "center_sha": "bbbbbbbbbbbbbbbb", "bright_frac": 0.2, "settled": True}, True),
+            ("pcxt_net_320x240_rejected", "fes.pcxt-dos", net_vid, {"w": 320, "h": 240, "center_sha": "bbbbbbbbbbbbbbbb", "bright_frac": 0.2, "settled": True}, False),
+            ("hdmi_requires_1080p_rejects_320x240", "fes.spectrum", hdmi_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, False),
+            ("hdmi_accepts_1080p", "fes.spectrum", hdmi_vid, {"w": 1920, "h": 1080, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, True),
+        )
+
+        with tempfile.TemporaryDirectory(prefix="fes-de25-core-video-net-") as temporary:
+            root = Path(temporary)
+            driver = root / "hil-de25-core.py"
+            driver.write_text(base_hilcore)
+            subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
+            # Short-circuit network grab I/O so each subtest directly exercises
+            # the patched core_video readiness expression for the given frame.
+            patched = driver.read_text()
+            driver.write_text(patched.replace(
+                "def run():",
+                "def grab(name, *a, **kw):\n    return FRAMES_BY_NAME.get(name)\ndef run():",
+                1,
+            ))
+            for label, core_id, vid, core_frame, expected in cases:
+                with self.subTest(label=label):
+                    out = root / label
+                    out.mkdir()
+                    env = {
+                        **os.environ,
+                        "C_API": "http://127.0.0.1:19789",
+                        "C_CORE_ID": core_id,
+                        "C_KIT": "D25",
+                        "C_PKG": "/tmp/core.fcore",
+                        "TEST_VID": vid,
+                        "TEST_OUT": str(out),
+                        "TEST_FRAMES": json.dumps({
+                            "00-home": home,
+                            "10-core": core_frame,
+                            "11-core": core_frame,
+                            "20-home-after-stop": home,
+                        }),
+                    }
+                    subprocess.run(["python3", str(driver)], check=True, env=env)
+                    checks = json.loads((out / "checks.json").read_text())
+                    self.assertIs(checks["core_video"], expected)
+
     def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
         source = DRIVER.read_text()
         start = source.index('case "$KIT" in')

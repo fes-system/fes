@@ -41,8 +41,9 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 		return SessionResult{}, err
 	}
 	client := c.launchHTTP
-	if strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
-		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") {
+	if strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
+		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
+		strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
 		discClient := *client
 		discClient.Timeout = max(discClient.Timeout, 5*time.Minute)
 		client = &discClient

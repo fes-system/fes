@@ -19,9 +19,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '153cdc092c6c0fa6d91c13e03d718b68e930182e052114e0950620452b7fb2e9',
+        'e5719d0b4845ae2b3b2f8290cfb8251fd0836af634e4c32c45a854525106f667',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '9cdbfc75721bb1e3f76097bcf18b18a12d76c584c6c2cff5470c955c77190874',
+        '6046168ac54dfb1a8e6415591963e81c42b4f82ad7dd7f3596beb040ba760acc',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -91,10 +91,10 @@ CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_ba
                 'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
                 'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
                 'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
-AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_left, core_right). '
+AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_left, core_right, core_mix). '
                 'fes_de25_mister_shell.v loads core_* in io_clk only while audio_toggle equals '
                 'its synchronised echo audio_ack_sync[1] and flips audio_toggle afterward, holding '
-                'all 33 bits until machine_clk copies them into signed_q/left_q/right_q after '
+                'all 35 bits until machine_clk copies them into signed_q/left_q/right_q/mix_q after '
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
@@ -115,7 +115,7 @@ WINDOW_FAULT = ('Machine to peripheral: the held fault record. fes_de25_hps_wind
                 'fault_launch alongside fault_request until fault_ack returns. Bounded to 10 ns of '
                 'flight and skew.')
 MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
-                    'pixel_clk 74.25 MHz): 12-bit Gray-coded write/read pointers change at most one bit per '
+                    'pixel_clk 74.25 MHz): 13-bit Gray-coded write/read pointers change at most one bit per '
                     'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
                     'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
                     'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
@@ -155,8 +155,8 @@ CAPTURE_HOLD = ('The line descriptor bundle\'s hold is checked one receiving edg
                 'until rd_ack returns. A core IOPLL behind CLOCK1_50 moves its edges later, so hold is '
                 'checked one CLOCK1_50 edge earlier; setup is bounded by set_max_delay.')
 AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge earlier: fes_de25_mister_shell.v '
-              'captures {left_q, right_q, signed_q} only after the two-stage audio_toggle_sync synchroniser, '
-              'while {core_left, core_right, core_signed} stays held until audio_seen echoes back. A core '
+              'captures {left_q, right_q, signed_q, mix_q} only after the two-stage audio_toggle_sync synchroniser, '
+              'while {core_left, core_right, core_signed, core_mix} stays held until audio_seen echoes back. A core '
               'IOPLL behind CLOCK1_50 moves its edges later, so hold is checked one CLOCK1_50 edge '
               'earlier; setup is bounded by set_max_delay.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
@@ -199,8 +199,8 @@ BASES = (
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
              reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
     crossing('CDC-50001', 'audio-sample',
-             '(?:%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]')),
-             '(?:%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]')),
+             '(?:%s|%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]'), reg('core_mix[*]')),
+             '(?:%s|%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]'), reg('mix_q[*]')),
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
     crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
              (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),

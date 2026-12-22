@@ -22,7 +22,16 @@ assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DD
 assign {VIDEO_ARX, VIDEO_ARY} = {13'd4, 13'd3};
 assign VGA_F1 = 1'b0;
 assign {VGA_SL, VGA_SCALER, VGA_DISABLE, HDMI_FREEZE, HDMI_BLACKOUT, HDMI_BOB_DEINT} = '0;
-assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX, LED_USER, LED_POWER, LED_DISK, BUTTONS} = '0;
+assign {LED_USER, LED_POWER, LED_DISK, BUTTONS} = '0;
+`ifdef VERILATOR
+// For sdram_tb.cpp: offset-binary +16384 left and -4096 right, stepping
+// through the four AUDIO_MIX settings.
+reg [9:0] mix_step = 0;
+always @(posedge clk) mix_step <= mix_step + 1'd1;
+assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = {16'hc000, 16'h7000, 1'b0, mix_step[9:8]};
+`else
+assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = '0;
+`endif
 assign {SD_SCK, SD_MOSI, SD_CS, UART_RTS, UART_DTR, USER_OUT} = '0;
 assign ADC_BUS = 'Z;
 

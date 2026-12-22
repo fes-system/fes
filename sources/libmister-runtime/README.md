@@ -175,6 +175,12 @@ burst has simulation coverage and DE25 kit acceptance with the NES, GBA and
 Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
 10 to 15 s.
 
+Arcade cores name no file entry. For them the stream is an FESMRA1 one, which
+the host assembles from a MiSTer `.mra` and MAME zips: the driver holds the
+core in reset, sends each download to its index, DIP switches last, takes the
+MRA's button list in place of the core's, and releases reset. No arcade core
+has run on a kit yet.
+
 A shell image of 1.7 or later built for a port whose SDRAM table asks for
 both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives
 P and the sprites 128 MiB instead of one chip's 64 MiB, and, with the core

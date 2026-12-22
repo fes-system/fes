@@ -15,7 +15,7 @@ import (
 func TestLocalPadMouseCannotReplayUncertainV2Keyboard(t *testing.T) {
 	f := newV2BackendFixture(t)
 	var padPosts, mousePosts, keyPosts int
-	f.c.ports.poster = func(context.Context, string, uint64, uint8, uint8, uint16) error { padPosts++; return nil }
+	f.c.ports.poster = func(context.Context, string, uint64, uint8, uint16, uint16) error { padPosts++; return nil }
 	if err := f.c.ports.bind(&ControllerBinding{PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}); err != nil {
 		t.Fatal(err)
 	}

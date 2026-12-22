@@ -63,7 +63,11 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py tenfoot 
   --output out/native-go-system
 ```
 
-Add `--interactive --display sdl --disk out/my-boot.img` for interactive use
+`cmd/tenfoot` opens the built-in Home (`example.home`). The run waits for
+Home to show the host's catalog, moves its GAMES shelf with Right, widens the
+safe area with `=` (or narrows it with `-` at the 20% limit), and checks that
+the saved safe area is on FAT32 and shown again after the second boot. Add
+`--interactive --display sdl --disk out/my-boot.img` for interactive use
 (`--input uart` selects serial input instead of USB).
 
 ## Runtime admission of verified packages
@@ -103,10 +107,12 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py play \
   --output out/native-tenfoot-play
 ```
 
-Drives Play and Back in `cmd/tenfoot` over QEMU USB keyboard against
-[modelbackend](modelbackend/README.md) (normal launch/return, wrong ROM/receipt,
+Drives Play and Back from Home's GAMES shelf in `cmd/tenfoot` over QEMU USB
+keyboard against [modelbackend](modelbackend/README.md) (normal launch/return, wrong ROM/receipt,
 canceled preparation, identity recovery, failed save retry, and CPU/video parts
-cases) without physical FPGA output.
+cases) without physical FPGA output. `play_support.py` finds each model title
+on the shelf (two rows of five covers at 1280x720), presses Enter to play it,
+and dismisses a refused launch with Escape.
 
 ### CPU/video parts in retained activation
 

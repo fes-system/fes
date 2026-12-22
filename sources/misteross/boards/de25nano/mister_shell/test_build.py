@@ -179,6 +179,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("port-pll/rtl/pll/pll_0002.v", spec.EXTERNAL_SHA256)
         self.assertEqual(spec.MACHINE_HZ, 50000000)
         self.assertTrue(spec.BOARD_SDRAM)
+        self.assertTrue(build.board.stereo_audio(spec))
         self.assertEqual(spec.SDRAM_PADS, "bidir")
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
         self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
@@ -371,6 +372,18 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.qsf").write_text("set_global_assignment -name VHDL_INPUT_VERSION VHDL_1993\n"
                                            "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
             self.assertIn("more than one", build.check_port(root)[0])
+
+    def test_refuses_a_core_that_lists_emus_ports_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            text = core.read_text()
+            core.write_text(text.replace("module emu;", "module emu\n(\n\t`include \"sys/emu_ports.vh\"\n);"))
+            self.assertEqual(build.check_port(root), [])
+            core.write_text(text.replace("module emu;", "module emu\n(\n\tinput CLK_50M,\n\tinout  [48:0] HPS_BUS\n);"))
+            problems = build.check_port(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sys/emu_ports.vh", problems[0])
 
     def test_accepts_a_core_that_uses_ddram(self):
         # 1.4 connects DDRAM_* to the HPS window: a core may drive them.
@@ -1171,9 +1184,11 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|core_signed": [f"{base}|core_signed"],
                 f"{base}|core_left[*]": [f"{base}|core_left[{i}]" for i in range(16)],
                 f"{base}|core_right[*]": [f"{base}|core_right[{i}]" for i in range(16)],
+                f"{base}|core_mix[*]": [f"{base}|core_mix[{i}]" for i in range(2)],
                 f"{base}|signed_q": [f"{base}|signed_q"],
                 f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
                 f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
+                f"{base}|mix_q[*]": [f"{base}|mix_q[{i}]" for i in range(2)],
                 f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
                 f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
                 f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
@@ -1381,7 +1396,7 @@ foreach c $::CALLS {puts $c}
             "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ; Medium ; 1 ; 0 ; timing ;\n"
             "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ;\n"
             "; Exception ; Message ; Waived ;\n"
-            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*] {prefix}core_mix[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*] {prefix}mix_q[*]}}] ; "
             "Hold multicycle for this path exists but no setup multicycle was set. ; ;\n"
         )
         tmc21 = (
@@ -1389,7 +1404,7 @@ foreach c $::CALLS {puts $c}
             "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
             "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
             "; Exception ; Message ; Waived ;\n"
-            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*] {prefix}core_mix[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*] {prefix}mix_q[*]}}] ; "
             "Max delay for this path exists but no min delay was set. ; ;\n"
         )
         audio_bases = [b for b in signoff_bases.BASES if b["name"].startswith("audio-sample")]

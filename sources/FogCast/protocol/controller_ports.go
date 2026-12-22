@@ -1,5 +1,9 @@
 package protocol
 
+// MisterShellABIID is the DE25 shell a MiSTer port runs behind. Its
+// fes.gamepad is one twelve-button pad on each of the two controller ports.
+const MisterShellABIID = "fes.mister-shell"
+
 // ControllerPorts reports only exact negotiated controller contracts.
 func ControllerPorts(core *CorePackageStatus) (ports, keypad bool) {
 	if core == nil {
@@ -12,6 +16,8 @@ func ControllerPorts(core *CorePackageStatus) (ports, keypad bool) {
 		switch contract.ID {
 		case "fes.gamepad.ports":
 			ports = true
+		case "fes.gamepad":
+			ports = ports || core.ABI.ID == MisterShellABIID
 		case "fes.keypad.ports":
 			keypad = true
 		}

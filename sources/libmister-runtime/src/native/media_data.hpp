@@ -23,7 +23,7 @@ struct MediaDataIdentity {
     std::uint8_t unit = 0;
 };
 constexpr std::size_t kMegaDriveBackupBytes = 128 * 512;
-enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
+enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, mister_save, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
 struct MediaDiskRecord {
     MediaDataIdentity identity;
     std::vector<unsigned char> bytes;
@@ -41,6 +41,11 @@ inline Error ExpectMediaDataLayout(MediaDiskRecord* record, MediaDataLayout layo
     return {};
 }
 // Lowercase letters, digits and single inner hyphens, at most 256 bytes.
+// A streamed file's extension: up to eight lower-case letters or digits.
+inline bool ValidMediaExtension(const std::string& extension) {
+    return !extension.empty() && extension.size() <= 8 && extension.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos;
+}
 inline bool ValidLibraryGameID(const std::string& game) {
     if (game.empty() || game.size()>256 || game.front()=='-' || game.back()=='-') return false;
     bool hyphen=false;

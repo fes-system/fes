@@ -243,3 +243,12 @@ The MiSTer PSX port uses magic `FESPSMC1` and layout `mister.psx.memcard`
 1.0 for memory card 1, the complete 128 KiB card image the core reads and
 writes through its SD slot. A record binds the core, library game ID and
 disc digest, so each game keeps its own card.
+
+A MiSTer port behind the DE25 shell keeps its battery save with magic
+`FESMSAV1` and layout `mister.save.image` 1.0: the bytes its core wrote to SD
+slot 0, which is the `.sav` file Main_MiSTer would keep. The payload is 1 byte
+to 1 MiB, whatever the cartridge needs, and the field order is the ST record's.
+A record binds the core, library game ID and the digest of the game's own file,
+without the boot ROMs that may travel ahead of it. Core IDs that a DE10 profile
+also uses (`mister.nes`, `mister.snes`, `mister.gba`) take this layout on the
+shell. A game that never saved leaves no record.

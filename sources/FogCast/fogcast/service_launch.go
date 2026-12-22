@@ -433,6 +433,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 	if err != nil {
 		return protocol.Status{}, corePackageRequestFailure(canonicalRemoteError(err, protocol.CodeMiSTerUnavailable))
 	}
+	if selected.typedMedia {
+		if err := requireMediaExtension(ctx, client); err != nil {
+			return protocol.Status{}, corePackageRequestFailure(err)
+		}
+	}
 	var status protocol.Status
 	if selected.entry != nil {
 		library, ok := client.(libraryCoreClient)

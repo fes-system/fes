@@ -137,14 +137,11 @@ func startFirstRunHarness(t *testing.T, prefs *ProgramPreferences, wired string,
 	if osImg != nil {
 		app.SetOSImageService(osImg)
 	}
-	if useRooms, homeRoom := prefs.ResolveNativeHome(); useRooms {
-		prefs.PromoteBootstrapHome(homeRoom, allCores)
-		app.SetHomeRooms(true)
-		app.SetFirstRun(true)
-		if homeRoom != "" {
-			app.SetHomeRoom(homeRoom)
-		}
-	}
+	homeRoom := prefs.NativeHomeRoom()
+	prefs.PromoteBootstrapHome(homeRoom, allCores)
+	app.SetHomeRooms(true)
+	app.SetFirstRun(true)
+	app.SetHomeRoom(homeRoom)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	app.Start(ctx)
 	stop := sync.OnceFunc(func() {
@@ -387,7 +384,7 @@ func TestProgramPreferencesPromoteBootstrapHome(t *testing.T) {
 	if volatile.PreferenceSaveState().Pending {
 		t.Fatal("PromoteBootstrapHome unexpectedly marked volatile prefs pending")
 	}
-	if m := decodePrefsMap(t, volatile); m["home"] != "rooms" || m["home_room"] != "example.home" || m["all_cores"] != true {
+	if m := decodePrefsMap(t, volatile); m["home"] != nil || m["home_room"] != "example.home" || m["all_cores"] != true {
 		t.Fatalf("promoted volatile prefs = %+v", m)
 	}
 	if !volatile.ResolveAllCores(false) {
@@ -401,18 +398,19 @@ func TestProgramPreferencesPromoteBootstrapHome(t *testing.T) {
 	if sentinel.PreferenceSaveState().Pending {
 		t.Fatal("PromoteBootstrapHome unexpectedly marked sentinel prefs pending")
 	}
-	if m := decodePrefsMap(t, sentinel); m["home"] != "rooms" || m["home_room"] != "example.home" || m["all_cores"] != true {
+	if m := decodePrefsMap(t, sentinel); m["home"] != nil || m["home_room"] != "example.home" || m["all_cores"] != true {
 		t.Fatalf("promoted sentinel prefs = %+v", m)
 	}
 	if !sentinel.ResolveAllCores(false) {
 		t.Fatal("promoted sentinel prefs lost all_cores=true")
 	}
 
-	// Explicit user-saved library preference is preserved.
+	// Explicit user-saved preferences are left as saved; their retired
+	// Library choice still opens Home.
 	explicitLib := &ProgramPreferences{data: []byte(`{"safe_area_pct":0.05,"layout":"grid","home":"library","attract_enabled":false}`)}
 	explicitLib.PromoteBootstrapHome("example.home", true)
-	if useRooms, room := explicitLib.ResolveNativeHome(); useRooms || room != "" {
-		t.Fatalf("explicitLib ResolveNativeHome = (%t, %q), want (false, \"\")", useRooms, room)
+	if room := explicitLib.NativeHomeRoom(); room != "example.home" {
+		t.Fatalf("explicitLib NativeHomeRoom = %q, want example.home", room)
 	}
 	if explicitLib.ResolveAllCores(true) {
 		t.Fatal("explicitLib should not gain all_cores=true")

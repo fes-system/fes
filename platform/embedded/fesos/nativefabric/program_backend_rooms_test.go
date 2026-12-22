@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -274,40 +273,31 @@ func TestDefaultDE25CoreRecordsCoverage(t *testing.T) {
 	}
 }
 
-func TestProgramPreferencesResolveNativeHome(t *testing.T) {
+func TestProgramPreferencesNativeHomeRoom(t *testing.T) {
 	volatile := &ProgramPreferences{}
-	if useRooms, room := volatile.ResolveNativeHome(); !useRooms || room != "example.home" {
-		t.Fatalf("volatile ResolveNativeHome = (%t, %q), want (true, example.home)", useRooms, room)
-	}
-	raw, err := volatile.ReadPreferences()
-	if err != nil || !strings.Contains(string(raw), `"home":"library"`) {
-		t.Fatalf("ReadPreferences default changed: %q err=%v", string(raw), err)
+	if room := volatile.NativeHomeRoom(); room != "example.home" {
+		t.Fatalf("volatile NativeHomeRoom = %q, want example.home", room)
 	}
 
-	// Preallocated 64 KiB image bootstrap sentinel defaults to modern Rooms UI.
+	// Preallocated 64 KiB image bootstrap sentinel opens Home.
 	padded := append([]byte(`{"home":"library","attract_enabled":false}`), make([]byte, 128)...)
 	sentinel := &ProgramPreferences{data: padded}
-	if useRooms, room := sentinel.ResolveNativeHome(); !useRooms || room != "example.home" {
-		t.Fatalf("sentinel ResolveNativeHome = (%t, %q), want (true, example.home)", useRooms, room)
+	if room := sentinel.NativeHomeRoom(); room != "example.home" {
+		t.Fatalf("sentinel NativeHomeRoom = %q, want example.home", room)
 	}
 
-	// Explicit user-saved preference selecting library must be honored.
+	// Older saved preferences that chose the retired Library grid open Home.
 	userLib := &ProgramPreferences{}
 	if err := userLib.WritePreferences([]byte(`{"safe_area_pct":0.05,"layout":"grid","home":"library","attract_enabled":false}`)); err != nil {
 		t.Fatalf("WritePreferences: %v", err)
 	}
-	if useRooms, room := userLib.ResolveNativeHome(); useRooms || room != "" {
-		t.Fatalf("userLib ResolveNativeHome = (%t, %q), want (false, \"\")", useRooms, room)
+	if room := userLib.NativeHomeRoom(); room != "example.home" {
+		t.Fatalf("userLib NativeHomeRoom = %q, want example.home", room)
 	}
 
-	// Explicit rooms preference defaults empty home_room to example.home and preserves explicit rooms.
-	userRooms := &ProgramPreferences{data: []byte(`{"safe_area_pct":0.05,"layout":"grid","home":"rooms"}`)}
-	if useRooms, room := userRooms.ResolveNativeHome(); !useRooms || room != "example.home" {
-		t.Fatalf("userRooms ResolveNativeHome = (%t, %q), want (true, example.home)", useRooms, room)
-	}
-	customRoom := &ProgramPreferences{data: []byte(`{"safe_area_pct":0.05,"layout":"grid","home":"rooms","home_room":"example.computers"}`)}
-	if useRooms, room := customRoom.ResolveNativeHome(); !useRooms || room != "example.computers" {
-		t.Fatalf("customRoom ResolveNativeHome = (%t, %q), want (true, example.computers)", useRooms, room)
+	customRoom := &ProgramPreferences{data: []byte(`{"safe_area_pct":0.05,"home":"rooms","home_room":"example.computers"}`)}
+	if room := customRoom.NativeHomeRoom(); room != "example.computers" {
+		t.Fatalf("customRoom NativeHomeRoom = %q, want example.computers", room)
 	}
 }
 
@@ -387,12 +377,8 @@ func TestTenfootRoomsAppEndToEndWithProgramBackend(t *testing.T) {
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.EnableNativeLocalCores()
 	app.SetAllCores(true)
-	if useRooms, homeRoom := prefs.ResolveNativeHome(); useRooms {
-		app.SetHomeRooms(true)
-		if homeRoom != "" {
-			app.SetHomeRoom(homeRoom)
-		}
-	}
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(prefs.NativeHomeRoom())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

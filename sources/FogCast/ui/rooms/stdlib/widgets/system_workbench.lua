@@ -28,28 +28,36 @@ local function firmware_info(first_use)
   for _, variant in ipairs(family().variants) do ids[#ids + 1] = variant.id end
   hardware.firmware_info({core_id=selected_core, family_id=family().id, family_label=family_label(), core_ids=ids, first_use=first_use})
 end
-local function rgb(r, g, b, a)
-  if a then return {r = r, g = g, b = b, a = a} end
-  return {r = r, g = g, b = b}
+-- The retro look of Home and the system view: stdlib retro's integer grid,
+-- the theme's colours and faces. Focus is a frame, never colour alone.
+-- Over a running machine (room.overlay) the room clears to a translucent
+-- scrim and leaves out the machine card.
+local T, K, TITLE, BODY, overlay = {}, {}, "bold", "regular", false
+local function ink(c, surface, dim)
+  if not room.ink or type(c) ~= "string" then return c end
+  return room.ink(c, surface, dim)
 end
-local LIGHT = {
-  paper = rgb(244, 240, 232), panel = rgb(255, 252, 245),
-  raised = rgb(233, 230, 220), muted = rgb(60, 77, 69),
-  ink = rgb(28, 42, 38), label = rgb(36, 58, 52), line = rgb(206, 207, 192),
-  accent = rgb(35, 90, 70), light = rgb(252, 252, 243),
-  case = rgb(92, 122, 107), warm = rgb(246, 235, 203),
-}
-local DARK = {
-  paper = {r = 20, g = 25, b = 24, a = 200}, panel = rgb(32, 39, 37),
-  raised = rgb(48, 57, 54), muted = rgb(210, 224, 214),
-  ink = rgb(237, 243, 233), label = rgb(210, 224, 214), line = rgb(74, 86, 80),
-  accent = rgb(200, 227, 172), light = rgb(32, 55, 39),
-  case = rgb(92, 122, 107), warm = rgb(32, 39, 37),
-}
-local C, overlay = LIGHT, false
 local function appearance()
   overlay = room.overlay and true or false
-  C = overlay and DARK or LIGHT
+  T = room.theme or {}
+  TITLE = T.title_face or "bold"
+  BODY = T.body_face or "regular"
+  -- The inks this room uses, worked out once per appearance.
+  K = {}
+  -- Over a running machine the page is the dark scrim, not the theme's
+  -- background, so text on it is read against the scrim.
+  local page = overlay and "#080810" or "background"
+  K.highlight_background = ink(T.highlight, page)
+  K.highlight_header_bar = ink(T.highlight, "header_bar")
+  K.highlight_surface = ink(T.highlight, "surface")
+  K.on_accent_highlight = ink(T.on_accent, "highlight")
+  K.on_accent_raised = ink(T.on_accent, "raised")
+  K.secondary_background_dim = ink(T.secondary, page, true)
+  K.secondary_header_bar_dim = ink(T.secondary, "header_bar", true)
+  K.secondary_surface_dim = ink(T.secondary, "surface", true)
+  K.text_background = ink(T.text, page)
+  K.text_footer_bar = ink(T.text, "footer_bar")
+  K.text_surface = ink(T.text, "surface")
 end
 local function same_appearance()
   return (room.overlay and true or false) == overlay
@@ -69,8 +77,9 @@ local observed_session = session.state()
 local library_generation = 0
 local library_error = ""
 local cmds, pool, sink = {}, {}, nil
-local heights = {}
-local scale, ox, oy = 1, 0, 0
+local heights, widths, bars = {}, {}, {}
+local scale, ox, oy, W, H = 1, 0, 0, 640, 360
+local TOP = 56
 local boot = 0
 local held_w, held_h, held_focus = -1, -1, ""
 local held_entry, held_edition, held_rev, held_overlay = -1, -1, -1, false
@@ -119,11 +128,14 @@ local function rect(x, y, w, h, c)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
-local function text(s, x, y, size, c, w, bold)
+-- Text sizes are logical, as in stdlib retro: 8 is the pixel face's design
+-- size and the terminal face's half size.
+local function px(size, face) return size * scale * (face == "terminal" and 2 or 1) end
+local function text(s, x, y, size, c, w, face, align)
   if not s or s == "" then return end
   local row = take()
   row[1], row[2], row[3], row[4] = "t", s, ox + x * scale, oy + y * scale
-  row[5], row[6], row[7], row[8], row[9] = math.max(12, math.floor(size * scale)), c or C.ink, (w or 0) * scale, bold or false, "left"
+  row[5], row[6], row[7], row[8], row[9] = px(size, face or BODY), c or T.text, (w or 0) * scale, face or BODY, align or "left"
   push(row)
 end
 local function hit(id, x, y, w, h)
@@ -132,13 +144,33 @@ local function hit(id, x, y, w, h)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
-local function text_height(px, bold)
-  local key = bold and -px or px
+local function blit(img, x, y, w, h)
+  local row = take()
+  row[1], row[2], row[3], row[4], row[5], row[6] = "i", img, ox + x * scale, oy + y * scale, w * scale, h * scale
+  row[7], row[8], row[9] = nil, nil, nil
+  push(row)
+end
+-- Glyph height depends on the size and face, not the words. Measured once.
+local function text_height(size, face)
+  local p = px(size, face)
+  local key = face .. p
   local h = heights[key]
-  if h then return h end
-  local _, measured = gfx.measure("Ag", px, bold)
-  heights[key] = measured
-  return measured
+  if not h then
+    local _, measured = gfx.measure("Ag", p, face)
+    h = measured
+    heights[key] = h
+  end
+  return math.ceil(h / scale)
+end
+local function text_width(s, size, face)
+  local p = px(size, face)
+  local key = face .. p .. "\0" .. s
+  local w = widths[key]
+  if not w then
+    w = gfx.measure(s, p, face)
+    widths[key] = w
+  end
+  return math.ceil(w / scale)
 end
 local function outline(x, y, w, h, t, c)
   rect(x, y, w, t, c)
@@ -146,22 +178,44 @@ local function outline(x, y, w, h, t, c)
   rect(x, y, t, h, c)
   rect(x + w - t, y, t, h, c)
 end
-local function button(id, label, x, y, w, h, enabled, fn)
-  local selected = id == focus
-  local primary = id == "start" or (id == "setup" and #entries == 0)
-  local fill = primary and enabled and C.accent or (enabled and C.panel or C.raised)
-  if selected then
-    outline(x - 4, y - 4, w + 8, h + 8, 3, C.accent)
+local function bevel(x, y, w, h, fill, inset)
+  local light, dark = T.bevel_light, T.bevel_dark
+  if inset then light, dark = dark, light end
+  -- Three rects: light frame, dark lower-right edge, fill.
+  rect(x, y, w, h, light)
+  rect(x + 1, y + 1, w - 1, h - 1, dark)
+  rect(x + 1, y + 1, w - 2, h - 2, fill or T.raised)
+end
+local function select_bar(x, y, w, h)
+  local top_c, bottom_c = T.highlight, T.highlight_end or T.highlight
+  if top_c == bottom_c then
+    rect(x, y, w, h, top_c)
+    return
   end
-  rect(x, y, w, h, C.line)
-  rect(x + 1, y + 1, w - 2, h - 2, fill)
-  local size = math.max(12, math.floor(math.min(20, h - 12) * scale))
-  local bold = selected or (primary and enabled)
-  local th = text_height(size, bold)
-  local color = primary and enabled and C.light or (enabled and C.ink or C.muted)
-  text(label, x + 12, y + (h - th / scale) / 2, math.min(20, h - 12), color, w - 24, bold)
+  local key = w .. "x" .. h .. top_c .. bottom_c
+  local img = bars[key]
+  if not img then
+    img = image.gradient(w, h, top_c, bottom_c, math.max(2, math.min(h, 8)))
+    bars[key] = img
+  end
+  blit(img, x, y, w, h)
+end
+-- Focus: retro.focus's 2-logical-px highlight frame. The action grid has
+-- no gutter for its ▶, which would sit on the neighbouring control.
+local function focus_mark(x, y, w, h)
+  outline(x - 2, y - 2, w + 4, h + 4, 2, T.highlight)
+end
+local function button(id, label, x, y, w, h, enabled, fn)
+  local on = enabled and true or false
+  local primary = id == "start" or (id == "setup" and #entries == 0)
+  local filled = primary and on
+  -- A control that does nothing now is sunk (inset) rather than faded, so
+  -- its label keeps full contrast.
+  if filled then select_bar(x, y, w, h) else bevel(x, y, w, h, on and T.raised or T.surface, not on) end
+  text(label, x + 2, y + math.floor((h - 16) / 2) + 1, 8, filled and K.on_accent_highlight or (on and K.on_accent_raised or K.text_surface), w - 4, BODY, "center")
+  if id == focus then focus_mark(x, y, w, h) end
   hit(id, x, y, w, h)
-  controls[#controls + 1] = {id = id, x = x + w / 2, y = y + h / 2, enabled = enabled and true or false, fn = fn}
+  controls[#controls + 1] = {id = id, x = x + w / 2, y = y + h / 2, enabled = on, fn = fn}
 end
 
 local function short_id(id)
@@ -429,18 +483,67 @@ local function next_edition()
   rev = rev + 1
 end
 
+local function measure_grid()
+  local RW, RH = room.width or 1280, room.height or 720
+  scale = math.max(1, math.floor(math.min(RW / 512, RH / 300)))
+  W, H = math.floor(RW / scale), math.floor(RH / scale)
+  ox, oy = math.floor((RW - W * scale) / 2), math.floor((RH - H * scale) / 2)
+end
+local function background()
+  if overlay then
+    -- A translucent scrim: the running machine stays visible behind it.
+    clear_row({r = 8, g = 8, b = 16, a = 200})
+    return
+  end
+  clear_row(T.background)
+  local top_c, bottom_c = T.background, T.background_end or T.background
+  if top_c ~= bottom_c then
+    local key = "bg" .. W .. "x" .. H .. top_c .. bottom_c
+    local img = bars[key]
+    if not img then
+      img = image.gradient(W, H, top_c, bottom_c)
+      bars[key] = img
+    end
+    blit(img, 0, 0, W, H)
+  end
+end
+local function header()
+  rect(0, 0, W, 20, T.header_bar)
+  rect(0, 20, W, 1, T.secondary)
+  text("FES", 8, 6, 8, K.highlight_header_bar, 0, TITLE)
+  text("SYSTEMS", 8 + text_width("FES", 8, TITLE) + 12, 6, 8, K.secondary_header_bar_dim, 0, TITLE)
+end
+-- The legend's B Back and Hold B Home are pointer targets, not focus stops.
+local function footer()
+  rect(0, H - 17, W, 1, T.secondary)
+  rect(0, H - 16, W, 16, T.footer_bar)
+  local x = 8
+  for _, p in ipairs({{"A Choose"}, {"B Back", "back"}, {"Hold B Home", "home"}}) do
+    local w = text_width(p[1], 8, BODY)
+    text(p[1], x, H - 15, 8, K.text_footer_bar, 0, BODY)
+    if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
+    x = x + w + 16
+  end
+end
+local function title_line()
+  return string.upper(family_label() .. " setup")
+end
+
 local function paint_opening()
   controls = {}
   recycle()
   sink = nil
   appearance()
-  clear_row(C.paper)
-  rect(24, 18, 18, 5, C.accent)
-  text("FES", 50, 14, 24, C.ink, 80, true)
-  text(system_label() .. " setup", 118, 17, 19, C.ink, 400)
-  text("Opening the " .. system_label() .. " setup…", 24, 84, 22, C.label, 700)
+  measure_grid()
+  background()
+  header()
+  text(title_line(), 8, 26, 16, K.highlight_background, W - 16, TITLE)
+  text("Opening the " .. system_label() .. " setup…", 8, TOP, 8, K.text_background, W - 16, BODY)
   gfx.paint(cmds)
 end
+
+-- Rows of the action grid, bottom up from the footer: four rows of three.
+local function rows_top() return H - 17 - 4 - 4 * 18 + 2 end
 
 local function picture(part)
   if part ~= "lower" then
@@ -448,55 +551,65 @@ local function picture(part)
     recycle()
     sink = nil
     appearance()
-    clear_row(C.paper)
+    measure_grid()
+    background()
   else
     recycle()
     sink = {}
   end
   local game = focused()
+  local lw = math.floor(W * 0.48)
+  local rx = 8 + lw + 8
+  local rw = W - 8 - rx
+  local note_y = rows_top() - 13
+  local bottom = note_y - 3
   if part ~= "lower" then
-    rect(24, 18, 18, 5, C.accent)
-    text("FES", 50, 14, 24, C.ink, 80, true)
-    rect(104, 16, 2, 26, C.line)
-    text(system_label() .. " setup", 118, 15, 23, C.ink, 360)
-    button("back", "Back", 860, 10, 110, 38, true, function() rooms.back() end)
-    button("home", "Home", 984, 10, 110, 38, true, function() rooms.home() end)
-    rect(0, 56, 1120, 2, C.line)
+    header()
+    local title = title_line()
+    text(title, 8, 26, 16, K.highlight_background, W - 16, TITLE)
+    local tw = text_width(title, 16, TITLE)
+    text(running_line(), 24 + tw, 31, 8, K.text_background, W - 32 - tw, BODY, "right")
+    text(message, 8, 44, 8, K.secondary_background_dim, W - 16, BODY)
 
-    text(string.upper(family_label()) .. " SETUP", 24, 68, 13, C.label, 600, true)
-    text(game and model_line(game) or system_label(), 24, 90, 30, C.ink, 640, true)
-    text(message, 24, 130, 18, C.muted, 640)
-    rect(680, 82, 414, 72, C.raised)
-    text(running_line(), 696, 92, 19, C.ink, 382, true)
-    text(game and "Saved for next start" or "Set up this system to begin", 696, 122, 16, C.muted, 382)
-
-    if not overlay then
-      rect(24, 168, 420, 220, C.line)
-      rect(25, 169, 418, 218, C.panel)
-      rect(48, 190, 370, 142, C.case)
-      rect(60, 202, 346, 118, C.raised)
-      text(spec().mark, 82, 234, 30, C.ink, 300, true)
-      rect(48, 346, 370, 18, C.warm)
+    -- The machine: model, saved state, media and the family's hint.
+    local ph = bottom - TOP
+    if not overlay then bevel(8, TOP, lw, ph, T.surface, true) end
+    text(game and "Saved for next start" or "Set up this system to begin", 14, TOP + 4, 8, overlay and K.text_background or K.text_surface, lw - 12, BODY)
+    text(game and model_line(game) or system_label(), 14, TOP + 16, 8, overlay and K.highlight_background or K.highlight_surface, lw - 12, TITLE)
+    local cy, ch = TOP + 30, ph - 30 - 28
+    if not overlay and ch >= 24 then
+      -- A machine silhouette with the system mark; cards are not feature claims.
+      local cw = lw - 28
+      rect(22, cy, cw, ch, T.bevel_dark)
+      rect(28, cy + 6, cw - 12, ch - 16, T.raised)
+      text(spec().mark, 34, cy + 10, 8, K.on_accent_raised, cw - 24, TITLE)
+      rect(22, cy + ch - 6, cw, 4, T.highlight)
     end
-    text("Selected expansion cards", 470, 170, 20, C.ink, 620, true)
+    local media_ink = overlay and K.text_background or K.text_surface
+    local hint_ink = media_ink
+    text(game and disk_line(game) or spec().media .. "  ·  none saved", 14, bottom - 26, 8, media_ink, lw - 12, BODY)
+    text(spec().hint, 14, bottom - 14, 8, hint_ink, lw - 12, BODY)
+
+    -- Expansion cards in the selected package's sockets.
+    text("SELECTED EXPANSION CARDS", rx, TOP, 8, K.secondary_background_dim, rw, TITLE)
+    rect(rx, TOP + 11, rw, 1, T.secondary)
     local slots = game and game.slot_expansions or {}
+    local sy = TOP + 15
     if #slots == 0 then
-      text("Open Expansion sockets to inspect this package.", 470, 206, 18, C.muted, 620)
+      text("Open Expansion sockets to inspect this package.", rx, sy, 8, K.text_background, rw, BODY)
+      sy = sy + 11
     end
     for i, slot in ipairs(slots) do
-      if i <= 5 then text(slot_line(game, slot.slot, "Socket " .. tostring(slot.slot)), 470, 202 + (i-1)*24, 17, C.ink, 620) end
+      if i <= 5 then
+        text(slot_line(game, slot.slot, "Socket " .. tostring(slot.slot)), rx, sy, 8, K.text_background, rw, BODY)
+        sy = sy + 11
+      end
     end
     local extra = game and extra_line(game) or ""
-    if extra ~= "" then text(extra, 470, 324, 17, C.ink, 620) end
-    if locked_core == "" and #family().variants > 1 then
-      button("variant", "Variant: " .. system_label(), 470, 350, 620, 36, true, next_variant)
-    end
-
-    text(game and disk_line(game) or spec().media .. "  ·  none saved", 24, 396, 20, C.ink, 1060, true)
-    text(spec().hint, 24, 426, 18, C.muted, 1060)
+    if extra ~= "" then text(extra, rx, sy, 8, K.text_background, rw, BODY) end
     if family().id == "fes.c64" then
-      text("Tape .tap and .t64: not on this core", 24, 448, 15, C.ink, 520)
-      text("Cartridge file .crt: not on this core", 560, 448, 15, C.ink, 530)
+      text("Tape .tap and .t64: not on this core", rx, bottom - 26, 8, K.secondary_background_dim, rw, BODY)
+      text("Cartridge file .crt: not on this core", rx, bottom - 14, 8, K.secondary_background_dim, rw, BODY)
     end
   end
   if part == "upper" then return end
@@ -521,24 +634,41 @@ local function picture(part)
   end
   local idle = state == "idle" and not hardware_unavailable and systems.by_id[selected_core] ~= nil
   local setup_label = family().id == "zx81" and ("Set up " .. spec().mark) or "Set up system"
-  button("setup", setup_label, 24, 480, 200, 38, idle, function() hardware.setup({core_id=selected_core}) end)
-  button("media", "Media for next start", 240, 480, 240, 38, idle and game and game.package_id and game.package_id ~= "", function()
+  text("Stop clears memory. Saved media stays on the library entry.", 8, note_y, 8, K.secondary_background_dim, W - 16, BODY)
+  local bw = math.floor((W - 16 - 12) / 3)
+  local function at(col, row) return 8 + (col - 1) * (bw + 6), rows_top() + (row - 1) * 18 end
+  local x, y = at(1, 1)
+  button("start", label, x, y, bw, 16, enabled, fn)
+  x, y = at(2, 1)
+  button("resume", "Return to play", x, y, bw, 16, state == "active" and not hardware_unavailable, function() session.resume() end)
+  x, y = at(3, 1)
+  button("disk", family().id == "fes.c64" and "Choose disk" or "Change media", x, y, bw, 16, this_machine() and live.removable_available, function()
+    session.open_tape(live)
+  end)
+  x, y = at(1, 2)
+  button("media", "Media for next start", x, y, bw, 16, idle and game and game.package_id and game.package_id ~= "", function()
     local slot = game.media and game.media[1]
     hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=slot and slot.media_id or ""})
   end)
-  button("expansions", "Expansion sockets", 496, 480, 240, 38, idle and game and game.package_id and game.package_id ~= "", function()
+  x, y = at(2, 2)
+  button("expansions", "Expansion sockets", x, y, bw, 16, idle and game and game.package_id and game.package_id ~= "", function()
     hardware.open_expansions({game_id=game.id, core_id=game.core_id, package_id=game.package_id})
   end)
-  button("system", "Next system", 752, 480, 200, 38, locked_core == "", next_system)
-  button("firmware", "Firmware", 968, 480, 128, 38, systems.by_id[selected_core] ~= nil, function() firmware_info(false) end)
-  button("machine", "Next machine", 24, 530, 200, 44, #entries > 1, next_machine)
-  button("edition", "Next edition", 240, 530, 200, 44, game and #editions_of(entries[entry_i]) > 1, next_edition)
-  button("start", label, 456, 524, 220, 52, enabled, fn)
-  button("disk", family().id == "fes.c64" and "Choose disk" or "Change media", 692, 530, 200, 44, this_machine() and live.removable_available, function()
-    session.open_tape(live)
-  end)
-  button("resume", "Return to play", 908, 530, 188, 44, state == "active" and not hardware_unavailable, function() session.resume() end)
-  text("Stop clears memory. Saved media stays on the library entry.", 24, 590, 17, C.muted, 1060)
+  x, y = at(3, 2)
+  button("setup", setup_label, x, y, bw, 16, idle, function() hardware.setup({core_id=selected_core}) end)
+  x, y = at(1, 3)
+  button("machine", "Next machine", x, y, bw, 16, #entries > 1, next_machine)
+  x, y = at(2, 3)
+  button("edition", "Next edition", x, y, bw, 16, game and #editions_of(entries[entry_i]) > 1, next_edition)
+  x, y = at(3, 3)
+  button("system", "Next system", x, y, bw, 16, locked_core == "", next_system)
+  x, y = at(1, 4)
+  button("firmware", "Firmware", x, y, bw, 16, systems.by_id[selected_core] ~= nil, function() firmware_info(false) end)
+  if locked_core == "" and #family().variants > 1 then
+    x, y = at(2, 4)
+    button("variant", "Variant: " .. system_label(), x, y, bw * 2 + 6, 16, true, next_variant)
+  end
+  footer()
 
   if part == "lower" then
     gfx.extend(sink)
@@ -571,29 +701,18 @@ local function warm_done()
 end
 local function warm_more()
   if not warm_px then
-    warm_px = {}
+    warm_px = {{8, "regular"}, {8, "bold"}, {16, "bold"}}
     warm_at = 1
-    local seen = {}
-    local function add(px, bold)
-      px = math.max(12, math.floor(px))
-      local key = px .. (bold and "b" or "n")
-      if seen[key] then return end
-      seen[key] = true
-      warm_px[#warm_px + 1] = {px, bold and true or false}
-    end
-    for _, s in ipairs({13, 15, 16, 17, 18, 19, 20, 22, 23, 24, 28, 30}) do
-      add(s * scale, false)
-      add(s * scale, true)
-    end
   end
-  local n = 0
-  while warm_at <= #warm_px and n < 4 do
-    local job = warm_px[warm_at]
+  local job = warm_px[warm_at]
+  if job then
     text_height(job[1], job[2])
+    text_height(job[1], BODY)
+    text_height(job[1], TITLE)
     warm_at = warm_at + 1
-    n = n + 1
   end
 end
+
 local function boot_step()
   if boot == 0 then
     paint_opening()
@@ -736,7 +855,11 @@ function on_hover(id)
     if c.id == id then focus = id remember() return end
   end
 end
-function on_activate(id) activate(id) end
+function on_activate(id)
+  if id == "back" then rooms.back() return end
+  if id == "home" then rooms.home() return end
+  activate(id)
+end
 function on_input(cmd)
   if cmd == "select" then return activate(focus) end
   if #controls == 0 then return false end
@@ -769,9 +892,7 @@ function on_input(cmd)
 end
 
 function draw()
-  scale = math.min(room.width / 1120, room.height / 630)
-  ox = (room.width - 1120 * scale) / 2
-  oy = (room.height - 630 * scale) / 2
+  measure_grid()
   if boot == 4 and scene_same() and room.presented and gfx.reuse() then return end
   if boot < 4 then
     boot_step()

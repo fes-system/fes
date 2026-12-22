@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <iterator>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -1558,10 +1559,7 @@ Error CpuHdmiWorker::InitOverlayStorageLocked(bool initial_visible)
 	overlay_memfd_ = -1;
 	overlay_map_ = nullptr;
 #endif
-	const std::size_t words =
-		static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight;
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.assign(words, 0u);
 		buf.view = {};
 	}
 	std::lock_guard<std::mutex> lock(overlay_mutex_);
@@ -1591,8 +1589,6 @@ void CpuHdmiWorker::TeardownOverlayStorage()
 	}
 #endif
 	for (auto& buf : overlay_buffers_) {
-		buf.pixels.clear();
-		buf.pixels.shrink_to_fit();
 		buf.view = {};
 	}
 	overlay_visible_ = false;
@@ -1656,16 +1652,26 @@ Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info
 			overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
 	}
 
+	static_assert(CpuHdmiScaler::kOverlayWidth == CpuHdmiScaler::kOutWidth &&
+		CpuHdmiScaler::kOverlayHeight == CpuHdmiScaler::kOutHeight,
+		"overlay buffer geometry must match output frame");
 	OverlaySlotBuffer& target = overlay_buffers_[free_idx];
+	constexpr std::size_t kOverlayWords =
+		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * CpuHdmiScaler::kOverlayHeight;
+	if (!target.pixels) {
+		target.pixels.reset(new (std::nothrow) std::uint32_t[kOverlayWords]);
+		if (!target.pixels)
+			return {ErrorCode::io_failed, "failed to allocate CPU HDMI overlay buffer", "menu"};
+	}
 	const std::size_t row_bytes =
 		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * sizeof(std::uint32_t);
 	for (unsigned oy = 0; oy < CpuHdmiScaler::kOverlayHeight; ++oy) {
 		std::memcpy(
-			target.pixels.data() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
+			target.pixels.get() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
 			slot_src + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayStrideWords,
 			row_bytes);
 	}
-	CpuHdmiScaler::AnalyzeOverlay(target.pixels.data(), CpuHdmiScaler::kOverlayWidth, &target.view);
+	CpuHdmiScaler::AnalyzeOverlay(target.pixels.get(), CpuHdmiScaler::kOverlayWidth, &target.view);
 
 	std::uint32_t seq = 0;
 	{

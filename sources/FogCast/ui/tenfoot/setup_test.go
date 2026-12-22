@@ -267,22 +267,21 @@ func TestFirstRunMarkerOpensHomeAndRunSetupAgainStartsOver(t *testing.T) {
 	}
 }
 
-func TestKitRoomsHomeEnablesTheFirstRunGate(t *testing.T) {
+func TestKitEnablesTheFirstRunGate(t *testing.T) {
 	for _, tc := range []struct {
-		gfx, home string
-		want      bool
+		gfx  string
+		want bool
 	}{
-		{"menu-display", "rooms", true},
-		{"menu-display", "library", false},
-		{"sdl", "rooms", false},
+		{"menu-display", true},
+		{"sdl", false},
 	} {
-		opts := Options{GFX: tc.gfx, APIBase: "http://127.0.0.1:9", Home: tc.home, HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+		opts := Options{GFX: tc.gfx, APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 		app, err := configuredTestApp(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if app.setup.firstRun != tc.want {
-			t.Fatalf("%s %s: first run %v", tc.gfx, tc.home, app.setup.firstRun)
+			t.Fatalf("%s: first run %v", tc.gfx, app.setup.firstRun)
 		}
 	}
 }
