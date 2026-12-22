@@ -81,7 +81,7 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 # which way to turn it.
 SYS_HELPERS = ("iir_filter.v", "arcade_video.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
+LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
@@ -100,7 +100,7 @@ IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
