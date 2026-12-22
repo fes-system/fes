@@ -255,6 +255,15 @@ listener. Settings › Network shows Address (Automatic or Static), IP
 address, Gateway and DNS server rows typed on the on-screen keyboard, Use
 this address, and Keep with the trial's countdown.
 
+A kit also has a developer mode (`internal/kitdev`), off without its file
+`/media/fat/fogcast/dev-mode.json`. The kit host's loopback listener serves
+`GET` and `PUT /api/v1/kit/dev-mode` with `enabled`, `hold` and, read only,
+`user`: the test job named in `/run/fogcast/dev-user`. The file is read on every
+request because the pool writes the second one. A hold needs developer mode and
+ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
+About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
+uses for Hold kit. A kit host without the route shows none of this.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
