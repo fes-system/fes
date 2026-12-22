@@ -211,6 +211,24 @@ module fes_holly_bin_tb;
         do @(negedge clk); while (!idle);
         repeat (2048) @(negedge clk);
     endtask
+    task automatic check_list_limit();
+        // Seven entries fill the first tile. The next strip reaches both
+        // tiles, but no additional block fits below the reserved marker.
+        clip_x=1; alloc=1;
+        ol_base='h101020; ol_limit='h101600; opb_init='h101800;
+        init_owned();
+        for (int i=0;i<7;i++) submit();
+        assert (ram['h40f]=='hf0000000 && dut.trusted);
+        vx[1]=16'd768;
+        repeat (2) submit();
+        assert (!fault && !dut.trusted && next_opb=='h101800);
+        assert (ram['h40f]=='he0101600 && ram['h580]=='hf0000000);
+        // Rewalking the shared marker must never append there. The second
+        // tile still gets both pointers, including the later strip.
+        assert (ram['h410]==(32'h40200000 | ('h100+7*15)));
+        assert (ram['h411]==(32'h40200000 | ('h100+8*15)));
+        assert (ram['h412]=='hf0000000);
+    endtask
     task automatic check_external_edit(input bit descending);
         int initial_reads, initial_forwards, extra;
         ol_base='h101020; opb_init=descending ? 'h101000 : 'h101800;
@@ -355,6 +373,7 @@ module fes_holly_bin_tb;
         exercise_bounded_strip(0);
         exercise_bounded_strip(1);
         exercise_bounded_strip(2);
+        check_list_limit();
         check_external_edit(0);
         check_external_edit(1);
         check_tail_reset();
