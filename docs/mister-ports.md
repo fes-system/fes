@@ -39,6 +39,10 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
    such a port runs, a keyboard types into the core. Leave it out of a console
    port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   `extensions` may also list types the core's drives (`S` entries) take: such a
+   file is mounted on the drive when it is launched. A library disk of up to
+   1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
+   one is read-only.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with

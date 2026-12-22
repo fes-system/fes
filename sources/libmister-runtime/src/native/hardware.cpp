@@ -1823,6 +1823,14 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	// The file replaces what an earlier one left: put that game's save away.
+	if (cartridge_backup_) {
+		const Error error = FlushSave();
+		if (!error.ok()) return error;
+		cartridge_backup_.reset();
+		cartridge_record_ = {};
+		cartridge_sync_pending_ = false;
+	}
 	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
