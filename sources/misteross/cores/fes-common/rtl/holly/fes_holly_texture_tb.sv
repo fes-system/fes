@@ -888,13 +888,36 @@ module fes_holly_texture_tb;
         @(negedge clk);
         assert (!fault && pixels[1][1] == 16'h3102);
 
-        // A full range is an identity. A nonzero minimum written after
-        // STARTRENDER must fault only on the following render.
+        // Limit red from above and green/blue from below before blending.
+        reg_write('h2f, 32'hff60ffff);
+        reg_write('h30, 32'h0020a0c0);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        check_shading(0, 0, 32'h94b02088, 16'h328c, 0, 32'h8000ffff);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h30, 0);
+        wait (frame_done);
+        @(negedge clk);
+        assert (!fault && pixels[1][1] == 16'h328c);
+
+        // Unsupported alpha bounds must leave unclamped polygons alone.
+        reg_write('h2f, '1);
+        reg_write('h30, 32'h01000000);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        assert (!dut.active_clamp_supported);
+        reg_write('h30, 0);
+        reg_write('h2f, 32'hfeffffff);
+        render_frame();
+        assert (!dut.active_clamp_supported && pixels[1][1] == 16'h41c7);
+
+        // A single inverted channel faults only on the next clamped render.
+        reg_write('h2f, 32'hfffffeff);
         check_shading(0, 0, 32'h94a00048, 16'h8000);
         start = 1;
         @(negedge clk);
         start = 0;
-        reg_write('h30, 1);
+        reg_write('h30, 32'h0000ff00);
         wait (frame_done);
         @(negedge clk);
         assert (!fault && pixels[1][1] == 16'h8000);

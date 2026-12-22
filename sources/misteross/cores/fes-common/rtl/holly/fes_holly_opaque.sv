@@ -16,7 +16,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input logic [31:0] palette_data,
     input logic [1:0] palette_format,
     input  logic color_clamp,
-    input  logic [23:0] clamp_max_rgb,
+    input  logic [23:0] clamp_min_rgb, clamp_max_rgb,
     input  logic [1:0] fog_mode, fog_table_wstrb,
     input  logic [3:0] mip_d_adjust,
     input  logic [23:0] fog_rgb, vertex_fog_rgb,
@@ -1031,12 +1031,14 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     if (TEXTURES) begin : shade_clamp
         for (genvar c = 0; c < 3; ++c) begin : channel
             wire [7:0] value = fragment_argb[8*c+:8];
-            wire [7:0] limit = clamp_max_rgb[8*c+:8];
-            assign bounded_rgb[8*c+:8] = tile_out.clamp_rgb && value > limit ? limit : value;
+            wire [7:0] lo = clamp_min_rgb[8*c+:8];
+            wire [7:0] hi = clamp_max_rgb[8*c+:8];
+            assign bounded_rgb[8*c+:8] = !tile_out.clamp_rgb ? value :
+                value < lo ? lo : value > hi ? hi : value;
         end
     end else begin : no_shading
         assign bounded_rgb = fragment_argb[23:0];
-        wire unused_limit = &{1'b0,clamp_max_rgb};
+        wire unused_limit = &{1'b0,clamp_min_rgb,clamp_max_rgb};
     end
 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) tile_buffer (
