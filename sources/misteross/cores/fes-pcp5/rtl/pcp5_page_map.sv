@@ -171,8 +171,8 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
         assign fetch_denied[n] = enabled && !flush && fetch_cached[n] && fetch_user && !fetch_entry.u;
         assign data_denied[n] = enabled && !flush && data_cached[n] &&
             ((data_user && !data_entry.u) || (data_write && (data_user || write_protect) && !data_entry.w));
-        assign data_writable[n] = enabled && !flush && data_cached[n] && data_entry.d &&
-            !(data_user && !data_entry.u) && !((data_user || write_protect) && !data_entry.w);
+        assign data_writable[n] = !flush && (!enabled || (data_cached[n] && data_entry.d &&
+            !(data_user && !data_entry.u) && !((data_user || write_protect) && !data_entry.w)));
         assign fetch_hit[n] = !enabled || (!flush && fetch_cached[n]);
         assign data_hit[n] = !enabled || (!flush && data_cached[n] &&
                              (!data_write || data_entry.d || data_denied[n]));

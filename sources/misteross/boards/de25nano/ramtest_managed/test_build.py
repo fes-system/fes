@@ -22,7 +22,7 @@ class ManagedRamtestBuildTests(unittest.TestCase):
         # the model's pll_outputs and the audio wrapper as one block; a sweep
         # model's pll_outputs carry the capture clock and its reconfiguration bus.
         spec = load('de25_ramtest_spec', HERE / 'build.py')
-        for model in ('sweep100c2', 'sweep100c3', 'sweep112c3', 'sweep120c3', 'sweep126c3'):
+        for model in ('sweep100c2', 'sweep100c3', 'sweep112c3', 'fixed126c3'):
             with self.subTest(model=model):
                 top = ' '.join(spec.board.top_after(spec, model).split())
                 block = ' '.join(('machine_pll fes_machine_pll ( .refclk(CLOCK1_50), .rst(!top_reset_n), '
@@ -34,6 +34,35 @@ class ManagedRamtestBuildTests(unittest.TestCase):
                 self.assertIn('.outclk_2(machine_sdram_cap_clk), .core_avl_clk(machine_sdram_cap_clk), '
                               '.core_avl_address(capture_pll_avl_address)', top)
                 self.assertIn('.fes_scanout_sdram_pll_locked(machine_pll_locked),', top)
+
+    def test_fixed_model_samples_its_pll_phase_and_never_sweeps(self):
+        # fixed126c3: the IP's 2540 ps on output 2 is the PHY's clock 4, phase 8,
+        # 14443 ps after the launching DRAM_CLK edge; the header fixes that cell.
+        spec = load('de25_ramtest_spec', HERE / 'build.py')
+        self.assertNotIn('sweep120c3', spec.MODELS)
+        self.assertNotIn('sweep126c3', spec.MODELS)
+        timing = spec.sdram_timing('fixed126c3')
+        self.assertEqual(timing['fixed'], {'clock': 4, 'phase': 8, 'sample_ps': 14443, 'step_ps': 317})
+        self.assertIsNone(spec.sdram_timing('sweep100c3')['fixed'])
+        header = spec.sdram_header('fixed126c3').decode()
+        for line in ('`define FES_RAMTEST_SDRAM_SWEEP 1', '`define FES_RAMTEST_FIXED_CLOCK 4',
+                     '`define FES_RAMTEST_FIXED_PHASE 8', "`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h14443",
+                     "`define FES_RAMTEST_FIXED_STEP_BCD 20'h00317"):
+            self.assertIn(line, header)
+        self.assertNotIn('FIXED', spec.sdram_header('sweep112c3').decode())
+        self.assertEqual(spec.model_clock('fixed126c3')['pll_parameters']['gui_phase_shift2'], '2540.0')
+        self.assertIn(b'DRAM_CLK DDIO changed', spec.sdram_constraints('fixed126c3'))
+        self.assertIn(b'DRAM_CLK DDIO changed', spec.sdram_constraints('sweep100c3'))
+        entry = spec.CLOCKS.MODEL_CLOCKS['fixed126c3']
+        try:
+            spec.CLOCKS.MODEL_CLOCKS['fixed126c3'] = dict(entry, fixed={'clock': 4, 'phase': 9})
+            with self.assertRaisesRegex(ValueError, 'fixed capture cell'):
+                spec.sdram_timing('fixed126c3')
+            spec.CLOCKS.MODEL_CLOCKS['fixed126c3'] = dict(entry, fixed={'clock': 6, 'phase': 8})
+            with self.assertRaisesRegex(ValueError, 'fixed capture cell'):
+                spec.sdram_timing('fixed126c3')
+        finally:
+            spec.CLOCKS.MODEL_CLOCKS['fixed126c3'] = entry
 
     def test_component_contains_real_scan_controller_and_managed_transport(self):
         spec = load('de25_ramtest_spec', HERE / 'build.py')

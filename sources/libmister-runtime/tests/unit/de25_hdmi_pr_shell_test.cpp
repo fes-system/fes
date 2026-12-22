@@ -1258,7 +1258,8 @@ void PersonaDriverTests()
 			FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
 			FesComputerCapabilityVideoSessionDisplay | FesComputerCapabilityMediaAtaDisk |
 			FesComputerCapabilityPersistenceWords | FesComputerCapabilityRtcWallClock |
-			FesComputerCapabilityPc386Machine | FesComputerCapabilityMediaPcFloppy;
+			FesComputerCapabilityPc386Machine | FesComputerCapabilityMediaPcFloppy |
+			FesComputerCapabilityMediaAtapiCd;
 		std::uint32_t build_lo = 0xc0030003u;
 		bool running = false;
 		bool wall_clock_set = false;
@@ -1519,6 +1520,7 @@ void PersonaDriverTests()
 	assert(!phys_gp.menu_control_seen);
 	assert(phys_gp.running && phys_gp.wall_clock_set && phys_gp.wall_clock_year >= kWallClockSyncedFloorYear);
 	assert(drv.Pc386MachineCapable() && drv.AtaDiskCapable() && drv.PcFloppyCapable() && drv.WallClockCapable());
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtapiCdID));
 	assert(DeclaresDe25AtaPaged(active_desc) && DeclaresDe25HpsWindow(active_desc));
 	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(drv.AtaDiskMaxBytes() == FesDe25AtaPagedMaxBytes);

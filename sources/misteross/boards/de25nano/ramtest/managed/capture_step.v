@@ -88,11 +88,11 @@ module fes_de25_capture_step #(
     // Into the capture clock: the lock and both requests, each through two
     // stages whose first D pin alone is cut.
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] lock_sync = 2'b00;
+    (* preserve *) reg [1:0] lock_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] step_sync = 2'b00;
+    (* preserve *) reg [1:0] step_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] home_sync = 2'b00;
+    (* preserve *) reg [1:0] home_sync = 2'b00;
     always @(posedge cap_clk) begin
         lock_sync <= {lock_sync[0], pll_locked};
         step_sync <= {step_sync[0], step_req};
@@ -105,11 +105,11 @@ module fes_de25_capture_step #(
     (* preserve, dont_merge *) reg home_done = 1'b0;
     (* preserve, dont_merge *) reg set_up = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] step_ack_sync = 2'b00;
+    (* preserve *) reg [1:0] step_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] home_ack_sync = 2'b00;
+    (* preserve *) reg [1:0] home_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] ready_sync = 2'b00;
+    (* preserve *) reg [1:0] ready_sync = 2'b00;
     always @(posedge clk) begin
         step_ack_sync <= {step_ack_sync[0], step_done};
         home_ack_sync <= {home_ack_sync[0], home_done};

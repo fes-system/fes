@@ -389,18 +389,30 @@ int main(int argc, char** argv)
 	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	// AUDIO_L and AUDIO_R stay apart, blended as each AUDIO_MIX setting asks.
+	// The probe holds both levels and steps the setting, 0 to 3 and round. The
+	// DC blocker takes the levels out slowly, so each step is still heard whole:
+	// it moves both channels by the difference between the two blends.
 	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
-	unsigned blends_seen = 0;
-	for (int i = 0; i < 40000 && blends_seen != 0xfu; ++i) {
+	constexpr int kDrift = 32; // the blocker's own step, 1/1024 of full scale
+	int mix = -1, steps = 0;
+	std::pair<int, int> last(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
+	for (int i = 0; i < 40000 && steps < 8; ++i) {
 		b.step();
 		const std::pair<int, int> heard(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-		unsigned match = 0;
-		for (unsigned mix = 0; mix < 4; ++mix)
-			if (heard == blends[mix]) match = 1u << mix;
-		check(match != 0, "unexpected audio pair " + std::to_string(heard.first) + ", " + std::to_string(heard.second));
-		blends_seen |= match;
+		const std::pair<int, int> moved(heard.first - last.first, heard.second - last.second);
+		last = heard;
+		if (std::abs(moved.first) <= kDrift && std::abs(moved.second) <= kDrift) continue;
+		// Only the step from 3 to 0 raises the left channel; count from there.
+		if (mix < 0 && moved.first < 0) continue;
+		const int from = mix < 0 ? 3 : mix, to = (from + 1) % 4;
+		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kDrift &&
+			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kDrift,
+			"AUDIO_MIX " + std::to_string(from) + " to " + std::to_string(to) + " moved the audio pair by " +
+			std::to_string(moved.first) + ", " + std::to_string(moved.second));
+		mix = to;
+		++steps;
 	}
-	check(blends_seen == 0xfu, "not every AUDIO_MIX setting was heard");
+	check(steps == 8, "not every AUDIO_MIX setting was heard");
 	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
 	const uint32_t prev_reply = b.read(kReply);
 	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");
