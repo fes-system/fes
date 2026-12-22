@@ -265,7 +265,7 @@ void run(uint64_t core_period_ps, bool wide)
 {
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
-	check(b.read(kVersion) == 0x00010008, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x0001000a, "wrong fes.mister-shell version");
 	b.refusals();
 	for (int wait : {0, 30}) {
 		b.wait_percent = wait;

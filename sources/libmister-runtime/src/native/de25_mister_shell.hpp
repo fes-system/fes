@@ -64,7 +64,7 @@ public:
 	Error SdramChips(unsigned* chips);
 	std::uint16_t minor() const { return minor_; }
 	// Non-blocking drain of interleaved 48 kHz stereo signed-16 PCM frames
-	// from the 1.8 0x4143 capture FIFO (0x34 / 0x38). Images older than 1.8
+	// from the 1.10 0x4143 capture FIFO (0x38 / 0x3c). Images older than 1.10
 	// return unavailable without touching those offsets.
 	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
 		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);
@@ -241,7 +241,7 @@ public:
 	// Once a file is loaded, one that retunes the memory clock is only
 	// reported back, for the caller to set before the next launch's file.
 	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
-	// Non-blocking drain of the 1.8 0x4143 stereo capture FIFO while the core
+	// Non-blocking drain of the 1.10 0x4143 stereo capture FIFO while the core
 	// is actively running. Returns busy on mutex contention.
 	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
 		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);

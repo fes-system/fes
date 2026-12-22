@@ -309,7 +309,7 @@ Hardware::AudioCaptureFifoRead De25MisterShellSpi::ReadAudioCaptureFifo(
 	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
 {
 	if (frames_read) *frames_read = 0;
-	if (!stereo_out || max_frames == 0 || !frames_read || minor_ < 8u)
+	if (!stereo_out || max_frames == 0 || !frames_read || minor_ < 10u)
 		return Hardware::AudioCaptureFifoRead::unavailable;
 	std::uint32_t csr = 0;
 	if (!mmio_.Read32(FesMisterShellAudioCapCsrOffset, &csr).ok() ||

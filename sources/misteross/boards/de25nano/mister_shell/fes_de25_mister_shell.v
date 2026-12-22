@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.8 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.10 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -519,11 +519,11 @@ module fes_de25_mister_shell #(
         .avm_readdata(avm_readdata), .avm_readdatavalid(avm_readdatavalid), .avm_response(avm_response)
     );
 
-    // --------------------------------------------------- audio capture FIFO (1.8)
+    // --------------------------------------------------- audio capture FIFO (1.10)
     // Cross the shell's final stereo {audio_left, audio_right} pair from
     // machine_clk (50 MHz) into clk_sys (100 MHz) via a closed-loop toggle
     // handshake, then sample at an exact 48,000 Hz strobe (3 / 6250 * 100 MHz)
-    // into the shared 0x4143 capture FIFO readable at 0x34 / 0x38.
+    // into the shared 0x4143 capture FIFO readable at 0x38 / 0x3c.
     (* preserve, dont_merge *) reg [15:0] audio_cap_hold_l = 16'd0, audio_cap_hold_r = 16'd0;
     (* preserve, dont_merge *) reg audio_cap_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_cap_ack_sync = 2'b00;

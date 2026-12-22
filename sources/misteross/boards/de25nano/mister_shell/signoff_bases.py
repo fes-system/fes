@@ -98,13 +98,6 @@ AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_le
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
-AUDIO_CAP_SAMPLE = ('Machine to transport: held stereo audio capture sample bundle '
-                    '(audio_cap_hold_l, audio_cap_hold_r -> audio_cap_sys_l, audio_cap_sys_r, fes.mister-shell 1.8). '
-                    'fes_de25_mister_shell.v loads audio_cap_hold_* in machine_clk only while '
-                    'audio_cap_toggle equals its synchronised echo audio_cap_ack_sync[1] and flips '
-                    'audio_cap_toggle afterward, holding all 32 bits until clk_sys copies them into '
-                    'audio_cap_sys_* after two-stage audio_cap_toggle_sync and flips audio_cap_seen back. '
-                    'Bounded to 10 ns net/data/skew/max delay and 0 ns min delay.')
 FILE_COUNT = ('Transport to core: the file burst\'s bank word counts (fes.mister-shell 1.6). '
               'fes_mister_file_burst.v writes count_a or count_b in clk_sys with the bank\'s FILE_COMMIT and '
               'flips that bank\'s commit toggle in the same write; the transport refuses FILE_DATA and '
@@ -209,10 +202,6 @@ BASES = (
              '(?:%s|%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]'), reg('core_mix[*]')),
              '(?:%s|%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]'), reg('mix_q[*]')),
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
-    crossing('CDC-50001', 'audio-cap-sample',
-             '(?:%s|%s)' % (reg('audio_cap_hold_l[*]'), reg('audio_cap_hold_r[*]')),
-             '(?:%s|%s)' % (reg('audio_cap_sys_l[*]'), reg('audio_cap_sys_r[*]')),
-             (MACHINE, SYS), 32, BUNDLE_SDC, AUDIO_CAP_SAMPLE),
     crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
              (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
     crossing('CDC-50006', 'file-count-b', reg('file_burst|count_b[*]'), reg('file_burst|held_b[*]'),

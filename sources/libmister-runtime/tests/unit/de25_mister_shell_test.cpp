@@ -1425,18 +1425,19 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
 }
 
-void TestStereoAudioCaptureFifoFromShellOneEight()
+void TestStereoAudioCaptureFifoFromShellOneTen()
 {
-	// 1.7 shell must never read or write 0x34 / 0x38.
-	{
+	// An older shell must never have these offsets touched: they fault before
+	// 1.10.
+	for (const std::uint16_t minor : {std::uint16_t(7), std::uint16_t(8), std::uint16_t(9)}) {
 		FakeShell fake;
-		fake.version = 0x00010007u;
+		fake.version = 0x00010000u | minor;
 		fake.audio_fifo = {0x12345678u};
 		FixedClock clock;
 		De25MisterShellSpi shell(fake, clock);
 		De25MisterShellCoreDriver driver(shell);
 		CoreDescriptor d = Descriptor();
-		d.abi.minor = 7;
+		d.abi.minor = minor;
 		CoreDriverContext ctx;
 		ctx.descriptor = &d;
 		driver.BeginSession();
@@ -1450,7 +1451,7 @@ void TestStereoAudioCaptureFifoFromShellOneEight()
 		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapCsrOffset) == fake.reads.end());
 		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapPopOffset) == fake.reads.end());
 	}
-	// 1.8 shell gates capture on active Start()..Quiesce() and preserves distinct stereo L/R.
+	// 1.10 shell gates capture on active Start()..Quiesce() and preserves distinct stereo L/R.
 	{
 		FakeShell fake;
 		fake.version = FesMisterShellVersion;
@@ -1459,7 +1460,7 @@ void TestStereoAudioCaptureFifoFromShellOneEight()
 		De25MisterShellSpi shell(fake, clock);
 		De25MisterShellCoreDriver driver(shell);
 		CoreDescriptor d = Descriptor();
-		d.abi.minor = 8;
+		d.abi.minor = 10;
 		CoreDriverContext ctx;
 		ctx.descriptor = &d;
 		std::int16_t buf[8]{};
@@ -1490,7 +1491,7 @@ void TestStereoAudioCaptureFifoFromShellOneEight()
 
 int main()
 {
-	TestStereoAudioCaptureFifoFromShellOneEight();
+	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
