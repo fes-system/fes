@@ -8,10 +8,12 @@
 // the level a core rests at in reset is gone before its first sample plays.
 // A core may move to its running level some time after reset, when its game
 // starts, and that step would be heard as a pop. So `level` stays the input
-// until 21 ms after the input first moves, and nothing plays until then.
+// until 20 us after the input first moves, which takes in the step. A core may
+// start with a waveform instead, so the filter then runs unheard, to find its
+// centre, until 84 ms (four time constants) after that move.
 module fes_mister_dc_blocker #(
     parameter integer TICK_CLOCKS = 1042,   // 50 MHz / 48 kHz
-    parameter integer SETTLE_BITS = 20      // 2^20 clocks of 50 MHz
+    parameter integer SETTLE_BITS = 22      // 2^22 clocks of 50 MHz
 ) (
     input  wire               clk,
     input  wire               hold,
@@ -25,17 +27,18 @@ module fes_mister_dc_blocker #(
     wire tick = count == TICK_CLOCKS - 1;
     wire signed [15:0] whole = level[15 + SHIFT:SHIFT];
     reg [SETTLE_BITS:0] settle = 0;
-    wire follow = hold || !settle[SETTLE_BITS];
+    wire follow = hold || settle[SETTLE_BITS:10] == 0;
+    wire mute = hold || !settle[SETTLE_BITS];
     always @(posedge clk) begin
         count <= tick ? 0 : count + 1'b1;
         rest <= din - whole;
         // It counts from the first move, and stays full until the next reset.
         if (hold) settle <= 0;
-        else if (follow && (settle != 0 || din != whole)) settle <= settle + 1'b1;
+        else if (mute && (settle != 0 || din != whole)) settle <= settle + 1'b1;
         if (follow) level <= {din, {SHIFT{1'b0}}};
         else if (tick) level <= level + rest;
         // The difference of two samples can need 17 bits.
-        if (follow) dout <= 16'sd0;
+        if (mute) dout <= 16'sd0;
         else if (rest[16] != rest[15]) dout <= rest[16] ? -16'sd32768 : 16'sd32767;
         else dout <= rest[15:0];
     end

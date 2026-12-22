@@ -13,7 +13,7 @@
 namespace {
 constexpr int kTick = 1042;
 constexpr int kRate = 48000;
-constexpr int kSettle = (1 << 20) / kTick + 2;
+constexpr int kSettle = (1 << 22) / kTick + 2;
 
 void check(bool ok, const char* what)
 {
@@ -70,6 +70,16 @@ int main(int argc, char** argv)
 	check(b.low == 0 && b.high == 0, "a core's step to its running level is heard");
 	b.sample(-7537 + 5000);
 	check(b.high > 4900, "sound does not start once the core has settled");
+	// A core that starts with a waveform is centred on it by the time it plays,
+	// wherever in its cycle the settling time ends.
+	for (int phase = 0; phase < 4; ++phase) {
+		b.reset(0);
+		for (int i = 0; i < kSettle + 4800; ++i)
+			b.sample(int(std::lround(30000 * std::sin(2 * M_PI * (440.0 * i / kRate + phase / 4.0)))));
+		std::printf("440 Hz, 30000 peak from the start: %d to %d\n", b.low, b.high);
+		check(b.high < 30700 && b.high > 29300 && b.low > -30700 && b.low < -29300,
+		      "a waveform from the start plays off centre");
+	}
 	// The rest level moves without a reset.
 	b.start(0);
 	for (int i = 0; i < kRate / 2; ++i) b.sample(-32768);
