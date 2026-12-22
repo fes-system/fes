@@ -104,6 +104,18 @@ class HollyCityTest(unittest.TestCase):
                 del incomplete[path]
                 with self.assertRaisesRegex(ValueError, "burst renderer source set|City Escape source record"):
                     holly_city.record_fields(incomplete, preserve_ta_reset=True)
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        prior = sources | {ta: holly_city.BURST_PRIOR_CPU_HDMI_SOURCES[ta]}
+        self.assertIs(holly_city.soul_combat_sources(prior), holly_city.BURST_PRIOR_CPU_HDMI_SOURCES)
+        self.assertEqual(holly_city.record_fields(prior, preserve_ta_reset=True), record)
+        self.assertEqual(holly_city.board_source_hashes(prior, hps_only_loader=True)["fes_holly_ta.sv"],
+                         holly_city.BURST_PRIOR_CPU_HDMI_SOURCES[ta])
+        self.assertEqual(holly_city.fitted_source_hashes(prior)["dreamcast/fes_holly_ta.sv"],
+                         holly_city.BURST_PRIOR_CPU_HDMI_SOURCES[ta])
+        tampered = sources | {ta: "0" * 64}
+        self.assertIsNone(holly_city.soul_combat_sources(tampered))
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.record_fields(tampered, preserve_ta_reset=True)
 
     def test_wet_row_beat_wrapper(self):
         with TemporaryDirectory() as work:
