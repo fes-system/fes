@@ -479,6 +479,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	// Launch requests include bounded SD reads and configuration. The existing
 	// request-service budget is 100 seconds, independent of the 20s SDM bound.
+	serialPlatform.SetCatalog(nativeProgramBackend.CatalogGames)
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: nativeProgramBackend, Timeout: 100 * time.Second})
 	const width, height = 1280, 720
 	device, err := gfx.NewSoftware(width, height)
@@ -491,13 +492,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if firmwarePRSession != nil {
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
-	if paired && expectedTenfootUARTOnly != "1" {
-		if len(startup.Themes) > 0 {
-			app.SetInstalledThemes(startup.Themes)
-		}
-		if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
-			app.SetTheme(look)
-		}
+	if len(startup.Themes) > 0 {
+		app.SetInstalledThemes(startup.Themes)
+	}
+	if look, themeErr := theme.ResolveWithDir("", theme.NameRetro); themeErr == nil {
+		app.SetTheme(look)
 	}
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
@@ -507,62 +506,61 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	if startup.CoreRecords != nil {
 		app.SetCoreRecords(startup.CoreRecords)
-	} else if paired && expectedTenfootUARTOnly != "1" {
+	} else if paired {
 		app.SetCoreRecords(nativefabric.DefaultDE25CoreRecords())
 	}
-	uiHome := "library"
+	// Every Tenfoot build opens the rooms Home, UART-only ones included.
 	uiHomeRoom := ""
-	if paired && expectedTenfootUARTOnly != "1" {
-		rooms.PrepareDrawAssets()
-		app.SetRooms(rooms.NewIndex(rooms.Examples(), startup.Rooms), startup.RoomsLabel)
-		thumbCount := 0
-		if startup.ThumbCache != nil {
-			thumbCount = startup.ThumbCache.Len()
-			app.SetThumbCache(startup.ThumbCache)
-		} else {
-			app.SetThumbCache(nativefabric.NewProgramThumbCache(0))
-		}
-		fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
-			len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
-		app.EnableNativeLocalCores()
-		allCores := startup.Preferences.ResolveAllCores(true)
-		app.SetAllCores(allCores)
-		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
-		targetID := ""
-		if startup.Agent != nil {
-			targetID = startup.Agent.TargetID
-		} else if agentSpec, ok, _ := parseProgramAgentSpec(); ok {
-			targetID = agentSpec.TargetID
-		}
-		app.SetKitDisplay(targetID)
-		app.SetKitWiredStatus(func() string {
-			if iface == nil {
-				return "Not connected"
-			}
-			addr := iface.Address()
-			if slash := strings.IndexByte(addr, '/'); slash >= 0 {
-				addr = addr[:slash]
-			}
-			if addr == "" {
-				return "Not connected"
-			}
-			return "Connected  ·  " + addr
-		})
-		app.SetKitDefaultName(func() string {
-			if iface != nil {
-				if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
-					return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
-				}
-			}
-			return "FES Kit"
-		})
-		uiHomeRoom = startup.Preferences.NativeHomeRoom()
-		startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
-		app.SetHomeRooms(true)
-		app.SetFirstRun(true)
-		app.SetHomeRoom(uiHomeRoom)
-		uiHome = "rooms"
+	rooms.PrepareDrawAssets()
+	app.SetRooms(rooms.NewIndex(rooms.Examples(), startup.Rooms), startup.RoomsLabel)
+	thumbCount := 0
+	if startup.ThumbCache != nil {
+		thumbCount = startup.ThumbCache.Len()
+		app.SetThumbCache(startup.ThumbCache)
+	} else {
+		app.SetThumbCache(nativefabric.NewProgramThumbCache(0))
 	}
+	fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
+		len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
+	app.EnableNativeLocalCores()
+	allCores := startup.Preferences.ResolveAllCores(true)
+	app.SetAllCores(allCores)
+	if paired {
+		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
+	}
+	targetID := ""
+	if startup.Agent != nil {
+		targetID = startup.Agent.TargetID
+	} else if agentSpec, ok, _ := parseProgramAgentSpec(); ok {
+		targetID = agentSpec.TargetID
+	}
+	app.SetKitDisplay(targetID)
+	app.SetKitWiredStatus(func() string {
+		if iface == nil {
+			return "Not connected"
+		}
+		addr := iface.Address()
+		if slash := strings.IndexByte(addr, '/'); slash >= 0 {
+			addr = addr[:slash]
+		}
+		if addr == "" {
+			return "Not connected"
+		}
+		return "Connected  ·  " + addr
+	})
+	app.SetKitDefaultName(func() string {
+		if iface != nil {
+			if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
+				return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+			}
+		}
+		return "FES Kit"
+	})
+	uiHomeRoom = startup.Preferences.NativeHomeRoom()
+	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
+	app.SetHomeRooms(true)
+	app.SetFirstRun(true)
+	app.SetHomeRoom(uiHomeRoom)
 	var platform tenfoot.Platform = serialPlatform
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
@@ -727,7 +725,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	})
 	platform = capturePlatform{inner: platform, capture: frameCapture, fb: device.Framebuffer}
 	startProgramLocalShell(app, shellDeps, uartIRQ)
-	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHome, uiHomeRoom, len(startup.Entries))
+	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHomeRoom, len(startup.Entries))
 	stopPrefsCheckpoint := func() {}
 	if store != nil && store.Shared() && startup.Preferences != nil {
 		prefsCtx, prefsCancel := context.WithCancel(context.Background())
