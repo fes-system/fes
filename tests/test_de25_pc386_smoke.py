@@ -1173,6 +1173,82 @@ class QuakeBenchmarkTests(unittest.TestCase):
             rms = (sum(x * x for x in samples) / len(samples)) ** 0.5
             self.assertGreater(rms, 10000)
 
+    def test_cd_probe_floppy_carries_its_own_copied_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            boot = out / "boot.img"
+            boot.write_bytes(b"\xeb\xfe" + bytes(2046))
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(out=out)
+            run.cli = Mock(return_value={"media_id": "a" * 64})
+            run.record = Mock()
+            run._ensure_boot_floppy = Mock(return_value=boot)
+            words = ["apple baker chair", "apple baker chair", "delta frost house", "delta frost house",
+                     "coral wheel shore"]
+            with patch.object(smoke, "numeric_marker", side_effect=words), \
+                    patch.object(smoke.subprocess, "run") as mtools:
+                fixtures = run._build_cd_fixtures()
+            self.assertEqual([fixtures[name]["marker"] for name in ("disc1_iso", "disc2_cue", "probe_floppy")],
+                             ["apple baker chair", "delta frost house", "coral wheel shore"])
+            stage = out / "cdrom/stage"
+            self.assertEqual((stage / "COPIED.TXT").read_bytes(), b"coral wheel shore\r\n")
+            self.assertEqual((stage / "ATAPITST.COM").read_bytes(), smoke.ATAPI_SMOKE_COM)
+            self.assertEqual([c.args[0][-1] for c in mtools.call_args_list],
+                             ["::", "::ATAPITST.COM", "::COPIED.TXT"])
+
+    def cd_probe_copy(self, screen):
+        """Run cd_live_smoke up to the copy check, with `screen` as every OCR reading."""
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.cli = Mock(return_value={})
+        run.record = Mock()
+        run.dos_command = Mock()
+        run.frame = Mock(return_value=Path("cd_probe_copied-01.png"))
+        fixtures = {"probe_floppy": {"media_id": "2" * 64, "marker": "coral wheel shore"},
+                    "disc1_iso": {"media_id": "3" * 64, "marker": "alpha beta gamma"}}
+
+        class Copied(Exception):
+            pass
+
+        # Ejecting A: is the first step after the copy check has passed.
+        run.cli.side_effect = lambda *args: (_ for _ in ()).throw(Copied()) if args[0] == "eject-floppy" else {}
+        clock = iter(range(0, 1000, 5))
+        with patch.object(smoke.time, "sleep"), \
+                patch.object(smoke.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(smoke, "tesseract", return_value=screen), \
+                patch.object(smoke, "read_region", return_value=screen):
+            try:
+                run.cd_live_smoke("game", fixtures)
+            except Copied:
+                pass
+        return run
+
+    # Tesseract's reading of the J8G 720x400 network frame, 2026-12-22: "=>>" came out as "=))".
+    J8G_COPY = "Ci\\)copy /y a!\\atapitst.com c!\\atapitst.com\na!\\atapitst.com =)) c!\\atapitst.com\n"
+    CHECK_ECHO = "Ci\\)if exist c!\\atapitst.com type a!\\copied.txt\n"
+
+    def test_cd_probe_copy_passes_when_ocr_misreads_the_freecom_arrow(self):
+        run = self.cd_probe_copy(self.J8G_COPY + self.CHECK_ECHO + "coral wheel shore\nCi\\)")
+        self.assertEqual([c.args[0] for c in run.dos_command.call_args_list], [
+            "cls",
+            "copy /y a:\\atapitst.com c:\\atapitst.com",
+            "if exist c:\\atapitst.com type a:\\copied.txt",
+        ])
+        self.assertFalse(any("coral" in c.args[0] for c in run.dos_command.call_args_list))
+        self.assertEqual(run.record.call_args.args[0], "cd_probe_copied")
+
+    def test_cd_probe_copy_fails_without_the_copied_file(self):
+        # FreeCOM prints the "=>>" line before copying, so a failed copy shows it too.
+        arrow = "a:\\atapitst.com =>> c:\\atapitst.com\n"
+        for screen in (
+                self.J8G_COPY + self.CHECK_ECHO + "Ci\\)",
+                self.J8G_COPY + arrow + "Unable to write to file 'c:\\atapitst.com'\n" + self.CHECK_ECHO + "C:\\>",
+                "Ci\\)copy /y a!\\atapitst.com c!\\atapitst.com\nUnable to open file 'a:\\atapitst.com'\n"
+                + self.CHECK_ECHO + "Ci\\)",
+        ):
+            with self.subTest(screen=screen), \
+                    self.assertRaisesRegex(RuntimeError, "HDMI evidence timed out: cd_probe_copied"):
+                self.cd_probe_copy(screen)
+
     def test_cd_boot_and_live_smoke_exercise_atapi_and_cdda_with_cleanup(self):
         run = smoke.Smoke.__new__(smoke.Smoke)
         run.package = "a" * 64
@@ -1194,15 +1270,14 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.stop.assert_called_once_with("cd_boot_stop")
 
         fixtures = {
-            "probe_floppy": {"media_id": "2" * 64},
+            "probe_floppy": {"media_id": "2" * 64, "marker": "coral wheel shore"},
             "disc1_iso": {"media_id": "3" * 64, "marker": "alpha beta gamma"},
             "disc2_cue": {"media_id": "4" * 64, "marker": "delta echo foxtrot"},
         }
         with patch.object(smoke.time, "sleep"), \
              patch.object(smoke, "audio_windows", return_value=[(9000.0, 1000.0)] * 60):
             run.cd_live_smoke("game", fixtures, native=True)
-        run.wait_ocr.assert_called_with("cd_probe_copied", r"=>>|copied")
-        self.assertRegex("a:Natapitst.com =>> c:\\atapitst.com", r"=>>|copied")
+        self.assertEqual(run.wait_marker.call_args_list[0], call("cd_probe_copied", "coral wheel shore"))
         cli_ops = [c.args[0] for c in run.cli.call_args_list]
         self.assertIn("insert-floppy", cli_ops)
         self.assertIn("eject-floppy", cli_ops)
