@@ -2129,10 +2129,15 @@ the corresponding black RGB24 image before the first presenter frame.
 
 ### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
 
-`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
-48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
-non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
-IPC consumers, and a full ring drops the oldest chunk. Live samples are
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies every
+contiguous 48 kHz stereo `s16le` block of one source after `after_seq` from
+`AudioTap` (only the newest block when `after_seq` is 0). The tap is a bounded
+non-blocking ring holding 1 s whatever the block size: the producer never
+waits for HTTP or IPC consumers, and a full ring drops the oldest block.
+Blocks are numbered consecutively, and a number is skipped where the tap lost
+samples or restarted, so a capture whose `first_sequence` is not the previous
+`sequence + 1` follows a gap. Overflow inside the FPGA capture FIFO itself is
+not reported. Live samples are
 read from the pc386 native-capture `PCM1` ring at HPS window offset
 `0x01005000` when that ring is mapped (mono upmixed to stereo). Each
 PCM1 block is accepted only after publication fences and a matching
@@ -2148,5 +2153,6 @@ keep moving. Daemon Protocol 2 operation
 `capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
 `memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
 (`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
-`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`byte_count`, `first_sequence`, `sequence`, `monotonic_ns` of the first
+block) for `mister-agent`'s
 `/v1/audio/stream` endpoint.

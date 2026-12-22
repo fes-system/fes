@@ -9,6 +9,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,14 +24,15 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 		reply[k] = v
 	}
 	reply["audio_capture"] = map[string]any{
-		"source":        "pcm1",
-		"sample_rate":   48000,
-		"channels":      2,
-		"sample_format": "s16le",
-		"frames":        8,
-		"byte_count":    len(payload),
-		"sequence":      11,
-		"monotonic_ns":  99,
+		"source":         "pcm1",
+		"sample_rate":    48000,
+		"channels":       2,
+		"sample_format":  "s16le",
+		"frames":         8,
+		"byte_count":     len(payload),
+		"first_sequence": 8,
+		"sequence":       11,
+		"monotonic_ns":   99,
 	}
 
 	fd := makeCaptureMemfd(t, payload, true)
@@ -45,7 +47,7 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 		t.Fatalf("payload mismatch: got %x want %x", chunk.Data, payload)
 	}
 	if chunk.Meta.Source != "pcm1" || chunk.Meta.SampleRate != 48000 || chunk.Meta.Channels != 2 ||
-		chunk.Meta.Sequence != 11 || chunk.Meta.CoreID != "fes.pc386" {
+		chunk.Meta.FirstSequence != 8 || chunk.Meta.Sequence != 11 || chunk.Meta.CoreID != "fes.pc386" {
 		t.Fatalf("unexpected metadata: %+v", chunk.Meta)
 	}
 
@@ -57,14 +59,15 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 	}
 
 	reply["audio_capture"] = map[string]any{
-		"source":        "fpga_fifo",
-		"sample_rate":   48000,
-		"channels":      2,
-		"sample_format": "s16le",
-		"frames":        8,
-		"byte_count":    len(payload),
-		"sequence":      12,
-		"monotonic_ns":  199,
+		"source":         "fpga_fifo",
+		"sample_rate":    48000,
+		"channels":       2,
+		"sample_format":  "s16le",
+		"frames":         8,
+		"byte_count":     len(payload),
+		"first_sequence": 12,
+		"sequence":       12,
+		"monotonic_ns":   199,
 	}
 	fifoFD := makeCaptureMemfd(t, payload, true)
 	defer unix.Close(fifoFD)
@@ -72,5 +75,33 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 11)
 	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.Sequence != 12 {
 		t.Fatalf("unexpected fpga_fifo capture: meta=%+v err=%+v", fifoChunk.Meta, apiErr)
+	}
+
+	// One capture carries up to a second of blocks, and no more.
+	for _, tc := range []struct {
+		frames int
+		ok     bool
+	}{{protocol.AudioSampleRate, true}, {protocol.AudioSampleRate + 1, false}} {
+		big := bytes.Repeat([]byte{1, 2, 3, 4}, tc.frames)
+		reply["audio_capture"] = map[string]any{
+			"source":         "pcm1",
+			"sample_rate":    48000,
+			"channels":       2,
+			"sample_format":  "s16le",
+			"frames":         tc.frames,
+			"byte_count":     len(big),
+			"first_sequence": 13,
+			"sequence":       200,
+			"monotonic_ns":   299,
+		}
+		bigFD := makeCaptureMemfd(t, big, true)
+		defer unix.Close(bigFD)
+		got, err := NewClient(startCaptureFrameServer(t, reply, bigFD, true)).CaptureAudio(context.Background(), 12)
+		if tc.ok && (err != nil || !bytes.Equal(got.Data, big)) {
+			t.Fatalf("%d frames: got %d bytes, err %v", tc.frames, len(got.Data), err)
+		}
+		if !tc.ok && !errors.Is(err, errInvalidRuntimeResponse) {
+			t.Fatalf("%d frames: expected invalid response, got %v", tc.frames, err)
+		}
 	}
 }
