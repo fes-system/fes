@@ -399,7 +399,7 @@ func TestCoreEntryMediaNameRoute(t *testing.T) {
 		t.Fatalf("entry=%+v", got)
 	}
 	for _, bad := range []string{
-		body(""), body("maze.txt"), body("dir/maze.p"), body("ma\nze.p"),
+		body(""), body("maze"), body("dir/maze.p"), body("ma\nze.p"),
 		`{"unit":0,"expected_package_id":"` + pkg + `","media_id":"` + id + `"}`,
 		`{"unit":0,"expected_package_id":"` + pkg + `","media_id":"","media_name":"MAZE.P"}`,
 		`{"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":"MAZE.P"}`,

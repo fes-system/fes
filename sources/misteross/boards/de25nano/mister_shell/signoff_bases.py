@@ -4,7 +4,7 @@ Every MiSTer port compiles the same shell, so these bases admit the shell's
 own findings for every port: its named crossings and the upstream hps_io it
 supplies, and reviewed advisories for the min-scanout menu reply hold and
 constant crop control (Deano, 16 Dec 2026). A port's findings inside its own core (emu) are in its own table,
-config/port-signoff/<core_id>.toml (Deano, 11 Dec 2026). Each crossing basis
+fes/signoff.toml in the port's fork (Deano, 11 and 21 Dec 2026). Each crossing basis
 quotes the mister-shell-clocks.sdc lines that bound its rows, as compiled
 into the project, and says what qualifies them.
 """

@@ -3,7 +3,6 @@ from pathlib import Path
 import tempfile
 import re
 import unittest
-from unittest import mock
 
 from boards.de25nano.scanout import machine_findings as m
 
@@ -17,14 +16,7 @@ LOOP = ('Status: Failed\n'
 
 class PortTableTests(unittest.TestCase):
     def table(self, text):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        (root / m.PORT_TABLES).mkdir(parents=True)
-        (root / m.PORT_TABLES / 'mister.demo.toml').write_text(text)
-        patcher = mock.patch.object(m, 'REPOSITORY', root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.text = text
 
     BASIS = ('version = 1\n[[basis]]\nrule = "TMC-20017"\nname = "loop"\ncount = 1\n'
              'match = { 0 = \'%s\', 1 = \'\\d+\' }\nqualifier = "reviewed"\n')
@@ -32,7 +24,7 @@ class PortTableTests(unittest.TestCase):
     def test_a_port_basis_admits_its_own_rows_inside_emu(self):
         self.table(self.BASIS % '<emu>mycore\\|lc\\|combout')
         drc = LOOP % (E + 'emu|mycore|lc|combout')
-        entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        entries = m.review(drc, '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
         self.assertEqual([(e['id'], e['groups'][0]['rows'], e['basis']) for e in entries],
                          [('TMC-20017', 1, m.PORT_POLICY)])
 
@@ -40,7 +32,7 @@ class PortTableTests(unittest.TestCase):
         self.table(self.BASIS % (m.re.escape(E) + 'scaler\\|lc\\|combout'))
         drc = LOOP % (E + 'scaler|lc|combout')
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
-            m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            m.review(drc, '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
 
     PIPELINE = ('Status: Failed\n'
                 '; FLP-40006 - Pipelining Registers That Might Be Recoverable ; Low ; 1 ;\n'
@@ -53,11 +45,11 @@ class PortTableTests(unittest.TestCase):
 
     def test_a_port_basis_names_a_bus_inside_emu(self):
         self.table(self.PIPELINE_BASIS % '<emu>mycore\\|bits')
-        entries = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        entries = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
         self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('FLP-40006', 1)])
         self.table(self.PIPELINE_BASIS % (m.re.escape(E) + 'scaler\\|bits'))
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
-            m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            m.review(self.PIPELINE % (E + 'scaler|bits'), '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
 
     SMALL_RAM = ('Status: Failed\n'
                  '; FLP-10000 - Physical RAM with Utilization Below Threshold ; Medium ; 1 ;\n'
@@ -71,11 +63,11 @@ class PortTableTests(unittest.TestCase):
     def test_a_port_basis_names_a_small_ram_inside_emu(self):
         self.table(self.SMALL_RAM_BASIS % '<emu>mycore\\|ram\\|.*')
         drc = self.SMALL_RAM % (E + 'emu|mycore|ram|altera_syncram_impl1|ALTERA_SYNCRAM')
-        entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        entries = m.review(drc, '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
         self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('FLP-10000', 1)])
         self.table(self.SMALL_RAM_BASIS % (m.re.escape(E) + 'scaler\\|.*'))
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
-            m.review(self.SMALL_RAM % (E + 'scaler|store'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            m.review(self.SMALL_RAM % (E + 'scaler|store'), '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
 
     TENSION = ('Status: Failed\n'
                '; TMC-20602 - Registers with High Timing Path Endpoint Tension ; Low ; %d ;\n'
@@ -91,30 +83,30 @@ class PortTableTests(unittest.TestCase):
         self.table(self.TENSION_BASIS % '<emu>mycore\\|pc\\[\\d+\\]')
         for rows in (1, 3):
             drc = self.TENSION % rows + ''.join(self.TENSION_ROW % (E + 'emu|mycore|pc[%d]' % i) for i in range(rows))
-            entries = m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            entries = m.review(drc, '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
             self.assertEqual([(e['id'], e['groups'][0]['rows']) for e in entries], [('TMC-20602', rows)])
         drc = self.TENSION % 1 + self.TENSION_ROW % (E + 'emu|mycore|sp')
         with self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
-            m.review(drc, '', m.port_bases('mister.demo'), m.PORT_POLICY)
+            m.review(drc, '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
         self.table(self.TENSION_BASIS % (m.re.escape(E) + 'scaler\\|acc'))
         with self.assertRaisesRegex(m.BuildError, 'inside emu'):
-            m.review(self.TENSION % 1 + self.TENSION_ROW % (E + 'scaler|acc'), '', m.port_bases('mister.demo'),
+            m.review(self.TENSION % 1 + self.TENSION_ROW % (E + 'scaler|acc'), '', m.port_bases('mister.demo', self.text),
                      m.PORT_POLICY)
 
     def test_only_tension_and_pipelining_may_leave_out_their_count(self):
         self.table(self.BASIS.replace('count = 1\n', '') % '<emu>x')
         with self.assertRaisesRegex(m.BuildError, 'basis fields'):
-            m.port_bases('mister.demo')
+            m.port_bases('mister.demo', self.text)
         # A pipelining hint present in some fits only: none, or one, row.
         self.table(self.PIPELINE_BASIS.replace('count = 1\n', '') % '<emu>mycore\\|bits')
-        [basis] = m.port_bases('mister.demo')
+        [basis] = m.port_bases('mister.demo', self.text)
         self.assertIsNone(basis['count'])
-        [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo'), m.PORT_POLICY)
+        [entry] = m.review(self.PIPELINE % (E + 'emu|mycore|bits'), '', m.port_bases('mister.demo', self.text), m.PORT_POLICY)
         self.assertEqual(entry['groups'][0]['rows'], 1)
 
     def test_a_port_basis_may_name_the_fewest_rows_some_fits_report(self):
         self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = 1\n') % '<emu>mycore\\|lc\\|combout')
-        [basis] = m.port_bases('mister.demo')
+        [basis] = m.port_bases('mister.demo', self.text)
         self.assertEqual((basis['count'], basis['minimum']), (2, 1))
         [entry] = m.review(LOOP % (E + 'emu|mycore|lc|combout'), '', [basis], m.PORT_POLICY)
         self.assertEqual(entry['groups'][0]['rows'], 1)
@@ -126,7 +118,7 @@ class PortTableTests(unittest.TestCase):
             with self.subTest(minimum=minimum):
                 self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = %s\n' % minimum) % '<emu>x')
                 with self.assertRaisesRegex(m.BuildError, 'minimum is positive and below its count'):
-                    m.port_bases('mister.demo')
+                    m.port_bases('mister.demo', self.text)
 
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
@@ -136,15 +128,54 @@ class PortTableTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.table(text)
                 with self.assertRaisesRegex(m.BuildError, message):
-                    m.port_bases('mister.demo')
+                    m.port_bases('mister.demo', self.text)
 
-    def test_a_port_without_a_table_has_no_digest_and_no_bases(self):
-        self.table(self.BASIS % '<emu>x')
-        self.assertIsNone(m.port_table_sha256('mister.other'))
+    def test_a_port_without_a_table_has_no_bases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(m.port_table_bytes(directory))
+            (Path(directory) / m.PORT_TABLE).parent.mkdir()
+            (Path(directory) / m.PORT_TABLE).write_text(self.BASIS % '<emu>x')
+            self.assertEqual(len(m.port_bases('mister.demo', m.port_table_bytes(directory))), 1)
+            (Path(directory) / m.PORT_TABLE).unlink()
+            (Path(directory) / m.PORT_TABLE).symlink_to('/dev/null')
+            with self.assertRaisesRegex(m.BuildError, 'is a link'):
+                m.port_table_bytes(directory)
         with self.assertRaisesRegex(m.BuildError, 'no reviewed table'):
-            m.port_bases('mister.other')
+            m.port_bases('mister.other', None)
         with self.assertRaisesRegex(m.BuildError, 'not a MiSTer port'):
-            m.port_table('fes.spectrum')
+            m.port_bases('fes.spectrum', self.BASIS % '<emu>x')
+
+
+class PortFindingsTests(unittest.TestCase):
+    """The review reads the table the build copied into its project, checked against the record."""
+
+    def run_findings(self, copy, digest):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'out'
+            project = output / 'combined/hps/project'
+            (project / 'fes_mailbox').mkdir(parents=True)
+            (output / m.SDC).write_text('')
+            if copy is not None:
+                (output / m.PORT_TABLE_COPY).write_text(copy)
+            shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
+            inputs = dict(shell.SOURCES)
+            inputs[shell.TABLE] = hashlib.sha256((m.HERE.parents[2] / shell.TABLE).read_bytes()).hexdigest()
+            record = {'parameters': {'core_id': 'mister.demo', 'signoff_findings_review_policy': m.PORT_POLICY,
+                                     'port_signoff_sha256': digest},
+                      'source_inputs': inputs}
+            (Path(directory) / 'build-inputs.json').write_text(json.dumps(record))
+            return m.findings(output, 'Status: Passed\n')
+
+    def test_the_copy_must_be_the_table_the_record_pinned(self):
+        import hashlib
+        table = 'version = 1\n'
+        self.assertEqual(self.run_findings(table, hashlib.sha256(table.encode()).hexdigest()), [])
+        with self.assertRaisesRegex(m.BuildError, 'not the one the record captured'):
+            self.run_findings(table + '\n', hashlib.sha256(table.encode()).hexdigest())
+        with self.assertRaisesRegex(m.BuildError, 'kept no copy'):
+            self.run_findings(None, hashlib.sha256(table.encode()).hexdigest())
 
 
 BUS = E + 'display|control|response_data'

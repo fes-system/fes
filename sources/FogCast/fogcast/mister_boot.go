@@ -2,10 +2,12 @@ package fogcast
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -27,6 +29,9 @@ type misterBootROM struct {
 	// user's file the port does not launch. Optional firmware falls back to
 	// the core's own (an open replacement BIOS, for example).
 	Required bool
+	// Extension limits the firmware to files of one type; empty sends it
+	// ahead of every file.
+	Extension string
 }
 
 // misterBootROMs lists, per MiSTer port, the firmware its core reads before
@@ -35,6 +40,8 @@ type misterBootROM struct {
 var misterBootROMs = map[string][]misterBootROM{
 	// The GBA core runs Normmatt's open BIOS unless boot.rom replaces it.
 	"mister.gba": {{ID: "gba_bios", Index: 0, Size: 16 << 10}},
+	// The NES core runs a Famicom disk only with the user's Disk System BIOS.
+	"mister.nes": {{ID: "nes_fds_bios", Index: 0, Size: 8 << 10, Required: true, Extension: "fds"}},
 }
 
 // misterBootROMDeclared reports whether a [firmware.mister] key names a
@@ -62,6 +69,36 @@ func misterBootROMIDs() []string {
 	return ids
 }
 
+// misterTypedFiles lists, per MiSTer port, the file types the core tells
+// apart from its first one. Kit software that ignores a file's extension
+// would load them as that first type.
+var misterTypedFiles = map[string][]string{
+	"mister.nes": {"fds", "nsf"},
+}
+
+// misterTypedMedia reports whether a launch streams one of misterTypedFiles.
+func misterTypedMedia(descriptor corepackage.Descriptor, launch []*coreEntryMedia) bool {
+	return descriptor.ABI.ID == "fes.mister-shell" && slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
+		return media != nil && media.stream && slices.Contains(misterTypedFiles[descriptor.Core.ID], media.extension)
+	})
+}
+
+// requireMediaExtension refuses a kit whose software would load the file as
+// the wrong type, before the kit changes anything.
+func requireMediaExtension(ctx context.Context, client serviceClient) error {
+	if target, ok := client.(targetCapabilitiesClient); ok {
+		capabilities, err := target.Capabilities(ctx)
+		if err != nil {
+			return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		}
+		if capabilities.MediaExtension {
+			return nil
+		}
+	}
+	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
+		Message: "the kit software cannot load this file type; update the kit software"}
+}
+
 const misterBootMagic = "FESBOOT1"
 
 // withMisterBootROMs puts the user's boot ROMs for a MiSTer port ahead of its
@@ -76,6 +113,9 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	var header bytes.Buffer
 	var roms [][]byte
 	for _, rom := range misterBootROMs[descriptor.Core.ID] {
+		if rom.Extension != "" && rom.Extension != media.extension {
+			continue
+		}
 		path := files[rom.ID]
 		if path == "" {
 			if rom.Required {
@@ -106,7 +146,7 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 			Message: fmt.Sprintf("%s with firmware.mister boot ROMs exceeds the %d-byte media stream; remove them to launch this file", descriptor.Core.ID, protocol.MaxMediaStreamBytes)}
 	}
 	return &coreEntryMedia{ReadCloser: prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), media.ReadCloser), Closer: media.ReadCloser},
-		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, unit: media.unit}, nil
+		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}, nil
 }
 
 func readMisterBootROM(path string, size int64) ([]byte, error) {

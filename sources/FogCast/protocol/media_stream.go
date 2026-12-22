@@ -43,17 +43,11 @@ func IsDirectCDPlatform(system System) bool {
 	return system == PceCDPlatform || system == MegaCDPlatform || system == PsxPlatform
 }
 
-// MisterPsxActive reports the PSX port behind the DE25 MiSTer shell, which
-// takes a disc bound to its game and saves that game's memory card.
-func MisterPsxActive(p *CorePackageStatus) bool {
-	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterPsxCore
-}
-
-// MisterNeoGeoActive reports the Neo Geo port behind the DE25 MiSTer shell.
-// Its cartridge is bound to its game so the stream may pass 32 MiB; the core
-// keeps no save.
-func MisterNeoGeoActive(p *CorePackageStatus) bool {
-	return p != nil && p.ProgrammingProfile == MisterShellProfile && p.CoreID == MisterNeoGeoCore
+// MisterShellActive reports a MiSTer port behind the DE25 shell. Its media is
+// bound to its game: the runtime keeps the game's battery save or memory card
+// under that binding, and a disc or cartridge may then pass 32 MiB.
+func MisterShellActive(p *CorePackageStatus) bool {
+	return p != nil && p.ProgrammingProfile == MisterShellProfile
 }
 
 // IsDirectMediaPlatform is a platform whose scanned games launch straight on

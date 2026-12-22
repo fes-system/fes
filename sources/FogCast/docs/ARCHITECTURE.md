@@ -336,23 +336,45 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   When `LocalShell` is unset, no UI entry point is shown. Opening is refused
   while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**FesOS Workbench**,
-  `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **FesOS Workbench** row when registered. On DE25-Nano
-  multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active gameplay.
+  adds the allowlisted `local_shell` launcher action both as a bottom-pinned
+  **Workbench** entry in the **Home → GAMES** filter rail (below **Computers**,
+  **Consoles**, **Handhelds**, and **Arcade**) and as the **FesOS Workbench**
+  (`>_`) tile under **Home → Systems → Utilities**. **Settings → About →
+  Diagnostics** also exposes a **FesOS Workbench** row when registered. On
+  DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
+  gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
-  `System`, `DiskCheck`), top menu bar (`Workbench`, `Window`, `Tools`, plus
-  `RW`/`RO` badge and `Exit` button), and z-ordered bevelled windows with close,
-  zoom, depth (send-to-back), and titlebar drag:
+  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
+  second column on shorter displays; top menu bar (`Workbench`, `Window`,
+  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
+  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
+  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
     over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
-  - **File Manager:** async directory browser with navigation, `Shell Here`,
-    `New Dir`, `Copy`, `Delete`, and `Unzip` (inline prompt bar).
+  - **File Manager:** async directory browser with navigation, name/size sort,
+    `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
+    `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
+    `Copy`, confirmation-gated `Del`, and `Unzip`.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
-    files into read-only hex mode, supports keyboard editing and `Ctrl-S` save.
-  - **System & Diagnostics:** tabbed view (`System`, `Storage`, `Network`,
-    `Hardware`, `Boot/SSH`) with `Refresh`, `Sync`, and `Screenshot`.
-  - **Disk Check (`fsck`):** read-only FAT32/ext4 checks and optional FAT32 repair.
+    files as read-only hex, gates editing/saving on successful load, and
+    serializes saves with `EditRev` tracking.
+  - **PNG Image Viewer:** opens `.png` files up to 2 MiB (pre-checked via
+    `png.DecodeConfig` with a 2048×2048 cap), uploads textures via
+    `syncDesktopTextures` under `wb-img:<winID>` with automatic eviction on
+    window/desktop close, and supports `Fit`, `1:1`, `Reload`, and `Open Hex`.
+  - **Prefs & Control Panel:** tabbed management for Network (`net`), SSH
+    (`ssh`, with live `ssh <user>@<ip>` hint), Boot (`boot` / reboot /
+    poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
+    gating destructive actions behind confirmation-only requesters.
+  - **Packages & Cores:** parses `packages list` alongside `core status`, with
+    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+  - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
+    substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
+    `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
+    (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks and confirmation-gated
+    FAT32 repair (`fsck -y fat`).
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -426,23 +448,33 @@ the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
 host joins the cartridge with the user's own BIOS from
 `firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
 runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
-launch binds the stream to its library game (`protocol.MisterNeoGeoActive`),
-as a PSX disc's does, only so the container may pass the unbound stream's
-32 MiB: the runtime advertises 128 MiB for `mister.neogeo` and keeps no save,
-and it still refuses a cartridge whose P and sprites do not fit the shell's
+launch binds the stream to its library game (`protocol.MisterShellActive`),
+as every MiSTer port's does; here that only lets the container pass the unbound
+stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
+save, and it still refuses a cartridge whose P and sprites do not fit the shell's
 SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
-declares (`mister.gba`: `gba_bios`). `readCoreEntrySlot` puts them ahead
+declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
+files only and required there). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
 is the file alone and the core keeps its built-in firmware. The ROMs count
 against the stream's 32 MiB limit, so a file that fills it is refused with
 them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
+A MiSTer core takes a file as the type its extension names (the NES core:
+`.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
+under, and the launch sends its extension with the stream
+(`X-FogCast-Media-Extension`). A file without a known name goes as the
+core's first type. Kit software that reads the extension reports
+`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
+in `misterTypedFiles`, the host checks it and refuses a kit without it, since
+that kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -2985,7 +3017,9 @@ before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
 runtime Stop. Ownership becomes available only after successful cleanup;
 failed recovery leaves it blocked. Agent startup performs the same cleanup.
-The retained uinput device survives lease release.
+The retained uinput device survives lease release. Its event records follow the
+target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
+keeps the button tracked as pressed, and then blocks this cleanup.
 
 Signal cancellation stops agent serving before deferred lease cleanup. The
 Coordinator operation lifetime remains live until lease Close has drained
@@ -4480,6 +4514,12 @@ Coleco package omits `fes.keyboard`, so its pad does not pass through the old
 controller-to-ZX81-matrix translation. Packages that still declare
 `fes.keyboard` retain that translation.
 
+A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
+two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
+have twelve buttons, so X, Y, L and R reach it too; on every other ports core
+those four are unsupported controls. `protocol.ControllerPorts` decides this
+from the shell ABI, never from the core ID.
+
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
 `POST /api/v1/session/input/event` and paired launcher's existing NDJSON stream
@@ -4525,7 +4565,8 @@ The native target controller selects `controllerPortsSink` from a fresh runtime
 capability observation under its existing input lifecycle lock. For ports cores
 it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot:
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
-bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`, `#`.
+bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
+MiSTer port only; keypad bits are 0–9, `*`, `#`.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
@@ -4816,10 +4857,18 @@ Streamed library launches bind the ROM digest and game ID for persistent
 cartridge or console backup memory for the DE10 upstream-binary programming
 profiles `mister-megadrive-v1`, `mister-gameboy-v1`, `mister-snes-v1`,
 `mister-nes-v1`, `mister-pce-v1`, and `mister-megacd-v1`, and for
-`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. A MiSTer port
-using `de25-mister-shell-v1` can share those core IDs but does not receive
-that per-game cartridge save binding. For the applicable DE10 profiles, the
-runtime checks the exact cartridge header and ROM length. Unknown
+`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. For these DE10
+profiles, the runtime checks the exact cartridge header and ROM length.
+Every MiSTer port on `de25-mister-shell-v1` gets the same binding
+(`protocol.MisterShellActive`), decided by the profile and not the core ID. The
+runtime mounts the game's save on the core's SD slot 0 at the end of the
+download, when the core's own configuration string offers "Save Backup RAM", and
+a PSX disc gets its memory card. Stop collects the save before the core is
+unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
+that cannot be collected or stored is a reported failure, never a silent loss.
+Nothing is written during play: a power loss loses progress since the last
+Stop. The record layout is `mister.save.image` in
+`sources/mister-packages/docs/media-data.md`. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
 
@@ -5633,6 +5682,26 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
+the settings of the core's own menu across `POST /v1/session/core-options`
+(target agent under kit-lease and maintenance guards) and `POST
+/api/v1/session/core-options` (host API, bound as for CPU HDMI and open to the
+paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
+one choice first. Both answer with every setting the core shows now, because one
+choice can show, hide or grey others. They are backed by Protocol 2
+`core_options` and `set_core_option`. The agent keeps each choice that is not the
+core's default under the kit's core-data root in `options/<core_id>.json`, by
+page, label and value, not by status bit. For a streamed file on such a package
+it sets them before `load_media_stream` and again after it, for settings the core
+shows only once a game is loaded. The driver refuses a setting while the core
+greys it out, and the replay skips one until another choice or the game enables
+it. One marked `next_launch` (the region of a
+core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+reported, but reaches the core only before the next launch's file, because a
+game does not survive the change. A setting that is gone, refused or unreadable
+is recorded in diagnostics and never fails the launch. Tenfoot lists them in
+**Settings › Core settings**, which is present only while a MiSTer port runs.
+
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
@@ -5688,6 +5757,18 @@ transition lock:
   and `Cluster` elements rotate at least every 1 s on video frames, and each
   handler caps concurrency at 4 streams with 10 s startup and per-block write
   timeouts.
+- **Multi-kit monitoring & stream recording CLI**:
+  `fogcast.Service.ConfiguredTargets` returns cloned configured targets with
+  credentials stripped, exposed at `GET /api/v1/targets` (returning only
+  `name`, `target_id`, `enabled`, and `selected` — never `address` or agent
+  tokens). `hostapi.MonitorHandler` (mounted at `GET /monitor` by
+  `fogcast-api`, linked from `/` and protected by loopback `Host` validation,
+  `no-store`, `nosniff`, and CSP) serves a dependency-free multi-kit live grid
+  showing per-target `/api/v1/status` badges, live MJPEG streams, lazy WAV
+  audio toggles, PNG snapshot links, and MKV record links across all enabled
+  kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
+  streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
+  clean duration/interrupt termination.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires

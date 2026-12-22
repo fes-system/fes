@@ -462,12 +462,12 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	assert(f.runtime.SetController(id, generation + 1, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(std::string(64, 'b'), generation, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 2, 0, 0).code == ErrorCode::invalid_request);
-	assert(f.runtime.SetController(id, generation, 0, 256, 0).code == ErrorCode::invalid_request);
+	assert(f.runtime.SetController(id, generation, 0, 4096, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 0, 0, 4096).code == ErrorCode::invalid_request);
 	assert(f.hardware.controller_calls == 0);
 	f.hardware.on_controller = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
-	assert(f.runtime.SetController(id, generation, 1, 255, 4095).ok());
-	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 255, 4095}));
+	assert(f.runtime.SetController(id, generation, 1, 4095, 4095).ok());
+	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 4095, 4095}));
 	f.hardware.controller_result = {ErrorCode::unsupported_interface, "unsupported"};
 	assert(!f.runtime.SetController(id, generation, 0, 0, 0).ok());
 	assert(f.runtime.status().state == State::running_development);
@@ -477,6 +477,36 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	assert(WaitForState(f.runtime, State::idle));
 	assert(f.runtime.status().error.message == "partial snapshot");
 	assert(f.runtime.SetController(id, generation, 0, 0, 0).code == ErrorCode::busy);
+}
+
+void TestCoreSettingsAreBoundToTheRunningGeneration()
+{
+	Fixture f;
+	Start(f);
+	const std::string id(64, 'a');
+	std::vector<mister::CoreOption> options;
+	assert(f.runtime.CoreOptions(id, 1, nullptr, &options).code == ErrorCode::busy);
+	assert(f.runtime.LoadCore("/packages/custom", id).ok());
+	const auto generation = f.runtime.status().generation;
+	mister::CoreOption region;
+	region.id = 70;
+	region.label = "System Type";
+	region.values = {"NTSC", "PAL"};
+	f.hardware.core_options = {region};
+	assert(f.runtime.CoreOptions(id, generation + 1, nullptr, &options).code == ErrorCode::invalid_request);
+	assert(f.runtime.CoreOptions(std::string(64, 'b'), generation, nullptr, &options).code == ErrorCode::invalid_request);
+	f.hardware.on_core_options = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).ok());
+	assert(options.size() == 1 && options[0].value == 0 && f.hardware.core_option_changes.empty());
+	const mister::CoreOptionChange pal{70, 1}, none{70, 2};
+	assert(f.runtime.CoreOptions(id, generation, &pal, &options).ok() && options[0].value == 1);
+	// A refused change leaves the core running with its settings.
+	assert(f.runtime.CoreOptions(id, generation, &none, &options).code == ErrorCode::invalid_request);
+	assert(f.runtime.status().state == State::running_development);
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).ok() && options[0].value == 1);
+	f.hardware.on_core_options = {};
+	assert(f.runtime.Stop().ok());
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).code == ErrorCode::busy);
 }
 
 void TestUnsupportedPackageLeavesRunningSessionExactlyUntouched()
@@ -3491,6 +3521,7 @@ int main(int argc, char** argv)
 	TestCompositionUsesExistingLifecycle();
 	TestMediaDataDiscardNeedsAnIdleRuntime();
 	TestControllerSnapshotBindingAndFaultCleanup();
+	TestCoreSettingsAreBoundToTheRunningGeneration();
 	TestStreamBindingCapacityOwnershipAndStop();
 	TestLiveMediaGenerationBindingAndBusy();
 	TestInputFaultDuringFailedSaveCannotDiscardSnapshot();

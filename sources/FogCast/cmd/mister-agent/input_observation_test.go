@@ -47,6 +47,14 @@ func TestObserveRuntimeInputBindsComputerKeyboardHID(t *testing.T) {
 	if err != nil || obs.KeyboardHID != nil {
 		t.Fatalf("HID outside fes.computer bound: %+v %v", obs, err)
 	}
+	obs, err = observeRuntimeInput(context.Background(), misterruntime.NewRuntime(observationControl{response: response("fes.mister-shell", "fes.gamepad")}, "", 0, 0))
+	if err != nil || obs.Binding == nil || !obs.Binding.Shoulders || obs.Binding.Keypad || obs.Binding.Generation != 4 {
+		t.Fatalf("MiSTer shell observation %+v %v", obs, err)
+	}
+	obs, err = observeRuntimeInput(context.Background(), misterruntime.NewRuntime(observationControl{response: response("fes.simple-computer", "fes.gamepad")}, "", 0, 0))
+	if err != nil || obs.Binding != nil {
+		t.Fatalf("single gamepad outside the MiSTer shell bound to ports: %+v %v", obs, err)
+	}
 }
 
 func TestObserveRuntimeInputDirectDevelopmentKeepsRuntimeIdentity(t *testing.T) {
