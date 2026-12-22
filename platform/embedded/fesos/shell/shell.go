@@ -370,7 +370,7 @@ var builtinDocs = []builtinDoc{
 	{"find", "find [path] [-name glob] [-type f|d]", "Search files and directories"},
 	{"grep", "grep [-i] [-n] [-l] <pattern> <path...>", "Search lines inside files"},
 	{"unzip", "unzip [-l] <archive.zip> [-d dest]", "List or extract a zip archive"},
-	{"fsck", "fsck [-y|--fix] [fat|ext4|all]", "Check FAT32/ext4 consistency (safe FAT32 repair)"},
+	{"fsck", "fsck [-y|--fix] [fat|ext4|all] | status | log | schedule [fat|all] [--return fesos|linux] [--reboot] | cancel", "Check/repair FAT32/ext4 or schedule offline boot repair"},
 	{"sync", "sync", "Flush pending storage writes"},
 	{"screenshot", "screenshot [--raw] [-|path]", "Capture current screen as PNG"},
 	{"mkdir", "mkdir [-p] <dir...>", "Create directory (writable storage)"},

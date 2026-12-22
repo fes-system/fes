@@ -49,6 +49,14 @@ func (f *fakeDesktopFS) services() DesktopServices {
 			f.execs = append(f.execs, cmd)
 			f.mu.Unlock()
 			switch {
+			case cmd == "fsck status":
+				return "pending: yes (target=fat return=fesos)\nlast_log: /FES/FSCK.LOG\n  result=CLEAN\n", 0
+			case cmd == "fsck log":
+				return "FES offline boot storage repair\nresult=CLEAN\n", 0
+			case strings.HasPrefix(cmd, "fsck schedule"):
+				return "scheduled offline repair: target=fat return=fesos\nrebooting into offline repair...\n", 0
+			case cmd == "fsck cancel":
+				return "cancelled pending offline repair (/FES/FSCK.REQ removed)\n", 0
 			case strings.HasPrefix(cmd, "fsck"):
 				return "FAT32 (/): CLEAN\next4 (/fesdata3): CLEAN\n", 0
 			case cmd == "df":
@@ -634,6 +642,64 @@ func TestWorkbenchManagementAppletsConfirmationsImageAndWheel(t *testing.T) {
 	waitFor(t, app, "fsck repair ran", func(s Snapshot) bool {
 		for _, w := range s.Console.Desktop.Windows {
 			if w.ID == ck.ID && w.CheckTag == "CLEAN" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 2b. DiskCheck toolbar buttons fit cleanly and offline repair requires confirmation.
+	btns := winToolbarButtons(ck, true)
+	if len(btns) != 8 {
+		t.Fatalf("expected 8 winFSCheck buttons when writable, got %d: %+v", len(btns), btns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(ck, "ck-boot-repair", now)
+	var execCmd string
+	if app.console.desktop.prompt != nil {
+		execCmd = app.console.desktop.prompt.ExecCmd
+	}
+	app.mu.Unlock()
+	if p := app.Snapshot().Console.Desktop.Prompt; p == nil || !p.ConfirmOnly || execCmd != "fsck schedule fat --reboot" {
+		t.Fatalf("expected ConfirmOnly prompt for offline boot repair, got %+v execCmd=%q", p, execCmd)
+	}
+	app.FeedConsoleBytes([]byte("\r"), now)
+	waitFor(t, app, "fsck schedule ran", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "Scheduled" {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	app.runWindowButtonLocked(ck, "ck-log", now)
+	app.mu.Unlock()
+	waitFor(t, app, "fsck log ran", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "Log" {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	app.runWindowButtonLocked(ck, "ck-status", now)
+	app.mu.Unlock()
+	waitFor(t, app, "fsck status ran", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "Scheduled" {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	app.runWindowButtonLocked(ck, "ck-cancel", now)
+	app.mu.Unlock()
+	waitFor(t, app, "fsck cancel ran", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == ck.ID && w.CheckTag == "OK" {
 				return true
 			}
 		}
