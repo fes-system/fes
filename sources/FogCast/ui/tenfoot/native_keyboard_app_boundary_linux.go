@@ -23,7 +23,7 @@ func nativeGuestHIDUsage(code uint16) uint8 {
 // Guest authority is useful only while the core owns keyboard focus. UI and
 // Stop stay local; losing focus retires the whole acknowledged source.
 func (a *App) nativeKeyboardGuestFocusLocked() bool {
-	return !a.hostAwaitStatus && !a.kitHostPreparing && !a.searchOpen && !a.nameEntryOpenLocked() && !a.settingsOSKOpenLocked() && a.forwardsPlayHIDLocked() && !a.playHIDInputBlockedLocked()
+	return !a.hostAwaitStatus && !a.kitHostPreparing && !a.settingsOSKOpenLocked() && a.forwardsPlayHIDLocked() && !a.playHIDInputBlockedLocked()
 }
 
 func (a *App) nativeKeyboardGuestShortcutLocked(code uint16) bool {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func coreOptionTargets() []coreoptions.Target {
@@ -31,9 +32,14 @@ func TestCoreOptionsPanelCascadeAndReset(t *testing.T) {
 		if err := a.SetPreferenceStore(store); err != nil {
 			t.Fatal(err)
 		}
+		instance, err := rooms.New(testRoomPack(t, "core-profile-test", "function draw() end"), rooms.Options{Width: 1280, Height: 720})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(instance.Close)
 		a.SetCoreOptions(func() []coreoptions.Target { return targets })
-		a.games = []hostclient.Game{{ID: "two", Title: "Two", CoreID: "pc"}}
-		a.grid.SetCount(len(a.games))
+		a.room = instance
+		a.roomDetail = hostclient.Game{ID: "two", Title: "Two", CoreID: "pc"}
 		a.HandleCommand(CmdSettings, time.Now())
 		focusSettingsRow(t, a, coreOptionPrefix+"port", time.Now())
 		return a

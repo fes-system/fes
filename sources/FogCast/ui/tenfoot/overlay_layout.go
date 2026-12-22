@@ -54,20 +54,20 @@ type detailGeom struct {
 }
 
 func detailGeomOf(snap Snapshot) (detailGeom, bool) {
-	h := snap.Grid.FooterHeight
+	h := snap.Screen.FooterHeight
 	if snap.Detail.Open {
-		h = detailPaneHeight(snap.Grid)
+		h = detailPaneHeight(snap.Screen)
 	}
 	if h < 1 {
 		return detailGeom{}, false
 	}
-	x := snap.Grid.contentLeft()
-	w := snap.Grid.contentWidth()
-	y := snap.Grid.Height - snap.Grid.Safe.Bottom - h
-	minY := snap.Grid.headerY() + snap.Grid.HeaderHeight
+	x := snap.Screen.contentLeft()
+	w := snap.Screen.contentWidth()
+	y := snap.Screen.Height - snap.Screen.Safe.Bottom - h
+	minY := snap.Screen.headerY() + snap.Screen.HeaderHeight
 	if y < minY {
 		y = minY
-		h = snap.Grid.Height - snap.Grid.Safe.Bottom - y
+		h = snap.Screen.Height - snap.Screen.Safe.Bottom - y
 	}
 	if h < 1 {
 		return detailGeom{}, false
@@ -96,7 +96,7 @@ func launchOverlayPanel(snap Snapshot) (rectI, bool) {
 	if !launchOverlayVisible(snap) {
 		return rectI{}, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	panelW := 640
 	if max := g.contentWidth() - 48; panelW > max {
 		panelW = max
@@ -153,7 +153,7 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if rows < 1 {
 		rows = 1
 	}
-	g := snap.Grid
+	g := snap.Screen
 	panelW := 640
 	if max := g.contentWidth() - 48; panelW > max {
 		panelW = max
@@ -193,7 +193,7 @@ func firmwarePickerPanel(snap Snapshot) (listPanel, bool) {
 	if rows < 1 {
 		rows = 1
 	}
-	g := snap.Grid
+	g := snap.Screen
 	panelW := 760
 	if max := g.contentWidth() - 48; panelW > max {
 		panelW = max
@@ -238,7 +238,7 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 	if rows < 1 {
 		rows = 1
 	}
-	g := snap.Grid
+	g := snap.Screen
 	panelW := 760
 	if max := g.contentWidth() - 48; panelW > max {
 		panelW = max
@@ -272,101 +272,11 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 	return listPanel{X: x, Y: y, W: panelW, H: panelH, HeaderH: headerH, FooterH: footerH, RowH: rowH, Start: start, Visible: visible}, true
 }
 
-func viewPickerRows(snap Snapshot) []LibraryView {
-	rows := snap.PickerRows
-	if len(rows) == 0 {
-		rows = snap.Views
-	}
-	return rows
-}
-
-func viewPickerPanel(snap Snapshot) (listPanel, bool) {
-	rows := viewPickerRows(snap)
-	if !snap.ViewPicker || len(rows) == 0 {
-		return listPanel{}, false
-	}
-	g := snap.Grid
-	contentW := g.contentWidth()
-	panelW := 600
-	if panelW > contentW-48 {
-		panelW = contentW - 48
-	}
-	if panelW < 200 {
-		panelW = contentW - 24
-	}
-	rowH := 40
-	headerH := 54
-	footerH := 40
-	maxRows := min(10, max(1, (g.contentHeight()-24-headerH-footerH)/rowH))
-	if maxRows > len(rows) {
-		maxRows = len(rows)
-	}
-	panelH := headerH + maxRows*rowH + footerH
-	x := g.contentLeft() + (contentW-panelW)/2
-	y := g.headerY() + g.HeaderHeight + 12
-	if y+panelH > g.footerY()-8 {
-		y = g.contentTop() + (g.contentHeight()-panelH)/2
-	}
-	start := snap.ViewPickerIndex - maxRows/2
-	if start < 0 {
-		start = 0
-	}
-	if start+maxRows > len(rows) {
-		start = len(rows) - maxRows
-	}
-	if start < 0 {
-		start = 0
-	}
-	return listPanel{
-		X: x, Y: y, W: panelW, H: panelH,
-		HeaderH: headerH, FooterH: footerH, RowH: rowH,
-		Start: start, Visible: maxRows,
-	}, true
-}
-
-func collectionMenuPanel(snap Snapshot) (listPanel, bool) {
-	menu := snap.CollectionMenu
-	if !menu.Open {
-		return listPanel{}, false
-	}
-	g := snap.Grid
-	contentW := g.contentWidth()
-	panelW := 420
-	if panelW > contentW-48 {
-		panelW = contentW - 48
-	}
-	if panelW < 200 {
-		panelW = contentW - 24
-	}
-	rowH := 40
-	headerH := 56
-	footerH := 40
-	rows := menu.Rows
-	panelH := headerH + len(rows)*rowH + footerH
-	if panelH < headerH+footerH+rowH {
-		panelH = headerH + footerH + rowH
-	}
-	x := g.contentLeft() + (contentW-panelW)/2
-	y := g.headerY() + g.HeaderHeight + 48
-	if y+panelH > g.footerY()-8 {
-		y = g.contentTop() + (g.contentHeight()-panelH)/2
-	}
-	visible := len(rows)
-	if visible < 1 {
-		visible = 1
-	}
-	return listPanel{
-		X: x, Y: y, W: panelW, H: panelH,
-		HeaderH: headerH, FooterH: footerH, RowH: rowH,
-		Start: 0, Visible: visible,
-	}, true
-}
-
 func settingsPanel(snap Snapshot) (listPanel, bool) {
 	if !snap.Settings.Open || len(snap.Settings.Rows) == 0 {
 		return listPanel{}, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	contentW := g.contentWidth()
 	contentH := g.contentHeight()
 	panelW := 860
@@ -417,64 +327,6 @@ func settingsPanel(snap Snapshot) (listPanel, bool) {
 	}, true
 }
 
-func filtersPanel(snap Snapshot) (listPanel, bool) {
-	if !snap.Filters.Open || len(snap.Filters.Rows) == 0 {
-		return listPanel{}, false
-	}
-	g := snap.Grid
-	contentW := g.contentWidth()
-	contentH := g.contentHeight()
-	panelW := 560
-	if panelW > contentW-48 {
-		panelW = contentW - 48
-	}
-	if panelW < 280 {
-		panelW = contentW - 24
-	}
-	rowH := 44
-	headerH := 56
-	footerH := 56
-	rows := snap.Filters.Rows
-	maxH := contentH - 24
-	if maxH < 120 {
-		maxH = contentH
-	}
-	visible := (maxH - headerH - footerH) / rowH
-	if visible < 1 {
-		visible = 1
-	}
-	if visible > len(rows) {
-		visible = len(rows)
-	}
-	if visible > 12 {
-		visible = 12
-	}
-	panelH := headerH + visible*rowH + footerH
-	if panelH > maxH {
-		panelH = maxH
-	}
-	x := g.contentLeft() + (contentW-panelW)/2
-	y := g.headerY() + g.HeaderHeight + 12
-	if y+panelH > g.footerY()-8 {
-		y = g.contentTop() + (contentH-panelH)/2
-	}
-	start := snap.Filters.Index - visible/2
-	if start < 0 {
-		start = 0
-	}
-	if start+visible > len(rows) {
-		start = len(rows) - visible
-	}
-	if start < 0 {
-		start = 0
-	}
-	return listPanel{
-		X: x, Y: y, W: panelW, H: panelH,
-		HeaderH: headerH, FooterH: footerH, RowH: rowH,
-		Start: start, Visible: visible,
-	}, true
-}
-
 type oskGeom struct {
 	X, Y, W, H int
 	HeaderH    int
@@ -498,7 +350,7 @@ func oskLayout(snap Snapshot) (oskGeom, []oskKeyRect, bool) {
 	if !snap.OSK.Open || len(snap.OSK.Rows) == 0 {
 		return oskGeom{}, nil, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	contentW := g.contentWidth()
 	contentH := g.contentHeight()
 	panelW := contentW - 48

@@ -424,6 +424,14 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 	})
 }
 
+// CatalogGames lists every program, machines and titles, in catalog order,
+// as the serial state reports it.
+func (b *ProgramBackend) CatalogGames() []hostclient.Game {
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	return b.filterGamesLocked(programGameFilter{})
+}
+
 func (b *ProgramBackend) handleGameByID(r *http.Request) (*http.Response, error) {
 	rawID := strings.TrimPrefix(r.URL.Path, "/api/v1/games/")
 	id, err := url.PathUnescape(rawID)

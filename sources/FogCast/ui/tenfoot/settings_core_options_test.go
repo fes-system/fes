@@ -44,7 +44,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: options})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	listed := func() bool {
@@ -175,7 +175,7 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{GameID: gameID, Options: []protocol.CoreOption{option}})
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	t.Cleanup(a.Stop)
 	a.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, activeSetupIdentityScript)}), "")
 	a.mu.Lock()
@@ -206,7 +206,7 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	if got := liveCoreOptionTitle(snap); got != gameID {
 		t.Fatalf("inspector targets %q instead of the current cartridge", got)
 	}
-	snap.Games = []hostclient.Game{{ID: gameID, Title: "New cartridge"}}
+	snap.Room.Destination.Candidates = []hostclient.Game{{ID: gameID, Title: "New cartridge"}}
 	if got := liveCoreOptionTitle(snap); got != "New cartridge" {
 		t.Fatalf("inspector didn't resolve the current title: %q", got)
 	}

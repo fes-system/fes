@@ -2,8 +2,6 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/playhid"
@@ -20,7 +21,7 @@ import (
 
 func TestConsumePlayHIDDoesNotStealAffinity(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(6)
+	app := pointerApp()
 	app.NoteInput(InputGamepad, 3)
 	app.session = hostclient.SessionResult{
 		State: "active",
@@ -37,9 +38,6 @@ func TestConsumePlayHIDDoesNotStealAffinity(t *testing.T) {
 	}
 	if got := app.Affinity(); got.Kind != InputGamepad || got.ID != 3 {
 		t.Fatalf("play-session keyboard stole %#v", got)
-	}
-	if got := app.Snapshot().Grid.Focus; got != 0 {
-		t.Fatalf("play-session keyboard stole focus %d", got)
 	}
 }
 
@@ -62,7 +60,7 @@ func TestConsumePlayHIDEscKeepsSessionWithoutStealingAffinity(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := pointerCatalog(6)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.NoteInput(InputGamepad, 3)
 	app.session = hostclient.SessionResult{
@@ -103,7 +101,7 @@ func TestConsumePlayHIDLetterSStaysZX81NotStop(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.NoteInput(InputGamepad, 1)
 	app.session = hostclient.SessionResult{
@@ -148,7 +146,7 @@ func TestHandlePlayHIDKeyNativeEncodesGamepadNotZX81(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.session = hostclient.SessionResult{
 		State: "active",
@@ -195,7 +193,7 @@ func TestSendPlayHIDFailClosedOnForeignLease(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.session = hostclient.SessionResult{
 		State:        "active",
@@ -230,21 +228,17 @@ func TestSendPlayHIDFailClosedOnForeignLease(t *testing.T) {
 
 func TestPlaySessionMouseDoesNotStealNativeAffinity(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(6)
+	app := pointerApp()
 	now := time.Now()
 	app.NoteInput(InputGamepad, 9)
 	app.session = hostclient.SessionResult{
 		State: "active",
 		Input: &hostclient.SessionInput{State: "attached", Ready: true},
 	}
-	x, y := cellCenter(t, app, 2)
-	app.PointerMoveFrom(7, x, y, now)
-	app.PointerClickFrom(7, x, y, now)
+	app.PointerMoveFrom(7, 400, 300, now)
+	app.PointerClickFrom(7, 400, 300, now)
 	if got := app.Affinity(); got.Kind != InputGamepad || got.ID != 9 {
 		t.Fatalf("play-session mouse stole %#v", got)
-	}
-	if got := app.Snapshot().Grid.Focus; got != 0 {
-		t.Fatalf("play-session mouse stole focus %d", got)
 	}
 }
 
@@ -272,7 +266,7 @@ func TestKeyboardHIDSessionForwardsEscBackspaceAsUsages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.session = hostclient.SessionResult{
 		State:           "active",
@@ -313,7 +307,7 @@ func TestKeyboardHIDSessionForwardsEscBackspaceAsUsages(t *testing.T) {
 }
 
 func TestSessionHintUsesTheKeyboardRoute(t *testing.T) {
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.NoteInput(InputKeyboard, 1)
 	app.session = hostclient.SessionResult{State: "active", Input: &hostclient.SessionInput{State: "attached", Ready: true}}
 	if hint := app.Snapshot().HeaderHint(); !strings.Contains(hint, "Backspace stop") {

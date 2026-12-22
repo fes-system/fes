@@ -216,9 +216,6 @@ func (a *App) openSettingsLocked() {
 		return
 	}
 	hasGameOptions := a.refreshCoreProfilesLocked()
-	a.searchOpen = false
-	a.closeCollectionOverlaysLocked()
-	a.closeFiltersLocked()
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false

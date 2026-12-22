@@ -589,7 +589,7 @@ func TestNativeCatalogSourcesAndChannelPersistence(t *testing.T) {
 }
 
 func TestNativeCatalogWithTenfootFirstRun(t *testing.T) {
-	app := tenfoot.NewApp(nil, 1280, 720, 400)
+	app := tenfoot.NewApp(nil, 1280, 720)
 	svc := New(context.Background(), Config{
 		Channel: app.UpdateChannel,
 	})
@@ -598,7 +598,6 @@ func TestNativeCatalogWithTenfootFirstRun(t *testing.T) {
 	app.SetCatalogSourcesService(svc)
 	app.SetCatalogChannelSetter(svc.SetChannel)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
-	app.SetHomeRooms(true)
 	app.SetFirstRun(true)
 
 	if sources := svc.ListSources(); len(sources) != 1 || sources[0].ID != corecatalog.OfficialSourceID {

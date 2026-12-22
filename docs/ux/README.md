@@ -394,8 +394,8 @@ destination panel, which were removed. Captures are in the
 **Status:** implemented in #790 and #796 (tasks #789 and #795), with
 kit evidence (archive DeanoC/fes#790)
 and the combined slice handoff (archive DeanoC/fes#770).
-The shared chrome migration remains a new bounded task; it is not part of that
-completed presentation/behavior scope.
+The Library grid itself has since been removed; Game info and the system
+view carry these rules.
 
 - **Back returns to its origin.** Back from a nested room resumes its parent
   with its selection; Back at Home keeps Home open. Nothing opens the old
@@ -423,12 +423,6 @@ completed presentation/behavior scope.
   status or a foreign lease carries that same Details headline. A catalog
   reason such as Needs BIOS stays. Missing art names the platform instead of
   showing initials.
-- **Not yet.** The grid, list and header chrome keep their dark sofa styling
-  and debug-font prompts. The browse prompt still says "launch". Edition choice
-  stays in rooms because Library rows are single editions.
-  The selected grid title uses light text over the amber selection fill, about
-  1.51:1 contrast. The [visual contract](visual-language.md#library-migration)
-  requires readable title surfaces and a separate focus indicator.
 
 ## ZX81 Workshop: third-slice decisions
 

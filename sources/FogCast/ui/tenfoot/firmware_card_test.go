@@ -101,7 +101,7 @@ func TestFirmwareCardOnlyClaimsFirmwareTheHostSaysFits(t *testing.T) {
 }
 
 func TestFirmwareSetupActionMatchesTheWorkbenchButton(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720)
 	for core, want := range map[string]string{
 		"fes.zx81": "Set up ZX81", "fes.zx80": "Set up ZX80", "fes.ts1000": "Set up TS1000", "fes.ts1500": "Set up TS1500",
 		"fes.c64": "Set up system", "fes.unrecorded": "Set up system",
@@ -182,10 +182,10 @@ func stAction(firstUse bool) rooms.Action {
 func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 	server, calls := firmwareCardHost(t, http.StatusOK, []protocol.BundledFirmware{testEmuTOS})
 	prefs := filepath.Join(t.TempDir(), "tenfoot.json")
-	if err := saveTenfootPrefs(prefs, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", Theme: "night"}); err != nil {
+	if err := saveTenfootPrefs(prefs, tenfootPrefs{SafeAreaPct: 0.05, Theme: "night"}); err != nil {
 		t.Fatal(err)
 	}
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.SetPrefsPath(prefs)
 	a.mu.Lock()
@@ -216,7 +216,7 @@ func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 	}
 
 	// A later launch reads the record and asks the host nothing.
-	b := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	b := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	b.ctx = context.Background()
 	b.SetPrefsPath(prefs)
 	before := calls.Load()
@@ -242,7 +242,7 @@ func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 func TestFirmwareCardBackDoesNotRecordFamily(t *testing.T) {
 	server, _ := firmwareCardHost(t, http.StatusOK, []protocol.BundledFirmware{testEmuTOS})
 	prefs := filepath.Join(t.TempDir(), "tenfoot.json")
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.SetPrefsPath(prefs)
 	a.mu.Lock()
@@ -265,7 +265,7 @@ func TestFirmwareCardFailsClosed(t *testing.T) {
 	// An older host has no route: the card names the user's file and claims
 	// no built-in firmware.
 	server, _ := firmwareCardHost(t, http.StatusNotFound, nil)
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	a.mu.Lock()
@@ -280,7 +280,7 @@ func TestFirmwareCardFailsClosed(t *testing.T) {
 
 	// A host that cannot be asked shows nothing, and nothing is recorded.
 	failing, _ := firmwareCardHost(t, http.StatusInternalServerError, nil)
-	b := newTestApp(NewClient(failing.URL, failing.Client()), 1280, 720, 10)
+	b := newTestApp(NewClient(failing.URL, failing.Client()), 1280, 720)
 	b.ctx = context.Background()
 	b.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	b.mu.Lock()
@@ -298,7 +298,7 @@ func TestPCFirmwareNeedsNoSeparateROMSelection(t *testing.T) {
 	for _, tc := range []struct{ coreID, label string }{{"fes.pcxt-dos", "PC/XT"}, {"fes.pc386", "PC 386"}} {
 		t.Run(tc.coreID, func(t *testing.T) {
 			server, _ := firmwareCardHost(t, http.StatusOK, nil)
-			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			t.Cleanup(a.Stop)
 			a.ctx = context.Background()
 			a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
@@ -328,7 +328,7 @@ func TestFirmwareCardRequestIsDroppedAfterRoomChanges(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 		server.Close()
 	}()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	a.room = &rooms.Instance{}
@@ -356,17 +356,17 @@ func TestFirmwareCardRequestIsDroppedAfterRoomChanges(t *testing.T) {
 }
 
 func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	content, ok := firmwareCardCopy("Atari ST", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.atari-st", Label: "Atari ST", FirmwareFile: firmwareFixture["fes.atari-st"]}}, []protocol.BundledFirmware{testEmuTOS}, false)
 	if !ok {
 		t.Fatal("firmware card copy unavailable")
 	}
 	card := FirmwareCardSnapshot{Open: true, Content: content}
-	snap := Snapshot{Grid: a.Snapshot().Grid, FirmwareCard: card}
-	cardRect := firmwareCardRect(snap.Grid, card)
+	snap := Snapshot{Screen: a.Snapshot().Screen, FirmwareCard: card}
+	cardRect := firmwareCardRect(snap.Screen, card)
 	x, y := cardRect.X+cardRect.W/2, cardRect.Y+cardRect.H/2
-	snap.Room = RoomSnapshot{Open: true, Width: snap.Grid.Width, Height: snap.Grid.Height, Frame: rooms.Frame{Hits: []rooms.Hit{{ID: "hidden-room-action", X: float32(x), Y: float32(y), W: 1, H: 1}}}}
-	if underlying := HitTest(Snapshot{Grid: snap.Grid, Room: snap.Room}, x, y); underlying.Kind != PointerRoom || underlying.KeyID != "hidden-room-action" {
+	snap.Room = RoomSnapshot{Open: true, Width: snap.Screen.Width, Height: snap.Screen.Height, Frame: rooms.Frame{Hits: []rooms.Hit{{ID: "hidden-room-action", X: float32(x), Y: float32(y), W: 1, H: 1}}}}
+	if underlying := HitTest(Snapshot{Screen: snap.Screen, Room: snap.Room}, x, y); underlying.Kind != PointerRoom || underlying.KeyID != "hidden-room-action" {
 		t.Fatalf("test point does not hit the hidden room action: %+v", underlying)
 	}
 	if hit := HitTest(snap, x, y); hit.Kind != PointerNone {
@@ -378,8 +378,8 @@ func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.
 	if !a.firmwareCard.Open {
 		t.Fatal("click inside the card should be ignored")
 	}
-	outsideX, outsideY := snap.Grid.contentLeft()+2, snap.Grid.contentTop()+2
-	if firmwareCardRect(snap.Grid, card).contains(outsideX, outsideY) {
+	outsideX, outsideY := snap.Screen.contentLeft()+2, snap.Screen.contentTop()+2
+	if firmwareCardRect(snap.Screen, card).contains(outsideX, outsideY) {
 		t.Fatal("outside click test point lies inside the card")
 	}
 	if hit := HitTest(snap, outsideX, outsideY); hit.Kind != PointerBackdrop {
@@ -404,14 +404,14 @@ func TestFirmwareCardRender(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		for name, card := range scenes {
 			t.Run(fmt.Sprintf("%s-%dx%d", name, size[0], size[1]), func(t *testing.T) {
-				app := libraryRenderApp(t, size[0], size[1], true)
+				app := renderApp(t, size[0], size[1])
 				snap := app.Snapshot()
-				snap.Grid.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
-				snap.Grid.Layout(size[0], size[1])
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
 				snap.FirmwareCard = card
-				r := firmwareCardRect(snap.Grid, card)
-				if r.X-4 < snap.Grid.contentLeft() || r.Y-4 < snap.Grid.contentTop() || r.X+r.W+4 > snap.Grid.Width-snap.Grid.Safe.Right || r.Y+r.H+4 > snap.Grid.Height-snap.Grid.Safe.Bottom {
-					t.Fatalf("card escapes the safe area: %+v safe %+v", r, snap.Grid.Safe)
+				r := firmwareCardRect(snap.Screen, card)
+				if r.X-4 < snap.Screen.contentLeft() || r.Y-4 < snap.Screen.contentTop() || r.X+r.W+4 > snap.Screen.Width-snap.Screen.Safe.Right || r.Y+r.H+4 > snap.Screen.Height-snap.Screen.Safe.Bottom {
+					t.Fatalf("card escapes the safe area: %+v safe %+v", r, snap.Screen.Safe)
 				}
 				dev, err := gfx.NewSoftware(size[0], size[1])
 				if err != nil {
@@ -445,7 +445,7 @@ func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
 		open  bool
 	}{{"unsupported", false}, {"firmware", true}} {
 		server, _ := firmwareCardHost(t, http.StatusOK, nil)
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		a.ctx = context.Background()
 		a.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
 			CoreID: "fes.zx81", Label: "ZX81", MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},

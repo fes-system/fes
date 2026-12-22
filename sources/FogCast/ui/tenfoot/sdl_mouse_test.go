@@ -4,11 +4,12 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -25,7 +26,7 @@ func TestSDLMouseFocusLossDispatch(t *testing.T) {
 		w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.session = hostclient.SessionResult{State: "active", CoreMouse: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}
 	app.playMice = map[int]*playMouse{1: {x: .8, y: -.4, buttons: 1}}
 	if dispatchSyntheticSDL(app, int(evFocusLost), 0) {

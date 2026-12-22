@@ -318,8 +318,6 @@ func (a *App) loadCoreSetupLocked(install bool) {
 					row.ArtifactState = "installed"
 				}
 			}
-			// The installed core's existing entries are playable now.
-			a.reloadLocked()
 		}
 		a.coreLibrary.Setup = &setup
 		a.coreLibrary.ROMs = map[string]string{}
@@ -769,6 +767,5 @@ func (a *App) createCoreLibraryGameLocked() {
 				a.room.Resume()
 			}
 		}
-		a.reloadLocked()
 	})
 }

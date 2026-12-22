@@ -26,7 +26,7 @@ func (a *App) SetDesktopServices(svc DesktopServices) {
 }
 
 func (a *App) desktopBoundsLocked() (int, int) {
-	w, h := a.grid.Width, a.grid.Height
+	w, h := a.screen.Width, a.screen.Height
 	if w < 320 {
 		w = 1280
 	}

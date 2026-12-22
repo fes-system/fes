@@ -63,7 +63,7 @@ end`
 func TestRetroThemeDrawsOnThePixelGrid(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
 		host := newRoomHost(t)
-		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h, 50)
+		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h)
 		app.SetTheme(theme.Retro())
 		app.SetKitDisplay("")
 		app.SetKitName("Bench DE25")

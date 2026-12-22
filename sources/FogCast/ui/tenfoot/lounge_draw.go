@@ -240,7 +240,7 @@ func roomFooterStatus(snap Snapshot) string {
 		return status
 	}
 	switch status {
-	case "Settings are unavailable during play.", "That action is not available.", staleBrowseActionStatus:
+	case "Settings are unavailable during play.", "That action is not available.":
 		return status
 	}
 	if snap.Health.Line != "" && (snap.Health.HostUnreachable || !snap.Health.TargetReachable) {

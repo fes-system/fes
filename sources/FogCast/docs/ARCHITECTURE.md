@@ -2249,17 +2249,18 @@ could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
 budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
-TV overscan insets, sofa layout (`grid`, `shelf`, or `list`), the local
-attract on/off gate, reduced motion, the look name, the optional debug HUD, and
-Home (optional `home_room` id) are local to the tenfoot process (CLI
-`-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
-`-home-room` and optional `tenfoot.json` prefs). Start and Home open
+TV overscan insets, the local attract on/off gate, reduced motion, the look
+name, the optional debug HUD, and Home (optional `home_room` id) are local to
+the tenfoot process (CLI `-safe-area` / `-no-attract` / `-theme` /
+`-debug-hud` / `-home-room` and optional `tenfoot.json` prefs). Every screen
+is a room; Tenfoot has no Library grid, so an old `tenfoot.json` `layout` is
+ignored. Start and Home open
 `home_room` as the root; if it is unset or cannot open, the built-in Home
 (`example.home`) opens. There is no room picker. The old `tenfoot.json`
 `home` choice is not read, and `-home` accepts only `rooms`, which older kit
 images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
 `home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
-`"home":"library"` no longer selects the Library grid.
+`"home":"library"` opens `example.home` too.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -2415,10 +2416,10 @@ in `ui/tenfoot/sdl.go`, while events, gamepad, mouse, key mapping, and smoke hel
 are split across `ui/tenfoot/sdl_events.go`, `ui/tenfoot/sdl_keys.go`, and
 `ui/tenfoot/sdl_smoke.go` (sharing `ui/tenfoot/sdl_cgo.h`). USB keyboard is first-class browse/nav on that
 path (`CommandFromKey` in `ui/tenfoot/keyboard.go`): arrows, Enter, Esc, and
-Tab drive shelf, detail, and search without a gamepad. USB mouse/pointer is
+Tab drive Home and its rooms without a gamepad. USB mouse/pointer is
 first-class on the same path (`PointerMove` / `PointerClick` in
 `ui/tenfoot/pointer.go`): hover moves focus, primary click activates
-select/launch/confirm on shelf, detail, and search, and it coexists with
+Confirm in rooms, and it coexists with
 keyboard nav. Hints and focus ownership follow the last-used keyboard, mouse,
 or gamepad (`ui/tenfoot/affinity.go`). SDL keyboard, mouse, and gamepad
 add/remove events claim affinity on plug without restarting the process, and
@@ -2473,16 +2474,12 @@ frame without a checkpoint invalidates reuse. Identical whole frames keep
 the last overlay damage and still do no pixel copies. Other devices
 replay their normal commands; the Device and runtime wire contracts are
 unchanged.
-The grid CLI and tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
+The tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
 to a 96 MiB soft Go memory limit; the target agent defaults to 64 MiB. An
 explicit `GOMEMLIMIT` overrides either default. These limits make Go collect
 and scavenge temporary decode heaps sooner; they are not hard RSS caps. Desktop
-SDL retains the normal runtime policy. Wheel summaries are rebuilt on
-catalog replacement and volatile-field refresh; idle prefetch reads those
-representatives without catalog scans, and frame construction follows the paint
-gate. Bounded wheel refreshes compare the complete frame content and reuse
-the rendered revision when it is identical; motion bypasses reuse and forces
-a final settled paint. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
+SDL retains the normal runtime policy. Frame construction follows the paint
+gate. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
 The runtime menu backend is selected as `menu-display` or `menudisplay`.
 Its kit frame trace records the duration and outcome of actual `FrameCache`
 scene-command comparisons separately from whole-render and worker-present timings; see
@@ -2531,16 +2528,6 @@ profiles. On exit, CPU sampling stops before heap GC and serialization.
 Benchmark recipes and measurement limits are in
 [native CPU rendering](native-tenfoot-launcher/CPU.md).
 
-The Linux direct-display kit-host launcher provides the kit-local diagnostic
-`fogcast-tenfoot library-reload`. It triggers the same asynchronous library
-reload while a session is busy and exits successfully only after that exact
-generation has completed successfully. A failed, superseded, stopped or
-timed-out reload reports an error. The command talks to the running launcher
-over a Linux abstract Unix socket, so no stale socket file survives a crash;
-the listener is absent for smoke and non-kit hosts. Completion describes the
-library load, not display presentation: HIL should wait for the command and
-capture the footer separately while the session is still busy.
-
 The framebuffer shell reads native-width evdev records for US keyboard text
 and gamepad buttons plus range-normalized stick/hat axes, merges held commands across devices,
 and applies each pad's saved profile and the shared hold gate. `nativeInputs.poll` takes those
@@ -2561,8 +2548,10 @@ Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke
-uses no physical input and only verifies library loading and rendering; it
-is separate from the broader SDL smoke.
+uses no physical input and only verifies that Home (or first-run setup)
+opened, read the library and rendered; it is separate from the broader SDL
+smoke, which drives Home with keyboard, mouse and a virtual gamepad and then
+launches a title with Confirm.
 
 | Backend | Construction | Role |
 | --- | --- | --- |
@@ -3624,13 +3613,7 @@ FogCast host ([kit mode](#kit-mode)), and `--print-kit-ui` still prints
 `tenfoot` for bases whose supervisor probes it before starting the launcher.
 
 The DE10-Nano has two CPUs, and room callbacks run against a wall-clock
-budget, so while a room is open the launcher stops library grid cover work:
-the hidden grid queues no new cover requests, and opening a room or resuming
-one suspended for the Library drops grid cover jobs still queued (before the
-room's callbacks run), so they are requested again when the grid returns.
-Each frame with a room on screen repeats that drop, which covers the other
-paths that show a room. Decodes a worker already started finish and are kept.
-Room covers use their own workers and are unaffected.
+budget. Room covers use their own workers.
 
 `POST /v1/launcher/pairing` updates the fixed
 `/media/fat/fogcast/launcher.json` through the authenticated target agent. It

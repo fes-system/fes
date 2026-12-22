@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -135,7 +136,7 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 	if !snap.Settings.Open || len(snap.Settings.Rows) == 0 {
 		return settingsControlLayout{}, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	fx, fy := g.contentLeft(), g.contentTop()
 	fw, fh := g.contentWidth(), g.contentHeight()
 	if fw < 240 || fh < 160 {
@@ -395,7 +396,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	s := lay.Scale
 
 	// Full navy-to-indigo gradient inside the content area (overscan border stays dark).
-	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Grid.Width), H: float32(snap.Grid.Height)}, pal.bgTop)
+	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Screen.Width), H: float32(snap.Screen.Height)}, pal.bgTop)
 	drawRetroGradient(dev, lay.Frame, pal.bgTop, pal.bgBot, 16)
 	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
 		cache.CacheBackdrop()
@@ -752,9 +753,16 @@ func liveCoreOptionTitle(snap Snapshot) string {
 	if id == snap.Session.GameID && snap.Session.Title != "" {
 		return snap.Session.Title
 	}
-	for _, game := range snap.Games {
-		if game.ID == id && game.Title != "" {
-			return game.Title
+	if id != "" && id == snap.DetailPlay.GameID && snap.FocusDetail.Title != "" {
+		return snap.FocusDetail.Title
+	}
+	for _, dest := range []rooms.Destination{snap.DetailPlay, snap.Room.Destination} {
+		for _, list := range [][]hostclient.Game{dest.Matches, dest.Candidates} {
+			for _, game := range list {
+				if game.ID == id && game.Title != "" {
+					return game.Title
+				}
+			}
 		}
 	}
 	return id
@@ -823,7 +831,7 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	}
 	drawRetroLine(dev, labels, used, "", pane.X+pad, pane.Y+pad, pane.W-2*pad, titleSize, pal.titleFace, pal.textDark, "SCREEN MODE")
 
-	resLabel := fmt.Sprintf("%dx%d", snap.Grid.Width, snap.Grid.Height)
+	resLabel := fmt.Sprintf("%dx%d", snap.Screen.Width, snap.Screen.Height)
 	hzLine := "Hz: Fixed"
 	if snap.Settings.DisplayModesEnabled {
 		if normalizeDisplayResolution(snap.Settings.DisplayResolution) != "auto" {

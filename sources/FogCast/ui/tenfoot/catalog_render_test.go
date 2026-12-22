@@ -63,7 +63,7 @@ func TestGetMoreRetroRender(t *testing.T) {
 				},
 				Themes: []rooms.CatalogPackItem{{SourceID: "org.fes.official", ID: "amber", Title: "Amber", Author: "FES", Version: "1", Description: "Warm amber terminal colours."}},
 			}
-			app := newTestApp(nil, size.w, size.h, 10)
+			app := newTestApp(nil, size.w, size.h)
 			app.SetTheme(theme.Retro())
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 			app.SetCatalogService(svc)

@@ -249,7 +249,7 @@ module pcp5_at_cpu #(
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
         .mem_pair_done(cpu_pair_done),.mem_second_rdata(cpu_second_rdata),.mem_second_wdata(cpu_second_wdata),
-        .mem_early_enable(cr0[31]),.mem_early(cpu_early),
+        .mem_early(cpu_early),
         .mem_early_dual(cpu_early_dual),.mem_early_addr(cpu_early_addr),.mem_early_be(cpu_early_be),
         .mem_early_second(cpu_early_second),.mem_early_hit(cpu_early_hit),.mem_early_pair(cpu_early_pair),
         .mem_early_void(cpu_early_void),
