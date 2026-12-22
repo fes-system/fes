@@ -58,8 +58,10 @@ records why ports are forks behind one versioned shell. The contract is
   HDMI scales, applies Screen FX/CRT, and composites overlays onto
   `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
   suppression and `960x720` crop control.
-- **Audio.** The core's left and right 16-bit samples are mixed into the
-  board's one PCM sample stream, which plays on both HDMI channels.
+- **Audio.** The core's left and right 16-bit samples play on the left and
+  right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
+  and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
+  upstream's `audio_out.v` uses.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`
