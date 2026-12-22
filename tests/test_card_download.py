@@ -87,14 +87,18 @@ class CardDownloadTest(unittest.TestCase):
 
     def test_refuses_a_credential_left_in_free_space(self):
         for content in (b'listen_address = "0.0.0.0:8182"\ntoken = "' + b'k' * 32 + b'"\n',
-                        b'{"token":"' + b'k' * 32 + b'"}'):
+                        b'{"token":"' + b'k' * 32 + b'"}',
+                        b"token = '" + b'k' * 32 + b"'\n",
+                        b'listen_address = "0.0.0.0:8182"\ntoken = "test-token"\n',
+                        b"token = 'x'\nlisten_address = '0.0.0.0:8182'\n"):
             with self.subTest(content[:12]):
                 self.put('note.txt', content)
                 subprocess.run(['mdel', '-i', self.fat, '::/note.txt'], check=True)
-                self.refused('contains a credential')
+                self.refused('contains a')
 
     def test_ignores_code_that_only_mentions_tokens(self):
-        self.put('note.txt', b'token = %q\ntoken = "short"\nunrecognized token: "%s"\n')
+        self.put('note.txt', b'listen_address = %q\ntoken = %q\nunrecognized token: "%s"\n')
+        self.put('other.txt', b'token = "short"\n' + bytes(8192) + b'listen_address = "0.0.0.0:8182"\n')
         self.pack()
 
     def test_refuses_another_board_or_a_used_card(self):

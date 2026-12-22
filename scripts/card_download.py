@@ -26,8 +26,14 @@ PRIVATE_FILES = {'fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-
                  'fes/agent.jsn', 'fes/bootseed.bin'}
 PRIVATE_DIRECTORIES = ('fogcast/ssh/',)
 BOOT_ENVIRONMENT = 'linux/u-boot.txt'
-# Matched against the raw image, so a deleted file is found too.
-CREDENTIAL = re.compile(rb'(?:token[ \t]*=[ \t]*"[!-~]{16,}?"|token"[ \t]*:[ \t]*"[!-~]{16,}?")')
+# Matched against the raw image, so a deleted file is found too. A long value is
+# a credential anywhere. The agent accepts a token of any length, so next to its
+# listen_address any literal value counts; elsewhere that would match program text.
+ASSIGNED = rb'token["\']?[ \t]*[=:][ \t]*["\']+'
+CREDENTIAL = re.compile(ASSIGNED + rb'[!-~]{16}')
+AGENT_TOKEN = re.compile(ASSIGNED + rb'[^%"\'\r\n]')
+AGENT_CONFIG = re.compile(rb'listen_address["\']?[ \t]*=[ \t]*["\']')
+AGENT_CONFIG_REACH = 4096
 README = '''FES {version} for the {board}
 
 1. Write {name} to an SD card of 8 GB or more with Raspberry Pi Imager
@@ -99,11 +105,18 @@ def check_fat(image, start):
 
 def check_credentials(image):
     with image.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        at = data.find(b'token')
-        while at >= 0:
+        def occurrences(word):
+            at = data.find(word)
+            while at >= 0:
+                yield at
+                at = data.find(word, at + len(word))
+        for at in occurrences(b'token'):
             if CREDENTIAL.match(data[at:at + 512]):
                 raise ValueError(f'the image contains a credential at byte {at}')
-            at = data.find(b'token', at + 5)
+        for at in occurrences(b'listen_address'):
+            if AGENT_CONFIG.match(data[at:at + 128]) and AGENT_TOKEN.search(
+                    data[max(0, at - AGENT_CONFIG_REACH):at + AGENT_CONFIG_REACH]):
+                raise ValueError(f'the image contains an agent configuration at byte {at}')
 
 
 def check_image(image, board):
