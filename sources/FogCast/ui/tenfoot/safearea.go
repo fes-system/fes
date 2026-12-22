@@ -122,9 +122,7 @@ type tenfootPrefs struct {
 	// PcMidiSynth enables the pc386 MPU-401 General MIDI software synth.
 	// Unset is on.
 	PcMidiSynth *bool `json:"pc_midi_synth,omitempty"`
-	// DisplayResolution selects the preferred HDMI output resolution ("auto", "720p", "1080p", "1440p").
-	DisplayResolution string `json:"display_resolution,omitempty"`
-	// DisplayRefresh selects the preferred HDMI refresh rate ("auto", "50hz", "60hz", "70hz").
+	// DisplayRefresh selects the preferred HDMI refresh rate ("60hz", "50hz").
 	DisplayRefresh string `json:"display_refresh,omitempty"`
 	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame"; default "beam").
 	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`

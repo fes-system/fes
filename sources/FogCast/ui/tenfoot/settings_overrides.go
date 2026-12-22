@@ -15,51 +15,14 @@ const (
 	SettingsScopeGame    SettingsScopeKind = "game"
 )
 
-// Display output resolution and refresh-rate options (used by DE25 HDMI mode
-// selection and portable across boards via fallback).
-var (
-	displayResolutionOptions = []cpuHdmiOption{
-		{id: "auto", label: "Auto"},
-		{id: "720p", label: "1280×720"},
-		{id: "1080p", label: "1920×1080"},
-		{id: "1440p", label: "2560×1440"},
-	}
-	displayRefreshOptions = []cpuHdmiOption{
-		{id: "auto", label: "Auto (match core)"},
-		{id: "50hz", label: "50 Hz (PAL)"},
-		{id: "60hz", label: "60 Hz (NTSC)"},
-		{id: "70hz", label: "70 Hz (VGA)"},
-	}
-)
-
-func normalizeDisplayResolution(v string) string {
-	return normalizeCpuHdmiOption(v, displayResolutionOptions)
-}
-func normalizeDisplayRefresh(v string) string {
-	return normalizeCpuHdmiOption(v, displayRefreshOptions)
-}
-func displayResolutionLabel(v string) string {
-	return cpuHdmiOptionLabel(v, displayResolutionOptions)
-}
-func displayRefreshLabel(v string) string {
-	return cpuHdmiOptionLabel(v, displayRefreshOptions)
-}
-func stepDisplayResolution(v string, delta int) string {
-	return stepCpuHdmiOption(v, delta, displayResolutionOptions)
-}
-func stepDisplayRefresh(v string, delta int) string {
-	return stepCpuHdmiOption(v, delta, displayRefreshOptions)
-}
-
 // SettingsOverride holds sparse per-system or per-game overrides. Empty/nil
 // fields inherit from the parent tier (System -> Default, Game -> System -> Default).
 type SettingsOverride struct {
-	DisplayResolution string `json:"display_resolution,omitempty"`
-	DisplayRefresh    string `json:"display_refresh,omitempty"`
-	Surround          *bool  `json:"surround,omitempty"`
-	CpuHdmiMode       string `json:"cpu_hdmi_mode,omitempty"`
-	CpuHdmiCRT        string `json:"cpu_hdmi_crt,omitempty"`
-	CpuHdmiScale      string `json:"cpu_hdmi_scale,omitempty"`
+	DisplayRefresh string `json:"display_refresh,omitempty"`
+	Surround       *bool  `json:"surround,omitempty"`
+	CpuHdmiMode    string `json:"cpu_hdmi_mode,omitempty"`
+	CpuHdmiCRT     string `json:"cpu_hdmi_crt,omitempty"`
+	CpuHdmiScale   string `json:"cpu_hdmi_scale,omitempty"`
 }
 
 func (o SettingsOverride) clone() SettingsOverride {
@@ -72,8 +35,7 @@ func (o SettingsOverride) clone() SettingsOverride {
 }
 
 func (o SettingsOverride) isEmpty() bool {
-	return o.DisplayResolution == "" &&
-		o.DisplayRefresh == "" &&
+	return o.DisplayRefresh == "" &&
 		o.Surround == nil &&
 		o.CpuHdmiMode == "" &&
 		o.CpuHdmiCRT == "" &&
@@ -82,11 +44,6 @@ func (o SettingsOverride) isEmpty() bool {
 
 func (o SettingsOverride) normalized() SettingsOverride {
 	out := o.clone()
-	if strings.TrimSpace(out.DisplayResolution) != "" {
-		out.DisplayResolution = normalizeDisplayResolution(out.DisplayResolution)
-	} else {
-		out.DisplayResolution = ""
-	}
 	if strings.TrimSpace(out.DisplayRefresh) != "" {
 		out.DisplayRefresh = normalizeDisplayRefresh(out.DisplayRefresh)
 	} else {
@@ -112,9 +69,6 @@ func (o SettingsOverride) normalized() SettingsOverride {
 
 func (o SettingsOverride) summaryParts() []string {
 	var parts []string
-	if o.DisplayResolution != "" {
-		parts = append(parts, "Res "+displayResolutionLabel(o.DisplayResolution))
-	}
 	if o.DisplayRefresh != "" {
 		parts = append(parts, "Hz "+displayRefreshLabel(o.DisplayRefresh))
 	}
@@ -140,7 +94,7 @@ func (o SettingsOverride) summaryParts() []string {
 func (o SettingsOverride) hasSectionKey(section string) bool {
 	switch section {
 	case settingsSectionDisplay:
-		return o.DisplayResolution != "" || o.DisplayRefresh != "" || o.Surround != nil
+		return o.DisplayRefresh != "" || o.Surround != nil
 	case settingsSectionEffects:
 		return o.CpuHdmiMode != "" || o.CpuHdmiCRT != "" || o.CpuHdmiScale != ""
 	default:
@@ -152,9 +106,6 @@ func (o SettingsOverride) sectionFieldCount(section string) int {
 	n := 0
 	switch section {
 	case settingsSectionDisplay:
-		if o.DisplayResolution != "" {
-			n++
-		}
 		if o.DisplayRefresh != "" {
 			n++
 		}
@@ -246,12 +197,11 @@ func (s *SettingsOverrides) Prune() {
 // EffectiveDisplaySettings is the fully resolved configuration for a given
 // (system, game) pair after applying Game -> System -> Default inheritance.
 type EffectiveDisplaySettings struct {
-	DisplayResolution string
-	DisplayRefresh    string
-	Surround          bool
-	CpuHdmiMode       string
-	CpuHdmiCRT        string
-	CpuHdmiScale      string
+	DisplayRefresh string
+	Surround       bool
+	CpuHdmiMode    string
+	CpuHdmiCRT     string
+	CpuHdmiScale   string
 }
 
 // canonicalOverrideSystemKey maps core IDs, catalog system slugs, and
@@ -298,12 +248,11 @@ func parseGameOverrideKey(key string) (systemID, gameID string) {
 
 func (a *App) defaultDisplaySettingsLocked() EffectiveDisplaySettings {
 	return EffectiveDisplaySettings{
-		DisplayResolution: normalizeDisplayResolution(a.displayResolution),
-		DisplayRefresh:    normalizeDisplayRefresh(a.displayRefresh),
-		Surround:          a.surround,
-		CpuHdmiMode:       normalizeCpuHdmiMode(a.cpuHdmiMode),
-		CpuHdmiCRT:        normalizeCpuHdmiCRT(a.cpuHdmiCRT),
-		CpuHdmiScale:      normalizeCpuHdmiScale(a.cpuHdmiScale),
+		DisplayRefresh: normalizeDisplayRefresh(a.displayRefresh),
+		Surround:       a.surround,
+		CpuHdmiMode:    normalizeCpuHdmiMode(a.cpuHdmiMode),
+		CpuHdmiCRT:     normalizeCpuHdmiCRT(a.cpuHdmiCRT),
+		CpuHdmiScale:   normalizeCpuHdmiScale(a.cpuHdmiScale),
 	}
 }
 
@@ -333,9 +282,6 @@ func (a *App) effectiveDisplaySettingsLocked(systemID, gameID string) EffectiveD
 }
 
 func applyOverride(dst *EffectiveDisplaySettings, ov SettingsOverride) {
-	if ov.DisplayResolution != "" {
-		dst.DisplayResolution = normalizeDisplayResolution(ov.DisplayResolution)
-	}
 	if ov.DisplayRefresh != "" {
 		dst.DisplayRefresh = normalizeDisplayRefresh(ov.DisplayRefresh)
 	}
@@ -372,46 +318,6 @@ func (a *App) activeSessionEffectiveSettingsLocked() EffectiveDisplaySettings {
 		}
 	}
 	return a.effectiveDisplaySettingsLocked(sysID, gameID)
-}
-
-// SetDisplayModesEnabled toggles the experimental HDMI resolution and refresh
-// rate selector in Settings › Display until hardware mode-switching lands.
-func (a *App) SetDisplayModesEnabled(enabled bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.displayModesEnabled = enabled
-}
-
-// SetDisplayResolution sets the kit-wide default display resolution.
-func (a *App) SetDisplayResolution(res string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.setDisplayResolutionLocked(res, false)
-}
-
-// SetDisplayRefresh sets the kit-wide default display refresh rate.
-func (a *App) SetDisplayRefresh(hz string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.setDisplayRefreshLocked(hz, false)
-}
-
-func (a *App) setDisplayResolutionLocked(res string, persist bool) {
-	norm := normalizeDisplayResolution(res)
-	a.displayResolution = norm
-	if persist {
-		a.persistPrefsLocked("display-resolution")
-		a.status = "Display resolution " + displayResolutionLabel(norm)
-	}
-}
-
-func (a *App) setDisplayRefreshLocked(hz string, persist bool) {
-	norm := normalizeDisplayRefresh(hz)
-	a.displayRefresh = norm
-	if persist {
-		a.persistPrefsLocked("display-refresh")
-		a.status = "Refresh rate " + displayRefreshLabel(norm)
-	}
 }
 
 // SetSettingsScope sets the active override scope in Settings (for contextual
@@ -704,8 +610,6 @@ func (a *App) fieldOverrideMetaLocked(rowID string) (bool, string) {
 	ov, _ := a.activeSettingsOverrideLocked()
 	isCustom := false
 	switch rowID {
-	case "resolution":
-		isCustom = ov.DisplayResolution != ""
 	case "refresh-rate":
 		isCustom = ov.DisplayRefresh != ""
 	case "surround":
@@ -726,8 +630,6 @@ func (a *App) fieldOverrideMetaLocked(rowID string) (bool, string) {
 		sysOv := a.settingsOverrides.Systems[a.settingsScopeSystem]
 		sysHas := false
 		switch rowID {
-		case "resolution":
-			sysHas = sysOv.DisplayResolution != ""
 		case "refresh-rate":
 			sysHas = sysOv.DisplayRefresh != ""
 		case "surround":
@@ -798,11 +700,6 @@ func (a *App) resetSettingsFieldOverrideLocked(rowID string) bool {
 	changed := false
 	a.mutateActiveOverrideLocked(func(ov *SettingsOverride, _ EffectiveDisplaySettings) {
 		switch rowID {
-		case "resolution":
-			if ov.DisplayResolution != "" {
-				ov.DisplayResolution = ""
-				changed = true
-			}
 		case "refresh-rate":
 			if ov.DisplayRefresh != "" {
 				ov.DisplayRefresh = ""
@@ -952,9 +849,9 @@ func (a *App) handleSettingsOverrideRowLocked(cmd Command, id string) {
 func settingsRowDescription(id string) string {
 	switch id {
 	case "resolution":
-		return "HDMI output resolution (Auto uses display default; applies on mode switch)."
+		return "HDMI output resolution · fixed at 1280×720."
 	case "refresh-rate":
-		return "Target HDMI refresh rate (Auto matches 50 Hz PAL, 60 Hz NTSC, or 70 Hz VGA)."
+		return "HDMI output rate · 50 Hz suits PAL games · 15s revert guard."
 	case "safe-area":
 		return "Pulls menu chrome inward for TV overscan · applies immediately."
 	case "theme":

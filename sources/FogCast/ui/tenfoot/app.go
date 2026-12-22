@@ -368,8 +368,13 @@ type App struct {
 	pcMidiSyncRunning        bool
 	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
-	displayResolution        string
 	displayRefresh           string
+	displayRefreshRevertAt   time.Time
+	displayRefreshSet        DisplayRefreshSetter
+	displayRefreshBusy       bool
+	displayRefreshApplied    string
+	displayRefreshFailed     string
+	displayRefreshRetryAt    time.Time
 	settingsOverrides        SettingsOverrides
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string
@@ -884,8 +889,7 @@ func NewApp(client *Client, width, height int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
-		displayResolution:  "auto",
-		displayRefresh:     "auto",
+		displayRefresh:     displayRefresh60,
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",

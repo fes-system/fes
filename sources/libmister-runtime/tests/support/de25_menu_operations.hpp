@@ -33,6 +33,9 @@ struct Operations final : De25MenuOperations {
  int owner_infos=0;
  std::function<void()> on_reap,on_poll;
  std::uint32_t poll_error_delay=0;
+ // A scanout that offers 50 Hz; each configuration of it starts at 60.
+ bool refresh_offered=false,refresh_error=false;
+ std::vector<std::uint32_t> refreshes;
  std::vector<std::pair<std::uint32_t,std::uint32_t>> published;
  Operations(){Reset();}
  void Reset() {
@@ -65,6 +68,12 @@ struct Operations final : De25MenuOperations {
    state.state=2;state.hardware_status&=~FesDe25ScanoutStatusPending;
   }
   *out=state;if(wrong_build)++out->build_id[2];if(wrong_generation)++out->generation;return {};
+ }
+ Error SetRefresh(int fd,std::uint64_t generation,std::uint32_t hz) override {
+  assert(fd==100&&grant_open&&generation==state.generation);
+  if(refresh_error)return {ErrorCode::io_failed,"DE25 refresh rate: Input/output error","menu"};
+  if(!refresh_offered)return De25MenuOperations::SetRefresh(fd,generation,hz);
+  refreshes.push_back(hz);return {};
  }
  Error Publish(int fd,std::uint64_t generation,std::uint32_t sequence,std::uint32_t slot) override {
   assert(fd==100&&grant_open&&ready&&generation==state.generation&&state.back_slot==slot);

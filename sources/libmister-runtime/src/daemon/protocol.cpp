@@ -84,6 +84,18 @@ Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "refresh_hz"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	std::uint64_t hz = 0;
+	if (!Generation(Find(root, "refresh_hz"), &hz) || (hz != 50 && hz != 60))
+		return Invalid("display_refresh refresh_hz must be 50 or 60");
+	parsed->refresh_hz = static_cast<std::uint32_t>(hz);
+	parsed->operation = Operation::display_refresh;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -851,6 +863,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "display_refresh")
+		return ParseDisplayRefresh(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")

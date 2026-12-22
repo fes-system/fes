@@ -38,6 +38,8 @@ type SessionScanoutConfig struct {
 	Yield       func()
 	Timeout     time.Duration
 	MaxPolls    uint32
+	// Output, when set, gives the session its refresh rate.
+	Output *OutputRefresh
 }
 
 // SessionScanoutInfo captures one coherent hardware snapshot from fes_de25_scanout.
@@ -152,6 +154,11 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 			s.submittedSeq = info.DisplayedSequence
 		}
 		s.started = info.Enabled
+	}
+	if cfg.Output != nil {
+		if err := cfg.Output.adopt(s); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
