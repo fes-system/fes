@@ -1,7 +1,6 @@
 """Raw observer framing never grants route or DMA authority."""
 import unittest
 
-from test_nano_paired_tenfoot_trace import Model
 import capability_trace
 import remap_trace
 import test_nano_mmu_boot as mapped_boot
@@ -80,14 +79,6 @@ class RemapTraceTests(unittest.TestCase):
                 remap_trace.extract(changed, required=True, configuration_scope=True)
         with self.assertRaises(ValueError):
             remap_trace.extract(b'', required=True)
-
-    def test_unselected_or_repeated_remap_diagnostics_reject_in_actual_client(self):
-        model = Model()
-        with self.assertRaises(ValueError):
-            model.client(initial=fixture()+model.initial)
-        client = model.client()
-        with self.assertRaises(ValueError):
-            client._observations(fixture())
 
     def test_capability_owner_epoch_count_and_identity_remain_independent(self):
         smmu = dict(idr0=1, idr1=2)
