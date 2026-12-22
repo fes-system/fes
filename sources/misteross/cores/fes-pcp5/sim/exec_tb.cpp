@@ -557,7 +557,6 @@ static void check_straddling_store_promise() {
         } else {
             m.rtl.insn_count=16;
         }
-        m.rtl.mem_early_enable=1;
         m.rtl.mem_store_room=1;
         m.rtl.mem_store_busy=0;
         m.rtl.mem_early_hit=early_hits[2];
