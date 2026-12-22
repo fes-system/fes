@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "6d128aafa6ae778269d676bcebed9d27111642ca",
+  "source_revision": "2837bdb4271fd91bd4813fab6067620fe4169901",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -96,7 +96,7 @@
     "sources/misteross/scripts/z80asm.py": "57cffffb40b75e64a7308d713d6e1290497d1f752469f6c20772cefc56dca1ab"
   },
   "test_runtime_source_sha256": {
-    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "00662514e02d7884e09428cefd8cbb7fe7bcb57c83218b73f2c0a28ec84faea6",
+    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "02333806e09917b62f704b18037f40a846a15cbb061c99a105617be76d4fc3bb",
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
     "sources/libmister-runtime/src/native/atapi_cd.hpp": "1bf16ab88382d3678cf9b7a1a50dd9dbaba2dec640a68498bf2366895c9851b1",
@@ -325,7 +325,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "8fd7c7c3ff3116d4489b1adde1a450135f4d8164eaac5a96ce82e75f514316f4",
-    "Vfes_de25_combined_sim": "ee0fa9e21402c1280878900a69b9d342c2a1a284a9ee50487b02204b94d72c8d",
+    "Vfes_de25_combined_sim": "d0d5dfd062a948b960c1e25be0da2089c51efe1d6324aeb5e8bdd01564836535",
     "client-aarch64": "0dfdfa758385d5f9f1c9e1626dbad5e1442b823e3d98981b91c01b08bac09735"
   },
   "physical_PR": "selection-mux-model-only",
