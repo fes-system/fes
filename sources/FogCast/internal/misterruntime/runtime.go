@@ -582,5 +582,6 @@ func (r *Runtime) Capabilities(ctx context.Context) (protocol.TargetCapabilities
 		Platform:            platform,
 		ProgrammingProfiles: profiles,
 		ABIs:                abis,
+		MediaExtension:      true,
 	}, nil
 }

@@ -395,6 +395,8 @@ struct MediaDataQuery {
 	std::string game_id;
 	std::string base_media_id;
 	std::uint8_t unit = 0;
+	// The streamed file's extension, lower case without its dot, or empty.
+	std::string extension;
 };
 
 // What is saved for a MediaDataQuery. state is "absent", "present" or
