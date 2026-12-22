@@ -194,8 +194,8 @@ class SplashBuildTests(unittest.TestCase):
             + "</value></parameter></module>"
             '<connection kind="avalon" start="subsys_hps_agilex_hps.lwhps2fpga" end="subsys_periph_pb_cpu_0.s0"/>'
             '<connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_periph_fes_mailbox.avs"/>'
-            '<connection kind="clock" start="clk_100.out_clk" end="subsys_hps.f2sdram_clk"/>'
-            '<connection kind="reset" start="rst_in.out_reset" end="subsys_hps.f2sdram_rst"/>'
+            '<connection kind="clock" start="clk_100.out_clk" end="subsys_hps_agilex_hps.f2sdram_axi_clock"><parameter name="clockRateSysInfo"><value>100000000</value></parameter></connection>'
+            '<connection kind="reset" start="rst_in.out_reset" end="subsys_hps_agilex_hps.f2sdram_axi_reset"/>'
             "</EnsembleReport>"
         )
         sopc_path = project / "qsys_top/qsys_top.sopcinfo"
@@ -229,7 +229,10 @@ class SplashBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "initiator/ingress inventory differs"):
             B.verify_splash_fabric(project, hps)
 
-        sopc_path.write_text(sopc.replace('<connection kind="clock" start="clk_100.out_clk" end="subsys_hps.f2sdram_clk"/>', ""))
+        sopc_path.write_text(sopc.replace('<connection kind="clock" start="clk_100.out_clk" end="subsys_hps_agilex_hps.f2sdram_axi_clock"><parameter name="clockRateSysInfo"><value>100000000</value></parameter></connection>', ""))
+        with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
+            B.verify_splash_fabric(project, hps)
+        sopc_path.write_text(sopc.replace("<value>100000000</value>", "<value>50000000</value>"))
         with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
             B.verify_splash_fabric(project, hps)
         sopc_path.write_text(sopc)

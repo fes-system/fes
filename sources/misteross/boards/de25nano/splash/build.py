@@ -431,13 +431,17 @@ def verify_splash_fabric(project: Path, hps) -> dict:
     ):
         raise ValueError("splash disabled native ports/warm-reset/f2sdram interfaces differ")
 
-    all_connections = {(c.get("kind"), c.get("start"), c.get("end")) for c in tree.findall("connection")}
-    required_connections = {
-        ("clock", "clk_100.out_clk", "subsys_hps.f2sdram_clk"),
-        ("reset", "rst_in.out_reset", "subsys_hps.f2sdram_rst"),
-    }
-    if not required_connections.issubset(all_connections):
-        raise ValueError("splash missing idle f2sdram clock/reset connections")
+    connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
+    for kind, start, end in (
+        ("clock", "clk_100.out_clk", "subsys_hps_agilex_hps.f2sdram_axi_clock"),
+        ("reset", "rst_in.out_reset", "subsys_hps_agilex_hps.f2sdram_axi_reset"),
+    ):
+        connection = connections.get((kind, start, end))
+        if connection is None or (
+            kind == "clock"
+            and connection.findtext("parameter[@name='clockRateSysInfo']/value") != "100000000"
+        ):
+            raise ValueError("splash missing idle f2sdram clock/reset connections")
 
     top = project / "qsys_top/synth/qsys_top.v"
     source = re.sub(r"/\*.*?\*/|//[^\n]*", "", top.read_text(), flags=re.S)
