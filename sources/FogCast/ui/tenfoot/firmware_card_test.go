@@ -363,7 +363,7 @@ func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.
 	}
 	card := FirmwareCardSnapshot{Open: true, Content: content}
 	snap := Snapshot{Screen: a.Snapshot().Screen, FirmwareCard: card}
-	cardRect := firmwareCardRect(snap.Screen, card)
+	cardRect := firmwareCardRect(snap)
 	x, y := cardRect.X+cardRect.W/2, cardRect.Y+cardRect.H/2
 	snap.Room = RoomSnapshot{Open: true, Width: snap.Screen.Width, Height: snap.Screen.Height, Frame: rooms.Frame{Hits: []rooms.Hit{{ID: "hidden-room-action", X: float32(x), Y: float32(y), W: 1, H: 1}}}}
 	if underlying := HitTest(Snapshot{Screen: snap.Screen, Room: snap.Room}, x, y); underlying.Kind != PointerRoom || underlying.KeyID != "hidden-room-action" {
@@ -379,7 +379,7 @@ func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.
 		t.Fatal("click inside the card should be ignored")
 	}
 	outsideX, outsideY := snap.Screen.contentLeft()+2, snap.Screen.contentTop()+2
-	if firmwareCardRect(snap.Screen, card).contains(outsideX, outsideY) {
+	if firmwareCardRect(snap).contains(outsideX, outsideY) {
 		t.Fatal("outside click test point lies inside the card")
 	}
 	if hit := HitTest(snap, outsideX, outsideY); hit.Kind != PointerBackdrop {
@@ -409,8 +409,10 @@ func TestFirmwareCardRender(t *testing.T) {
 				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
 				snap.Screen.Layout(size[0], size[1])
 				snap.FirmwareCard = card
-				r := firmwareCardRect(snap.Screen, card)
-				if r.X-4 < snap.Screen.contentLeft() || r.Y-4 < snap.Screen.contentTop() || r.X+r.W+4 > snap.Screen.Width-snap.Screen.Safe.Right || r.Y+r.H+4 > snap.Screen.Height-snap.Screen.Safe.Bottom {
+				r := firmwareCardRect(snap)
+				// The panel's shadow falls 4 logical pixels right and down.
+				shadow := 4 * retroLookFor(snap).s
+				if r.X < snap.Screen.contentLeft() || r.Y < snap.Screen.contentTop() || r.X+r.W+shadow > snap.Screen.Width-snap.Screen.Safe.Right || r.Y+r.H+shadow > snap.Screen.Height-snap.Screen.Safe.Bottom {
 					t.Fatalf("card escapes the safe area: %+v safe %+v", r, snap.Screen.Safe)
 				}
 				dev, err := gfx.NewSoftware(size[0], size[1])
@@ -460,6 +462,44 @@ func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
 		a.mu.Unlock()
 		if open != tc.open {
 			t.Fatalf("needs %q: card open = %v", tc.needs, open)
+		}
+	}
+}
+
+// Both actions stay inside the card for every input kind: when the
+// keyboard's prompts make them too wide for one row, the secondary goes under
+// the primary.
+func TestFirmwareCardActionsFitThePanel(t *testing.T) {
+	c64, _ := firmwareCardCopy("Commodore 64", "Set up system", []firmwareCardModel{{CoreID: "fes.c64", Label: "Commodore 64", FirmwareFile: firmwareFixture["fes.c64"]}}, nil, true)
+	for _, size := range [][2]int{{1280, 720}, {1024, 600}, {1920, 1080}} {
+		for _, kind := range []InputKind{InputKeyboard, InputGamepad, InputMouse} {
+			t.Run(fmt.Sprintf("%dx%d-%v", size[0], size[1], kind), func(t *testing.T) {
+				app := renderApp(t, size[0], size[1])
+				snap := app.Snapshot()
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
+				snap.Affinity = kind
+				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, Content: c64}
+				l := retroLookFor(snap)
+				r := firmwareCardRect(snap)
+				inner := r.W - 2*firmwareCardPad*l.s
+				p := planFirmwareCard(snap, c64, inner, l)
+				primary := firmwareCardButtonWidth(snap, l, selectWord(kind), c64.Primary)
+				secondary := firmwareCardButtonWidth(snap, l, detailsWord(kind), c64.Secondary)
+				inset := firmwareCardButtonInset * l.s
+				switch p.buttonRows {
+				case 1:
+					if inset+primary+8*l.s+secondary > inner {
+						t.Fatalf("one row of actions is %d px, wider than the card's %d", inset+primary+8*l.s+secondary, inner)
+					}
+				case 2:
+					if inset+max(primary, secondary) > inner {
+						t.Fatalf("stacked action is %d px, wider than the card's %d", inset+max(primary, secondary), inner)
+					}
+				default:
+					t.Fatalf("%d rows of actions", p.buttonRows)
+				}
+			})
 		}
 	}
 }

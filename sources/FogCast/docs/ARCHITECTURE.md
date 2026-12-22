@@ -373,8 +373,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks and confirmation-gated
-    FAT32 repair (`fsck -y fat`).
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
+    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
+    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks

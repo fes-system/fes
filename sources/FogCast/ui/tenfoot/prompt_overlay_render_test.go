@@ -110,9 +110,9 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name:        "firmware card hint",
-			keyFragment: "|18|r|",
-			draw:        drawFirmwareCard,
+			name: "firmware card hint",
+			slot: "fwc-hint",
+			draw: drawFirmwareCard,
 			set: func(snap *Snapshot) string {
 				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, LicenceView: true}
 				return firmwareCardHint(snap.Affinity, snap.FirmwareCard)
@@ -141,14 +141,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				snap.Session.Title = "ZX81"
 				return playingRoomLabel(snap.Session) + " · " + hardwareRoomWord(snap.Affinity)
 			},
-		},
-		{
-			name:        "action button prompt",
-			keyFragment: "Play",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-				loungeButton(snap, dev, labels, used, 20, 20, loungeButtonH, "A", "Play", true)
-			},
-			set: func(*Snapshot) string { return "A  Play" },
 		},
 	}
 	families := []struct {

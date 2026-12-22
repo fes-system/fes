@@ -161,7 +161,7 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := 48, 36, 44
+	headerH, footerH, rowH := retroListGeometry(snap, false, 0, 44)
 	visible := rows
 	if visible > 6 {
 		visible = 6
@@ -201,10 +201,7 @@ func firmwarePickerPanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := 60, 84, 52
-	if snap.FirmwarePicker.Path != "" {
-		headerH = 84
-	}
+	headerH, footerH, rowH := retroListGeometry(snap, snap.FirmwarePicker.Path != "", 2, 52)
 	visible := rows
 	if visible > 8 {
 		visible = 8
@@ -246,7 +243,7 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := 84, 84, 52
+	headerH, footerH, rowH := retroListGeometry(snap, true, 2, 52)
 	visible := rows
 	if visible > 8 {
 		visible = 8
@@ -425,4 +422,20 @@ func oskLayout(snap Snapshot) (oskGeom, []oskKeyRect, bool) {
 		rowY += keyH + gap
 	}
 	return geom, keys, true
+}
+
+// retroListGeometry sizes a retro list window for its scaled type: the
+// header strip and an optional line under it, rows tall enough for a line
+// of the body face (at least minRow), and a footer for statusLines lines
+// of status over the button hint.
+func retroListGeometry(snap Snapshot, subLine bool, statusLines, minRow int) (headerH, footerH, rowH int) {
+	l := retroLookFor(snap)
+	s, step := l.s, l.step(firmwareCardText, l.pal.bodyFace)
+	headerH = 2*s + firmwareCardHeaderH*s + 4*s
+	if subLine {
+		headerH += step + 6*s
+	}
+	footerH = 4*s + statusLines*step + step + 4*s
+	rowH = max(minRow, step+8*s)
+	return headerH, footerH, rowH
 }

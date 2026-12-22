@@ -86,7 +86,7 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{}
 	}
 	if snap.FirmwareCard.Open {
-		if firmwareCardRect(snap.Screen, snap.FirmwareCard).contains(x, y) {
+		if firmwareCardRect(snap).contains(x, y) {
 			return PointerHit{}
 		}
 		return PointerHit{Kind: PointerBackdrop}

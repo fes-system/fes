@@ -408,8 +408,50 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	var rebootFn func() error
+	if deps.serialPlatform != nil {
+		rebootFn = func() error {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				fmt.Println("FES_NATIVE_SHELL_REBOOT")
+				deps.serialPlatform.RequestReboot()
+			}()
+			return nil
+		}
+	} else {
+		rebootFn = func() error {
+			if deps.lease != nil {
+				if qErr := deps.lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+					fmt.Printf("FES_NATIVE_RESCUE_REBOOT_WARN quiesce=%v\n", qErr)
+				}
+			}
+			fmt.Println("FES_NATIVE_RESCUE_REBOOT")
+			return de25nano.Reset()
+		}
+	}
+
 	var fsCheckOps *shell.FSCheckOps
 	if rootVol != nil {
+		loadFSCheckScheduleStatus := func() (shell.FSCheckScheduleStatus, error) {
+			var st shell.FSCheckScheduleStatus
+			req, present, reqErr := bootconfig.LoadFSCheckRequest(rootVol)
+			if present {
+				st.Pending = true
+				if reqErr != nil {
+					st.PendingError = reqErr.Error()
+				} else {
+					st.PendingTarget = req.Target
+					st.PendingReturn = req.Return
+				}
+			}
+			logText, hasLog, logErr := bootconfig.LoadFSCheckLog(rootVol)
+			if logErr != nil {
+				return st, logErr
+			}
+			st.HasLastLog = hasLog
+			st.LastLog = logText
+			return st, nil
+		}
 		fsCheckOps = &shell.FSCheckOps{
 			CheckFAT: func(cCtx context.Context, fix bool) (shell.FATCheckReport, error) {
 				var rep fat.CheckReport
@@ -465,6 +507,70 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				return runWithShellStorage(cCtx, deps.service, deps.lease, func(context.Context) error {
 					return programWritableVol.Flush()
 				})
+			},
+			ScheduleStatus: func(cCtx context.Context) (shell.FSCheckScheduleStatus, error) {
+				var st shell.FSCheckScheduleStatus
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(context.Context) error {
+					var loadErr error
+					st, loadErr = loadFSCheckScheduleStatus()
+					return loadErr
+				})
+				return st, err
+			},
+			Schedule: func(cCtx context.Context, target, returnOS string, rebootNow bool) (shell.FSCheckScheduleStatus, error) {
+				if programWritableVol == nil {
+					return shell.FSCheckScheduleStatus{}, errors.New("read-only storage")
+				}
+				var st shell.FSCheckScheduleStatus
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					req := bootconfig.FSCheckRequest{Target: target, Return: returnOS}
+					if err := bootconfig.SaveFSCheckRequest(rCtx, programWritableVol, req); err != nil {
+						return err
+					}
+					cfg, _, _ := bootconfig.Load(programWritableVol)
+					effectiveNext := cfg.Default
+					if cfg.Next != "" {
+						effectiveNext = cfg.Next
+					}
+					if effectiveNext != bootconfig.OSFesOS {
+						if _, err := bootconfig.SelectOS(rCtx, programWritableVol, bootconfig.OSFesOS, false); err != nil {
+							return err
+						}
+					}
+					if err := programWritableVol.Flush(); err != nil {
+						return err
+					}
+					var loadErr error
+					st, loadErr = loadFSCheckScheduleStatus()
+					return loadErr
+				})
+				if err != nil {
+					return st, err
+				}
+				if rebootNow {
+					if err := rebootFn(); err != nil {
+						return st, err
+					}
+				}
+				return st, nil
+			},
+			CancelSchedule: func(cCtx context.Context) (bool, error) {
+				if programWritableVol == nil {
+					return false, errors.New("read-only storage")
+				}
+				var cleared bool
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					var clrErr error
+					cleared, clrErr = bootconfig.ClearFSCheckRequest(rCtx, programWritableVol)
+					if clrErr != nil {
+						return clrErr
+					}
+					if !cleared {
+						return nil
+					}
+					return programWritableVol.Flush()
+				})
+				return cleared, err
 			},
 		}
 		if programStorageCtrl != nil {
@@ -901,28 +1007,6 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 					Source:  network.WiredConfigPath,
 				}, nil
 			},
-		}
-	}
-
-	var rebootFn func() error
-	if deps.serialPlatform != nil {
-		rebootFn = func() error {
-			go func() {
-				time.Sleep(250 * time.Millisecond)
-				fmt.Println("FES_NATIVE_SHELL_REBOOT")
-				deps.serialPlatform.RequestReboot()
-			}()
-			return nil
-		}
-	} else {
-		rebootFn = func() error {
-			if deps.lease != nil {
-				if qErr := deps.lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
-					fmt.Printf("FES_NATIVE_RESCUE_REBOOT_WARN quiesce=%v\n", qErr)
-				}
-			}
-			fmt.Println("FES_NATIVE_RESCUE_REBOOT")
-			return de25nano.Reset()
 		}
 	}
 

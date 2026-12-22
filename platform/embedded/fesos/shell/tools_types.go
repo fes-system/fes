@@ -54,11 +54,24 @@ type Ext4CheckReport struct {
 	Clean                bool
 }
 
-// FSCheckOps holds optional filesystem check and sync callbacks.
+// FSCheckScheduleStatus summarizes pending FES/FSCK.REQ and the last FES/FSCK.LOG.
+type FSCheckScheduleStatus struct {
+	Pending       bool
+	PendingTarget string
+	PendingReturn string
+	PendingError  string
+	LastLog       string
+	HasLastLog    bool
+}
+
+// FSCheckOps holds optional filesystem check, sync, and offline boot repair callbacks.
 type FSCheckOps struct {
-	CheckFAT  func(ctx context.Context, fix bool) (FATCheckReport, error)
-	CheckExt4 func(ctx context.Context) (Ext4CheckReport, error)
-	Sync      func(ctx context.Context) error
+	CheckFAT       func(ctx context.Context, fix bool) (FATCheckReport, error)
+	CheckExt4      func(ctx context.Context) (Ext4CheckReport, error)
+	Sync           func(ctx context.Context) error
+	ScheduleStatus func(ctx context.Context) (FSCheckScheduleStatus, error)
+	Schedule       func(ctx context.Context, target, returnOS string, rebootNow bool) (FSCheckScheduleStatus, error)
+	CancelSchedule func(ctx context.Context) (bool, error)
 }
 
 // PingResult describes one ICMPv4 echo reply.
