@@ -14,6 +14,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
@@ -1472,10 +1473,11 @@ Capabilities NativeHardware::capabilities() const
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
      // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
-     // its FESNEO1 container.
+     // its FESNEO1 container; N64 cartridges reach 64 MiB.
      const std::string& core = active_package_->info().descriptor.core.id;
      result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
-      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
+      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
+      core == kMisterN64CoreId ? kMisterN64MaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1833,9 +1835,11 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		if (!error.ok()) return error;
 		return active_driver_->LoadMedia(container, deadline);
 	}
+	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterN64CoreId;
 	ComputerMediaSnapshot snapshot;
 	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+		n64 ? kMisterN64MaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};

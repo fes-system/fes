@@ -484,6 +484,7 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
 	return system == catalog.CorePlatform || system == protocol.ArcadePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
 		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
+		(system == protocol.N64Platform && s.n64Boot != "") ||
 		(system == protocol.PsxPlatform && s.psxBIOS != "") || (system == protocol.DreamcastPlatform && s.dreamcastBIOS != "")
 }
 

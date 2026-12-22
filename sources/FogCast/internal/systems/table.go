@@ -77,7 +77,7 @@ var table = []Row{
 		PlatformID: protocol.SystemPong, LaunchSystem: protocol.SystemPong, Label: "Pong",
 		Tags: []string{"discrete-logic"}, Capability: CapabilityCatalog,
 	},
-	{PlatformID: "n64", Label: "Nintendo 64", Extensions: []string{".n64", ".z64", ".v64"}, Capability: CapabilityCatalog},
+	{PlatformID: protocol.N64Platform, Label: "Nintendo 64", Extensions: []string{".n64", ".z64", ".v64"}, Capability: CapabilityCatalog},
 	{FolderAlias: "PSX", PlatformID: protocol.PsxPlatform, Label: "PlayStation", Extensions: []string{".cue", ".chd", ".pbp", ".iso", ".img"}, Capability: CapabilityCatalog},
 	{
 		FolderAlias: "SMS", PlatformID: protocol.SystemSMS, LaunchSystem: protocol.SystemSMS, Label: "Sega Master System",

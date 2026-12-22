@@ -88,6 +88,41 @@ func TestAPsxDiscLaunchesOnTheMisterShellPsxPort(t *testing.T) {
 	}
 }
 
+func TestAnN64CartridgeLaunchesOnTheMisterShellN64Port(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{
+		misterShellPort("menu-only", protocol.MisterN64Core, false),
+		misterShellPort("n64", protocol.MisterN64Core, true),
+	}}
+	game := catalog.Game{ID: "n64-cart", Title: "Game", System: protocol.N64Platform, RelativePath: "Game.z64",
+		Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true}
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeBadRequest || s.PlatformLaunchable(protocol.N64Platform) {
+		t.Fatalf("a cartridge launched without n64_boot: %v", err)
+	}
+	s.n64Boot = "/firmware/n64"
+	if !s.PlatformLaunchable(protocol.N64Platform) {
+		t.Fatal("cartridges are not launchable with n64_boot")
+	}
+	for _, name := range []string{"Game.z64", "Game.N64", "Game.v64"} {
+		game.RelativePath = name
+		entry, err := s.directCDEntry(ctx, game)
+		if err != nil || entry.PackageID != "n64" || entry.CoreID != protocol.MisterN64Core || entry.GameID != game.ID {
+			t.Fatalf("%s: entry = %+v, %v", name, entry, err)
+		}
+	}
+	game.RelativePath = "Game.bin"
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeROMNotFound {
+		t.Fatalf("a .bin launched as a cartridge: %v", err)
+	}
+}
+
 func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
