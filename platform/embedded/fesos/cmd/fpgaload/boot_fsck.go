@@ -5,22 +5,20 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
-	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
-	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 )
 
-func runEarlyBootFSCheck(writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume, lease *sdcontrol.Session) {
+var bootFSCheckRebootToLinux bool
+
+func runEarlyBootFSCheck(writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume) bool {
 	if writableVol == nil {
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -86,7 +84,7 @@ func runEarlyBootFSCheck(writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume
 
 	out := bootconfig.RunPendingFSCheck(ctx, writableVol, writableVol.Flush, checkFAT, checkExt4)
 	if !out.Ran {
-		return
+		return false
 	}
 	if out.Err != nil {
 		fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN err=%v\n", out.Err)
@@ -94,18 +92,5 @@ func runEarlyBootFSCheck(writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume
 	clean := out.FATClean && (!out.Ext4Checked || out.Ext4Clean) && out.Err == nil
 	fmt.Printf("FES_NATIVE_BOOT_FSCK_DONE clean=%t orphans=%d repairs=%d issues=%d target=%s return=%s\n",
 		clean, out.Orphans, out.Repairs, out.Issues, out.Request.Target, out.Request.Return)
-	if out.RebootToLinux {
-		if usbErr := closeProgramUSB(); usbErr != nil {
-			fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN usb=%v\n", usbErr)
-		}
-		if lease != nil {
-			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
-				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN quiesce=%v\n", qErr)
-			}
-		}
-		fmt.Println("FES_NATIVE_BOOT_FSCK_REBOOT target=linux")
-		if resetErr := de25nano.Reset(); resetErr != nil {
-			panic(resetErr)
-		}
-	}
+	return out.RebootToLinux
 }

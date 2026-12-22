@@ -382,7 +382,21 @@ func main() {
 	programWritableStorageSelected = writable
 	de25nano.StartupCheckpoint("fat_mount_end")
 	if programWritableVol != nil {
-		runEarlyBootFSCheck(programWritableVol, ext4Vol, lease)
+		bootFSCheckRebootToLinux = runEarlyBootFSCheck(programWritableVol, ext4Vol)
+	}
+	if !tenfootSerialLinked && bootFSCheckRebootToLinux {
+		if usbErr := closeProgramUSB(); usbErr != nil {
+			fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN usb=%v\n", usbErr)
+		}
+		if lease != nil {
+			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+				fmt.Printf("FES_NATIVE_BOOT_FSCK_WARN quiesce=%v\n", qErr)
+			}
+		}
+		fmt.Println("FES_NATIVE_BOOT_FSCK_REBOOT target=linux")
+		if resetErr := de25nano.Reset(); resetErr != nil {
+			panic(resetErr)
+		}
 	}
 	store, err := packagestore.New(volume, lease)
 	if err != nil {
