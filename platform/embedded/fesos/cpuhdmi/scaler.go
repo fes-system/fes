@@ -279,9 +279,13 @@ func (s *Scaler) ScaleBand(
 		if s.bgrx == nil {
 			s.bgrx = make([]uint32, smp.CpuHdmiMaxSrcWidth*smp.CpuHdmiMaxSrcHeight)
 		}
+		// The FPGA writes to Normal Non-Cacheable memory. Fetch a row
+		// in bulk before unpacking it. Reading three separate bytes per
+		// pixel from the window can outlast the capture slot.
+		var row [3 * smp.CpuHdmiMaxSrcWidth]byte
 		for y := first; y < last; y++ {
 			addr := uint64(srcBase) + uint64(y)*srcStrideWords*4
-			row := unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(addr)), srcW*3)
+			copy(row[:], unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(addr)), srcW*3))
 			dst := s.bgrx[y*CaptureStrideWordsBGRX:][:srcW]
 			for x := range dst {
 				i := 3 * x
