@@ -41,7 +41,11 @@ SPLASH_HPS_PARAMETERS = {
     "f2sdram_SMMU": {"before": "false", "after": "true"},
     "Rst_hps_warm_en": {"before": "false", "after": "true"},
 }
-MASTERS = {"subsys_hps_agilex_hps.lwhps2fpga", "subsys_periph_pb_cpu_0.m0"}
+MASTERS = {
+    "subsys_hps_agilex_hps.lwhps2fpga",
+    "subsys_periph_pb_cpu_0.m0",
+    "subsys_hps_f2sdram_idle.axi4_man",
+}
 REMOVED_INSTANCES = (
     "subsys_debug",
     "ace5lite_cache_coherency_translator_0",
@@ -105,7 +109,16 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
         | {SCANOUT + name for name in ("hdmi_inputs.py", "linux_dma.py")}
-        | {SPLASH + name for name in ("build.py", "fes_de25_splash_board.v", "clocks.sdc")}
+        | {
+            SPLASH + name
+            for name in (
+                "build.py",
+                "fes_de25_splash_board.v",
+                "fes_de25_f2sdram_idle.v",
+                "fes_de25_f2sdram_idle_hw.tcl",
+                "clocks.sdc",
+            )
+        }
         | {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"}
     )
     return {path: hps_builder if path == HPS + "build.py" else read(path) for path in sorted(paths)}
@@ -205,7 +218,17 @@ def configure_splash_qsys(project: Path, hps, dma) -> None:
             f'{{error "Splash HPS export differs: {name}"}}\n'
             f"remove_interface {name}\n"
         )
-    prefix += "remove_instance f2sdram_adapter\nsave_system " + child + "\n"
+    prefix += (
+        "remove_instance f2sdram_adapter\n"
+        "add_instance f2sdram_idle fes_de25_f2sdram_idle 1.0\n"
+        "add_interface f2sdram_idle_clk clock end\n"
+        "set_interface_property f2sdram_idle_clk EXPORT_OF f2sdram_idle.clock\n"
+        "add_interface f2sdram_idle_rst reset end\n"
+        "set_interface_property f2sdram_idle_rst EXPORT_OF f2sdram_idle.reset\n"
+        "add_connection f2sdram_idle.axi4_man agilex_hps.f2sdram\n"
+        "set_connection_parameter_value f2sdram_idle.axi4_man/agilex_hps.f2sdram baseAddress 0x0\n"
+        "save_system " + child + "\n"
+    )
 
     script_path = project / "integrate-mailbox.tcl"
     script = script_path.read_text()
@@ -230,6 +253,8 @@ foreach connection [get_connections] {
 }
 if {[lsearch -exact [get_instances] ocm] < 0} {error "Splash removal target differs: ocm"}
 remove_instance ocm
+add_connection clk_100.out_clk subsys_hps.f2sdram_idle_clk
+add_connection rst_in.out_reset subsys_hps.f2sdram_idle_rst
 '''
     script = replace_once(script, top_save, removal + top_save)
     script = replace_once(
@@ -319,6 +344,8 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     local.mkdir()
     files = {
         "fes_de25_splash_board.v": sources[SPLASH + "fes_de25_splash_board.v"],
+        "fes_de25_f2sdram_idle.v": sources[SPLASH + "fes_de25_f2sdram_idle.v"],
+        "fes_de25_f2sdram_idle_hw.tcl": sources[SPLASH + "fes_de25_f2sdram_idle_hw.tcl"],
         "fes_splash_core.v": sources["sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"],
         "sys_pll.ip": pll,
         "clocks.sdc": sources[SPLASH + "clocks.sdc"],
@@ -332,9 +359,14 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     top.write_text(attach_splash(original_top.decode()))
 
     constraints = project / "golden_top.qsf"
-    qsf_text = constraints.read_text()
+    qsf_text = replace_once(
+        constraints.read_text(),
+        'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"',
+        'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox;fes_splash"',
+    )
     if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+HPS_INITIALIZATION\b", qsf_text):
         raise ValueError("ambiguous HPS initialization assignment")
+    constraints.write_text(qsf_text)
     rtl = (
         "fes_de25_splash_board.v",
         "fes_splash_core.v",
@@ -405,8 +437,32 @@ def verify_splash_fabric(project: Path, hps) -> dict:
 
     routes = [c for c in tree.findall("connection") if c.get("kind") == "avalon"]
     masters = {c.get("start") for c in routes}
-    if masters != MASTERS or any(c.get("end", "").startswith("subsys_hps_agilex_hps.") for c in routes):
+    ingress = [c for c in routes if c.get("end", "").startswith("subsys_hps_agilex_hps.")]
+    if (
+        masters != MASTERS
+        or len(ingress) != 1
+        or (ingress[0].get("start"), ingress[0].get("end"))
+        != ("subsys_hps_f2sdram_idle.axi4_man", "subsys_hps_agilex_hps.f2sdram")
+        or int(ingress[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != 0
+    ):
         raise ValueError("splash fabric initiator/ingress inventory differs")
+
+    idle_mods = [m for m in modules if m.get("path") == "subsys_hps.f2sdram_idle"]
+    if (
+        len(idle_mods) != 1
+        or idle_mods[0].get("kind") != "fes_de25_f2sdram_idle"
+        or idle_mods[0].get("version") != "1.0"
+    ):
+        raise ValueError("splash idle f2sdram terminator instance differs")
+
+    idle_rtl = (project / "fes_splash/fes_de25_f2sdram_idle.v").read_text()
+    for tie in (
+        "assign man_arvalid = 1'b0;",
+        "assign man_awvalid = 1'b0;",
+        "assign man_wvalid = 1'b0;",
+    ):
+        if tie not in idle_rtl:
+            raise ValueError("splash idle f2sdram terminator missing zero tie-off: " + tie)
 
     actual = hps.module_parameters(project / HPS_IP)
     if (
@@ -435,6 +491,8 @@ def verify_splash_fabric(project: Path, hps) -> dict:
     for kind, start, end in (
         ("clock", "clk_100.out_clk", "subsys_hps_agilex_hps.f2sdram_axi_clock"),
         ("reset", "rst_in.out_reset", "subsys_hps_agilex_hps.f2sdram_axi_reset"),
+        ("clock", "clk_100.out_clk", "subsys_hps_f2sdram_idle.clock"),
+        ("reset", "rst_in.out_reset", "subsys_hps_f2sdram_idle.reset"),
     ):
         connection = connections.get((kind, start, end))
         if connection is None or (
@@ -449,14 +507,17 @@ def verify_splash_fabric(project: Path, hps) -> dict:
     if len(instances) != 1:
         raise ValueError("splash generated HPS parent differs")
     parent_ports = re.findall(r"\.(\w+)\s*\(", instances[0])
+    allowed_f2sdram_prefixes = ("f2sdram_clk", "f2sdram_rst", "f2sdram_idle_clk", "f2sdram_idle_rst")
     if (
         any(
             name.startswith(("fpga2hps", "hps2fpga", "f2sdram_adapter"))
-            or (name.startswith("f2sdram") and not name.startswith(("f2sdram_clk", "f2sdram_rst")))
+            or (name.startswith("f2sdram") and not name.startswith(allowed_f2sdram_prefixes))
             for name in parent_ports
         )
-        or not any(name.startswith("f2sdram_clk") for name in parent_ports)
-        or not any(name.startswith("f2sdram_rst") for name in parent_ports)
+        or any(
+            not any(name.startswith(prefix) for name in parent_ports)
+            for prefix in allowed_f2sdram_prefixes
+        )
     ):
         raise ValueError("splash generated parent bridge ports differ")
 
@@ -464,6 +525,7 @@ def verify_splash_fabric(project: Path, hps) -> dict:
         "policy": POLICY,
         "initiator_endpoints": sorted(masters),
         "fabric_to_hps": [],
+        "idle_f2sdram_terminator": "subsys_hps.f2sdram_idle",
         "removed_instances": list(REMOVED_INSTANCES),
         "disabled_bridges": ["f2s", "h2f"],
         "idle_bridges": ["f2sdram"],
@@ -488,7 +550,7 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
         [
             qsys,
             "--quartus-project=golden_top",
-            "--search-path=custom_ip/**/*,fes_mailbox,$",
+            "--search-path=custom_ip/**/*,fes_mailbox,fes_splash,$",
             "--script=integrate-mailbox.tcl",
         ],
         project,

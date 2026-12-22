@@ -136,6 +136,11 @@ class SplashBuildTests(unittest.TestCase):
         self.assertNotIn("remove_interface f2sdram_clk", tcl)
         self.assertNotIn("remove_interface f2sdram_rst", tcl)
         self.assertIn("remove_instance f2sdram_adapter", tcl)
+        self.assertIn("add_instance f2sdram_idle fes_de25_f2sdram_idle 1.0", tcl)
+        self.assertIn("add_connection f2sdram_idle.axi4_man agilex_hps.f2sdram", tcl)
+        self.assertIn("add_connection clk_100.out_clk subsys_hps.f2sdram_idle_clk", tcl)
+        self.assertIn("add_connection rst_in.out_reset subsys_hps.f2sdram_idle_rst", tcl)
+        self.assertIn('set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox;fes_splash"', qsf)
         self.assertIn("remove_instance ext_hps_f2sdram_master", tcl)
         self.assertIn("remove_instance ocm", tcl)
         self.assertNotIn("fes_ddr_probe", tcl)
@@ -188,14 +193,18 @@ class SplashBuildTests(unittest.TestCase):
         sopc = (
             '<EnsembleReport>'
             '<module path="subsys_periph.fes_mailbox" kind="fes_de25_mailbox" version="1.0"/>'
+            '<module path="subsys_hps.f2sdram_idle" kind="fes_de25_f2sdram_idle" version="1.0"/>'
             '<module path="subsys_hps.agilex_hps" kind="agilex_hps" version="1.0">'
             '<parameter name="componentDefinition"><value>'
             + comp_def.replace("<", "&lt;").replace(">", "&gt;")
             + "</value></parameter></module>"
             '<connection kind="avalon" start="subsys_hps_agilex_hps.lwhps2fpga" end="subsys_periph_pb_cpu_0.s0"/>'
             '<connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_periph_fes_mailbox.avs"/>'
+            '<connection kind="avalon" start="subsys_hps_f2sdram_idle.axi4_man" end="subsys_hps_agilex_hps.f2sdram"><parameter name="baseAddress"><value>0x0</value></parameter></connection>'
             '<connection kind="clock" start="clk_100.out_clk" end="subsys_hps_agilex_hps.f2sdram_axi_clock"><parameter name="clockRateSysInfo"><value>100000000</value></parameter></connection>'
             '<connection kind="reset" start="rst_in.out_reset" end="subsys_hps_agilex_hps.f2sdram_axi_reset"/>'
+            '<connection kind="clock" start="clk_100.out_clk" end="subsys_hps_f2sdram_idle.clock"><parameter name="clockRateSysInfo"><value>100000000</value></parameter></connection>'
+            '<connection kind="reset" start="rst_in.out_reset" end="subsys_hps_f2sdram_idle.reset"/>'
             "</EnsembleReport>"
         )
         sopc_path = project / "qsys_top/qsys_top.sopcinfo"
@@ -206,6 +215,8 @@ class SplashBuildTests(unittest.TestCase):
             "\t\t.lwhps2fpga_awvalid (1'b0),\n"
             "\t\t.f2sdram_clk_clk (clk_100_out_clk),\n"
             "\t\t.f2sdram_rst_reset (rst_in_out_reset),\n"
+            "\t\t.f2sdram_idle_clk_clk (clk_100_out_clk),\n"
+            "\t\t.f2sdram_idle_rst_reset (rst_in_out_reset),\n"
             "\t\t.h2f_warm_reset_handshake_reset_ack (1'b1)\n"
             "\t);\n"
             "endmodule\n"
@@ -215,12 +226,13 @@ class SplashBuildTests(unittest.TestCase):
 
         receipt = B.verify_splash_fabric(project, hps)
         self.assertEqual(receipt["fabric_to_hps"], [])
+        self.assertEqual(receipt["idle_f2sdram_terminator"], "subsys_hps.f2sdram_idle")
         self.assertEqual(receipt["disabled_bridges"], ["f2s", "h2f"])
         self.assertEqual(receipt["idle_bridges"], ["f2sdram"])
         self.assertEqual(receipt["f2sdram_data_width"], 256)
         self.assertTrue(receipt["f2sdram_smmu"])
 
-        # Negative controls: stray JTAG master, stray fabric-to-HPS route, missing f2sdram clk/rst, wrong HPS param, stray parent port.
+        # Negative controls: stray JTAG master, stray fabric-to-HPS route, missing f2sdram clk/rst, wrong HPS param, stray parent port, mutated idle terminator.
         sopc_path.write_text(sopc.replace("</EnsembleReport>", '<module path="subsys_debug" kind="altera_jtag_avalon_master"/></EnsembleReport>'))
         with self.assertRaisesRegex(ValueError, "removed memory/debug instance"):
             B.verify_splash_fabric(project, hps)
@@ -232,10 +244,20 @@ class SplashBuildTests(unittest.TestCase):
         sopc_path.write_text(sopc.replace('<connection kind="clock" start="clk_100.out_clk" end="subsys_hps_agilex_hps.f2sdram_axi_clock"><parameter name="clockRateSysInfo"><value>100000000</value></parameter></connection>', ""))
         with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
             B.verify_splash_fabric(project, hps)
+        sopc_path.write_text(sopc.replace('<connection kind="reset" start="rst_in.out_reset" end="subsys_hps_f2sdram_idle.reset"/>', ""))
+        with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
+            B.verify_splash_fabric(project, hps)
         sopc_path.write_text(sopc.replace("<value>100000000</value>", "<value>50000000</value>"))
         with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
             B.verify_splash_fabric(project, hps)
         sopc_path.write_text(sopc)
+
+        idle_path = project / "fes_splash/fes_de25_f2sdram_idle.v"
+        idle_orig = idle_path.read_text()
+        idle_path.write_text(idle_orig.replace("assign man_arvalid = 1'b0;", "assign man_arvalid = 1'b1;"))
+        with self.assertRaisesRegex(ValueError, "missing zero tie-off"):
+            B.verify_splash_fabric(project, hps)
+        idle_path.write_text(idle_orig)
 
         parent_path.write_text(parent_v.replace(".lwhps2fpga_awvalid", ".f2sdram_arvalid"))
         with self.assertRaisesRegex(ValueError, "parent bridge ports differ"):
