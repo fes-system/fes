@@ -69,9 +69,10 @@ owner updates, including ties, stalls, guard-band coordinates and cancellation.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between
-tiles and when leaving the visibility pass. An opaque sprite with ALWAYS
-depth also clears the bounds before it draws. Both visibility lanes store
-the sprite depth, which can lower the bound even on a partially covered row.
+tiles and when leaving the visibility pass. An opaque textured strip or
+sprite with ALWAYS depth also clears the bounds before it draws. Both
+visibility lanes store the new depth, which can lower the bound even on
+a partially covered row.
 Opaque resolve reads the tags in tile-row order. The Dreamcast frame reads
 four adjacent tags from separate owner RAM banks and still emits at most one
 span per clock. If a group closes more than one span, the walker resumes at
@@ -148,13 +149,21 @@ initialization. `test-ta_float` checks both UV widths, base and offset colors,
 face reuse, input stalls, backpressure on strip output, and a reset or new
 list during the second part.
 Flat untextured sprite headers supply packed ARGB and a 64-byte
-vertex parameter per quad. UV_16 has no effect on these sprites.
+vertex parameter per quad. UV_16 and Offset do not add fields to untextured
+sprites. Packed untextured Gouraud strips also keep their single color
+word when Offset is set. Flat sprites using ONE/ZERO replace the destination
+on either list. For a translucent flat sprite the TA supplies full source alpha
+to the source-alpha blend, even when the header alpha is zero.
 SRCALPHA/INVSRCALPHA blends the flat color on the translucent list.
 On the opaque list that mode requires full face alpha. The TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
+For a packed textured sprite with Offset, the TA repeats header word 5
+after the base color on all four vertices. Translucent bilinear sprites
+without mipmaps can request SupSample. The sampler still computes one
+filtered sample per pixel, so edge quality can differ from hardware.
 The translucent path supports source alpha, additive blending,
 ZERO/INVSRCCOLOR and ZERO/SRCCOLOR. The last mode multiplies each
 destination channel by the corresponding shaded source channel.
@@ -207,8 +216,8 @@ toward texture RGB by the filtered texture alpha. The latter uses the
 vertex alpha for blending, or one when UseAlpha is clear. The sampler
 uses the same multiplier for modulation and the signed interpolation
 delta, then adds any offset color. IgnoreTexA substitutes one for texture
-alpha. Punch-through also accepts MODULATE with table fog and tests the
-texture alpha before applying fog.
+alpha. Punch-through accepts MODULATE with table fog or disabled fog and
+tests texture alpha before applying fog.
 The sampler also accepts uncompressed twiddled PAL4 and PAL8 images,
 including mipmaps, and non-mipmapped twiddled or linear YUV422. Indexed
 levels use the direct layout in texels, packed four or two per halfword.

@@ -359,7 +359,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_region.sv": "40cc99438e160b099619dfda984ae7cbdbdd82d38b37752a7c090e99fc61992e",
     HOLLY + "fes_holly_region_line.sv": "476c4883b0e00f744a1eb33933f44007ba7ebed5d0695379f5742b733162e8bf",
     HOLLY + "fes_holly_shadow_bits.sv": "0205d75a4bc5620a35482215f4e375d9e7946842d9f91eb6ee294fed7a48734e",
-    HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
+    HOLLY + "fes_holly_ta.sv": "6b256cf1ec5e3195720a6b967f4d5baddd0bf5b89bc2a964aa8cb02dae5120ca",
     HOLLY + "fes_holly_texture_cache.sv": "b5d12187d75fd14a83bcbc183f3e93e0f0b70293269c5d31380812496aacedea",
     HOLLY + "fes_holly_tile.sv": "8f6cd2298c65c2c3c0f220935c5214b3499e7e0cb13e19ab9c564696abbbbeef",
     HOLLY + "fes_holly_triangle.sv": "301e6605239cc95e82582551d35fc757016672dc215bc138a6aa57b94a075264",
@@ -386,14 +386,20 @@ BURST_RTL = {
     SH4 + "fes_sh7091_dmac.sv": "eebf3119d515d0b0fc2cd2a578b88811d94f2d9df4fa7f5a728e4964146d68e5",
     SH4 + "fes_sh7091_scif.sv": "4884b5628725b01c38f668b408d030ec7535deed6cd7aa46c8fd26a47db69b73",
 }
-BURST_CPU_HDMI_SOURCES = {
+BURST_PRIOR_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
     **BURST_RTL,
+    HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
     BOARD + "build.py": "202ce25ad401d837f7f6c6d78790304b14a461b96c41a3cac89904839c743bce",
 }
+BURST_CPU_HDMI_SOURCES = {
+    **BURST_PRIOR_CPU_HDMI_SOURCES,
+    **BURST_RTL,
+}
+BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, BURST_PRIOR_CPU_HDMI_SOURCES)
 BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d15643464ac1f7a7367d"
-MMU_SERIAL_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, MAIN_CPU_HDMI_SOURCES, CPU_HDMI_TIMING_SOURCES, MMU_SERIAL_COMPARISON_SOURCES)
+MMU_SERIAL_SOURCE_VARIANTS = (*BURST_SOURCE_VARIANTS, MAIN_CPU_HDMI_SOURCES, CPU_HDMI_TIMING_SOURCES, MMU_SERIAL_COMPARISON_SOURCES)
 
 
 def soul_combat_sources(sources):
@@ -461,7 +467,7 @@ ROOTS = (*COMPILED_SOURCES.values(), BOARD + SAMPLER_PATCH, BOARD + "holly_city.
 
 def record_fields(sources, *, preserve_ta_reset=False):
     burst = sources.get(BOARD + "build.py") == BURST_CPU_HDMI_SOURCES[BOARD + "build.py"]
-    if burst and (not preserve_ta_reset or soul_combat_sources(sources) is not BURST_CPU_HDMI_SOURCES):
+    if burst and (not preserve_ta_reset or soul_combat_sources(sources) not in BURST_SOURCE_VARIANTS):
         raise ValueError("unexpected burst renderer source set or TA reset")
     patch = BURST_SAMPLER_PATCH_SHA256 if burst else SAMPLER_PATCH_SHA256
     if (not set(ROOTS) <= sources.keys() or
@@ -505,8 +511,8 @@ def board_source_hashes(sources, *, hps_only_loader=False):
         compiled.update({path.removeprefix(SH4): selected[path] for path in SOUL_MMU_PROTOTYPE_RTL})
     if selected in MMU_SERIAL_SOURCE_VARIANTS:
         compiled.update({path.removeprefix(SH4): digest for path, digest in MMU_SERIAL_COMPARISON_RTL.items()})
-    if selected is BURST_CPU_HDMI_SOURCES:
-        compiled.update({Path(path).name: digest for path, digest in BURST_RTL.items()})
+    if selected in BURST_SOURCE_VARIANTS:
+        compiled.update({Path(path).name: selected[path] for path in BURST_RTL})
         return {**compiled, SYSTEM_RTL: BURST_SYSTEM_SHA256, SAMPLER_RTL: BURST_SAMPLER_SHA256}
     return {**compiled, SYSTEM_RTL: wrapper, SAMPLER_RTL: SAMPLER_SHA256}
 
@@ -550,7 +556,8 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
                     and "dreamcast_lean_telemetry" not in parameters):
                 continue
             if expected_sources in (MVC2_LOADER_SCOPE_SOURCES, MVC2_SCOPED_WRAPPER_SOURCES, SOUL_ISP_PACK_SOURCES,
-                                    SOUL_REGION_SERVICE_SOURCES, MMU_SERIAL_COMPARISON_SOURCES, MAIN_CPU_HDMI_SOURCES):
+                                    SOUL_REGION_SERVICE_SOURCES, MMU_SERIAL_COMPARISON_SOURCES, MAIN_CPU_HDMI_SOURCES,
+                                    BURST_CPU_HDMI_SOURCES):
                 expected_sources = soul_combat_sources(sources) or expected_sources
             if expected_sources is CPU_HDMI_TIMING_SOURCES and "dreamcast_cpu_capture" not in parameters:
                 raise ValueError("the CPU HDMI timing sources require fixed-slot capture")
