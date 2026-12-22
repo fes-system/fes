@@ -1313,6 +1313,9 @@ foreach c $::CALLS {puts $c}
         audio_mc = [l for l in single_out if "set_multicycle_path" in l and f"{base}|signed_q" in l]
         self.assertEqual(len(audio_mc), 1, single_out)
         self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
+        # The PCM handshake holds a sample 40 ns past its last read: early by 10 ns at most.
+        self.assertEqual([l for l in single_out if "set_min_delay" in l and "hs" in l.split()],
+                         ["set_min_delay {-10.000 -from hs -to pc}"])
         self.assertFalse(any("locked_sync" in l for l in single_out))
         # One PLL module: CLK_VIDEO is clk_sys, so the core vsync path is timed.
         self.assertFalse(any("cv0d" in l for l in single_out))
