@@ -262,7 +262,9 @@ A kit also has a developer mode (`internal/kitdev`), off without its file
 request because the pool writes the second one. A hold needs developer mode and
 ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
 About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
-uses for Hold kit. A kit host without the route shows none of this.
+uses for Hold kit. Turning the mode on or off runs the image's
+`/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
+says `"enabled": true`. A kit host without the route shows none of this.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private

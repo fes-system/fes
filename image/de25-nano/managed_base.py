@@ -250,7 +250,7 @@ def verify_rootfs(directory):
         for path in ('etc/fes-board', 'etc/inittab', 'etc/fstab', 'etc/mdev.conf',
                      'etc/init.d/S15fpga', 'etc/init.d/S15fes-network-id',
                      'etc/init.d/S20mister-network', 'etc/init.d/S30mister-dropbear',
-                     'etc/init.d/S31fes-dualboot',
+                     'etc/init.d/S31fes-dualboot', 'etc/init.d/S50dropbear',
                      'usr/share/fes/kernel-modules.json', 'usr/share/fes/managed-base.json'):
             checked.add(target / path)
         for path in sorted(checked):

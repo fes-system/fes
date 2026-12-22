@@ -141,6 +141,7 @@ fi
   "$target/etc/init.d"/S40bluetooth \
   "$target/etc/init.d"/S41fes-bluetooth \
   "$target/etc/init.d"/S49fogcast-target-smoke \
+  "$target/etc/init.d"/S50dropbear \
   "$target/usr/sbin/fes-block-admit" \
   "$target/usr/sbin/fes-usb-quirk" \
   "$target/usr/sbin/fes-reboot-backstop"

@@ -53,6 +53,9 @@ type State struct {
 type Store struct {
 	path, userPath string
 	mu             sync.Mutex
+
+	// OnSwitch, when set, runs after developer mode was turned on or off.
+	OnSwitch func()
 }
 
 // New returns a Store on the given files.
@@ -81,8 +84,13 @@ func (s *Store) Set(settings Settings) (State, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A broken file counts as off, as it does everywhere else.
+	before, _ := s.read()
 	if err := atomicwrite.WriteFile(s.path, append(data, '\n'), 0o600); err != nil {
 		return State{}, fmt.Errorf("save developer mode: %w", err)
+	}
+	if s.OnSwitch != nil && before.Enabled != settings.Enabled {
+		s.OnSwitch()
 	}
 	if !settings.Enabled {
 		return State{}, nil

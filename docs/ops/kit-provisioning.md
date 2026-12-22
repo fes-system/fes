@@ -251,11 +251,16 @@ in place.
 - DE25 Linux: `S38fes-network-id` preserves globally assigned MACs and
   replaces random locally administered vendor MACs with `02` plus 5 bytes
   of `SHA-256(sd_cid)` ([DE25 Linux](../de25-linux.md)). Dropbear
-  generates per-board SSH host keys at first boot. Serial console is
+  generates per-board SSH host keys at first use. Serial console is
   `ttyS0` at 115200 baud.
 - Keep the existing agent credential and the kit's FogCast `target_id`.
   Cloning one provisioned card onto two running kits makes discovery
   ambiguous.
+- SSH starts only in developer mode, on DE10 and DE25 Linux. Before a pool kit
+  first boots an image with that rule, and on every newly written card, put
+  `{"enabled":true,"hold":false}` in `fogcast/dev-mode.json` on the FAT.
+  Without it the kit is reachable only by serial console or its own screen
+  ([developer mode](../kit-sharing.md#developer-mode-and-holding-a-kit)).
 - Pin the SSH host key from that kit's own serial console before the
   first authenticated collect
   ([DE25 first-boot evidence](../de25-linux.md#first-boot-evidence-collection)).
