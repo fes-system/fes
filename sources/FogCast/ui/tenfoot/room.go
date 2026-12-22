@@ -395,20 +395,11 @@ func (a *App) resizeRoomsLocked() {
 	}
 }
 
-// Workbenches draw their own action rows across the room body. Keep native
-// status and hints in the reserved footer instead of over those controls.
-func roomHasWorkbenchFooter(id string) bool {
-	switch id {
-	case hardwareRoomID, systemRoomID:
-		return true
-	default:
-		return false
-	}
-}
-
+// The ZX81 Expansions room still draws its action rows across the room
+// body, so its status and hints keep a reserved footer under it.
 func (a *App) roomContentSizeLocked(id string) (int, int) {
 	w, h := a.grid.contentWidth(), a.grid.contentHeight()
-	if roomHasWorkbenchFooter(id) {
+	if id == hardwareRoomID {
 		h = max(1, h-hardwareRoomFooterHeight)
 	}
 	return w, h

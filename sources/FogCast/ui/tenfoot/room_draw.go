@@ -458,7 +458,7 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		drawTintedLabel(dev, labels, used, "session-notice", x+16, y+(h-gfx.TextHeight(20))/2, w-32, 20, loungeOnAccent, line)
 		return
 	}
-	if roomHasWorkbenchFooter(snap.Room.ID) {
+	if snap.Room.ID == hardwareRoomID {
 		x, y := snap.Room.OffsetX, snap.Room.OffsetY+snap.Room.Height
 		fillRect(dev, float32(x), float32(y), float32(snap.Room.Width), hardwareRoomFooterHeight, 37, 48, 45, 255)
 		drawLabel(dev, labels, used, "hardware-status", x+16, y+6, snap.Room.Width-32, 18, hardwareRoomStatus(snap))
