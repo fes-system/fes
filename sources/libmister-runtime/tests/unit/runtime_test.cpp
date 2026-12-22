@@ -3264,6 +3264,19 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
+	// A port that declares no keyboard takes no keys; one that does, takes them.
+	const auto press = [&] {
+		const auto now = runtime.status();
+		mister::KeyboardHidRows rows{};
+		rows[0] = 1u << 4;
+		return runtime.SetKeyboardHid(now.runtime_instance, pkg, now.generation, rows);
+	};
+	assert(press().code == mister::ErrorCode::unsupported_interface);
+	assert(runtime.Stop().ok());
+	hardware.core_info.descriptor.interfaces.push_back({"fes.keyboard.hid", 1, 0, true});
+	hardware.supported.abis[0].interfaces.insert(hardware.supported.abis[0].interfaces.begin() + 5, {"fes.keyboard.hid", 1, 0});
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(press().ok());
 	assert(runtime.Stop().ok());
 }
 

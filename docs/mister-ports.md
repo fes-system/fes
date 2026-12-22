@@ -34,6 +34,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
+   A core used with a keyboard lists
+   `{ id = "fes.keyboard.hid", major = 1, minor = 0 }` in `interfaces`; the port
+   check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
+   such a port runs, a keyboard types into the core. Leave it out of a console
+   port whose core only maps keys to a pad: without it the keys stay pad buttons.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with

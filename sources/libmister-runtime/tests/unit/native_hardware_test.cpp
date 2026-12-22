@@ -7997,6 +7997,17 @@ static void TestMisterShellContractTakesTheFilePair()
  auto legacy_cap=shell;legacy_cap.interfaces.push_back({"fes.capture.de25-native",1,0,false});
  for(const auto& bad:{old_win,req_cap,no_win,legacy_cap})
   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ // A core that reads the PS/2 keyboard declares fes.keyboard.hid 1.0, required.
+ for(auto keyed:{shell,files,cap,cap_files}) {
+  keyed.interfaces.push_back({"fes.keyboard.hid",1,0,true});
+  assert(CheckDe25MisterShellContract(keyed).ok());
+  auto optional_keys=keyed;optional_keys.interfaces.back().required=false;
+  auto newer=keyed;newer.interfaces.back().minor=1;
+  auto events=keyed;events.interfaces.back().id="fes.keyboard.events";
+  auto twice=keyed;twice.interfaces.push_back(twice.interfaces.back());
+  for(const auto& bad:{optional_keys,newer,events,twice})
+   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ }
 }
 
 static void TestZx81CaptureDestinationDiagnostics()

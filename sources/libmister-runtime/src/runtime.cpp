@@ -305,14 +305,28 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 		});
 }
 
-bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+bool RequiresInterface(const CoreDescriptor& descriptor, const char* id)
 {
-	if (descriptor.abi.id != native::generated::FesComputerABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == id && interface.required && interface.major == 1 &&
 			interface.minor == 0)
 			return true;
 	return false;
+}
+
+bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	return descriptor.abi.id == native::generated::FesComputerABIID && RequiresInterface(descriptor, id);
+}
+
+// A computer takes a USB keyboard's state as HID rows or key events; a MiSTer
+// port with a PS/2 keyboard takes the rows.
+bool TakesKeyboardHid(const CoreDescriptor& descriptor)
+{
+	using namespace native::generated;
+	return DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardHidID) ||
+		DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardEventsID) ||
+		(descriptor.abi.id == FesMisterShellABIID && RequiresInterface(descriptor, FesComputerInterfaceKeyboardHidID));
 }
 
 } // namespace
@@ -1452,12 +1466,9 @@ public:
 			if (instance_.empty() || instance != instance_ || generation != active_generation_ || generation != status_.generation ||
 				package_id != status_.active_package.package_id)
 				return Invalid("keyboard package or generation changed");
-			if (!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardHidID) &&
-				!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardEventsID))
+			if (!TakesKeyboardHid(status_.active_package.descriptor))
 				return {ErrorCode::unsupported_interface,
-					"keyboard HID requires fes.computer with fes.keyboard.hid", "compatibility"};
+					"the running core declares no fes.keyboard.hid", "compatibility"};
 			bool neutral = true;
 			for (const std::uint16_t row : rows) if (row != 0) neutral = false;
 			if (status_.menu_display.launcher_focus && !neutral) return {};

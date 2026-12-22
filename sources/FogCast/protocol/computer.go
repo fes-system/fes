@@ -287,12 +287,20 @@ func MouseRelativeCapable(p *CorePackageStatus) bool {
 	return activeComputer(p) && activeInterface(p, MouseRelativeInterface())
 }
 
-// KeyboardHIDCapable reports an active supported fes.computer generation that
+// KeyboardHIDABI reports an ABI whose sessions take key state as USB HID
+// usages: a supported fes.computer, or the MiSTer shell, where the runtime
+// turns the state into hps_io's PS/2 keys.
+func KeyboardHIDABI(id string, major, minor int64) bool {
+	return ComputerABI(id, major, minor) || (id == MisterShellABIID && major == 1)
+}
+
+// KeyboardHIDCapable reports an active generation of a KeyboardHIDABI that
 // negotiated fes.keyboard.hid 1.0 or fes.keyboard.events 1.0. Such sessions
 // forward physical key state as USB HID usages; the core owns every character
 // mapping.
 func KeyboardHIDCapable(p *CorePackageStatus) bool {
-	return activeComputer(p) && (activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface()))
+	return p != nil && KeyboardHIDABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) &&
+		(activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface()))
 }
 
 // MediaUnitStatus is one runtime-reported media unit. The runtime reads its

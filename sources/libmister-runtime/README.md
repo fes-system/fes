@@ -122,6 +122,14 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+A port that declares `fes.keyboard.hid` 1.0 (required) also takes a keyboard:
+`MisterKeyboard` turns each key's press and release into the PS/2 set 2 bytes
+Main_MiSTer sends (user I/O 0x05), modifiers first on a press and last on a
+release. `hps_io` gives the core one `ps2_key` change a command. A core that
+reads the serial PS/2 lines gets the bytes through a FIFO of 31 that loses
+everything when overrun, so the driver allows each byte 2 ms and the runtime's
+keyboard thread sends what is left over. Keys without a PS/2 code are ignored.
+Cores that talk back to the keyboard (`PS2WE`: ao486, PCXT) are not covered.
 A file goes to the core's first file entry as Main_MiSTer sends it. For a core
 whose configuration string names SNES, `MisterSnesImage` first does what Main's
 `support/snes/snes.cpp` does for a ROM file: a 512-byte block naming the map,

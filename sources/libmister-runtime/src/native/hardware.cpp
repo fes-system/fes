@@ -1353,6 +1353,7 @@ Capabilities NativeHardware::capabilities() const
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
    if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.memory.hps-ddr",1,0});
@@ -3911,7 +3912,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
     input_.SetButtonDeliveryEnabled(false);
     error=input_.Neutralize(deadline);
    }
-   if(error.ok()&&abi==generated::FesComputerABIID){
+   if(error.ok()&&(abi==generated::FesComputerABIID||abi==generated::FesMisterShellABIID)){
     error=SetKeyboardHid({});
     if(error.code==ErrorCode::unsupported_interface)error={};
    }else if(error.ok()&&abi==generated::FesSimpleComputerABIID){
