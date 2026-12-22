@@ -242,6 +242,9 @@ A port must meet all of these:
   `datain_l` 1, enabled and never cleared: the form every upstream SDRAM
   controller has.
 - A port that drives `SDRAM_*` has a reviewed SDRAM table (above).
+- No `always` block declares a variable with an initial value. Quartus Pro
+  26.3 applies that value on every clock, with or without `static`, so the
+  register holds nothing. Declare it at module level instead.
 - The port's own SDC says nothing beyond `derive_pll_clocks` and
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in
