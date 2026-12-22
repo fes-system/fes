@@ -138,18 +138,21 @@ module fes_de25_edid_store #(
     input wire clk, serial, select,
     input wire [5:0] select_index,
     output wire [31:0] status,
-    output reg [31:0] data = 32'd0
+    output reg [31:0] data
 );
     (* preserve, dont_merge, async_reg = "true",
        altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] serial_sync = 2'b11;
+    reg [1:0] serial_sync;
     (* ramstyle = "MLAB, no_rw_check" *) reg [31:0] words [0:63];
-    reg [7:0] timer = 8'd0;
-    reg [3:0] bits_left = 4'd0;
-    reg [8:0] shift = 9'd0;
-    reg [23:0] partial = 24'd0;
-    reg [7:0] received = 8'd0, pass = 8'd0, result = 8'd0;
-    reg [5:0] index = 6'd0;
+    reg [7:0] timer, received, pass, result;
+    reg [3:0] bits_left;
+    reg [8:0] shift;
+    reg [23:0] partial;
+    reg [5:0] index;
+    initial begin
+        serial_sync = 2'b11; bits_left = 4'd0; timer = 8'd0; index = 6'd0; data = 32'd0;
+        received = 8'd0; pass = 8'd0; result = 8'd0; shift = 9'd0; partial = 24'd0;
+    end
     wire [5:0] next_index = select ? select_index : index;
     wire line = serial_sync[1];
     // Bit 31: all 256 bytes of this pass are here. The pass number changes

@@ -22,25 +22,33 @@ module fes_de25_edid_reader #(
     input  wire ready,                        // HDMI setup complete, its bus master idle
     input  wire irq_n,
     input  wire sda_in,                       // synchronized
-    output reg  scl = 1'b1,
+    output reg  scl,
     output wire sda_low,                      // open drain: drive low
-    output reg  busy = 1'b0,
-    output reg  serial = 1'b1
+    (* preserve, dont_merge *) output reg busy,
+    output reg  serial
 );
     localparam [7:0] MAIN = 8'h72, EDID = 8'h7e;
     localparam [2:0] IDLE = 0, REQUEST = 1, PAUSE = 2, CHECK = 3, FETCH = 4, REPORT = 5, DONE = 6;
     localparam [7:0] NEW_PASS = 8'd0, COMPLETE = 8'd1, NO_EDID = 8'd2, NO_ACK = 8'd3;
 
-    wire allowed = ready && irq_n;
+    // The signoff review names every register the two input synchronizers feed.
+    // Here those are sda_sample, irq_n_seen and busy. `busy` must see the
+    // interrupt in the same cycle as the setup block, or both could start.
+    (* preserve, dont_merge *) reg sda_sample;
+    (* preserve, dont_merge *) reg irq_n_seen;
+    always @(posedge clk or negedge reset_n)
+        if (!reset_n) begin sda_sample <= 1'b1; irq_n_seen <= 1'b1; end
+        else begin sda_sample <= sda_in; irq_n_seen <= irq_n; end
+    wire allowed = ready && irq_n_seen;
 
     // ---- One register write or random read, always ended by STOP ----
     // Bits: write S A R D P, read S A R Sr A|1 D N P.
-    reg start = 1'b0, reading = 1'b0, finished = 1'b0, nacked = 1'b0;
-    reg [7:0] device = 8'd0, register = 8'd0, value = 8'd0, received = 8'd0;
-    reg [5:0] slot = 6'd0;
-    reg [1:0] quarter = 2'd0;
-    reg [15:0] divider = 16'd0;
-    reg sda = 1'b1;
+    reg start, reading, finished, nacked;
+    reg [7:0] device, register, value, received;
+    reg [5:0] slot;
+    reg [1:0] quarter;
+    reg [15:0] divider;
+    reg sda;
     assign sda_low = !sda;
 
     // 0 START, 1-9 device, 10-18 register, then for a write 19-27 data, 28 STOP;
@@ -64,14 +72,13 @@ module fes_de25_edid_reader #(
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             scl <= 1'b1; sda <= 1'b1;
-            busy <= 1'b0; finished <= 1'b0; nacked <= 1'b0; received <= 8'd0;
+            finished <= 1'b0; nacked <= 1'b0; received <= 8'd0;
             slot <= 6'd0; quarter <= 2'd0; divider <= 16'd0;
         end else begin
             finished <= 1'b0;
             if (!busy) begin
-                if (start && allowed) begin
-                    busy <= 1'b1; nacked <= 1'b0; slot <= 6'd0; quarter <= 2'd0; divider <= 16'd0;
-                end
+                if (start) nacked <= 1'b0;
+                slot <= 6'd0; quarter <= 2'd0; divider <= 16'd0;
             end else if (divider != QUARTER - 16'd1) divider <= divider + 16'd1;
             else begin
                 // The line changes a quarter after SCL falls, SCL is high
@@ -84,11 +91,11 @@ module fes_de25_edid_reader #(
                     2'd2: begin
                         if (start_slot) sda <= 1'b0;
                         if (stop_slot) sda <= 1'b1;
-                        if (ack_slot && sda_in) nacked <= 1'b1;
-                        if (data_in_slot) received <= {received[6:0], sda_in};
+                        if (ack_slot && sda_sample) nacked <= 1'b1;
+                        if (data_in_slot) received <= {received[6:0], sda_sample};
                     end
                     2'd3: begin
-                        if (stop_slot) begin busy <= 1'b0; finished <= 1'b1; end
+                        if (stop_slot) finished <= 1'b1;
                         else begin scl <= 1'b0; slot <= slot + 6'd1; end
                     end
                 endcase
@@ -96,12 +103,18 @@ module fes_de25_edid_reader #(
         end
     end
 
+    wire last = divider == QUARTER - 16'd1 && quarter == 2'd3 && stop_slot;
+    always @(posedge clk or negedge reset_n)
+        if (!reset_n) busy <= 1'b0;
+        else if (busy) busy <= !last;
+        else busy <= start && ready && irq_n;
+
     // ---- Serial link to the guard ----
-    reg send = 1'b0, send_control = 1'b0;
-    reg [7:0] send_data = 8'd0;
-    reg [9:0] shift = 10'h3ff;
-    reg [3:0] bits_left = 4'd0;
-    reg [7:0] bit_timer = 8'd0;
+    reg send, send_control;
+    reg [7:0] send_data;
+    reg [9:0] shift;
+    reg [3:0] bits_left;
+    reg [7:0] bit_timer;
     wire link_idle = bits_left == 4'd0 && !send;
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
@@ -121,14 +134,14 @@ module fes_de25_edid_reader #(
     end
 
     // ---- One pass: ask for the EDID, wait for it, copy it ----
-    reg [2:0] state = IDLE;
-    reg [2:0] step = 3'd0;
-    reg [7:0] index = 8'd0;
-    reg [3:0] checks = 4'd0;
-    reg [1:0] passes = 2'd0;
-    reg [22:0] wait_timer = 23'd0;
-    reg [7:0] report = 8'd0;
-    reg waiting = 1'b0;
+    reg [2:0] state;
+    reg [2:0] step;
+    reg [7:0] index;
+    reg [3:0] checks;
+    reg [1:0] passes;
+    reg [22:0] wait_timer;
+    reg [7:0] report;
+    reg waiting;
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin

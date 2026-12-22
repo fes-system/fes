@@ -10,7 +10,8 @@ module fes_de25_edid_tb(
 );
     wire master_low;
     assign sda = !(master_low || slave_low);
-    reg [1:0] sda_sync = 2'b11, irq_sync = 2'b11;
+    reg [1:0] sda_sync, irq_sync;
+    initial begin sda_sync = 2'b11; irq_sync = 2'b11; end
     always @(posedge clk_ref) begin
         sda_sync <= {sda_sync[0], sda};
         irq_sync <= {irq_sync[0], irq_n};
