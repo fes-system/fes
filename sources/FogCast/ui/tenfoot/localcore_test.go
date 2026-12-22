@@ -47,10 +47,9 @@ func TestHostModeLeavesKitUnset(t *testing.T) {
 	if !pack.Valid() {
 		t.Fatal("example.home missing")
 	}
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "home.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("example.home")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -178,7 +177,7 @@ func TestPresentHoldLateAdoptionPausesAfterStaleFailure(t *testing.T) {
 
 func TestKitSessionPadStaysLocalWhenTheFeedFails(t *testing.T) {
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	feed := &errPadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
 	app.mu.Lock()
@@ -303,7 +302,7 @@ func TestEnableNativeLocalCoresSkipsSessionDisplayPlane(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	nativeApp := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720, 50)
+	nativeApp := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720)
 	nativeApp.EnableNativeLocalCores()
 	nativeApp.mu.Lock()
 	defer nativeApp.mu.Unlock()

@@ -59,7 +59,7 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(prefsPath)
 	app.SetKitDisplay("kit-0084")
@@ -241,15 +241,15 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-%dx%d", sc.name, size[0], size[1]), func(t *testing.T) {
 				sc.setup()
 				snap := app.Snapshot()
-				snap.Grid.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
-				snap.Grid.Layout(size[0], size[1])
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
 				lay, ok := settingsControlPanelLayout(snap)
 				if !ok {
 					t.Fatal("settingsControlPanelLayout returned false")
 				}
-				if lay.Frame.X < snap.Grid.contentLeft() || lay.Frame.Y < snap.Grid.contentTop() ||
-					lay.Frame.X+lay.Frame.W > snap.Grid.Width-snap.Grid.Safe.Right ||
-					lay.Frame.Y+lay.Frame.H > snap.Grid.Height-snap.Grid.Safe.Bottom {
+				if lay.Frame.X < snap.Screen.contentLeft() || lay.Frame.Y < snap.Screen.contentTop() ||
+					lay.Frame.X+lay.Frame.W > snap.Screen.Width-snap.Screen.Safe.Right ||
+					lay.Frame.Y+lay.Frame.H > snap.Screen.Height-snap.Screen.Safe.Bottom {
 					t.Fatalf("layout escapes safe area: %+v", lay.Frame)
 				}
 				dev, err := gfx.NewSoftware(size[0], size[1])
@@ -341,7 +341,7 @@ func TestSettingsOverridesApplyToActiveSessionCpuHdmiAndSurround(t *testing.T) {
 }
 
 func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
-	app := catalogSettingsApp(t, 4)
+	app := catalogSettingsApp(t)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetAllCores(true)
 	now := time.Now()
@@ -349,8 +349,8 @@ func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
 
 	snap := app.Snapshot()
-	snap.Grid.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
-	snap.Grid.Layout(1280, 720)
+	snap.Screen.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
+	snap.Screen.Layout(1280, 720)
 	lay, ok := settingsControlPanelLayout(snap)
 	if !ok {
 		t.Fatal("settingsControlPanelLayout returned false")

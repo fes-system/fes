@@ -26,7 +26,7 @@ func (a *App) SetDesktopServices(svc DesktopServices) {
 }
 
 func (a *App) desktopBoundsLocked() (int, int) {
-	w, h := a.grid.Width, a.grid.Height
+	w, h := a.screen.Width, a.screen.Height
 	if w < 320 {
 		w = 1280
 	}
@@ -359,7 +359,10 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			W:        minInt(720, sw-240),
 			H:        minInt(420, sh-wbMenuBarH-80),
 			CheckTag: "Idle",
-			Output:   []string{"Select an action above to check FAT32 (/) and ext4 (/fesdata3)."},
+			Output: []string{
+				"Select an action above to check FAT32 (/) and ext4 (/fesdata3).",
+				"Use 'Boot Repair' to run offline FAT32 repair on next boot before services start.",
+			},
 		}
 	case winPrefs:
 		w = &desktopWindow{
@@ -831,8 +834,21 @@ func (a *App) runFSCheckLocked(winID int, cmd string) {
 		txt, rc := execFn(ctx, cmd)
 		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
 		tag := "CLEAN"
-		if rc != 0 || strings.Contains(txt, "ISSUES") {
+		switch {
+		case rc != 0 || strings.Contains(txt, "ISSUES"):
 			tag = "ISSUES"
+		case strings.HasPrefix(cmd, "fsck schedule"):
+			tag = "Scheduled"
+		case cmd == "fsck log":
+			tag = "Log"
+		case cmd == "fsck status":
+			if strings.Contains(txt, "pending: yes") || strings.Contains(txt, "pending: invalid") {
+				tag = "Scheduled"
+			} else {
+				tag = "OK"
+			}
+		case cmd == "fsck cancel":
+			tag = "OK"
 		}
 		a.mu.Lock()
 		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {

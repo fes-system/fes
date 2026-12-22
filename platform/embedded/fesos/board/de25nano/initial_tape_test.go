@@ -178,6 +178,11 @@ func (c *tapeC64Fixture) WithMisterShellBatch(uint64, func(computer.IO) error) e
 	return nil
 }
 
+func (c *tapeC64Fixture) WithDreamcastBatch(uint64, func(computer.IO) error) error {
+	c.calls = append(c.calls, "dreamcast")
+	return nil
+}
+
 func (c *tapeC64Fixture) WithMenuCSRBatch(uint64, func(func(uint32) (uint32, error), func(uint32, uint32) error) error) error {
 	c.calls = append(c.calls, "menu")
 	return nil

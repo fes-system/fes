@@ -1,6 +1,7 @@
 module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     // Shared 100/200 MHz rises at 5,15,... ns, with the intervening CPU rise.
-    logic clk = 0, cpu_clk = 1, reset = 1;
+    logic clk, cpu_clk, reset = 1;
+    initial begin clk = 0; cpu_clk = 1; end
     always #5 clk <= ~clk;
     always #2.5 cpu_clk <= ~cpu_clk;
     logic ext_mem_valid, ext_mem_read_line, ext_mem_ready, ext_mem_rvalid, ext_mem_r_last;
@@ -10,7 +11,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     logic [24:0] axi_araddr, axi_awaddr;
     logic axi_arvalid, axi_arready, axi_rvalid, axi_rready, axi_rlast;
     logic axi_awvalid, axi_awready, axi_wvalid, axi_wready, axi_wlast, axi_bvalid, axi_bready;
-    logic [1:0] axi_rresp = 0;
+    logic [1:0] axi_rresp;
     wire [1:0] axi_bresp = 0;
     logic [255:0] axi_rdata, axi_wdata;
     logic [31:0] axi_wstrb;
@@ -31,6 +32,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .gpio_in('1), .ddt_valid(1'b0), .ddt_kind('0), .ddt_command('0),
         .device_ready(1'b0), .device_rdata('0), .pvr_ready(1'b0), .holly_frame_ready(1'b0),
         .framebuffer_read(1'b0), .framebuffer_read_beat('0),
+        .pvr_hint_taken(1'b0), .pvr_bin_pending(1'b0), .pvr_bin_done(1'b0), .pvr_bin_unretired(1'b0),
         .pvr_mem_ready(1'b0), .pvr_mem_rdata('0), .texture_line('0),
         .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0),
         .pvr_ta_progress(1'b0), .pvr_ta_next_opb('0), .pvr_ta_itp_current('0), .pvr_reference_tick(1'b0),
@@ -46,7 +48,14 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     wire [1:0] framebuffer_read_beat;
     always @(posedge clk) assert (!framebuffer_read)
         else $fatal(1, "unexpected framebuffer prefetch %0d", framebuffer_read_beat);
+    wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
+    wire [7:0] unused_arlen;
+    wire [3:0] unused_mvc_bus;
     fes_dreamcast_vram_axi adapter (
+        .mvc_bus(unused_mvc_bus),
+        .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
+        .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
+        .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .clk, .reset, .memory_ready(1'b1),
         .sys_valid(ext_mem_valid), .sys_ram(ext_work_ram), .sys_flash(1'b0),
         .sys_read_line(ext_mem_read_line), .sys_address(ext_mem_addr[23:0]),

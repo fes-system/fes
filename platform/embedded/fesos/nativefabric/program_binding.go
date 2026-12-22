@@ -20,6 +20,7 @@ const (
 	programRoleUploadShell programRole = 3
 	programRoleStandard    programRole = 4
 	programRolePRShell     programRole = 5
+	programRoleDreamcast   programRole = 6 // standard scanout with the DCG1 control aperture
 	programRoleVersion                 = 3
 	programRoleOffset                  = 632
 )
@@ -36,7 +37,7 @@ func (r programRole) controlABI() uint32 {
 		return 0x10203041
 	case programRoleUploadShell:
 		return 0x10203044
-	case programRoleStandard:
+	case programRoleStandard, programRoleDreamcast:
 		return 0x10203045
 	case programRolePRShell:
 		return 0x10203046

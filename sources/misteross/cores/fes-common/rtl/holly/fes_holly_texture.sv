@@ -150,8 +150,13 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
 
     wire qpop=qtrack && ((take_full&&!full_owned)||full_fire||early_fire||
                         (bilinear_stream&&stream_advance&&bilinear_valid[1]&&!need_fast));
-    fes_holly_plod_qfifo qfifo(.clk,.reset,.clear(geom_clear),.push(qtrack&&new_fragment),
-        .pop(qpop),.data({project_parity,|project_q[31:18],project_q[17:0]}),.full(qfull),.empty(qempty),.head(qhead));
+    // Reserve capacity on acceptance and present the matching Q and parity
+    // on the next clock, just as the pipelined depth converter does.
+    logic [20:0] queued_q;
+    always_ff @(posedge clk) if (qtrack && new_fragment)
+        queued_q <= {project_parity, |project_q[31:18], project_q[17:0]};
+    fes_holly_plod_qfifo qfifo(.clk, .reset, .clear(geom_clear), .reserve(qtrack && new_fragment),
+        .pop(qpop), .data(queued_q), .full(qfull), .empty(qempty), .head(qhead));
     // A material context uses either streaming or full coordinates. A
     // full launch owns the shared leaf until its result is taken from
     // the original divider slot, retaining that exact winner Q head.
@@ -1110,7 +1115,14 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     // YUV shares U/V across a horizontal pair. The partner lies in this
     // same cache line at x XOR 1, bit 1 of a twiddled texel index.
     wire [3:0] partner = direct_request[5:2] ^ (linear_texture ? 4'd1 : 4'd2);
+    logic unused_second_valid, unused_probe_grant, unused_probe_hit;
+    logic [28:0] unused_second_address;
+    logic [3:0][7:0] unused_stream_chroma;
     fes_holly_texture_cache cache (
+        .dual_enable(1'b0), .second_ready(1'b0),
+        .second_valid(unused_second_valid), .second_address(unused_second_address),
+        .probe_enable(1'b0), .probe_grant(unused_probe_grant), .probe_hit(unused_probe_hit),
+        .stream_offsets('0), .stream_chroma(unused_stream_chroma),
         .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
         .request_valid(cache_request), .request_ready(cache_ready),
         .request_address(vq ? vq_address : direct_request[23:2]),

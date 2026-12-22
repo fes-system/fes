@@ -324,7 +324,7 @@ func (a *App) settingsResolutionValueLocked(res string) string {
 // settingsResolutionLocked is the menu's output size. The kit's menu display
 // is fixed at 1280×720, so there is nothing to choose yet.
 func (a *App) settingsResolutionLocked() string {
-	return fmt.Sprintf("%d×%d", a.grid.Width, a.grid.Height)
+	return fmt.Sprintf("%d×%d", a.screen.Width, a.screen.Height)
 }
 
 func settingsSafeAreaValue(pct float64) string {

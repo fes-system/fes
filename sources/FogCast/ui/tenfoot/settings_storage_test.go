@@ -49,7 +49,7 @@ func TestSettingsStorageShowsUsageAndRemovesUnusedMediaAfterConfirm(t *testing.T
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	focusSettingsRow(t, app, "storage-unused", now)
@@ -106,7 +106,7 @@ func TestSettingsStorageShowsTheKitGamesPage(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		}))
-		app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+		app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		app.SetKitDisplay("fes-kit-test")
 		now := time.Now()
 		app.HandleCommand(CmdSettings, now)
@@ -167,7 +167,7 @@ func TestSettingsStorageExpandsDataPartitionAfterConfirm(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	focusSettingsRow(t, app, "storage-space", now)
@@ -231,7 +231,7 @@ func TestSettingsStorageCreatesDataPartitionAndReportsReboot(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	focusSettingsRow(t, app, "storage-space", now)
@@ -269,7 +269,7 @@ func TestSettingsKitHooksDriveWiredNameAndStoragePage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetKitDisplay("fes-kit-native")
 	app.SetKitDefaultName(func() string { return "Kit A1B2" })
 	app.SetKitWiredStatus(func() string { return "Connected  ·  192.168.10.3" })

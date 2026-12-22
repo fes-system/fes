@@ -10,11 +10,16 @@ FIRMWARE = ROOT / 'platform/embedded/firmware'
 
 class NanoProgramTests(unittest.TestCase):
     def test_per_load_descriptors_and_different_programs_cross_owned_returns(self):
+        for pr_shell in (0, 1):
+            with self.subTest(pr_shell=pr_shell):
+                self.check_programs(pr_shell)
+
+    def check_programs(self, pr_shell):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'program-binding'
             command = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
                        '-fsanitize=undefined', '-fno-sanitize-recover=all',
-                       '-I' + str(FIRMWARE),
+                       f'-DFES_NANO_PR_SHELL={pr_shell}', '-I' + str(FIRMWARE),
                        *(str(FIRMWARE / name) for name in
                          ('nano_program.c', 'nano_configuration.c', 'nano_bridges.c',
                           'tests/nano_program_test.c')), '-o', str(binary)]
