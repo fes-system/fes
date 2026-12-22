@@ -29,7 +29,7 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
 C51HC = {**BRINGUP, 'high_clock': True}
 PRIVATE_PROFILES = {'bringup': BRINGUP, 'c51hc': C51HC, 'c48': C48, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
-PACKAGE_PROFILE = 'c51hc'
+PACKAGE_PROFILE = 'c48'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
 # reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
 MODEL_CLOCKS = {'pcp5': PRIVATE_PROFILES[PACKAGE_PROFILE]}
