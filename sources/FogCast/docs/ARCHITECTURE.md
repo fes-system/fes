@@ -4502,6 +4502,12 @@ Coleco package omits `fes.keyboard`, so its pad does not pass through the old
 controller-to-ZX81-matrix translation. Packages that still declare
 `fes.keyboard` retain that translation.
 
+A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
+two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
+have twelve buttons, so X, Y, L and R reach it too; on every other ports core
+those four are unsupported controls. `protocol.ControllerPorts` decides this
+from the shell ABI, never from the core ID.
+
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
 `POST /api/v1/session/input/event` and paired launcher's existing NDJSON stream
@@ -4547,7 +4553,8 @@ The native target controller selects `controllerPortsSink` from a fresh runtime
 capability observation under its existing input lifecycle lock. For ports cores
 it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot:
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
-bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`, `#`.
+bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
+MiSTer port only; keypad bits are 0–9, `*`, `#`.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.

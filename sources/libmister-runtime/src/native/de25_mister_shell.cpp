@@ -1039,21 +1039,39 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 	return {shell_.SetRun(false, deadline), true, {}};
 }
 
-CoreDriverResult De25MisterShellCoreDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
+CoreDriverResult De25MisterShellCoreDriver::NeutralizeButtons(const CoreDriverContext&, std::uint64_t deadline)
 {
-	return SetButtons(context, 0, deadline);
+	Error error;
+	for (std::uint8_t port = 0; error.ok() && port < kMisterShellPorts; ++port)
+		error = SetController(port, 0, 0, deadline);
+	return {error, true, {}};
 }
 
 CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
 {
+	return {SetController(0, map, 0, deadline), true, {}};
+}
+
+Error De25MisterShellCoreDriver::SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad,
+	std::uint64_t deadline)
+{
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!identified_) return {Unidentified(), false, {}};
+	if (!identified_) return Unidentified();
+	if (port >= kMisterShellPorts || (buttons & ~kControllerButtonMask) != 0 || keypad != 0)
+		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	// A pad cannot hold opposite directions, and some games misbehave on them.
+	constexpr std::uint16_t across = kMisterShellPadLeft | kMisterShellPadRight,
+		along = kMisterShellPadUp | kMisterShellPadDown;
+	if ((buttons & across) == across) buttons &= std::uint16_t(~across);
+	if ((buttons & along) == along) buttons &= std::uint16_t(~along);
 	std::uint32_t joystick = 0;
 	for (const auto& entry : joystick_)
-		if (map & entry.first) joystick |= entry.second;
-	// Upstream's joystick 0: the low word, then the high word.
-	return {shell_.Exchange(kUserIoTarget, {0x02, std::uint16_t(joystick), std::uint16_t(joystick >> 16)},
-		nullptr, deadline), true, {}};
+		if (buttons & entry.first) joystick |= entry.second;
+	// UIO_JOYSTICK0 and UIO_JOYSTICK1: the low word, then the high word.
+	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
+		std::uint16_t(joystick >> 16)}, nullptr, deadline);
+	if (!error.ok()) error.phase = "input";
+	return error;
 }
 
 void De25MisterShellCoreDriver::EndUartLine(bool overflow, std::vector<ConsoleLine>* lines)
