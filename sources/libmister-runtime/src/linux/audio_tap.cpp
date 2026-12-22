@@ -20,10 +20,12 @@ namespace {
 constexpr std::uint32_t kPcm1Slots = 64;
 constexpr std::uint32_t kPcm1SlotBytes = 1024;
 constexpr std::uint32_t kPcm1Samples = 256;
+constexpr std::uint32_t kPcm2Frames = 128;
 constexpr std::uint32_t kPcm1Head = kPcm1Slots * kPcm1SlotBytes;
 constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
 constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
 constexpr std::uint32_t kPcm1Magic = 0x314d4350u; // PCM1
+constexpr std::uint32_t kPcm2Magic = 0x324d4350u; // PCM2
 constexpr std::uint64_t kLiveHoldNs = 80000000ull; // 80 ms
 
 std::uint64_t MonoNs()
@@ -91,6 +93,7 @@ void AudioTap::Start(Hardware* hardware)
 		newest_seq_ = 0;
 		dropped_ = 0;
 		pcm1_last_ = 0;
+		pcm_last_magic_ = 0;
 		fifo_attached_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;
@@ -225,7 +228,9 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 	auto* words = static_cast<volatile std::uint32_t*>(pcm1_map_);
 	const volatile std::uint32_t* head = words + kPcm1Head / 4;
 	const std::uint32_t newest = LoadU32(head);
-	if (newest == 0 || LoadU32(head + 1) != kPcm1Magic) return false;
+	const std::uint32_t magic = LoadU32(head + 1);
+	if (newest == 0 || (magic != kPcm1Magic && magic != kPcm2Magic)) return false;
+	if (magic != pcm_last_magic_) pcm1_last_ = 0;
 	if (pcm1_last_ == newest) return false;
 	std::uint32_t sequence = pcm1_last_ == 0 ? newest :
 		(pcm1_last_ == 0xffffffffu ? 1u : pcm1_last_ + 1);
@@ -241,7 +246,9 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 		words + ((sequence - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
 	if (LoadU32(slot) != sequence) return false;
 	WindowFence();
-	if (LoadU32(slot + 1) != kPcm1Magic || LoadU32(slot + 5) != kSampleRate)
+	if (LoadU32(slot + 1) != magic || LoadU32(slot + 5) != kSampleRate)
+		return false;
+	if (magic == kPcm2Magic && LoadU32(slot + 7) != kChannels)
 		return false;
 	const std::uint32_t crc = LoadU32(slot + 6);
 	std::uint32_t pcm[kPcm1Samples / 2];
@@ -250,17 +257,24 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 	WindowFence();
 	if (LoadU32(slot) != sequence || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
 		return false;
-	std::int16_t stereo[kPcm1Samples * 2];
-	const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
-	for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
-		const std::int16_t s = samples[i];
-		stereo[i * 2] = s;
-		stereo[i * 2 + 1] = s;
-	}
 	pcm1_last_ = sequence;
-	chunk->source = "pcm1";
-	chunk->frames = kPcm1Samples;
-	chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
+	pcm_last_magic_ = magic;
+	if (magic == kPcm2Magic) {
+		chunk->source = "pcm2";
+		chunk->frames = kPcm2Frames;
+		chunk->pcm.assign(reinterpret_cast<const char*>(pcm), sizeof(pcm));
+	} else {
+		std::int16_t stereo[kPcm1Samples * 2];
+		const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
+		for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
+			const std::int16_t s = samples[i];
+			stereo[i * 2] = s;
+			stereo[i * 2 + 1] = s;
+		}
+		chunk->source = "pcm1";
+		chunk->frames = kPcm1Samples;
+		chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
+	}
 	chunk->monotonic_ns = MonoNs();
 	last_live_ns_ = chunk->monotonic_ns;
 	return true;

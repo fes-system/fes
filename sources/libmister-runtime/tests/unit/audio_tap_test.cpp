@@ -21,10 +21,12 @@ namespace {
 constexpr std::uint32_t kPcm1Slots = 64;
 constexpr std::uint32_t kPcm1SlotBytes = 1024;
 constexpr std::uint32_t kPcm1Samples = 256;
+constexpr std::uint32_t kPcm2Frames = 128;
 constexpr std::uint32_t kPcm1Head = kPcm1Slots * kPcm1SlotBytes;
 constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
 constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
 constexpr std::uint32_t kPcm1Magic = 0x314d4350u;
+constexpr std::uint32_t kPcm2Magic = 0x324d4350u;
 
 std::uint32_t Pcm1Crc32(const std::uint32_t* words, std::size_t count)
 {
@@ -64,6 +66,39 @@ int MakePcm1Window(bool valid_crc)
 	head[0] = 1;
 	head[1] = kPcm1Magic;
 	assert(munmap(map, kPcm1ViewBytes) == 0);
+	return fd;
+}
+
+void WritePcm2Slot(int fd, std::uint32_t seq, bool valid_crc, std::uint32_t channels = 2)
+{
+	void* map = mmap(nullptr, kPcm1ViewBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+		static_cast<off_t>(kPcm1WindowOffset));
+	assert(map != MAP_FAILED);
+	auto* words = static_cast<std::uint32_t*>(map);
+	std::uint32_t* slot = words + ((seq - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
+	std::int16_t* samples = reinterpret_cast<std::int16_t*>(slot + 16);
+	for (std::uint32_t i = 0; i < kPcm2Frames; ++i) {
+		samples[i * 2] = static_cast<std::int16_t>(1000 + i);
+		samples[i * 2 + 1] = static_cast<std::int16_t>(-2000 - static_cast<std::int32_t>(i));
+	}
+	slot[0] = seq;
+	slot[1] = kPcm2Magic;
+	slot[5] = 48000;
+	slot[6] = valid_crc ? Pcm1Crc32(slot + 16, kPcm1Samples / 2) : 0xdeadbeefu;
+	slot[7] = channels;
+	std::uint32_t* head = words + kPcm1Head / 4;
+	head[0] = seq;
+	head[1] = kPcm2Magic;
+	assert(munmap(map, kPcm1ViewBytes) == 0);
+}
+
+int MakePcm2Window(bool valid_crc, std::uint32_t channels = 2)
+{
+	const int fd = memfd_create("audio-tap-pcm2", MFD_CLOEXEC);
+	assert(fd >= 0);
+	const off_t bytes = static_cast<off_t>(kPcm1WindowOffset + kPcm1ViewBytes);
+	assert(ftruncate(fd, bytes) == 0);
+	WritePcm2Slot(fd, 1, valid_crc, channels);
 	return fd;
 }
 
@@ -163,6 +198,62 @@ int main()
 		}
 		assert(saw_silence);
 		bad.Stop();
+		close(fd);
+	}
+	{
+		const int fd = MakePcm2Window(true);
+		mister::AudioTap live;
+		live.UseWindowFdForTest(fd);
+		live.Start(nullptr);
+		mister::CapturedAudioChunk chunk;
+		assert(WaitForSource(&live, "pcm2", &chunk));
+		assert(chunk.frames == kPcm2Frames);
+		assert(chunk.pcm.size() == kPcm2Frames * 4u);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(chunk.pcm.data());
+		for (std::uint32_t i = 0; i < kPcm2Frames; ++i) {
+			assert(stereo[i * 2] == static_cast<std::int16_t>(1000 + i));
+			assert(stereo[i * 2 + 1] == static_cast<std::int16_t>(-2000 - static_cast<std::int32_t>(i)));
+		}
+		live.Stop();
+		close(fd);
+	}
+	for (int bad_case = 0; bad_case < 2; ++bad_case) {
+		const int fd = bad_case == 0 ? MakePcm2Window(false, 2) : MakePcm2Window(true, 1);
+		mister::AudioTap bad;
+		bad.UseWindowFdForTest(fd);
+		bad.Start(nullptr);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+		std::uint32_t after = 0;
+		bool saw_silence = false;
+		while (std::chrono::steady_clock::now() < deadline) {
+			mister::CapturedAudioChunk chunk;
+			if (!bad.Capture(after, &chunk).ok()) continue;
+			after = chunk.sequence;
+			assert(chunk.source != "pcm2");
+			if (chunk.source == "silence") saw_silence = true;
+		}
+		assert(saw_silence);
+		bad.Stop();
+		close(fd);
+	}
+	{
+		const int fd = MakePcm1Window(true);
+		mister::AudioTap sw;
+		sw.UseWindowFdForTest(fd);
+		sw.Start(nullptr);
+		mister::CapturedAudioChunk c1;
+		assert(WaitForSource(&sw, "pcm1", &c1));
+		// Switch magic from PCM1 to PCM2 keeping sequence == 1.
+		WritePcm2Slot(fd, 1, true, 2);
+		mister::CapturedAudioChunk c2;
+		assert(WaitForSource(&sw, "pcm2", &c2));
+		assert(c2.frames == kPcm2Frames);
+		assert(c2.pcm.size() == kPcm2Frames * 4u);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(c2.pcm.data());
+		assert(stereo[0] == 1000 && stereo[1] == -2000);
+		assert(stereo[(kPcm2Frames - 1) * 2] == static_cast<std::int16_t>(1000 + kPcm2Frames - 1));
+		assert(stereo[(kPcm2Frames - 1) * 2 + 1] == static_cast<std::int16_t>(-2000 - static_cast<std::int32_t>(kPcm2Frames - 1)));
+		sw.Stop();
 		close(fd);
 	}
 #endif

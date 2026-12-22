@@ -57,20 +57,38 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 	}
 
 	reply["audio_capture"] = map[string]any{
-		"source":        "fpga_fifo",
+		"source":        "pcm2",
 		"sample_rate":   48000,
 		"channels":      2,
 		"sample_format": "s16le",
 		"frames":        8,
 		"byte_count":    len(payload),
 		"sequence":      12,
+		"monotonic_ns":  149,
+	}
+	pcm2FD := makeCaptureMemfd(t, payload, true)
+	defer unix.Close(pcm2FD)
+	pcm2Sock := startCaptureFrameServer(t, reply, pcm2FD, true)
+	pcm2Chunk, apiErr := NewRuntime(NewClient(pcm2Sock), "", 0, 0).CaptureAudio(context.Background(), 11)
+	if apiErr != nil || pcm2Chunk.Meta.Source != "pcm2" || pcm2Chunk.Meta.Sequence != 12 {
+		t.Fatalf("unexpected pcm2 capture: meta=%+v err=%+v", pcm2Chunk.Meta, apiErr)
+	}
+
+	reply["audio_capture"] = map[string]any{
+		"source":        "fpga_fifo",
+		"sample_rate":   48000,
+		"channels":      2,
+		"sample_format": "s16le",
+		"frames":        8,
+		"byte_count":    len(payload),
+		"sequence":      13,
 		"monotonic_ns":  199,
 	}
 	fifoFD := makeCaptureMemfd(t, payload, true)
 	defer unix.Close(fifoFD)
 	fifoSock := startCaptureFrameServer(t, reply, fifoFD, true)
-	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 11)
-	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.Sequence != 12 {
+	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 12)
+	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.Sequence != 13 {
 		t.Fatalf("unexpected fpga_fifo capture: meta=%+v err=%+v", fifoChunk.Meta, apiErr)
 	}
 }

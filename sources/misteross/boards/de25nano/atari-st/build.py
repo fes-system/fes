@@ -40,7 +40,7 @@ MACHINE_FILES = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
 CPU_FILES = ("fx68kAlu.sv", "uaddrPla.sv", "microrom.mem", "nanorom.mem")
 SHARED_FILES = ("fes_atari_st_core.v", "fes_st_rom_sdram.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v",
-                       "fes_st_med_high_capture.v")
+                       "fes_de25_pcm_capture.v", "fes_st_med_high_capture.v")
 LOCAL_FILES = ("fes_de25_atari_st_standard.v", "fes_de25_atari_st_standard_hw.tcl",
                "atari-st-clocks.sdc", "signoff_bases.py", "derive.py", "build.py")
 SOURCES = ({BOARD + "atari-st/" + name for name in LOCAL_FILES} |

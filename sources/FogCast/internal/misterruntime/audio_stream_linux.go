@@ -118,7 +118,7 @@ func decodeCaptureAudioResponse(line []byte, fds []int) (protocol.CapturedAudio,
 		return protocol.CapturedAudio{}, errInvalidRuntimeResponse
 	}
 	switch meta.Source {
-	case "pcm1", "fpga_fifo", "silence":
+	case "pcm1", "pcm2", "fpga_fifo", "silence":
 	default:
 		return protocol.CapturedAudio{}, errInvalidRuntimeResponse
 	}

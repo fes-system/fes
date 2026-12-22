@@ -670,7 +670,7 @@ enum class FrameCaptureSource { auto_select, raw, display };
 // One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "silence"
+	std::string source;          // "pcm1", "pcm2", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
