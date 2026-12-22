@@ -99,6 +99,8 @@ var launcherActions = map[string]struct{}{
 	"setup_manual": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
+	// Home in developer mode: keep new test jobs off the kit, or let them on.
+	"kit_hold": {},
 	// Local on-screen system shell overlay (no SSH/network/password).
 	"local_shell": {},
 }
