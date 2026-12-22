@@ -20,6 +20,9 @@
 ///////////////////////////////////////////////////////////////////////
 // altera message_off 10665
 
+// FES: "static" added to each variable an always block declares with an initial
+// value: Quartus Pro asks for it (Warning 16754).
+
 //
 // Use buffer to access SD card. It's time-critical part.
 //
@@ -309,15 +312,15 @@ always@(posedge clk_sys) begin : uio_block
 	reg  [3:0] stick_idx;
 	reg  [7:0] atrig_idx;
 	reg  [3:0] pdsp_idx;
-	reg        ps2skip = 0;
-	reg  [3:0] stflg = 0;
+	static reg        ps2skip = 0;
+	static reg  [3:0] stflg = 0;
 	reg[127:0] status_req;
-	reg        old_status_set = 0;
-	reg        old_upload_req = 0;
+	static reg        old_status_set = 0;
+	static reg        old_upload_req = 0;
 	reg [47:0] ffb_data;
-	reg        upload_req = 0;
-	reg        old_info = 0;
-	reg  [7:0] info_n = 0;
+	static reg        upload_req = 0;
+	static reg        old_info = 0;
+	static reg  [7:0] info_n = 0;
 	reg [15:0] tmp1;
 	reg  [7:0] tmp2;
 	reg  [3:0] sdn_r;
@@ -974,9 +977,9 @@ always @(posedge clk_vid) begin
 	reg [7:0] pcnt;
 	reg [7:0] de_v;
 	reg [15:0] de_h;
-	reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
-	reg [3:0] resto = 0;
-	reg calch = 0;
+	static reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
+	static reg [3:0] resto = 0;
+	static reg calch = 0;
 
 	if(resto == 1) vid_fclks <= vid_fclks + 1'd1;
 	if(calch & de) ccnt <= ccnt + 1;
@@ -1041,7 +1044,7 @@ reg [31:0] vid_pix = 0;
 always @(posedge clk_100) begin
 	integer vtime, htime, hcnt;
 	reg vs_sync, hs_sync, old_vs2, old_hs2, de_sync, old_de2;
-	reg calch = 0;
+	static reg calch = 0;
 
 	vs_sync <= vs;
 	hs_sync <= hs;
