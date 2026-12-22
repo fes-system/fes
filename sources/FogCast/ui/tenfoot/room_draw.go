@@ -298,9 +298,6 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		return
 	}
 	rows := snap.Room.Choice.Rows
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	fillRect(dev, float32(x-4), float32(y-4), float32(panelW+8), float32(panelH+8), 255, 184, 48, 255)
-	fillRect(dev, float32(x), float32(y), float32(panelW), float32(panelH), 18, 20, 28, 255)
 	title := rooms.EditionChoiceAction
 	if snap.Room.Destination.Choice == rooms.ChoiceBackend {
 		title = rooms.BackendChoiceAction
@@ -308,18 +305,9 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.State == "active" && snap.Session.Coleco {
 		title = colecoRunningDestinationAction
 	}
-	drawLabel(dev, labels, used, "rchoice-title", x+16, y+12, panelW-32, 18, title)
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.Room.Choice.Index {
-			fillRect(dev, float32(x+8), float32(rowY), float32(panelW-16), float32(panel.RowH-4), 48, 56, 80, 255)
-			th := drawTheme(snap)
-			fillRect(dev, float32(x+8), float32(rowY), 6, float32(panel.RowH-4), th.Highlight.R, th.Highlight.G, th.Highlight.B, th.Highlight.A)
-		}
+	l := retroLookFor(snap)
+	drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "rchoice-title", title, false)
+	drawRetroListRows(dev, labels, used, l, panel, "rchoice", len(rows), snap.Room.Choice.Index, func(idx int) string {
 		label := strings.TrimSpace(rows[idx].Title)
 		if label == "" {
 			label = rows[idx].ID
@@ -334,14 +322,13 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		if !rows[idx].LaunchEligible() {
 			label = label + "  (unavailable)"
 		}
-		drawLabel(dev, labels, used, fmt.Sprintf("rchoice-%d", idx), x+20, rowY+8, panelW-40, 16, label)
-	}
+		return label
+	})
 	hint := strings.TrimSpace(snap.Room.Choice.Hint)
 	if hint == "" {
 		hint = roomChoiceHint(snap.Affinity)
 	}
-	hint = snap.padHint(hint)
-	drawLabel(dev, labels, used, "rchoice-hint", x+16, y+panelH-24, panelW-32, 14, hint)
+	drawRetroListFooter(dev, labels, used, l, panel, "rchoice", "", snap.padHint(hint))
 }
 
 func drawFirmwarePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -354,47 +341,25 @@ func drawFilePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		return
 	}
 	rows := snap.FirmwarePicker.Rows
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	if !snap.Session.MediaSelector {
-		dimOutsidePanel(dev, snap.Screen, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
-	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(snap.FirmwarePicker.Title)
 	if title == "" {
 		title = firmwarePickerTitle
 	}
-	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, loungeText, title)
-	if path := strings.TrimSpace(snap.FirmwarePicker.Path); path != "" {
-		loungeLine(dev, labels, used, x+16, y+49, panelW-32, 18, false, loungeSecondary, path)
+	l := retroLookFor(snap)
+	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "fw-title", title, !snap.Session.MediaSelector)
+	path := strings.TrimSpace(snap.FirmwarePicker.Path)
+	if path != "" {
+		drawRetroLine(dev, labels, used, "fw-path", panel.X+8*l.s, top+4*l.s, panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.dim, path)
 	}
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.FirmwarePicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
-		}
-		drawFESLabel(dev, labels, used, fmt.Sprintf("fw-%d", idx), x+20, rowY+10, panelW-40, 22, rowLabel(rows[idx]))
-	}
+	drawRetroListRows(dev, labels, used, l, panel, "fw", len(rows), snap.FirmwarePicker.Index, func(idx int) string { return rowLabel(rows[idx]) })
+	// The folder is already under the title, so the footer is only for
+	// status.
 	status := strings.TrimSpace(snap.FirmwarePicker.Status)
-	if status == "" {
-		status = strings.TrimSpace(snap.FirmwarePicker.Path)
-	}
-	if status != "" {
-		for i, line := range gfx.WrapText(status, 18, panelW-32, 2) {
-			drawFESLabel(dev, labels, used, fmt.Sprintf("fw-status-%d", i), x+16, y+panelH-panel.FooterH+4+i*22, panelW-32, 18, line)
-		}
-	}
 	hint := strings.TrimSpace(snap.FirmwarePicker.Hint)
 	if hint == "" {
 		hint = firmwarePickerHint(snap.Affinity)
 	}
-	hint = snap.padHint(hint)
-	drawFESLabel(dev, labels, used, "fw-hint", x+16, y+panelH-29, panelW-32, 18, hint)
+	drawRetroListFooter(dev, labels, used, l, panel, "fw", status, snap.padHint(hint))
 }
 
 func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -403,45 +368,23 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		return
 	}
 	rows := snap.TapePicker.Rows
-	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	if !snap.Session.MediaSelector {
-		dimOutsidePanel(dev, snap.Screen, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
-	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(snap.TapePicker.Title)
 	if title == "" {
 		title = tapePickerTitle
 	}
-	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, loungeText, title)
-	drawFESLabel(dev, labels, used, "tape-current", x+16, y+49, panelW-32, 18, snap.TapePicker.Current)
-	for i := 0; i < panel.Visible; i++ {
-		idx := panel.Start + i
-		if idx >= len(rows) {
-			break
-		}
-		rowY := panel.rowY(i)
-		if idx == snap.TapePicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
-			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
-		}
-		drawFESLabel(dev, labels, used, fmt.Sprintf("tape-%d", idx), x+20, rowY+10, panelW-40, 22, tapePickerRowLabel(rows[idx]))
-	}
+	l := retroLookFor(snap)
+	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "tape-title", title, !snap.Session.MediaSelector)
+	drawRetroLine(dev, labels, used, "tape-current", panel.X+8*l.s, top+4*l.s, panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.ink, snap.TapePicker.Current)
+	drawRetroListRows(dev, labels, used, l, panel, "tape", len(rows), snap.TapePicker.Index, func(idx int) string { return tapePickerRowLabel(rows[idx]) })
 	status := strings.TrimSpace(snap.TapePicker.Status)
 	if status == "" {
 		status = strings.TrimSpace(snap.TapePicker.Path)
-	}
-	if status != "" {
-		for i, line := range gfx.WrapText(status, 18, panelW-32, 2) {
-			drawFESLabel(dev, labels, used, fmt.Sprintf("tape-status-%d", i), x+16, y+panelH-panel.FooterH+4+i*22, panelW-32, 18, line)
-		}
 	}
 	hint := strings.TrimSpace(snap.TapePicker.Hint)
 	if hint == "" {
 		hint = tapePickerHint(snap.Affinity)
 	}
-	hint = snap.padHint(hint)
-	drawFESLabel(dev, labels, used, "tape-hint", x+16, y+panelH-29, panelW-32, 18, hint)
+	drawRetroListFooter(dev, labels, used, l, panel, "tape", status, snap.padHint(hint))
 }
 
 // drawRoomChrome keeps host/kit health, launch progress and the input hint
