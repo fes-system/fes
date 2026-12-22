@@ -16,13 +16,19 @@
 //   h2586 ISR   bit 0 a sector is in a data buffer, bit 2 Q bytes are in a
 //               Q buffer; reading it clears it
 //   h2594 BMAN  bit 2/3 data buffer 0/1 holds a sector, bit 4/5 Q buffer 0/1
-//   h2596 CCR   h0100 stops decoding; a word with bit 2 or bit 4 starts it
+//   h2592 FILE  bits 7-0, the file number of the sectors to select
+//   h258C TCM1  a bit for each of channels 0-15 to select, and
+//   h2590 ACM2  one for each of channels 16-31
+//   h2596 CCR   h0100 stops decoding; a word with bit 2 or bit 4 starts it;
+//               bit 3 turns selection on, from the second sector after
 //   h259A A_SHDW the format of sound the host puts in an ADPCM buffer:
 //               bit 11 stereo, 12 18.9 kHz, 13 8 bits, 3 emphasis, the
 //               coding byte's bits 0, 2, 4 and 6
 //   h25A6 APCR  a word with bit 5 asks the audio processor for its
 //               interrupt: ISR bit 3 and ASTAT bit 7 are set at once
 //   h25AA ASTAT h0400, and bit 7 once the audio processor has interrupted
+//   h25B4       read: where the audio processor is playing, the word of the
+//               ADPCM buffers its sound group starts at
 //   h25C2 DMACTL bit 14 starts a DMA transfer (REQ), bit 13 is its
 //               direction (set: chip to memory), bits 12-0 the word it
 //               starts at; the word steps with each operand and DONE ends it
@@ -61,9 +67,17 @@
 // gain is 2^(8-R) (IV.5.3, in cdi_adpcm).
 //
 // Not written: emphasis, CD-DA, the mixing and volume registers,
-// external audio, playing from a buffer the host fills, file selection and
-// the channel masks, the error flags of a sector or of Q, the R-W subcode,
+// external audio, the error flags of a sector or of Q, the R-W subcode,
 // the self test, the vector the chip can give.
+//
+// Selection: the cdichips notes name the three registers and CCR's h0008,
+// and say a mode 2 sector must match them to go to memory. What the chip
+// says of a sector it does not give is from ciapdriv: on an interrupt with
+// no data buffer flagged it takes ISR bit 9 as the submode's trigger bit
+// and bit 10 as its end of file bit. It has nothing there for the end of
+// record bit, which it counts in every sector it is given: so a record's
+// end on a channel not selected does not end a play. The 7th Guest has one
+// between a picture and the film that follows it in the same play.
 //
 // CHOICE, where the ROM's use does not settle it:
 //   - A written one clears a BMAN flag of bits 7-2. The ROM writes both
@@ -74,6 +88,16 @@
 //   - CCR's words are known only by when the ROM writes them: h0100 at the
 //     end of every operation, and h00C4, h0094, h0044 or h0010 where one
 //     starts. Decoding turns on with the frame after the write.
+//   - A CCR word that stops or starts decoding turns selection off: the ROM
+//     writes h0008 again in each play, two sectors before its first.
+//   - The sector after that write is given whatever it is, and selection
+//     starts with the one after it: ciapdriv throws the next sector it is
+//     given away unseen and takes the play's first from the one after, so a
+//     sector held back there would cost the play its first.
+//   - A sector not selected raises ISR bits 9 and 10 only if its file is the
+//     one in FILE. Its Q is given as any sector's is, and the next sector
+//     goes to the same buffers, so the last one given stays as it was. A
+//     sector that is not mode 2 has no subheader and is always given.
 //   - The ROM writes APCR h00A0 for an interrupt now and h0020 for one when
 //     playing is done, and then waits for ISR bit 3 with ASTAT bit 7. With
 //     nothing ever playing, both are answered at once. ASTAT's bit 7 is not
@@ -107,6 +131,13 @@
 //     leave bit 1 unnamed, but ciapdriv enables it in IER (h060B) and, on
 //     bit 1 or bit 13 while it plays a sound map, refills whichever buffer
 //     BMAN shows empty. Bit 13, which leads it to stop, is never set here.
+//   - h25B4 has no name or meaning in the notes. When ciapdriv is given a
+//     sound map while another plays it doubles what it reads there; below
+//     h0900 it fills buffer 1, else it takes h0900 off and fills buffer 0;
+//     and with 16 groups or more behind the player it leaves the filling to
+//     the next interrupt. So it is taken as the player's place in the
+//     buffers in words, given to the sound group. Burn:Cycle queues its
+//     sound this way.
 //   - Stopping also points both the filling and the playing back at
 //     buffer 0; a sector that comes while both buffers are full is dropped,
 //     and the host still has its subheader.
@@ -144,7 +175,8 @@ module cdi_mcd221 #(
     output logic signed [15:0] audio_left, audio_right
 );
     localparam logic [12:0] IER = 13'h12c2, ISR = 13'h12c3, TACS = 13'h12c4, BMAN = 13'h12ca, CCR = 13'h12cb,
-                            APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2, ASHDW = 13'h12cd;
+                            TCM1 = 13'h12c6, ACM2 = 13'h12c8, FILE = 13'h12c9,
+                            APCR = 13'h12d3, ASTAT = 13'h12d5, DMACTL = 13'h12e1, IDR = 13'h12e2, ASHDW = 13'h12cd, APOS = 13'h12da;
 
     logic [15:0] ram [8192];
     // The host's read: the buffer's word read every clock, so the buffer is
@@ -164,6 +196,12 @@ module cdi_mcd221 #(
     logic        audio_sector, keep, aset;     // this frame is an audio one of TACS, there is room for it, and where
     logic        mode2;
     logic [7:0]  chan;
+    logic        selecting, armed, filter;     // selection asked for, as the last frame began, and on for this one
+    logic [31:0] channels;                     // ACM2 and TCM1
+    logic [7:0]  file;
+    logic        same_file, skip;              // this sector: of FILE's file, and not selected
+    logic [1:0]  marks;                        // what ISR says of it: end of file, trigger
+    wire         selected = !filter || !mode2 || (same_file && chan < 8'd32 && channels[chan[4:0]]);
     logic [7:0]  coding [2];                    // the coding byte of the sound in each
     logic [7:0]  shadow;                       // A_SHDW as a coding byte
 
@@ -240,6 +278,7 @@ module cdi_mcd221 #(
                 BMAN: rdata_q <= {8'd0, bman};
                 IDR: rdata_q <= 16'hcd02;
                 ASTAT: rdata_q <= {8'h04, audio_int, 7'd0};
+                APOS: rdata_q <= {3'd0, abase + 13'(group_at[11:1])};
                 default: rdata_ram <= 1'b1;
             endcase
             if (!we && addr == ISR) isr <= 16'd0;
@@ -252,8 +291,14 @@ module cdi_mcd221 #(
                         if (wdata[n]) coding[n] <= shadow;
                 end
                 ASHDW: shadow <= {1'b0, wdata[3], 1'b0, wdata[13], 1'b0, wdata[12], 1'b0, wdata[11]};
-                CCR: if (wdata[8]) decoding <= 1'b0;
-                     else if (wdata[2] || wdata[4]) decoding <= 1'b1;
+                FILE: file <= wdata[7:0];
+                TCM1: channels[15:0] <= wdata;
+                ACM2: channels[31:16] <= wdata;
+                CCR: if (wdata[8] || wdata[2] || wdata[4]) begin
+                    decoding <= !wdata[8];
+                    selecting <= 1'b0;
+                    armed <= 1'b0;
+                end else if (wdata[3]) selecting <= 1'b1;
                 APCR: begin
                     if (wdata[5]) begin
                         isr[3] <= 1'b1;
@@ -286,12 +331,21 @@ module cdi_mcd221 #(
 
         if (rx_valid) begin
             between <= 1'b1;
-            if (!between) taking <= decoding;
+            if (!between) begin
+                taking <= decoding;
+                armed <= selecting;
+                filter <= selecting && armed;
+            end
             // The coding byte: the sector is an audio one of a channel TACS has.
             if (!rx_q && main_n == 12'd3) mode2 <= rx_data == 8'h02;
+            if (!rx_q && main_n == 12'd4) same_file <= rx_data == file;
             if (!rx_q && main_n == 12'd5) chan <= rx_data;
             // At the coding byte, `high` is the submode: bit 2 an audio sector.
-            if (taking && !rx_q && main_n == 12'd7 && mode2 && high[2] && chan < 8'd16 && tacs[chan[3:0]]) begin
+            if (!rx_q && main_n == 12'd7) begin
+                skip <= !selected;
+                marks <= same_file ? {high[7], high[4]} : 2'b00;
+            end
+            if (taking && !rx_q && main_n == 12'd7 && selected && mode2 && high[2] && chan < 8'd16 && tacs[chan[3:0]]) begin
                 audio_sector <= 1'b1;
                 keep <= !bman[{2'b00, aset}];
                 if (!bman[{2'b00, aset}]) coding[aset] <= rx_data;
@@ -313,6 +367,12 @@ module cdi_mcd221 #(
                     isr[2] <= 1'b1;
                 end
                 set <= !set;
+            end else if (taking && skip) begin
+                isr[10:9] <= isr[10:9] | marks;
+                if (q_n != 4'd0) begin
+                    bman[set ? 5 : 4] <= 1'b1;
+                    isr[2] <= 1'b1;
+                end
             end else if (taking) begin
                 if (main_n != 12'd0) begin
                     bman[set ? 3 : 2] <= 1'b1;
@@ -327,6 +387,7 @@ module cdi_mcd221 #(
             between <= 1'b0;
             taking <= 1'b0;
             audio_sector <= 1'b0;
+            skip <= 1'b0;
             main_n <= 12'd0;
             q_n <= 4'd0;
         end
@@ -429,6 +490,12 @@ module cdi_mcd221 #(
             isr <= 16'd0;
             bman <= 8'd0;
             decoding <= 1'b0;
+            selecting <= 1'b0;
+            armed <= 1'b0;
+            filter <= 1'b0;
+            channels <= 32'd0;
+            file <= 8'd0;
+            skip <= 1'b0;
             audio_int <= 1'b0;
             taking <= 1'b0;
             between <= 1'b0;

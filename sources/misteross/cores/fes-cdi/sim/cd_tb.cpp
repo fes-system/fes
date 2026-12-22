@@ -29,7 +29,7 @@ void equal(const std::string &name, uint64_t got, uint64_t want) {
 }
 
 constexpr unsigned IER = 0x2584, ISR = 0x2586, TACS = 0x2588, BMAN = 0x2594, CCR = 0x2596, APCR = 0x25a6, ASTAT = 0x25aa, DMACTL = 0x25c2, IDR = 0x25c4,
-                   ASHDW = 0x259a;
+                   ASHDW = 0x259a, APOS = 0x25b4, TCM1 = 0x258c, ACM2 = 0x2590, FILE_NO = 0x2592;
 constexpr unsigned DATA0 = 0x1200, Q0 = 0x1b24, DATA1 = 0x1bc2, Q1 = 0x24e6;
 constexpr unsigned FRAME = 12000;
 
@@ -47,6 +47,22 @@ struct Region { unsigned period; uint8_t coding; };
 constexpr Region REGIONS[] = {{4, 0x01}, {6, 0x01}, {8, 0x00}, {8, 0x05}, {16, 0x04}, {2, 0x11}, {4, 0x10}};
 constexpr unsigned NREGIONS = sizeof REGIONS / sizeof REGIONS[0];
 constexpr unsigned AUDIO_START = 300, REGION = 140, CHANNEL = 3;
+// Frames 200-212, for selection: file, channel, submode, coding.
+constexpr unsigned SELECT = 200;
+constexpr uint8_t SUBHEADS[][4] = {
+    {1, 2, 0x48, 0},                           // selected
+    {1, 9, 0x49, 0},                           // a record's end on a channel not selected
+    {1, 9, 0x49, 0},                           // and again
+    {1, 9, 0x58, 0},                           // a trigger there
+    {1, 9, 0xc8, 0},                           // an end of file there
+    {2, 2, 0xd9, 0},                           // another file's, with every mark
+    {1, 40, 0x48, 0},                          // a channel there is no bit for
+    {1, 9, 0x64, 0},                           // sound on a channel not selected, though TACS has it
+    {1, 17, 0x49, 0},                          // selected, by ACM2
+    {1, 1, 0x48, 0},                           // ACM2's bit is not channel 1's
+    {1, 2, 0x59, 0},                           // selected
+    {1, 9, 0x49, 0}, {1, 9, 0x49, 0}};
+constexpr unsigned NSELECT = sizeof SUBHEADS / sizeof SUBHEADS[0];
 unsigned region_start(unsigned r) { return AUDIO_START + REGION * r; }
 // The region frame n is in, -1 if none, and whether it is an audio sector.
 int region(unsigned n) {
@@ -68,6 +84,7 @@ uint8_t disc_byte(unsigned n, unsigned i) {
     if (i == 13) return bcd(abs / 75 % 60);
     if (i == 14) return bcd(abs % 75);
     if (i == 15) return 0x02;
+    if (n >= SELECT && n < SELECT + NSELECT && i < 24) return SUBHEADS[n - SELECT][(i - 16) % 4];
     const int r = region(n);
     if (r >= 0 && i < 24) {
         const unsigned j = (i - 16) % 4;
@@ -352,6 +369,47 @@ void reading() {
     equal("a downloaded word is held", part.read(0x26a0), 0xbeef);
 }
 
+// Selection by file and channel, as the ROM plays a file: the registers,
+// the start, and CCR h0008 once the drive is there.
+void selection() {
+    Part part;
+    part.write(IER, 0x060b);                   // the ROM's for a play: not Q's
+    part.write(FILE_NO, 0x0001);
+    part.write(TACS, 1 << 9);
+    part.write(TCM1, 1 << 2);
+    part.write(ACM2, 1 << 1);
+    part.start(0xe1000450);                    // 00:04:50, frame 200
+    auto next = [&](unsigned limit = 2 * FRAME) {
+        if (!part.interrupt(limit)) return 0u;
+        const unsigned isr = part.read(ISR), bman = part.read(BMAN);
+        unsigned from = 0;
+        if (bman & 0x0c) from = part.read((bman & 4 ? DATA0 : DATA1) + 2) >> 8;
+        part.write(BMAN, 0x003c);
+        return (isr & ~4u) << 16 | (bman & 0x0c) << 8 | from;
+    };
+    equal("selection: off until asked for, sector 200 comes", next(8 * FRAME) & 0xf00ff, 0x10050);
+    equal("selection: and 201, on a channel the mask does not have", next() & 0xf00ff, 0x10051);
+    part.write(CCR, 0x0008);
+    equal("selection: the sector after CCR h0008 comes, whatever its channel", next() & 0xf00ff, 0x10052);
+    equal("selection: a trigger on another channel, ISR bit 9 and no sector", next(), 0x02000000);
+    equal("selection: an end of file there, ISR bit 10 and no sector", next(), 0x04000000);
+    const uint64_t from = part.clocks;
+    const unsigned given = next(6 * FRAME);
+    equal("selection: nothing of another file, of channel 40 or of unselected sound; ACM2 has channel 17",
+          given & 0x0fff00ff, 0x00010058);
+    equal("selection: which is four frames on", (part.clocks - from + FRAME / 2) / FRAME, 4);
+    equal("selection: and no sound was kept", part.read(BMAN) & 3, 0);
+    const unsigned after = next(3 * FRAME);
+    equal("selection: channel 1 is not channel 17, the next is 210", after & 0x0fff00ff, 0x00010060);
+    equal("selection: in the other buffer", (given ^ after) & 0x0c00, 0x0c00);
+    equal("selection: a record's end on another channel says nothing", part.interrupt(2 * FRAME), 0);
+    equal("selection: its Q is given", part.read(ISR) & 4, 4);
+    part.write(BMAN, 0x003c);
+    part.start(0xe1000450);
+    next(8 * FRAME);
+    equal("selection: a new start turns it off", next() & 0xf00ff, 0x10051);
+}
+
 void contents() {
     Part part(true, 18);
     part.write(IER, 0x0004);
@@ -515,14 +573,31 @@ void from_memory() {
     fill(1, b);
     const size_t from = part.sound.size();
     part.write(APCR, 0x0140);
+    // Where the player is, as ciapdriv reads it: a byte of the buffers, and
+    // from it the buffer to fill next and how many groups are done.
+    const auto place = [&] { return unsigned(part.read(APOS)) * 2; };
+    const unsigned start = place();
+    unsigned last = start; bool forward = true;
+    for (unsigned n = 0; n < 40; ++n) {
+        for (unsigned k = 0; k < FRAME / 8; ++k) part.clock();
+        const unsigned at = place();
+        forward = forward && at >= last && at < 0x900;
+        last = at;
+    }
     const bool first = part.interrupt(20 * FRAME);
+    const unsigned in_second = place();
     const uint16_t isr0 = part.read(ISR), bman0 = part.read(BMAN) & 3;
     fill(0, c);
     const bool second = part.interrupt(20 * FRAME);
+    const unsigned in_third = place();
     const uint16_t isr1 = part.read(ISR), bman1 = part.read(BMAN) & 3;
     const bool third = part.interrupt(20 * FRAME);
     part.read(ISR);
     equal("sound from memory: an interrupt as each buffer is played", first && second && third, 1);
+    equal("sound from memory: the position starts in buffer 0 and goes forward through it",
+          start < 0x80 && forward && last > start, 1);
+    equal("sound from memory: at each interrupt the position is at the start of the buffer now played",
+          uint64_t(in_second / 0x80) << 16 | in_third / 0x80, uint64_t(0x900 / 0x80) << 16);
     equal("sound from memory: ISR bit 1, and BMAN shows which buffer is empty",
           uint64_t(isr0 & 2) << 24 | uint64_t(bman0) << 16 | uint64_t(isr1 & 2) << 8 | bman1, 0x02020201);
     for (unsigned n = 0; n < FRAME; ++n) part.clock();
@@ -538,6 +613,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     status();
     reading();
+    selection();
     contents();
     sound();
     from_memory();
